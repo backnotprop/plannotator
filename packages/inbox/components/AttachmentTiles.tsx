@@ -502,7 +502,10 @@ export function AttachmentsCount({
   controls,
   onToggle,
   onKeyDown,
+  short,
 }: {
+  /** Design scratch (message-align): the folded line's "📎 3", in its column. */
+  short?: boolean;
   messageId: string;
   count: number;
   changed: number;
@@ -514,9 +517,9 @@ export function AttachmentsCount({
 }) {
   return (
     <>
-      <span className="ib-to-sep" aria-hidden="true">
+      {!short && <span className="ib-to-sep" aria-hidden="true">
         ·
-      </span>
+      </span>}
       <button
         type="button"
         className="ib-hcount"
@@ -528,8 +531,8 @@ export function AttachmentsCount({
         onClick={onToggle}
         onKeyDown={onKeyDown}
       >
-        <Icon name="clip" size={13} />
-        <span>{plural(count, 'attachment')}</span>
+        <Icon name="clip" size={short ? 14 : 13} />
+        <span>{short ? count : plural(count, 'attachment')}</span>
         {changed > 0 && (
           <>
             <span className="ib-to-sep" aria-hidden="true">

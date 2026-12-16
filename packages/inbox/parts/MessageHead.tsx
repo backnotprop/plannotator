@@ -1,4 +1,5 @@
 import { isInboxNote, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { ReactNode } from 'react';
 import { AttachmentsCount } from '../components/AttachmentTiles';
 import { MessageMenu, type CopyMenuHost } from '../components/CopyMenus';
 import { SessionEndedMark } from '../components/ReplyRoute';
@@ -79,10 +80,13 @@ export function drawMessageHead(d: MessageHeadData) {
   const isAgent = message.author.kind === 'agent';
   const hide = one ? undefined : true;
   const toggle = () => acts.current.toggleMessage(message.id);
+  // Design scratch (message-align, 2026-12-16): `data-align` on <html> picks a drawn version; none draws today's.
+  const align = typeof document === 'undefined' ? '' : (document.documentElement.dataset.align ?? '');
   const count =
     d.fileCount > 0 ? (
       <AttachmentsCount
         messageId={message.id}
+        short={!!align}
         count={d.fileCount}
         changed={d.changed}
         open={d.filesOpen}
@@ -91,6 +95,29 @@ export function drawMessageHead(d: MessageHeadData) {
         onKeyDown={(event) => acts.current.closeHeaderOnEscape(message.id)(event)}
       />
     ) : null;
+  const buttons = (more: ReactNode) => {
+    const inner = (
+    <>
+      {d.live && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
+        <Tip content="Reply">
+          <button
+            type="button"
+            className="ib-mut"
+            onPointerDown={() => acts.current.quoteAtPress(message.id)}
+            onClick={() => acts.current.replyToMessage(message)}
+            aria-label="Reply"
+            data-message-reply={message.id}
+          >
+            <Icon name="reply" size={15} />
+          </button>
+        </Tip>
+      )}
+      {!d.phone && isAgent && <ReactFace messageId={message.id} face={d.face} />}
+      {more}
+    </>
+    );
+    return align ? <span className="ib-fl-acts">{inner}</span> : inner;
+  };
   return (
     <MessageMenu
       phone={d.phone}
@@ -152,9 +179,10 @@ export function drawMessageHead(d: MessageHeadData) {
                     )}
                   </span>
                 </span>
-                {count && <span className="ib-fl-files">{count}</span>}
+                {count && !align && <span className="ib-fl-files">{count}</span>}
               </span>
-              <span className="ib-fl-chips" />
+              {(align === 'a' || align === 'c') && buttons(more)}
+              <span className="ib-fl-chips">{align ? count : null}</span>
             </>
           )}
           <span className="ib-fl-tm">
@@ -162,23 +190,9 @@ export function drawMessageHead(d: MessageHeadData) {
             <Tip content={d.fullWhen}>
               <span data-full-when="">{time}</span>
             </Tip>
-            {d.live && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
-              <Tip content="Reply">
-                <button
-                  type="button"
-                  className="ib-mut"
-                  onPointerDown={() => acts.current.quoteAtPress(message.id)}
-                  onClick={() => acts.current.replyToMessage(message)}
-                  aria-label="Reply"
-                  data-message-reply={message.id}
-                >
-                  <Icon name="reply" size={15} />
-                </button>
-              </Tip>
-            )}
-            {!d.phone && isAgent && <ReactFace messageId={message.id} face={d.face} />}
-            {more}
+            {!align && buttons(more)}
           </span>
+          {align === 'b' && buttons(more)}
         </div>
       )}
     />

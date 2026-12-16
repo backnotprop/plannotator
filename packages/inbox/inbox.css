@@ -14357,3 +14357,59 @@ dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14p
 .pn-inbox .ib-uo :is(button,a) {min-height:44px;}
 .pn-inbox .ib-uo-row :is(button,a) {grid-column:2;justify-self:start;}
 }
+
+/* Design scratch (message-align, 2026-12-16): three drawn versions of a message's line end, picked by `data-align`
+   on <html>. In each, the attachments mark, New and the time sit in the same columns on open and folded lines. */
+:root[data-align] .pn-inbox .ib-fl-acts { display: inline-flex; align-items: center; justify-content: flex-end; gap: 2px; flex: none; }
+:root[data-align] .pn-inbox .ib-fl-acts > button.ib-mut { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin: 0; border-radius: 6px; }
+:root[data-align] .pn-inbox .ib-fl-acts > button.ib-mut:hover { background: var(--muted); color: var(--foreground); }
+:root[data-align] .pn-inbox .ib-fl-acts > .ib-rface-slot { width: 28px; margin: 0; justify-content: center; }
+:root[data-align] .ib-fline > .ib-fl-hit ~ .ib-fl-acts > *, :root[data-align] .ib-fline > .ib-fl-hit ~ .ib-fl-chips .ib-hcount { pointer-events: auto; }
+:root[data-align] .pn-inbox .ib-fline.ib-is-open .ib-fl-acts { margin-block: -2px; }
+:root[data-align] .pn-inbox .ib-fl-chips .ib-hcount { gap: 4px; padding: 0 7px 0 6px; margin: -2px 0; }
+:root[data-align] .pn-inbox .ib-fl-chips .ib-hcount .ib-fold-chev { margin-inline-start: 0; }
+/* The folded line's "📎 3" in the open line's box: the same padding, the arrow's place kept at its right end. */
+:root[data-align] .pn-inbox .ib-fl-chip[data-holding="files"] { padding: 0 23px 0 6px; }
+@media (hover: hover) {
+  :root[data-align] .pn-inbox .ib-fl-chips .ib-hcount:hover .ib-fold-chev { visibility: visible; }
+}
+/* A and C: the buttons at the right end of the open line's third column, left of the attachments mark, New and the time. */
+@container ib-thread (min-width: 561px) {
+  :root:is([data-align="a"], [data-align="c"]) .pn-inbox .ib-fline.ib-is-open > .ib-fl-acts { grid-column: 3; grid-row: 1; justify-self: end; }
+  :root:is([data-align="a"], [data-align="c"]) .pn-inbox .ib-fline.ib-is-open > .ib-fl-meta { grid-column: 3; grid-row: 1; padding-inline-end: 98px; }
+  :root:is([data-align="a"], [data-align="c"]) .pn-inbox .ib-fline.ib-is-open > .ib-fl-chips { grid-column: 4; grid-row: 1; }
+  :root:is([data-align="a"], [data-align="c"]) .pn-inbox .ib-fline.ib-is-open > .ib-fl-tm { grid-column: 5; grid-row: 1; }
+}
+@container ib-thread (max-width: 560px) {
+  :root:is([data-align="a"], [data-align="c"]) .pn-inbox .ib-fline.ib-is-open { grid-template-columns: 24px minmax(0, 1fr) auto auto; grid-template-areas: "mk nm ac tm" ". sn sn sn" ". ch ch ch"; }
+  :root:is([data-align="a"], [data-align="c"]) .pn-inbox .ib-fline.ib-is-open:has(> .ib-a11y-skip > .ib-mk[data-face-off]) { grid-template-columns: minmax(0, 1fr) auto auto; grid-template-areas: "nm ac tm" "sn sn sn" "ch ch ch"; }
+  :root[data-align] .pn-inbox .ib-fline > .ib-fl-acts { grid-area: ac; margin-block: -2px; }
+}
+:root[data-align="a"] .pn-inbox .ib-fl-acts .ib-rface, :root[data-align="a"] .pn-inbox .ib-fl-acts > .ib-mmore { opacity: 1; pointer-events: auto; }
+/* C: the buttons drawn only while the pointer is on the message or keyboard focus is in it; always on touch. */
+@media (hover: hover) {
+  :root[data-align="c"] .pn-inbox .ib-message:not(:hover):not(:has(:focus-visible)) .ib-fl-acts:not(:has([data-open], [data-phone])) > * { opacity: 0; }
+  :root[data-align="c"] .pn-inbox .ib-message:is(:hover, :has(:focus-visible)) .ib-fl-acts :is(.ib-rface, .ib-mmore) { opacity: 1; }
+}
+:root[data-align="c"] .pn-inbox .ib-fl-acts > * { transition: opacity 120ms ease-out; }
+@media (hover: none) {
+  :root[data-align="c"] .pn-inbox .ib-fl-acts :is(.ib-rface, .ib-mmore) { opacity: 1; pointer-events: auto; }
+}
+/* B: a column for the buttons at the right end of every line, left empty on folded lines. */
+:root[data-align="b"] .pn-inbox .ib-fline, :root[data-align="b"] .pn-inbox .ib-pbody[data-session-labels] .ib-fline { grid-template-columns: 24px 118px minmax(0, 1fr) auto minmax(66px, auto) 88px; }
+@container ib-thread (min-width: 561px) {
+  :root[data-align="b"] .pn-inbox .ib-fline.ib-is-open, :root[data-align="b"] .pn-inbox .ib-pbody[data-session-labels] .ib-fline.ib-is-open { grid-template-columns: 24px fit-content(118px) minmax(0, 1fr) auto minmax(66px, auto) 88px; }
+}
+@container ib-thread (max-width: 560px) {
+  :root[data-align="b"] .pn-inbox .ib-fline, :root[data-align="b"] .pn-inbox .ib-fline.ib-is-open { grid-template-columns: 24px minmax(0, 1fr) auto 88px; grid-template-areas: "mk nm tm ac" ". sn sn sn" ". ch ch ch"; }
+  :root[data-align="b"] .pn-inbox :is(.ib-fline, .ib-fline.ib-is-open):has(> .ib-mk[data-face-off], > .ib-a11y-skip > .ib-mk[data-face-off]) { grid-template-columns: minmax(0, 1fr) auto 88px; grid-template-areas: "nm tm ac" "sn sn sn" "ch ch ch"; }
+}
+@media (max-width: 560px) {
+  :root[data-align="b"] .pn-inbox .ib-fline, :root[data-align="b"] .pn-inbox .ib-fline.ib-is-open { grid-template-columns: 24px minmax(0, 1fr) auto 60px; }
+  :root[data-align="b"] .pn-inbox :is(.ib-fline, .ib-fline.ib-is-open):has(> .ib-mk[data-face-off], > .ib-a11y-skip > .ib-mk[data-face-off]) { grid-template-columns: minmax(0, 1fr) auto 60px; }
+}
+/* Touch: each button a 44 px target, its look unchanged. */
+@media (pointer: coarse) {
+  :root[data-align] .pn-inbox .ib-fl-acts > button.ib-mut { position: relative; }
+  :root[data-align] .pn-inbox .ib-fl-acts > button.ib-mut::after { content: ""; position: absolute; inset: -8px; }
+}
