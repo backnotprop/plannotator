@@ -148,6 +148,7 @@ import {
   parseInboxToolEnv,
   resolveInboxMcpCommand,
   resolveInboxPhones,
+  resolveInboxPort,
   resolveInboxPublicUrl,
   resolveInboxTool,
   saveConfig,
@@ -235,6 +236,7 @@ import {
   isOwnDataDir,
   probeInboxData,
   inboxHome,
+  inboxPortMovedLine,
   inboxSessionLineage,
   readInboxRegistry,
   writeInboxRegistry,
@@ -1450,24 +1452,24 @@ function tokensEqual(a: string, b: string): boolean {
 /** The project root for a path an agent named (the rules: packages/server/inbox-project-root.ts). */
 export { resolveInboxProjectRoot } from "./inbox-project-root";
 
-function startOnLoopback(fetch: Parameters<typeof Bun.serve>[0]["fetch"], preferred: number | null): { server: ReturnType<typeof Bun.serve>; portChanged: boolean } {
+/** The first of `ports` that is free (the port the Inbox wants, then the last run's), else a random one. */
+function startOnLoopback(fetch: Parameters<typeof Bun.serve>[0]["fetch"], ports: readonly (number | null | undefined)[]): ReturnType<typeof Bun.serve> {
   const serve = (port: number) =>
     Bun.serve(withPlannotatorServerHeader({ hostname: LOOPBACK, port, idleTimeout: 0, maxRequestBodySize: INBOX_MAX_REQUEST_BYTES, fetch }) as Parameters<typeof Bun.serve>[0]);
-  let portChanged = false;
   // Never remote mode's port, and never one the device door may take (8443 to 8450):
   // the window's tailnet mapping uses the Inbox's own port, so the two never meet.
   const forbidden = (port: number) => port === INBOX_FORBIDDEN_PORT || isDoorTailnetPort(port);
-  if (preferred && !forbidden(preferred)) {
+  for (const port of ports) {
+    if (!port || forbidden(port)) continue;
     try {
-      return { server: serve(preferred), portChanged: false };
+      return serve(port);
     } catch (error) {
       if (!isAddressInUseError(error)) throw error;
-      portChanged = true;
     }
   }
   for (;;) {
     const server = serve(0);
-    if (!forbidden(server.port as number)) return { server, portChanged };
+    if (!forbidden(server.port as number)) return server;
     server.stop(true);
   }
 }
@@ -12127,10 +12129,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       void launch.threadsGone();
     },
   });
-  const started = startOnLoopback(loopbackFetch, previous?.port ?? null);
-  server = started.server;
-  portChanged = started.portChanged;
+  // The port the person set, else the one the runs before wanted (a run that found it busy kept it as `home_port`).
+  const homePort = resolveInboxPort(loadConfig()) ?? previous?.home_port ?? previous?.port;
+  server = startOnLoopback(loopbackFetch, [homePort, previous?.port]);
   port = server.port as number;
+  portChanged = !!previous?.port && port !== previous.port;
   baseUrl = inboxCanonicalBaseUrl(port);
 
   const registry: InboxRegistryEntry = {
@@ -12142,6 +12145,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     token,
     serverSession,
     startedAt: new Date().toISOString(),
+    home_port: homePort ?? port,
     // The runs this one follows, and the folder it is written in: a window left open across the restart keeps writing.
     ...(follows.length > 0 ? { follows } : {}),
     ...(home ? { home } : {}),
@@ -12514,12 +12518,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
 /** Print where the Inbox is, and open it when a person asked for it. */
 export async function handleInboxServerReady(
-  inbox: Pick<InboxServer, "url" | "portChanged">,
+  inbox: Pick<InboxServer, "url" | "portChanged" | "registry">,
   options: { open: boolean },
 ): Promise<void> {
   process.stderr.write(`Plannotator Inbox: ${inbox.url}\n`);
+  const moved = inboxPortMovedLine(inbox.registry);
+  if (moved) process.stderr.write(`${moved}\n`);
   if (inbox.portChanged) {
-    process.stderr.write("The Inbox could not reuse its last port; allow notifications again when the page asks.\n");
+    process.stderr.write("The Inbox's port changed since its last run; allow notifications again when the page asks.\n");
   }
   if (options.open && process.env.PLANNOTATOR_SKIP_BROWSER_OPEN !== "1") await openBrowser(inbox.url);
 }
