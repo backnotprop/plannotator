@@ -236,7 +236,7 @@ describe("decision mode on a linked computer's thread", () => {
     }
   }, 180_000);
 
-  test("a window's read of the threads it draws: only theirs, and every thread's count on both computers, either way", async () => {
+  test("a window's read of the threads it draws (only theirs, every thread's count) and Decide's queue index, on both computers, either way", async () => {
     const studio = await start(dataDir("studio-counts"));
     const laptop = await start(dataDir("laptop-counts"));
     try {
@@ -258,6 +258,11 @@ describe("decision mode on a linked computer's thread", () => {
         expect(Object.keys(read.counts).sort()).toEqual([onLaptop.thread_id, onStudio.thread_id, another.thread_id].sort());
         // Asked for nothing: counts only.
         expect(((await get(port, "/api/inbox/decisions?machines=1&counts=1")).decisions as Json[]).length).toBe(0);
+        // Decide's queue index (summary=1, built bare): the queue's cards in its order, the other computer's included.
+        const queue = (await get(port, "/api/inbox/decisions?machines=1&queue=1")).decisions as Json[];
+        const index = (await get(port, "/api/inbox/decisions?machines=1&queue=1&summary=1")).decisions as Json[];
+        expect(queue.length).toBe(6);
+        expect(index).toEqual(queue.map((d) => ({ id: d.id, thread: { id: d.thread.id } })));
       }
     } finally {
       studio.stop();
