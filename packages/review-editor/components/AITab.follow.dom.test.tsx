@@ -47,33 +47,42 @@ function render(messages: AIChatEntry[]): void {
   ));
 }
 
-/** Put the pane at `scrollTop` (of 1000 px, 300 tall) and the latest answer's end at 1000, then scroll. */
+// The pane is 300 px tall; the latest answer ends `end` px down its content,
+// which grows with every streamed word; the reader has scrolled `top` px.
+let end = 1000;
+let top = 0;
+
 function scrollTo(scrollTop: number): void {
+  top = scrollTop;
   const block = [...host!.querySelectorAll<HTMLElement>('[data-question-id]')].at(-1)!;
-  const pane = host!.querySelector<HTMLElement>('[data-question-id]')!.closest<HTMLElement>('[style*="overflow"]')!;
-  for (const [key, value] of Object.entries({ scrollHeight: 1000, clientHeight: 300, scrollTop })) {
-    Object.defineProperty(pane, key, { value, configurable: true });
-  }
+  const pane = block.closest<HTMLElement>('[style*="overflow"]')!;
   pane.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
-  block.getBoundingClientRect = () => ({ top: 900 - scrollTop, bottom: 1000 - scrollTop }) as DOMRect;
+  block.getBoundingClientRect = () => ({ top: 0, bottom: end - top }) as DOMRect;
   act(() => { pane.dispatchEvent(new Event('scroll')); });
 }
 
+function stream(messages: AIChatEntry[]): void {
+  end += 40;
+  render(messages);
+}
+
 test.skipIf(!hasDom)('a reader who scrolled up stays put while the answer streams, and is followed again at its end or on a new question', () => {
+  end = 1000;
   render([entry('q1', 'The')]);
   scrollTo(700);
   follows = 0;
-  render([entry('q1', 'The answer')]);
+  stream([entry('q1', 'The answer')]);
   expect(follows).toBe(1);
 
   scrollTo(200);
   follows = 0;
-  render([entry('q1', 'The answer grows')]);
-  render([entry('q1', 'The answer grows longer')]);
+  stream([entry('q1', 'The answer grows')]);
+  stream([entry('q1', 'The answer grows longer')]);
   expect(follows).toBe(0);
 
-  scrollTo(690);
-  render([entry('q1', 'The answer grows longer still')]);
+  // Back at the end, within a line of it.
+  scrollTo(end - 300 - 10);
+  stream([entry('q1', 'The answer grows longer still')]);
   expect(follows).toBe(1);
 
   scrollTo(200);
