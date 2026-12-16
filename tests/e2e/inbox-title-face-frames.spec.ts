@@ -158,10 +158,10 @@ test('a computer: opening, switching threads and a new picture move neither the 
       await page.waitForTimeout(2200);
       hold = false;
       // The one agent of this Inbox.
-      const session = /"session":"(ses_[^"]+)"/.exec(await (await fetch(`${url}/api/inbox/threads`)).text())?.[1];
+      const session = /"session":"([^"]+)"/.exec(await (await fetch(new URL('/api/inbox/threads', url))).text())?.[1];
       expect(session).toBeTruthy();
       const before = await page.locator('.ib-phead [data-title-face] .ib-mk').innerHTML();
-      const saved = await fetch(`${url}/api/inbox/agent-faces`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: session, face: load % 2 ? 'transparent' : 'totman' }) });
+      const saved = await fetch(new URL('/api/inbox/agent-faces', url), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ agent: session, face: load % 2 ? 'transparent' : 'totman' }) });
       expect(saved.status, await saved.clone().text()).toBe(200);
       await expect.poll(() => page.locator('.ib-phead [data-title-face] .ib-mk').innerHTML(), { timeout: 10_000 }).not.toBe(before);
       await page.waitForTimeout(800);
