@@ -1026,11 +1026,11 @@ for (const direction of ['laptop', 'studio']) {
 }
 
 for (const direction of ['laptop', 'studio']) {
-  test('a long coordinator chat on ' + direction + ' keeps the unread landing and the draft while history fills in', async ({ browser }) => {
+  test('a long coordinator chat on ' + direction + ' keeps the unread landing, a scroll to the end and the draft while history fills in', async ({ browser }) => {
     const [owner, reader] = direction === 'laptop' ? [laptop, studio] : [studio, laptop];
     const project = scratchProject(join(owner.root, 'src'), 'history');
     const session = 'ses-history-' + direction;
-    const report = (i: number) => 'Report ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(50);
+    const report = (i: number) => 'Report ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(i === 20 ? 2 : 50);
     const lead = await say(session, 'History', report(1), undefined, owner, project);
     for (let i = 2; i <= 20; i++) await say(session, 'History', report(i), lead, owner, project);
     const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'History', welcome: {} }, owner);
@@ -1046,12 +1046,21 @@ for (const direction of ['laptop', 'studio']) {
           let y = rows[0]!.getBoundingClientRect().top;
           let count = rows.length;
           let shift = 0;
+          let atBottom = false;
           const track = () => {
             const visible = document.querySelectorAll('[data-co-chat] .ib-message');
-            const top = visible[0]!.getBoundingClientRect().top;
+            const top = visible[atBottom ? visible.length - 1 : 0]!.getBoundingClientRect().top;
             if (visible.length > count) shift = Math.max(shift, Math.abs(top - y));
             y = top;
             count = visible.length;
+            if (!atBottom && count >= 7 && count < 20) {
+              // Jump to the short final report before all earlier messages are
+              // ready. The last report should stay in reach as they appear.
+              const body = document.querySelector('[data-co-chat] .ib-pbody')!;
+              body.scrollTop = body.scrollHeight;
+              atBottom = true;
+              y = visible[count - 1]!.getBoundingClientRect().top;
+            }
             if (count < 20) requestAnimationFrame(track);
             else document.documentElement.dataset.historyShift = String(shift);
           };
@@ -1073,6 +1082,7 @@ for (const direction of ['laptop', 'studio']) {
       await expect(rows.first()).toContainText('Report 1.');
       expect(Number(opening.historyShift)).toBeLessThan(2);
       await expect(box).toHaveValue('Keep this draft');
+      await expect(rows.last()).toBeInViewport();
     } finally {
       await view.close();
       await pressOn('/api/inbox/coordinators/' + made.coordinator.id + '/end', {}, owner);

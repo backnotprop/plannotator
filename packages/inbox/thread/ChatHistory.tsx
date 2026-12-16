@@ -1,4 +1,5 @@
 import { cloneElement, Component, isValidElement, startTransition, type HTMLAttributes, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { atEnd } from '../seenOnSight';
 import { whenIdle } from '../fileStage';
 
 interface Props {
@@ -73,7 +74,10 @@ export class ChatHistory extends Component<Props, State, Anchor> {
     const body = this.props.body.current;
     if (!body || !body.clientHeight) return null;
     const edge = body.getBoundingClientRect().top;
-    const row = [...body.querySelectorAll<HTMLElement>('[data-message-article]:not([inert])')].find(r => r.getBoundingClientRect().bottom > edge);
+    const rows = [...body.querySelectorAll<HTMLElement>('[data-message-article]:not([inert])')];
+    // At the end the person may already be pressing the latest attachment.
+    // Keep that report still even when part of the preceding row fits above it.
+    const row = body.scrollTop > 0 && atEnd(body) ? rows.at(-1) : rows.find(r => r.getBoundingClientRect().bottom > edge);
     return row ? { row, top: row.getBoundingClientRect().top, scroll: body.scrollTop } : null;
   }
 
