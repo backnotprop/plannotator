@@ -129,7 +129,7 @@ interface WorkState {
 const leftRef = (place: BoatPlace) => `refs/plannotator/uncommitted/${place.launchId}`;
 /** Where commits of its that are not on its own branch are kept, by the name of the branch they are on there. */
 const besideRef = (place: BoatPlace, name: string) => `refs/plannotator/branches/${place.launchId}/${name.replace(/[^A-Za-z0-9._-]+/g, "-").replace(/\.{2,}|^[.-]+|\.(?:lock)?$/g, "-")}`;
-/** The branches an agent's repository has (`<commit> <name>` a line), those that hold nothing but what a remote has left out. */
+/** The branches an agent's repository has (`<commit> <name>` a line, `HEAD` for a commit it is on without one), those that hold nothing but what a remote has left out. */
 const tipsOf = (side: { tips?: string }): Map<string, string> => new Map((side.tips ?? "").split("\n").flatMap((line) => (SHA.test(line.split(" ")[0]!) ? [[line.slice(line.indexOf(" ") + 1), line.split(" ")[0]!] as const] : [])));
 
 export interface LaunchBoatWorkOptions {
@@ -674,7 +674,7 @@ function bringScript(o: { w: string; d: string; mode: Mode; format: string; expe
   const e = o.expect;
   // With a branch of its own every branch there counts, or commits on one it is not on now would be lost with its machine.
   const tips = o.own
-    ? `tips=$(g for-each-ref --format='%(objectname) %(refname:lstrip=2)' refs/heads/ | while read -r sha name; do if [ "$name" = ${q(o.own)} ] || [ -n "$(g rev-list -1 "$sha" --not --remotes 2>/dev/null)" ]; then echo "$sha $name"; fi; done)`
+    ? `tips=$(g for-each-ref --format='%(objectname) %(refname:lstrip=2)' refs/heads/ | while read -r sha name; do if [ "$name" = ${q(o.own)} ] || [ -n "$(g rev-list -1 "$sha" --not --remotes 2>/dev/null)" ]; then echo "$sha $name"; fi; done; if [ -z "$branch" ] && [ -n "$head" ] && [ -n "$(g rev-list -1 "$head" --not --remotes 2>/dev/null)" ]; then echo "$head HEAD"; fi)`
     : `tips=`;
   return [
     machinePrelude(o.w, o.d, o.mode),
@@ -1020,6 +1020,18 @@ function landingOf(options: LandingOptions) {
     throw lastError instanceof Error ? lastError : new Error("The agent's work could not come into the folder.");
   }
 
+  /** A worktree here is in the middle of a rebase of this branch: its HEAD is detached then, so git names no worktree for the branch, yet it moves the branch at the end. */
+  async function rebasing(ours: Folder, ref: string): Promise<boolean> {
+    const common = await ours.person(["rev-parse", "--path-format=absolute", "--git-common-dir"]);
+    const trees = join(common, "worktrees");
+    return [common, ...(existsSync(trees) ? readdirSync(trees).map((name) => join(trees, name)) : [])].some((dir) =>
+      ["rebase-merge", "rebase-apply"].some((kind) => {
+        const file = join(dir, kind, "head-name");
+        return existsSync(file) && readFileSync(file, "utf8").trim() === ref;
+      }),
+    );
+  }
+
   /**
    * The same for an agent with a branch of its own: its commits are that branch here, whatever it calls the one it is on,
    * also when it rewrote them. A branch someone here moved elsewhere meanwhile stays theirs; the agent's is kept beside it.
@@ -1035,14 +1047,16 @@ function landingOf(options: LandingOptions) {
     const tips = tipsOf(M);
     const tip = tips.get(own) ?? null;
     const to = !tip || M.branch === own || (M.head && (await holds(M.head, tip))) ? M.head : tip;
-    const moved = !!to && to !== st.took;
+    // Somebody here went on from it already (it landed before this Inbox could write that down): nothing to move.
+    const there = !!to && !!cur && cur !== st.here.head && (await holds(cur, to));
+    const moved = !!to && to !== st.took && !there;
     const left = M.tree !== (await ours.treeOf(M.head));
     // It goes on from what is here, or it rewrote what it had itself put here: in the repository it was given, not in one made anew.
     let aside = moved && !!cur && !(await holds(to, cur)) && (strange || cur !== st.here.head || cur !== st.took);
     // Commits of its on other branches, or on none: kept by their name, since only its own branch comes back as one.
     const before = tipsOf(st.there);
     const others: [name: string, sha: string][] = [];
-    for (const [name, sha] of [...tips, ...(M.head && !M.branch ? [["HEAD", M.head] as const] : [])])
+    for (const [name, sha] of tips)
       if (name !== own && sha !== before.get(name) && sha !== st.there.head && !(to && (await holds(to, sha)))) others.push([name, sha]);
     const kept = to && to !== M.head ? to : M.wip;
     const wants = [moved ? to : null, left || aside ? M.wip : null, ...others.map(([, sha]) => sha)].filter(isSha);
@@ -1053,9 +1067,24 @@ function landingOf(options: LandingOptions) {
     if (wants.length) await put(wants);
     if (moved && !aside && cur !== to) {
       // Checked out somewhere here, it moves as a merge there would, or not at all: never over somebody's files, an ignored one included.
-      const where = cur ? await ours.person(["for-each-ref", "--format=%(worktreepath)", ref]) : "";
-      if (!where) await ours.person(["update-ref", "--create-reflog", "-m", "plannotator: the agent's commits", ref, to, cur ?? "0".repeat(to.length)]);
-      else if (!(await git(["-C", where, "-c", "merge.autoStash=false", "merge", "--ff-only", "--no-overwrite-ignore", "-q", to]).then(() => true, () => false))) {
+      // A lock is somebody's git at work: waited for, then for longer (`WorkKept`), never taken for a change of theirs.
+      const move = async (): Promise<boolean> => {
+        for (let tries = 0; ; tries++) {
+          if (cur && (await rebasing(ours, ref))) return false;
+          const where = cur ? await ours.person(["for-each-ref", "--format=%(worktreepath)", ref]) : "";
+          try {
+            if (where) await git(["-C", where, "-c", "merge.autoStash=false", "merge", "--ff-only", "--no-overwrite-ignore", "-q", to]);
+            else await ours.person(["update-ref", "--create-reflog", "-m", "plannotator: the agent's commits", ref, to, cur ?? "0".repeat(to.length)]);
+            return true;
+          } catch (error) {
+            if (!(error instanceof GitError)) throw error;
+            if (!/index\.lock|Unable to create .*\.lock/i.test(error.stderr)) return false;
+            if (tries >= 5) throw new WorkKept(`git is busy in ${where || place.here}`);
+            await Bun.sleep(100 * (tries + 1));
+          }
+        }
+      };
+      if (!(await move())) {
         aside = true;
         await put([kept]);
       }
@@ -1080,7 +1109,7 @@ function landingOf(options: LandingOptions) {
     const { left: _before, ...rest } = st;
     save(place, {
       ...rest,
-      here: { head: moved && !aside ? to : st.here.head, branch: own, tree: M.tree },
+      here: { head: (moved && !aside) || there ? to : st.here.head, branch: own, tree: M.tree },
       there: { ...M },
       took: to ?? st.took,
       ...(left ? { left: true as const } : {}),
@@ -1314,10 +1343,10 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
    */
   const ownStart = async (ours: Folder, place: BoatPlace, found: WorkState | null): Promise<Side | null> => {
     const branch = place.branch!;
-    if (found?.own && found.there.head) {
+    if (found?.own && found.took) {
       const { head, tree } = found.there;
-      // It ended on a commit that lacks some of its branch: the branch goes on, and what lay uncommitted on the other is kept.
-      if (!found.took || (await spawnGit(["--git-dir", ours.dir, "merge-base", "--is-ancestor", found.took, head], { ok: [1] })).code === 0) return { head, branch, tree };
+      // It ended on a commit that lacks some of its branch, or on none: the branch goes on, and what lay uncommitted there is kept.
+      if (head && (await spawnGit(["--git-dir", ours.dir, "merge-base", "--is-ancestor", found.took, head], { ok: [1] })).code === 0) return { head, branch, tree };
       if (found.left) await ours.person(["update-ref", besideRef(place, "uncommitted"), leftRef(place)]);
       return { head: found.took, branch, tree: await ours.treeOf(found.took) };
     }
@@ -1340,12 +1369,17 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       .run(
         [
           `cd ${q(place.there)}`,
-          `u=$(git remote get-url origin 2>/dev/null) || exit 0`,
+          `u=$(git config --get remote.origin.url) || exit 0`,
           `t=""; command -v timeout >/dev/null && t="timeout 15"`,
-          `if e=$(GIT_TERMINAL_PROMPT=0 $t git -c core.hooksPath=/dev/null push --dry-run origin HEAD:refs/heads/plannotator-push-check 2>&1 </dev/null); then exit 0; fi`,
+          `try() { GIT_TERMINAL_PROMPT=0 $t git -c core.hooksPath=/dev/null "$@" push --dry-run origin HEAD:refs/heads/plannotator-push-check 2>&1 </dev/null; }`,
+          // It can, or nobody answers (124): the start doesn't wait a second time.
+          `e=$(try); case $? in 0|124) exit 0;; esac`,
+          // A sign-in only GitHub's own command has (a token in boat's environment): git there uses it from now on, in this repository.
+          `gh='!gh auth git-credential'`,
+          `case "$u" in https://github.com/*) if command -v gh >/dev/null && try -c "credential.helper=$gh" >/dev/null; then git config credential.helper "$gh"; exit 0; fi;; esac`,
           `printf '%s\\n%s\\n' "$u" "$e"`,
         ].join("\n"),
-        30,
+        45,
       )
       .catch(() => "");
     const [url = "", ...said] = out.split("\n");
@@ -1354,7 +1388,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     return host === "github.com" ? "GitHub" : host;
   };
   /** What the agent is told once, before its first turn, and the thread when it can't push. */
-  const introOf = async (place: BoatPlace, own: string | null): Promise<string | null> => {
+  const introOf = async (place: BoatPlace, own: string | null, again: boolean): Promise<string | null> => {
     const refused = await refusedPush(place);
     if (refused)
       options.say?.(
@@ -1365,10 +1399,10 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     const said: string[] = [];
     if (own)
       said.push(
-        `You work on a branch of your own, \`${own}\`, made from the last commit of the project's checkout. Changes there that were not committed are not here. ` +
+        `You work on a branch of your own, \`${own}\`${again ? ". This is a new machine, with your work as it last came back from the one before. " : ", made from the last commit of the project's checkout. Changes there that were not committed are not here. "}` +
           `Commit what you hand over: after each turn your commits come back to that repository as this branch. Nothing of yours goes into the checkout itself, and what you leave uncommitted reaches nobody.`,
       );
-    if (refused) said.push(`This machine can't push to ${refused}, and can't fetch there what is private. Don't try: say what has to be pushed or merged, and somebody with access does it.`);
+    if (refused) said.push(`This machine has no sign-in that may push to ${refused}, or fetch there what is private. Say what has to be pushed or merged, and somebody with access does it.`);
     return said.join("\n\n") || null;
   };
 
@@ -1461,7 +1495,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     save(place, next);
     // A machine new to it: what it can't do there is known before its first turn, not from a command that fails later.
     if (!st && next.mode === "git" && now.head) {
-      next.intro = await introOf(place, next.own ?? null);
+      next.intro = await introOf(place, next.own ?? null, !!found?.own);
       if (next.intro) save(place, next);
     }
     return tellOf(next);

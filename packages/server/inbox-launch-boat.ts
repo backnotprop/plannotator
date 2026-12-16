@@ -42,9 +42,9 @@ export interface BoatPlace {
   gone?: true;
 }
 
-/** An agent's own branch, by its thread's name: the launch's last characters keep two of one name apart. */
+/** An agent's own branch, by its thread's name: the launch's last characters keep two of one name apart. No slash: a branch `boat` would be in its way. */
 export const boatBranch = (name: string | null, launchId: string): string =>
-  `boat/${(name ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48).replace(/^-+|-+$/g, "") || "agent"}-${launchId.slice(-4).toLowerCase()}`;
+  `boat-${(name ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48).replace(/^-+|-+$/g, "") || "agent"}-${launchId.slice(-4).toLowerCase()}`;
 
 /** A key by a name that says nothing of it. */
 export const boatKeyMark = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 16);

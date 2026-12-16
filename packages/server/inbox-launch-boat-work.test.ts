@@ -826,6 +826,92 @@ test("a branch of its own: the agent makes its repository anew, and is told when
   expect(sh(here, "git log --format=%s -1 boat/fix-0001")).toBe("v1");
 });
 
+test("a branch of its own, in use here while work lands: a rebase of it is not pulled from under, a short lock is waited for, a landing written down late is no clash", async () => {
+  const w = await world();
+  const here = project();
+  const said: string[] = [];
+  const work = createLaunchBoatWork({ machine: (id) => boatMachine(id, FAKE_BOAT_KEY, w.boat.fetch), say: (_place, _key, words) => void said.push(words) });
+  const p = { ...(await w.place(here)), branch: "boat-fix-0001" };
+  await work.send(p);
+  p.onBoat("printf 'agent\\n' > a.txt && git commit -qam c1");
+  const unwritten = readFileSync(join(p.dir, "work.json"));
+  await work.bring(p);
+  const beside = join(temp("beside"), "wt");
+  sh(here, `git worktree add -q '${beside}' boat-fix-0001`);
+  // The Inbox was killed right after the branch moved, and somebody went on from there.
+  writeFileSync(join(p.dir, "work.json"), unwritten);
+  sh(beside, "printf 'p\\n' > person.txt && git add -A && git commit -qm person");
+  await work.bring(p);
+  expect(sh(here, "git log --format=%s -2 boat-fix-0001")).toBe("person\nc1");
+  expect(said.filter((words) => words.includes("boat-fix-0001"))).toEqual([]);
+  sh(beside, "git reset -q --hard HEAD~1");
+
+  const lock = sh(beside, "git rev-parse --path-format=absolute --git-path index.lock");
+  writeFileSync(lock, "");
+  setTimeout(() => rmSync(lock, { force: true }), 400);
+  p.onBoat("printf 'c2\\n' > b.txt && git add -A && git commit -qm c2");
+  await work.bring(p);
+  expect(sh(beside, "git log --format=%s -1; cat b.txt")).toBe("c2\nc2");
+
+  sh(beside, "git switch -qc other feat && printf 'main\\n' > a.txt && git commit -qam m1 && git switch -q boat-fix-0001 && git rebase other >/dev/null 2>&1 || true");
+  p.onBoat("printf 'c3\\n' > b.txt && git commit -qam c3");
+  await work.bring(p);
+  sh(beside, "printf 'both\\n' > a.txt && git add a.txt && GIT_EDITOR=true git rebase --continue");
+  expect(sh(here, "git log --format=%s -3 boat-fix-0001")).toBe("c2\nc1\nm1");
+  expect(sh(here, `git show refs/plannotator/kept/${p.launchId}/1:b.txt`)).toBe("c3");
+});
+
+test("a branch of its own: a look at origin's commits says nothing, and an orphan branch with no commit loses nothing with its machine", async () => {
+  const w = await world();
+  const here = project();
+  const origin = join(temp("origin"), "o.git");
+  sh(here, `git clone -q --bare . '${origin}'`);
+  const other = join(temp("other"), "c");
+  sh(root, `git clone -q '${origin}' '${other}' && cd '${other}' && printf 'z\\n' > z.txt && git add -A && git commit -qm newer && git push -q`);
+  const p = { ...(await w.place(here)), branch: "boat-fix-0001" };
+  await w.work.send(p);
+  p.onBoat("printf '1\\n' > n.txt && git add -A && git commit -qm mine");
+  await w.work.bring(p);
+  p.onBoat(`git remote add origin 'file://${origin}' && git fetch -q origin && git checkout -q --detach origin/feat`);
+  await w.work.bring(p);
+  expect(sh(here, "git log --format=%s -1 boat-fix-0001; git for-each-ref refs/plannotator/branches")).toBe("mine");
+  p.onBoat("git checkout -q --orphan fresh");
+  await w.work.bring(p);
+  const lost = await w.place(here);
+  const next = { ...p, machine: lost.machine, there: lost.there, onBoat: lost.onBoat };
+  const words = await w.work.send(next);
+  expect(words).toContain("This is a new machine");
+  expect(words).not.toContain("made from the last commit");
+  next.onBoat("printf '2\\n' > m.txt && git add -A && git commit -qm after");
+  await w.work.bring(next);
+  expect(sh(here, "git log --format=%s -2 boat-fix-0001")).toBe("after\nmine");
+});
+
+test("a sign-in only GitHub's own command has there: git pushes with it, and nothing is said", async () => {
+  const bin = temp("bin");
+  writeFileSync(join(bin, "gh"), "#!/bin/sh\n[ \"$3\" = get ] && printf 'username=x\\npassword=stand-in\\n'\nexit 0\n");
+  chmodSync(join(bin, "gh"), 0o755);
+  const line = (text: string) => (text.length + 4).toString(16).padStart(4, "0") + text;
+  const advert = `${line("# service=git-receive-pack\n")}0000${line(`${"0".repeat(40)} capabilities^{}\0report-status delete-refs ofs-delta\n`)}0000`;
+  const host = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: (req) => (req.headers.get("authorization") ? new Response(advert, { headers: { "Content-Type": "application/x-git-receive-pack-advertisement" } }) : new Response("", { status: 401, headers: { "WWW-Authenticate": "Basic" } })) });
+  cleanup.push(() => void host.stop(true));
+  const boat = await fakeBoat({ path: `${bin}:${process.env.PATH}` });
+  cleanup.push(boat.stop);
+  const said: string[] = [];
+  const work = createLaunchBoatWork({ machine: (id) => boatMachine(id, FAKE_BOAT_KEY, boat.fetch), say: (_place, _key, words) => void said.push(words) });
+  const here = project();
+  sh(here, "git remote add origin git@github.com:acme/ledger.git");
+  const machine = await boatAccount(FAKE_BOAT_KEY, boat.fetch, () => Bun.sleep(5)).make("m");
+  const home = realpathSync(boat.machines.get(machine)!.home);
+  const there = `${home}/project`;
+  // github.com is the stand-in there: no request leaves this computer, and `gh` is ours.
+  writeFileSync(join(home, ".gitconfig"), `[url "http://127.0.0.1:${host.port}/"]\n\tinsteadOf = https://github.com/\n`);
+  const words = await work.send({ launchId: "lnc_gh", machine, here, there, dir: temp("launch"), branch: "boat-fix-0001" });
+  expect(words).not.toContain("no sign-in");
+  expect(said.filter((one) => one.includes("push"))).toEqual([]);
+  expect(sh(there, "git config credential.helper")).toBe("!gh auth git-credential");
+});
+
 test("a machine that can't push: the agent and its thread hear it before the first turn; one nobody could ask says nothing", async () => {
   const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("", { status: 401, headers: { "WWW-Authenticate": "Basic" } }) });
   cleanup.push(() => void refusing.stop(true));
@@ -835,11 +921,11 @@ test("a machine that can't push: the agent and its thread hear it before the fir
   const here = project();
   sh(here, `git remote add origin http://127.0.0.1:${refusing.port}/acme/ledger.git`);
   const own = { ...(await w.place(here)), branch: "boat/fix-0001" };
-  expect(await work.send(own)).toContain("This machine can't push to 127.0.0.1");
+  expect(await work.send(own)).toContain("no sign-in that may push to 127.0.0.1");
   expect(said.filter((words) => words.includes("can't push"))).toEqual(["This agent can't push to 127.0.0.1: its boat machine has no sign-in that may. What it commits comes back to this computer as the branch `boat/fix-0001`."]);
   // In the person's folder it hears only that.
   const words = await work.send(await w.place(here));
-  expect(words).toContain("can't push");
+  expect(words).toContain("no sign-in that may push");
   expect(words).not.toContain("branch of your own");
   await refusing.stop(true);
   expect(await work.send(await w.place(here))).toBeNull();

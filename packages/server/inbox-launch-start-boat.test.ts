@@ -301,7 +301,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     await answered(thread, "From the coordinator COORD1");
     // On a branch of its own, which it was told of with its first words, without what others left uncommitted.
     const { id, boat_branch: branch } = launchOf(thread);
-    expect(branch).toMatch(/^boat\/rounding-[a-z0-9]{4}$/);
+    expect(branch).toMatch(/^boat-rounding-[a-z0-9]{4}$/);
     expect(started.json.json.branch).toBe(branch);
     expect(fake.turnTexts().find((text) => text.includes("COORD1"))).toContain(`\`${branch}\``);
     const there = join(boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine)!.home, "ledger");
@@ -309,7 +309,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     // Its commit comes back as that branch after a turn; the checkout is as it was.
     git(there, "echo two > a.txt && git commit -qam 'Round to cents'");
     expect((await windowPost(studio, `/api/inbox/messages/${thread}/reply`, { words: "Go on COORD2", idempotency_key: "coord-2" })).status).toBe(200);
-    await waitFor("its commit is on its branch", () => git(project.root, "git for-each-ref --format='%(refname:short) %(subject)' refs/heads/boat") === `${branch} Round to cents`, 20_000);
+    await waitFor("its commit is on its branch", () => git(project.root, "git for-each-ref --format='%(refname:short) %(subject)' 'refs/heads/boat-*'") === `${branch} Round to cents`, 20_000);
     expect(git(project.root, "git symbolic-ref --short HEAD && git status --porcelain && cat a.txt")).toBe("main\n?? somebodys.txt\none");
     // A kind boat doesn't run is refused with why, before anything is written.
     const pi = await command({ verb: "start", agent: "pi", project: "ledger", name: "Nope", body: "Never", in: "boat" });
