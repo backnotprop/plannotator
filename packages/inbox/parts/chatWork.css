@@ -33,7 +33,7 @@
 
 .ib-cw-pos { z-index: 80; outline: none; }
 .pn-inbox .ib-cw {
-  --cw-face: color-mix(in oklab, var(--foreground) 3%, var(--secondary)); --cw-quiet: color-mix(in oklab, var(--foreground) 62%, var(--card)); --cw-soft: color-mix(in oklab, var(--foreground) 7%, transparent);
+  --cw-face: color-mix(in oklab, var(--foreground) 11%, var(--card)); --cw-quiet: color-mix(in oklab, var(--foreground) 62%, var(--card)); --cw-soft: color-mix(in oklab, var(--foreground) 7%, transparent);
   box-sizing: border-box; width: 460px; max-width: var(--available-width, calc(100vw - 20px)); max-height: min(var(--available-height, 80vh), 640px); overflow-y: auto; overscroll-behavior: contain;
   padding: 20px 20px 14px; border-radius: 18px; outline: none; background: var(--cw-face); color: var(--foreground); font-size: var(--ib-fs-14, 14px); line-height: 22px;
   box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 12%, transparent), 0 18px 50px -10px rgb(0 0 0 / .5), 0 3px 10px rgb(0 0 0 / .16);
@@ -70,6 +70,8 @@
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   [data-co-chat] { --co-line: 36px; }
+  /* No wider than the foot's own 8 px: with the keyboard up the foot scrolls, and would slide sideways by the rest. */
+  .pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip::before { inset-inline: -8px; }
   .pn-inbox .ib-cw { width: calc(100vw - 24px); }
   .pn-inbox button.ib-cw-row { min-height: 44px; }
   .pn-inbox button.ib-cw-wait { position: relative; }

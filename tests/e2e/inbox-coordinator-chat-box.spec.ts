@@ -76,10 +76,12 @@ async function start(name: string): Promise<Machine> {
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({
     experimental: { coordinator: true }, inboxLaunch: { enabled: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN },
-    theme: { mode: 'system', light: 'plannotator', dark: 'kanagawa-wave' }, inboxTextSize: 14,
+    // The laptop's window wears the theme a fresh Inbox has: its `--secondary` is a bright teal.
+    theme: { mode: 'system', light: 'plannotator', dark: name === 'Laptop' ? 'plannotator' : 'kanagawa-wave' }, inboxTextSize: 14,
   }));
   const env: Record<string, string> = {
     PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_MACHINE_NAME: name,
+    PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_LAUNCH_PATH: `${bin}:/usr/bin:/bin`,
     PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0',
     PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
   };
@@ -208,6 +210,8 @@ async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   await expect(panel).not.toContainText('bun run');
   await expect(panel.locator('[data-step-status]')).toHaveText([/flips/, /Goals/, /Pick/, /Permission/, /Release/]);
   await expect(panel).toBeInViewport({ ratio: 1 });
+  await expectReadable(panel);
+  await expectReadable(pane.locator('.ib-pfoot .ib-rbox'));
   return panel;
 }
 
@@ -235,9 +239,25 @@ async function expectWholeEdge(page: Page, pane: Locator): Promise<void> {
   });
   expect(seen).toMatchObject({ corners: true, face: true });
   expect(seen.room).toBeGreaterThanOrEqual(1);
+  expect(await pane.locator('.ib-pfoot').evaluate((foot) => { foot.scrollLeft = 200; return foot.scrollLeft; }), 'px the foot slides sideways').toBe(0);
   await shoot(page, '7-phone-keyboard');
   await keyboard(false);
   await fieldOf(pane).blur();
+}
+
+/** The words on a surface can be read on it, in whichever theme the window wears. */
+async function expectReadable(surface: Locator): Promise<void> {
+  const contrast = await surface.evaluate((el) => {
+    const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const light = (color: string) => {
+      ink.clearRect(0, 0, 1, 1); ink.fillStyle = color; ink.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...ink.getImageData(0, 0, 1, 1).data].slice(0, 3).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const [a, b] = [light(getComputedStyle(el).color), light(getComputedStyle(el).backgroundColor)].sort((x, y) => y - x);
+    return (a! + 0.05) / (b! + 0.05);
+  });
+  expect(contrast).toBeGreaterThan(7);
 }
 
 test.describe.configure({ mode: 'serial' });

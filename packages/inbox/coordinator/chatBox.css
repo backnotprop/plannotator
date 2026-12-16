@@ -84,8 +84,8 @@
 .ib-chat-voice:not(:has(.ib-vline)) { display: none; }
 
 /* A coordinator's box (the owner's pick "A · Line above", 2026-12-15): one calm raised surface, one line high until the
-   message needs more. Words, pictures and the plus share one left edge, 20 px in. */
-.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: color-mix(in oklab, var(--foreground) 3%, var(--secondary)); --chat-edge: 20px; border-radius: 27px; }
+   message needs more. Its face comes from the card: `--secondary` is a bright accent in some themes (plannotator, soft-pop). Words, pictures and the plus share one left edge, 20 px in. */
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: color-mix(in oklab, var(--foreground) 11%, var(--card)); --chat-edge: 20px; border-radius: 27px; }
 :root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: var(--card); }
 :root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) {
   border: 0; background: var(--chat-face); transition: box-shadow 140ms ease-out;
