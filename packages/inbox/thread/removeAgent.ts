@@ -7,7 +7,7 @@
 import { InboxApiError, InboxHeldError } from '../api';
 import type { InboxToastModel } from '../components/Toast';
 import { postRemoveAgent, postUndoRemoveAgent } from '../data/actions/removeAgent';
-import type { RecipientRow } from '../replyRecipients';
+import { aimable, type RecipientRow } from '../replyRecipients';
 import type { SessionLabels } from '../sessionLabels';
 import { recipientNames } from './recipientNames';
 
@@ -57,8 +57,10 @@ export function removeAgentAction(host: RemoveAgentHost) {
     let changedPick = false;
     if (before?.includes(row.session)) {
       const rest = before.filter((id) => id !== row.session);
-      const others = host.rows.filter((r) => r.session !== row.session && r.alone !== false && !r.start);
-      const next = rest.length > 0 ? rest : [...others.filter((r) => r.state === 'live'), ...others].map((r) => r.session).slice(0, 1);
+      const alone = (id: string) => host.rows.find((r) => r.session === id)?.alone !== false;
+      const others = host.rows.filter((r) => r.session !== row.session && r.alone !== false && !r.start && !r.adds);
+      // Led by one that can take the reply alone (Thread.tsx's Send opens the list for any other lead).
+      const next = aimable(rest, alone) ?? [...[...others.filter((r) => r.state === 'live'), ...others].map((r) => r.session).slice(0, 1), ...rest];
       if (next.length > 0) {
         host.aim(next);
         changedPick = true;
