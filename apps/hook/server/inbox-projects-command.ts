@@ -9,6 +9,7 @@
 
 import { inboxEnsureFailedWords, type InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import { runInboxCommand } from "./inbox-cli/run";
+import { inboxToolCall } from "./inbox-cli/tool";
 import { localRouteFetch, type InboxRouteFetch } from "./inbox-route-fetch";
 import { writeWholeToStdout } from "./write-whole-stdout";
 
@@ -27,6 +28,9 @@ export interface ProjectsCommandDeps {
   /** Tests: how long one request, and a list's wait for the repositories, may take. */
   timeoutMs?: number;
   tidyWaitMs?: number;
+  /** Where an agent tool call runs from (its project and files), and the shell's environment. Default: this process's. */
+  cwd?: string;
+  env?: Record<string, string | undefined>;
   /** A paired cloud agent's way to the person's Inbox (inbox-call-command.ts `inboxPairedRouteFetch`), in place of this computer's. */
   fetchRoute?: InboxRouteFetch;
 }
@@ -37,12 +41,12 @@ export function runInboxProjectsCommand(argv: readonly string[], deps: ProjectsC
 }
 
 /**
- * Run `plannotator inbox <noun> …` for a noun of the command table (projects, threads). Through a pairing only the
- * routes the agent door carries answer (inbox-agent-routes.ts): threads carries none, so a paired cloud agent is told so.
+ * Run `plannotator inbox <noun> …` for a noun of the command table. Through a pairing only the routes the agent door
+ * carries answer (inbox-agent-routes.ts): projects alone, so a paired cloud agent is told so for the others.
  */
 export function runInboxTableCommand(noun: string, argv: readonly string[], deps: ProjectsCommandDeps): Promise<number> {
-  if (noun === "threads" && deps.fetchRoute && !argv.some((arg) => arg === "--help" || arg === "-h")) {
-    const message = "plannotator inbox threads runs on the person's own computers, not through a pairing.";
+  if (noun !== "projects" && deps.fetchRoute && !argv.some((arg) => arg === "--help" || arg === "-h")) {
+    const message = `plannotator inbox ${noun} runs on the person's own computers, not through a pairing.`;
     (deps.err ?? ((text: string) => void process.stderr.write(text)))(deps.json ? `${JSON.stringify({ error: { code: "not_paired", message } })}\n` : `not_paired: ${message}\n`);
     return Promise.resolve(1);
   }
@@ -54,6 +58,7 @@ export function runInboxTableCommand(noun: string, argv: readonly string[], deps
     caller: deps.caller ?? (() => ({ ok: true, by: null })),
     ...(deps.tidyWaitMs !== undefined ? { tidyWaitMs: deps.tidyWaitMs } : {}),
     machines: !deps.fetchRoute,
+    ...(deps.fetchRoute ? {} : { tool: async (action: string, args: Record<string, unknown>, by: Record<string, string | true> | null) => inboxToolCall((await deps.ensureRunning()).port, deps.timeoutMs ?? REQUEST_TIMEOUT_MS, { cwd: deps.cwd ?? process.cwd(), env: deps.env ?? process.env }, action, args, by) }),
     route: async () => {
       if (deps.fetchRoute) return deps.fetchRoute;
       try {
