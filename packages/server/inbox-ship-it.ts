@@ -1,12 +1,11 @@
 /**
  * Ship it on a thread (core inbox-ship-it.ts; docs/agent-guides/inbox-ship.md, "Ship it on a thread"). Bun only.
  *
- * - `press`: the thread foot's Ship it. The instruction (`SHIP_IT_INSTRUCTION`) goes into the thread as the person's
- *   reply to its latest agent, as Reply's Send would, and the root gets `ship_it`. Pressed again while it ships, it
- *   sends nothing (another window, a phone): the first press stands.
- * - `react`: the ack route. A Ship it reaction on a message (core `isShipItReaction`): the press, once; its own words
- *   never go. A press that fails does not keep the reaction.
- * - `started`: New message's Ship it. The instruction rode the first message (inbox-compose.ts); only the record.
+ * - `press`: the reply box's `/ship`. The instruction (`SHIP_IT_INSTRUCTION`), after the person's words when they
+ *   wrote any after `/ship`, goes into the thread as the person's reply to its latest agent, as Reply's Send would, and
+ *   the root gets `ship_it`. Sent again while it ships (another window, a phone), the first one stands: only its words
+ *   go, as a plain reply. Only `/ship` starts it: a reaction or a reply saying "ship it" is a reply like any other.
+ * - `started`: New message's `/ship`. The instruction rode the first message (inbox-compose.ts); only the record.
  * - `stop`: the foot's Stop. The record goes null and the shipping session is told it is off (`SHIP_IT_STOP_LINE`).
  * - `report`: the agent's `thread_pulls` `ship`: `merged` archives the thread (the record stays as its trace),
  *   `stuck` gives it back to the person, `step` ends a stuck.
@@ -20,8 +19,8 @@
  * times there on its next tick.
  */
 import { SHIP_IT_INSTRUCTION, SHIP_IT_REMINDER, SHIP_IT_STOP_LINE, shipItAnswers } from "@plannotator/core/inbox-pull-handoff";
-import { inboxSectionWhileShipping, isShipItReaction, SHIP_IT_REMIND_MS, shipItNoteOf, shipItOn, shipItWaiting } from "@plannotator/core/inbox-ship-it";
-import { isInboxNote, type InboxListRow, type InboxMessage, type InboxReaction, type InboxShipIt } from "@plannotator/core/inbox-types";
+import { inboxSectionWhileShipping, SHIP_IT_REMIND_MS, shipItNoteOf, shipItOn, shipItWaiting } from "@plannotator/core/inbox-ship-it";
+import { isInboxNote, type InboxListRow, type InboxMessage, type InboxShipIt } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -32,7 +31,7 @@ const TICK_MS = 30_000;
 export const SHIP_IT_ENDED_TEXT = "The agent's session ended.";
 export const SHIP_IT_NO_AGENT_TEXT = "No agent is attached to this thread.";
 
-type Store = Pick<InboxStore, "message" | "ackMessage" | "threadMessageIds" |"questionsOf" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
+type Store = Pick<InboxStore, "message" | "threadMessageIds" |"questionsOf" | "sendReply" | "sendMessage" | "setShipIt" | "tellShip" | "resolveThread" | "isThreadMember" | "listRows">;
 
 export interface InboxShipItDeps {
   store: Store;
@@ -70,34 +69,20 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     return false;
   };
 
-  const press = (threadId: string, idempotencyKey: string): InboxShipIt => {
+  const press = (threadId: string, idempotencyKey: string, said = ""): InboxShipIt => {
     const root = rootOf(threadId);
-    if (shipItOn(root.ship_it)) return root.ship_it;
     const answered = [...messages(threadId)].reverse().find((m) => m.author.kind === "agent") ?? root;
-    const { reply } = store.sendReply(answered.id, { words: SHIP_IT_INSTRUCTION, questions: [], idempotency_key: idempotencyKey });
+    if (shipItOn(root.ship_it)) {
+      if (said) store.sendReply(answered.id, { words: said, questions: [], idempotency_key: idempotencyKey });
+      return root.ship_it;
+    }
+    const { reply } = store.sendReply(answered.id, { words: said ? `${said}\n\n${SHIP_IT_INSTRUCTION}` : SHIP_IT_INSTRUCTION, questions: [], idempotency_key: idempotencyKey });
     const by = answered.author.kind === "agent" ? answered.author : null;
     const to = reply.to ?? (by ? { host: by.host, session: by.session } : (root.to ?? null));
     const shipIt: InboxShipIt = { at: reply.created_at, agent: { host: to?.host ?? null, session: to?.session ?? null }, instruction_id: reply.id };
     store.setShipIt(threadId, shipIt);
     shipping.add(threadId);
     return shipIt;
-  };
-
-  /**
-   * The person's 👍 or reaction on a message (the ack route): a Ship it one ships the thread as the press does (nothing
-   * while it ships). A press that fails puts the reaction back as it was and throws: it did not go through.
-   */
-  const react = (messageId: string, reaction: InboxReaction | null | undefined): ReturnType<typeof store.ackMessage> => {
-    const was = store.message(messageId)?.ack;
-    const result = store.ackMessage(messageId, true, reaction);
-    if (!isShipItReaction(result.message.ack?.reaction) || result.message.ack?.settled_seq != null) return result;
-    try {
-      press(result.message.thread_id, crypto.randomUUID());
-    } catch (cause) {
-      store.ackMessage(messageId, !!was, was ? (was.reaction ?? null) : undefined);
-      throw cause;
-    }
-    return result;
   };
 
   const started = (first: InboxMessage): void => {
@@ -204,14 +189,17 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
     timer = null;
   };
 
-  return { press, react, started, stop, report, tick, row, resume, close };
+  return { press, started, stop, report, tick, row, resume, close };
 }
 
 export type InboxShipItControl = ReturnType<typeof createInboxShipIt>;
 
 const SHIP_IT_PATH = /^\/api\/inbox\/threads\/([A-Za-z0-9_-]{1,80})\/ship-it$/;
 
-/** `POST /api/inbox/threads/:id/ship-it` `{ on, idempotency_key }`: Ship it (`on: true`) or Stop (`false`); answers `{ ship_it }`. */
+/**
+ * `POST /api/inbox/threads/:id/ship-it` `{ on, idempotency_key, words? }`: `/ship` (`on: true`, `words` what followed it)
+ * or Stop (`false`); answers `{ ship_it, words }`, `words: true` once the words went (an Inbox before them leaves it out).
+ */
 export async function shipItRoute(req: Request, path: string, shipIt: InboxShipItControl, store: Pick<InboxStore, "message">, readBody: (req: Request) => Promise<Record<string, unknown>>, serverSession: string): Promise<Response | null> {
   const match = SHIP_IT_PATH.exec(path);
   if (!match) return null;
@@ -224,7 +212,8 @@ export async function shipItRoute(req: Request, path: string, shipIt: InboxShipI
     if (body.on) {
       const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
       if (!key) throw new InboxError("validation_error", "idempotency_key: required.", { field: "idempotency_key" });
-      return Response.json({ ship_it: shipIt.press(threadId, key) });
+      const words = typeof body.words === "string" ? body.words.trim() : "";
+      return Response.json({ ship_it: shipIt.press(threadId, key, words), words: true });
     }
     shipIt.stop(threadId);
     return Response.json({ ship_it: store.message(threadId)?.ship_it ?? null });
