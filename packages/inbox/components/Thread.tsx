@@ -276,7 +276,7 @@ import { inboxThreadMentions, replyWordsWithMentions } from '../threadMentions';
 import { labelledAuthorName } from '../parts/AuthorName';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import { useNextChatDraft } from '../coordinator/useNextChatDraft';
-import { useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
+import { enterSendsIn, useCoordinatorReplyNames } from '../coordinator/coordinatorReplyNames';
 
 export { AckPill, MessageBody, routeSendAnnotations, sendTargetsOf, type SendTarget };
 
@@ -431,7 +431,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
    * they are acted on. The stamp and writing indicators follow the field separately.
    */
   const [replyOpen, setBoxOpen] = useState(false);
-  const boxOpen = coordinatorChat || replyOpen;
+  const boxOpen = coordinatorChat || replyOpen, chatEnter = enterSendsIn(coordinatorChat);
   /** A save of this window's landed: the box takes the draft's files (set below, once the tiles exist). */
   const takeMergedFiles = useRef<(threadId: string, draft: InboxReplyDraft, wanted: readonly string[]) => void>(() => {});
   /** Only another window changed the words: the box takes them (set below, once the tiles exist); what it did. */
@@ -3813,7 +3813,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             quote: quote && quotedMessage ? { message: quotedMessage, words: quote.words, onRemove: () => setQuote(null) } : null,
             onLateVoice,
             onSend: () => void pressSend({ stayFull: true }),
-            sending,
+            sending, enterSends: chatEnter,
             canSend: !voice.others.busy && (hasWords || picksCount > 0 || records.length > 0 || draftActions.length > 0 || (box.open && replyFiles.files.some(sendable)) || draftPastes > 0),
             picks: picksCount,
             annotations: records.length,
@@ -4458,7 +4458,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // The same controls beside the field in chats and beside Reply in ordinary threads.
   const footTools = (
     <>
-      {ackOffered && !boxAway.away && !waiting && !planWaiting && !draftKept && (!coordinatorChat || (!chatReady && !quote && !voice.busy)) && (
+      {ackOffered && !coordinatorChat && !boxAway.away && !waiting && !planWaiting && !draftKept && (
         <ReactionTray
           messageId={ackTarget!.id} agent={authors.nameOf(ackTarget!)} phone={phone}
           on={ackOn} current={ackTarget!.ack?.reaction ?? null}
@@ -4531,7 +4531,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       return false;
     },
     escape: () => (route.open ? routeBack : setAside)(),
-    close: setAside, discard: discardReply,
+    close: setAside, discard: discardReply, enterSends: chatEnter ? () => route.open || sendRef.current?.disabled === false : undefined, // only while Send is there to press, never Stop
     attach: (list) => (phone ? replyFiles.attach(list) : replyFiles.add(list)),
   });
   const workerName = thread.thread_name?.trim() || heading;
