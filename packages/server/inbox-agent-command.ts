@@ -12,11 +12,11 @@
  *
  *   POST /api/inbox/threads/:id/tell  `{ body, to?: { host, session }, subagent?, idempotency_key, by }`: the note,
  *                                     to `to`, else the thread's agent; `subagent` (`<session>.<id>`) for one of its
- *                                     subagents. A retry with the same key answers the note it wrote.
+ *                                     subagents. A retry with the same key, words and sender answers the note it wrote.
  */
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { InboxAddressee, InboxMessage } from "@plannotator/core/inbox-types";
-import { cleanLine, cleanLines } from "@plannotator/shared/inbox/coordinator-fields";
+import { cleanLines } from "@plannotator/shared/inbox/coordinator-fields";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { commandByOf, commandSenderOf } from "./inbox-command-by";
