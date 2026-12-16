@@ -70,7 +70,9 @@ function goalFoldsOf(value: unknown): InboxCoordinatorFold[] {
       if (!f || typeof f !== "object" || typeof f.at !== "string") return [];
       const [goal] = coordinatorAsksOf([f.goal]);
       const threads = isAskThreads(f.threads) ? [...f.threads] : [];
-      return goal ? [{ goal, details: text(f.details), threads, own_details: text(f.own_details), at: f.at }] : [];
+      const index = Number.isSafeInteger(f.index) && f.index >= 0 ? { index: f.index as number } : {};
+      const block = typeof f.block === "string" ? { block: f.block } : {};
+      return goal ? [{ goal, details: text(f.details), threads, own_details: text(f.own_details), at: f.at, ...index, ...block }] : [];
     })
     .slice(-GOAL_FOLDS_MAX);
 }

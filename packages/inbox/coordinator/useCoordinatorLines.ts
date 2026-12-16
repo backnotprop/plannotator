@@ -111,7 +111,8 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
     if (!thread || !row) continue;
     const place = coordinatorPlaceOf(thread, now, {
       done: !!entry.done_at,
-      stepsWaiting: row.steps_waiting,
+      // Put in Quiet by a coordinator who looked: only a question or an action item brings it back.
+      stepsWaiting: row.steps_waiting && !entry.quiet_at,
       current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
       unasked: coordinator.says_now === true && !entry.passed_up?.some((p) => p.now?.state === 'waiting'),
       stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,

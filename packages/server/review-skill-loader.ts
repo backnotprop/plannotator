@@ -500,10 +500,23 @@ export function parseSkillFrontmatterMeta(
  * A skill whose SKILL.md cannot be read is skipped; this never throws.
  */
 export function listReferenceSkills(): ReferenceSkill[] {
+  return referenceSkillsOf(discoverSkills(NO_REVIEW_SUBJECT));
+}
+
+/**
+ * The skills in the repository at `repo` alone (`.claude/skills`, then `.agents/skills`), as the reference catalog
+ * lists them: the sources a local review of that working tree trusts (`sourcesFor`), without the person's own. The
+ * Inbox's picker adds them for a thread's project (#3112).
+ */
+export function listRepoReferenceSkills(repo: string): ReferenceSkill[] {
+  return referenceSkillsOf(discoverSkills({ kind: "local", repo, key: repoKey(repo) }).filter((skill) => skill.origin.kind === "repo"));
+}
+
+function referenceSkillsOf(found: SkillWithOrigin[]): ReferenceSkill[] {
   const skills: ReferenceSkill[] = [];
   // Sort BEFORE capping: readdir order is filesystem-dependent, so slicing
   // first would make which 500 survive nondeterministic across machines.
-  const discovered = discoverSkills(NO_REVIEW_SUBJECT)
+  const discovered = found
     .sort((a, b) => a.name.localeCompare(b.name))
     .slice(0, MAX_REFERENCE_SKILLS);
   for (const skill of discovered) {
