@@ -38,10 +38,10 @@
  *   else still presses and answers nothing (`unanswered: "moved"`). A control with no `data-pn-answers` at the press
  *   that has them once the page's own handlers of that click ran answers with them (its Send set them from the
  *   picks), only while it still says what it said at the press and the person used another control or field of the
- *   page since their last answered press; else `unanswered: "changed"`. Answers that cannot be read (not JSON, or
- *   another shape) send the press with `unanswered: "unreadable"`. A control with `data-pn-answers` and no
- *   `data-pn-action` sends with its label as the action (its accessible name when it shows no words, else its kind).
- *   A key held down is one press.
+ *   page since their last answered press; else `unanswered: "changed"` (and those answers stay late for its next
+ *   press). Answers that cannot be read (not JSON, or another shape) send the press with `unanswered: "unreadable"`.
+ *   A control with `data-pn-answers` and no `data-pn-action` sends with its label as the action (its accessible name
+ *   when it shows no words, else its kind). A key held down is one press.
  *   `plannotator.send` never answers anything, and no other key, scroll or click does.
  * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
@@ -743,6 +743,11 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     // press, on what they focused or pressed; or their click on a control that sent nothing (a picture they toggle).
     var used = null;
     var touching = null;
+    // Answers refused here stay late for that control's next press (a Continue whose last press set them): the person's
+    // own input still has to come first.
+    var refused = new WeakMap();
+    var refusedOf = callOf(WeakMap.prototype.get);
+    var refusedSet = callOf(WeakMap.prototype.set);
     var usedBefore = function(control, label) {
       var t = touching;
       touching = null;
@@ -770,7 +775,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var raw = attr(t.control, 'data-pn-answers');
       if (raw === null) return;
       if (t.late !== 'answer') { t.unanswered = t.late; return; }
-      if (!t.fresh || labelOf(t.control) !== t.label) { t.unanswered = 'changed'; return; }
+      if (!t.fresh || labelOf(t.control) !== t.label) { t.unanswered = 'changed'; refusedSet(refused, t.control, raw); return; }
       var got = readAnswers(raw);
       if (got) t.answers = got; else t.unanswered = 'unreadable';
     };
@@ -838,6 +843,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
           var same = !r.changed && raw === r.raw && labelOf(control) === r.label;
           if (r.raw !== null) {
             if (r.moved || !same) c.unanswered = changed;
+            else if (r.control === control && refusedOf(refused, control) === r.raw) c.late = 'answer';
             else { var got = readAnswers(r.raw); if (got) c.answers = got; else c.unanswered = 'unreadable'; }
           } else if (r.control === control) c.late = r.moved || !same ? changed : 'answer';
         } else if (r.raw !== null || raw !== null) c.unanswered = changed;

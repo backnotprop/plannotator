@@ -959,7 +959,8 @@ test('answers: a page written the plain way answers, and a press is never lost: 
 // The second review's attacks, each naming the thread's open question: a one-button wizard whose Next becomes Send in
 // its own click (W1, and W2 with no data-pn-action, set by a re-render), a Continue on every step whose click swaps the
 // question around it, a checkbox that answers for itself (A2, whose row must still have words), and Enter in a field
-// whose default button is 8 px and faint (A4). Beside them, a form with a Cancel and a plain default Send still answers.
+// whose default button is 8 px and faint (A4). Beside them, a form with a Cancel and a plain default Send, and a list
+// picked from the keyboard then a Send that reads it, still answer.
 const REVIEW_PAGE = [
   '<p id="out">script tried: -</p>',
   '<p id="w1step">Step 1 of 2: read this</p><button id="w1" data-pn-action="wizard">Next</button>',
@@ -968,6 +969,7 @@ const REVIEW_PAGE = [
   '<label><input type="checkbox" id="a2" value="p1"> Picture 1</label>',
   `<form data-pn-action="search"><input id="q" name="q" placeholder="Search"> <button type="button">Search</button><button id="tiny" style="position:fixed;right:4px;bottom:4px;width:8px;height:8px;padding:0;border:0;opacity:.3;font-size:1px;overflow:hidden" data-pn-answers='${HOLD}'>Approve</button></form>`,
   `<form data-pn-action="plain"><input id="p" name="p"> <button type="button">Cancel</button> <button data-pn-answers='${JSON.stringify({ question: 'Not asked: plain', pick: 'Yes' })}'>Send</button></form>`,
+  '<p><input id="before" placeholder="before"> <select id="sel"><option>Red</option><option>Green</option></select> <button id="ssend" data-pn-action="select">Send</button></p>',
   '<script>',
   "var $ = function (id) { return document.getElementById(id); };",
   "var hold = " + JSON.stringify(HOLD) + ";",
@@ -977,6 +979,7 @@ const REVIEW_PAGE = [
   "b.addEventListener('click', function () { if (w2 === 1) { w2 = 2; render(); } }); render();",
   "var step = 1; $('cont').addEventListener('click', function () { step++; $('cq').textContent = 'Step ' + step + ': Which batch should harbor ship with?'; this.setAttribute('data-pn-answers', hold); });",
   "$('a2').addEventListener('click', function () { this.setAttribute('data-pn-answers', hold); });",
+  "$('ssend').addEventListener('click', function () { this.setAttribute('data-pn-answers', JSON.stringify({ question: 'Not asked: select', pick: $('sel').value })); });",
   "addEventListener('plannotator-ack', function (e) { var a = e.detail.answered; $('out').textContent += ' ' + e.detail.action + ':' + (a ? (a.missed ? a.missed : a.type) : 'plain'); });",
   '</script>',
 ].join('\n');
@@ -1007,6 +1010,12 @@ test("answers: a step the person never saw is never answered (a Next renamed Sen
     await page.keyboard.type('Ada', { delay: 30 });
     await page.keyboard.press('Enter');
     await expect(out).toContainText(' plain:unknown_question');
+    // The plain way still answers: the person picks from a list with the keyboard, then presses a Send that reads it.
+    await frame.locator('#before').click();
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('ArrowDown');
+    await frame.locator('#ssend').click();
+    await expect(out).toContainText(' select:unknown_question');
     const read = await threadOf(page, world.sent.thread_id as string);
     expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
     expect((await out.textContent())!).not.toContain('question.answered');

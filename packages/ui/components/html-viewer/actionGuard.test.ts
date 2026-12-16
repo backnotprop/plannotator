@@ -653,15 +653,12 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     document.body.innerHTML = `<input type="radio" name="r" value="a"><button id="c" data-pn-action="next">Continue</button><button id="n">Continue</button>`;
     const c = document.getElementById('c')!;
     late(c);
-    pressOn(c);
-    await settle();
-    c.removeAttribute('data-pn-answers');
-    await pick();
-    pressOn(c);
-    await settle();
-    c.removeAttribute('data-pn-answers');
-    pressOn(c);
-    await settle();
+    // Pressed again, the answers its last press set are still not the person's.
+    for (const again of [false, false, true, false]) {
+      if (again) await pick();
+      pressOn(c);
+      await settle();
+    }
     // No data-pn-action: a press that sent nothing is no input for the same button's next press.
     const n = document.getElementById('n')!;
     n.addEventListener('click', () => { if (n.dataset.step) n.setAttribute('data-pn-answers', JSON.stringify(PICK)); n.dataset.step = '2'; });
@@ -679,6 +676,7 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     }
     expect(sent.map((m) => [m.action, m.label, m.answers ?? null, m.unanswered ?? null])).toEqual([
       ['wizard', 'Next', null, 'changed'],
+      ['next', 'Continue', null, 'changed'],
       ['next', 'Continue', null, 'changed'],
       ['next', 'Continue', PICK, null],
       ['next', 'Continue', null, 'changed'],
