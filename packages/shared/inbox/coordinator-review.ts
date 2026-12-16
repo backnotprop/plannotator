@@ -23,7 +23,7 @@ export function boundedReview(review: readonly InboxLookListed[], now: string | 
   return review.filter((r) => !off.has(r));
 }
 
-/** What does not read as a choice is left out without losing the rest of the record. The last choice on an item counts. */
+/** What does not read as a choice is left out without losing the rest of the record. The last choice on a version counts. */
 export function coordinatorReviewOf(value: unknown): InboxLookListed[] {
   if (!Array.isArray(value)) return [];
   const out = new Map<string, InboxLookListed>();
@@ -31,8 +31,8 @@ export function coordinatorReviewOf(value: unknown): InboxLookListed[] {
     if (!entry || typeof entry !== "object") continue;
     const why = cleanLine(entry.why, COORDINATOR_CAPS.why);
     if (typeof entry.item !== "string" || typeof entry.version !== "string" || !/^msg_\w+\//.test(entry.item) || !INBOX_LOOK_CHOICES.includes(entry.choice) || !why || !Number.isFinite(Date.parse(entry.at))) continue;
-    out.delete(entry.item);
-    out.set(entry.item, { item: entry.item, version: entry.version, choice: entry.choice, why, at: entry.at, ...(entry.choice === "show" && entry.holds === true ? { holds: true as const } : {}) });
+    out.delete(entry.version);
+    out.set(entry.version, { item: entry.item, version: entry.version, choice: entry.choice, why, at: entry.at, ...(entry.choice === "show" && entry.holds === true ? { holds: true as const } : {}) });
   }
   return boundedReview([...out.values()]);
 }
@@ -54,8 +54,21 @@ export function lookRelease(releases: readonly (string | null)[] | undefined): s
   return releases.includes("next") ? "next" : [...releases].sort((a, b) => a!.localeCompare(b!, "en", { numeric: true })).at(-1)!;
 }
 
-/** The person's own words on what they sent back, newest first: the kinds of thing to show them again. */
-export function lookCorrections(items: readonly InboxLookItem[], since: string): { id: string; title: string; text: string; at: string }[] {
+/**
+ * Finds the item a choice is about among these: the one with the version it was said about, else the one that took that
+ * version's place, its next version in the thread (message ids are in time order).
+ */
+export function reviewHomes(items: readonly InboxLookItem[]): (choice: InboxLookListed) => InboxLookItem | undefined {
+  const inThread = new Map<string, InboxLookItem[]>();
+  for (const i of items) inThread.set(i.thread.id, [...(inThread.get(i.thread.id) ?? []), i]);
+  return (choice) => {
+    const next = (i: InboxLookItem) => [i.id, ...i.earlier.map((e) => e.id)].filter((id) => id >= choice.version).sort()[0];
+    return (inThread.get(choice.item.slice(0, choice.item.indexOf("/"))) ?? []).filter(next).sort((x, y) => (next(x)! < next(y)! ? -1 : 1))[0];
+  };
+}
+
+/** What the person wrote on finished things made since then, newest first, praise included: its reader tells what is a correction. */
+export function lookWords(items: readonly InboxLookItem[], since: string): { id: string; title: string; text: string; at: string }[] {
   const once = new Map<string, { id: string; title: string; text: string; at: string }>();
   for (const item of items) {
     for (const v of [{ id: item.id, at: item.at, said: item.said ?? null }, ...item.earlier]) {

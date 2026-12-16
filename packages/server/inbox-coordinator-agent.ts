@@ -33,7 +33,7 @@ import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, threadName, threadOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
-import { COORDINATOR_REVIEW_OPS, lookCorrections, lookRelease, lookUnchosen } from "@plannotator/shared/inbox/coordinator-review";
+import { COORDINATOR_REVIEW_OPS, lookRelease, lookUnchosen, lookWords, reviewHomes } from "@plannotator/shared/inbox/coordinator-review";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -512,9 +512,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           return there[0];
         });
         const choice = ask.op === "add" ? ("show" as const) : ask.op === "leave" ? ("leave" as const) : null;
-        deps.coordinators.setReview(c.id, picked.map((item) => ({ item: item.key, version: item.id, was: item.list?.item })), choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
+        const homeOf = reviewHomes(read.items);
+        const instead = new Set((c.review ?? []).filter((r) => picked.includes(homeOf(r)!)).map((r) => r.version));
+        deps.coordinators.setReview(c.id, picked.map((item) => ({ item: item.key, version: item.id })), instead, choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
         const at = new Date(t).toISOString();
-        const items = picked.map((item): InboxLookItem => ({ ...item, list: choice && { coordinator: c.id, item: item.key, choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, at, ...(ask.hold ? { holds: true as const } : {}) } }));
+        const items = picked.map((item): InboxLookItem => ({ ...item, list: choice && { coordinator: c.id, choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, at, ...(ask.hold ? { holds: true as const } : {}) } }));
         const lines = items.map((item) => !choice ? `Choice taken back: ${item.id}  ${item.title}`
           : `${reviewLines(item, undefined, t)}${ask.hold && !item.ships ? "\n  Nothing waits for their yes: its thread has no open pull request." : ""}`);
         return { text: lines.join("\n"), json: { items } };
@@ -531,9 +533,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       ];
       const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: reviewLines(item, releases[item.thread.id], t), rank: i })), { command: `${of}review${ask.all ? " --all" : ""}`, after: ask.after, counts: () => "The list first, then what is not chosen." });
       const lines = items.length || ask.after !== undefined ? coordinatorPageLines(page, ask.after, "review") : [];
-      const corrected = lookCorrections(read.items, new Date(t - 30 * 86_400_000).toISOString()).slice(0, 5);
-      const learned = corrected.length ? ["What they corrected in the last 30 days, in their words. Show them that kind again:", ...corrected.map((one) => `  ${one.title}: ${cleanLine(one.text, COORDINATOR_CAPS.why)}`)] : [];
-      const json = { corrected, on_list: shown.map((item) => item.id), not_chosen: unchosen.map((item) => item.id), items, away: read.away };
+      const said = lookWords(read.items, new Date(t - 30 * 86_400_000).toISOString()).slice(0, 5);
+      const learned = said.length ? ["What they said about things made in the last 30 days. Where it corrects something, show them that kind again:", ...said.map((one) => `  ${one.title}: ${cleanLine(one.text, COORDINATOR_CAPS.why)}`)] : [];
+      const json = { they_said: said, on_list: shown.map((item) => item.id), not_chosen: unchosen.map((item) => item.id), items, away: read.away };
       return { text: [...(ask.after === undefined ? [...head, ...learned] : []), ...lines, ...away].join("\n"), json };
     }
     if (ask.verb === "asks" || ask.verb === "ask") {

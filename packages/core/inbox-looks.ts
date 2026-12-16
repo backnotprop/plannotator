@@ -75,11 +75,11 @@ export type InboxLookChoice = (typeof INBOX_LOOK_CHOICES)[number];
 
 /**
  * Kept on the coordinator's record. It belongs to the item that has the version it was said about, else to the one that
- * took that version's place (joinLooks). A newer version of a listed item is listed, and new to the person again; one
+ * took that version's place (reviewHomes). A newer version of a listed item is listed, and new to the person again; one
  * left out is left out in that version only.
  */
 export interface InboxLookListed {
-  /** `InboxLookItem.key` when it was said: one choice per item, and its thread. */
+  /** `InboxLookItem.key` when it was said: it names the thread. Which item it is about goes by `version`. */
   item: string;
   /** The version it was said about (`InboxLookItem.id`). */
   version: string;
@@ -116,7 +116,7 @@ export interface InboxLookItem {
   ships: boolean;
   goal: { coordinator: string; key: string; name: string } | null;
   /** What its coordinator chose. Null: nobody chose, so Review does not count it. */
-  list: { coordinator: string; choice: InboxLookChoice; why: string; at: string; holds?: true; /** `InboxLookListed.item`. */ item: string } | null;
+  list: { coordinator: string; choice: InboxLookChoice; why: string; at: string; holds?: true } | null;
   thread: { id: string; subject: string | null; thread_name: string | null; project: { id: string; name: string; repo?: InboxProjectRepo | null } };
   agent: { host: string | null; name: string | null; session: string | null };
   /**

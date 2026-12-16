@@ -11,6 +11,7 @@ import { replyWords } from "@plannotator/core/inbox-folding";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { ownLooks } from "@plannotator/shared/inbox/looks";
+import { reviewHomes } from "@plannotator/shared/inbox/coordinator-review";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 import type { DecisionsPeer } from "./inbox-decisions-merged";
@@ -98,20 +99,14 @@ export function joinLooks(parts: readonly OwnLooks[], only: ReadonlySet<string> 
   const goals = new Map<string, LookGoal>();
   for (const part of parts) for (const goal of part.goals) for (const thread of goal.threads) goals.set(thread, goal);
   const all = parts.flatMap((part) => part.items);
-  const inThread = new Map<string, InboxLookItem[]>();
-  for (const i of all) inThread.set(i.thread.id, [...(inThread.get(i.thread.id) ?? []), i]);
-  /** The item with the version a choice was said about, else the one that took its place: ids are in time order. */
-  const homeOf = (r: InboxLookListed): InboxLookItem | undefined => {
-    const next = (i: InboxLookItem) => [i.id, ...i.earlier.map((e) => e.id)].filter((id) => id >= r.version).sort()[0];
-    return (inThread.get(r.item.slice(0, r.item.indexOf("/"))) ?? []).filter(next).sort((x, y) => (next(x)! < next(y)! ? -1 : 1))[0];
-  };
+  const homeOf = reviewHomes(all);
   const listed = new Map<string, NonNullable<InboxLookItem["list"]>>();
   for (const r of parts.flatMap((part) => part.listed ?? [])) {
     const home = !of || of === r.coordinator ? homeOf(r) : undefined;
     // Left out is said of that version only: a newer one may be worth their eyes.
     if (!home || (r.choice === "leave" && r.version !== home.id)) continue;
-    const { item, coordinator, choice, why, at, holds } = r;
-    if (!(listed.get(home.id) && listed.get(home.id)!.at > at)) listed.set(home.id, { coordinator, choice, why, at, item, ...(holds === true ? { holds } : {}) });
+    const { coordinator, choice, why, at, holds } = r;
+    if (!(listed.get(home.id) && listed.get(home.id)!.at > at)) listed.set(home.id, { coordinator, choice, why, at, ...(holds === true ? { holds } : {}) });
   }
   const seen = new Set<string>();
   return all
