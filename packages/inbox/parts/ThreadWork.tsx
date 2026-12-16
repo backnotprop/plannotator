@@ -43,8 +43,8 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, coordin
     return drawn(props);
   }
 
-  function drawn({ stop, waiting = null, ...line }: StripProps) {
-    if (!line.run && !line.pending && !workers && !waiting) return null;
+  function drawn({ stop, waiting = null, empty = null, ...line }: StripProps) {
+    if (!line.run && !line.pending && !workers && !waiting) return empty;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
         {waiting && !line.pending ? (
@@ -61,7 +61,8 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, coordin
   return { markersAt, strip, inFoot: !!workers, active: !!live };
 }
 
-type StripProps = Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void; waiting?: string | null };
+/** `empty`: what stands in the foot while nothing shows (a coordinator's chat keeps the line's room, so nothing moves). */
+type StripProps = Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void; waiting?: string | null; empty?: ReactNode };
 
 function RexWaitStrip({ chat, draw }: { chat: string; draw: (waiting: string | null) => ReactNode }) {
   return draw(useCoordinatorRexWait(chat, true));

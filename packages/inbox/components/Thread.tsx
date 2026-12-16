@@ -98,7 +98,7 @@ import { VoiceRecoveryActions } from '../thread/VoiceRecoveryActions';
 import { LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
 import { replyBoxSetAside } from '../floaters/model';
 import { inboxReplyDraftPage, landInReplyDraft, replySendStarts, uploadsGone, uploadsWent, type ReplyBoxTook, type ReplyDraftFiles } from '../replyDraft';
-import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
+import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost, useChatUploader } from '../machineDrafts';
 import { createTypedSaves, isTypedChange } from '../typedAnswers';
 import { saveOverConflicts } from '../pickConflict';
 import { usePageLeave } from '../pageLeave';
@@ -243,7 +243,7 @@ import { newUuid } from '../uuid';
 import { planHoldsFiles, planMessageOf, planPartKey, PlanWaitingChip, usePlanThread, usePlanWaiting, type PlanSendMark } from '../plan/usePlanThread';
 import { ShortcutHint, useShortcutAria, useShortcutHintShown, withShortcut } from '../shortcuts/hint';
 import { lastInput, traversedJustNow } from '../lastInput';
-import { bareKeyAllowed, inOverlay, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
+import { bareKeyAllowed, inOverlay, keyboardFocused, keyTarget, modalOpen, pauseSingleKeysAfterSend } from '../shortcuts/guards';
 import { INBOX_SHORTCUT_EXTRAS } from '../shortcuts/extras';
 import { useShortcutScope } from '../panes/scope';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
@@ -266,7 +266,7 @@ import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgen
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply, type SendOptions } from '../thread/replyBox';
 import { useSideCommand } from '../ask/sideCommand';
 import { AckPill } from '../parts/AckPill';
-import { ThreadBarTitle } from '../thread/ThreadBarTitle';
+import { ThreadBarTitle } from '../thread/ThreadBarTitle'; import { faceOff, useSoleFace } from '../thread/soleFace';
 import { SkipChip } from '../parts/SkipChip';
 import { namedTagOptions, useThreadSessions } from '../thread/useThreadSessions';
 import { measureOpenPlaces } from '../thread/openPlaces';
@@ -460,7 +460,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         onPasted: (names) => announce(attachedAnnouncement(names)),
         onAlready: (name) => announce(`${name} is already in your reply`),
         onPutBack: () => announce('The pasted text is back in your reply.'),
-        machine: machine?.id ?? null,
+        machine: machine?.id ?? null, uploader: useChatUploader(coordinatorChat, machine?.id ?? null),
         setText: (text) => changeReply(text, true),
         // The thread pane goes while files upload (a phone's Back): they land in the draft all the same.
         onUnmountUploads: keepsReplyDraft(thread.thread_id) ? (uploads) => landLater(threadRef.current.thread_id, uploads) : undefined,
@@ -3005,6 +3005,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (coordinatorChat && records.length) preview.comments = commentGroups(records, thread.messages, allFiles);
     const drawing = drawSend(preview);
     if (!empty || drawnWords !== '') {
+      if (box.open && !coordinatorChat && !options.stayFull) pauseSingleKeysAfterSend();
       if (box.open) threadSends.takeWords(sendThread);
       announce(`Sending your reply to ${replyToNames}.`);
       toEnd();
@@ -3012,8 +3013,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const sendEnds = beginReply(sendThread, replySendStarts(sendThread, new Set([...(boxFiles?.keys ?? []), ...(preview.message.attachments ?? []).map((a) => a.id)])));
     setError(null);
     /** Replies of this Send that went (or were already there, a retry's replays). */
-    let went = 0;
-    let total = 0;
+    let went = 0, total = 0;
     /** The Send claimed the thread's draft, and whether it went (else the claim is given back). */
     let claimed = false;
     let done = false;
@@ -4285,7 +4285,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const postOn = (ref: string) => void postDecisions(thread.thread_id, ref, onToast);
   const snoozeProps = snoozeBlocked && !resolved ? { snoozed: false, onPick: () => {}, onUnsnooze: () => {}, blocked: snoozeBlocked } : onSnooze && onUnsnooze && !resolved ? { snoozed: !!row?.snoozed, onPick: onSnooze, onUnsnooze } : undefined;
 
-  const worker = useContext(WorkerHeader);
+  const worker = useContext(WorkerHeader), titleFace = !phone /* a phone's bar draws none: its buttons keep their room */, soleFace = useSoleFace(thread, coordinatorChat || !!worker || !titleFace);
   const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
   const headRef = useThreadHeadFit(headSig, phone, !!worker);
 
@@ -4404,7 +4404,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     [reuseOffered, resolved, allFiles, box.open, reuseHeld],
   );
   const stepsProps: StepsButtonProps = {
-    lists: stepLists,
+    lists: stepLists, chat: coordinatorChat,
     phone,
     onWaiting: (list) => {
       const target = stepsWaitTarget(list.agent.session ?? null, openQ.questions, openActions, (id) => { const author = thread.messages.find((m) => m.id === id)?.author; return author?.kind === 'agent' ? (author.session ?? null) : null; });
@@ -4586,7 +4586,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             {/* The thread's title, always in the bar and nowhere in the body (the owner, 2026-11-15): its name (the list's
                 rule, `threadChipName`; in Reviews, `barName`) with its heading after it, muted, else its heading; cut, a
                 tap opens it whole (thread/ThreadBarTitle.tsx). The pane's h2, the focus target when focus has nowhere else to go. */}
-            {!worker && <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} />}{!artifactsOn && swarmUi.button}
+            {!worker && <ThreadBarTitle key={thread.thread_id} thread={thread} name={barName} heading={heading} face={titleFace} />}{!artifactsOn && swarmUi.button}
             {!artifactsOn && sidePane.button}{sketchHeader}{!artifactsOn && <QuestionsOnlySwitch state={questionsOnly} count={openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0)} />}
             {/* The thread's PRs (approval "inbox-pr-binding"): Artifacts' sibling, right before it (the owner, 2026-12-09), at its icon's size;
                 none, no button (the ⋯ menu's Add a pull request shows it with its card open on the Add field). */}
@@ -4886,7 +4886,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               >
                 <ArmScope arms={arms} id={message.id}>
                 <button type="button" className={`ib-fline${isNew ? ' ib-fl-unread' : ''}`} data-fold-head="" aria-expanded={false} aria-label={label} onClick={() => toggleMessage(message.id)}>
-                  <HeadMark message={message} />
+                  <HeadMark message={message} off={faceOff(message, soleFace)} />
                   <Tip content={nameTip} cut={!authorLabel && !named}>
                     {authorLabel ? (
                       labelledAuthorName({ agent: name, label: authorLabel, hidden: true })
@@ -4954,7 +4954,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               <MessageView
                 data={{
                   message, coordinatorReply: ownReply,
-                  phone,
+                  phone, faceOff: faceOff(message, soleFace),
                   one,
                   isNew,
                   revealed,
@@ -5203,7 +5203,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           </div>
         )}
         {work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null,
-          session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot })}
+          session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot, empty: coordinatorChat && !resolved ? <div className="ib-work-room" aria-hidden="true" /> : null })}
         {nextChat.choice}
         {listHome && box.open && (
           <ReplyBox
