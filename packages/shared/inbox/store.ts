@@ -3524,9 +3524,10 @@ export class InboxStore {
   /**
    * With `only`: whole decisions for those threads alone, and for every thread with any (those too) how many wait in
    * `counts`, the number its decisions would be: a window that draws a few threads' cards and the rest's counts reads
-   * kilobytes, not every card in the store.
+   * kilobytes, not every card in the store. `bare`: no excerpt and no pictures (Decide's queue index, `summary=1`, reads
+   * ids, threads and the order alone, and building every card's excerpt was most of its time).
    */
-  openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number> } = {}): InboxDecision[] {
+  openDecisions(filter: { projectId?: string | null; only?: ReadonlySet<string>; counts?: Map<string, number>; bare?: boolean } = {}): InboxDecision[] {
     const candidates: InboxDecisionCandidate[] = [];
     for (const [threadId] of this.threadMembers) {
       const root = this.messages.get(threadId);
@@ -3552,6 +3553,21 @@ export class InboxStore {
       if (filter.only && !filter.only.has(threadId)) continue;
       for (const { message, question } of waiting) {
         const author = message.author as Extract<InboxAuthor, { kind: "agent" }>;
+        const session = {
+          key: author.session ? `s:${author.host ?? ""}\u0000${author.session}` : `m:${message.id}`,
+          host: author.host,
+          session: author.session,
+          name: author.name,
+          wakes: message.wakes === true,
+        };
+        const thread = { id: threadId, subject: row.subject, thread_name: row.thread_name, project: row.project, section: row.section };
+        if (filter.bare) {
+          candidates.push({
+            seq: this.messageSeq.get(message.id) ?? 0,
+            decision: { id: `${message.id}/${question.key}`, question, message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
+          });
+          continue;
+        }
         const ownChoices = new Set(question.choices.flatMap((c) => (c.image ? [c.image.src] : [])));
         const inBlock = (ref: string) =>
           ownChoices.has(ref) ||
@@ -3592,14 +3608,8 @@ export class InboxStore {
                 paths: [file.path, ...(file.named_path ? [file.named_path] : [])],
               })),
             },
-            thread: { id: threadId, subject: row.subject, thread_name: row.thread_name, project: row.project, section: row.section },
-            session: {
-              key: author.session ? `s:${author.host ?? ""}\u0000${author.session}` : `m:${message.id}`,
-              host: author.host,
-              session: author.session,
-              name: author.name,
-              wakes: message.wakes === true,
-            },
+            thread,
+            session,
           },
         });
       }
@@ -5117,6 +5127,17 @@ export class InboxStore {
   }
 
   /**
+   * Whether a person's reply carries anything they wrote: words typed, files, answers, comments. Read from what they
+   * sent, never from what an agent reads: the still-open line, the side-thread hint and where they sent it from
+   * (`inboxSentFromLine`) are the Inbox's, added after.
+   */
+  carriesTheirWords(message: InboxMessage): boolean {
+    if ((message.own_words ?? message.body).trim() !== "" || (message.attachments?.length ?? 0) > 0 || (message.review_comments_of?.length ?? 0) > 0) return true;
+    for (const record of this.questions.values()) if (record.sent_reply_id === message.id) return true;
+    return false;
+  }
+
+  /**
    * The person took a hand-off back inside its Undo window: the reply goes
    * as an Ask instead. A new snapshot: addressed as it would have been
    * without the hand-off, the new owner tagged (this message only), no
@@ -5135,18 +5156,22 @@ export class InboxStore {
     const before = asked?.author.kind === "person" && asked.to ? asked.to : null;
     const owner = before?.session ?? (asked?.author.kind === "agent" ? (asked.author.session ?? null) : null);
     const handedTo = message.to!;
+    // A hand-off picked from the "to" list with nothing typed carries nothing else: its Undo takes the whole reply back.
+    const bare = !this.carriesTheirWords(message);
     const kept = (message.tags ?? []).filter((t) => !t.handed_away && t.session !== handedTo.session);
+    // The new owner's tag keeps its computer: a session on a linked computer is woken there (farSessions).
     const tags: InboxTag[] =
-      handedTo.session === owner
+      handedTo.session === owner || bare
         ? kept
-        : [{ host: handedTo.host, session: handedTo.session, ...(message.handoff.label ? { label: message.handoff.label } : {}), wakes: true }, ...kept];
+        : [{ host: handedTo.host, session: handedTo.session, ...(handedTo.machine ? { machine: handedTo.machine } : {}), ...(message.handoff.label ? { label: message.handoff.label } : {}), wakes: true }, ...kept];
     const { to: _to, tags: _tags, ...rest } = message;
     const at = this.stamp();
     const undone: InboxMessage = {
       ...rest,
-      ...(before ? { to: { host: before.host, session: before.session } } : {}),
+      ...(before ? { to: { host: before.host, session: before.session, ...(before.machine ? { machine: before.machine } : {}) } } : {}),
       ...(tags.length > 0 ? { tags } : {}),
       handoff: { ...message.handoff, undone_at: at },
+      ...(bare ? { taken_back_at: at } : {}),
     };
     this.appendMessage(undone, at);
     return undone;
@@ -6463,6 +6488,23 @@ export class InboxStore {
         );
         continue;
       }
+      // A plain ref to a question the person has picked on: their answer may still be sent, so it is never dropped by a
+      // resend that did not mean to (review's trial, 2026-12-16: 2 of 3 agents saw the pick and replaced it anyway).
+      // Replacing it on purpose names the revision the pick is at, which this refusal gives; the Replaced card keeps the pick.
+      const picked = target.revision === null ? records.filter((r) => r.kind !== "action" && inboxQuestionState(r, resolved) === "picked") : [];
+      if (picked.length > 0) {
+        for (const record of picked) {
+          const answer = record.answer;
+          const what = answer?.skipped
+            ? "to skip it"
+            : [...(answer?.selected ?? []), ...(answer?.other ? [answer.other] : []), ...(answer?.text ? [answer.text] : [])].map((part) => `"${part.length > 80 ? `${part.slice(0, 79)}…` : part}"`).join(" and ") || "an answer";
+          const who = isInboxCoordinatorPick(record.picked_by) ? "the person's coordinator" : "the person";
+          problems.push(
+            `${where} ${ref}: ${who} has picked ${what} on ${record.id} and it may still be sent, so it was not replaced. Send what you meant to add as a reply in this thread instead: reply_to ${target.message_id}, without supersedes. Only if your work changed the question so that pick no longer fits, replace it on purpose with supersedes ["${record.id}@${record.revision}"].`,
+          );
+        }
+        continue;
+      }
       // An action item the person marked through the timed path (inside its Undo window) is theirs: it is never
       // superseded, so their answer goes as they said (a message-wide id leaves it out). One waiting in their reply
       // draft (`staged`) may never be sent: it is superseded like a picked question, and leaves the draft as Replaced.
@@ -6862,7 +6904,8 @@ export class InboxStore {
     // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts): checked before anything is written. The
     // plan is the message `plan.message_id` names: the reply may answer a later message of the plan's session.
     const planReply = planPlanReply({ raw: input.plan, message, thread: this.threadMessages(message.thread_id), carried, carriesWords: words.trim() !== "" || feedback !== "", stepsOf: (session) => this.stepsOf(message.thread_id, session), to: input.handoff?.to ?? input.to });
-    if (!planReply && plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
+    // A hand-off carries itself: picked from the "to" list, it goes with no words (the new agent reads the thread).
+    if (!planReply && !input.handoff && plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
       // A Send meant only to skip, whose questions closed meanwhile
       // (answered, replaced, a Mark read), or only to carry action items that left the draft meanwhile
       // (taken back, sent from another window, the agent saw it done with no note): nothing to write, not a refusal.
@@ -6984,7 +7027,7 @@ export class InboxStore {
     // line, so only that session is handed it and only its delivery settles it.
     const handoff = input.handoff ?? null;
     const addressed = input.to ?? (message.author.kind === "person" && message.to ? message.to : undefined);
-    const to = handoff ? handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? addressed);
+    const to = handoff ? handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? (plan.length > 0 ? this.handedAgentFor(message, addressed) : null) ?? addressed);
     const recipient = to?.session ?? (message.author.kind === "agent" ? (message.author.session ?? null) : null);
     const typed = normalizeInboxTags(input.tags, recipient);
     // The former owner of a handed-off thread is told (a notice), when its connection wakes it.
@@ -7064,6 +7107,18 @@ export class InboxStore {
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
     if (byPerson && input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
     return { reply, questions: this.questionsOf(message.id), replayed: false };
+  }
+
+  /**
+   * After a hand-off, answers to the open questions of the session that handed the thread away go to the session that
+   * has the thread now (sendReply asks only for a reply carrying answers; plain words keep their own rules). Null: no
+   * hand-off holds the thread, or not the former owner's message.
+   */
+  private handedAgentFor(message: InboxMessage, addressed: InboxAddressee | undefined): InboxAddressee | null {
+    if (addressed || message.author.kind !== "agent" || !message.author.session) return null;
+    const held = inboxActiveHandoff(this.threadMessages(message.thread_id));
+    const now = held && held.coordinator_note?.kind !== "switch" && held.handoff?.from?.session === message.author.session ? inboxHandoffOwner(held) : null;
+    return now && held!.to ? { host: now.host ?? held!.to.host, session: now.session } : null;
   }
 
   /**
@@ -10010,6 +10065,7 @@ export class InboxStore {
       | { error: InboxLaunchError | null; rex?: InboxLaunchRecord["rex"]; t3?: InboxLaunchRecord["t3"]; orca?: InboxLaunchRecord["orca"] }
       | { deleted_at: string }
       | { also_folders: string[] }
+      | { skip_rm_prompts: boolean }
       | { clone: InboxLaunchClone; made_inode?: string | null }
       | { limit_pause: InboxLaunchRecord["limit_pause"] | null; resumed?: InboxLaunchRecord["limit_resumed"] }
       | { stopped: { at: string; by: "person" | "coordinator"; held_reply: string | null } | null },
@@ -10019,6 +10075,12 @@ export class InboxStore {
     if ("to" in outcome) return this.settleLaunchStarted(message, outcome);
     if ("also_folders" in outcome) {
       const next: InboxMessage = { ...message, launch: { ...message.launch, also_folders: outcome.also_folders } };
+      this.appendMessage(next, this.stamp());
+      return next;
+    }
+    if ("skip_rm_prompts" in outcome) {
+      const { skip_rm_prompts: _was, ...launch } = message.launch;
+      const next: InboxMessage = { ...message, launch: outcome.skip_rm_prompts ? { ...launch, skip_rm_prompts: true } : launch };
       this.appendMessage(next, this.stamp());
       return next;
     }

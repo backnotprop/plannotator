@@ -406,9 +406,9 @@ for (const phone of [true, false]) {
       const pill = p.locator('[data-new-pill]:not([aria-hidden="true"])');
       await expect(pill).toHaveCount(1, { timeout: 20_000 });
       const clear = async () => {
-        const [a, b] = [(await pill.boundingBox())!, (await p.locator(':scope > .ib-pfoot > .ib-rbox').first().boundingBox())!];
+        const [a, b] = [(await pill.boundingBox())!, (await p.locator(':scope > .ib-pfoot').boundingBox())!];
         if (a.x + a.width <= b.x || b.x + b.width <= a.x) return;
-        // Over it, and just over it: not adrift in the middle of the messages.
+        // Just over the foot (the box and the line's room): not adrift in the middle of the messages.
         expect(b.y - (a.y + a.height)).toBeGreaterThanOrEqual(4);
         expect(b.y - (a.y + a.height)).toBeLessThanOrEqual(40);
       };

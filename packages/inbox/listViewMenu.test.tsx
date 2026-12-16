@@ -149,7 +149,7 @@ describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
   test('three choices a screen reader hears with their state, Grouped chosen in an untouched browser', async () => {
     const popup = await openMenu(render());
     const radios = [...popup.querySelectorAll<HTMLElement>('[role="menuitemradio"]')];
-    expect(radios.map((radio) => radio.textContent)).toEqual(['Smart groups', 'Simple list', 'Agents']);
+    expect(radios.map((radio) => radio.textContent)).toEqual(['Smart groupsExperimental', 'Simple list', 'Agents']);
     expect(radios.map((radio) => radio.getAttribute('aria-checked'))).toEqual(['true', 'false', 'false']);
     // Under its own label, before the rows' options, as the menu's other groups are.
     const group = radios[0]!.closest('[role="group"]')!;
@@ -173,7 +173,7 @@ describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
     expect(document.querySelector('[data-tidy-menu-popup]')).not.toBeNull();
   });
 
-  test('the choice is remembered: a new load draws List; Grouped again leaves no cookie', async () => {
+  test('the choice is remembered: a new load draws List; Grouped again is remembered', async () => {
     let el = render();
     await pick(await openMenu(el), 'list');
     expect(stored.get(LIST_VIEW_COOKIE)).toBe('list');
@@ -182,7 +182,7 @@ describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
     el = render();
     expect(bands(el)).toEqual(['snoozed']);
     await pick(await openMenu(el), 'grouped');
-    expect(stored.has(LIST_VIEW_COOKIE)).toBe(false);
+    expect(stored.get(LIST_VIEW_COOKIE)).toBe('grouped');
     expect(bands(el)).toEqual(['waiting', 'new', 'sent', 'quiet', 'snoozed']);
   });
 
@@ -218,13 +218,13 @@ describe.skipIf(!hasDom)('Recent activity draws List whatever the view (listFilt
 
   for (const view of ['grouped', 'list', 'agents'] as const) {
     test(`one list, newest act first, no bands (${view}); off, the view comes back as it was`, () => {
-      if (view !== 'grouped') stored.set(LIST_VIEW_COOKIE, view);
+      stored.set(LIST_VIEW_COOKIE, view);
       const el = render({ sections: ON, sort: { epoch: 1, keep: null, by } });
       expect(rowIds(el)).toEqual(['q2', 'new2', 'wait']);
       expect(bands(el)).toEqual([]);
       expect(el.querySelector('[data-agent-head]')).toBeNull();
       // The ⋮ menu's choice is untouched.
-      expect(stored.get(LIST_VIEW_COOKIE)).toBe(view === 'grouped' ? undefined : view);
+      expect(stored.get(LIST_VIEW_COOKIE)).toBe(view);
       act(() => root!.render(tree({ sections: ON, sort: { epoch: 1, keep: null } })));
       if (view === 'grouped') expect(bands(el)).toEqual(['waiting', 'new', 'quiet']);
       if (view === 'list') expect(rowIds(el)).toEqual(['wait', 'new2', 'q2']);
