@@ -1,6 +1,6 @@
 {
   "name": "@plannotator/dsh",
-  "version": "0.29.36",
+  "version": "0.29.37",
   "type": "module",
   "description": "Plannotator plugin for DeepSeek Harness - review DSH plans with visual annotation",
   "author": "backnotprop",
@@ -42,6 +42,6 @@
     "prepublishOnly": "bun run build"
   },
   "engines": {
-    "dsh": ">=0.2.1-rc.2 <0.3.0-0"
+    "dsh": ">=0.2.1-rc.2 <0.4.0-0"
   }
 }
