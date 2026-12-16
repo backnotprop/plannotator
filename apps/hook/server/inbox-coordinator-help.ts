@@ -150,18 +150,22 @@ Move each ask along: in-progress when its work starts, complete when it is done.
 
 - \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
-- When you finish, give the person one sentence on what changed. For example, \`plannotator inbox coordinator ask steps --state complete --result "Steps now line up with the title." --show msg_ABC/1,msg_ABC/3\`. Use pictures already sent in this chat. Count pictures and films in each message from 1, inline first, then attachments. Give before,after in that order, or one picture or film. Omit \`--show\` for a change with nothing to see. A new result replaces the old one and its pictures.
+- When you finish, always give the person one sentence on what changed. For example, \`plannotator inbox coordinator ask steps --state complete --result "Steps now line up with the title." --show msg_ABC/1,msg_ABC/3\`. Use pictures already sent in this chat. Count pictures and films in each message from 1, inline first, then attachments. Give before,after in that order, or one picture or film. Omit \`--show\` for a change with nothing to see. A new result replaces the old one and its pictures.
 - \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
+- \`ask <key> --link "<what> [<name>]"\` puts a link on a goal: what was made for it and where it was done, so the person finds it there and need not ask you for it. \`<what>\` is a pull request (\`#123\` on one of your threads, \`owner/repo#123\` or its URL), a file (\`msg_ABC/1\`: the first file of a message in this chat or in one of your threads, counting every file, those in its text first), a message (\`msg_ABC\`, with a name) or a web address. The name is what the person would call it: "Size comparison", not "sizes-v3.html". Repeat \`--link\` for each one; each is added, the same one again only takes its new name, and \`--unlink <what>\` takes one off. Link a page when you show it to the person and a pull request when it opens, and only what belongs to this goal: a thread that works on several goals has pull requests of all of them. A thread that works on this goal alone gives its pull requests by itself.
+- \`ask <key> --now "<sentence>"\` says where an unfinished goal stands, for someone who looks at it cold: "Built. It goes in with the next release." Write it again when that changes. The result takes its place when you complete the goal.
+- \`ask <key> --quote "<their words>"\` picks the part of the person's message this goal is about, when the message is long or asks for several things. Copy it word for word; \`…\` may stand for words you leave out.
 - \`ask <key> --details <text | ->\` is the description of an ask: what the person wants, in their own words; what was decided; what is left. Every ask has one, also the small ones: the person reads it by pointing at the ask, and you pick the work up from it alone after a restart. Write it when you log the ask and again each time something is decided or done, in plain words, not file names. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
 - \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
-- \`asks <key>\` shows one ask in full: its details, its threads and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
+- \`asks <key>\` shows one ask in full: its details, its threads, its links and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
 \`printf 'Wants: "it has to work on a Mac that never had it".\\nLeft: pick the macOS versions, then test.\\n' | plannotator inbox coordinator ask mac-install --from msg_01FERN --name "Test the install on a Mac that never had it" --state in-progress --details -\`
 \`plannotator inbox coordinator ask mac-install --thread msg_01QUILL\`
 \`printf 'Wants: "it has to work on a Mac that never had it".\\nDecided: test on macOS 15 only.\\nLeft: the first-run dialog.\\n' | plannotator inbox coordinator ask mac-install --details -\`
+\`plannotator inbox coordinator ask mac-install --now "The test runs. One dialog is left." --link "msg_01QUILL/1 What a first install shows" --link "#418"\`
 \`plannotator inbox coordinator asks mac-install\`
-\`plannotator inbox coordinator ask mac-install --state complete\`
+\`plannotator inbox coordinator ask mac-install --state complete --result "It installs on a Mac that never had it, with one dialog fewer."\`
 
 **Run threads**
 
@@ -370,7 +374,7 @@ plannotator inbox coordinator list [--state needs_person|stuck|working|in_review
 plannotator inbox coordinator show <thread> [--any]
 plannotator inbox coordinator person [<thread> | --after <thread>]
 plannotator inbox coordinator agent <thread>
-plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--result "<sentence>" [--show <message/n>[,<message/n>]]]
+plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->] [--now "<sentence>"] [--quote "<their words>"] [--link "<what> [<name>]"]... [--unlink <what>]... [--result "<sentence>" [--show <message/n>[,<message/n>]]]
 plannotator inbox coordinator ask <key> --remove
 plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>]]
 plannotator inbox coordinator review [--all] [--after <message>]

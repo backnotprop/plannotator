@@ -186,7 +186,23 @@ export interface InboxCoordinatorAsk {
   details_at?: string;
   /** The last completion. Sent attachment ids, in before/after order. */
   result?: { text: string; media: string[] };
+  /** `ask --now`: where an unfinished goal stands. Completing it takes it away: the result says it then. */
+  now?: { text: string; at: string };
+  /** `ask --quote`: the part of the person's message this goal answers, checked against it (`isQuoteOf`). */
+  quote?: string;
+  /** `ask --link`, in the order given (coordinator-goal-links.ts). */
+  links?: InboxCoordinatorAskLink[];
 }
+
+/**
+ * One link of a goal. A pull request is named by its key alone (`InboxThreadPull.pull`): its state and title are read
+ * from whichever thread has it on its list. `message_id` is the message the file came in.
+ */
+export type InboxCoordinatorAskLink =
+  | { kind: "pull"; pull: string; url: string; name?: string }
+  | { kind: "file"; thread_id: string; message_id: string; attachment_id: string; name: string }
+  | { kind: "message"; thread_id: string; message_id: string; name: string }
+  | { kind: "url"; url: string; name: string };
 
 /** What the person wants, what was decided and what is left, as the coordinator last wrote it. */
 export interface InboxCoordinatorAskDetails {

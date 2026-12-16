@@ -400,6 +400,38 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 120_000);
 
+  test("a goal links the page and the pull request its agent there made, and both windows have them", async () => {
+    for (const [here, there] of pairs()) {
+      const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Sizes", body: "Draw the sizes." })).json.thread as string;
+      const worker = async () => (await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[];
+      await waitFor("its first answer", async () => (await worker()).some((m) => m.author.kind === "agent"));
+      const session = (await worker()).find((m) => m.author.kind === "agent")!.author.session;
+      writeFileSync(join(there.project.root, "sizes.html"), "<h1>Sizes</h1>");
+      await mcp(there, { body: "The sizes, drawn.", attachments: ["sizes.html"], pulls: ["acme/ledger#12"], reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
+      const page = (await worker()).find((m) => m.attachments?.length)!;
+      await waitFor("the page, read here", async () => String((await command(here, { verb: "show", thread })).json.last_activity?.words).startsWith("The sizes"));
+
+      const chat = ((await getJson(here, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === here.coordinator)!.thread_id as string;
+      const key = `sizes-${here.name}`;
+      await command(here, { verb: "ask", key, from: await personSends(here.w, chat, "Give me three sizes."), name: "Three sizes", state: "in-progress", threads: [thread], details: "Wants: three sizes." });
+      const done = await command(here, { verb: "ask", key, state: "complete" });
+      expect(done.text).toContain(`${page.id}/1 sizes.html`);
+      await waitFor("the pull request, on its thread's row here", async () => (await command(here, { verb: "asks", key })).text.includes("acme/ledger#12"));
+      expect((await command(here, { verb: "ask", key, links: [`${page.id}/1 Size comparison`, "#12"], quote: "three sizes" })).status).toBe(200);
+      const links = [
+        { kind: "file", thread_id: thread, message_id: page.id, attachment_id: page.attachments[0].id, name: "Size comparison" },
+        { kind: "pull", pull: "github.com/acme/ledger#12", url: "https://github.com/acme/ledger/pull/12" },
+      ];
+      for (const m of [here, there]) {
+        await waitFor(`its links in ${m.name}'s window`, async () => {
+          const goal = ((await getJson(m, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === here.coordinator)?.asks?.find((one: Json) => one.key === key);
+          return Bun.deepEquals([goal?.links, goal?.quote], [links, "three sizes"]);
+        });
+      }
+      expect((await command(here, { verb: "done", thread })).status).toBe(200);
+    }
+  }, 120_000);
+
   test("its own question stands for one its agent there asks: answered on either computer, both are, and the agent there gets it", async () => {
     for (const [here, there] of pairs()) {
       const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Halves", body: "Pick a rule." });

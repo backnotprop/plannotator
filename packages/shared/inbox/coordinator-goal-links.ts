@@ -1,0 +1,99 @@
+/**
+ * What the coordinator gives a goal by hand: the links that belong to it (`ask --link`), where it stands (`--now`) and
+ * the words of the person's it answers (`--quote`). A thread's pull requests and files are the thread's, and most
+ * goals share their thread with another goal, so only a thread that works on one goal alone gives its pull requests
+ * to it by itself (`goalOwnThreads`). Pure: the window, the server and the command share it.
+ */
+import { isInboxAttachmentId } from "@plannotator/core/inbox-attachments";
+import { parseInboxThreadPullRef } from "@plannotator/core/inbox-thread-pulls";
+import type { InboxCoordinatorAsk, InboxCoordinatorAskLink } from "./coordinator-types";
+import { cleanLine } from "./coordinator-fields";
+
+export const GOAL_LINKS_MAX = 40;
+export const GOAL_LINK_NAME_MAX = 120;
+export const GOAL_NOW_MAX = 320;
+export const GOAL_QUOTE_MAX = 600;
+const ID = /^[A-Za-z0-9_]{1,80}$/;
+
+/** Two links with one key are the same link: the later one's name stands. */
+export function goalLinkKey(link: InboxCoordinatorAskLink): string {
+  if (link.kind === "pull") return `pull:${link.pull}`;
+  if (link.kind === "file") return `file:${link.attachment_id}`;
+  return link.kind === "message" ? `message:${link.message_id}` : `url:${link.url}`;
+}
+
+const webUrl = (value: unknown): string | null => {
+  if (typeof value !== "string" || value.length > 2000 || !URL.canParse(value)) return null;
+  const url = new URL(value);
+  return (url.protocol === "https:" || url.protocol === "http:") && !url.username && !url.password ? url.href : null;
+};
+
+/** A record's links, a linked computer's too: an entry of a kind this version does not know is left out. */
+export function goalLinksOf(value: unknown): InboxCoordinatorAskLink[] {
+  if (!Array.isArray(value)) return [];
+  const links = new Map<string, InboxCoordinatorAskLink>();
+  for (const entry of value.slice(0, GOAL_LINKS_MAX)) {
+    if (!entry || typeof entry !== "object") continue;
+    const name = cleanLine(entry.name, GOAL_LINK_NAME_MAX);
+    const url = webUrl(entry.url);
+    const at = [entry.thread_id, entry.message_id].every((id) => typeof id === "string" && ID.test(id)) ? { thread_id: entry.thread_id as string, message_id: entry.message_id as string } : null;
+    const link: InboxCoordinatorAskLink | null =
+      entry.kind === "pull" && url && typeof entry.pull === "string" && entry.pull.length <= 600 ? { kind: "pull", pull: entry.pull, url, ...(name ? { name } : {}) }
+      : entry.kind === "file" && at && name && isInboxAttachmentId(entry.attachment_id) ? { kind: "file", ...at, attachment_id: entry.attachment_id, name }
+      : entry.kind === "message" && at && name ? { kind: "message", ...at, name }
+      : entry.kind === "url" && url && name ? { kind: "url", url, name }
+      : null;
+    if (link) links.set(goalLinkKey(link), link);
+  }
+  return [...links.values()];
+}
+
+/** `--link "<what> <name>"`, split: the first word says what, the rest is its name. */
+export type GoalLinkRef =
+  | { kind: "pull"; pull: string; url: string; name: string | null }
+  /** `#123` alone: the pull request of that number on one of the coordinator's threads. */
+  | { kind: "number"; number: number; name: string | null }
+  | { kind: "file"; message_id: string; nth: number; name: string | null }
+  | { kind: "message"; message_id: string; name: string | null }
+  | { kind: "url"; url: string; name: string | null };
+
+export function goalLinkRef(value: string): GoalLinkRef | null {
+  const [, what = "", rest = ""] = /^\s*(\S+)(?:\s+([\s\S]*))?$/.exec(value) ?? [];
+  const name = cleanLine(rest, GOAL_LINK_NAME_MAX);
+  const message = /^(msg_[A-Za-z0-9_]{1,76})(?:\/([1-9]\d{0,3}))?$/.exec(what);
+  if (message) return message[2] ? { kind: "file", message_id: message[1]!, nth: Number(message[2]), name } : { kind: "message", message_id: message[1]!, name };
+  const number = /^#([1-9]\d{0,8})$/.exec(what);
+  if (number) return { kind: "number", number: Number(number[1]), name };
+  const pull = parseInboxThreadPullRef(what);
+  if (!("error" in pull)) return { kind: "pull", pull: pull.key, url: pull.url, name };
+  const url = webUrl(what);
+  return url ? { kind: "url", url, name } : null;
+}
+
+/** The key of a pull request ends in its number, with `:pull` on GitLab and Bitbucket. */
+export const isPullNumber = (pull: string, number: number): boolean => pull.endsWith(`#${number}`) || pull.endsWith(`#${number}:pull`);
+
+/** The goal's threads that work on no other goal: their pull requests are this goal's. */
+export function goalOwnThreads(goal: Pick<InboxCoordinatorAsk, "key" | "threads">, goals: readonly Pick<InboxCoordinatorAsk, "key" | "threads">[]): string[] {
+  const shared = new Set(goals.flatMap((one) => (one.key === goal.key ? [] : one.threads ?? [])));
+  return (goal.threads ?? []).filter((id) => !shared.has(id));
+}
+
+const plain = (text: string) => text.replace(/[‘’]/g, "'").replace(/[“”]/g, '"').replace(/\s+/g, " ").trim();
+
+/**
+ * Whether the message says this, word for word and in this order. Line breaks, spaces and curly quotes may differ, and
+ * "…" may stand for words left out.
+ */
+export function isQuoteOf(quote: string, message: string): boolean {
+  const said = plain(message);
+  if (said.includes(plain(quote))) return true;
+  const parts = plain(quote).split("…").map((part) => part.trim()).filter(Boolean);
+  let from = 0;
+  for (const part of parts) {
+    const at = said.indexOf(part, from);
+    if (at < 0) return false;
+    from = at + part.length;
+  }
+  return parts.length > 0;
+}

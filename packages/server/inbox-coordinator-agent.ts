@@ -37,6 +37,7 @@ import { COORDINATOR_REVIEW_OPS, lookRelease, lookUnchosen, lookWords, reviewHom
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
+import { createGoalWriter, messageFiles, type GoalGiven } from "./inbox-coordinator-goal";
 import { COORDINATOR_RUN_VERBS, coordinatorWorkerDefault, isCoordinatorRunVerb, type CoordinatorRunAsk } from "./inbox-coordinator-run";
 import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import type { InboxThreadAgents } from "./inbox-thread-agent";
@@ -216,7 +217,7 @@ const STATUS: Record<string, number> = {
   question_already_sent: 409,
 };
 
-const FIELDS = ["verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "hold", "details", "result", "show", "as"];
+const FIELDS = ["verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "hold", "details", "result", "show", "now", "quote", "links", "unlinks", "as"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -272,6 +273,11 @@ interface Ask {
   details?: string;
   result?: string;
   show?: string;
+  /** `ask --now`, `--quote`; blank clears. `--link`, `--unlink`, one entry each (inbox-coordinator-goal.ts). */
+  now?: GoalGiven["now"];
+  quote?: GoalGiven["quote"];
+  links?: GoalGiven["links"];
+  unlinks?: GoalGiven["unlinks"];
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
@@ -314,7 +320,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (named && session) ask.caller = caller || "Another agent";
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as"] as const) {
+  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "now", "quote", "kind", "after", "until", "op", "every", "as"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -335,6 +341,13 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     else if (isAskThreads(threads)) ask.threads = [...new Set(threads)];
     else throw bad("threads", "thread ids (msg_…) on your list, or none to clear them.");
   }
+  for (const field of ["links", "unlinks"] as const) {
+    const given = body[field];
+    if (given === undefined) continue;
+    if (!Array.isArray(given) || given.length > 100 || !given.every((one) => typeof one === "string" && one.trim() !== "" && one.length <= 2200)) throw bad(field, "one or more links.");
+    ask[field] = given as string[];
+  }
+  for (const field of ["now", "quote", "links", "unlinks"] as const) if (ask[field] !== undefined && ask.verb !== "ask") throw bad(field, "only coordinator ask takes it.");
   if (body.pick !== undefined) {
     if (!Array.isArray(body.pick) || body.pick.length === 0 || !body.pick.every((p) => typeof p === "string" && p.trim() !== "")) throw bad("pick", "one or more choices' labels.");
     ask.pick = body.pick as string[];
@@ -362,7 +375,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "ask") {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
-    if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
+    if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined || ask.now !== undefined || ask.quote !== undefined || ask.links !== undefined || ask.unlinks !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.verb === "asks") {
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", `one of ${ASK_STATES.join(", ")}.`);
   } else if (ask.verb === "review") {
@@ -431,14 +444,17 @@ export function coordinatorThreadReader(
 const liveEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null => c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m)) ?? null;
 
 /** `asks <key>`: one ask in full, as plain lines. */
-function askText(ask: { result: InboxCoordinatorAsk["result"] | null; key: string; state: string; name: string; details: { text: string; at: string } | null; threads: { id: string; name: string }[]; message: { id: string; at: string | null; words: string | null } }, t: number): string {
+function askText(ask: { result: InboxCoordinatorAsk["result"] | null; now: InboxCoordinatorAsk["now"] | null; quote: string | null; key: string; state: string; name: string; details: { text: string; at: string } | null; threads: { id: string; name: string }[]; message: { id: string; at: string | null; words: string | null } }, links: readonly string[], t: number): string {
   const indent = (text: string) => text.split("\n").map((line) => (line ? `  ${line}` : ""));
   const ago = (before: string, at: string | null) => (at && Number.isFinite(Date.parse(at)) ? `${before}${ageWords(t - Date.parse(at))} ago` : "");
   return [
     `${ask.key}  ${ask.state}  ${ask.name}`,
     ...(ask.result ? [ask.result.text] : []),
+    ...(ask.now ? [`Now${ago(", written ", ask.now.at)}: ${ask.now.text}`] : []),
     ...(ask.details ? [`Details${ago(", written ", ask.details.at)}:`, ...indent(ask.details.text)] : ["No details."]),
     ...(ask.threads.length ? ["Threads:", ...ask.threads.map((one) => `  ${one.id}  ${one.name}`)] : ["No threads."]),
+    ...links,
+    ...(ask.quote ? ["Their words it answers:", ...indent(ask.quote)] : []),
     `The person's message (${ask.message.id}${ago(", ", ask.message.at)}):`,
     ...(ask.message.words === null ? ["  It is not in this chat any more."] : indent(ask.message.words)),
   ].join("\n");
@@ -480,6 +496,7 @@ function recordName(c: InboxCoordinator, line: { id: string; name: string }): st
 export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   const now = deps.now ?? Date.now;
 
+  const goals = createGoalWriter({ thread: deps.thread, threadOfMessage: deps.threadOfMessage, rows: () => deps.list().rows });
   const nameOf = (c: InboxCoordinator): string | null => c.name ?? deps.thread(c.thread_id)?.thread_name ?? null;
   const settingsNow = (c: InboxCoordinator) => {
     const { starts_with, looks_after, opens, linked, workers, cloud } = coordinatorSettings(c);
@@ -552,7 +569,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const details = deps.coordinators.askDetails(c.id, [item.key]);
         // A key may be any word, `constructor` too.
         const json = { ...goal, details: Object.hasOwn(details, item.key) ? details[item.key]! : null, message: { ...goal.message, at: source?.created_at ?? null, words: source?.body ?? null } };
-        return { text: askText(json, t), json };
+        return { text: askText(json, goals.lines(c, item), t), json };
       }
       if (ask.verb === "asks") {
         const asks = (c.asks ?? []).filter((item) => !ask.state || item.state === ask.state);
@@ -593,16 +610,18 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const media = refs.map(ref => {
         const match = /^(msg_\w+)\/([1-9]\d*)$/.exec(ref);
         const message = match && chat.thread?.messages.find(m => m.id === match[1]);
-        const files = message && [...(message.inline_images ?? []), ...(message.attachments ?? [])].filter(f => f.kind === "image" || f.kind === "video");
+        const files = message && messageFiles(message).filter(f => f.kind === "image" || f.kind === "video");
         const file = files && files[Number(match![2]) - 1];
         if (!file || (refs.length === 2 && file.kind !== "image")) throw bad("show", "Use one picture or film, or two pictures, from this chat. Example: msg_ABC/1,msg_ABC/2.");
         return file.id;
       });
       if (new Set(media).size !== media.length) throw bad("show", "Choose distinct before and after pictures.");
       const result = ask.result ? { text: cleanLine(ask.result, 320)!, media } : undefined;
-      const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details);
+      const given = goals.given(c, existing, state, ask, source.body, new Date(t));
+      const item = deps.coordinators.setAsk(c.id, { ...(result ? { result } : {}), ...given, key: ask.key!, state, message_id: messageId, name, ...(ask.threads ? { threads: ask.threads } : {}) }, ask.details);
       // The person reads an ask's description by pointing at it, so one still worked on without it is asked for here.
       const missing = ask.details === undefined && item.state !== "complete" && !item.details_at;
+      if (ask.state === "complete") return { text: [row(item), ...goals.left(deps.coordinators.get(c.id) ?? c, item)].join("\n"), json: goalOf(item, nameIn(rows())) };
       return { text: missing ? `${row(item)}\nThis ask has no description yet. Write what the person wants, what is decided and what is left: plannotator inbox coordinator ask ${item.key} --details -` : row(item), json: goalOf(item, nameIn(rows())) };
     }
     /** The linked computer its agent is on; nothing for this one. */
