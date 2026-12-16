@@ -38,8 +38,8 @@ export interface ArtifactAction {
   gesture: ArtifactActionGesture;
   /**
    * What the press also answers in its page's own thread (the owner's "a click may also answer what's open in that
-   * thread"): a question (`pick`: a choice's label, several on a pick-any question, a text question's words) or an
-   * action item (`note`: only a `cant` takes one). Only from `data-pn-answers` on the control the person pressed, as
+   * thread"): a question (`pick`: a choice's label, several on a pick-any question, a text question's words; `note`:
+   * the person's note with it, as their card's Add note) or an action item (`note`: only a `cant` takes one). Only from `data-pn-answers` on the control the person pressed, as
    * the guard read it when they pressed down; never from `plannotator.send`. The host writes the person's own answer.
    */
   answers?: ArtifactAnswers;
@@ -56,7 +56,7 @@ export type ArtifactUnanswered = "changed" | "moved" | "unreadable";
 
 const UNANSWERED: ReadonlySet<string> = new Set(["changed", "moved", "unreadable"]);
 
-export type ArtifactAnswers = { question: string; pick: string | string[] } | { item: string; result: "done" | "skip" } | { item: string; result: "cant"; note: string };
+export type ArtifactAnswers = { question: string; pick: string | string[]; note?: string } | { item: string; result: "done" | "skip" } | { item: string; result: "cant"; note: string };
 
 /** Hosted Spaces' reasons a press answered nothing, and the Inbox's two for action items. */
 export type ArtifactAnswerMiss =
@@ -80,7 +80,7 @@ export type ArtifactAnswerMiss =
  * the person took that answer back), or why it answered nothing.
  */
 export type ArtifactAnswered =
-  | { message: string; type: "question.answered"; asked: string; chosen: string[]; text?: string; taken_back_at?: string }
+  | { message: string; type: "question.answered"; asked: string; chosen: string[]; text?: string; note?: string; taken_back_at?: string }
   | { message: string; type: "item.marked"; asked: string; result: "done" | "cant" | "skip"; note?: string; taken_back_at?: string }
   | { missed: ArtifactAnswerMiss };
 
@@ -104,7 +104,7 @@ export function readArtifactAction(data: unknown): ArtifactAction | null {
   return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture, ...(answers && answers !== "unreadable" ? { answers } : {}), ...unanswered };
 }
 
-const ANSWER_KEYS: Record<string, readonly string[]> = { question: ["question", "pick"], item: ["item", "result", "note"] };
+const ANSWER_KEYS: Record<string, readonly string[]> = { question: ["question", "pick", "note"], item: ["item", "result", "note"] };
 const ITEM_RESULTS: ReadonlySet<string> = new Set(["done", "cant", "skip"]);
 
 /**
@@ -122,7 +122,8 @@ export function readArtifactAnswers(raw: unknown): ArtifactAnswers | null {
     const pick = a.pick;
     if (!text(a.question)) return null;
     if (!(typeof pick === "string" || (Array.isArray(pick) && pick.every((p) => typeof p === "string")))) return null;
-    return { question: a.question.trim(), pick: Array.isArray(pick) ? [...pick] : pick };
+    if (a.note !== undefined && typeof a.note !== "string") return null;
+    return { question: a.question.trim(), pick: Array.isArray(pick) ? [...pick] : pick, ...(typeof a.note === "string" && a.note.trim() !== "" ? { note: a.note } : {}) };
   }
   if (!text(a.item) || typeof a.result !== "string" || !ITEM_RESULTS.has(a.result)) return null;
   if (a.result === "cant") return typeof a.note === "string" ? { item: a.item.trim(), result: "cant", note: a.note } : null;
@@ -166,7 +167,7 @@ export function artifactActionsAgentText(messageId: string, actions: readonly (A
     const what =
       x.type === "item.marked"
         ? `marked your action item ${quote(x.asked)} ${RESULT_TEXT[x.result] ?? x.result}${x.note ? ` with the note ${quote(x.note)}` : ""}`
-        : `answered your question ${quote(x.asked)} with ${quote(x.text !== undefined ? x.text : x.chosen.length === 1 ? x.chosen[0] : x.chosen)}`;
+        : `answered your question ${quote(x.asked)} with ${quote(x.text !== undefined ? x.text : x.chosen.length === 1 ? x.chosen[0] : x.chosen)}${x.note ? ` and the note ${quote(x.note)}` : ""}`;
     return ` (this press ${what}: the words your page's control carried, not words they typed; sent to you as reply ${x.message})`;
   };
   const lines = actions.map((a) => `- ${quote(a.action)} ${quote(a.label)}${a.value === undefined ? "" : ` ${quote(a.value)}`}${answered(a)}`);
@@ -223,7 +224,7 @@ export function artifactAnsweredText(a: { answered?: ArtifactAnswered }): string
   const asked = `“${oneLine(answered.asked ?? "")}”`;
   if (answered.taken_back_at) return `answer to ${asked} taken back`;
   if (answered.type === "item.marked") return `marked ${asked}: ${RESULT_TEXT[answered.result]}${answered.note ? `: ${answered.note}` : ""}`;
-  return `answered ${asked}: ${answered.text !== undefined ? answered.text : (answered.chosen ?? []).join(", ")}`;
+  return `answered ${asked}: ${answered.text !== undefined ? answered.text : (answered.chosen ?? []).join(", ")}${answered.note ? ` · note: ${answered.note}` : ""}`;
 }
 
 /** Whether the row's lines fold anything (it then opens to read everything). */

@@ -740,8 +740,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       } catch (ex) {}
       return null;
     };
-    // What data-pn-answers says, as the host reads it (artifact-action.ts readArtifactAnswers): a question and its
-    // pick, or an action item and its mark (a note only with cant). Null: it cannot be read (not JSON, or another shape).
+    // What data-pn-answers says, as the host reads it (artifact-action.ts readArtifactAnswers): a question, its
+    // pick and an optional note, or an action item and its mark (a note only with cant). Null: it cannot be read (not JSON, or another shape).
     var keysOf = Object.keys;
     var hasKey = function(list, name) { for (var i = 0; i < list.length; i++) if (list[i] === name) return true; return false; };
     var readAnswers = function(raw) {
@@ -751,7 +751,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var k = keysOf(v);
       var text = function(x) { return typeof x === 'string' && trim(x) !== ''; };
       if (hasKey(k, 'question')) {
-        if (k.length !== 2 || !hasKey(k, 'pick') || !text(v.question)) return null;
+        if (k.length !== (hasKey(k, 'note') ? 3 : 2) || !hasKey(k, 'pick') || !text(v.question)) return null;
+        if (hasKey(k, 'note') && typeof v.note !== 'string') return null;
         var p = v.pick;
         if (typeof p === 'string') return v;
         if (!isArray(p)) return null;

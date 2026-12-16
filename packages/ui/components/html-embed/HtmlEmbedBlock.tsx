@@ -76,6 +76,8 @@ export interface HtmlEmbedHost {
   onArtifactAction?(action: ArtifactAction, frame: HTMLIFrameElement, block: Block): Promise<ArtifactActionResult> | ArtifactActionResult | void;
   /** With `onArtifactAction`: the pictures of the block's message, which its page draws by name (artifactPort.ts). */
   pageFiles?: PageFiles;
+  /** The page could not be drawn (its code shows instead). */
+  onFailed?(): void;
 }
 
 /** What a host that takes comments on a block's elements gives the block (`HtmlEmbedHost.annotate`). */
@@ -504,6 +506,10 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
     releaseLoad.current = null;
     setPhase((now) => (now === 'loading' ? 'ready' : now));
   }, []);
+
+  useEffect(() => {
+    if (phase === 'failed') hostRef.current.onFailed?.();
+  }, [phase]);
 
   // A page that never speaks (the frame was refused, or the Inbox lost it): its code instead.
   useEffect(() => {

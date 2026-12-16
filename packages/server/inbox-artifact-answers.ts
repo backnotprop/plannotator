@@ -107,11 +107,14 @@ export function answerForPress(store: InboxStore, page: InboxMessage, action: Ar
       prompt: capQuestionPrompt(q.prompt),
       selected: chosen,
       ...(q.kind === "text" ? { text: picks[0] } : {}),
+      // The note beside the pick, as the card's Add note writes it.
+      ...(answers.note ? { note: answers.note } : {}),
     };
-    if (takenBack) return { message: prior!, type: "question.answered", asked: q.prompt, chosen, ...(q.kind === "text" ? { text: picks[0]! } : {}), taken_back_at: takenBack };
+    const said = { asked: q.prompt, chosen, ...(q.kind === "text" ? { text: picks[0]! } : {}), ...(answers.note ? { note: answers.note } : {}) };
+    if (takenBack) return { message: prior!, type: "question.answered", ...said, taken_back_at: takenBack };
     try {
       const message = send(q.message_id, { questions: [{ key: q.key, revision: q.revision, answer }] });
-      return { message, type: "question.answered", asked: q.prompt, chosen, ...(q.kind === "text" ? { text: picks[0]! } : {}) };
+      return { message, type: "question.answered", ...said };
     } catch (error) {
       return missed(missOf(error, "unknown_choice"));
     }

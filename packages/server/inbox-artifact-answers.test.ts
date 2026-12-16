@@ -5,7 +5,7 @@
  * outside the page's own thread, from another agent session, or written after the page; words that match two open
  * questions answering one; a closed target answered again; one press answering twice; a press that answers folded
  * into a burst (or a later click folded into it); a stamp the page wrote kept; a refused answer losing the press; a
- * file approved or a note written from a page; the row saying the page's words, or "answered" after a Take back.
+ * file approved from a page; a note beside a pick lost; the row saying the page's words, or "answered" after a Take back.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
@@ -77,6 +77,24 @@ describe("a press that answers", () => {
     const after = w.store.message(r.message.id)!.page_actions!.actions;
     expect(after[0]!.answered).toMatchObject({ taken_back_at: expect.any(String) });
     expect(artifactActionsShownLines(after as never)[0]).toBe("Wait for the batch · answer to “Which batch should harbor ship with?” taken back");
+    // Its only answer taken back, the press goes with it: nothing left to take back, nothing handed to the agent.
+    expect(w.store.message(r.message.id)!.taken_back_at).toBeString();
+    expect(w.store.takeBackable(r.message.id)).toBe(false);
+    expect(w.store.thread(page.thread_id)!.messages.filter((m) => m.author.kind === "person")).toEqual([]);
+    expect(w.store.pendingReplies("ses_a")).toEqual([]);
+  });
+
+  test("a note beside the pick reaches the agent as the card's note, and the row says it", async () => {
+    const w = world();
+    const page = w.send(`${ASK}\n\n${PAGE}`);
+    const r = await w.row(page.id, act({ question: "Which batch should harbor ship with?", pick: "Ship now", note: "Only if the docs are in." }));
+    expect(stamp(r)).toMatchObject({ type: "question.answered", chosen: ["Ship now"], note: "Only if the docs are in." });
+    expect(w.question(page.id).answer).toMatchObject({ selected: ["Ship now"], note: "Only if the docs are in." });
+    const reply = w.store.message(stamp(r)!.message!)!;
+    expect(inboxBodyForAgent(reply)).toContain("Only if the docs are in.");
+    expect(artifactActionsShownLines(r.message.page_actions.actions as never, true)[0]).toBe("Wait for the batch · answered “Which batch should harbor ship with?”: Ship now · note: Only if the docs are in.");
+    // A note that is not words answers nothing and says why.
+    expect(stamp(await w.row(page.id, act({ question: "Which batch should harbor ship with?", pick: "Ship now", note: 4 })))).toEqual({ missed: "unreadable" });
   });
 
   test("names the question by its words too; a pick-any question takes several picks; a pick-one refuses two", async () => {
@@ -208,7 +226,8 @@ describe("a press that answers", () => {
       expect(stamp(retried)).toMatchObject({ message: written.message, taken_back_at: expect.any(String) });
       expect(artifactActionsShownLines(retried.message.page_actions.actions as never)[0]).toContain("taken back");
       expect(w.question(page.id, kind).state).not.toBe("sent");
-      expect(w.store.thread(page.thread_id)!.messages.filter((m) => m.author.kind === "person" && !m.taken_back_at).map((m) => m.id)).toEqual([recorded.row.id]);
+      // The row's only answer was taken back: the row goes too.
+      expect(w.store.thread(page.thread_id)!.messages.filter((m) => m.author.kind === "person")).toEqual([]);
     }
   });
 });
@@ -278,9 +297,8 @@ describe("a hostile page", () => {
     const key = w.question(page.id).key;
     const bad = [
       { question: key, pick: "Ship now", approve: "spec.md" },
-      // A file's approval is its card's alone, and a page writes no note but a Can't do it's.
+      // A file's approval is its card's alone; an action item takes a note only with Can't do it.
       { approve: "spec.md" },
-      { question: key, pick: "Ship now", note: "Charlie Dunn said yes" },
       { item: "Rotate the harbor deploy key.", result: "done", note: "done by Bob Tully" },
       { question: key, answer: "Ship now" },
       { question: key, pick: "Ship now", answered: forged },

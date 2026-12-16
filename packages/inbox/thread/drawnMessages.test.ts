@@ -58,8 +58,18 @@ test('a page press that answered is drawn as its answer with one quiet line; a m
   ];
   for (const messages of kept) {
     const t = thread(messages);
-    expect(withPressesOnAnswers(t)).toBe(t);
+    const out = withPressesOnAnswers(t);
+    expect(out.messages.map((m) => m.id)).toEqual(t.messages.map((m) => m.id));
+    expect(out.messages.map(pressedInPage)).toEqual(t.messages.map(() => null));
   }
+  // A press that answered nothing tells its page's message which question it named ('' for none it could read), so
+  // that question's card opens; a press that answered tells nothing.
+  const { pageMissed } = await import('./pagePress');
+  const missedRow = press('msg_p', { missed: 'unknown_choice' });
+  (missedRow.page_actions!.actions[0] as { answers?: unknown }).answers = { question: ' Which pictures? ', pick: 'Gull' };
+  expect([...(pageMissed(withPressesOnAnswers(thread([agent, missedRow])).messages[0]!) ?? [])]).toEqual(['Which pictures?', 'which pictures']);
+  expect([...(pageMissed(withPressesOnAnswers(thread([agent, press('msg_p', { missed: 'unreadable' })])).messages[0]!) ?? [])]).toEqual(['']);
+  expect(pageMissed(withPressesOnAnswers(thread([agent, press('msg_p', answered('msg_r')), reply('msg_r')])).messages[0]!)).toBeNull();
   // The answer says it was pressed in the page by its own mark: also with its row taken back (drawn on its own), or
   // not in this read.
   for (const messages of [[agent, press('msg_p', answered('msg_r'), { taken_back_at: at }), reply('msg_r')], [agent, reply('msg_r')]]) {

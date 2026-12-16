@@ -37,3 +37,11 @@
 /* A row under a file's heading with nothing to say where on the file: its words beside the icon, not under it. */
 .ib-sf-phone .ib-sf-bare .ib-sf-words { flex: 1 1 0; padding-inline-start: 0; }
 .ib-sf-phone .ib-sf-bare .ib-sf-label { order: 0; margin-inline-start: 0; }
+
+/* A question its page answers, folded to one line (parts/MessageBody/pageQuestions.tsx): its words whole, the answer
+   after them, the fold's arrow at the right end. */
+.ib-pq { margin: 8px 0; max-width: none; }
+.ib-pq .ib-sf-row { align-items: center; }
+.ib-pq-ask { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--foreground); font-weight: 500; unicode-bidi: plaintext; }
+.ib-pq .ib-pq-words { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
+.ib-pq .ib-fold-chev { margin-inline-start: auto; }

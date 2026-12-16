@@ -4,10 +4,13 @@
  * and it goes directly back to the agent"), proved in a real browser against compiled Inboxes on loopback, linked
  * through the real CLI pairing. Laptop owns the harbor thread, Studio the fern-api one.
  *
- *  1. Laptop's page pressed in Studio's window: the pick lands once, on Laptop, answering that question; the row
- *     shows the answer; Take back from Studio opens the question again on Laptop.
+ *  1. Laptop's page pressed in Studio's window: the question its page answers is one line (its choices one press
+ *     away); the pick lands once, on Laptop, answering that question; the line and the row show the answer; Take back
+ *     from Studio opens the question again on Laptop and leaves nothing more to take back.
  *  2. Studio's page pressed in Laptop's window: the same, the other way.
- *  3. Laptop asleep: a press in its page from Studio waits, and lands once when Laptop is back.
+ *  3. Laptop asleep: a press in its page from Studio waits as a reply does, and lands once when Laptop is back.
+ *  4. A pick and a typed note in one press: the agent's answer carries the note, and the thread shows it.
+ *  5. A hundred pictures: still one line for the question.
  *
  * Pictures land in PLANNOTATOR_ARTIFACT_ANSWERS_MACHINES_SHOTS, else .local/proof/artifact-answers-machines.
  * Build the binary first (see inbox.spec.ts).
@@ -128,10 +131,31 @@ function picturePage(question: string, names: readonly string[]): string {
 
 const ask = (question: string, names: readonly string[]) => `:::question\n${question}\n${names.map((n) => `- [ ] ${n}`).join('\n')}\n:::`;
 
-async function sendPage(m: Machine, project: string, subject: string, question: string, names: readonly string[] = NAMES): Promise<{ thread: string; message: string; agent: SimAgent }> {
+/**
+ * Pictures to pick from, a note and one Send, written as the help's example: the Send button's `data-pn-answers` kept
+ * current from script as the person picks and types.
+ */
+function notePage(question: string, names: readonly string[]): string {
+  const tile = (name: string, i: number) =>
+    `<label class="tile"><input type="radio" name="p" value="${name}"${i === 0 ? ' checked' : ''}><svg viewBox="0 0 160 100" aria-hidden="true"><rect width="160" height="100" fill="${SKIES[i % SKIES.length]}"/><circle cx="${20 + ((i * 37) % 120)}" cy="34" r="12" fill="#fff6d5"/><path d="M0 62 Q20 56 40 62 T80 62 T120 62 T160 62 V100 H0Z" fill="#3f7fb0"/></svg><span>${name}</span></label>`;
+  return [
+    '<style>body{font:14px var(--font-sans,system-ui);margin:0;padding:4px 0;color:var(--foreground)} .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:10px}',
+    '.tile{border:1px solid var(--border);border-radius:10px;overflow:hidden;cursor:pointer} .tile input{position:absolute;opacity:0} .tile:has(input:checked){border-color:var(--foreground)}',
+    '.tile svg{display:block;width:100%;height:auto} .tile span{display:block;padding:6px 8px} textarea{display:block;width:100%;box-sizing:border-box;margin:12px 0 8px;font:inherit;color:inherit;background:transparent;border:1px solid var(--border);border-radius:8px;padding:8px}',
+    'button{font:inherit;padding:6px 14px;border-radius:8px;border:1px solid var(--border);background:var(--foreground);color:var(--background);cursor:pointer}</style>',
+    `<div class="grid">${names.map(tile).join('')}</div>`,
+    '<textarea id="note" rows="2" placeholder="A note"></textarea><button id="send" data-pn-action="send">Send</button>',
+    '<script>',
+    `const sync = () => document.getElementById('send').setAttribute('data-pn-answers', JSON.stringify({ question: ${JSON.stringify(question)}, pick: document.querySelector('[name=p]:checked').value, note: document.getElementById('note').value }));`,
+    "sync(); addEventListener('change', sync); addEventListener('input', sync);",
+    '</script>',
+  ].join('\n');
+}
+
+async function sendPage(m: Machine, project: string, subject: string, question: string, names: readonly string[] = NAMES, intro = 'Twelve takes for the header.', html = picturePage): Promise<{ thread: string; message: string; agent: SimAgent }> {
   const agent = await SimAgent.connect({ binary, env: m.env, name: 'Claude Code', host: 'claude-code', cwd: m.root });
   agents.push(agent);
-  const body = ['Twelve takes for the header.', '', ask(question, names), '', '```html', picturePage(question, names), '```'].join('\n');
+  const body = [intro, '', ask(question, names), '', '```html', html(question, names), '```'].join('\n');
   const sent = await agent.send({ project_path: scratchProject(join(m.root, 'code'), project), subject, body });
   return { thread: sent.thread_id as string, message: sent.message_id as string, agent };
 }
@@ -152,12 +176,17 @@ const stateOf = async (viewer: Machine, other: Machine) => (await read<{ machine
 const frameIn = (page: Page, message: string): FrameLocator => page.frameLocator(`[data-message-id="${message}"] iframe[data-html-embed-frame="inline"]`);
 const answerArticle = (page: Page) => page.locator('[data-message-article]', { has: page.locator('[data-pressed-in-page]') });
 const settled = (on: Page) => on.evaluate(() => Promise.all(document.getAnimations().filter((motion) => motion.effect?.getTiming().iterations !== Infinity).map((motion) => motion.finished.catch(() => {}))));
-async function shot(page: Page, name: string): Promise<void> {
-  // Away from the left edge, where a closed sidebar peeks out under the pointer.
-  await page.mouse.move(1000, 2);
+async function shot(page: Page, name: string, hover?: ReturnType<Page['locator']>): Promise<void> {
+  // Away from the left edge, where a closed sidebar peeks out under the pointer; or on the line whose arrow it shows.
+  if (hover) await hover.hover();
+  else await page.mouse.move(1000, 2);
   await settled(page);
   await page.screenshot({ path: join(shots, name) });
 }
+/** The folded line of the question a message's page answers, and the message's question cards. */
+const foldIn = (page: Page, message: string) => page.locator(`[data-message-id="${message}"] [data-page-question]`);
+const cardsIn = (page: Page, message: string) => page.locator(`[data-message-id="${message}"] fieldset[data-question-key]`);
+const toTop = (on: ReturnType<Page['locator']>) => on.evaluate((el) => el.scrollIntoView({ block: 'start' }));
 
 async function windowOf(m: Machine, colorScheme: 'light' | 'dark' = 'light'): Promise<Page> {
   const ctx = colorScheme === 'light' ? context : await context.browser()!.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme });
@@ -190,7 +219,7 @@ test.afterAll(async () => {
   }
 });
 
-test("1. Laptop's page pressed in Studio's window: lands once on Laptop, the row shows it, and Take back opens it again", async () => {
+test("1. Laptop's page pressed in Studio's window: one line for the question, lands once on Laptop, the line and row show it, Take back leaves nothing to take back", async () => {
   const question = 'Which picture goes on the harbor page?';
   const far = await sendPage(laptop, 'harbor', 'Harbor header pictures', question);
   await expect.poll(async () => JSON.stringify(await read(studio, '/api/inbox/threads?machines=1')).includes(far.thread), { timeout: 15_000 }).toBe(true);
@@ -198,34 +227,49 @@ test("1. Laptop's page pressed in Studio's window: lands once on Laptop, the row
   await page.goto(`${studio.url}#thread=${far.thread}`);
   const frame = frameIn(page, far.message);
   await expect(frame.getByRole('button', { name: 'Lighthouse' })).toBeVisible({ timeout: 15_000 });
-  await frame.getByRole('button', { name: 'Fog bank' }).scrollIntoViewIfNeeded();
-  await shot(page, 'r6-pictures.png');
+  // The question its page answers is one line, its words the Inbox's own; the choices are not drawn twice.
+  const fold = foldIn(page, far.message);
+  await expect(fold).toHaveText(question);
+  await expect(cardsIn(page, far.message)).toHaveCount(0);
+  await shot(page, 'r7-pictures.png', fold.locator('button'));
 
+  // One press away: the card opens in its place.
+  await fold.locator('button').click();
+  await expect(fold).toHaveCount(0);
+  await expect(cardsIn(page, far.message)).toHaveCount(1);
+  await expect(cardsIn(page, far.message)).toContainText('Harbor map');
+  await shot(page, 'r7-choices-open.png');
+
+  // Read again: folded again. The pick in the page lands once and the line says it, as an answered card does.
+  await page.reload();
+  await expect(frame.getByRole('button', { name: 'Lighthouse' })).toBeVisible({ timeout: 15_000 });
   await frame.getByRole('button', { name: 'Lighthouse' }).click();
   await expect(frame.locator('#out')).toHaveAttribute('data-acks', ' question.answered');
   await expect.poll(() => landed(laptop, far.thread), { timeout: 15_000 }).toEqual({ questions: [['sent', ['Lighthouse']]], answers: 1, rows: 1 });
   await expect(answerArticle(page)).toHaveCount(1, { timeout: 15_000 });
   await expect(answerArticle(page).locator('[data-pressed-in-page]')).toHaveText('Sent from the page: Lighthouse');
-  await answerArticle(page).scrollIntoViewIfNeeded();
-  await shot(page, 'r6-after-pick.png');
+  await expect(fold).toContainText('Lighthouse', { timeout: 15_000 });
+  await toTop(fold);
+  await shot(page, 'r7-after-pick.png');
 
   // The thread's row in the list, the thread closed: it shows the answer.
   await page.goto(`${studio.url}#`);
   const row = page.locator(`.ib-listcol [data-thread-id="${far.thread}"]`).first();
   await expect(row).toBeVisible({ timeout: 15_000 });
   await expect.soft(row).toContainText('Lighthouse');
-  await shot(page, 'r6-row-answer.png');
 
-  // Take back, from Studio: the question is open again on Laptop, and no answer stands.
+  // Take back, from Studio: the question is open again on Laptop, no answer and no press stands, and nothing in the
+  // thread offers another Take back.
   await page.goto(`${studio.url}#thread=${far.thread}`);
   const takeBack = answerArticle(page).locator('[data-take-back]');
   await expect(takeBack).toBeVisible({ timeout: 15_000 });
-  await answerArticle(page).scrollIntoViewIfNeeded();
-  await shot(page, 'r6-take-back.png');
   await takeBack.click();
-  await expect.poll(async () => (await landed(laptop, far.thread)).answers, { timeout: 15_000 }).toBe(0);
+  await expect.poll(async () => { const now = await landed(laptop, far.thread); return [now.answers, now.rows]; }, { timeout: 15_000 }).toEqual([0, 0]);
   expect((await landed(laptop, far.thread)).questions[0]![0]).not.toBe('sent');
-  await shot(page, 'r6-taken-back.png');
+  await expect(page.locator('[data-take-back]')).toHaveCount(0, { timeout: 15_000 });
+  await expect(page.getByText('Saved for Claude Code')).toHaveCount(0);
+  await toTop(fold);
+  await shot(page, 'r7-taken-back.png');
 
   // Picked again, in dark: lands once more, and only once.
   const dark = await windowOf(studio, 'dark');
@@ -234,9 +278,22 @@ test("1. Laptop's page pressed in Studio's window: lands once on Laptop, the row
   await darkFrame.getByRole('button', { name: 'Night ferry' }).click();
   await expect.poll(async () => { const now = await landed(laptop, far.thread); return { questions: now.questions, answers: now.answers }; }, { timeout: 15_000 }).toEqual({ questions: [['sent', ['Night ferry']]], answers: 1 });
   await expect(answerArticle(dark)).toHaveCount(1, { timeout: 15_000 });
-  await answerArticle(dark).scrollIntoViewIfNeeded();
-  await shot(dark, 'r6-dark.png');
+  await expect(foldIn(dark, far.message)).toContainText('Night ferry', { timeout: 15_000 });
+  await toTop(foldIn(dark, far.message));
+  await shot(dark, 'r7-dark.png');
   await dark.context().close();
+
+  // A phone: the same line above the pictures.
+  const phone = await context.browser()!.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const onPhone = await phone.newPage();
+  onPhone.on('pageerror', (error) => errors.push(error.message));
+  await onPhone.goto(`${studio.url}#thread=${far.thread}`);
+  await expect(foldIn(onPhone, far.message)).toContainText('Night ferry', { timeout: 15_000 });
+  await expect(frameIn(onPhone, far.message).getByRole('button', { name: 'Lighthouse' })).toBeVisible({ timeout: 15_000 });
+  await toTop(foldIn(onPhone, far.message));
+  await settled(onPhone);
+  await onPhone.screenshot({ path: join(shots, 'r7-phone.png') });
+  await phone.close();
   await page.close();
   expect(errors).toEqual([]);
 });
@@ -253,7 +310,7 @@ test("2. Studio's page pressed in Laptop's window: lands once on Studio, answeri
   await expect.poll(() => landed(studio, own.thread), { timeout: 15_000 }).toEqual({ questions: [['sent', ['Gulls']]], answers: 1, rows: 1 });
   await expect(answerArticle(page)).toHaveCount(1, { timeout: 15_000 });
   await answerArticle(page).scrollIntoViewIfNeeded();
-  await shot(page, 'r6-reverse.png');
+  await shot(page, 'r7-reverse.png');
   await page.close();
   expect(errors).toEqual([]);
 });
@@ -273,8 +330,12 @@ test('3. Laptop asleep: a press in its page from Studio waits, says so, and land
   await expect(frame.locator('#out')).toHaveAttribute('data-acks', / \S+/, { timeout: 15_000 });
   const ack = await frame.locator('#out').getAttribute('data-acks');
   test.info().annotations.push({ type: 'asleep ack', description: String(ack) });
-  await page.waitForTimeout(1500);
-  await shot(page, 'r6-asleep.png');
+  // The thread says it waits, as a reply held for an asleep computer does.
+  const held = page.locator('[data-outbox]');
+  await expect(held).toContainText('Sent from the page: Red buoy', { timeout: 15_000 });
+  await expect(held).toContainText('Will send when Laptop is back');
+  await held.scrollIntoViewIfNeeded();
+  await shot(page, 'r7-asleep.png');
   const said = await page.locator(`[data-message-id="${far.message}"]`).locator('..').innerText().catch(() => '');
   test.info().annotations.push({ type: 'asleep window', description: said.slice(-600) });
   console.log(`asleep: ack ${ack}; page says: ${await frame.locator('#out').textContent()}; window: ${said.slice(-400).replace(/\s+/g, ' ')}`);
@@ -283,7 +344,46 @@ test('3. Laptop asleep: a press in its page from Studio waits, says so, and land
   await expect.poll(() => landed(laptop, far.thread), { timeout: 60_000 }).toEqual({ questions: [['sent', ['Red buoy']]], answers: 1, rows: 1 });
   await expect(answerArticle(page)).toHaveCount(1, { timeout: 30_000 });
   await answerArticle(page).scrollIntoViewIfNeeded();
-  await shot(page, 'r6-asleep-landed.png');
+  await expect(page.locator('[data-outbox]')).toHaveCount(0, { timeout: 15_000 });
+  await shot(page, 'r7-asleep-landed.png');
+  await page.close();
+  expect(errors).toEqual([]);
+});
+
+test('4. A pick and a typed note in one press: the answer carries the note, and the thread shows it whole', async () => {
+  const question = 'Which picture goes on the harbor blog header?';
+  const note = 'Crop the crane out of it, please.';
+  const far = await sendPage(laptop, 'harbor', 'Harbor blog header', question, NAMES.slice(0, 8), 'Eight takes, and room for a note.', notePage);
+  await expect.poll(async () => JSON.stringify(await read(studio, '/api/inbox/threads?machines=1')).includes(far.thread), { timeout: 15_000 }).toBe(true);
+  const page = await windowOf(studio);
+  await page.goto(`${studio.url}#thread=${far.thread}`);
+  const frame = frameIn(page, far.message);
+  await expect(frame.getByText('Fog bank')).toBeVisible({ timeout: 15_000 });
+  await frame.getByText('Fog bank').click();
+  await frame.locator('#note').fill(note);
+  await frame.getByRole('button', { name: 'Send' }).click();
+  await expect.poll(() => landed(laptop, far.thread), { timeout: 15_000 }).toEqual({ questions: [['sent', ['Fog bank']]], answers: 1, rows: 1 });
+  const { thread } = await read<{ thread: { messages: { questions?: { answer?: { note?: string } | null }[] }[] } }>(laptop, `/api/inbox/threads/${far.thread}`);
+  expect(thread.messages.flatMap((m) => m.questions ?? []).map((q) => q.answer?.note)).toEqual([note]);
+  await expect(answerArticle(page)).toContainText(note, { timeout: 15_000 });
+  await expect(foldIn(page, far.message)).toContainText(`Fog bank · ${note}`);
+  await answerArticle(page).scrollIntoViewIfNeeded();
+  await shot(page, 'r7-note.png');
+  await page.close();
+  expect(errors).toEqual([]);
+});
+
+test('5. A hundred pictures: one line for the question above them', async () => {
+  const question = 'Which of these hundred goes on the harbor page?';
+  const names = Array.from({ length: 100 }, (_, i) => `Take ${i + 1}`);
+  const far = await sendPage(laptop, 'harbor', 'Harbor hundred takes', question, names, 'A hundred takes for the header.');
+  await expect.poll(async () => JSON.stringify(await read(studio, '/api/inbox/threads?machines=1')).includes(far.thread), { timeout: 15_000 }).toBe(true);
+  const page = await windowOf(studio);
+  await page.goto(`${studio.url}#thread=${far.thread}`);
+  await expect(frameIn(page, far.message).getByRole('button', { name: 'Take 100', exact: true })).toBeAttached({ timeout: 15_000 });
+  await expect(foldIn(page, far.message)).toHaveText(question);
+  await expect(cardsIn(page, far.message)).toHaveCount(0);
+  await shot(page, 'r7-hundred.png');
   await page.close();
   expect(errors).toEqual([]);
 });

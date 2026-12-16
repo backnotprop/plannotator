@@ -534,8 +534,10 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     document.body.innerHTML = `<button id="a" data-pn-action="pick" data-pn-answers='{"question":"What's next?","pick":"Ship"}'>Ship</button>
       <button id="b" data-pn-action="pick" data-pn-answers='${JSON.stringify({ question: 'q-1bd8c72d', answer: 'Ship' })}'>Ship it</button>
       <button id="c" data-pn-action="mark" data-pn-answers='${JSON.stringify({ item: 'Rotate', result: 'done', note: 'x' })}'>Done</button>
-      <button id="d" data-pn-answers='${JSON.stringify(PICK)}'> Wait  now </button>`;
-    for (const id of ['a', 'b', 'c', 'd']) {
+      <button id="d" data-pn-answers='${JSON.stringify(PICK)}'> Wait  now </button>
+      <button id="e" data-pn-action="pick" data-pn-answers='${JSON.stringify({ ...PICK, note: 'After the docs' })}'>With a note</button>
+      <button id="f" data-pn-action="pick" data-pn-answers='${JSON.stringify({ ...PICK, note: 4 })}'>Bad note</button>`;
+    for (const id of ['a', 'b', 'c', 'd', 'e', 'f']) {
       pressOn(document.getElementById(id)!);
       await settle();
     }
@@ -544,6 +546,8 @@ describe.if(hasDom)('the frame guard with actions on', () => {
       ['pick', 'Ship it', null, 'unreadable'],
       ['mark', 'Done', null, 'unreadable'],
       ['Wait now', 'Wait now', PICK, null],
+      ['pick', 'With a note', { ...PICK, note: 'After the docs' }, null],
+      ['pick', 'Bad note', null, 'unreadable'],
     ]);
   });
 

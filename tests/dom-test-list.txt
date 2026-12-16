@@ -272,6 +272,7 @@ packages/inbox/htmlPageClear.test.tsx
 packages/inbox/imageSwipe.test.tsx
 packages/inbox/sharedPictureChoice.test.tsx
 packages/inbox/acceptStepsAside.test.tsx
+packages/inbox/pageQuestionFold.test.tsx
 packages/inbox/reaskPictureChoice.test.tsx
 packages/inbox/sameLabelChoices.test.tsx
 packages/inbox/fullScreenThread.test.tsx

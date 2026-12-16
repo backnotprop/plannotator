@@ -5060,9 +5060,18 @@ export class InboxStore {
     if (!row || !page) throw new InboxError("message_not_found", `No page row ${rowId}.`);
     const actions = page.actions.map((a) => (a.id === actionId ? { ...a, answered } : a));
     const at = this.stamp();
-    const settled: InboxMessage = { ...row, body: artifactActionsAgentText(row.reply_to ?? "", actions), page_actions: { actions, settled_at: page.settled_at ?? at } };
+    const settled: InboxMessage = { ...row, body: artifactActionsAgentText(row.reply_to ?? "", actions), page_actions: { actions, settled_at: page.settled_at ?? at }, ...this.pressTakenBack(row, actions, at) };
     this.appendMessage(settled, at);
     return this.messages.get(rowId)!;
+  }
+
+  /**
+   * A press's row whose every press wrote an answer the person took back says nothing more: it goes with them (no
+   * Take back left on it, nothing handed to the agent). One an agent already has stays, saying "taken back".
+   */
+  private pressTakenBack(row: InboxMessage, actions: readonly { answered?: ArtifactAnswered }[], at: string): { taken_back_at?: string } {
+    const gone = actions.length > 0 && actions.every((a) => a.answered && "message" in a.answered && a.answered.taken_back_at);
+    return gone && !row.taken_back_at && !this.heldBy(row) && !this.handover.holder(row) ? { taken_back_at: at } : {};
   }
 
   /**
@@ -5075,7 +5084,7 @@ export class InboxStore {
       const page = row?.page_actions;
       if (!row || !page || !page.actions.some((a) => a.answered && "message" in a.answered && a.answered.message === replyId && !a.answered.taken_back_at)) continue;
       const actions = page.actions.map((a) => (a.answered && "message" in a.answered && a.answered.message === replyId ? { ...a, answered: { ...a.answered, taken_back_at: at } } : a));
-      this.appendMessage({ ...row, page_actions: { ...page, actions } }, at);
+      this.appendMessage({ ...row, page_actions: { ...page, actions }, ...this.pressTakenBack(row, actions, at) }, at);
     }
   }
 
