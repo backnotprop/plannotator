@@ -86,8 +86,10 @@ export function useMentionAutocomplete(options: {
   quietOnDelete?: boolean;
   /** The words are out of the field while they are sent, and may come back: the tags wait with them, unreported. */
   wordsAway?: boolean;
+  /** Once a letter is typed the first row is active (opt-in; a box whose Enter sends), so Enter tags it. A bare `@` has none. */
+  firstActive?: boolean;
 }): UseMentionAutocompleteResult {
-  const { text, setText, textareaRef, source, quietOnDelete = false, wordsAway = false } = options;
+  const { text, setText, textareaRef, source, quietOnDelete = false, wordsAway = false, firstActive = false } = options;
   const enabled = !!source;
   const [caret, setCaret] = useState<number | null>(null);
   const [activeIndex, setActiveIndex] = useState<number | null>(null);
@@ -182,7 +184,9 @@ export function useMentionAutocomplete(options: {
   }, [open, textareaRef, triggerStart, triggerQuery]);
 
   const boundedActive =
-    activeIndex !== null && activeIndex >= 0 && activeIndex < items.length ? activeIndex : null;
+    activeIndex !== null && activeIndex >= 0 && activeIndex < items.length
+      ? activeIndex
+      : firstActive && trigger && trigger.query.length > 0 && items.length > 0 ? 0 : null;
 
   const readCaret = useCallback(() => {
     if (!enabled) return;

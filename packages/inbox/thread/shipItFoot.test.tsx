@@ -1,8 +1,8 @@
 /**
- * Ship it in the thread's foot (thread/ShipItFoot.tsx), drawn from the root's `ship_it` as the server writes it. What
- * regresses: the press not showing at once or not reaching the server; "Stuck" kept after the person answered (the
- * reminders run again); a shipped thread without its trace; a failed press that flips back with nothing a sighted
- * person can read.
+ * Ship it's state in the thread's foot (thread/ShipItFoot.tsx, ShipItPill.tsx), drawn from the root's `ship_it` as the
+ * server writes it, and the reply box's `/ship` (thread/shipCommand.ts). What regresses: a Ship it button coming back;
+ * "Stuck" kept after the person answered (the reminders run again); a shipped thread without its trace; Stop not
+ * reaching the server; `/ship` not shipping, losing its words, or a reply that only mentions shipping shipping.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -49,7 +49,7 @@ afterEach(() => {
   globalThis.fetch = savedFetch;
 });
 
-function draw(shipIt: InboxShipIt | null | undefined, after: InboxMessage[] = [], resolved: string | null = null, offer = true) {
+function draw(shipIt: InboxShipIt | null | undefined, after: InboxMessage[] = [], resolved: string | null = null) {
   const thread = { thread_id: THREAD, resolved_at: resolved, messages: [message(THREAD, '2026-12-13T09:00:00.000Z', { ship_it: shipIt }), ...after] };
   if (!host) {
     host = document.createElement('div');
@@ -58,7 +58,7 @@ function draw(shipIt: InboxShipIt | null | undefined, after: InboxMessage[] = []
     root = createRoot(host);
   }
   // Archived, it sits at the end of the archived foot, as Thread.tsx draws it.
-  const foot = <ShipItFoot thread={thread} offer={offer} />;
+  const foot = <ShipItFoot thread={thread} />;
   act(() => root!.render(resolved ? <ArchivedFoot movedTo={null} shipIt={shipIt} asker="Claude Code" onUnarchive={() => {}} end={foot} /> : foot));
   return host;
 }
@@ -68,18 +68,10 @@ const settle = () => act(async () => await new Promise((done) => setTimeout(done
 const ON: InboxShipIt = { at: '2026-12-13T09:01:00.000Z', agent: { host: 'claude-code', session: 'ses_harbor' }, instruction_id: 'msg_instr' };
 const STUCK = { ...ON, stuck: { at: '2026-12-13T09:20:00.000Z', text: 'Needs the deploy key for harbor' } };
 
-test.skipIf(!hasDom)('Ship it → Shipping · Stop at once → Stuck → shipping again once the person answers → Shipped', async () => {
+test.skipIf(!hasDom)('no button: nothing until it ships → Shipping · Stop → Stuck → shipping again once the person answers → Shipped', () => {
   const el = draw(undefined);
-  expect(state()).toBe('off');
-  act(() => el.querySelector<HTMLButtonElement>('[data-ship-it="off"]')!.click());
-  // The press shows at once, before the thread's next read.
-  expect(state()).toBe('on');
-  expect(el.querySelector('.ib-shipit-stop')).not.toBeNull();
-  expect(posted).toHaveLength(1);
-  expect(posted[0]!.path).toBe(`/api/inbox/threads/${THREAD}/ship-it`);
-  expect(posted[0]!.body).toMatchObject({ on: true });
-  await settle();
-
+  expect(state()).toBeNull();
+  expect(el.querySelector('button')).toBeNull();
   draw(ON);
   expect(state()).toBe('on');
   draw(STUCK);
@@ -104,8 +96,8 @@ test.skipIf(!hasDom)('archived by hand while it ships: the foot says Shipping wi
   expect(host!.textContent).toContain('The next message from Claude Code starts a new thread.');
 });
 
-// A phone: Ship it is the third button of the foot's row (Thread.tsx), and its state opens a sheet with Stop.
-function drawPhone(shipIt: InboxShipIt | null | undefined, offer = true) {
+// A phone: while it ships, its state sits in the foot's row (Thread.tsx) and opens a sheet with Stop.
+function drawPhone(shipIt: InboxShipIt | null | undefined) {
   const thread = { thread_id: THREAD, resolved_at: null, messages: [message(THREAD, '2026-12-13T09:00:00.000Z', { ship_it: shipIt })] };
   if (!host) {
     host = document.createElement('div');
@@ -119,7 +111,7 @@ function drawPhone(shipIt: InboxShipIt | null | undefined, offer = true) {
         <button type="button" className="ib-btn" data-reply-button="">
           Reply
         </button>
-        <ShipItPill thread={thread} offer={offer} />
+        <ShipItPill thread={thread} />
       </div>,
     ),
   );
@@ -130,15 +122,11 @@ const sheet = () => document.querySelector<HTMLElement>('[data-ship-it-sheet]');
 const tap = (el: HTMLElement) => act(() => el.click());
 const sheetGone = () => act(async () => await new Promise((done) => setTimeout(done, BOTTOM_SHEET_MS + 20)));
 
-test.skipIf(!hasDom)('a phone: Ship it → Reply and Shipping; Shipping opens a sheet with Stop; stuck shows the reason whole; Stop → Ship it again', async () => {
-  const pill = drawPhone(undefined)!;
-  expect(rowButtons()).toEqual(['Reply', 'Ship it']);
-  tap(pill);
-  expect(posted[0]!.body).toMatchObject({ on: true });
+test.skipIf(!hasDom)('a phone: no button until it ships; Shipping opens a sheet with Stop; stuck shows the reason whole; Stop takes the state away', async () => {
+  expect(drawPhone(undefined)).toBeNull();
+  expect(rowButtons()).toEqual(['Reply']);
+  const pill = drawPhone(ON)!;
   expect(rowButtons()).toEqual(['Reply', 'Shipping']);
-  await settle();
-
-  drawPhone(ON);
   tap(pill);
   expect(sheet()?.getAttribute('aria-label')).toBe('Shipping');
   expect(sheet()!.textContent).toContain('reminded every 5 minutes');
@@ -156,41 +144,21 @@ test.skipIf(!hasDom)('a phone: Ship it → Reply and Shipping; Shipping opens a 
   expect(sheet()!.textContent).toContain(reason);
   tap(sheet()!.querySelector<HTMLElement>('[data-ship-stop]')!);
   expect(posted.at(-1)!.body).toEqual({ on: false });
-  expect(rowButtons()).toEqual(['Reply', 'Ship it']);
-  expectFocusOn(pill, 'the button, once Stop closed the sheet');
+  expect(rowButtons()).toEqual(['Reply']);
   await sheetGone();
   expect(sheet()).toBeNull();
 
-  // A failed press shows why just above the row, and the button is Ship it again.
+  // A Stop that fails comes back with why, just above the row.
   answer = { status: 503, body: { error: 'The Inbox on Studio is not reachable.' } };
-  drawPhone(undefined);
-  tap(pill);
-  await settle();
-  expect(rowButtons()).toEqual(['Reply', 'Ship it']);
-  expect(host!.querySelector('[data-foot-buttons] > .ib-shipit-failed')?.textContent).toContain("Didn't go through");
-});
-
-test.skipIf(!hasDom)('a failed press flips back and says why, where a sighted person sees it', async () => {
-  answer = { status: 503, body: { error: 'The Inbox on Studio is not reachable.' } };
-  const el = draw(undefined);
-  act(() => el.querySelector<HTMLButtonElement>('[data-ship-it="off"]')!.click());
-  await settle();
-  expect(state()).toBe('off');
-  const failed = el.querySelector('.ib-shipit-failed');
-  expect(failed).not.toBeNull();
-  expect(failed!.closest('.ib-sr')).toBeNull();
-  expect(failed!.textContent).toContain('not reachable');
-});
-
-test.skipIf(!hasDom)('a busy foot (a draft, an open question, an ended session) offers no press, yet a thread that ships still shows it', () => {
-  draw(undefined, [], null, false);
-  expect(state()).toBeNull();
-  draw(STUCK, [], null, false);
-  expect(state()).toBe('stuck');
   act(() => root?.unmount());
   root = null;
   host?.remove();
   host = null;
-  expect(drawPhone(undefined, false)).toBeNull();
-  expect(drawPhone(ON, false)?.getAttribute('data-ship-it')).toBe('on');
+  const again = drawPhone(ON)!;
+  tap(again);
+  tap(sheet()!.querySelector<HTMLElement>('[data-ship-stop]')!);
+  await settle();
+  expect(rowButtons()).toEqual(['Reply', 'Shipping']);
+  expect(host!.querySelector('[data-foot-buttons] > .ib-shipit-failed')?.textContent).toContain("Didn't go through");
 });
+

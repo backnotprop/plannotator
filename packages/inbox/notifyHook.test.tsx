@@ -252,9 +252,9 @@ describe.if(hasDom)('useInboxNotifications', () => {
 
   const decision = (id: string, thread: string, machine?: string) =>
     ({ id, thread: { id: thread }, machine } as InboxDecision);
-  async function updateQueue(items: InboxDecision[], open = () => {}) {
+  async function updateQueue(items: InboxDecision[]) {
     await act(async () => {
-      for (const tab of tabs) tab.queueChanged({ count: items.length, items, open });
+      for (const tab of tabs) tab.queueChanged({ count: items.length, items });
       await new Promise((resolve) => setTimeout(resolve, 0));
     });
   }
@@ -276,14 +276,15 @@ describe.if(hasDom)('useInboxNotifications', () => {
     // A far decision arrives, one answered elsewhere leaves. A reorder changes no count.
     await updateQueue([far, worker, existing]);
     await updateQueue([worker, far, existing]);
-    let opened = 0;
-    await updateQueue([far, existing], () => { opened++; });
+    const opened: string[] = [];
+    onOpenThread = id => opened.push(id);
+    await updateQueue([existing, far]);
     expect(raised.map(n => n.tag)).toEqual(Array(3).fill(DECISION_NOTIFICATION_TAG));
     expect(raised.slice(1).every(n => n.silent)).toBe(true);
     expect(raised[1]!.title).toMatch(/^3 /);
     expect(raised[2]!.title).toMatch(/^2 /);
     act(() => notices.at(-1)!.onclick!());
-    expect(opened).toBe(1);
+    expect(opened).toEqual(['payments']);
     expect(notices.at(-1)!.closed).toBe(true);
     await updateQueue([existing]);
     expect(raised).toHaveLength(3);
@@ -769,6 +770,143 @@ describe.if(hasDom)('useInboxNotifications', () => {
     const { steps, end } = await addressesDuring('#settings/general', () => notices.at(-1)!.onclick!());
     expect(steps[0]).toMatch(/^#settings\/general&click=\d+$/);
     expect(end).toBe('#settings/general');
+  });
+
+  describe('through the service worker (a phone: an installed app, or Chrome on Android)', () => {
+    /** What the worker was asked to show. */
+    let shown: { title: string; options: NotificationOptions }[] = [];
+    let worker: EventTarget;
+    const savedNav: Record<string, PropertyDescriptor | undefined> = {};
+
+    /** Mount again with a worker: `installed` is a home-screen app under it; `throws` is Chrome on Android's constructor. */
+    async function remount(opts: { installed: boolean; throws: boolean }) {
+      act(() => root?.unmount());
+      host?.remove();
+      tabs.length = 0;
+      shown = [];
+      worker = new EventTarget();
+      const registration = {
+        active: {},
+        showNotification: async (title: string, options: NotificationOptions) => void shown.push({ title, options }),
+      };
+      const container = Object.assign(worker, { controller: {}, getRegistration: async () => registration, startMessages: () => {} });
+      for (const name of ['serviceWorker', 'standalone']) savedNav[name] = Object.getOwnPropertyDescriptor(navigator, name);
+      Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: container });
+      Object.defineProperty(navigator, 'standalone', { configurable: true, value: opts.installed });
+      if (opts.throws) {
+        const Recording = (window as unknown as { Notification: { new (title: string, options?: NotificationOptions): unknown } }).Notification;
+        class Throwing extends (Recording as { new (title: string, options?: NotificationOptions): object }) {
+          constructor(title: string, options?: NotificationOptions) {
+            super(title, options);
+            throw new TypeError('Illegal constructor. Use ServiceWorkerRegistration.showNotification() instead.');
+          }
+        }
+        Object.assign(Throwing, { permission: 'granted', requestPermission: async () => 'granted' });
+        (window as unknown as { Notification: unknown }).Notification = Throwing;
+        (globalThis as unknown as { Notification: unknown }).Notification = Throwing;
+      }
+      mountTabs(1);
+      await batch([], list([{ id: 'old', section: 'waiting' }]));
+    }
+
+    /** The worker's show settles after the claim: one more turn. */
+    const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 0))));
+
+    afterEach(() => {
+      act(() => root?.unmount());
+      root = null;
+      for (const name of ['serviceWorker', 'standalone']) {
+        const before = savedNav[name];
+        if (before) Object.defineProperty(navigator, name, before);
+        else delete (navigator as unknown as Record<string, unknown>)[name];
+      }
+    });
+
+    test("an installed app shows a notice through the worker, carrying its thread, not through the page's constructor", async () => {
+      await remount({ installed: true, throws: false });
+      await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+      await settle();
+      expect(raised).toHaveLength(0);
+      expect(shown).toHaveLength(1);
+      expect(shown[0]!.title.startsWith('billing-svc: Claude Code')).toBe(true);
+      expect(shown[0]!.options.data).toEqual({ thread: 't1' });
+      expect(shown[0]!.options.tag).toBe('plannotator-inbox');
+    });
+
+    test("a burst's notice names no thread (a tap opens the list)", async () => {
+      await remount({ installed: true, throws: false });
+      await batch([message('t1', 't1'), message('t2', 't2')], list([{ id: 't1', section: 'new' }, { id: 't2', section: 'new' }]));
+      await settle();
+      expect(shown.at(-1)!.options.data).toEqual({ thread: null });
+    });
+
+    test('a tab whose Notification constructor throws (Chrome on Android) shows the notice through the worker', async () => {
+      await remount({ installed: false, throws: true });
+      await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+      await settle();
+      expect(shown).toHaveLength(1);
+      expect(shown[0]!.options.data).toEqual({ thread: 't1' });
+    });
+
+    test('the test notice there goes through the worker too, and names no thread', async () => {
+      await remount({ installed: false, throws: true });
+      let result: string | undefined;
+      await act(async () => {
+        result = await tabs[0]!.sendTest();
+      });
+      expect(result).toBe('sent');
+      expect(shown).toHaveLength(1);
+      expect(shown[0]!.options.tag).toBe('plannotator-inbox-test');
+      expect(shown[0]!.options.data).toBeUndefined();
+    });
+
+    test("the decision notice goes through the worker too, naming the question's thread", async () => {
+      await remount({ installed: false, throws: true });
+      away();
+      await updateQueue([decision('m1/q1', 'old')]);
+      await updateQueue([decision('m2/q1', 'worker'), decision('m1/q1', 'old')]);
+      await settle();
+      expect(shown).toHaveLength(1);
+      expect(shown[0]!.title).toMatch(/^2 /);
+      expect(shown[0]!.options.tag).toBe(DECISION_NOTIFICATION_TAG);
+      expect(shown[0]!.options.data).toEqual({ thread: 'worker' });
+    });
+
+    test("the worker's word that a notice was tapped opens its thread, or the list for a burst's", async () => {
+      await remount({ installed: true, throws: false });
+      const opened: string[] = [];
+      onOpenThread = (threadId) => opened.push(threadId);
+      onOpenList = () => opened.push('(list)');
+      act(() => {
+        worker.dispatchEvent(new MessageEvent('message', { data: { type: 'open-thread', thread: 't1' } }));
+      });
+      expect(opened).toEqual(['t1']);
+      act(() => {
+        worker.dispatchEvent(new MessageEvent('message', { data: { type: 'open-thread', thread: null } }));
+        worker.dispatchEvent(new MessageEvent('message', { data: { type: 'something-else' } }));
+      });
+      expect(opened).toEqual(['t1', '(list)']);
+    });
+
+    test('a browser whose navigator.serviceWorker throws (Firefox, storage blocked) mounts and notifies through the page', async () => {
+      act(() => root?.unmount());
+      host?.remove();
+      tabs.length = 0;
+      for (const name of ['serviceWorker', 'standalone']) savedNav[name] = Object.getOwnPropertyDescriptor(navigator, name);
+      Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        get: () => {
+          throw new DOMException('The operation is insecure.', 'SecurityError');
+        },
+      });
+      Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+      mountTabs(1);
+      await batch([], list([{ id: 'old', section: 'waiting' }]));
+      await batch([message('t1', 't1')], list([{ id: 'old', section: 'waiting' }, { id: 't1', section: 'new' }]));
+      await settle();
+      expect(raised).toHaveLength(1);
+      expect(raised[0]!.title.startsWith('billing-svc: Claude Code')).toBe(true);
+    });
   });
 
   test('the window report carries this tab: one id per page, its permission and origin', () => {

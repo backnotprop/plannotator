@@ -173,6 +173,32 @@ test('a file whose version changed is read again, never drawn as it was', async 
   expect(w.stage.ready(changed, 'current')?.text).toBe('# Plan v2');
 });
 
+test('a rapid step and closing the pane stop unfinished foreground reads', async () => {
+  const w = world();
+  const first = w.stage.read(notes, 'current').catch((e) => e.name);
+  w.stage.open(notes, 'current', []);
+  const second = w.stage.read(plan, 'current').catch((e) => e.name);
+  w.stage.open(plan, 'current', [at(notes)]);
+  expect(await first).toBe('AbortError');
+  expect(w.requests[1]!.signal?.aborted).toBe(false);
+  w.stage.release();
+  expect(await second).toBe('AbortError');
+});
+
+test('an oversized result never starts an idle retry loop and a later press can still read it', async () => {
+  const w = world({ budget: { ...DESKTOP_BUDGET, viewBytes: 100 } });
+  w.stage.open(notes, 'current', [at(plan)]);
+  w.stage.shown();
+  await w.idleTime();
+  w.requests[0]!.answer('x'.repeat(200));
+  await w.idleTime();
+  await w.idleTime();
+  expect(w.requests).toHaveLength(1);
+  const pressed = w.stage.read(plan, 'current');
+  w.requests[1]!.answer('ready');
+  expect((await pressed).text).toBe('ready');
+});
+
 test('a page is never read ahead or kept: it reads again as before', async () => {
   const w = world();
   const page = file('att_page', 'mock.html', 'html');
@@ -284,6 +310,7 @@ test('a picture is counted at the size actually decoded, and one past the per-pi
   expect(w.stage.state.pictures).toBe(1);
   expect(w.stage.state.pictureBytes).toBe(800 * 500 * 4);
   expect(w.pictures[1]!.src).toBe('');
+  expect(w.pictures).toHaveLength(2); // No second download of the oversized original.
 });
 
 test('a kept view of the file as it is now is drawn at once, then read again in idle time and redrawn only if the Inbox\'s hash changed', async () => {
