@@ -277,6 +277,7 @@ test('3. Laptop asleep: a press in its page from Studio waits, says so, and land
   await shot(page, 'r6-asleep.png');
   const said = await page.locator(`[data-message-id="${far.message}"]`).locator('..').innerText().catch(() => '');
   test.info().annotations.push({ type: 'asleep window', description: said.slice(-600) });
+  console.log(`asleep: ack ${ack}; page says: ${await frame.locator('#out').textContent()}; window: ${said.slice(-400).replace(/\s+/g, ' ')}`);
 
   await start(laptop);
   await expect.poll(() => landed(laptop, far.thread), { timeout: 60_000 }).toEqual({ questions: [['sent', ['Red buoy']]], answers: 1, rows: 1 });
