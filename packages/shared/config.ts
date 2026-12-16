@@ -66,7 +66,8 @@ export type PromptRuntime =
   | "mistral-vibe"
   | "qwen-code"
   | "dsh"
-  | "zcode";
+  | "zcode"
+  | "antigravity";
 
 interface PromptSectionConfig {
   [key: string]: string | Partial<Record<PromptRuntime, PromptSectionOverrides>> | undefined;

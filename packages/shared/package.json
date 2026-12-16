@@ -204,6 +204,7 @@
     "./inbox/coordinator-agent-scope": "./inbox/coordinator-agent-scope.ts",
     "./inbox/coordinator-types": "./inbox/coordinator-types.ts",
     "./inbox/coordinator-asks": "./inbox/coordinator-asks.ts",
+    "./inbox/step-corrections": "./inbox/step-corrections.ts",
     "./inbox/coordinator-fields": "./inbox/coordinator-fields.ts",
     "./inbox/coordinator-cleared": "./inbox/coordinator-cleared.ts",
     "./inbox/coordinator-tot": "./inbox/coordinator-tot.ts",
