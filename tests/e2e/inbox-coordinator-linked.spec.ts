@@ -900,6 +900,7 @@ for (const phone of [false, true]) {
       const worker = await say('ses-date-' + owner.name, 'Date layout', 'The date is in place.', undefined, owner, project);
       const adopted = cli(owner, 'coordinator', 'adopt', worker, '--session', session);
       expect(adopted.status, adopted.err).toBe(0);
+      await pressOn(`/api/inbox/threads/${worker}/pulls`, { add: ['backnotprop/plannotator#42'] }, owner);
       await view.goto(`${reader.url}#thread=${thread}`);
       const chat = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
       if (phone) await chat.locator('[data-co-phone-toggle]').click({ timeout: 30_000 });
@@ -931,6 +932,18 @@ for (const phone of [false, true]) {
       await expect(picture).toHaveCount(0);
       await expect(goal).toBeVisible();
       await expect(strip.locator('[data-key="goal:date"]')).toHaveAttribute('aria-selected', 'true');
+      // The work: the goal's threads and their pull requests, folded, its arrow at the right end.
+      const work = goal.locator('details');
+      const summary = work.locator('summary');
+      await expect(summary).toHaveText(/^\s*The work · 1 thread\s*$/);
+      expect(await summary.evaluate(el => {
+        const text = document.createRange();
+        text.selectNodeContents(el.firstChild!);
+        return el.querySelector('svg')!.getBoundingClientRect().left >= text.getBoundingClientRect().right;
+      })).toBe(true);
+      await summary.click();
+      await expect(work.getByRole('link', { name: /plannotator#42/ })).toHaveAttribute('href', 'https://github.com/backnotprop/plannotator/pull/42');
+      await expect(work.getByRole('button', { name: 'Date layout' })).toBeVisible();
       if (!phone) await expect(chat).toBeVisible();
       for (const colorScheme of ['light', 'dark'] as const) {
         await view.emulateMedia({ colorScheme });
