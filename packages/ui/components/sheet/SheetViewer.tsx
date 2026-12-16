@@ -5,7 +5,8 @@
  * `sheetModel.ts`); this component only draws plain data, as React text:
  * each cell's display text (a formula's cached value, never calculated), the
  * formula on hover, a hyperlink's target as text, merged cells, one tab per
- * sheet with hidden sheets marked, and a "Contains macros (not run)" badge.
+ * sheet with hidden sheets marked, and "Contains macros (not run)" in the
+ * formula bar.
  * It looks as Excel draws it, from the reader's plain style model: column widths and row heights, hidden rows and
  * columns left out (a thin mark in the headings), frozen panes that stay while the rest scrolls, gridlines unless the
  * sheet turns them off, each cell's font, fill, borders and alignment (Excel's defaults: numbers right, text left),
@@ -714,7 +715,7 @@ export function SheetViewer({
           {focus?.formula ?? focus?.text ?? ''}
         </span>
         {result.model.macros && (
-          <span className="shrink-0 rounded-full border border-border bg-muted px-2 py-0.5 text-[11px] text-muted-foreground" data-sheet-macros="">
+          <span className="shrink-0 text-[11px] text-muted-foreground" data-sheet-macros="">
             Contains macros (not run)
           </span>
         )}

@@ -7,7 +7,7 @@
  * - a drag selects the wrong range;
  * - a comment whose sheet was renamed, or whose cell's text changed, is not reported unanchored (the "Unanchored"
  *   chip), or one that still lands is;
- * - a hyperlink renders as a link, hidden sheets are not marked, or an `.xlsm` shows no macro badge;
+ * - a hyperlink renders as a link, hidden sheets are not marked, or an `.xlsm` does not say it contains macros;
  * - the grid does not look as Excel draws it: a frozen header scrolls away, a hidden column is drawn (or leaves no
  *   mark), widths and heights are not the file's, a cell's font, fill, `[Red]` colour or alignment is lost, or long
  *   text does not run over its empty neighbours (also in a frozen row);
@@ -164,7 +164,7 @@ describe.if(hasDom)('SheetViewer', () => {
     expect(host.querySelectorAll('[data-sheet-badge]')).toHaveLength(1);
   });
 
-  test('links are text, hidden sheets are marked, macros are badged', async () => {
+  test('links are text, hidden sheets are marked, macros are noted in the formula bar', async () => {
     const bytes = await revenueWorkbook((wb) => {
       wb.vbaProject = new Uint8Array([1, 2, 3]);
       wb.fileFormat = 'xlsm';
@@ -175,7 +175,9 @@ describe.if(hasDom)('SheetViewer', () => {
     expect(cell(host, 'A12').title).toBe('Link: https://example.com/pricing');
     expect(host.querySelector('[data-sheet-tab="Scratch"]')!.textContent).toBe('Scratch (hidden)');
     expect(host.querySelector('[data-sheet-tab="Config"]')!.textContent).toBe('Config (very hidden)');
-    expect(host.querySelector('[data-sheet-macros]')!.textContent).toBe('Contains macros (not run)');
+    const macros = host.querySelector('[data-sheet-macros]')!;
+    expect(macros.textContent).toBe('Contains macros (not run)');
+    expect(macros.closest('[data-sheet-formula-bar]') ?? macros.parentElement?.querySelector('[data-sheet-formula-bar]')).not.toBeNull();
     expect(host.querySelector('[data-sheet-merged]')!.textContent).toBe('Merged note');
   });
 
