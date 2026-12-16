@@ -25,8 +25,8 @@
  *  - The announcement: once, on a computer with a ChatGPT login only, its Phones only option saved by Turn on voice. It
  *    waits for its moment (approval "inbox-one-time-dialogs"): a reply of 40 or more words just sent.
  *  - A file or the artifacts opening over the box closes the microphone.
- *  - A custom `inboxVoice.apiUrl`: Settings and the mic's errors name that server (host and port, and "on this
- *    computer" for a loopback address) where they named OpenAI; with none set they read as before.
+ *  - The own server (`engine: "server"`, `inboxVoice.serverUrl`): Settings and the mic's errors name that server (host
+ *    and port, and "on this computer" for a loopback address) where they named OpenAI; the OpenAI key never goes there.
  *  - A take full screen's card is transcribing outlives the card: Write the reply (with a comment being written too),
  *    the Comment tab and browser Back; its words reach the thread it was said in, never the thread now open. A
  *    microphone still listening closes all the same.
@@ -53,7 +53,7 @@ interface World {
   root: string;
   dataDir: string;
   url: string;
-  /** The fake upstream's port: a custom `inboxVoice.apiUrl` points at it. */
+  /** The fake upstream's port: the own server's address points at it. */
   upstream: number;
   threads: string[];
   filed: { thread: string; attachment: string | null };
@@ -2250,7 +2250,7 @@ test.describe('the announcement', () => {
   });
 });
 
-test('a custom inboxVoice.apiUrl: Settings and the mic error name that server, an invalid one says voice is off; with none set they name OpenAI', async () => {
+test('the own server: Settings and the mic error name that server, an invalid address says voice is off; the OpenAI key picked names OpenAI', async () => {
   const w = await startWorld({ config: { inboxVoice: { on: true, engine: 'api' } } });
   await setupPost(w, 'voice/key', { key: 'sk-test-made-up-9a1b' });
   const context = await speech.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
@@ -2261,7 +2261,7 @@ test('a custom inboxVoice.apiUrl: Settings and the mic error name that server, a
   });
   const page = await context.newPage();
   const config = () => JSON.parse(readFileSync(join(w.dataDir, 'config.json'), 'utf8'));
-  const setUrl = (apiUrl: string | undefined) => writeFileSync(join(w.dataDir, 'config.json'), JSON.stringify({ ...config(), inboxVoice: { on: true, engine: 'api', apiUrl } }));
+  const setUrl = (serverUrl: string) => writeFileSync(join(w.dataDir, 'config.json'), JSON.stringify({ ...config(), inboxVoice: { on: true, engine: 'server', serverUrl } }));
   const transcription = page.locator('section[aria-labelledby="ib-g-voice-engine"]');
   const pictures = async (name: string, clip: { x: number; y: number; width: number; height: number }) => {
     mkdirSync(shotsDir, { recursive: true });
@@ -2296,14 +2296,14 @@ test('a custom inboxVoice.apiUrl: Settings and the mic error name that server, a
   await micNote('voice-address-mic-none', 'keyrefused', 'OpenAI refused this API key.');
 
   setUrl('https://speech.example.com/v1');
-  await settingsShot('voice-address-settings-host', ['Your recordings go to speech.example.com.', 'Own server', 'API key']);
-  await expect(transcription).not.toContainText('OpenAI');
-  await expect(transcription).not.toContainText('bills');
+  await settingsShot('voice-address-settings-host', ['Your recordings go to speech.example.com.', 'Codex login', 'OpenAI API key', 'Own server', 'Address', 'Key']);
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('OpenAI');
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('bills');
 
   setUrl(`http://127.0.0.1:${w.upstream}/v1`);
   await settingsShot('voice-address-settings-local', [`Your recordings go to 127.0.0.1:${w.upstream} on this computer.`, 'Own server']);
-  await expect(transcription).not.toContainText('OpenAI');
-  await expect(transcription).not.toContainText('bills');
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('OpenAI');
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('bills');
   // The key saved above is OpenAI's: none goes here, so a 401 asks for one.
   w.send({ upstream: [{ status: 401 }] });
   await micNote('voice-address-mic-local', 'notready', `127.0.0.1:${w.upstream} on this computer asks for an API key.`);
@@ -2317,9 +2317,9 @@ test('a custom inboxVoice.apiUrl: Settings and the mic error name that server, a
 
   // An address voice can't use: Settings says so where the server is named, and a press sends nothing anywhere.
   setUrl('http://192.168.7.40:8000/v1');
-  const invalid = 'The voice address in config.json (inboxVoice.apiUrl) isn’t valid, so voice is off until it’s fixed.';
+  const invalid = 'Your server’s address isn’t valid, so voice is off until it’s fixed.';
   await settingsShot('voice-address-settings-invalid', [invalid]);
-  await expect(transcription).not.toContainText('OpenAI');
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('OpenAI');
   const posted = w.upstreamCalls().length;
   await micNote('voice-address-mic-invalid', 'notready', invalid);
   expect(w.upstreamCalls()).toHaveLength(posted);

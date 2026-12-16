@@ -98,12 +98,14 @@ interface WorldOptions {
   tailnet?: boolean;
   /** Threads in the store before the Inbox starts (none by default). */
   threads?: number;
+  /** Start on this data dir instead of a new one (a restart). */
+  dataDirOf?: string;
 }
 
 async function world(options: WorldOptions = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-voice-")));
   roots.push(root);
-  const dataDir = join(root, "data");
+  const dataDir = options.dataDirOf ?? join(root, "data");
   const home = join(root, "home");
   mkdirSync(dataDir, { recursive: true });
   mkdirSync(home);
@@ -503,63 +505,138 @@ describe("the OpenAI API key", () => {
   });
 });
 
-describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
-  test("gets the clip with its model; the OpenAI key never goes there, and its own key never goes to OpenAI", async () => {
+describe("the own server", () => {
+  const SERVER_KEY = "own-server-key-never-shown-7c3d";
+  const address = (w: Awaited<ReturnType<typeof world>>, value: string | null) => w.json("/api/inbox/voice/address", { address: value });
+  const auths = (seen: Seen[]) => seen.map((s) => s.headers.get("authorization"));
+
+  test("two keys, never crossed: each goes only to its own service, switching back and forth, with one missing", async () => {
     const openai = fakeEndpoint([ok("OpenAI.")]);
     const local = fakeEndpoint([ok("Local.")]);
-    const base = `${local.url}v1`;
-    const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" } });
-    await w.turnOn({ engine: "api" });
+    const w = await world({ openai, config: { inboxVoice: { on: true, engine: "api" } } });
     await w.json("/api/inbox/voice/key", { key: KEY });
-    const config = () => JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8"));
-    const setUrl = (apiUrl: string | undefined) => writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ ...config(), inboxVoice: { ...config().inboxVoice, apiUrl, apiModel: "whisper-small" } }));
+    // The own server picked with no address: not ready, nothing goes anywhere (never OpenAI instead).
+    await w.turnOn({ engine: "server" });
+    expect((await w.status()).state).toBe("nokey");
+    expect(await body(await w.transcribe())).toMatchObject({ code: "voice_not_ready", engine: "server" });
+    // A server key before an address is refused, never kept as OpenAI's.
+    expect((await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server" })).status).toBe(422);
 
-    setUrl(base);
-    expect((await w.status()).state).toBe("ready");
+    expect((await address(w, `${local.url}v1`)).status).toBe(200);
+    // No key of its own: no Authorization at all, never the OpenAI key.
     expect(await body(await w.transcribe())).toEqual({ text: "Local." });
-    expect(local.seen[0]!.path).toBe("/v1/audio/transcriptions");
-    expect(local.seen[0]!.form.get("model")).toBe("whisper-small");
-    expect(local.seen[0]!.headers.get("authorization")).toBeNull();
-
-    // A key pasted while the server is set is that server's.
-    await w.json("/api/inbox/voice/key", { key: "local-server-key-1234" });
+    await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server" });
     await w.transcribe();
-    expect(local.seen[1]!.headers.get("authorization")).toBe("Bearer local-server-key-1234");
-
-    // Back to OpenAI: that key stays home, the environment's goes.
-    setUrl(undefined);
+    await w.turnOn({ engine: "api" });
     await w.transcribe();
-    expect(openai.seen.map((s) => s.headers.get("authorization"))).toEqual(["Bearer sk-from-the-environment"]);
-    expect(local.seen).toHaveLength(2);
+    await w.turnOn({ engine: "server" });
+    await w.transcribe();
+    // OpenAI's key removed: the server's key still never goes to OpenAI.
+    await w.json("/api/inbox/voice/key", { key: null });
+    await w.turnOn({ engine: "api" });
+    expect(await body(await w.transcribe())).toMatchObject({ code: "voice_not_ready", reason: "nokey" });
+
+    expect(auths(local.seen)).toEqual([null, `Bearer ${SERVER_KEY}`, `Bearer ${SERVER_KEY}`]);
+    expect(auths(openai.seen)).toEqual([`Bearer ${KEY}`]);
+    const voice = (await w.settings()).voice;
+    expect(voice.key).toEqual({ source: null, last4: null });
+    expect(voice.server_key).toEqual({ source: "saved", last4: "7c3d" });
+    expect(JSON.stringify(voice)).not.toContain(SERVER_KEY);
   });
 
-  test("plain http to another computer is refused, never replaced by OpenAI; a key pasted meanwhile is refused, not kept as OpenAI's", async () => {
-    const openai = fakeEndpoint([ok("never")]);
-    const w = await world({ openai, config: { inboxVoice: { on: true, engine: "api", apiUrl: "http://192.168.1.20:8000/v1" } } });
-    const pasted = await w.json("/api/inbox/voice/key", { key: KEY });
-    expect(pasted.status).toBe(422);
-    expect(JSON.stringify(await pasted.json())).toContain("inboxVoice.apiUrl is not an address voice can use");
-    expect((await w.status()).state).toBe("unknown");
-    expect(await body(await w.transcribe())).toMatchObject({ code: "voice_not_ready" });
-    // The address taken out: OpenAI has no key, so nothing goes there either.
-    const config = JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8"));
-    writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ ...config, inboxVoice: { on: true, engine: "api" } }));
-    expect((await w.status()).state).toBe("nokey");
+  test("OPENAI_API_KEY never reaches the own server; its key does not follow the address to another server", async () => {
+    const openai = fakeEndpoint([ok("OpenAI.")]);
+    const one = fakeEndpoint([ok("One.")]);
+    const two = fakeEndpoint([ok("Two.")]);
+    const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" }, config: { inboxVoice: { on: true, engine: "server" } } });
+    await address(w, one.url);
+    await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server" });
+    await w.transcribe();
+    await address(w, two.url);
+    expect((await w.settings()).voice.server_key).toEqual({ source: null, last4: null });
+    await w.transcribe();
+    expect(one.seen.map((s) => s.path)).toEqual(["/v1/audio/transcriptions"]);
+    expect(auths(one.seen)).toEqual([`Bearer ${SERVER_KEY}`]);
+    expect(auths(two.seen)).toEqual([null]);
     expect(openai.seen).toHaveLength(0);
   });
 
-  test("Settings names the server the audio goes to: its host, or this computer for a loopback address; nothing for OpenAI", async () => {
-    const w = await world({ config: { inboxVoice: { on: true, engine: "api" } } });
-    expect((await w.settings()).voice.api_server).toBeUndefined();
-    const setUrl = (apiUrl: string) => writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxVoice: { on: true, engine: "api", apiUrl } }));
-    setUrl("https://speech.example.com/v1");
-    expect((await w.settings()).voice.api_server).toBe("speech.example.com");
-    setUrl("http://127.0.0.1:8000/v1");
-    expect((await w.settings()).voice.api_server).toBe("127.0.0.1:8000 on this computer");
-    // An address voice can't use: said as such, never OpenAI.
-    setUrl("http://192.168.7.40:8000/v1");
-    expect((await w.settings()).voice).toMatchObject({ api_address_invalid: true });
-    expect((await w.settings()).voice.api_server).toBeUndefined();
+  test("a wrong address says what is wrong, saves nothing, and holds no secret in the answer or a log", async () => {
+    const w = await world({ config: { inboxVoice: { on: true, engine: "server" } } });
+    const written: string[] = [];
+    const keep = (...chunks: unknown[]) => void written.push(chunks.map(String).join(" "));
+    const spies = [
+      ...(["stdout", "stderr"] as const).map((name) => spyOn(process[name], "write").mockImplementation(((chunk: unknown) => (keep(chunk), true)) as never)),
+      ...(["log", "info", "warn", "error", "debug"] as const).map((name) => spyOn(console, name).mockImplementation(keep)),
+    ];
+    const answers: { status: number; error?: string }[] = [];
+    try {
+      for (const wrong of ["not an address sekrit-0", "https://ada:sekrit-1@speech.example.com/v1", "https://speech.example.com/v1?key=sekrit-2", "http://192.168.1.20:8000/v1", "ftp://speech.example.com/v1"]) {
+        const answer = await address(w, wrong);
+        answers.push({ status: answer.status, ...((await answer.json()) as { error?: string }) });
+      }
+    } finally {
+      for (const spy of spies) spy.mockRestore();
+    }
+    expect(answers.map((a) => a.status)).toEqual([422, 422, 422, 422, 422]);
+    expect(answers.map((a) => a.error)).toEqual([
+      "That isn’t a web address.",
+      "Leave out the user name and password. A key goes in Key.",
+      "Leave out the part after ? or #.",
+      "Use https, or http to this computer only.",
+      "Use https, or http to this computer only.",
+    ]);
+    expect([...written, readFileSync(join(w.dataDir, "config.json"), "utf8")].join("\n")).not.toContain("sekrit");
+    expect((await w.settings()).voice.server_address).toBeUndefined();
+  });
+
+  test("an address another site sends is refused, and set from this computer it is named where the recordings go", async () => {
+    const w = await world({ config: { inboxVoice: { on: true, engine: "server" } } });
+    const across = await fetch(`${w.base}/api/inbox/voice/address`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "cross-site", Origin: "https://evil.example" },
+      body: JSON.stringify({ serverSession: w.session, address: "https://evil.example/v1" }),
+    });
+    expect(across.status).toBe(403);
+    expect((await w.settings()).voice.server_address).toBeUndefined();
+    const saved = (await (await address(w, "http://localhost:8000")).json()) as { voice: Record<string, unknown> };
+    expect(saved.voice).toMatchObject({ engine: "server", server_address: "http://localhost:8000", api_server: "localhost:8000 on this computer" });
+    expect(((await (await address(w, null)).json()) as { voice: Record<string, unknown> }).voice.server_address).toBeUndefined();
+  });
+
+  test("an address from an earlier build (apiUrl with the api engine) keeps working, and its key file is the server's, never OpenAI's", async () => {
+    const openai = fakeEndpoint([ok("never")]);
+    const local = fakeEndpoint([ok("Local.")]);
+    const base = `${local.url}v1`;
+    const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" }, config: { inboxVoice: { on: true, engine: "api", apiUrl: base, apiModel: "whisper-small" } } });
+    expect((await w.settings()).voice).toMatchObject({ engine: "server", server_address: base });
+    expect(await body(await w.transcribe())).toEqual({ text: "Local." });
+    expect(local.seen[0]!.form.get("model")).toBe("whisper-small");
+    // A save moves it over: `serverUrl`, the engine it meant, and back to OpenAI on a press.
+    await w.turnOn({ phones_only: true });
+    expect(w.saved().inboxVoice).toEqual({ on: true, phonesOnly: true, engine: "server", serverUrl: base, apiModel: "whisper-small" });
+    await w.turnOn({ engine: "api" });
+    await w.transcribe();
+    expect(auths(openai.seen)).toEqual(["Bearer sk-from-the-environment"]);
+    expect(auths(local.seen)).toEqual([null]);
+  });
+
+  test("a key file from an earlier build with an address under it moves to the server's file at start", async () => {
+    const local = fakeEndpoint([ok("Local.")]);
+    const openai = fakeEndpoint([ok("never")]);
+    const base = `${local.url}v1`;
+    const w = await world({ openai, config: { inboxVoice: { on: true, engine: "api" } } });
+    // Seeded as that build left it, then a fresh start on the same data dir.
+    mkdirSync(join(w.dataDir, "inbox"), { recursive: true });
+    writeFileSync(join(w.dataDir, "inbox", "voice-key"), `${SERVER_KEY}\n${base}\n`, { mode: 0o600 });
+    servers.pop()!.stop();
+    const again = await world({ openai, config: { inboxVoice: { on: true, engine: "server", serverUrl: base } }, dataDirOf: w.dataDir });
+    expect((await again.settings()).voice).toMatchObject({ key: { source: null, last4: null }, server_key: { source: "saved", last4: "7c3d" } });
+    await again.transcribe();
+    await again.turnOn({ engine: "api" });
+    expect(await body(await again.transcribe())).toMatchObject({ code: "voice_not_ready", reason: "nokey" });
+    expect(auths(local.seen)).toEqual([`Bearer ${SERVER_KEY}`]);
+    expect(openai.seen).toHaveLength(0);
   });
 
   test("a server that's down, asks for a key, refuses one or answers no transcript: each says so, and the key is in no answer and no log", async () => {
@@ -570,8 +647,7 @@ describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
       () => Response.json({ error: { message: "model not found" } }),
       () => new Response("<html>a dashboard</html>", { headers: { "Content-Type": "text/html" } }),
     ]);
-    const secret = "own-server-key-never-shown-7c3d";
-    const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" }, config: { inboxVoice: { on: true, engine: "api", apiUrl: `${local.url}v1/` } } });
+    const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" }, config: { inboxVoice: { on: true, engine: "server", serverUrl: `${local.url}v1/` } } });
     const written: string[] = [];
     const keep = (...chunks: unknown[]) => void written.push(chunks.map(String).join(" "));
     const spies = [
@@ -588,7 +664,7 @@ describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
     try {
       // No key sent: it wants one, it did not refuse one.
       expect(await say()).toMatchObject({ code: "voice_not_ready", reason: "nokey" });
-      await w.json("/api/inbox/voice/key", { key: secret });
+      await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server" });
       expect(await say()).toMatchObject({ code: "voice_key_refused" });
       // A 200 that isn't a transcript is no transcript, never "nothing heard".
       expect(await say()).toMatchObject({ code: "voice_refused" });
@@ -598,26 +674,27 @@ describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
-    expect(local.seen.map((s) => s.path)).toEqual(Array(4).fill("/v1/audio/transcriptions"));
-    expect(local.seen.slice(1).map((s) => s.headers.get("authorization"))).toEqual(Array(3).fill(`Bearer ${secret}`));
+    expect(local.seen.slice(1).map((s) => s.headers.get("authorization"))).toEqual(Array(3).fill(`Bearer ${SERVER_KEY}`));
     expect(openai.seen).toHaveLength(0);
-    expect(JSON.stringify((await w.settings()).voice)).not.toContain(secret);
-    expect([...answers, ...written].join("\n")).not.toContain(secret);
+    expect(JSON.stringify((await w.settings()).voice)).not.toContain(SERVER_KEY);
+    expect([...answers, ...written].join("\n")).not.toContain(SERVER_KEY);
   });
 
-  test("the warning about a refused address never holds a secret: scheme, host and port only, and nothing of an address that does not parse", () => {
+  test("an address written wrong by hand is never used, never replaced by OpenAI, and its warning holds no secret", async () => {
+    const openai = fakeEndpoint([ok("never")]);
     const written: string[] = [];
     const spy = spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => (written.push(String(chunk)), true));
     try {
-      expect(resolveVoiceEndpoint("http://ada:pw-sekrit-1@192.168.7.31:8001/v1/tok-sekrit-2?key=sekrit-3#sekrit-4").kind).toBe("invalid");
+      const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" }, config: { inboxVoice: { on: true, engine: "server", serverUrl: "http://ada:pw-sekrit-1@192.168.7.31:8001/v1/tok-sekrit-2?key=sekrit-3" } } });
+      expect((await w.settings()).voice).toMatchObject({ api_address_invalid: true });
+      expect((await w.status()).state).toBe("unknown");
+      expect(await body(await w.transcribe())).toMatchObject({ code: "voice_not_ready" });
       expect(resolveVoiceEndpoint("not an address sk-sekrit-5").kind).toBe("invalid");
     } finally {
       spy.mockRestore();
     }
-    const warnings = written.filter((line) => line.includes("inboxVoice.apiUrl"));
-    expect(warnings).toHaveLength(2);
-    expect(warnings[0]).toContain("inboxVoice.apiUrl (http://192.168.7.31:8001) is not used");
-    expect(warnings[1]).toContain("inboxVoice.apiUrl is not used");
+    expect(openai.seen).toHaveLength(0);
+    expect(written.join("")).toContain("(http://192.168.7.31:8001) is not used");
     expect(written.join("")).not.toContain("sekrit");
   });
 });
@@ -644,6 +721,17 @@ describe("over the tailnet", () => {
     expect(await body(sent)).toEqual({ text: "From the phone." });
     expect(local.seen.map((s) => s.headers.get("authorization"))).toEqual([null]);
     expect(openai.seen).toHaveLength(0);
+  });
+
+  test("the owner's phone sets the own server's address over HTTPS only, as the key; the computer's own name is said for a loopback one", async () => {
+    const w = await tailnetWorld({ config: { inboxVoice: { on: true, engine: "server" } } });
+    const post = (headers: Record<string, string>) =>
+      w.through("/api/inbox/voice/address", { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ serverSession: w.session, address: "http://127.0.0.1:8000/v1" }) });
+    expect((await post({})).status).toBe(403);
+    expect((await w.settings()).voice.server_address).toBeUndefined();
+    const saved = (await (await post({ "X-Forwarded-Proto": "https" })).json()) as { voice: { api_server?: string; computer: string } };
+    expect(saved.voice.api_server).toBe(`127.0.0.1:8000 on ${saved.voice.computer}`);
+    expect((await w.settings()).voice.server_address).toBe("http://127.0.0.1:8000/v1");
   });
 
   test("the owner's key over the tailnet's HTTPS: a private file, the last 4 back", async () => {
@@ -724,7 +812,7 @@ describe("over the tailnet", () => {
 describe("linked machines", () => {
   test("no voice route is a door route or a forwardable write", () => {
     expect(doorRouteNames().filter((route) => route.includes("voice"))).toEqual([]);
-    for (const route of ["voice/transcribe", "voice/key", "voice/intro"]) expect(doorWriteKind(route)).toBeNull();
+    for (const route of ["voice/transcribe", "voice/key", "voice/address", "voice/intro"]) expect(doorWriteKind(route)).toBeNull();
   });
 });
 

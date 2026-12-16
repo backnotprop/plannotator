@@ -5586,8 +5586,8 @@ export interface InboxPromptsChange {
   writing_style?: string | null;
 }
 
-/** Who turns a voice clip into text: Codex's ChatGPT login, or an OpenAI API key. */
-export type InboxVoiceEngine = "codex" | "api";
+/** Who turns a voice clip into text: Codex's ChatGPT login, an OpenAI API key, or the person's own server. */
+export type InboxVoiceEngine = "codex" | "api" | "server";
 
 /** Where the API key comes from. A page never gets the key: the last 4 of a saved one at most. */
 export interface InboxVoiceKeyState {
@@ -5621,12 +5621,15 @@ export interface InboxVoiceSettings {
   /** The one-time announcement may still show here (`POST /api/inbox/voice/intro` claims it). */
   intro_due: boolean;
   /**
-   * Where the `api` engine sends the audio and the key when config.json `inboxVoice.apiUrl` names an OpenAI-compatible
-   * server: its host, or the computer itself ("this computer", or its name over the tailnet) for a loopback address.
-   * Absent: OpenAI (or an older Inbox).
+   * The own server (`engine: "server"`), when its address is saved and usable: the name the page says it by (its host,
+   * or for a loopback address "127.0.0.1:8000 on this computer", or the computer's name over the tailnet).
    */
   api_server?: string;
-  /** config.json's `inboxVoice.apiUrl` is set but not an address voice can use: the API engine is off until it is fixed, never OpenAI instead. */
+  /** The own server's address as saved, for its field. */
+  server_address?: string;
+  /** The own server's key, apart from `key` (OpenAI's): only the last 4. */
+  server_key?: InboxVoiceKeyState;
+  /** A saved address voice can't use (written by hand in config.json): the own server is off until it is fixed, never OpenAI instead. */
   api_address_invalid?: boolean;
 }
 

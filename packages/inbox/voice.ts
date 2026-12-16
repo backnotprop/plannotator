@@ -84,16 +84,17 @@ export function voiceWhere(current: InboxVoiceSettings | null): string {
   return current?.computer ?? 'this computer';
 }
 
-/** Where the API engine's audio and key go: OpenAI, the server config.json names (`api_server`: "host:port", "127.0.0.1:8000 on this computer"), or nowhere (null) while that address isn't valid. */
+/** Where a key engine's audio goes: OpenAI, the own server (`api_server`: "host:port", "127.0.0.1:8000 on this computer"), or nowhere (null) while it has no usable address. */
 export function voiceService(current: InboxVoiceSettings | null): string | null {
-  return current?.api_address_invalid ? null : (current?.api_server ?? 'OpenAI');
+  return current?.engine === 'server' ? (current.api_server ?? null) : 'OpenAI';
 }
 
 /** Where recordings go with an own address (`api_server`): Settings and the announcement say it in these words. */
 export const voiceRoute = (server: string) => `Your recordings go to ${server}.`;
 
-/** Said where the API engine's server is named, while config.json's address can't be used. */
-export const VOICE_ADDRESS_INVALID = 'The voice address in config.json (inboxVoice.apiUrl) isn’t valid, so voice is off until it’s fixed.';
+/** Said where the own server is named while it has no usable address. */
+export const voiceNoServer = (current: InboxVoiceSettings | null) =>
+  current?.api_address_invalid ? 'Your server’s address isn’t valid, so voice is off until it’s fixed.' : `Voice needs your server’s address on ${voiceWhere(current)}.`;
 
 
 export type VoiceBlock = 'nomic' | 'notready';

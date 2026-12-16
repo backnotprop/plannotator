@@ -14332,3 +14332,5 @@ dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14p
 .pn-inbox .ib-uo :is(button,a) {min-height:44px;}
 .pn-inbox .ib-uo-row :is(button,a) {grid-column:2;justify-self:start;}
 }
+.ib-vaddrctl { flex-wrap: wrap; }
+.ib-vaddr-err { flex-basis: 100%; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--destructive); }

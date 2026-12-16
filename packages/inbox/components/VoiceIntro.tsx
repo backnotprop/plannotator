@@ -50,8 +50,8 @@ function Picture() {
 export function VoiceIntro({ phone, onTurnOn, onKeep }: { phone: boolean; onTurnOn: (phonesOnly: boolean) => void; onKeep: () => void }) {
   const { lightTheme } = useTheme();
   const voice = useVoiceSettings();
-  // An own address (config.json inboxVoice.apiUrl) with the API engine: the recordings go there, not through Codex.
-  const ownServer = voice?.engine === 'api' ? voice.api_server : undefined;
+  // The own server picked: the recordings go there, not through Codex.
+  const ownServer = voice?.engine === 'server' ? voice.api_server : undefined;
   const [phonesOnly, setPhonesOnly] = useState(false);
   const base = `ib-vo-${useId().replace(/:/g, '')}`;
   return (
