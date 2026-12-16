@@ -33,6 +33,12 @@ on:
 permissions:
   contents: read
 
+# A new push to a PR cancels that PR's older run, queued or running; main's
+# pushes, the nightly run and manual runs each keep a group of their own.
+concurrency:
+  group: mobile-contract-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  cancel-in-progress: true
+
 jobs:
   contract:
     name: The mobile contract is in step with the product

@@ -1984,7 +1984,7 @@ export class InboxLink {
       // This session's wake delivers the reply as a turn: the send tools say to end the turn. Without the wake
       // they say to read the thread later, as for any agent nothing wakes.
       const wakes = this.options.wake !== false
-      // Which subagent made the call, while the Inbox shows them: its words carry its name. Signed by the session as before.
+      // Which subagent made the call: what is only for the session is not told to it, and while the Inbox shows them its words carry its name. Signed by the session as before.
       const subagent = subagentId ? await this.subagents.who(subagentId) : null
       answer = await mcpCall(this.host, running.port, 'tools/call', inboxToolCallParams(call, { wakes, ...(workingFolder ? { workingFolder } : {}), ...(subagent ? { subagent } : {}) }))
     } catch (error) {
