@@ -3,7 +3,7 @@
  * cards, tables, long code and wide html (scripts/dev/phone-chat-fixture.ts), at 390 and 430 px with touch.
  *
  * - Nothing in the chat makes it wider than the screen, so it never slides sideways; a wide table or code block scrolls
- *   in its own box.
+ *   in its own box. The same for a wide table in an ordinary thread.
  *
  * WebKit here has no real thumb: a slide is asked of the feed itself, so it fails on the cause and not only on what a thumb can do.
  */
@@ -19,7 +19,7 @@ import { devices, expect, test, type Browser, type Page } from './inbox-test';
 const repo = resolve(__dirname, '../..');
 const binary = join(repo, '.local/plannotator');
 const out = resolve(process.env.PLANNOTATOR_PHONE_CHAT_SHOTS ?? join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'phone-chat'));
-let url = '', chat = '', last = '', port = 0, folder = '';
+let url = '', chat = '', plain = '', last = '', port = 0, folder = '';
 
 function png(w: number, h: number, rgb: [number, number, number]): Buffer {
   const chunk = (type: string, data: Buffer) => {
@@ -35,13 +35,16 @@ function png(w: number, h: number, rgb: [number, number, number]): Buffer {
   return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', head), chunk('IDAT', deflateSync(Buffer.concat(Array.from({ length: h }, () => row)))), chunk('IEND', Buffer.alloc(0))]);
 }
 
-const say = async (body: string, attachments?: string[]) => {
+const WIDE_TABLE = `The plan as a table:\n\n<table><tr>${'<td style="white-space:nowrap">A cell that does not wrap at all</td>'.repeat(5)}</tr></table>`;
+
+const say = async (body: string, attachments?: string[], own?: { agent_session: string; subject: string }) => {
   const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: 'ses_phone_chat', reply_to: last, body, ...(attachments ? { attachments } : {}) } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', ...(own ?? { agent_session: 'ses_phone_chat', reply_to: last }), body, ...(attachments ? { attachments } : {}) } } }),
   });
   const text = await res.text();
-  expect(text).toContain('thread_id');
+  const json = text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6);
+  return (JSON.parse(json) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
 };
 
 test.beforeAll(async () => {
@@ -77,6 +80,7 @@ test.beforeAll(async () => {
     await say(`Round ${i}. Files with this one.\n\n| Thread | State | Owner | Checks | Last change |\n|---|---|---|---|---|\n| Documentation rebuild | In review | Claude Code | 41 of 41 green | 12 minutes ago |\n\n\`\`\`\n${'x'.repeat(240)}\n\`\`\`\n\n- [ ] Read the release notes: ${'averylongwordwithoutabreak'.repeat(4)}\n- [x] Done`, ['wide.png', 'a.png', 'b.png']);
   }
   await say('All of it is in. Nothing needs you now.');
+  plain = await say(WIDE_TABLE, undefined, { agent_session: 'ses_plain', subject: 'An ordinary thread' });
 });
 test.afterAll(async () => { await removeInboxScratch(); });
 
@@ -85,9 +89,10 @@ const open = async (browser: Browser, width: number, how: { scheme?: 'light' | '
   const size = { width, height: 664 };
   const context = await browser.newContext({ userAgent, deviceScaleFactor, isMobile, hasTouch, viewport: size, colorScheme: how.scheme ?? 'light', ...(how.video ? { recordVideo: { dir: join(out, how.video), size } } : {}) });
   const page = await context.newPage();
-  return { context, page, go: async () => {
-    await page.goto(`${url}#thread=${chat}`);
-    await expect(page.locator('section.ib-pane [data-co-head]')).toBeVisible({ timeout: 60_000 });
+  return { context, page, go: async (thread = chat) => {
+    await page.goto(`${url}#thread=${thread}`);
+    await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`)).toBeVisible({ timeout: 60_000 });
+    if (thread === chat) await expect(page.locator('section.ib-pane [data-co-head]')).toBeVisible();
     await expect(page.locator('.ib-pbody [data-message-article]').first()).toBeVisible();
     await page.waitForTimeout(500);
   } };
@@ -98,7 +103,7 @@ const sideways = (page: Page) => page.evaluate(() => {
   const feed = document.querySelector<HTMLElement>('.ib-pbody')!;
   const w = document.documentElement.clientWidth;
   const wide = new Set<string>();
-  for (const el of document.querySelectorAll<HTMLElement>('section.ib-pane[data-co-chat] *')) {
+  for (const el of document.querySelectorAll<HTMLElement>('section.ib-pane *')) {
     if (!el.getClientRects().length || getComputedStyle(el).visibility === 'hidden') continue;
     const r = el.getBoundingClientRect();
     if (r.right <= w + 1 && r.left >= -1) continue;
@@ -116,22 +121,26 @@ for (const width of [390, 430]) {
   test(`${width} px: nothing slides the chat sideways, and a wide table scrolls in its own box`, async ({ browser }) => {
     const { context, page, go } = await open(browser, width);
     try {
-      await go();
-      await page.locator('[data-fold-step]').first().tap();
-      await page.waitForTimeout(800);
-      const table = page.locator('[data-block-type="html"] table').first();
-      await table.scrollIntoViewIfNeeded();
-      mkdirSync(out, { recursive: true });
-      await page.screenshot({ path: join(out, `${width}-wide-table.png`) });
-      expect(await sideways(page)).toEqual({ wide: [], slid: 0, page: 0 });
-      // All of the table can be reached: its own box slides.
-      expect(await table.evaluate((el) => {
-        let box: HTMLElement | null = el as HTMLElement;
-        while (box && !(box.scrollWidth > box.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(box).overflowX))) box = box.parentElement;
-        if (!box || box.matches('.ib-pbody')) return 'no box of its own';
-        box.scrollLeft = 9999;
-        return Math.round(box.querySelector('td:last-child')!.getBoundingClientRect().right) <= document.documentElement.clientWidth ? 'reached' : 'cut off';
-      })).toBe('reached');
+      for (const thread of [chat, plain]) {
+        await go(thread);
+        if (thread === chat) {
+          await page.locator('[data-fold-step]').first().tap();
+          await page.waitForTimeout(800);
+        }
+        const table = page.locator('[data-block-type="html"] table').first();
+        await table.scrollIntoViewIfNeeded();
+        mkdirSync(out, { recursive: true });
+        await page.screenshot({ path: join(out, `${width}-${thread === chat ? 'chat' : 'thread'}-wide-table.png`) });
+        expect(await sideways(page)).toEqual({ wide: [], slid: 0, page: 0 });
+        // All of the table can be reached: its own box slides.
+        expect(await table.evaluate((el) => {
+          let box: HTMLElement | null = el as HTMLElement;
+          while (box && !(box.scrollWidth > box.clientWidth + 1 && /auto|scroll/.test(getComputedStyle(box).overflowX))) box = box.parentElement;
+          if (!box || box.matches('.ib-pbody')) return 'no box of its own';
+          box.scrollLeft = 9999;
+          return Math.round(box.querySelector('td:last-child')!.getBoundingClientRect().right) <= document.documentElement.clientWidth ? 'reached' : 'cut off';
+        })).toBe('reached');
+      }
     } finally { await context.close(); }
   });
 }
