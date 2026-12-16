@@ -1,6 +1,7 @@
 import { useMemo } from 'react';
 import { RunStopSlot } from '../components/RunStop';
 import { useThreadSubagents } from '../data/subagents';
+import { useCoordinatorRexWait } from '../coordinator/rexWait';
 import { handoffs, Subagents } from './Subagents';
 import { isWorking } from './sharedActivity';
 import { WorkLine, type WorkLineProps } from './WorkLine';
@@ -11,13 +12,16 @@ interface ThreadWork {
   feed: readonly { created_at: string }[];
   hidden: boolean;
   inFoot: boolean;
+  /** A coordinator's chat: its Rex pane's wait shows in the foot ("Waiting in Rex"). */
+  coordinator?: boolean;
   onJump: (messageId: string) => void;
   onPanel?: () => void;
 }
 
 /** The conversation follows membership and state. WorkLine follows the actions
  * separately so that the next action never redraws the whole conversation. */
-export function useThreadWork({ threadId, machine, feed, hidden, inFoot, onJump, onPanel }: ThreadWork) {
+export function useThreadWork({ threadId, machine, feed, hidden, inFoot, coordinator = false, onJump, onPanel }: ThreadWork) {
+  const rexWait = useCoordinatorRexWait(threadId, coordinator && inFoot);
   const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true })?.subagents;
   const gaps = useMemo(() => all?.length ? handoffs(feed, all) : null, [feed, all]);
   const workers = inFoot && all?.length ? all : null;
@@ -34,7 +38,7 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, onJump,
   }
 
   // `waiting`: its agent waits on the person in its terminal ("Waiting in Rex"): said in place of the working line.
-  function strip({ stop, waiting, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void; waiting?: string | null }) {
+  function strip({ stop, waiting = rexWait, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void; waiting?: string | null }) {
     if (!line.run && !line.pending && !workers && !waiting) return null;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>

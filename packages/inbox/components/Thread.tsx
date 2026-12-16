@@ -246,7 +246,6 @@ import { useShortcutScope } from '../panes/scope';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 import { useChatSendLine } from '../coordinator/useChatSendLine';
-import { useCoordinatorRexWait } from '../coordinator/rexWait';
 import { useThreadWork } from '../parts/ThreadWork';
 import '../parts/workFoot.css';
 import { stepsButtonSig, stepsWaitTarget } from '../steps/model';
@@ -3476,9 +3475,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const footWork = listHome && shownRun?.state === 'working' && !shownRun.own;
   const work = useThreadWork({
     threadId: thread.thread_id, machine: machine?.id ?? null, feed, hidden: parked || covered || questionsOnly.on,
-    inFoot: listHome, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
+    inFoot: listHome, coordinator: coordinatorChat, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
   });
-  const rexWait = useCoordinatorRexWait(thread.thread_id, coordinatorChat);
   const runInMessage = !!shownRun && !coordinatorChat && !footWork;
   const [stopSlot, setStopSlot] = useState<HTMLElement | null>(null);
   // Replacing a receipt can briefly clamp WebKit's scrollTop during commit without a net resize.
@@ -5219,7 +5217,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             </button>
           </div>
         )}
-        {work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null, waiting: listHome ? rexWait : null,
+        {work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null,
           session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot })}
         {nextChat.choice}
         {listHome && box.open && (
