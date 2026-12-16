@@ -39,7 +39,7 @@ import type {
 } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
-import { askDetailsText, coordinatorAsksOf, GOAL_FOLDS_MAX } from "@plannotator/shared/inbox/coordinator-asks";
+import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
@@ -737,10 +737,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       const { details_at: _read, ...goal } = structuredClone(from);
       const own = kept?.get(intoKey)?.text ?? null;
       const added = askDetailsText(block) ?? "";
-      const fold = { goal, details: kept?.get(fromKey)?.text ?? null, threads: [...(into.threads ?? [])], own_details: own, at: now.toISOString(), index: asks.indexOf(from), block: added };
+      const fold = { goal, details: kept?.get(fromKey)?.text ?? null, threads: [...(into.threads ?? [])], own_details: own, at: now.toISOString(), index: asks.indexOf(from), after: asks[asks.indexOf(from) - 1]?.key ?? null, block: added };
       const threads = [...new Set([...(into.threads ?? []), ...(from.threads ?? [])])];
       if (threads.length) into.threads = threads;
-      into.folded = [...(into.folded ?? []), fold].slice(-GOAL_FOLDS_MAX);
+      // Every fold stays undoable: no limit drops an old one (ops, 2026-12-16: no silent limits).
+      into.folded = [...(into.folded ?? []), fold];
       asks.splice(asks.indexOf(from), 1);
       keepDetails(id, intoKey, [own, added].filter(Boolean).join("\n\n") || null, now);
       keepDetails(id, fromKey, null, now);
@@ -761,7 +762,11 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (threads.length) into.threads = threads;
       else delete into.threads;
       const back = structuredClone(fold.goal);
-      c.asks!.splice(Math.min(fold.index ?? c.asks!.length, c.asks!.length), 0, back);
+      // Back after the goal it followed, wherever that is now; first if it was first; by number only when that goal is gone.
+      const list = c.asks!;
+      const neighbour = fold.after ? list.findIndex((a) => a.key === fold.after) : -1;
+      const at = fold.after === null ? 0 : neighbour >= 0 ? neighbour + 1 : Math.min(fold.index ?? list.length, list.length);
+      list.splice(at, 0, back);
       // The fold's block comes out wherever it now stands; a description rewritten since, without it, stays as it is.
       const text = loadDetails().get(id)?.get(key)?.text;
       if (text && fold.block && text.includes(fold.block)) {

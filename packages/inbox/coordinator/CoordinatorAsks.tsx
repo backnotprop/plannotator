@@ -108,7 +108,7 @@ export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
 }
 
 /**
- * In progress, not started, paused, shipped, each most recent first and with no labels: the icon says which (goalOrder.ts;
+ * Not started, paused, in progress, shipped, each newest first and with no labels: the icon says which (goalOrder.ts;
  * the person, 2026-12-16: "Until it's shipped it's in progress. Once it's shipped, it's done. If it's paused, it's paused.
  * If it's not started, it's not started"). Each opens a goal tab. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
@@ -118,7 +118,7 @@ export function CoordinatorAsks({ coordinator, asks, threads, onJump }: Props) {
   const [open, setOpen] = useState(true);
   const [onlyStuck, setOnlyStuck] = useState(false);
   const activity = useMemo(() => new Map(asks.map(ask => [ask.key, workerActivity(ask, threads)])), [asks, threads]);
-  // The person's order: in progress, not started, paused, shipped; each most recent first (goalOrder.ts).
+  // The person's order: not started, paused, in progress, shipped; each newest first (goalOrder.ts).
   const listed = useMemo(() => goalOrder(asks, (ask) => {
     const at = activity.get(ask.key)?.at;
     return at ? Date.parse(at) : null;

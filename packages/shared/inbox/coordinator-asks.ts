@@ -58,9 +58,6 @@ function goalKeptOf(value: unknown): InboxCoordinatorGoalKeep[] {
     .slice(-GOAL_KEPT_MAX);
 }
 
-/** The most folds a goal keeps to undo; older ones fall off first. */
-export const GOAL_FOLDS_MAX = 8;
-
 /** A goal's folds from the file: each with the goal folded in (read as any goal), the rest passed over. */
 function goalFoldsOf(value: unknown): InboxCoordinatorFold[] {
   if (!Array.isArray(value)) return [];
@@ -72,9 +69,9 @@ function goalFoldsOf(value: unknown): InboxCoordinatorFold[] {
       const threads = isAskThreads(f.threads) ? [...f.threads] : [];
       const index = Number.isSafeInteger(f.index) && f.index >= 0 ? { index: f.index as number } : {};
       const block = typeof f.block === "string" ? { block: f.block } : {};
-      return goal ? [{ goal, details: text(f.details), threads, own_details: text(f.own_details), at: f.at, ...index, ...block }] : [];
-    })
-    .slice(-GOAL_FOLDS_MAX);
+      const after = f.after === null || isAskKey(f.after) ? { after: f.after as string | null } : {};
+      return goal ? [{ goal, details: text(f.details), threads, own_details: text(f.own_details), at: f.at, ...index, ...block, ...after }] : [];
+    });
 }
 
 /** Old records have no asks. Ignore malformed entries without losing the coordinator or its other requests. */

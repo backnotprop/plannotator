@@ -213,8 +213,10 @@ export interface InboxCoordinatorFold {
   threads: string[];
   own_details: string | null;
   at: string;
-  /** Where the folded goal stood in the list. */
+  /** Where the folded goal stood in the list: the number, for when its neighbour is gone. */
   index?: number;
+  /** The goal just before it then (null: it was first). Unfolded, it goes back after that goal, wherever it is now. */
+  after?: string | null;
   /** What the fold added to this goal's description, as kept. */
   block?: string;
 }

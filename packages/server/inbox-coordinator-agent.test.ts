@@ -671,6 +671,55 @@ describe("coordinator asks", () => {
       expect(text("notes")).toBe("Wants: notes.");
     });
 
+    test("remove is refused on a goal that holds a fold, naming what is folded in; unfolded, it goes", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"] });
+      await call({ ...create, key: "mac2", name: "Test the Mac install" });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      const refused = (await call({ verb: "ask", key: "mac", remove: true }))!;
+      expect(refused).toMatchObject({ status: 409, json: { code: "goal_holds_folds" } });
+      expect(refused.json.error).toContain('"Test the Mac install"');
+      expect(refused.json.error).toContain("ask mac --unfold");
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["mac"]);
+      await call({ verb: "ask", key: "mac", unfold: true });
+      expect((await call({ verb: "ask", key: "mac", remove: true }))!.status).toBe(200);
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["mac2"]);
+    });
+
+    test("folds undone in another order, or with the list changed between, put each goal back after its neighbour", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      for (const key of ["a", "b", "c", "d"]) await call({ ...create, key, name: `Goal ${key}` });
+      await call({ verb: "ask", key: "b", into: "a" });
+      await call({ verb: "ask", key: "d", into: "c" });
+      await call({ verb: "ask", key: "a", unfold: true });
+      await call({ verb: "ask", key: "c", unfold: true });
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["a", "b", "c", "d"]);
+      // The other order, and a goal removed and one added between.
+      await call({ verb: "ask", key: "b", into: "a" });
+      await call({ verb: "ask", key: "d", into: "c" });
+      await call({ ...create, key: "e", name: "Goal e" });
+      await call({ verb: "ask", key: "c", unfold: true });
+      await call({ verb: "ask", key: "a", unfold: true });
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["a", "b", "c", "d", "e"]);
+      // The first goal folded away comes back first.
+      await call({ verb: "ask", key: "a", into: "b" });
+      await call({ verb: "ask", key: "b", unfold: true });
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["a", "b", "c", "d", "e"]);
+    });
+
+    test("every fold into one goal can be undone, however many: no silent limit", async () => {
+      const { call, coordinators, dir, id } = setup({ goalFacts: merged });
+      await call({ ...create, key: "hub", name: "Hub" });
+      const keys = Array.from({ length: 12 }, (_, n) => `dup${n}`);
+      for (const key of keys) {
+        await call({ ...create, key, name: `Duplicate ${key}` });
+        await call({ verb: "ask", key, into: "hub" });
+      }
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.folded).toHaveLength(12);
+      for (const _ of keys) expect((await call({ verb: "ask", key: "hub", unfold: true }))!.status).toBe(200);
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["hub", ...keys]);
+    });
+
     test("unfold after a restart: the place and what the fold added are read back from disk", async () => {
       const { call, dir, id } = setup({ goalFacts: merged });
       await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
