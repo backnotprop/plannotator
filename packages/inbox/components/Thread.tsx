@@ -584,7 +584,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const [earlierOut, setEarlierOut] = useState<string | null>(null);
   const sendOutEarlier = !!earlierSend || earlierOut === thread.thread_id;
   const sending = threadSends.sending.has(thread.thread_id) || sendOutEarlier || sendsDrawn.some(d => d.queued && !d.failed && !d.went && !d.held);
-  const sendingAnywhere = threadSends.anywhere;
   const [restored, setRestored] = useState(0); // a Send given up that a gone page kept, taken back (`lateKeysOf`)
   useSendMarks(sending, threadRef);
   const { error, setError } = replyComposer.handle.wired; // the line under the box: the controller's, cleared as files come in
@@ -4317,7 +4316,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The newest of what a message's handlers call: a message that did not draw again still reaches these (parts/MessageView.tsx). */
   const quoteAtPress = (messageId: string) => void (quoteWordsAtPress.current = { id: messageId, words: selectedWordsIn(bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(messageId)}"] .ib-msg`) ?? null) });
   const tryPrototype = (messageId: string, key: string) => setProto({ messageId, key });
-  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, pick: (m, k, a) => pick(m, k, a, 'card'), reopenSkip: (m, k) => pick(m, k, unskipAnswer(questionById(`${m}/${k}`)?.answer), 'reopen'), markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
+  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, pick: (m, k, a) => pick(m, k, a, 'card'), markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
   const acts = useRef(newest);
   acts.current = newest;
   const planThread = usePlanThread({ thread, listOpen: rcptOpen, picked: rcptAim.picked, routeOpen: route.open, box: () => `${boxWords()}\n${replyUploads.join()}`, parked, resuming: resumingSession, files: attachments, records, steps: stepLists, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, send: (plan) => latestSend.current({ plan }), change: (m) => acts.current.replyToMessage(m) });

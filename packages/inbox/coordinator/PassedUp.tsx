@@ -27,6 +27,7 @@ import { UPLOADING_LINE } from '../sendFailure';
 import { usePassedUpComments } from './usePassedUpComments';
 import { PermissionCard } from '../components/PermissionCard';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
+import { WorkerLinks } from './workerLinks';
 import { answerWords } from '../decisions/model';
 import { MessageView } from '../parts/MessageView';
 import { drawMessageBody } from '../parts/MessageBodyView';
