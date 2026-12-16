@@ -21,7 +21,7 @@ import type { LaunchDelivery } from "./inbox-launch-host";
 import { ensureQwenTrust } from "./inbox-qwen-trust";
 import { createInboxQwenWake } from "./inbox-qwen-wake";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
-import { createWakeRetryClock } from "./inbox-wake-retry-clock";
+import { createWakeRetryClock, WAKE_STUCK_LOOK_MS } from "./inbox-wake-retry-clock";
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -62,25 +62,26 @@ const scratch = (prefix: string) => {
   return root;
 };
 
-test("the clock: a due entry gets one more look, then waits from the first wait, doubling to the longest", () => {
+test("the clock: a due entry gets one more look, then one every 15 s, so it neither spins nor waits minutes", () => {
   let clock = 0;
-  const delay = createWakeRetryClock(() => clock, 30_000, 120_000);
+  const delay = createWakeRetryClock(() => clock);
   const entry = { at: 0 };
   expect(delay([])).toBeNull();
   expect(delay([[{}, 5_000]])).toBe(5_010);
   expect(delay([[entry, entry.at]])).toBe(10);
-  expect(delay([[entry, entry.at]])).toBe(30_010);
+  expect(delay([[entry, entry.at]])).toBe(WAKE_STUCK_LOOK_MS + 10);
   // Asked again before that wait is over (another sweep ran): the wait stands.
   clock = 1_000;
-  expect(delay([[entry, entry.at]])).toBe(29_010);
-  clock = 30_000;
-  expect(delay([[entry, entry.at]])).toBe(60_010);
-  clock = 90_000;
-  expect(delay([[entry, entry.at]])).toBe(120_010);
-  clock = 210_000;
-  expect(delay([[entry, entry.at]])).toBe(120_010);
+  expect(delay([[entry, entry.at]])).toBe(WAKE_STUCK_LOOK_MS - 990);
+  // However long it stays stuck, the wait never grows.
+  for (let n = 1; n <= 50; n++) {
+    clock = n * WAKE_STUCK_LOOK_MS;
+    expect(delay([[entry, entry.at]])).toBe(WAKE_STUCK_LOOK_MS + 10);
+  }
+  // A fresh item's own time still comes first.
+  expect(delay([[entry, entry.at], [{}, clock + 2_000]])).toBe(2_010);
   // A new time for the item (a try that failed again) starts over.
-  expect(delay([[{ at: 210_000 }, 210_000]])).toBe(10);
+  expect(delay([[{ at: clock }, clock]])).toBe(10);
 });
 
 test("Codex: a launched agent's retry its host leaves to a codex queue this machine lacks does not sweep in a loop, and goes at once when the host takes it", async () => {

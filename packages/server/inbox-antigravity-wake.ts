@@ -519,7 +519,7 @@ export function createInboxAntigravityWake(options: {
     retryAt.set(key, { at: now() + wait, wait });
   };
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  const retryClock = createWakeRetryClock(now, RETRY_FIRST_MS, RETRY_MAX_MS);
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;

@@ -136,7 +136,7 @@ export function createInboxVibeWake(options: {
   const chains = new Set<string>();
   const retryAt = new Map<string, { at: number; wait: number }>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  const retryClock = createWakeRetryClock(now, RETRY_FIRST_MS, RETRY_MAX_MS);
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;

@@ -534,7 +534,7 @@ export function createInboxCodexWake(options: {
   const failuresSaid = new Set<string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** A sweep when the earliest retry comes due (never a timer that runs while nothing waits). */
-  const retryClock = createWakeRetryClock(now, RETRY_FIRST_MS, RETRY_MAX_MS);
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;

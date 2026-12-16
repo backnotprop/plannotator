@@ -416,7 +416,7 @@ export function createInboxT3Wake(options: {
   const retryAt = new Map<string, { at: number; wait: number }>();
   const failuresSaid = new Set<string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
-  const retryClock = createWakeRetryClock(now, RETRY_FIRST_MS, RETRY_MAX_MS);
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;

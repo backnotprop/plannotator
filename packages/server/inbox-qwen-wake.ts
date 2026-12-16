@@ -449,7 +449,7 @@ export function createInboxQwenWake(options: {
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   let comebackTimer: ReturnType<typeof setTimeout> | null = null;
   const unref = (timer: ReturnType<typeof setTimeout>) => (timer as { unref?: () => void }).unref?.();
-  const retryClock = createWakeRetryClock(now, RETRY_FIRST_MS, RETRY_MAX_MS);
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
