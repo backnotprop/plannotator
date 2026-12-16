@@ -23,7 +23,9 @@
  * goes first past the budget (`stageBudget`). A picture is drawn from a copy only while the size recorded at send
  * still describes its bytes (fittedImage.ts `viewerCopy`), and the viewer checks that hash again itself.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useRef, useState } from 'react';
+import { FileTools } from './coordinator/fileTools';
+import { readChatPage } from './coordinator/pageInput';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { AttachmentView } from './api';
 import { CODE_HIGHLIGHT_MAX_CHARS, inboxViewKind } from './attachments';
@@ -623,12 +625,18 @@ export class FileStage {
 
 /** The pane's stage, released when the pane unmounts. */
 export function useFileStage(source: InboxFileSource): FileStage {
+  const tab = useContext(FileTools);
+  const inDock = useRef(false);
+  inDock.current = tab !== undefined;
   const sourceRef = useRef(source);
   sourceRef.current = source;
   const [stage] = useState(
     () =>
       new FileStage({
-        read: (attachment, version, signal) => sourceRef.current.view(attachment, version, signal),
+        read: (attachment, version, signal) => {
+          const read = () => sourceRef.current.view(attachment, version, signal);
+          return inDock.current && attachment.kind === 'html' ? readChatPage(read, signal) : read();
+        },
         imageUrl: (attachment, version) => sourceRef.current.imageUrl(attachment, version),
         fitted: (attachment, version) => viewerCopy(sourceRef.current.imageUrl(attachment, version), attachment, version),
         ask: (attachment) => askPicture(sourceRef.current.imageUrl(attachment, 'current'), attachment),

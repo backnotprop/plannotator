@@ -20,7 +20,6 @@ import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/compon
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { AnnotationPanel } from '@plannotator/ui/components/AnnotationPanel';
 import { PaneToolstrip } from '../parts/PaneToolstrip';
-import { usePageInput } from '../coordinator/pageInput';
 import { useFileFocus, useFileTools, useSmallTab } from '../coordinator/fileTools';
 import { HtmlViewer, type HtmlViewerFrame } from '@plannotator/ui/components/html-viewer';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
@@ -364,7 +363,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const viewerRef = useRef<ViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
   const source = useInboxFileSource();
-  const stage = useFileStage(usePageInput(source, attachment.kind === 'html' && !props.full)); // the files stepped through, kept, and the next and previous made ready (fileStage.ts)
+  const stage = useFileStage(source); // the files stepped through, kept, and the next and previous made ready (fileStage.ts)
   const pictures = useCommentPictures(), pagePorts = useAttachmentPagePorts(attachment, props.attachments, props.fromPerson); // `views`: an agent's page acts, and draws its message's pictures
   const suggestion = source.suggestion?.(attachment) ?? null;
 
