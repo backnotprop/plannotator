@@ -192,6 +192,16 @@ export interface InboxCoordinatorAsk {
   kept?: InboxCoordinatorGoalKeep[];
   /** The flag the batches last named it for, and how many times (coordinator-goal-flags.ts). */
   named?: { fact: string; times: number; at: string };
+  /** Goals folded into this one (`ask <key> --into`), newest last, each as it was, so `ask <key> --unfold` puts it back. */
+  folded?: InboxCoordinatorFold[];
+}
+/** One fold: the goal folded in, whole with its description, and this goal's threads and description before it. */
+export interface InboxCoordinatorFold {
+  goal: InboxCoordinatorAsk;
+  details: string | null;
+  threads: string[];
+  own_details: string | null;
+  at: string;
 }
 export interface InboxCoordinatorGoalKeep {
   fact: string;

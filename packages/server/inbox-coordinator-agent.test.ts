@@ -584,6 +584,53 @@ describe("coordinator asks", () => {
       expect(createInboxCoordinators(dir).get(id)!.asks![0]!.kept).toMatchObject([{ fact: "landed:msg_led", why: "Waits for the release." }]);
     });
 
+    test("the answer after completing a named goal no longer marks it to check", async () => {
+      const { call } = setup({ goalFacts: merged });
+      await call({ ...create, state: "in-progress", threads: ["msg_led"] });
+      expect((await call({ verb: "ask", key: "mac", state: "complete", result: "Tested on macOS 15." }))!.json.text).not.toContain("[check");
+    });
+
+    test("a goal reopened after a completion by mistake drops the old result", async () => {
+      const { call, dir, id } = setup();
+      await call({ ...create, state: "complete", result: "Tested on macOS 15." });
+      await call({ verb: "ask", key: "mac", state: "in-progress" });
+      expect(createInboxCoordinators(dir).get(id)!.asks![0]!.result).toBeUndefined();
+    });
+
+    test("into a complete goal is refused and nothing moves", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, state: "complete" });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", threads: ["msg_fern"] });
+      expect(await call({ verb: "ask", key: "mac2", into: "mac" })).toMatchObject({ status: 409, json: { code: "goal_complete" } });
+      expect(coordinators.get(id)!.asks!.map((a) => a.key)).toEqual(["mac", "mac2"]);
+    });
+
+    test("unfold undoes the last fold in one command: both goals as they were, kept and named included", async () => {
+      const { call, coordinators, id } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"], details: "Wants: the Mac install." });
+      await call({ ...create, key: "mac2", name: "Test the Mac install", state: "in-progress", threads: ["msg_led"], details: "Left: macOS 15." });
+      coordinators.keepAsk(id, "mac2", { fact: "landed:msg_led", why: "until it ships", at: new Date(T0).toISOString() });
+      const before = structuredClone(coordinators.get(id)!.asks);
+      const detailsBefore = coordinators.askDetails(id, ["mac", "mac2"]);
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      const out = (await call({ verb: "ask", key: "mac", unfold: true }))!;
+      expect(out.status).toBe(200);
+      const sorted = (asks: typeof before) => [...(asks ?? [])].sort((a, b) => a.key.localeCompare(b.key)).map(({ details_at: _d, ...a }) => a);
+      expect(sorted(coordinators.get(id)!.asks)).toEqual(sorted(before));
+      expect(Object.fromEntries(Object.entries(coordinators.askDetails(id, ["mac", "mac2"])).map(([k, v]) => [k, v.text]))).toEqual(Object.fromEntries(Object.entries(detailsBefore).map(([k, v]) => [k, v.text])));
+      expect(coordinators.get(id)!.activity!.at(-1)!.text).toBe('Took "Test the Mac install" back out of "Test on a Mac"');
+      expect(await call({ verb: "ask", key: "mac", unfold: true })).toMatchObject({ status: 409, json: { code: "nothing_to_unfold" } });
+    });
+
+    test("unfold is refused while another goal took the folded goal's key", async () => {
+      const { call } = setup({ goalFacts: merged });
+      await call({ ...create, threads: ["msg_fern"] });
+      await call({ ...create, key: "mac2", name: "Test the Mac install" });
+      await call({ verb: "ask", key: "mac2", into: "mac" });
+      await call({ ...create, key: "mac2", name: "Something else" });
+      expect(await call({ verb: "ask", key: "mac", unfold: true })).toMatchObject({ status: 409, json: { code: "key_taken" } });
+    });
+
     test("keep with nothing named on the goal is refused and changes nothing", async () => {
       const { call, dir, id } = setup({ goalFacts: merged });
       await call({ ...create, threads: ["msg_fern"] });

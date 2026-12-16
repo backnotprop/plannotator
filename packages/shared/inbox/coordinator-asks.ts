@@ -4,11 +4,11 @@ import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
-import type { InboxCoordinatorAsk, InboxCoordinatorGoalKeep } from "./coordinator-types";
+import type { InboxCoordinatorAsk, InboxCoordinatorFold, InboxCoordinatorGoalKeep } from "./coordinator-types";
 import { GOAL_KEPT_MAX } from "./coordinator-goal-flags";
 import { cleanLine, cleanLines, COORDINATOR_CAPS } from "./coordinator-fields";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]\ncoordinator ask <key> --state complete --result "<sentence>" [--show <message/n>[,<message/n>]]\ncoordinator ask <key> --keep "<why>"\ncoordinator ask <key> --into <other key>\ncoordinator ask <key> --remove';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]\ncoordinator ask <key> --state complete --result "<sentence>" [--show <message/n>[,<message/n>]]\ncoordinator ask <key> --keep "<why>"\ncoordinator ask <key> --into <other key>\ncoordinator ask <key> --unfold\ncoordinator ask <key> --remove';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
@@ -58,6 +58,23 @@ function goalKeptOf(value: unknown): InboxCoordinatorGoalKeep[] {
     .slice(-GOAL_KEPT_MAX);
 }
 
+/** The most folds a goal keeps to undo; older ones fall off first. */
+export const GOAL_FOLDS_MAX = 8;
+
+/** A goal's folds from the file: each with the goal folded in (read as any goal), the rest passed over. */
+function goalFoldsOf(value: unknown): InboxCoordinatorFold[] {
+  if (!Array.isArray(value)) return [];
+  const text = (t: unknown) => (typeof t === "string" ? t : null);
+  return value
+    .flatMap((f) => {
+      if (!f || typeof f !== "object" || typeof f.at !== "string") return [];
+      const [goal] = coordinatorAsksOf([f.goal]);
+      const threads = isAskThreads(f.threads) ? [...f.threads] : [];
+      return goal ? [{ goal, details: text(f.details), threads, own_details: text(f.own_details), at: f.at }] : [];
+    })
+    .slice(-GOAL_FOLDS_MAX);
+}
+
 /** Old records have no asks. Ignore malformed entries without losing the coordinator or its other requests. */
 export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
   if (!Array.isArray(value)) return [];
@@ -74,7 +91,8 @@ export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
       const media = Array.isArray(ids) && ids.length <= 2 && ids.every(isInboxAttachmentId) ? ids : [];
       const kept = goalKeptOf(entry.kept);
       const named = entry.named && typeof entry.named === "object" && typeof entry.named.fact === "string" && Number.isSafeInteger(entry.named.times) && entry.named.times > 0 && typeof entry.named.at === "string" ? { fact: entry.named.fact.slice(0, 2000), times: entry.named.times, at: entry.named.at } : null;
-      asks.set(key, { ...(text ? { result: { text, media } } : {}), key, state, message_id, name, ...(threads ? { threads } : {}), ...(kept.length ? { kept } : {}), ...(named ? { named } : {}) });
+      const folded = goalFoldsOf(entry.folded);
+      asks.set(key, { ...(text ? { result: { text, media } } : {}), key, state, message_id, name, ...(threads ? { threads } : {}), ...(kept.length ? { kept } : {}), ...(named ? { named } : {}), ...(folded.length ? { folded } : {}) });
     }
   }
   return [...asks.values()];

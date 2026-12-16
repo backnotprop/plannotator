@@ -32,7 +32,10 @@ describe("coordinatorGoalFlags", () => {
   });
 
   test("threads all let go with nothing merged read as stopped; one merged among them reads as landed", () => {
-    expect(flags([ask("x", { threads: ["msg_A"] })], [work("msg_A", { end: "let_go" })])[0]!.kind).toBe("stopped");
+    const stopped = flags([ask("x", { threads: ["msg_A"] })], [work("msg_A", { end: "let_go" })])[0]!;
+    expect(stopped.kind).toBe("stopped");
+    // No state fits a goal whose work stopped: the line says what to do instead (ops, 2026-12-16).
+    expect(stopped.detail).toBe("its threads were let go with nothing merged: msg_A. Start new work for it, or keep it with why and ask the person whether it still matters");
     expect(flags([ask("x", { threads: ["msg_A", "msg_B"] })], [work("msg_A", { end: "let_go" }), work("msg_B", { end: "merged" })])[0]!.kind).toBe("landed");
   });
 
@@ -40,7 +43,8 @@ describe("coordinatorGoalFlags", () => {
     expect(flags([ask("x", { state: "complete", threads: ["msg_A"] })], [work("msg_A", { end: "merged" })])).toEqual([]);
   });
 
-  test("quiet: nothing moved in its threads for two days, and not a moment before", () => {
+  test("quiet: nothing moved in its threads for a day, and not a moment before: the Inbox's daily look", () => {
+    expect(GOAL_QUIET_MS).toBe(24 * H);
     const goal = [ask("x", { threads: ["msg_A"] })];
     expect(flags(goal, [work("msg_A", { moved: AT - GOAL_QUIET_MS + 60_000 })], { msg_x: AT - 5 * D })).toEqual([]);
     const out = flags(goal, [work("msg_A", { moved: AT - 3 * D })], { msg_x: AT - 5 * D });
@@ -53,9 +57,14 @@ describe("coordinatorGoalFlags", () => {
     expect(flags([ask("x")], [], { msg_x: AT - 2 * D })[0]!.kind).toBe("quiet");
   });
 
-  test("twice: two open goals on the same thread are flagged once, on the newer, naming the older", () => {
-    const out = flags([ask("old", { threads: ["msg_A"] }), ask("new", { threads: ["msg_A"] })], [work("msg_A")], { msg_old: AT - 2 * H, msg_new: AT - H });
+  test("twice: the same name on two open goals is flagged once, on the newer, naming the older and a thread they share", () => {
+    const out = flags([ask("old", { name: "Fix Back", threads: ["msg_A"] }), ask("new", { name: "fix back.", threads: ["msg_A"] })], [work("msg_A")], { msg_old: AT - 2 * H, msg_new: AT - H });
     expect(out.map((f) => [f.key, f.kind, f.other])).toEqual([["new", "twice", "old"]]);
+    expect(out[0]!.detail).toBe('the same name as old "Fix Back"; both on msg_A');
+  });
+
+  test("twice: two goals that only share a thread are not the same work (ops, 2026-12-16: it invites a wrong fold)", () => {
+    expect(flags([ask("a", { name: "Fix Back", threads: ["msg_A"] }), ask("b", { name: "Test the install", threads: ["msg_A"] })], [work("msg_A")])).toEqual([]);
   });
 
   test("twice: the same name after clean-up, or one name inside the other; one message alone is not enough", () => {
@@ -77,7 +86,7 @@ describe("coordinatorGoalFlags", () => {
   test("a kept quiet goal comes back after another quiet stretch", () => {
     const facts = [work("msg_A", { moved: AT - 10 * D })];
     const first = flags([ask("x", { threads: ["msg_A"] })], facts, { msg_x: AT - 10 * D })[0]!;
-    const keptAt = AT - D;
+    const keptAt = AT - H;
     const kept = ask("x", { threads: ["msg_A"], kept: [{ fact: first.fact, why: "waiting on a vendor", at: new Date(keptAt).toISOString() }] });
     expect(flags([kept], facts, { msg_x: AT - 10 * D })).toEqual([]);
     const later = coordinatorGoalFlags({ asks: [kept], fact: () => facts[0]!, askedAt: () => AT - 10 * D, at: keptAt + GOAL_QUIET_MS + 1 });
@@ -85,7 +94,7 @@ describe("coordinatorGoalFlags", () => {
   });
 
   test("a goal kept for one flag is still named for another", () => {
-    const pair = [ask("old", { threads: ["msg_A"] }), ask("new", { threads: ["msg_A"] })];
+    const pair = [ask("old", { name: "Fix Back", threads: ["msg_A"] }), ask("new", { name: "Fix Back", threads: ["msg_A"] })];
     const twice = flags(pair, [work("msg_A", { end: "merged" })], { msg_old: AT - 2 * H, msg_new: AT - H }).find((f) => f.key === "new")!;
     const kept = [pair[0]!, { ...pair[1]!, kept: [{ fact: twice.fact, why: "two parts", at: new Date(AT).toISOString() }] }];
     const out = flags(kept, [work("msg_A", { end: "merged" })], { msg_old: AT - 2 * H, msg_new: AT - H });
