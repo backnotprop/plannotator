@@ -126,7 +126,7 @@ import { labelOf, useSessionLabels } from '../sessionLabels';
 import { useAgentPlaces } from '../agents/placeMark';
 import { placeSaid, pickedIn } from '../thread/foldedLine';
 import { givenName, useAgentNames } from '../agents/agentNames';
-import { unskipAnswer, usePickSave } from '../data/actions/picks';
+import { skipCloses, usePickSave } from '../data/actions/picks';
 import { sameThreadFiles, useThreadAttachments } from '../data/queries/files';
 import { ReceiptDetails } from '../parts/SentFeedback/SentFeedback';
 import { MessageView } from '../parts/MessageView';
@@ -234,6 +234,7 @@ import { useTextUnderFoot } from '../footLine';
 import { usePhoneFootFit } from '../thread/phoneFootFit';
 import { useThreadHeadFit } from '../thread/useThreadHeadFit';
 import { useInboxTypeKey } from '../inboxFont';
+import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { openCounts, openQuestionsShown, reaskItemLabel,skipToggledAnswer, threadOpenActions, threadOpenQuestions, type OpenQuestion } from '../openQuestions';
 import { newUuid } from '../uuid';
 import { planHoldsFiles, planMessageOf, planPartKey, PlanWaitingChip, usePlanThread, usePlanWaiting, type PlanSendMark } from '../plan/usePlanThread';
@@ -2475,14 +2476,15 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       }
   };
 
-  const pick = (messageId: string, key: string, answer: QuestionAnswer | null, from?: 'card' | 'reopen') => {
+  const pick = (messageId: string, key: string, answer: QuestionAnswer | null, from?: 'card') => {
     const id = `${messageId}/${key}`;
     const known = questionById(id);
     const before = lastAnswers.current.has(id) ? lastAnswers.current.get(id) : (known?.answer ?? null);
     lastAnswers.current.set(id, answer);
     setPending((current) => new Map(current).set(id, answer));
     setError(null);
-    const save = answerSave(messageId, key, answer, known, pickSave.press({ messageId, key, answer, card: from === 'reopen' ? 'reopen' : from === 'card' && answer?.skipped && !before?.skipped ? 'skip' : undefined }));
+    const card = from === 'card' && known && skipCloses(known, before, answer) ? 'skip' : known && inboxSkipUntold(known) ? 'reopen' : undefined;
+    const save = answerSave(messageId, key, answer, known, pickSave.press({ messageId, key, answer, card }));
     // Typing ("Other…", a text answer, a note): saved once the typing pauses (typedAnswers.ts).
     if (isTypedChange(before, answer, known?.suggested_text ?? null)) {
       typedSaves.type(id, () => pickQueue.put(id, save));
@@ -2564,7 +2566,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (!options.some((o) => o.page)) return null;
     const start = openingOption(options);
     const answer = answersOf(message).get(q.key);
-    const locked = message.author.kind !== 'agent' || !liveMessage(message) || (q.state !== 'open' && q.state !== 'picked');
+    const locked = message.author.kind !== 'agent' || !liveMessage(message) || (q.state !== 'open' && q.state !== 'picked' && !inboxSkipUntold(q));
     return (
       <PrototypeWindow
         key={`${message.id}/${q.key}`}
@@ -4304,8 +4306,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const bodyData = (message: InboxMessageWire, name: string, only?: string): MessageBodyData => {
     const isAgent = message.author.kind === 'agent';
     const questions = message.questions ?? [];
-    // Nothing left to answer: every question is sent or was superseded.
-    const allSent = questions.length > 0 && questions.every((q) => q.state !== 'open' && q.state !== 'picked');
+    // Nothing left to answer: every question was sent (a skip its agent was not told of still takes a note) or superseded.
+    const allSent = questions.length > 0 && questions.every((q) => q.state !== 'open' && q.state !== 'picked' && !inboxSkipUntold(q));
     return {
       message,
       answers: answersOf(message),
@@ -4360,7 +4362,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** The newest of what a message's handlers call: a message that did not draw again still reaches these (parts/MessageView.tsx). */
   const quoteAtPress = (messageId: string) => void (quoteWordsAtPress.current = { id: messageId, words: selectedWordsIn(bodyRef.current?.querySelector(`[data-message-article="${CSS.escape(messageId)}"] .ib-msg`) ?? null) });
   const tryPrototype = (messageId: string, key: string) => setProto({ messageId, key });
-  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick: (m, k, a) => pick(m, k, a, 'card'), reopenSkip: (m, k) => pick(m, k, unskipAnswer(questionById(`${m}/${k}`)?.answer), 'reopen'), markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
+  const newest: MessageActs = { openFromReply, jumpTo, noteChips, openFromMessage, openOptionSet, pick: (m, k, a) => pick(m, k, a, 'card'), markAction, saveMessageComment, deleteMessageComment: removeComment, noteUnanchored, repaintHits, openListAt, onSide, toggleMessage, replyToMessage, quoteAtPress, setHeaderOpen, closeHeaderOnEscape, tryPrototype, takeBackOf, setPageStart, openFileRef, jumpToQuote, authorMenu: authors.acts };
   const acts = useRef(newest);
   acts.current = newest;
   const planThread = usePlanThread({ thread, listOpen: rcptOpen, picked: rcptAim.picked, routeOpen: route.open, box: () => `${boxWords()}\n${replyUploads.join()}`, parked, resuming: resumingSession, files: attachments, records, steps: stepLists, openId: file && !full && !phone && !fileStacked ? file.id : null, open: openFromMessage, send: (plan) => latestSend.current({ plan }), change: (m) => acts.current.replyToMessage(m) });

@@ -662,6 +662,14 @@ export function inboxQuestionWaitsOnPerson(q: Pick<InboxQuestion, "state" | "kin
 }
 
 /**
+ * Skipped on its card with no reply, so its agent has not been told: it waits on nobody, and its card stays usable (a
+ * note, a pick or Unskip opens it again as a draft). A Stopped one goes to its agent at once, so it never is.
+ */
+export function inboxSkipUntold(q: Pick<InboxQuestion, "state" | "answer" | "sent_reply_id" | "stopped">): boolean {
+  return q.state === "sent" && !!q.answer?.skipped && !q.sent_reply_id && !q.stopped;
+}
+
+/**
  * How urgently a waiting question holds an agent up: 0 Stopped (the agent
  * cannot go on), 1 Holds up named work, 2 neither. The list's sections
  * (Stopped on you, Holding up work, Waiting on you) and decision mode's order
