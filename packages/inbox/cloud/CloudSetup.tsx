@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useRef, useState } from 'react';
 import type { InboxCloudAgentView, InboxCloudSetup } from '@plannotator/core/inbox-cloud';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { Icon } from '../icons';
@@ -14,7 +14,8 @@ export function CopyBox({ text, data, label, primary }: { text: string; data: st
           <Icon name={copied ? 'check' : 'copy'} size={14} /> {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="ib-cl-block">{text}</pre>
+      {/* A list in a command breaks after a comma, never inside a word. */}
+      <pre className="ib-cl-block">{text.split(',').map((part, i) => (i === 0 ? part : <Fragment key={i}>,<wbr />{part}</Fragment>))}</pre>
     </div>
   );
 }
