@@ -12,7 +12,7 @@ import {
   type InboxAttachmentState,
   type InboxProjectRepo,
 } from '@plannotator/core/inbox-types';
-import { CodeFileView } from '../lazyParts';
+import { CodeFileView, SheetAttachmentView } from '../lazyParts';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
@@ -64,7 +64,7 @@ import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
 import { DownloadCard } from './DownloadCard';
-import { SheetAttachmentView, useSheetAttachment } from './SheetAttachment';
+import { useSheetAttachment } from './sheetRead';
 import type { SheetViewerHandle } from '@plannotator/ui/components/sheet/SheetViewer';
 import type { RowSave } from '../heldRowComment';
 import { claimedBox, useHeldFileComments } from '../heldFileComment';
@@ -376,7 +376,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     [imageBaseDir, source],
   );
 
-  // A spreadsheet reads its bytes from the download route (SheetAttachment.tsx); a refusal is the Download card.
+  // A spreadsheet reads its bytes from the download route (sheetRead.ts); a refusal is the Download card.
   const workbook = useSheetAttachment(kind === 'spreadsheet' ? source.downloadUrl(attachment, effectiveVersion) : null, attachment, setError);
 
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);

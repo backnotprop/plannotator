@@ -7,7 +7,7 @@ import type { SheetFallbackReason } from '@plannotator/ui/components/sheet/sheet
 import { formatBytes } from '../format';
 import { Icon } from '../icons';
 import { FileName } from './FileName';
-import { sheetRefusalSentence } from './SheetAttachment';
+import { sheetRefusalSentence } from './sheetRead';
 
 export function DownloadCard(props: {
   attachment: InboxAttachmentState;
