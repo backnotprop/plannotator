@@ -2168,7 +2168,7 @@ test.describe('the announcement', () => {
     await shot(page, 'dialog-phones-only');
     await dialog(page).locator('[data-voice-intro-on]').click();
     await expect(dialog(page)).toHaveCount(0);
-    await expect.poll(() => saved(w).inboxVoice).toEqual({ on: true, phonesOnly: true });
+    await expect.poll(() => saved(w).inboxVoice).toEqual({ on: true, phonesOnly: true, engine: 'codex' });
     expect(await page.evaluate(() => (window as unknown as { micAsked: number }).micAsked)).toBe(0);
     await page.reload();
     await page.waitForTimeout(SETTLE);
