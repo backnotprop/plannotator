@@ -8,7 +8,7 @@
 import { afterEach, expect, test } from 'bun:test';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
+import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -22,8 +22,8 @@ afterEach(() => {
   document.body.innerHTML = '';
 });
 
-const rows = Array.from({ length: 4 }, (_, i) => ({ thread_id: `t${i}`, project_id: 'p', subject: `Thread ${i}`, last_at: `2026-12-1${i}T10:00:00Z`, resolved_at: null }) as unknown as InboxListRow);
-const sections = [{ id: 'new', label: 'New since you looked', threads: rows }] as unknown as InboxListSection[];
+// The pictures' rows are not what this is about: an empty list.
+const sections: InboxListSection[] = [];
 
 function Harness() {
   const [open, setOpen] = useState(false);

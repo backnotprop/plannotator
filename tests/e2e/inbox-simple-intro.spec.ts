@@ -160,6 +160,12 @@ async function noSecond(page: Page) {
 const flat = (page: Page) => page.locator('.ib-lbody [data-flat-list]');
 const bands = (page: Page) => page.locator('.ib-lbody .ib-group[data-section-id]:not([data-section-id="list"]):not([data-section-id="snoozed"])');
 const previewRowsOf = (page: Page, dialog: string) => page.locator(`${dialog} [data-simple-intro-view="list"] [data-thread-id]`);
+/** Simple list's filter line starts under the words above it: its first icon's left edge against the line's text. */
+async function filtersAligned(page: Page, dialog: string) {
+  const text = await page.locator(`${dialog} [data-simple-intro-view="list"] .ib-sx-oline`).evaluate((el) => el.getBoundingClientRect().left + parseFloat(getComputedStyle(el).paddingLeft));
+  const icon = (await page.locator(`${dialog} [data-simple-intro-filter] > :first-child`).first().boundingBox())!;
+  expect(Math.abs(icon.x - text)).toBeLessThanOrEqual(1);
+}
 
 test.describe.configure({ mode: 'serial' });
 
@@ -228,6 +234,7 @@ test('130 threads on Smart groups: "A lot of threads?", the same choice; Not see
   await moment(page, DEEP);
   await expect(page.locator(`${DEEP} h2`)).toHaveText('A lot of threads?');
   await expect(page.locator(`${DEEP} [data-simple-intro-view]`)).toHaveCount(2);
+  await filtersAligned(page, DEEP);
   const notSeen = page.locator(`${DEEP} [data-simple-intro-filter="notSeen"]`);
   const unseen = Number(await notSeen.locator('.ib-sx-n').textContent());
   expect(unseen).toBeGreaterThan(0);
@@ -259,6 +266,7 @@ test('a phone: the dialog as a sheet; a tap on a filter shows it; Keep Simple li
   await moment(page, FIRST, true);
   const box = (await page.locator(FIRST).boundingBox())!;
   expect(box.width).toBeGreaterThan(360);
+  await filtersAligned(page, FIRST);
   await page.locator(`${FIRST} [data-simple-intro-filter="notSeen"]`).tap();
   await expect(page.locator(`${FIRST} [data-preview="notSeen"]`)).toBeVisible();
   await page.locator(`${FIRST} [data-simple-intro="main"]`).tap();
