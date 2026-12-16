@@ -1,0 +1,197 @@
+// Node 24. Driven by history.ts: opens, reopens and switches threads over a large history, one browser profile.
+import { readFileSync } from "node:fs";
+import { setTimeout as sleep } from "node:timers/promises";
+import { launchRawChromium } from "../../tests/e2e/raw-cdp.ts";
+
+const { size, origin, probes, unseenAfter, long, pictures, probeSessions } = JSON.parse(readFileSync(0, "utf8")) as {
+  size: string; origin: string; probes: string[]; unseenAfter: string[]; long: string; pictures: string; probeSessions: string[];
+};
+const phone = size === "phone";
+const page = await launchRawChromium(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
+const cpu = Number(process.env.BENCH_CPU || 1);
+if (cpu > 1) await page.call("Emulation.setCPUThrottlingRate", { rate: cpu });
+const samples: Record<string, number[]> = {};
+const facts: Record<string, number> = {};
+
+const rowOf = (id: string) => '.ib-lbody [data-thread-id="' + id + '"]';
+const paneOf = (id: string) => 'section.ib-pane[data-thread-id="' + id + '"]';
+
+/**
+ * Installed before an action: each frame notes whether a thread pane is on screen with no message drawn (a blank
+ * frame), when `selector` is first in view, then for 1 s after that how far the topmost drawn message moved (a jump),
+ * the layout shifts, and the long tasks. Resolves with those numbers.
+ */
+function watchScript(selector: string, contains: string | null, paneSelector: string | null, fromOrigin = false) {
+  return `(() => {
+    const start = ${fromOrigin ? 0 : 'performance.now()'};
+    const out = { ms: -1, blank: 0, frames: 0, jumpPx: 0, shift: 0, longMs: 0, lateChanges: 0, anchorLost: 0 };
+    const inView = (el) => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth; };
+    const shifts = new PerformanceObserver((l) => { for (const e of l.getEntries()) out.shift += e.value; });
+    try { shifts.observe({ type: 'layout-shift', buffered: false }); } catch {}
+    const longs = new PerformanceObserver((l) => { for (const e of l.getEntries()) out.longMs += e.duration; });
+    try { longs.observe({ type: 'longtask', buffered: false }); } catch {}
+    let anchor = null, top0 = 0, seenAt = 0, mo = null;
+    window.__benchDone = new Promise((resolve, reject) => {
+      const frame = () => {
+        const now = performance.now();
+        out.frames += 1;
+        const panes = [...document.querySelectorAll('section.ib-pane')].filter(inView);
+        if (panes.length && !panes.some((p) => [...p.querySelectorAll('.ib-body[data-message-id]')].some(inView))) out.blank += 1;
+        if (out.ms < 0) {
+          const hit = [...document.querySelectorAll(${JSON.stringify(selector)})].find((el) => inView(el) && (${JSON.stringify(contains)} === null || el.textContent.includes(${JSON.stringify(contains)})));
+          if (hit) {
+            out.ms = now - start;
+            seenAt = now;
+            const pane = ${JSON.stringify(paneSelector)} && document.querySelector(${JSON.stringify(paneSelector)});
+            if (pane) {
+              anchor = [...pane.querySelectorAll('.ib-body[data-message-id]')].find(inView) ?? null;
+              if (anchor) top0 = anchor.getBoundingClientRect().top;
+              mo = new MutationObserver((records) => { out.lateChanges += records.length; });
+              mo.observe(pane, { subtree: true, childList: true, characterData: true });
+            }
+          } else if (now - start > 30000) { reject(new Error('Not visible: ' + ${JSON.stringify(selector)})); return; }
+        } else if (anchor) {
+          const id = anchor.dataset.messageId;
+          const same = anchor.isConnected ? anchor : document.querySelector('.ib-body[data-message-id="' + id + '"]');
+          if (!same) out.anchorLost = 1;
+          else out.jumpPx = Math.max(out.jumpPx, Math.abs(same.getBoundingClientRect().top - top0));
+        }
+        if (out.ms >= 0 && now - seenAt >= 1000) {
+          shifts.disconnect(); longs.disconnect(); mo?.disconnect();
+          out.ms = Math.round(out.ms); out.longMs = Math.round(out.longMs); out.jumpPx = Math.round(out.jumpPx); out.shift = Math.round(out.shift * 1000) / 1000;
+          resolve(out);
+          return;
+        }
+        requestAnimationFrame(frame);
+      };
+      requestAnimationFrame(frame);
+    });
+  })()`;
+}
+
+type Watched = { ms: number; blank: number; frames: number; jumpPx: number; shift: number; longMs: number; lateChanges: number; anchorLost: number };
+
+async function timed(key: string, selector: string, action: () => Promise<void>, opts: { contains?: string; pane?: string } = {}): Promise<Watched> {
+  await page.evaluate(watchScript(selector, opts.contains ?? null, opts.pane ?? null));
+  await action();
+  const out = await page.evaluate<Watched>("window.__benchDone", 45_000);
+  (samples[key] ??= []).push(out.ms);
+  for (const k of ["blank", "jumpPx", "shift", "longMs", "lateChanges", "anchorLost"] as const) (samples[key + "." + k] ??= []).push(out[k]);
+  console.log(size, key, JSON.stringify(out));
+  return out;
+}
+
+/** Timed from navigation itself: the watcher is put in the new document before its scripts run. */
+async function timedLoad(key: string, url: string, selector: string, pane?: string): Promise<Watched> {
+  const { identifier } = await page.call("Page.addScriptToEvaluateOnNewDocument", {
+    // From the page's time origin (navigation start): what the person waits for.
+    expression: watchScript(selector, null, pane ?? null, true),
+  });
+  await page.goto(url);
+  const out = await page.evaluate<Watched>("window.__benchDone", 45_000);
+  await page.call("Page.removeScriptToEvaluateOnNewDocument", { identifier });
+  (samples[key] ??= []).push(out.ms);
+  for (const k of ["blank", "jumpPx", "shift", "longMs", "lateChanges"] as const) (samples[key + "." + k] ??= []).push(out[k]);
+  console.log(size, key, JSON.stringify(out));
+  return out;
+}
+
+async function click(selector: string) {
+  const at = await page.evaluate(`(async () => {
+    const el = document.querySelector(${JSON.stringify(selector)});
+    if (!el) throw Error("Missing: " + ${JSON.stringify(selector)});
+    el.scrollIntoView({ block: 'center' });
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const r = el.getBoundingClientRect();
+    const x = r.x + Math.min(r.width / 2, 200), y = r.y + r.height / 2;
+    if (!el.contains(document.elementFromPoint(x, y))) throw Error("Covered: " + el.className + " by " + document.elementFromPoint(x, y)?.className);
+    return { x, y };
+  })()`);
+  for (const type of ["mousePressed", "mouseReleased"]) await page.call("Input.dispatchMouseEvent", { type, ...at, button: "left", clickCount: 1 });
+}
+
+/** Arm the click target first (scrolled into view, untimed), then time the click itself. */
+async function openRow(key: string, id: string) {
+  await page.evaluate(`(async () => { const el = document.querySelector(${JSON.stringify(rowOf(id))}); el?.scrollIntoView({ block: 'center' }); await new Promise((r) => setTimeout(r, 300)); })()`);
+  return timed(key, paneOf(id) + " .ib-body[data-message-id]", () => click(rowOf(id)), { pane: paneOf(id) });
+}
+
+let said = 0;
+async function agentSays(threadId: string, session: string): Promise<string> {
+  const token = "Line " + ++said + " from the agent " + Date.now().toString(36);
+  const response = await fetch(origin + "/mcp", {
+    method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
+    body: JSON.stringify({ jsonrpc: "2.0", id: said, method: "tools/call", params: { name: "send_message", arguments: {
+      reply_to: threadId, body: token + ". The preview is rebuilt; I check the phone size next.", agent_session: session, agent_host: "pi",
+    } } }),
+  });
+  const reply = await response.text();
+  if (!response.ok || reply.includes('"isError":true')) throw new Error(reply.slice(0, 600));
+  return token;
+}
+
+const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)]! : -1; };
+
+async function benchmark() {
+  console.log((await page.call("Browser.getVersion")).product, "cpu x" + cpu);
+  await page.call("Performance.enable", { timeDomain: "timeTicks" }).catch(() => {});
+  const firstRow = ".ib-lbody [data-thread-id]";
+  // 1. Open the Inbox (empty profile).
+  await timedLoad("openMs", origin + "/", firstRow);
+  await sleep(1500);
+  // 2. Switch to threads never opened, then the long one and the one with pictures.
+  for (const id of probes) { await openRow("switchUnseenMs", id); await sleep(700); }
+  await openRow("longUnseenMs", long); await sleep(1200);
+  await openRow("picturesUnseenMs", pictures); await sleep(1500);
+  // 3. Back to threads seen a moment ago (this window holds them).
+  for (const id of probes.slice(0, 4)) { await openRow("switchSeenMs", id); await sleep(700); }
+  // 4. An agent's message, written to drawn, in the open thread.
+  const open = probes[3]!;
+  for (let i = 0; i < 5; i++) {
+    let token = "";
+    await timed("agentLineMs", paneOf(open) + " .ib-body[data-message-id]", async () => { token = await agentSays(open, probeSessions[3]!); }, { contains: "Line " + (said + 1) + " from the agent" });
+    void token;
+    await sleep(900);
+  }
+  // 5. Reopen: the same browser profile, the page closed and opened again.
+  for (let i = 0; i < 3; i++) {
+    await page.goto("about:blank");
+    await sleep(400);
+    await timedLoad("reopenMs", origin + "/", firstRow);
+    await sleep(1500);
+  }
+  // 6. Reopen at a thread link (the window as it was left), a seen one.
+  for (const id of probes.slice(0, 3)) {
+    await page.goto("about:blank");
+    await sleep(400);
+    await timedLoad("reopenThreadMs", origin + "/#thread=" + id, paneOf(id) + " .ib-body[data-message-id]", paneOf(id));
+    await sleep(1500);
+  }
+  await page.goto("about:blank");
+  await timedLoad("reopenLongMs", origin + "/#thread=" + long, paneOf(long) + " .ib-body[data-message-id]", paneOf(long));
+  await sleep(1500);
+  // 7. After a reopen: threads seen before it, and threads never seen.
+  for (const id of probes.slice(3, 6)) { await openRow("switchSeenEarlierMs", id); await sleep(700); }
+  await openRow("picturesSeenEarlierMs", pictures); await sleep(1500);
+  for (const id of unseenAfter) { await openRow("switchUnseenAfterMs", id); await sleep(700); }
+  const memory = await page.heapAfterGc();
+  facts.heapMiB = Math.round(memory.jsHeapUsed / 1048576);
+  facts.nodes = memory.nodes;
+  facts.storageKiB = Math.round((await page.evaluate<number>("navigator.storage.estimate().then((e) => e.usage ?? 0)")) / 1024);
+}
+
+try {
+  await benchmark();
+  const summary: Record<string, number> = { ...facts };
+  for (const [key, xs] of Object.entries(samples)) {
+    if (key.includes(".")) { if (xs.some((x) => x > 0)) summary[key] = key.endsWith("blank") || key.endsWith("anchorLost") ? xs.reduce((a, b) => a + b, 0) : Math.max(...xs); }
+    else summary[key] = median(xs);
+  }
+  console.log("SAMPLES", size, JSON.stringify(samples));
+  console.log("RESULT", size, JSON.stringify(summary));
+} catch (error) {
+  console.error(await page.evaluate(`[location.hash, document.body.innerText.slice(0, 600)]`).catch(() => "page gone"));
+  throw error;
+} finally {
+  await page.close();
+}
