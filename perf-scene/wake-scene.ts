@@ -4,13 +4,31 @@
 import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { InboxStore } from "../packages/shared/inbox/store";
-import { INBOX_ANTIGRAVITY_DATA_DIRS } from "../packages/core/inbox-antigravity";
-import { createAgentEnvironmentFor } from "../packages/server/inbox-agents";
-import { createInboxAntigravityWake } from "../packages/server/inbox-antigravity-wake";
-import { createInboxQwenWake } from "../packages/server/inbox-qwen-wake";
-import { ensureQwenTrust } from "../packages/server/inbox-qwen-trust";
 import { readFileSync } from "node:fs";
+import * as fsAll from "node:fs";
+// Count file checks and process checks made by the wake modules (patched before they load).
+const counts: Record<string, number> = {};
+let counting = false;
+const fsm = (await import("node:fs")).default as unknown as Record<string, (...a: unknown[]) => unknown>;
+for (const name of ["statSync", "lstatSync", "fstatSync", "existsSync", "readdirSync", "readFileSync", "openSync"]) {
+  const real = fsm[name]!;
+  fsm[name] = (...a: unknown[]) => {
+    if (counting) counts[name] = (counts[name] ?? 0) + 1;
+    return real(...a);
+  };
+}
+const realKill = process.kill.bind(process);
+(process as { kill: unknown }).kill = (pid: number, sig?: string | number) => {
+  if (counting) counts.kill = (counts.kill ?? 0) + 1;
+  return realKill(pid, sig);
+};
+void fsAll;
+const { InboxStore } = await import("../packages/shared/inbox/store");
+const { INBOX_ANTIGRAVITY_DATA_DIRS } = await import("../packages/core/inbox-antigravity");
+const { createAgentEnvironmentFor } = await import("../packages/server/inbox-agents");
+const { createInboxAntigravityWake } = await import("../packages/server/inbox-antigravity-wake");
+const { createInboxQwenWake } = await import("../packages/server/inbox-qwen-wake");
+const { ensureQwenTrust } = await import("../packages/server/inbox-qwen-trust");
 
 const [kind, c, files, stale, secs, pidFile] = process.argv.slice(2);
 const C = Number(c), F = Number(files), H = Number(stale), SECONDS = Number(secs);
@@ -31,7 +49,10 @@ store.pendingRepliesFor = (...args: Parameters<InboxStore["pendingRepliesFor"]>)
   sweeps++;
   return read(...args);
 };
-const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { HOME: home, PATH: "/usr/bin:/bin" } });
+// A stand-in qwen on PATH (never the real one).
+mkdirSync(join(home, "bin"), { recursive: true });
+writeFileSync(join(home, "bin", "qwen"), "#!/bin/sh\necho 0.26.2\n", { mode: 0o755 });
+const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: home, env: { HOME: home, PATH: `${join(home, "bin")}:/usr/bin:/bin` } });
 let clock = Date.now();
 const commandOf = (item: { id: string; thread_id: string; body: string }) => ({ type: "message" as const, id: item.id, thread_id: item.thread_id, reply_to: null, subject: null, body: item.body, url: "http://127.0.0.1/" });
 const conversations = Array.from({ length: C }, () => crypto.randomUUID());
@@ -100,11 +121,13 @@ const before = sweeps;
 await sweep();
 await Bun.sleep(300);
 writeFileSync(pidFile!, String(process.pid));
+counting = true;
 const cpu0 = process.cpuUsage();
 const s0 = sweeps;
 const t0 = performance.now();
 await Bun.sleep(SECONDS * 1000);
 const cpu1 = process.cpuUsage(cpu0);
+counting = false;
 const ms = performance.now() - t0;
-console.log(`${kind} waiting=${C} files=${F} stale=${H}: cpu ${(((cpu1.user + cpu1.system) / 1000 / ms) * 100).toFixed(1)}% sweeps/s ${(((sweeps - s0) / ms) * 1000).toFixed(1)} (first sweeps ${sweeps - before})`);
+console.log(`${kind} waiting=${C} files=${F} stale=${H}: cpu ${(((cpu1.user + cpu1.system) / 1000 / ms) * 100).toFixed(1)}% sweeps/s ${(((sweeps - s0) / ms) * 1000).toFixed(1)} (first sweeps ${sweeps - before}) per s: ${Object.entries(counts).map(([k, v]) => `${k}=${Math.round((v / ms) * 1000)}`).join(" ")}`);
 process.exit(0);
