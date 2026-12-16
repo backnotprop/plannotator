@@ -45,11 +45,16 @@ export interface ArtifactAction {
   answers?: ArtifactAnswers;
   /**
    * The guard's word that the pressed control carried `data-pn-answers` but it answers nothing: it, or the control's
-   * label, changed while it was pressed (`changed`), or Enter or Space pressed it after the page's own script focused
-   * it (`moved`). The press is sent without answers and its row says why.
+   * label, changed while it was pressed (`changed`), Enter or Space pressed it after the page's own script focused
+   * it (`moved`), or it could not be read (`unreadable`: not JSON, or another shape; the host says so too). The press
+   * is sent without answers and its row says why.
    */
-  unanswered?: "changed" | "moved";
+  unanswered?: ArtifactUnanswered;
 }
+
+export type ArtifactUnanswered = "changed" | "moved" | "unreadable";
+
+const UNANSWERED: ReadonlySet<string> = new Set(["changed", "moved", "unreadable"]);
 
 export type ArtifactAnswers = { question: string; pick: string | string[] } | { item: string; result: "done" | "skip" } | { item: string; result: "cant"; note: string };
 
@@ -65,7 +70,8 @@ export type ArtifactAnswerMiss =
   | "unknown_item"
   | "already_marked"
   | "changed"
-  | "moved";
+  | "moved"
+  | "unreadable";
 
 /**
  * What the host stamped on a press that named `answers` (never the page's: a page-sent one is dropped): the person's
@@ -91,11 +97,11 @@ export function readArtifactAction(data: unknown): ArtifactAction | null {
   if (typeof m.label !== "string") return null;
   if (typeof m.gesture !== "string" || !GESTURES.has(m.gesture)) return null;
   if (m.value !== undefined && !isJson(m.value)) return null;
-  const answers = m.answers === undefined ? undefined : readArtifactAnswers(m.answers);
-  if (answers === null) return null;
+  // Answers that cannot be read never lose the press: it lands, answering nothing, and says so.
+  const answers = m.answers === undefined ? undefined : (readArtifactAnswers(m.answers) ?? "unreadable");
   // The guard's word that the pressed control changed under the press: never with answers.
-  const unanswered = (m.unanswered === "changed" || m.unanswered === "moved") && !answers ? { unanswered: m.unanswered as "changed" | "moved" } : {};
-  return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture, ...(answers ? { answers } : {}), ...unanswered };
+  const unanswered = answers === "unreadable" ? { unanswered: answers } : typeof m.unanswered === "string" && UNANSWERED.has(m.unanswered) && !answers ? { unanswered: m.unanswered as ArtifactUnanswered } : {};
+  return { v: 1, id: m.id, action, ...(m.value === undefined ? {} : { value: m.value as ArtifactJson }), label: m.label, gesture: m.gesture as ArtifactActionGesture, ...(answers && answers !== "unreadable" ? { answers } : {}), ...unanswered };
 }
 
 const ANSWER_KEYS: Record<string, readonly string[]> = { question: ["question", "pick"], item: ["item", "result", "note"] };
@@ -197,6 +203,7 @@ const MISSED_TEXT: Record<ArtifactAnswerMiss, string> = {
   already_marked: "it was already marked",
   changed: "the button changed while it was pressed",
   moved: "the key press was not on a control the person had moved to themselves and could see",
+  unreadable: "its answer could not be read",
 };
 
 const RESULT_TEXT = { done: "done", cant: "can't do it", skip: "skipped" } as const;

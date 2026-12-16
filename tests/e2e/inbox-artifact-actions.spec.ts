@@ -21,6 +21,8 @@
  *   longer answers a pick-any question; or a button the page decorates while it is held (a ripple, a class, a style,
  *   an icon) or re-renders with the same answers and words no longer answers; or a space typed in a text box answers
  *   once the page moves the focus to its button, or the person's own Tab to a button and Space no longer answers;
+ * - a page written the plain way answers nothing or loses the press: a Send that sets its answers in its own click,
+ *   Enter in a form's field, answers that cannot be read, a control with no data-pn-action, a held Enter;
  * - with the switch off, an html block gets the guard or the page any way to send, or (H1) an html block that was
  *   annotated loses its query-only links and GET forms; with it on, the annotated block's actions do not arrive.
  *
@@ -342,6 +344,9 @@ test('real input in an agent page reaches its thread as one burst, once per gest
 });
 
 test("keys count only when the person brought focus in: never after the page's own focus(); a click or a Tab in does", async ({ browser, browserName }) => {
+  // Playwright's Firefox never blurs a frame when the person clicks into the host (a host textarea stays behind the
+  // frame's focus with no page script at all), so a page can never be shown to have lost focus there: a driver gap.
+  test.skip(browserName === 'firefox', "Playwright's Firefox never blurs a frame for a click in the host");
   const world = await startWorld(true, FOCUS_PAGE);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
@@ -388,7 +393,10 @@ test("keys count only when the person brought focus in: never after the page's o
   }
 });
 
-test("a Tab that stayed in the Inbox never makes the page's own focus() a moment later the person's", async ({ browser }) => {
+test("a Tab that stayed in the Inbox never makes the page's own focus() a moment later the person's", async ({ browser, browserName }) => {
+  // Playwright's Firefox never blurs a frame when the person clicks into the host (a host textarea stays behind the
+  // frame's focus with no page script at all), so a page can never be shown to have lost focus there: a driver gap.
+  test.skip(browserName === 'firefox', "Playwright's Firefox never blurs a frame for a click in the host");
   const world = await startWorld(true, KEY_PAGE);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
@@ -424,7 +432,10 @@ test("a Tab that stayed in the Inbox never makes the page's own focus() a moment
   }
 });
 
-test("a Tab into one page never makes another page's focus() the person's, nor that page's own once they left it", async ({ browser }) => {
+test("a Tab into one page never makes another page's focus() the person's, nor that page's own once they left it", async ({ browser, browserName }) => {
+  // Playwright's Firefox never blurs a frame when the person clicks into the host (a host textarea stays behind the
+  // frame's focus with no page script at all), so a page can never be shown to have lost focus there: a driver gap.
+  test.skip(browserName === 'firefox', "Playwright's Firefox never blurs a frame for a click in the host");
   const world = await startWorld(true, [KEY_PAGE, KEY_PAGE]);
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   try {
@@ -879,6 +890,60 @@ test("answers: Enter or Space answers only on a control the person moved to and 
     expect(states).toEqual(['open']);
     for (const action of ['tab', 'enter', 'back', 'pick', 'send', 'cb', 'click', 'last']) expect(await out.textContent()).not.toContain(` ${action}:moved`);
     expect((await out.textContent())!.match(/(ghost|ghost2):question\.answered/g)).toBeNull();
+  } finally {
+    await context.close();
+    await world.close();
+  }
+});
+
+// Pages written the plain way: each control names a question nobody asked, so "unknown_question" in its ack shows its
+// answers got through, "unreadable" that they could not be read, and "plain" a press that answered nothing.
+const NORMAL_PAGE = [
+  '<p id="out">script tried: -</p>',
+  '<form data-pn-action="radio"><input type="radio" name="r" value="Yes" id="ry"> Yes <input type="radio" name="r" value="No"> No <button id="go">Send</button></form>',
+  '<form data-pn-action="typed"><input id="txt" name="t"> <button id="sub">Send words</button></form>',
+  // An apostrophe in the question ends the attribute early.
+  `<button id="broken" data-pn-action="broken" data-pn-answers='{"question":"What's next?","pick":"Yes"}'>Broken</button>`,
+  `<button id="noact" data-pn-answers='${JSON.stringify({ question: 'Not asked: no action', pick: 'Yes' })}'>No action</button>`,
+  '<button id="held" data-pn-action="held">Held</button>',
+  '<script>',
+  "addEventListener('plannotator-ack', function (e) { var a = e.detail.answered; document.getElementById('out').textContent += ' ' + e.detail.action + ':' + (a ? (a.missed ? a.missed : a.type) : 'plain'); });",
+  "var $ = function (id) { return document.getElementById(id); };",
+  // The Send reads the picks when pressed and sets what it answers.
+  "$('go').addEventListener('click', function () { var r = document.querySelector('input[name=r]:checked'); $('go').setAttribute('data-pn-answers', JSON.stringify({ question: 'Not asked: radio', pick: r ? r.value : '' })); });",
+  // The words' Send kept current as the person types, so Enter in the field answers.
+  "$('txt').addEventListener('input', function () { $('sub').setAttribute('data-pn-answers', JSON.stringify({ question: 'Not asked: typed', pick: $('txt').value })); });",
+  '</script>',
+].join('\n');
+
+test('answers: a page written the plain way answers, and a press is never lost: a Send set in its click, Enter in a field, answers it cannot read, no data-pn-action, a held Enter', async ({ browser }) => {
+  const world = await startWorld(true, NORMAL_PAGE, askOf(ATTACK_ASKS[0]));
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+  try {
+    const page = await context.newPage();
+    await page.goto(`${world.url}#thread=${world.sent.thread_id}`);
+    const frame = await pageFrame(page, world.sent.message_id as string);
+    const out = frame.locator('#out');
+    await frame.locator('#ry').click();
+    await frame.locator('#go').click();
+    await expect(out).toContainText(' radio:unknown_question');
+    await frame.locator('#txt').click();
+    await page.keyboard.type('Yes', { delay: 30 });
+    await page.keyboard.press('Enter');
+    await expect(out).toContainText(' typed:unknown_question');
+    await frame.locator('#broken').click();
+    await expect(out).toContainText(' broken:unreadable');
+    await expect(page.getByText('Broken · answered nothing: its answer could not be read')).toHaveCount(1);
+    await frame.locator('#noact').click();
+    await expect(out).toContainText(' No action:unknown_question');
+    // Enter held down on a button through its repeats: one press.
+    await frame.locator('#held').focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.down('Enter');
+    await page.keyboard.up('Enter');
+    await page.waitForTimeout(500);
+    expect((await out.textContent())!.match(/ held:plain/g)).toHaveLength(1);
+    const read = await threadOf(page, world.sent.thread_id as string);
+    expect(read.thread.messages.flatMap((m) => (m.questions ?? []).map((q) => q.state))).toEqual(['open']);
   } finally {
     await context.close();
     await world.close();

@@ -529,6 +529,122 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     ]);
   });
 
+  test('answers it cannot read never lose the press: it goes saying so, and a control with answers but no data-pn-action goes by its words', async () => {
+    pointIn();
+    document.body.innerHTML = `<button id="a" data-pn-action="pick" data-pn-answers='{"question":"What's next?","pick":"Ship"}'>Ship</button>
+      <button id="b" data-pn-action="pick" data-pn-answers='${JSON.stringify({ question: 'q-1bd8c72d', answer: 'Ship' })}'>Ship it</button>
+      <button id="c" data-pn-action="mark" data-pn-answers='${JSON.stringify({ item: 'Rotate', result: 'done', note: 'x' })}'>Done</button>
+      <button id="d" data-pn-answers='${JSON.stringify(PICK)}'> Wait  now </button>`;
+    for (const id of ['a', 'b', 'c', 'd']) {
+      pressOn(document.getElementById(id)!);
+      await settle();
+    }
+    expect(sent.map((m) => [m.action, m.label, m.answers ?? null, m.unanswered ?? null])).toEqual([
+      ['pick', 'Ship', null, 'unreadable'],
+      ['pick', 'Ship it', null, 'unreadable'],
+      ['mark', 'Done', null, 'unreadable'],
+      ['Wait now', 'Wait now', PICK, null],
+    ]);
+  });
+
+  test("a Send that sets what it answers in its own click handler answers with it; set between the press and its click, or on a key the person did not move to, it says why", async () => {
+    pointIn();
+    document.body.innerHTML = `<input type="radio" name="r" value="Wait for the batch" checked><button id="go" data-pn-action="go">Send</button><button id="na">Send it</button>`;
+    const go = document.getElementById('go')!;
+    const na = document.getElementById('na')!;
+    const fromPicks = (el: HTMLElement) => () => el.setAttribute('data-pn-answers', JSON.stringify({ question: PICK.question, pick: document.querySelector<HTMLInputElement>('input:checked')!.value }));
+    go.addEventListener('click', fromPicks(go));
+    na.addEventListener('click', fromPicks(na));
+    pressOn(go);
+    await settle();
+    pressOn(na);
+    await settle();
+    // Set while it was held: changed.
+    go.removeAttribute('data-pn-answers');
+    fire(go, 'pointerdown', true);
+    go.setAttribute('data-pn-answers', JSON.stringify(OTHER));
+    go.removeAttribute('data-pn-answers');
+    fire(go, 'click', true);
+    await settle();
+    // Enter on it after the page's own focus(): moved.
+    go.removeAttribute('data-pn-answers');
+    land(go);
+    fire(go, 'keydown', true, { key: 'Enter' });
+    fire(go, 'click', true);
+    await settle();
+    expect(sent.map((m) => [m.action, m.answers ?? null, m.unanswered ?? null])).toEqual([
+      ['go', PICK, null],
+      ['Send it', PICK, null],
+      ['go', null, 'changed'],
+      ['go', null, 'moved'],
+    ]);
+  });
+
+  test("Enter in a form's field the person moved to answers with the form's default button; anything else says to click it", async () => {
+    const el = (id: string) => document.getElementById(id)! as HTMLElement;
+    const form = (button = '') => {
+      document.body.innerHTML = `<form><input id="txt"><button type="button" id="clear">Clear</button><button id="sub" data-pn-action="send" data-pn-answers='${JSON.stringify(PICK)}' ${button}>Send</button></form>`;
+    };
+    // The browser's implicit submission: Enter in the field clicks the form's default button.
+    const enter = (change?: () => void) => {
+      fire(el('txt'), 'keydown', true, { key: 'Enter' });
+      change?.();
+      fire(el('sub'), 'click', true);
+    };
+    const pointInto = () => {
+      fire(el('txt'), 'pointerdown', true);
+      land(el('txt'));
+    };
+    // The click that brought focus into the frame (the window's focus comes with it), then Enter.
+    form();
+    leave();
+    fire(el('txt'), 'pointerdown', true);
+    fire(window, 'focus', true, { bubbles: false });
+    land(el('txt'));
+    enter();
+    await settle();
+    // The field focused by the page's own focus().
+    form();
+    pointIn();
+    land(el('txt'));
+    enter();
+    await settle();
+    // The button the browser presses is not drawn where the person sees it.
+    form('style="opacity:0"');
+    pointInto();
+    enter();
+    await settle();
+    // Its answers changed between the key and the click.
+    form();
+    pointInto();
+    enter(() => el('sub').setAttribute('data-pn-answers', JSON.stringify(OTHER)));
+    await settle();
+    expect(sent.map((m) => [m.label, m.answers ?? null, m.unanswered ?? null])).toEqual([
+      ['Send', PICK, null],
+      ['Send', null, 'moved'],
+      ['Send', null, 'moved'],
+      ['Send', null, 'moved'],
+    ]);
+  });
+
+  test('a key held down is one press: its repeats send nothing more', async () => {
+    pointIn();
+    document.body.innerHTML = `<button data-pn-action="go">Go</button>`;
+    const button = document.querySelector('button')!;
+    fire(button, 'pointerdown', true);
+    land(button);
+    for (const repeat of [false, true, true, true]) {
+      fire(button, 'keydown', true, { key: 'Enter', repeat });
+      fire(button, 'click', true);
+      await settle();
+    }
+    fire(button, 'keyup', true, { key: 'Enter' });
+    fire(button, 'keydown', true, { key: 'Enter' });
+    fire(button, 'click', true);
+    await settle();
+    expect(sent).toHaveLength(2);
+  });
+
   test("the host's answer reaches the page as a plannotator-ack event", async () => {
     pointIn();
     document.body.innerHTML = `<button data-pn-action="ship">Ship</button>`;

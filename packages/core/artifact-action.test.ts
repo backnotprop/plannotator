@@ -35,6 +35,13 @@ describe("readArtifactAction", () => {
     }
   });
 
+  test("answers it cannot read never lose the press: it is taken without them, saying so, whatever the page also claimed", () => {
+    for (const answers of ['{"question":"What', { question: "Deploy?", answer: "Yes" }, { item: "Rotate", result: "done", note: "x" }, [], 7]) {
+      expect(readArtifactAction({ ...base, answers, unanswered: "changed" })).toEqual({ ...base, unanswered: "unreadable" } as never);
+    }
+    expect(readArtifactAction({ ...base, answers: { question: "Deploy?", pick: "Yes" }, unanswered: "unreadable" })).toEqual({ ...base, answers: { question: "Deploy?", pick: "Yes" } } as never);
+  });
+
   test("a retry is the same action whatever its keys' order; another value is not", () => {
     const a = readArtifactAction({ ...base, value: { a: 1, b: [1, { c: 2 }] } })!;
     expect(sameArtifactAction(a, readArtifactAction({ ...base, value: { b: [1, { c: 2 }], a: 1 } })!)).toBe(true);

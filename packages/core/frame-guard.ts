@@ -33,7 +33,12 @@
  *   changed before the click, the press goes without answers (`unanswered: "changed"`). Enter or Space answers only
  *   on a control the person moved to themselves and can see (`chosen` and `seeable` below): where the browser's own
  *   focus landed for their Tab, pointer press or arrow key (or their Tab in from the host), not a page's focus(), and
- *   drawn where they see it at the press. Anything else still presses and answers nothing (`unanswered: "moved"`).
+ *   drawn where they see it at the press. Enter in a form's field they moved to answers with the form's default
+ *   button, the one the browser presses, when it is seeable too. Anything else still presses and answers nothing
+ *   (`unanswered: "moved"`). A control with no `data-pn-answers` at the press that has them once the page's own
+ *   handlers of that click ran answers with them (its Send set them from the picks). Answers that cannot be read
+ *   (not JSON, or another shape) send the press with `unanswered: "unreadable"`. A control with `data-pn-answers`
+ *   and no `data-pn-action` sends with its label as the action. A key held down is one press.
  *   `plannotator.send` never answers anything, and no other key, scroll or click does.
  * - The envelope has no prototype, and every built-in the guard calls later is captured here, before page script.
  *
@@ -230,7 +235,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     // Focus came in with the Tab: at or after its keydown (the host's clock; one machine, one clock), and soon after.
     var cameWithTab = function() { return focusAt >= tabAt - 2 && focusAt - tabAt <= TAB_MS; };
     // A pointer press or focus leaving settles held keys too: they were not shown to be the person's, so they go.
-    var pointed = function(e) { if (e.isTrusted) { drop(); mine = true; } };
+    var pointed = function(e) { if (e.isTrusted) { drop(); mine = true; holding = false; } };
     listen(window, 'pointerdown', pointed, true);
     listen(window, 'mousedown', pointed, true);
     // Leaving ends the focus a Tab brought: that Tab's word, here or still on its way, counts for nothing after it.
@@ -326,18 +331,22 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     // One press per gesture: a click forwarded from a label, or Enter's click after its keydown, shares the press
     // still open in that task. Every key press of the person's is a press of its own (keys typed fast can come before
     // that task's timer has run); auto-repeat never starts one.
+    // A key held down: its repeats' clicks (Enter's) are that same press, until a key comes up or a pointer goes down.
+    var holding = false;
     var watch = function(e) {
       if (!e.isTrusted) return;
       happening = e;
       var type = typeOf(e);
       if (type === 'keydown') {
-        if (repeatOf(e)) return;
+        holding = repeatOf(e);
+        if (holding) return;
         if (mine) startPress();
         else if (stampOf(e) - focusStamp <= TAB_MS) { startPress(); press.held = true; }
         return;
       }
       if (!mine || press) return;
       if (type === 'click') {
+        if (holding) return;
         // The click of a release whose press was spent (the page sent from its pointerup) is that same gesture.
         var after = release;
         release = null;
@@ -351,6 +360,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     // A trusted change is not proof on its own (a page's click() on a checkbox makes one, and can switch the input's
     // type first), so a change counts only inside a press: a key's, a click's, or the person's own pointer release in
     // the frame, which a range's drag ends with. Only the main button's: a right or middle click sends nothing.
+    listen(window, 'keyup', function(e) { if (e.isTrusted) holding = false; }, true);
     listen(window, 'pointerup', function(e) {
       if (!e.isTrusted || !mine || buttonOf(e) !== 0) return;
       if (!press) startPress();
@@ -565,7 +575,8 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       // host says their Tab brought it (theirs above), or at once when it already has.
       if (w) {
         entered = made && edgeStop(g) ? g : null;
-        if (entered && tabbedIn) chosen = g;
+        // Their Tab in (once the host says so), or their pointer press that brought the focus in with it.
+        if ((entered && tabbedIn) || (made && p && !p.rove && g === p.el)) chosen = g;
         return;
       }
       entered = null;
@@ -662,9 +673,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       // Keys pressed as focus came in, before the host's word of the Tab: the first or last stop (the key is held).
       return !mine && stampOf(e) - focusStamp <= TAB_MS && edgeStop(t) && seeable(t);
     };
-    var pressStart = function(e, moved) {
+    var pressStart = function(e, moved, button) {
       pressedAt = null;
-      var control = controlOf(e);
+      var control = button || controlOf(e);
       if (!control) return;
       // What a person pressed is read and kept now, and what changed before this is not this press's.
       if (watcher) { try { watchTake(watcher); } catch (ex) {} }
@@ -675,7 +686,60 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       // No watcher (an old engine): a change cannot be seen, so the press answers nothing.
       r.changed = !watcher;
       r.moved = moved === true;
+      // Enter in a form's field: the button the browser presses for it; anything that fails says "moved".
+      r.field = !!button;
       pressedAt = r;
+    };
+    // The button Enter in a form's field presses (the browser's implicit submission): the form's default button, the
+    // first submit button of the form in tree order, when it can be pressed.
+    var NO_FIELD = '|button|submit|reset|image|file|hidden|';
+    var buttonTypeOf = getterOf(HTMLButtonElement.prototype, 'type');
+    var defaultButton = function(t) {
+      try {
+        if (!t || nodeTypeOf(t) !== 1 || tagOf(t) !== 'INPUT' || indexOf(NO_FIELD, '|' + typeAttr(t) + '|') >= 0) return null;
+        var form = formOf(t);
+        var list = form ? elementsOf(form) : null;
+        var n = list ? lengthOf(list) : 0;
+        for (var i = 0; i < n; i++) {
+          var c = itemOf(list, i);
+          var tag = tagOf(c);
+          var submits = tag === 'BUTTON' ? lower(Str(buttonTypeOf(c))) === 'submit' : tag === 'INPUT' && (typeAttr(c) === 'submit' || typeAttr(c) === 'image');
+          if (submits) return matches(c, ':disabled') ? null : c;
+        }
+      } catch (ex) {}
+      return null;
+    };
+    // What data-pn-answers says, as the host reads it (artifact-action.ts readArtifactAnswers): a question and its
+    // pick, or an action item and its mark (a note only with cant). Null: it cannot be read (not JSON, or another shape).
+    var keysOf = Object.keys;
+    var hasKey = function(list, name) { for (var i = 0; i < list.length; i++) if (list[i] === name) return true; return false; };
+    var readAnswers = function(raw) {
+      var v;
+      try { v = parse(raw); } catch (ex) { return null; }
+      if (!v || typeof v !== 'object' || isArray(v)) return null;
+      var k = keysOf(v);
+      var text = function(x) { return typeof x === 'string' && trim(x) !== ''; };
+      if (hasKey(k, 'question')) {
+        if (k.length !== 2 || !hasKey(k, 'pick') || !text(v.question)) return null;
+        var p = v.pick;
+        if (typeof p === 'string') return v;
+        if (!isArray(p)) return null;
+        for (var i = 0; i < p.length; i++) if (typeof p[i] !== 'string') return null;
+        return v;
+      }
+      if (!hasKey(k, 'item') || !hasKey(k, 'result') || !text(v.item)) return null;
+      if (v.result === 'cant') return k.length === 3 && hasKey(k, 'note') && typeof v.note === 'string' ? v : null;
+      return (v.result === 'done' || v.result === 'skip') && k.length === 2 ? v : null;
+    };
+    // A control with no data-pn-answers at its press that has them once the page's own handlers of its click ran (a
+    // Send that reads the picks and sets what it answers): read now, when the press sends.
+    var lateAnswers = function(t) {
+      if (!t || !t.late || t.answers !== undefined || t.unanswered) return;
+      var raw = attr(t.control, 'data-pn-answers');
+      if (raw === null) return;
+      if (t.late !== 'answer') { t.unanswered = t.late; return; }
+      var got = readAnswers(raw);
+      if (got) t.answers = got; else t.unanswered = 'unreadable';
     };
     listen(window, 'pointerdown', function(e) {
       if (!e.isTrusted) return;
@@ -714,7 +778,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
         }
       }
       if (repeatOf(e)) return;
-      if (k === 'Enter' || k === ' ' || k === 'Spacebar') pressStart(e, !ownFocus(e));
+      var field = k === 'Enter' ? defaultButton(targetOf(e)) : null;
+      if (field) pressStart(e, !(ownFocus(e) && seeable(field)), field);
+      else if (k === 'Enter' || k === ' ' || k === 'Spacebar') pressStart(e, !ownFocus(e));
       else pressedAt = null;
     }, true);
     listen(window, 'click', function(e) {
@@ -730,14 +796,16 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       // its place that answers or says anything else answers nothing and says so.
       if (r && control) {
         var raw = attr(control, 'data-pn-answers');
+        // Enter in a field: what fails says to click it instead.
+        var changed = r.moved || r.field ? 'moved' : 'changed';
         if (r.control === control || (raw === r.raw && labelOf(control) === r.label)) {
           c.label = r.label;
+          var same = !r.changed && raw === r.raw && labelOf(control) === r.label;
           if (r.raw !== null) {
-            if (r.moved) c.unanswered = 'moved';
-            else if (r.changed || raw !== r.raw || labelOf(control) !== r.label) c.unanswered = 'changed';
-            else { try { c.answers = parse(r.raw); } catch (ex) { c.answers = r.raw; } }
-          }
-        } else if (r.raw !== null || raw !== null) c.unanswered = r.moved ? 'moved' : 'changed';
+            if (r.moved || !same) c.unanswered = changed;
+            else { var got = readAnswers(r.raw); if (got) c.answers = got; else c.unanswered = 'unreadable'; }
+          } else if (r.control === control) c.late = r.moved || !same ? changed : 'answer';
+        } else if (r.raw !== null || raw !== null) c.unanswered = changed;
       }
       clicked = c;
     }, true);
@@ -811,6 +879,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       msg.label = t ? t.label : labelOf(control || controlOf(e));
       msg.gesture = kind || KINDS[typeOf(e)] || 'click';
       if (json !== undefined) msg.value = json;
+      lateAnswers(took);
       if (took && took.answers !== undefined) msg.answers = took.answers;
       else if (took && took.unanswered) msg.unanswered = took.unanswered;
       // Held for the host's word of a Tab: it has not left yet (false); its ack says whether it landed.
@@ -861,11 +930,18 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       var t = targetOf(e);
       if (t && nodeTypeOf(t) !== 1) t = parentOf(t);
       var el = t ? closest(t, '[data-pn-action]') : null;
-      if (!el || tagOf(el) === 'FORM') return;
+      var took = clicked && clicked.e === e ? clicked : null;
+      if (!el) {
+        // A control that answers with no data-pn-action of its own: sent anyway, named by its words.
+        lateAnswers(took);
+        if (took && took.control && (took.answers !== undefined || took.unanswered)) send(took.label || 'answer', undefined, took.control, 'click', took);
+        return;
+      }
+      if (tagOf(el) === 'FORM') return;
       var raw = attr(el, 'data-pn-value');
       var value;
       if (raw !== null) { try { value = parse(raw); } catch (ex) { value = raw; } }
-      send(attr(el, 'data-pn-action'), value, el, 'click', clicked && clicked.e === e ? clicked : null);
+      send(attr(el, 'data-pn-action'), value, el, 'click', took);
     });
     try {
       Object.defineProperty(window, 'plannotator', {

@@ -7,7 +7,8 @@
  * - Only a question or action item the page's own agent session wrote in the page's thread, in a message the store
  *   had when the page was sent (the page's message itself included): never another agent's, never a later one (a
  *   press that waited in a linked computer's outbox still reaches only what was there then).
- * - Words that match more than one open one answer nothing (`ambiguous`).
+ * - Words that match more than one open one answer nothing (`ambiguous`), and so does a key the agent's `id:` label
+ *   gave questions of different words, whatever state they are in.
  * - The stamp is what the store resolved: the question's own words and the choice labels as written, never the page's.
  * - Anything else answers nothing and says why (Hosted Spaces' reasons); the press still lands as a press.
  * - A file's approval and a permission prompt are answered on their cards only.
@@ -50,6 +51,9 @@ function named(store: InboxStore, page: InboxMessage, name: string, kind: "quest
   const found = pageAsks(store, page)
     .flatMap((message) => store.questionsOf(message.id).map((q) => ({ q, prompt: message.author.kind === "agent" && isInboxPermissionSession(message.author.session) })))
     .filter(({ q }) => (kind === "action" ? q.kind === "action" : q.kind !== "action") && (q.key === name || (words !== "" && normalizeQuestionText(q.prompt) === words)));
+  // A key the agent's own `id:` label gave questions of different words (the key is the label's): which one is meant
+  // cannot be told, whatever state each is in.
+  if (new Set(found.filter(({ q }) => q.key === name).map(({ q }) => normalizeQuestionText(q.prompt))).size > 1) return "ambiguous";
   // Its answer taken back since: the one the press named, whatever it waits on now (the row says it was taken back).
   const open = takenBack ? found : found.filter(({ q }) => (prior ? q.sent_reply_id === prior : waits(q)));
   if (open.length > 1) return "ambiguous";
