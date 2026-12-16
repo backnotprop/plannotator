@@ -84,7 +84,7 @@ test.afterAll(async () => removeInboxScratch());
 
 /**
  * The reply box's parts, rounded, with or without focus: its row or box, every button in it but Stop, and Stop's own place. With
- * and without Stop they are the same, so nothing moves when it comes or goes. (👍 comes with an answer, not with Stop.)
+ * and without Stop they are the same, so nothing moves when it comes or goes.
  */
 const boxParts = (pane: Locator) =>
   pane.evaluate((section) => {

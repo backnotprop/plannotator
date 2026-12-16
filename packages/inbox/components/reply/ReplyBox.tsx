@@ -73,6 +73,8 @@ export interface ReplyBoxProps {
   tags: FieldProps['tags'];
   onChange: (text: string) => void;
   onFieldKeyDown: NonNullable<FieldProps['onKeyDown']>;
+  /** A plain Enter sends here (a coordinator's chat): a list open on a name being typed has a row active for it. */
+  enterPicks?: boolean;
   // Files.
   files: readonly ComposeFile[];
   onRemoveFile: (key: string) => void;

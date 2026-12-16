@@ -68,6 +68,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   tags,
   onChange,
   onFieldKeyDown,
+  enterPicks,
   files,
   onRemoveFile,
   onPutBackFile,
@@ -138,6 +139,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         words={words}
         onChange={(text) => onChange(text)}
         onKeyDown={onFieldKeyDown}
+        enterPicks={enterPicks}
       />
       {files.length > 0 && FileTiles && (
         <div className="ib-rfiles" data-reply-files="">
