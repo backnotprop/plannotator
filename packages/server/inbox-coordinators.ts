@@ -27,6 +27,7 @@ import type {
   CoordinatorWoke,
   InboxCoordinator,
   InboxCoordinatorAsk,
+  InboxCoordinatorGoalKeep,
   InboxCoordinatorAskDetails,
   InboxCoordinatorActivity,
   InboxCoordinatorOpened,
@@ -39,6 +40,7 @@ import type {
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
@@ -100,6 +102,10 @@ export interface InboxCoordinatorStore {
   askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
+  /** `ask <key> --keep`: one more flag it keeps the goal open through (coordinator-goal-flags.ts); null: no such ask. */
+  keepAsk(id: string, key: string, keep: InboxCoordinatorGoalKeep): InboxCoordinatorAsk | null;
+  /** A batch named these goals for these flags: one more time for the same flag, else the first. */
+  nameAsks(id: string, named: readonly { key: string; fact: string }[], now?: Date): void;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
@@ -687,6 +693,24 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       keepDetails(id, key, null, new Date());
       save();
       return { ...removed! };
+    },
+    keepAsk(id, key, keep) {
+      const item = live(id).asks?.find((one) => one.key === key);
+      if (!item) return null;
+      item.kept = goalKeptWith(item.kept, keep);
+      save();
+      return askOf(id, item);
+    },
+    nameAsks(id, named, now = new Date()) {
+      const c = live(id);
+      let changed = false;
+      for (const one of named) {
+        const item = c.asks?.find((a) => a.key === one.key);
+        if (!item) continue;
+        item.named = { fact: one.fact, times: item.named?.fact === one.fact ? item.named.times + 1 : 1, at: now.toISOString() };
+        changed = true;
+      }
+      if (changed) save();
     },
     setSummary(id, text, now = new Date()) {
       const c = live(id);

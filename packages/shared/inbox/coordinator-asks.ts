@@ -4,10 +4,11 @@ import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
-import type { InboxCoordinatorAsk } from "./coordinator-types";
+import type { InboxCoordinatorAsk, InboxCoordinatorGoalKeep } from "./coordinator-types";
+import { GOAL_KEPT_MAX } from "./coordinator-goal-flags";
 import { cleanLine, cleanLines, COORDINATOR_CAPS } from "./coordinator-fields";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]\ncoordinator ask <key> --state complete --result "<sentence>" [--show <message/n>[,<message/n>]]\ncoordinator ask <key> --remove';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]\ncoordinator ask <key> --state complete --result "<sentence>" [--show <message/n>[,<message/n>]]\ncoordinator ask <key> --keep "<why>"\ncoordinator ask <key> --into <other key>\ncoordinator ask <key> --remove';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
@@ -45,6 +46,18 @@ export function askDetailsKeysOf(value: string | null): string[] | null {
   return keys.length <= ASK_DETAILS_READ_KEYS && keys.every(isAskKey) ? keys : null;
 }
 
+/** A goal's keeps from the file: each a fact, a why and a time; the rest passed over, the newest `GOAL_KEPT_MAX` kept. */
+function goalKeptOf(value: unknown): InboxCoordinatorGoalKeep[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .flatMap((k) => {
+      if (!k || typeof k !== "object" || typeof k.fact !== "string" || typeof k.at !== "string") return [];
+      const why = cleanLine(k.why, COORDINATOR_CAPS.status_line);
+      return why ? [{ fact: k.fact.slice(0, 2000), why, at: k.at }] : [];
+    })
+    .slice(-GOAL_KEPT_MAX);
+}
+
 /** Old records have no asks. Ignore malformed entries without losing the coordinator or its other requests. */
 export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
   if (!Array.isArray(value)) return [];
@@ -59,7 +72,9 @@ export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
       const text = cleanLine(entry.result?.text, 320);
       const ids = entry.result?.media;
       const media = Array.isArray(ids) && ids.length <= 2 && ids.every(isInboxAttachmentId) ? ids : [];
-      asks.set(key, { ...(text ? { result: { text, media } } : {}), key, state, message_id, name, ...(threads ? { threads } : {}) });
+      const kept = goalKeptOf(entry.kept);
+      const named = entry.named && typeof entry.named === "object" && typeof entry.named.fact === "string" && Number.isSafeInteger(entry.named.times) && entry.named.times > 0 && typeof entry.named.at === "string" ? { fact: entry.named.fact.slice(0, 2000), times: entry.named.times, at: entry.named.at } : null;
+      asks.set(key, { ...(text ? { result: { text, media } } : {}), key, state, message_id, name, ...(threads ? { threads } : {}), ...(kept.length ? { kept } : {}), ...(named ? { named } : {}) });
     }
   }
   return [...asks.values()];

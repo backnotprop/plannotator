@@ -1,0 +1,108 @@
+import { describe, expect, test } from "bun:test";
+import type { InboxCoordinatorAsk } from "./coordinator-types";
+import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_QUIET_MS, GOAL_UNSTARTED_MS, type GoalThreadFact } from "./coordinator-goal-flags";
+
+const H = 3_600_000;
+const D = 24 * H;
+const AT = Date.parse("2026-12-16T12:00:00Z");
+
+const ask = (key: string, over: Partial<InboxCoordinatorAsk> = {}): InboxCoordinatorAsk => ({ key, message_id: `msg_${key}`, name: `Goal ${key}`, state: "in-progress", ...over });
+const work = (id: string, over: Partial<GoalThreadFact> = {}): GoalThreadFact => ({ id, end: null, prs: [], moved: AT - H, ...over });
+
+function flags(asks: InboxCoordinatorAsk[], facts: GoalThreadFact[], askedAt: Record<string, number> = {}) {
+  const byId = new Map(facts.map((f) => [f.id, f]));
+  return coordinatorGoalFlags({ asks, fact: (id) => byId.get(id) ?? null, askedAt: (id) => askedAt[id] ?? AT - H, at: AT });
+}
+
+describe("coordinatorGoalFlags", () => {
+  test("a goal whose threads all merged or were marked done is flagged as landed, naming each", () => {
+    const out = flags([ask("tabs", { threads: ["msg_A", "msg_B"] })], [work("msg_A", { end: "merged", prs: ["#5531"] }), work("msg_B", { end: "done" })]);
+    expect(out).toHaveLength(1);
+    expect(out[0]!.kind).toBe("landed");
+    expect(out[0]!.detail).toContain("msg_A merged #5531");
+    expect(out[0]!.detail).toContain("msg_B marked done");
+  });
+
+  test("one thread still at work keeps the goal unflagged", () => {
+    expect(flags([ask("tabs", { threads: ["msg_A", "msg_B"] })], [work("msg_A", { end: "merged" }), work("msg_B")])).toEqual([]);
+  });
+
+  test("a thread this computer knows nothing of never makes a goal landed or stopped", () => {
+    expect(flags([ask("tabs", { threads: ["msg_A", "msg_GONE"] })], [work("msg_A", { end: "merged" })])).toEqual([]);
+  });
+
+  test("threads all let go with nothing merged read as stopped; one merged among them reads as landed", () => {
+    expect(flags([ask("x", { threads: ["msg_A"] })], [work("msg_A", { end: "let_go" })])[0]!.kind).toBe("stopped");
+    expect(flags([ask("x", { threads: ["msg_A", "msg_B"] })], [work("msg_A", { end: "let_go" }), work("msg_B", { end: "merged" })])[0]!.kind).toBe("landed");
+  });
+
+  test("a complete goal is never flagged", () => {
+    expect(flags([ask("x", { state: "complete", threads: ["msg_A"] })], [work("msg_A", { end: "merged" })])).toEqual([]);
+  });
+
+  test("quiet: nothing moved in its threads for two days, and not a moment before", () => {
+    const goal = [ask("x", { threads: ["msg_A"] })];
+    expect(flags(goal, [work("msg_A", { moved: AT - GOAL_QUIET_MS + 60_000 })], { msg_x: AT - 5 * D })).toEqual([]);
+    const out = flags(goal, [work("msg_A", { moved: AT - 3 * D })], { msg_x: AT - 5 * D });
+    expect(out[0]!.kind).toBe("quiet");
+    expect(out[0]!.detail).toContain("3 d");
+  });
+
+  test("quiet: a goal with no thread at all is flagged after a day", () => {
+    expect(flags([ask("x")], [], { msg_x: AT - GOAL_UNSTARTED_MS + 60_000 })).toEqual([]);
+    expect(flags([ask("x")], [], { msg_x: AT - 2 * D })[0]!.kind).toBe("quiet");
+  });
+
+  test("twice: two open goals on the same thread are flagged once, on the newer, naming the older", () => {
+    const out = flags([ask("old", { threads: ["msg_A"] }), ask("new", { threads: ["msg_A"] })], [work("msg_A")], { msg_old: AT - 2 * H, msg_new: AT - H });
+    expect(out.map((f) => [f.key, f.kind, f.other])).toEqual([["new", "twice", "old"]]);
+  });
+
+  test("twice: the same name after clean-up, or one name inside the other; one message alone is not enough", () => {
+    expect(flags([ask("a", { name: "Ship the /ship command" }), ask("b", { name: "ship the  /SHIP command." })], [])[0]!.kind).toBe("twice");
+    expect(flags([ask("a", { name: "Back never reopens a closed tab" }), ask("b", { name: "Back never reopens a closed tab on a phone" })], [])[0]!.kind).toBe("twice");
+    expect(flags([ask("a", { name: "Fix the login redirect" }), ask("b", { name: "Test the install on a Mac", message_id: "msg_a" })], [])).toEqual([]);
+  });
+
+  test("a kept flag is not named again until something new happens", () => {
+    const facts = [work("msg_A", { end: "merged" })];
+    const first = flags([ask("x", { threads: ["msg_A"] })], facts)[0]!;
+    const kept = ask("x", { threads: ["msg_A"], kept: [{ fact: first.fact, why: "until it ships", at: new Date(AT).toISOString() }] });
+    expect(flags([kept], facts)).toEqual([]);
+    // A new thread that finishes is something new.
+    const more = { ...kept, threads: ["msg_A", "msg_B"] };
+    expect(flags([more], [...facts, work("msg_B", { end: "done" })])[0]!.kind).toBe("landed");
+  });
+
+  test("a kept quiet goal comes back after another quiet stretch", () => {
+    const facts = [work("msg_A", { moved: AT - 10 * D })];
+    const first = flags([ask("x", { threads: ["msg_A"] })], facts, { msg_x: AT - 10 * D })[0]!;
+    const keptAt = AT - D;
+    const kept = ask("x", { threads: ["msg_A"], kept: [{ fact: first.fact, why: "waiting on a vendor", at: new Date(keptAt).toISOString() }] });
+    expect(flags([kept], facts, { msg_x: AT - 10 * D })).toEqual([]);
+    const later = coordinatorGoalFlags({ asks: [kept], fact: () => facts[0]!, askedAt: () => AT - 10 * D, at: keptAt + GOAL_QUIET_MS + 1 });
+    expect(later[0]!.kind).toBe("quiet");
+  });
+
+  test("a goal kept for one flag is still named for another", () => {
+    const pair = [ask("old", { threads: ["msg_A"] }), ask("new", { threads: ["msg_A"] })];
+    const twice = flags(pair, [work("msg_A", { end: "merged" })], { msg_old: AT - 2 * H, msg_new: AT - H }).find((f) => f.key === "new")!;
+    const kept = [pair[0]!, { ...pair[1]!, kept: [{ fact: twice.fact, why: "two parts", at: new Date(AT).toISOString() }] }];
+    const out = flags(kept, [work("msg_A", { end: "merged" })], { msg_old: AT - 2 * H, msg_new: AT - H });
+    expect(out.map((f) => [f.key, f.kind])).toEqual([["old", "landed"], ["new", "landed"]]);
+  });
+
+  test("how many times a flag was named carries over only for the same fact", () => {
+    const facts = [work("msg_A", { end: "merged" })];
+    const first = flags([ask("x", { threads: ["msg_A"] })], facts)[0]!;
+    expect(flags([ask("x", { threads: ["msg_A"], named: { fact: first.fact, times: 2, at: new Date(AT).toISOString() } })], facts)[0]!.times).toBe(2);
+    expect(flags([ask("x", { threads: ["msg_A"], named: { fact: "other", times: 2, at: new Date(AT).toISOString() } })], facts)[0]!.times).toBe(0);
+  });
+});
+
+describe("coordinatorGoalLine", () => {
+  test("names the goal, the fact and how often it was named before", () => {
+    const [flag] = flags([ask("tabs", { name: "Back never reopens a closed tab", threads: ["msg_A"], named: { fact: "landed:msg_A", times: 2, at: "" } })], [work("msg_A", { end: "merged", prs: ["#5531"] })]);
+    expect(coordinatorGoalLine(flag!)).toBe('tabs "Back never reopens a closed tab": its threads are finished: msg_A merged #5531. Named 2 times.');
+  });
+});

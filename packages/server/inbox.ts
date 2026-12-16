@@ -498,6 +498,7 @@ import { createInboxGridHidden, gridHiddenAnswer } from "./inbox-grid-hidden";
 import { gridRowDecorator, gridRowStripped } from "./inbox-grid-row";
 import { doneRowDecorator } from "./inbox-done-row";
 import { gridNudgeCheck, gridNudgeReader, gridStretchReader } from "./inbox-grid-nudge";
+import { goalThreadFact } from "./inbox-coordinator-goal-facts";
 import { createInboxPullHidden, pullHiddenBodyOf, reviewRowsShown, threadPullsHidden, threadStaysHidden, type PullToHide } from "./inbox-pull-hidden";
 import { localProjectsShown, localRepoUnread, pullProjectsOf, reposChangedOf } from "./inbox-pull-hidden-reads";
 import { chosenPullKeys, createForkUpstreams, forkParentReader } from "./inbox-pull-upstream";
@@ -7616,6 +7617,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const steps = one.row?.steps_progress;
     return { state: workStateOf(one, Date.now()), stepsLeft: steps ? Math.max(0, steps.total - steps.done) : 0, asks: questionsOf(one).some(waiting) };
   };
+  /** What each thread linked to a coordinator's goals came to (inbox-coordinator-goal-facts.ts), from one read of the list, linked computers' too. */
+  const goalFacts = (c: InboxCoordinator) => {
+    const reads = withLinked(commandReads);
+    const list = reads.list();
+    const rows = new Map<string, InboxListRow>();
+    for (const row of list.rows) if (!rows.has(row.thread_id)) rows.set(row.thread_id, row);
+    return (id: string) => {
+      const entry = [...c.managed].reverse().find((m) => m.thread_id === id) ?? null;
+      const row = rows.get(id) ?? null;
+      let merged = false;
+      if (entry && row && !entry.done_at && !entry.released_at) {
+        const one = coordinatorThreadReader(reads, list, [id])(entry);
+        const steps = one.row?.steps_progress;
+        merged = workStateOf(one, Date.now()) === "merged" && (!steps || steps.done >= steps.total) && !questionsOf(one).some(waiting);
+      }
+      return goalThreadFact(id, entry, row, merged);
+    };
+  };
   /** What is left to see of a thread's work: steps not done, a PR still open. */
   const rowWorkLeft = (row: InboxListRow): boolean => (!!row.steps_progress && row.steps_progress.done < row.steps_progress.total) || (row.pulls?.items ?? (row.pulls ? [row.pulls.headline] : [])).some((pull) => pull.state === "open" || pull.state === "draft");
   /**
@@ -7841,6 +7860,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
     selfId: () => machines.selfId,
+    goalFacts,
     items: coordinatorItems,
     where: (threadId) => {
       if (store.message(threadId)?.thread_id === threadId) return { machine: null, name: null };

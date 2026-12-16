@@ -185,6 +185,18 @@ export interface InboxCoordinatorAsk {
   details_at?: string;
   /** The last completion. Sent attachment ids, in before/after order. */
   result?: { text: string; media: string[] };
+  /**
+   * Flags the coordinator kept the goal open through (`ask <key> --keep "<why>"`), newest last, at most
+   * `GOAL_KEPT_MAX`: a flag whose `fact` is here is not named again (coordinator-goal-flags.ts).
+   */
+  kept?: InboxCoordinatorGoalKeep[];
+  /** The flag the batches last named it for, and how many times (coordinator-goal-flags.ts). */
+  named?: { fact: string; times: number; at: string };
+}
+export interface InboxCoordinatorGoalKeep {
+  fact: string;
+  why: string;
+  at: string;
 }
 
 /** What the person wants, what was decided and what is left, as the coordinator last wrote it. */
