@@ -239,6 +239,9 @@ async function openLinkedThread(from: Machine, owner: Machine, body: string) {
   const agent = await SimAgent.connect({ binary, env: owner.env, name: 'Claude Code', host: 'claude-code', cwd: owner.root });
   agents.push(agent);
   const { thread_id } = await agent.send({ project_path: scratchProject(join(owner.root, 'src'), 'dock'), body });
+  // Wait for the new thread to reach this window before opening its questions.
+  await page.goto(from.url);
+  await expect(page.locator(`.ib-lbody [data-thread-id="${thread_id}"]`)).toBeVisible({ timeout: 20_000 });
   const open = async () => {
     await (await decideEntry(page, from.url, thread_id)).click();
     await expect(dialog()).toBeVisible();
