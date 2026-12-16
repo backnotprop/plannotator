@@ -9,6 +9,9 @@ import { useEffect, useSyncExternalStore } from 'react';
 import type { SettingsModel } from '../api';
 
 let on = false;
+/** The switch as the last settings read said it, from the render that read it; null before the first read (thread/phoneFace.ts). */
+let read: boolean | null = null;
+export const threadPaneRead = () => read;
 const listeners = new Set<() => void>();
 const subscribe = (listener: () => void) => {
   listeners.add(listener);
@@ -25,6 +28,7 @@ export function adoptThreadPaneOn(next: boolean): void {
 /** App: the settings read's switch, adopted after the draw. */
 export function useThreadPaneOn(settings: Pick<SettingsModel, 'experimental'> | null): boolean {
   const next = settings?.experimental?.thread_pane?.on === true;
+  if (settings) read = next;
   useEffect(() => adoptThreadPaneOn(next), [next]);
   return next;
 }

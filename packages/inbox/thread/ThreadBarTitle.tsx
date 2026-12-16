@@ -23,7 +23,7 @@ type TitleThread = Parameters<typeof HeadMark>[0]['thread'] & { messages?: Param
  * Rename… (the thread's ⋯ menu, its row's menu) turns the title into a field holding the thread's name, or its heading
  * when it has none, or the coordinator's name in its chat (thread/ThreadNameField.tsx); closed with Enter or Escape, ⋯ takes focus back.
  */
-export function ThreadBarTitle({ thread, name, heading }: { thread: TitleThread; name: string | null; heading: string }) {
+export function ThreadBarTitle({ thread, name, heading, face: faceRoom = true }: { thread: TitleThread; name: string | null; heading: string; face?: boolean }) {
   const renaming = useThreadRenaming(thread.thread_id);
   const coordinator = useCoordinatorChatName(thread);
   const subject = thread.subject ?? '(no subject)';
@@ -52,7 +52,8 @@ export function ThreadBarTitle({ thread, name, heading }: { thread: TitleThread;
   // A press into a pane beside the active one only makes that pane active (paneKeeper.tsx); a click after opens the title.
   const quiet = useRef(false);
   // The thread's agent's face before the title (thread/TitleFace.tsx); a coordinator's chat draws its own.
-  const faceOf = coordinator ? null : titleFaceAuthor(thread.messages);
+  // `face` false: a phone's bar without certain room for it (thread/phoneFace.ts).
+  const faceOf = coordinator || !faceRoom ? null : titleFaceAuthor(thread.messages);
   const face = faceOf ? <TitleFace author={faceOf} /> : null;
   const tface = face ? '' : undefined;
   if (renaming) {

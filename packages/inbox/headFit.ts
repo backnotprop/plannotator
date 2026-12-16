@@ -9,8 +9,6 @@
  * The header's icons keep their 44 px. When the row is short it gives way in
  * this order, trying each way in turn and keeping the first that fits:
  *   tight  the way back's end padding gets smaller
- *   face   the agent's face beside the title (thread/TitleFace.tsx) leaves the bar before any control gives way, so
- *          every control keeps the place it had before the face came
  *   count  the Artifacts count leaves the button ("Artifacts, 11" stays its name), the thread pane's too
  *   pane   the thread pane's header button leaves the bar for the ⋯ sheet (threadPane/PaneMenuItem.tsx): the bar is
  *          then the one it was before that button came, so every rule above holds as it did
@@ -36,7 +34,7 @@
 import { useEffect, useLayoutEffect, useRef, type RefObject } from 'react';
 
 /** One way the header gives way. */
-export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'face' | 'back';
+export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'back';
 
 /**
  * The ways to try, best first, as the header's `data-fit` tokens: the count
@@ -45,11 +43,10 @@ export type PhoneHeadStep = 'tight' | 'count' | 'pane' | 'questions' | 'face' | 
 export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
   [],
   ['tight'],
-  ['tight', 'face'],
-  ['tight', 'face', 'count'],
-  ['tight', 'face', 'count', 'pane'],
-  ['tight', 'face', 'count', 'pane', 'questions'],
-  ['tight', 'face', 'count', 'pane', 'questions', 'back'],
+  ['tight', 'count'],
+  ['tight', 'count', 'pane'],
+  ['tight', 'count', 'pane', 'questions'],
+  ['tight', 'count', 'pane', 'questions', 'back'],
 ];
 
 /**
@@ -57,9 +54,9 @@ export const PHONE_HEAD_FITS: readonly (readonly PhoneHeadStep[])[] = [
  * has no `pane` step, and one with no questions switch (nothing open and the view off) no `questions` step, so it gives
  * way, and says so in `data-fit`, exactly as before that button came.
  */
-export function headFitsFor(paneButton: boolean, questionsSwitch = false, face = false): readonly (readonly PhoneHeadStep[])[] {
-  if (paneButton && questionsSwitch && face) return PHONE_HEAD_FITS;
-  const absent = new Set<PhoneHeadStep>([...(paneButton ? [] : ['pane' as const]), ...(questionsSwitch ? [] : ['questions' as const]), ...(face ? [] : ['face' as const])]);
+export function headFitsFor(paneButton: boolean, questionsSwitch = false): readonly (readonly PhoneHeadStep[])[] {
+  if (paneButton && questionsSwitch) return PHONE_HEAD_FITS;
+  const absent = new Set<PhoneHeadStep>([...(paneButton ? [] : ['pane' as const]), ...(questionsSwitch ? [] : ['questions' as const])]);
   // A way whose last step is an absent button's is the way before it again: left out.
   return PHONE_HEAD_FITS.filter((fit) => fit.length === 0 || !absent.has(fit[fit.length - 1]!)).map((fit) => fit.filter((step) => !absent.has(step)));
 }
@@ -140,25 +137,10 @@ function draw(head: HTMLElement, fit: readonly PhoneHeadStep[]): void {
  * fits (none does: the last), then hides the subject when it has no room to be
  * read. Returns the way drawn; null where there is no layout (a test DOM, a hidden pane).
  */
-/** Whether the face beside the title was drawn, decided once per width (`fitPhoneHead`). */
-const faceKept = new WeakMap<HTMLElement, { width: number; shown: boolean }>();
-/** Another thread in the same bar: its face is decided afresh. */
-export const forgetFace = (head: HTMLElement) => void faceKept.delete(head);
-
-/**
- * `faceWait`: the bar is still filling (controls that come a moment later): the face is not drawn yet. Once it is
- * drawn it stays; once the bar settled without it, it does not come later. Only a new width decides again.
- */
-export function fitPhoneHead(head: HTMLElement, faceWait = false): readonly PhoneHeadStep[] | null {
-  const width = Math.round(head.getBoundingClientRect().width);
-  if (width <= 0) return null;
+export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null {
+  if (head.getBoundingClientRect().width <= 0) return null;
   head.removeAttribute('data-subject-off');
-  const all = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null, head.querySelector(':scope > [data-title-face]') !== null);
-  const withFace = all.filter((fit) => fit.includes('face'));
-  const hidden: readonly (readonly PhoneHeadStep[])[] = withFace.length ? [['face'], ...withFace] : all;
-  const kept = faceKept.get(head);
-  const decided = kept?.width === width ? kept : null;
-  const fits = faceWait ? hidden : decided ? (decided.shown ? [...all.filter((fit) => !fit.includes('face')), ...hidden] : hidden) : all;
+  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null);
   const tryEach = (withSubject: boolean) =>
     fits.find((candidate) => {
       draw(head, candidate);
@@ -168,7 +150,6 @@ export function fitPhoneHead(head: HTMLElement, faceWait = false): readonly Phon
   // No way leaves the subject room: it is not drawn, and the controls keep the most they can ("Inbox" whole).
   const fit = tryEach(true) ?? tryEach(false) ?? fits[fits.length - 1]!;
   draw(head, fit);
-  if (!faceWait && !decided && withFace.length) faceKept.set(head, { width, shown: !fit.includes('face') });
   const subject = subjectOf(head);
   head.toggleAttribute('data-subject-off', subject !== null && !subjectHasRoom(subject.getBoundingClientRect().width, floorOf(subject)));
   return fit;

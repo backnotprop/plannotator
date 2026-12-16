@@ -286,44 +286,6 @@ for (const width of [320, 390]) {
   });
 }
 
-// The agent's face beside the title (thread/TitleFace.tsx) waits until the bar's buttons stop coming, then stays: a
-// button that comes a moment after the first paint never takes a face away, and the face never takes a button away.
-// Every frame from the first load is read. HEAD_FLASH_LOADS sets how many loads (proof runs use 20).
-test('390 px with Work and decisions: frame by frame, neither the face nor a button leaves once drawn', async ({ browser }) => {
-  await textSize(14);
-  const loads = Number(process.env.HEAD_FLASH_LOADS ?? 3);
-  test.setTimeout(30_000 + loads * 8_000);
-  for (let load = 0; load < loads; load++) {
-    const context = await phone(browser, 390, 'light');
-    try {
-      const page = await context.newPage();
-      await page.addInitScript(() => {
-        const frames: string[] = [];
-        (window as unknown as { __frames: string[] }).__frames = frames;
-        const shown = (el: Element | null) => !!el && (el as HTMLElement).getClientRects().length > 0 && getComputedStyle(el).display !== 'none';
-        const tick = () => {
-          const head = document.querySelector('.ib-phead');
-          if (head) frames.push(`${shown(head.querySelector(':scope > [data-title-face]')) ? 'F' : '-'}${shown(head.querySelector('[data-thread-pane-button]')) ? 'P' : '-'}`);
-          if (frames.length < 240) requestAnimationFrame(tick);
-        };
-        requestAnimationFrame(tick);
-      });
-      await page.goto(`${world.url}#thread=${world.thread}`);
-      await expect(page.locator('[data-phone-back]')).toBeVisible();
-      await expect.poll(() => page.evaluate(() => (window as unknown as { __frames: string[] }).__frames.length), { timeout: 10_000 }).toBeGreaterThanOrEqual(120);
-      const frames = await page.evaluate(() => (window as unknown as { __frames: string[] }).__frames);
-      const said = frames.join(' ');
-      for (const [i, mark] of [[0, 'F'], [1, 'P']] as const) {
-        const first = frames.findIndex((f) => f[i] === mark);
-        if (first >= 0) expect(frames.slice(first).every((f) => f[i] === mark), `load ${load}: ${mark === 'F' ? 'the face' : 'Work and decisions'} left after it was drawn: ${said}`).toBe(true);
-      }
-      if (process.env.HEAD_FLASH_LOADS) console.log(`load ${load}: ${frames.length} frames, last ${frames.at(-1)}, changes ${frames.filter((f, i) => i > 0 && f !== frames[i - 1]).length}`);
-    } finally {
-      await context.close();
-    }
-  }
-});
-
 test('the widest phone keeps every word: "‹ Inbox", the title and the count', async ({ browser }) => {
   await textSize(14);
   const context = await phone(browser, 430, 'light');
@@ -342,9 +304,7 @@ test('the widest phone keeps every word: "‹ Inbox", the title and the count', 
     // Cut here (a tap opens it whole), the heading takes its name, said once, from the title's button.
     await expect(title).toHaveAccessibleName('qa: Visual QA for the checkout drawer redesign');
     await expect(pane.locator('.ib-pbody h2')).toHaveCount(0);
-    // Nothing given way but the back's end padding (`tight`), the agent's face beside the title kept.
-    await expect(pane.locator('.ib-phead')).not.toHaveAttribute('data-fit', /count|pane|questions|face|back/);
-    await expect(pane.locator('.ib-phead > [data-title-face]')).toBeVisible();
+    await expect(pane.locator('.ib-phead')).not.toHaveAttribute('data-fit', /./);
     await expect(pane.locator('[data-artifacts-button] .ib-artbtn-n')).toBeVisible();
     // Work and decisions in the bar with its count.
     await expect(pane.locator('.ib-phead [data-thread-pane-button] [data-thread-pane-count]')).toHaveText('1');
