@@ -281,7 +281,8 @@ test('7. shipping already, /ship alone sends nothing and stays in the box; stuck
   await shot(page, '8-stuck-shipped-again');
   await expect.poll(async () => (await shipOf(studio, studioThread))?.instruction_id, { timeout: 15_000 }).not.toBe(first);
   expect((await shipOf(studio, studioThread))?.stuck ?? null).toBeNull();
-  expect((await messages(studio, studioThread)).filter((x) => x.author.kind === 'person').map((x) => x.body).at(-1)).toBe(SHIP_IT_INSTRUCTION);
+  // A reply to the open question also carries the line that it is still open: the instruction is in it.
+  expect((await messages(studio, studioThread)).filter((x) => x.author.kind === 'person').at(-1)!.body).toContain(SHIP_IT_INSTRUCTION);
 });
 
 test('5. a phone shows the state, not a button; dark theme', async ({ browser }: { browser: Browser }) => {
