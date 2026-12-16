@@ -60,7 +60,8 @@ export function pinnedState(row: InboxListRow): PinnedState {
   }
 }
 
-const quietState = (row: InboxListRow): PinnedState => ({ kind: 'quiet', words: (row.read_at ?? null) !== null ? 'Read' : 'Quiet', n: 0, calm: true });
+// Marked read or not, a Quiet star says "Quiet" in its tooltip and name: no "Read" (the owner, 2026-12-16).
+const quietState = (_row: InboxListRow): PinnedState => ({ kind: 'quiet', words: 'Quiet', n: 0, calm: true });
 const sectionLabel = (id: InboxSectionId): string => INBOX_SECTIONS.find((section) => section.id === id)?.label ?? id;
 
 /**

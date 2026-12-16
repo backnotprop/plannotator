@@ -133,11 +133,11 @@ describe('Ship it in List', () => {
     }
   });
 
-  test('shipped: archived, so in no pile (the archive holds it), saying "Shipped"', () => {
+  test('shipped: archived, so in no pile (the archive holds it), with no words on its row', () => {
     const shipped = row('ship', T(8), 'quiet', { ship_it: { ...SHIP, shipped: { at: T(8), text: 'Merged.' } }, resolved_at: T(8) });
     expect(band(world(shipped), 'shipping')).toBeUndefined();
     expect(band(world(shipped), 'done')).toEqual(['ended']);
-    expect(countWords(shipped, Date.parse(T(9)))?.full).toBe('Shipped');
+    expect(countWords(shipped, Date.parse(T(9)))).toBeNull();
   });
 
   test('nothing shipping: no Shipping pile', () => {
