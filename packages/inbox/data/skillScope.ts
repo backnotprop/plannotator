@@ -31,12 +31,27 @@ export function useSkillScope(threadId: string | null): void {
   }, [threadId]);
 }
 
+let held = 0;
+
+/** New message and the compose dialog write to another agent: while one is open, no thread's project skills apply. */
+export function useNoProjectSkills(): void {
+  useEffect(() => {
+    held += 1;
+    if (scope) reloadSkillCatalog();
+    return () => {
+      held -= 1;
+      if (scope) reloadSkillCatalog();
+    };
+  }, []);
+}
+
 /** The catalog with the scoped thread's project skills after the person's own; never throws. */
 export async function withProjectSkills(own: SkillCatalogEntry[]): Promise<SkillCatalogEntry[]> {
   const threadId = scope;
-  if (!threadId) return own;
+  if (!threadId || held > 0) return own;
   try {
     const answer = await get<{ project_skills?: unknown }>(inboxUrl(`/skills?thread=${encodeURIComponent(threadId)}`, undefined, machineOf(threadId)));
+    if (held > 0 || scope !== threadId) return own;
     const project = Array.isArray(answer.project_skills) ? (answer.project_skills as SkillCatalogEntry[]) : [];
     const names = new Set(own.map((skill) => skill.name));
     return [...own, ...project.filter((skill) => skill && typeof skill.name === 'string' && !names.has(skill.name))];
