@@ -41,7 +41,7 @@ import { escapeOnPage } from './app/reviewsEscape';
 import { useListTags } from './app/useListTags';
 import { useDecisionQueue } from './decisions/useDecisionQueue';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
-import { decideAway, tuckDecide } from './app/decideTuck';
+import { decideAway, decideSent, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
 import { takeBoardChanged } from './board/boardChanged';
@@ -5992,7 +5992,7 @@ function Inbox() {
           subscribeQuestions={subscribeQuestions}
           onLeft={setDecideLeft}
           onTuck={(threadId, fileId, question) => tuckDecide({ setDecide, routeRef, decideLanding, searchLanding }, threadId, fileId, question)}
-          onAway={decideAway(showToast)}
+          onAway={decideAway(showToast)} onSent={decideSent(showToast, setDecide, decide)}
           onClose={closeDecide}
         />
       )}

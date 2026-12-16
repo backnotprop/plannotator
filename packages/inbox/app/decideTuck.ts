@@ -6,7 +6,9 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { InboxToastModel } from '../components/Toast';
 import type { FileRef } from '../fileRefs';
-import type { DecisionAwayNotice } from '../decisions/DecisionMode';
+import { InboxHeldError, inboxApi } from '../api';
+import type { DecisionAwayNotice, DecisionSent } from '../decisions/DecisionMode';
+import { TAKE_BACK_LABEL, takeBackRefusal } from '../takeBack';
 import type { Route } from './route';
 import type { DecideSitting } from './useDecideSitting';
 import { writeRoute } from './writeRoute';
@@ -56,3 +58,23 @@ export function decideAwayToast(notice: DecisionAwayNotice): Omit<InboxToastMode
 
 /** The dialog's `onAway`: a Send or a save that fails once the dialog is closed or tucked away, told by the window's toast. */
 export const decideAway = (showToast: (toast: Omit<InboxToastModel, 'id'>) => void) => (notice: DecisionAwayNotice) => showToast(decideAwayToast(notice));
+
+/**
+ * The dialog's `onSent`: a sitting's one decision went by itself, so the toast offers the thread's own Take back while
+ * it shows. Taken back, the answer is a draft again and the dialog opens on it (`sitting`: the one that closed); an
+ * agent that has read it keeps it, and the toast says so.
+ */
+export const decideSent =
+  (showToast: (toast: Omit<InboxToastModel, 'id'>) => void, setDecide: DecideTuckDeps['setDecide'], sitting: DecideSitting) =>
+  ({ replyId, decisionId, agent }: DecisionSent) => {
+    const takeBack = async () => {
+      try {
+        await inboxApi.takeBack(replyId);
+        setDecide((current) => current ?? { ...sitting, tucked: false, start: decisionId, startNonce: sitting.startNonce + 1 });
+        showToast({ icon: 'check', lead: 'Taken back', detail: `${agent} never got it` });
+      } catch (error) {
+        showToast({ icon: 'warn', lead: error instanceof InboxHeldError ? error.message : takeBackRefusal(error, agent), wrap: true });
+      }
+    };
+    showToast({ icon: 'check', lead: `Sent to ${agent}`, action: { label: TAKE_BACK_LABEL, onPress: () => void takeBack() } });
+  };
