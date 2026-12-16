@@ -149,8 +149,9 @@ test('a computer: opening, switching threads and a new picture move neither the 
       await record(page);
       const a = threads['art-long']!, b = threads['plain-short']!;
       await page.goto(url);
-      // Opening a thread from the list, then switching to another (by its link), the pictures still held back.
-      await page.locator(`.ib-lbody [data-thread-id="${a}"]`).first().click({ timeout: 15_000 });
+      // Opening a thread over the list, then switching to another (by their links: a read thread may leave the list's first group), the pictures still held back.
+      await expect(page.locator('.ib-lbody')).toBeVisible();
+      await page.evaluate((id) => (location.hash = `thread=${id}`), a);
       await expect(page.locator(`section.ib-pane[data-thread-id="${a}"] .ib-phead [data-title-face]`)).toBeVisible();
       await page.waitForTimeout(1200);
       await page.evaluate((id) => (location.hash = `thread=${id}`), b);
