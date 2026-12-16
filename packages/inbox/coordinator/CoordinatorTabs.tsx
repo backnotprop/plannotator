@@ -18,11 +18,11 @@ import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
-import { GoalsDone } from './CoordinatorAsks';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
 import { afterPaint } from '../fileStage';
+import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget } from '../shortcuts/guards';
 import { FileTools } from './fileTools';
 import { WorkerHeader } from './workerHeader';
 import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
@@ -45,9 +45,34 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   details?: ReadonlyMap<string, string>;
 }) {
   const [pending, setPending] = useState<{ name: string; open: () => void; href: string } | null>(null);
-  useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: window.location.href }), []);
+  // A second key can arrive in the same task, before the strip has committed.
+  const pressing = useRef(false);
+  useImperativeHandle(press, () => (name: string, open: () => void) => {
+    pressing.current = true;
+    setPending({ name, open, href: window.location.href });
+  }, []);
   useLayoutEffect(() => {
-    if (!pending) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!pressing.current || isComposingKey(event)) return;
+      if (event.key !== 'Escape') {
+        if (hasCommandModifier(event) || isEditableTarget(keyTarget(event))) return;
+        if (event.key !== 'Enter' && event.key.length !== 1 && !(event.shiftKey && event.key === 'F10')) return;
+      }
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      if (event.key === 'Escape') {
+        pressing.current = false;
+        setPending(null);
+      }
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, []);
+  useLayoutEffect(() => {
+    if (!pending) {
+      pressing.current = false;
+      return;
+    }
     return afterPaint(() => {
       setPending(null);
       if (window.location.href === pending.href) pending.open();
@@ -99,7 +124,6 @@ interface DockProps extends TabsProps {
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
-  const jumpToAsks = useRef<(() => void) | null>(null);
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -225,6 +249,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     const line = lines.byId.get(key);
     return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
   }));
+  const onFile = chatOpen || !!(id && fileOf);
+  useLayoutEffect(() => { if (wide && !onFile) onWide?.(); }, [wide, onFile]); // eslint-disable-line react-hooks/exhaustive-deps
   const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
   const openTab = (key: string) => {
     if (key === THREADS) {
@@ -257,11 +283,6 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
         }}>‹ Chat</button>}
         <DockStrip press={chatFile?.press} strip={strip} capacity={capacity} details={details} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
-            {active === THREADS && !selectedPlace && onJumpToAsk && !!coordinator.asks?.length && (
-              <button type="button" className="ib-co-btn ib-co-quiet" data-co-jump-asks="" onClick={() => jumpToAsks.current?.()}>
-                Goals <GoalsDone asks={coordinator.asks} />
-              </button>
-            )}
             {strip.length > 2 && (
               <CoordinatorPick label={`${strip.length - 1} open tabs`} summary={strip.length - 1} value={active}
                 options={strip.map(tab => ({ value: tab.key, label: tab.label, mark: tab.icon }))}
@@ -272,7 +293,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
             )}
             <div className="ib-co-tools-slot" ref={chatOpen ? chatFile?.tools : setSlot} />
             {active === THREADS && viewing && places.length > 1 && <MachineGraph places={places} chosen={selectedPlace} phone={phone} onPick={(key) => setFilter(key === filter ? null : key)} />}
-            {!compact && onWide && (
+            {/* Only an open file fills the window; the Threads list and a thread do not (the person, 2026-12-15). */}
+            {!compact && onWide && onFile && (
               <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
                 <Pierre icon={wide ? ArrowsContract12 : Arrows12} />
               </button>
@@ -282,7 +304,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
           <CoordinatorList showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
-            jumpToAsks={jumpToAsks} selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} onOpen={(key) => show({ id: key })}
+            selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>
       </div>

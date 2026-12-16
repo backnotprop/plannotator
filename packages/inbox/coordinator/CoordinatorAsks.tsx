@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useId, useImperativeHandle, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
@@ -25,7 +25,6 @@ interface Props {
   threads: CoordinatorLines['byId'];
   links: AskLinks;
   onJump: (message: string, key: string) => void;
-  jumpToAsks?: React.Ref<() => void>;
 }
 
 /** Same movement as the worker rows. A nudge alone never advances the clock. */
@@ -100,24 +99,13 @@ export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
  * that finishes moves down to its place among the done ones. Each opens a goal tab. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
-export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links, onJump }: Props) {
+export function CoordinatorAsks({ coordinator, asks, threads, links, onJump }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   const [onlyStuck, setOnlyStuck] = useState(false);
   const [query, setQuery] = useState('');
   const [pictures, setPictures] = useState(false);
   const [doneOnly, setDoneOnly] = useState(false);
-  const heading = useRef<HTMLButtonElement>(null);
-  useImperativeHandle(jumpToAsks, () => () => {
-    setOpen(true);
-    requestAnimationFrame(() => {
-      heading.current?.focus({ preventScroll: true });
-      // Move just the thread list. scrollIntoView also scrolls the dock, taking the phone's Chat button with it.
-      const section = heading.current?.closest('.ib-co-asks');
-      const list = section?.closest('.ib-co-scroll');
-      if (list && section) list.scrollTop += section.getBoundingClientRect().top - list.getBoundingClientRect().top;
-    });
-  }, []);
   // A message id is `msg_<ulid>`: its order is the order the messages were written. Requests of one message keep log order.
   const listed = useMemo(() => {
     const done = (ask: InboxCoordinatorAsk) => Number(ask.state === 'complete');
@@ -142,7 +130,7 @@ export function CoordinatorAsks({ jumpToAsks, coordinator, asks, threads, links,
   return (
     <section className="ib-co-asks" aria-label="Goals">
       <h3 className="ib-co-gh">
-        <button ref={heading} type="button" className="ib-co-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
+        <button type="button" className="ib-co-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
           Goals <GoalsDone asks={asks} />
           <span className="ib-co-fold-ic" aria-hidden="true"><Icon name={open ? 'chevD' : 'chevR'} size={12} /></span>
         </button>
