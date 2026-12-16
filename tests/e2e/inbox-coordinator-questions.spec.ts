@@ -493,7 +493,7 @@ test("7. asked in the coordinator's own words: one card, and the person's answer
   await w.close();
 });
 
-test('picture tabs keep the question or message together across keys, buttons and phone swipes', async () => {
+test("a question's picture opens in the lightbox over that question's options: in the chat, on a passed-up card, in an agent's tab, on the phone and from the other computer; a picture in the text opens as in any thread", async () => {
   const r = await round([]);
   for (const [i, name] of ['one', 'pair', 'first', 'second'].entries()) {
     writeFileSync(join(folder, name + '.png'), png(520, 360, [45 + i * 50, 110, 170]));
@@ -501,49 +501,70 @@ test('picture tabs keep the question or message together across keys, buttons an
   const pictures = await say(r.session, null, '![Draft](first.png)\n\n![Final](second.png)', r.chat);
   const body = question('How should we show the next item?', 'A · One by one — ![One](one.png)', 'B · Together — ![Both](pair.png)');
   const ask = await say(r.session, null, body, r.chat);
+  const agent = await say('ses-picture-worker', 'Picture options', body);
+  await r.verb({ verb: 'adopt', thread: agent.thread_id });
+  await r.verb({ verb: 'pass-up', item: `${agent.message_id}/${agent.questions![0]!.key}` });
   const w = await fresh();
+  const viewer = (page: Page) => page.locator('[data-image-lightbox]');
+  const label = (page: Page) => viewer(page).locator('[data-lightbox-pill]');
+  /** Opens on A, steps to B and no further, and Escape gives focus back to the zoom pressed. */
+  const through = async (page: Page, zoom: ReturnType<Page['locator']>, opens: () => Promise<void> = () => zoom.click()) => {
+    await zoom.scrollIntoViewIfNeeded();
+    await opens();
+    await expect(label(page)).toHaveAccessibleName(/^1 of 2, A · One by one/);
+    const size = page.viewportSize()!;
+    expect(await viewer(page).boundingBox()).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
+    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+    await page.keyboard.press('ArrowRight');
+    await expect(label(page)).toHaveAccessibleName(/^2 of 2, B · Together/);
+    await page.keyboard.press('ArrowRight');
+    await expect(label(page)).toHaveAccessibleName(/^2 of 2, B · Together/);
+    await viewer(page).locator('[data-lightbox-prev]').click();
+    await expect(label(page)).toHaveAccessibleName(/^1 of 2, A · One by one/);
+    await page.keyboard.press('Escape');
+    await expect(viewer(page)).toHaveCount(0);
+    await expect(zoom).toBeFocused();
+    await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+  };
+  const inMessage = (page: Page, id: string) => page.locator(`article[data-message-article="${id}"] [data-question-zoom]`).first();
   try {
     await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
-    const zoom = (page: Page) => page.locator(`article[data-message-article="${ask.message_id}"] [data-question-zoom]`).first();
-    const label = w.far.locator('[data-step-label]');
-    await zoom(w.far).click();
-    await expect(label).toHaveAccessibleName(/1 of 2, A · One by one/);
-    await w.far.keyboard.press('ArrowRight');
-    await expect(label).toContainText('B · Together');
-    await w.far.keyboard.press('ArrowLeft');
-    await expect(label).toContainText('A · One by one');
-    await w.far.getByRole('button', { name: 'Next option: B · Together' }).click();
-    await w.far.getByRole('button', { name: 'Pick B', exact: true }).click();
-    await expect(w.here.locator(`article[data-message-article="${ask.message_id}"] input[data-question-control]`).nth(1)).toBeChecked();
-    await w.far.keyboard.press('ArrowLeft');
-    await expect(label).toContainText('A · One by one');
-    await w.far.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
-    const file = w.far.locator('[data-attachment-pane]');
-    await expect(file).toHaveAccessibleName('first.png, file 1 of 2');
-    await w.far.keyboard.press('ArrowRight');
-    await expect(file).toHaveAccessibleName('second.png, file 2 of 2');
-    await w.far.locator('.ib-co-tabs [data-full-view-more]').click();
-    const files = w.far.locator('[data-file-list]');
-    await expect(files).toContainText('2 of 2');
-    await files.click();
-    await expect(file.locator('[data-peek-step-next]')).toHaveAttribute('aria-disabled', 'true');
+    for (const page of [w.here, w.far]) {
+      await through(page, inMessage(page, ask.message_id));
+      await through(page, page.locator('[data-co-passed-up] [data-question-zoom]').first());
+      await page.locator(`[data-co-row="${agent.thread_id}"]`).first().click();
+      await page.locator(`[data-co-peek="${agent.thread_id}"] .ib-co-open-thread`).click();
+      await through(page, inMessage(page, agent.message_id));
+    }
+    // A picture in the text opens as in any thread: the whole window, through every file of the thread, and Escape is back in the chat.
+    for (const page of [w.here, w.far]) {
+      await page.locator(`article[data-message-article="${pictures.message_id}"] img`).first().click();
+      const file = page.locator('[data-attachment-pane]');
+      await expect(file).toHaveAccessibleName('first.png, file 1 of 4');
+      await expect(file).toHaveClass(/ib-full/);
+      const size = page.viewportSize()!;
+      await expect.poll(() => file.boundingBox()).toEqual({ x: 0, y: 0, width: size.width, height: size.height });
+      await page.keyboard.press('ArrowRight');
+      await expect(file).toHaveAccessibleName('second.png, file 2 of 4');
+      await page.keyboard.press('ArrowRight');
+      await expect(file).toHaveAccessibleName(/, file 3 of 4$/);
+      await page.keyboard.press('Escape');
+      await expect(file).toHaveCount(0);
+      await expect(pane(page, r.chat)).toBeVisible();
+    }
 
-    await zoom(w.phone).tap();
-    const caption = w.phone.locator('[data-option-caption]');
-    await expect(caption).toHaveAttribute('data-option-caption', 'A');
-    const area = (await w.phone.locator('[data-attachment-pane] .ib-docarea').boundingBox())!;
+    const zoom = inMessage(w.phone, ask.message_id);
+    await through(w.phone, zoom, () => zoom.tap());
+    await zoom.tap();
+    const area = (await viewer(w.phone).locator('[data-lightbox-swipe]').boundingBox())!;
     const touch = await finger(w.phone, 'chromium');
     await touch.down(area.x + area.width * 0.75, area.y + area.height * 0.4, -area.width * 0.5, 0);
     await touch.up();
-    await expect(caption).toHaveAttribute('data-option-caption', 'B');
-
-    const worker = await say('ses-picture-worker', 'Picture options', body);
-    await r.verb({ verb: 'adopt', thread: worker.thread_id });
-    await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}` });
-    await w.here.locator('[data-co-passed-up] [data-question-zoom]').first().click();
-    await expect(w.here.locator('[data-step-label]')).toContainText('A · One by one');
-    await w.here.keyboard.press('ArrowRight');
-    await expect(w.here.locator('[data-step-label]')).toContainText('B · Together');
+    await expect(label(w.phone)).toHaveAccessibleName(/^2 of 2, B · Together/);
+    // Nothing behind it took the swipe: the chat is still the screen once it closes.
+    await viewer(w.phone).locator('[data-lightbox-close]').tap();
+    await expect(viewer(w.phone)).toHaveCount(0);
+    await expect(zoom).toBeInViewport();
   } finally {
     await w.close();
   }
