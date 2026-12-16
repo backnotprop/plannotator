@@ -359,6 +359,8 @@ test('4. A pick and a typed note in one press: the answer carries the note, and 
   const { thread } = await read<{ thread: { messages: { questions?: { answer?: { note?: string } | null }[] }[] } }>(laptop, `/api/inbox/threads/${far.thread}`);
   expect(thread.messages.flatMap((m) => m.questions ?? []).map((q) => q.answer?.note)).toEqual([note]);
   await expect(answerArticle(page)).toContainText(note, { timeout: 15_000 });
+  // The page's Send carried it: the line names the pick, never the button.
+  await expect(answerArticle(page).locator('[data-pressed-in-page]')).toHaveText('Sent from the page: Fog bank');
   await expect(foldIn(page, far.message)).toContainText(`Fog bank · ${note}`);
   await answerArticle(page).scrollIntoViewIfNeeded();
   await shot(page, 'r7-note.png');

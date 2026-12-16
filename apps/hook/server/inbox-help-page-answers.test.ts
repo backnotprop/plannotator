@@ -28,4 +28,9 @@ test("off (the default), the guide never names a page's answers; on, it shows th
   expect(unset).not.toContain("data-pn-");
   const on = formatInboxHelp({ ...base, views: true });
   expect(on.split("data-pn-answers='{").length).toBe(2);
+  // On, the general picture rules name the page's exception where they stand; off, they keep their words.
+  const rules = (help: string) => help.split("\n").filter((l) => l.startsWith("- Pictures: ") || l.startsWith("- `attachments`: ") || l.includes("fenced as `html`"));
+  expect(rules(on).length).toBe(3);
+  for (const line of rules(on)) expect(line).toContain("file name");
+  for (const line of rules(unset)) expect(line).not.toContain("file name");
 });

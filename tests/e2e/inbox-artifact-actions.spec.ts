@@ -224,12 +224,12 @@ type ThreadRead = { thread: { messages: { questions?: { state: string; answer?: 
 const threadOf = (page: Page, id: string) => page.evaluate(async (tid) => (await (await fetch(`/api/inbox/threads/${tid}`)).json()) as ThreadRead, id);
 /**
  * A press that answered is ONE message from the person: the answer (its picks), with one quiet line that it was
- * pressed in the page. The press's own row ("… · answered …") is not drawn beside it.
+ * pressed in the page, naming the picks (also when a Send carried them). The press's own row ("… · answered …") is not drawn beside it.
  */
 async function expectOneAnswer(page: Page, label: string, picks: string): Promise<void> {
   const answer = page.locator('[data-message-article]', { has: page.locator('[data-pressed-in-page]') });
   await expect(answer).toHaveCount(1);
-  await expect(answer.locator('[data-pressed-in-page]')).toHaveText(`Sent from the page: ${label}`);
+  await expect(answer.locator('[data-pressed-in-page]')).toHaveText(`Sent from the page: ${picks}`);
   await expect(answer).toContainText(picks);
   await expect(page.getByText(`${label} · answered`)).toHaveCount(0);
 }
@@ -735,7 +735,7 @@ test("answers: typed spaces never answer when the page moves the focus to its bu
     // One answer, drawn with its quiet line; the four plain presses keep their own rows.
     const answer = page.locator('[data-message-article]', { has: page.locator('[data-pressed-in-page]') });
     await expect(answer).toHaveCount(1);
-    await expect(answer.locator('[data-pressed-in-page]')).toHaveText('Sent from the page: ok');
+    await expect(answer.locator('[data-pressed-in-page]')).toHaveText('Sent from the page: Wait for the batch');
     await expect(answer).toContainText('Wait for the batch');
     await expect(page.getByText('ok · answered nothing: click it to answer')).toHaveCount(4);
     read = await threadOf(page, world.sent.thread_id as string);

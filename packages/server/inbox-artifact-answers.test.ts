@@ -11,7 +11,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { ARTIFACT_PRESSED_IN_PAGE_LINE, artifactActionsShownLines, readArtifactAction } from "@plannotator/core/artifact-action";
+import { ARTIFACT_PRESSED_IN_PAGE_LINE, artifactActionsShownLines, artifactPageWords, readArtifactAction } from "@plannotator/core/artifact-action";
 import { inboxBodyForAgent } from "@plannotator/shared/inbox/uploads";
 import { answerForPress } from "./inbox-artifact-answers";
 import { agentMessage, agentMessageLine, inboxFullReadLines } from "./inbox-mcp-read";
@@ -183,6 +183,16 @@ describe("a press that answers", () => {
     const typed = w.store.sendReply(page.id, { words: "Thanks", questions: [], idempotency_key: "typed-1" }).reply;
     expect(inboxBodyForAgent(typed)).not.toContain(ARTIFACT_PRESSED_IN_PAGE_LINE);
     expect(agentMessage(typed as never).pressed_in_page).toBeUndefined();
+  });
+
+  test("a page's own Send that carried the answer: the person's line names what it answered, never the button", async () => {
+    const w = world();
+    const line = async (pageId: string, answers: unknown) => artifactPageWords(w.store.message(stamp(await w.row(pageId, act(answers, { action: "send", label: "Send" })))!.message!)!);
+    const page = w.send(`${ASK}\n\n${MULTI}\n\n${PAGE}`);
+    expect(await line(page.id, { question: w.question(page.id).key, pick: "Ship now", note: "Crop it" })).toBe("Sent from the page: Ship now");
+    expect(await line(page.id, { question: "Which checks should run again?", pick: ["lint", "e2e-webkit"] })).toBe("Sent from the page: e2e-webkit, lint");
+    const items = w.send(`:::action\n- [ ] Rotate the key\n:::\n\n${PAGE}`, "Keys");
+    expect(await line(items.id, { item: w.question(items.id, "action").key, result: "cant", note: "No access" })).toBe("Sent from the page: Can't do it");
   });
 
   test("a retry after the Inbox stopped between the press and its answer writes the answer then, once", async () => {
