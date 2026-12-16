@@ -67,7 +67,7 @@ export interface CoordinatorOverview {
   chat: string;
   ended_at: string | null;
   agent: { host: string | null; doing: string | null } | null;
-  /** How many of its threads are in each state, the ones marked done too; `quiet` counts those among them it put in Quiet. Null: not known. */
+  /** How many of its threads are in each state, the ones marked done too; `quiet` counts those it put in Quiet, in no other count unless they need the person. Null: not known. */
   threads: Record<string, number> | null;
   goals: { open: number; "in-progress": number; complete: number } | null;
   reminders: number;
@@ -90,7 +90,7 @@ export function overviewOf(c: InboxCoordinator, input: { name: string | null; ag
   const counts: Record<string, number> = { ...Object.fromEntries([...COORDINATOR_STATES, "done"].map((state) => [state, 0])), quiet: 0 };
   for (const t of input.threads) {
     const state = stateOf(t, input.now);
-    counts[state] = (counts[state] ?? 0) + 1;
+    if (state !== "quiet") counts[state] = (counts[state] ?? 0) + 1;
     if (inListState(t, "quiet", input.now)) counts.quiet! += 1;
   }
   return {

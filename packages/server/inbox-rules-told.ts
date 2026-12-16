@@ -16,7 +16,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { INBOX_NOTE_AGENT_IDS, INBOX_PROMPT_HOSTS, type InboxMcpTier } from "@plannotator/core/inbox-types";
-import { inboxAgentWords, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText, inboxReminderWithRules, INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE } from "@plannotator/shared/inbox/connection";
+import { inboxAgentWords, inboxCoordinatorRulesText, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText, inboxReminderWithRules, INBOX_RULES_LEAD, INBOX_RULES_MORE_LINE } from "@plannotator/shared/inbox/connection";
 import { INBOX_RULES_CHANGED_LINE, INBOX_RULES_CLEARED_LINE } from "@plannotator/shared/inbox/dont-ask";
 import { inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
 
@@ -25,13 +25,24 @@ export function inboxRulesChangedParagraph(rules: string | null): string {
   return rules ? `${INBOX_RULES_CHANGED_LINE}\n${INBOX_RULES_LEAD}\n${rules}` : INBOX_RULES_CLEARED_LINE;
 }
 
-/** The rules a session of `host` reads: its own slot's when it has one, else the shared ones; none while code review only. */
-export function inboxRulesFor(config: unknown, host: string | null): string | null {
+/**
+ * The rules a session of `host` reads: its own slot's when it has one, else the shared ones; none while code review only.
+ * `coordinating`: a coordinator's chat agent now, by the Inbox's own record. It alone also gets the rules only for coordinators.
+ */
+export function inboxRulesFor(config: unknown, host: string | null, coordinating = false): string | null {
   const words = inboxAgentWords(config && typeof config === "object" ? (config as { inboxReviewOnly?: unknown }) : null);
   if (!words.personText) return null;
   const own = host && (INBOX_PROMPT_HOSTS as readonly string[]).includes(host) ? host : "shared";
   // `shared` is no host: inboxReminderRulesText then reads `prompts.inbox.rules` alone.
-  return inboxReminderRulesText(config, own);
+  const everyone = inboxReminderRulesText(config, own);
+  if (!coordinating) return everyone;
+  return [everyone, inboxCoordinatorRulesText(config, own)].filter((rules) => rules !== null).join("\n") || null;
+}
+
+/** The rules only for coordinators, as a coordinator of `host` reads them under its wakes; null: none, or code review only. */
+export function inboxCoordinatorRulesFor(config: unknown, host: string | null): string | null {
+  const words = inboxAgentWords(config && typeof config === "object" ? (config as { inboxReviewOnly?: unknown }) : null);
+  return words.personText ? inboxCoordinatorRulesText(config, host ?? "shared") : null;
 }
 
 /** A small JSON file read and written whole (written by rename, so a crash leaves the old one). */
@@ -102,6 +113,11 @@ export interface RulesToldOptions {
   /** Whether `session` wrote in the Inbox before `at` (it was running then). */
   wroteBefore?: (session: string, at: string) => boolean;
   now?: () => string;
+  /**
+   * Whether `session` is a coordinator's chat agent now, by the Inbox's own record (never by what the session says).
+   * Only then do its rules include those only for coordinators; once it is not, it is told its rules without them.
+   */
+  coordinating?: (session: string) => boolean;
 }
 
 export function createRulesTold(loadConfig: () => unknown, options: RulesToldOptions = {}) {
@@ -116,20 +132,23 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
   const persist = () => disk?.save(saved);
   if (kept && kept.length < Object.keys(read.sessions).length) persist();
   /** The item that carried each session's last paragraph, and that paragraph: handed out again, it carries it again. */
-  const carried = new Map<string, { carrier: string; text: string }>();
+  const carried = new Map<string, { carrier: string; text: string; coordinating: boolean }>();
   /** Each polling session's last word on whether its wakes' words carry the paragraph (INBOX_RULES_CHANGED_POLL_FIELD). */
   const carriesBy = new Map<string, boolean>();
 
-  const rulesFor = (host: string | null) => {
+  const coordinates = (session: string | null) => session !== null && options.coordinating?.(session) === true;
+  /** The rules `host` sessions have; with a `session` that coordinates now, the coordinators' too. */
+  const rulesFor = (host: string | null, session: string | null = null) => {
     const config = loadConfig();
-    // Any change of any slot, a hand edit too, moves the time the rules last changed.
+    // Any change of any slot, a hand edit too, moves the time the rules last changed. Not one of the coordinators'
+    // rules: for a session met first after it, nothing changed.
     const all = hashOf(JSON.stringify(INBOX_PROMPT_HOSTS.map((h) => inboxRulesFor(config, h)).concat(inboxRulesFor(config, null))));
     if (all !== saved.all) {
       if (saved.all !== null) saved.changed_at = now();
       saved.all = all;
       persist();
     }
-    return inboxRulesFor(config, host);
+    return inboxRulesFor(config, host, coordinates(session));
   };
   /** Written only when it changes what the file says. */
   const set = (session: string, told: { host: string | null; hash: string }) => {
@@ -140,7 +159,8 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
   };
   /**
    * The session's record; met for the first time, it read the rules as they are now, unless it wrote before they
-   * changed, or its reminder had no room for them all: then its first wake or tool result carries them.
+   * changed, or its reminder had no room for them all: then its first wake or tool result carries them. What it read is
+   * never the coordinators' rules, so a coordinator's first one carries those.
    */
   const met = (session: string, host: string | null, cloud = false, tier?: InboxMcpTier): Told => {
     const held = saved.sessions[session];
@@ -163,7 +183,7 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
      * Its tool results in that run then carry only a change made after the wake.
      */
     wake(session: string): string {
-      const rules = rulesFor(null);
+      const rules = rulesFor(null, session);
       set(session, { host: null, hash: hashOf(rules) });
       return rules ? `${INBOX_RULES_LEAD}\n${rules}` : "";
     },
@@ -173,9 +193,9 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
      */
     saving(session: string, host: string | null): () => void {
       const at = met(session, host);
-      const before = hashOf(rulesFor(host ?? at.host));
+      const before = hashOf(rulesFor(host ?? at.host, session));
       return () => {
-        if (saved.sessions[session]?.hash === before) set(session, { host: host ?? at.host, hash: hashOf(rulesFor(host ?? at.host)) });
+        if (saved.sessions[session]?.hash === before) set(session, { host: host ?? at.host, hash: hashOf(rulesFor(host ?? at.host, session)) });
       };
     },
     /**
@@ -185,15 +205,17 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
      */
     paragraph(session: string, host: string | null, carrier: string | null, options: { cloud?: boolean; tier?: InboxMcpTier } = {}): string {
       const again = carried.get(session);
-      if (carrier !== null && again?.carrier === carrier) return again.text;
+      const coordinating = coordinates(session);
+      // Not the same words once it stopped, or began, to coordinate meanwhile: they are its other rules.
+      if (carrier !== null && again?.carrier === carrier && again.coordinating === coordinating) return again.text;
       // A wake to a session whose polls do not say they carry it: left untold, for its next Inbox tool result.
       if (carrier !== null && carriesBy.get(session) === false) return "";
       const at = met(session, host, options.cloud, options.tier);
-      const rules = rulesFor(host ?? at.host);
+      const rules = rulesFor(host ?? at.host, session);
       if (at.hash === hashOf(rules)) return "";
       const text = inboxRulesChangedParagraph(rules);
       set(session, { host: host ?? at.host, hash: hashOf(rules) });
-      if (carrier !== null) carried.set(session, { carrier, text });
+      if (carrier !== null) carried.set(session, { carrier, text, coordinating });
       return text;
     },
   };

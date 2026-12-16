@@ -65,6 +65,15 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
   ].join("\n");
 }
 
+/**
+ * The person's rules only for coordinators, in their words, under each wake its chat's agent gets as their coordinator
+ * (their words, the watch's notes, the switch that gave it the chat): no session start carries them, so this is what
+ * keeps them after a compacted context, a resume or a change. Added as the wake is worded, never stored in a message.
+ */
+export function coordinatorRulesLines(rules: string | null): string {
+  return rules ? `[The person's rules for you as their coordinator. Follow them while you coordinate from this chat.]\n${rules}` : "";
+}
+
 interface CoordinatorSetup {
   projects: readonly string[] | null;
   opens?: readonly string[];

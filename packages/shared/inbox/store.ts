@@ -17,7 +17,7 @@ import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { inboxDecisionExcerpt, orderInboxDecisions, type InboxDecisionCandidate } from "./decisions";
-import { isShipItReaction, shipItOn } from "@plannotator/core/inbox-ship-it";
+import { shipItOn } from "@plannotator/core/inbox-ship-it";
 import {
   checkInboxAnswer,
   composeInboxReaskBody,
@@ -1044,6 +1044,8 @@ export class InboxStore {
   private readonly switchNotes = new Map<string, string[]>();
   /** Whether an agent's message in this thread is another agent's in a coordinator's chat (`InboxMessage.coordinator_guest`); set by the server. */
   private coordinatorGuest: (threadId: string, by: { host: string | null; session: string; reply_to: string | null }) => boolean = () => false;
+  /** Whether a coordinator coordinates no more (`coordinator_note.coordinator`): the Inbox's waiting notes to it go to nobody. Set by the server. */
+  private coordinatorOver: (coordinatorId: string) => boolean = () => false;
   /** Switches still starting when a message written before them was sent on to another agent: that agent has the chat (`coordinatorSwitchOvertaken`). In memory: the server cancels them at once. */
   private readonly switchesOvertaken = new Set<string>();
   /** Each routine's newest run divider that carries a launch and is not the thread's root (the root's is in launchedRootIds), by thread. */
@@ -4037,6 +4039,10 @@ export class InboxStore {
     this.coordinatorGuest = guest;
   }
 
+  setCoordinatorOver(over: (coordinatorId: string) => boolean): void {
+    this.coordinatorOver = over;
+  }
+
   /**
    * The person gives a coordinator's chat to another agent (server inbox-coordinator-switch.ts): the note that tells it
    * to catch up. `launch`: a new agent, started from this note (`to` is then its placeholder); the chat moves when the
@@ -4362,9 +4368,7 @@ export class InboxStore {
       if (!ack || ack.settled_seq != null || Date.parse(ack.at) + afterMs > now) continue;
       // A reaction on its own is sent, unless the agent asked a question inside its window (as a 👍 on the latest
       // message is not sent once the agent wrote again): no "go" reaches an agent whose question is open.
-      // A Ship it reaction: the instruction went instead (or had already), never its own words, even after a Stop.
-      const shipping = isShipItReaction(ack.reaction) ? "shipping" : null;
-      const notSent = shipping ?? (ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message));
+      const notSent = (ack.standalone ? (this.questionWaits(message.thread_id) ? "wrote_again" : null) : this.ackNotSentReason(message));
       if (notSent) {
         const at = this.stamp();
         const settled: InboxMessage = { ...message, ack: { ...ack, settled_seq: this.seq + 1, settled_at: at, note_id: null, not_sent: notSent } };
@@ -8844,7 +8848,7 @@ export class InboxStore {
     // A coordinator's chat given to another agent: a switch a later one replaced, and the watch's notes to its former
     // agent, go to nobody (the new agent reads the threads itself as it catches up).
     if (message.coordinator_note?.kind === "switch" && this.switchReplaced(message)) return false;
-    if (message.coordinator_note?.kind === "watch" && this.switchedSince(message)) return false;
+    if (message.coordinator_note?.kind === "watch" && (this.switchedSince(message) || this.coordinatorOver(message.coordinator_note.coordinator))) return false;
     // A Tidy note in a thread other than the one carrying the session's wake is never delivered.
     if (message.tidy && !message.tidy.wake) return false;
     // A 👍 taken back before it went is never delivered.
