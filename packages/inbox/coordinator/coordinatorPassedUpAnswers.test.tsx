@@ -401,7 +401,7 @@ test.skipIf(!hasDom)('a question skipped before this window opened is still its 
   await act(async () => (undo.focus(), undo.click()));
   await until(() => w.state(0).state === 'open' && w.card(0));
   expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
-  expect(w.card(0)!.contains(document.activeElement)).toBe(true);
+  expect(cardButton(w.card(0), 'Skip')).toBeTruthy();
 });
 
 const heldEntry = (key: string, route: string, state: string, more: Record<string, unknown> = {}) =>

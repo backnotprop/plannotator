@@ -273,6 +273,9 @@
 /* No second frame around the worker's own card. */
 .ib-co-pu { min-width: 0; margin: 8px 0 4px; }
 .ib-co-pu-card { min-width: 0; max-width: 640px; }
+/* The thread's head over a card drawn alone; in the chat its card keeps both edges on the chat's column. */
+.pn-inbox .ib-co-pu.ib-qo-group { margin-top: 10px; padding-top: 0; border-top: 0; }
+.pn-inbox .ib-co-pu .ib-qo-cards { padding-left: 0; }
 /* The foot's list of comments opens over the card and what is above it, as the reply box's does over its thread:
    Viewer draws itself at z-50, so each card's body stacks by itself, and an open list lifts its whole card. */
 .ib-co-pu-card .ib-body { isolation: isolate; }

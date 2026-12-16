@@ -2541,11 +2541,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     return out;
   };
 
-  const sentAt = (replyId: string | null): string | null => {
-    const reply = replyId ? thread.messages.find((m) => m.id === replyId) : undefined;
-    return reply ? reply.created_at : null;
-  };
-
   const optionMessage = pictureTab && optionSet && thread.messages.find((m) => m.id === optionSet.messageId);
   const optionQuestion = optionMessage && optionMessage.questions?.find((q) => q.key === optionSet?.questionKey);
   const optionAnswer = optionMessage && optionQuestion ? answersOf(optionMessage).get(optionQuestion.key) : undefined;

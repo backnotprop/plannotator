@@ -119,7 +119,7 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
   );
 }
 
-function QuestionCard({ message, q, held, line, onSent, onOpen }: { message: InboxMessageWire; q: InboxQuestion; held: HeldThread; line: CoordinatorLine | null; onSent: () => void; onOpen: Open }) {
+function QuestionCard({ message, q, held, onSent, onOpen }: { message: InboxMessageWire; q: InboxQuestion; held: HeldThread; onSent: () => void; onOpen: Open }) {
   const thread = held.thread;
   // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and its Send takes it.
   const here = usePassedUpAnswersHere();
@@ -264,12 +264,11 @@ function PermissionItem({ message, machine, thread, onSent }: { message: InboxMe
 export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
   const { held, failed, retry, client } = useWorkerThread(item, line?.row.last_at ?? null);
   const marks = useCoordinatorMarks(item.thread_id);
-  const here = usePassedUpAnswersHere();
   const now = viewOf(item, held, failed);
   // Skipped and its agent not told: the card stays, as in its thread (Unskip, a note, its Send).
   const view: View = now.kind === 'folded' && now.skipped && held ? { kind: 'waiting', held, message: now.message, q: now.skipped } : now;
   const foldRef = useRef<HTMLButtonElement | null>(null);
-  const boxRef = useRef<HTMLElement | null>(null);
+  const boxRef = useRef<HTMLDivElement | null>(null);
   const hadFocus = useRef(false);
   const folded = view.kind === 'folded';
   useEffect(() => {
@@ -325,13 +324,13 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
       );
     case 'waiting':
       return (
-        <article ref={boxRef} className="ib-co-pu ib-qo-group" data-co-passed-up={item.id} data-co-passed-up-state="waiting" aria-label={`${agentName(view.message.author)}, ${whenTime(view.message.created_at)}`} {...marks}>
+        <div ref={boxRef} className="ib-co-pu ib-qo-group" data-co-passed-up={item.id} data-co-passed-up-state="waiting" {...marks}>
           {/* The thread's own head over a card drawn alone (its "Only the questions"), naming the thread here. */}
           <QuestionGroupHead message={view.message} shown={`${agentName(view.message.author)} · ${line ? titleOf(line.row) : 'its thread'}`} onJump={() => onOpen(item.thread_id)} />
           <div className="ib-qo-cards">
-          {item.permission ? <PermissionItem message={view.message} machine={item.machine} thread={view.held.thread} onSent={onSent} /> : view.q ? <QuestionCard message={view.message} q={view.q} held={view.held} line={line} onSent={noteFocus} onOpen={onOpen} /> : <PlanItem message={view.message} thread={view.held.thread} onOpen={onOpen} onSent={onSent} />}
+          {item.permission ? <PermissionItem message={view.message} machine={item.machine} thread={view.held.thread} onSent={onSent} /> : view.q ? <QuestionCard message={view.message} q={view.q} held={view.held} onSent={noteFocus} onOpen={onOpen} /> : <PlanItem message={view.message} thread={view.held.thread} onOpen={onOpen} onSent={onSent} />}
           </div>
-        </article>
+        </div>
       );
   }
 }
