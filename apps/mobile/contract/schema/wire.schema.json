@@ -171,7 +171,8 @@
         "one_choice_only",
         "unknown_choice",
         "unknown_item",
-        "unknown_question"
+        "unknown_question",
+        "unreadable"
       ],
       "x-open": true,
       "x-source": "packages/core/artifact-action.ts"
@@ -6988,7 +6989,8 @@
                     "type": "string",
                     "enum": [
                       "changed",
-                      "moved"
+                      "moved",
+                      "unreadable"
                     ],
                     "x-open": true
                   },
