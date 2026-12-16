@@ -140,9 +140,7 @@ function draw(head: HTMLElement, fit: readonly PhoneHeadStep[]): void {
 export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null {
   if (head.getBoundingClientRect().width <= 0) return null;
   head.removeAttribute('data-subject-off');
-  // A title's face (thread/phoneFace.ts) stays where it is: the way back keeps its label, and the title gives up the room.
-  const face = head.querySelector(':scope > [data-title-face]') !== null;
-  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null).filter((fit) => !face || !fit.includes('back'));
+  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null);
   const tryEach = (withSubject: boolean) =>
     fits.find((candidate) => {
       draw(head, candidate);
@@ -150,10 +148,10 @@ export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null
       return phoneHeadFits(withSubject ? measured : { ...measured, subject: null });
     });
   // No way leaves the subject room: it is not drawn, and the controls keep the most they can ("Inbox" whole).
-  const fit = tryEach(true) ?? (face ? undefined : tryEach(false)) ?? fits[fits.length - 1]!;
+  const fit = tryEach(true) ?? tryEach(false) ?? fits[fits.length - 1]!;
   draw(head, fit);
   const subject = subjectOf(head);
-  head.toggleAttribute('data-subject-off', !face && subject !== null && !subjectHasRoom(subject.getBoundingClientRect().width, floorOf(subject)));
+  head.toggleAttribute('data-subject-off', subject !== null && !subjectHasRoom(subject.getBoundingClientRect().width, floorOf(subject)));
   return fit;
 }
 
