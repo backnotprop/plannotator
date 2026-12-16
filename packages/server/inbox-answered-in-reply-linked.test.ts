@@ -95,9 +95,9 @@ describe("answered in the person's reply, on a linked computer's thread", () => 
     const client = new Client({ name: "inbox-answered-linked-test", version: "1.0.0" });
     await client.connect(new StreamableHTTPClientTransport(new URL(`${at(server.port)}/mcp`)));
     clients.push(client);
-    return async (args: Json) => {
+    return async (args: Json, refused = false) => {
       const result = await client.callTool({ name: "send_message", arguments: { agent_session: "ses_studio", agent_host: "claude-code", ...args } });
-      expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
+      expect(!!result.isError, JSON.stringify(result.content)).toBe(refused);
       return { structured: result.structuredContent as Json, text: (result.content as { text: string }[]).map((c) => c.text).join("\n") };
     };
   };
@@ -115,23 +115,31 @@ describe("answered in the person's reply, on a linked computer's thread", () => 
         const open = await agent(owner);
         const thread = (await open({ agent_session: `ses_owner_${owner.port}`, project_path: project, body: "The export screen." })).structured.thread_id;
         const call = await agent(sender);
-        const send = (args: Json) => call({ agent_session: `ses_ask_${sender.port}`, ...args });
+        const send = (args: Json, refused = false) => call({ agent_session: `ses_ask_${sender.port}`, ...args }, refused);
         const body = ":::question\nWhere should the Export button go?\n\n- [ ] Top\n- [ ] Bottom\n\nRecommended: Top\n:::";
         const { text, structured } = await send({ body, reply_to: thread });
         const id = structured.message_id;
         const ref = `${id}/${structured.questions[0].key}`;
         expect(owner.store.questionsOf(id)[0]?.state).toBe("open");
-        expect(text).toContain(`supersedes ["${ref}"]`);
+        // The hint names it at the revision it was sent at, so a pick made since cannot be lost.
+        expect(text).toContain(`supersedes ["${ref}@0"]`);
         expect(text).toContain("asks about a screen and shows none");
         // Never both: add pictures to it, and take it back.
         expect(text).not.toContain("take the question back");
         const fixed = await send({
           body: body.replace("- [ ] Top\n- [ ] Bottom", "Shows: ![Today](https://example.com/t.png)\n\n- [ ] Top — ![Top](https://example.com/a.png)\n- [ ] Bottom — ![Bottom](https://example.com/b.png)"),
-          reply_to: id, supersedes: [ref],
+          reply_to: id, supersedes: [`${ref}@0`],
         });
         expect(fixed.structured.superseded).toEqual([ref]);
         expect(fixed.text).not.toContain("asks about a screen");
         expect(owner.store.questionsOf(id)[0]?.state).toBe("superseded");
+        // Picked on its owner before the resend arrives: refused from either computer, and the pick stays.
+        const again = await send({ body, reply_to: thread });
+        const asked = owner.store.questionsOf(again.structured.message_id)[0]!;
+        owner.store.savePicks(asked.message_id, [{ key: asked.key, revision: asked.revision, answer: { v: 1, key: asked.key, kind: "single", prompt: asked.prompt, selected: ["Top"] } }]);
+        const late = await send({ body, reply_to: asked.message_id, supersedes: [`${asked.message_id}/${asked.key}@0`] }, true);
+        expect(late.text).toContain("the person has picked an answer to it since you asked");
+        expect(owner.store.questionsOf(asked.message_id)[0]?.state).toBe("picked");
       }
     } finally {
       studio.stop();

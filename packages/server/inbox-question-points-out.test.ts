@@ -112,15 +112,15 @@ test("a gap in a row of picture choices is named in any language; the plain firs
   expect(missing(pick("Wohin mit dem Export-Knopf?"))).toEqual([]);
 });
 
-test("the hint resends only if pictures are added and the card is still open with no pick, with ids the send takes", () => {
+test("the hint resends only if pictures are added, naming the question at the revision it was sent at", () => {
   const [q] = questionsWithoutPictures(pick(WHERE));
   const text = questionsWithoutPicturesText("msg_1", [q!]);
   expect(text).toContain("If you add pictures (");
-  expect(text).toContain(`and read_thread still shows it open with no pick, resend with reply_to "msg_1" and supersedes ["msg_1/${q!.question}"]`);
-  // A resend replaces the card: a pick on it is lost, and an answered one stays beside an open copy.
-  expect(text).toContain("once the person has picked or answered, send the pictures as a reply instead");
+  // Named at the revision it was sent at: once the person picks or answers, the server refuses the resend.
+  expect(text).toContain(`resend with reply_to "msg_1" and supersedes ["msg_1/${q!.question}@0"]`);
+  expect(text).toContain("if the person has picked or answered by then, that is refused and nothing is lost: send the pictures as a reply instead");
   const [gap] = questionsWithoutPictures(pick(WHERE, [], [A, "- [ ] Middle", B]));
-  expect(questionsWithoutPicturesText("msg_1", [gap!])).toContain("If you add it and read_thread still shows it open with no pick");
+  expect(questionsWithoutPicturesText("msg_1", [gap!])).toContain(`If you add it, resend with reply_to "msg_1" and supersedes ["msg_1/${gap!.question}@0"]`);
   expect(questionsWithoutPicturesText("msg_1", [])).toBe("");
 });
 

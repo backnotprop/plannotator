@@ -203,11 +203,13 @@ export function questionsAboutLooks(body: string): string[] {
 export function questionsWithoutPicturesText(messageId: string, list: readonly QuestionWithoutPictures[]): string {
   return list
     .map(({ question, prompt, choices }) => {
-      // A resend replaces the card: a pick on it is lost, and an answered one stays beside a new open copy. So only while it is open and unpicked.
-      const resend = `and read_thread still shows it open with no pick, resend with reply_to "${messageId}" and supersedes ["${messageId}/${question}"]; once the person has picked or answered, send the pictures as a reply instead`;
+      // A resend replaces the card: a pick on it would be lost, and an answered one would stand beside a new open copy.
+      // `@0` (the revision it was sent at) makes the server refuse the resend once the person has touched it, however
+      // late the agent checked; the words say what to do then.
+      const resend = `resend with reply_to "${messageId}" and supersedes ["${messageId}/${question}@0"]; if the person has picked or answered by then, that is refused and nothing is lost: send the pictures as a reply instead`;
       return choices.length > 0
-        ? ` "${prompt}": ${choices.map((label) => JSON.stringify(label)).join(", ")} ${choices.length === 1 ? "has" : "have"} no picture between choices that do. If you add ${choices.length === 1 ? "it" : "them"} ${resend}.`
-        : ` "${prompt}" asks about a screen and shows none. If you add pictures (\`Shows: ![Today](path)\` when there is a screen today and \`- [ ] Label — ![Result](path) what changes\` per choice, or \`Where:\` / \`Before:\` / \`After:\` per changed place) ${resend}.`;
+        ? ` "${prompt}": ${choices.map((label) => JSON.stringify(label)).join(", ")} ${choices.length === 1 ? "has" : "have"} no picture between choices that do. If you add ${choices.length === 1 ? "it" : "them"}, ${resend}.`
+        : ` "${prompt}" asks about a screen and shows none. If you add pictures (\`Shows: ![Today](path)\` when there is a screen today and \`- [ ] Label — ![Result](path) what changes\` per choice, or \`Where:\` / \`Before:\` / \`After:\` per changed place), ${resend}.`;
     })
     .join("");
 }
