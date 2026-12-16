@@ -163,6 +163,13 @@ export function useCoordinators(): CoordinatorsState {
   return useSyncExternalStore(subscribe, () => state, () => OFF);
 }
 
+export function usePendingSetup(threadId: string | null) {
+  return useSyncExternalStore(subscribe, () => {
+    const chat = threadId ? state.byChat.get(threadId) : null;
+    return chat?.welcome === 'pending' ? chat : null;
+  }, () => null);
+}
+
 export const isCoordinatorChat = (thread: string | null | undefined) => !!thread && state.byChat.has(thread);
 
 /** The coordinator, not ended, whose chat is this thread. */
