@@ -155,7 +155,7 @@ for (const each of ['grouped', 'list'] as const) {
         const box = el.getBoundingClientRect();
         const at = document.elementFromPoint(box.left + 40, box.top + box.height / 2)?.closest('.ib-group > [data-row]') ?? null;
         (window as unknown as { __watch: Element | null }).__watch = at;
-        return at?.getAttribute('data-row') ?? null;
+        return at ? { id: at.getAttribute('data-row'), top: at.getBoundingClientRect().top } : null;
       });
       expect(row).not.toBeNull();
       await filled();
@@ -164,8 +164,8 @@ for (const each of ['grouped', 'list'] as const) {
       const down = seen.filter((f) => f.top > 0);
       expect(down.length).toBeGreaterThan(0);
       expect(down.filter((f) => f.blank)).toEqual([]);
-      // The row watched never moved, frame by frame, while the rest came in.
-      const tops = seen.map((f) => f.watched).filter((t): t is number => t !== null);
+      // The row watched never moved, frame by frame, while the rest came in (on a fast machine, in a frame or two).
+      const tops = [row!.top, ...seen.map((f) => f.watched).filter((t): t is number => t !== null)];
       expect(tops.length).toBeGreaterThan(1);
       expect(Math.max(...tops) - Math.min(...tops)).toBeLessThanOrEqual(1);
     });
@@ -186,7 +186,7 @@ for (const each of ['grouped', 'list'] as const) {
       const seen = await frames();
       expect(seen.filter((f) => f.top > 0 && f.blank)).toEqual([]);
       const tops = seen.map((f) => f.watched).filter((t): t is number => t !== null);
-      expect(tops.length).toBeGreaterThan(1);
+      expect(tops.length).toBeGreaterThan(0);
       expect(Math.max(...tops, at.top) - Math.min(...tops, at.top)).toBeLessThanOrEqual(1);
     });
 
