@@ -183,6 +183,8 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   let now = { on: false, fill: false, open: null as string | null, paused: false };
   /** A computer's fill is done: every row a run gets is drawn at once from now on. */
   let filled = false;
+  /** Rows a computer's list draws in its first commit too (`PhoneRowMount.first`). */
+  let firsts: ReadonlySet<string> = new Set();
   let perRow = START_MS_PER_ROW;
   let lastStep = -Infinity;
   let frame = 0;
@@ -377,6 +379,12 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
     get filled() {
       return filled;
     },
+    get firsts() {
+      return firsts;
+    },
+    setFirsts(ids: Iterable<string>) {
+      firsts = new Set(ids);
+    },
     set(next: typeof now) {
       now = next;
     },
@@ -480,10 +488,14 @@ function Run({ driver, name, items, idOf, draw, seed, carry, keep, fill, open }:
   const ids = items.map(idOf);
   // Not cut to the rows there are now: a run shorter than its count draws the rows that come later, up to it.
   const first = () => markOf(Math.max(FIRST_ROWS, keep ? (driver.kept.get(name) ?? 0) : 0, carry), ids);
-  // A computer's run: its first rows and the open thread's (and `AROUND` past it) until the fill is done, then every row.
+  // A computer's run: its first rows and the open thread's (and `AROUND` past it), and the rows it was given to draw
+  // first (`first`), until the fill is done; then every row.
   const opening = () => {
     if (driver.filled) return markOf(Math.max(FIRST_ROWS, ids.length), ids);
-    const at = open ? ids.indexOf(open) : -1;
+    let at = -1;
+    ids.forEach((id, i) => {
+      if (id === open || driver.firsts.has(id)) at = i;
+    });
     return markOf(Math.max(FIRST_ROWS, carry, at < 0 ? 0 : at + 1 + AROUND), ids);
   };
   const [mark, setMark] = useState<Mark>(() => (seed ? markOf(Math.max(FIRST_ROWS, ids.length), ids) : fill ? opening() : first()));
@@ -535,6 +547,11 @@ function Rest({ rows }: { rows: number }) {
 export interface PhoneRowMount {
   /** The run's rows, `key` naming the run (a group's id, `list`): on a phone a `Run` that grows, else every row. */
   rows<T>(key: string, items: readonly T[], idOf: (item: T) => string, draw: (item: T) => ReactNode): ReactNode;
+  /**
+   * Rows a computer's list draws in its first commit too, with the first rows (a list read from its drawn cells, as the
+   * counts' column is fitted, needs them there). Called while the list renders, before its runs render.
+   */
+  first(ids: Iterable<string>): void;
 }
 
 export function usePhoneRowMount({ body, on, open, paused, scope, view, filter = '', picks }: {
@@ -611,6 +628,9 @@ export function usePhoneRowMount({ body, on, open, paused, scope, view, filter =
   }, [body, on, driver]);
 
   return {
+    first(ids) {
+      driver.setFirsts(ids);
+    },
     rows(key, items, idOf, draw) {
       asked.push(key);
       // Runs are asked for in the order they are drawn: each takes what the runs above it leave of `carry`.
