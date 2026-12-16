@@ -3,7 +3,6 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
-import { startTransition, useOptimistic } from 'react';
 import { tabDetails } from '../similarNames';
 import { titleOf } from '../components/rowParts';
 import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
@@ -45,14 +44,26 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   capacity: TabCapacity;
   details?: ReadonlyMap<string, string>;
 }) {
-  const [pending, setPending] = useState<{ name: string; open: () => void; href: string } | null>(null);
+  const [pending, setPending] = useState<{ name: string; open: () => void; href: string; returning?: boolean } | null>(null);
   useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: window.location.href }), []);
   useLayoutEffect(() => {
     if (!pending) return;
-    return afterPaint(() => {
+    const cancel = afterPaint(() => {
       setPending(null);
       if (window.location.href === pending.href) pending.open();
     });
+    // Escape before the file is up takes the press back. Without this it would reach the thread and close the chat.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPending(null);
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      cancel();
+      window.removeEventListener('keydown', escape, true);
+    };
   }, [pending]);
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
@@ -60,12 +71,18 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   return <SpaceTabs {...props} active={selected} tabs={dockTabs(shown, selected, capacity, details)}
     onOpen={id => {
       if (pending && id === key) return;
+      // Reopening a kept file can take a layout pass too. Keep the same
+      // cancellation window as a fresh press until the route takes over.
+      if (id === key && active !== key) {
+        const tab = strip.find(t => t.key === key);
+        if (tab) return setPending({ name: tab.label, open: () => onOpen(key), href: window.location.href, returning: true });
+      }
       setPending(null);
       onOpen(id);
     }}
     onClose={id => {
       setPending(null);
-      if (!pending || id !== key) onClose?.(id);
+      if (!pending || pending.returning || id !== key) onClose?.(id);
     }} />;
 }
 
@@ -226,21 +243,14 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     const line = lines.byId.get(key);
     return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
   }));
-  const selectedTab = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
-  const [active, select] = useOptimistic(selectedTab);
+  const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
   const openTab = (key: string) => {
     if (key === THREADS) {
       // Return from the Asks section in one press. Returning from a worker tab keeps the list's place.
       if (active === THREADS) dock.current?.querySelector('.ib-co-scroll')?.scrollTo?.({ top: 0 });
       return show(null);
     }
-    if (key === `${FILE}chat`) {
-      // Select the tab first. Revealing a large document may take a layout pass.
-      return startTransition(() => {
-        select(key);
-        chatFile?.show();
-      });
-    }
+    if (key === `${FILE}chat`) return chatFile?.show();
     if (key.startsWith(FILE)) {
       const owner = key.slice(FILE.length);
       const file = workerFiles.get(owner);

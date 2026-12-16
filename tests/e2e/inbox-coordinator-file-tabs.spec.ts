@@ -314,6 +314,24 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await threadTab(page, 'threads').click();
     await expect(dock(page).locator('[data-co-row]').first()).toBeVisible();
     await expect(tabs.locator('[data-html-annotate-toggle]')).toHaveCount(0);
+
+    // Interrupt the first selected frame before the expensive file can take
+    // over. No sleep or assumption about how fast a particular browser is.
+    for (const input of ['Escape', 'Threads'] as const) {
+      await fileTab(page, 'chat').evaluate((tab, input) => {
+        const observer = new MutationObserver(() => {
+          if (tab.getAttribute('aria-selected') !== 'true') return;
+          observer.disconnect();
+          if (input === 'Escape') tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          else tab.closest('[role="tablist"]')!.querySelector<HTMLElement>('[data-key="threads"]')!.click();
+        });
+        observer.observe(tab, { attributes: true, attributeFilter: ['aria-selected'] });
+      }, input);
+      await fileTab(page, 'chat').click();
+      await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
+      await expect(dock(page).locator('[data-co-row]').first()).toBeVisible();
+      await expect(fileTab(page, 'chat')).toBeVisible();
+    }
     await fileTab(page, 'chat').click();
     await expect(heading).toHaveAttribute('data-edited', 'true');
     await expect(tabs.locator('[data-html-annotate-toggle]')).toBeVisible();
