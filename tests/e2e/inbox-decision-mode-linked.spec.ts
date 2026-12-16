@@ -455,8 +455,6 @@ for (const [name, fromLaptop, phone] of [['computer', false, false], ['linked', 
     await own.addCookies([{ url: window.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
     const on = await own.newPage();
     on.on('pageerror', (error) => errors.push(error.message));
-    // At the left edge the pointer would slide the closed sidebar out.
-    if (!phone) await on.mouse.move(950, 500);
     const mode = on.locator('[data-decision-mode]');
     const choice = (label: string) => mode.locator('[data-question-option]', { hasText: label });
     const press = (label: string) => (phone ? choice(label).tap() : choice(label).click());
@@ -471,6 +469,8 @@ for (const [name, fromLaptop, phone] of [['computer', false, false], ['linked', 
     try {
       const one = (await asks(`Harbor search index, ${name}`)).thread_id;
       await on.goto(window.url);
+      // A pointer at the left edge slides the closed sidebar out.
+      if (!phone) await on.mouse.move(950, 500, { steps: 4 });
       await expect(on.locator(`.ib-lbody [data-thread-id="${one}"]`)).toBeVisible({ timeout: 20_000 });
       await decide(one);
       await on.screenshot({ path: join(shots, `one-1-card-${name}.png`) });

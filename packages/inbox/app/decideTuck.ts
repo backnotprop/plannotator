@@ -6,7 +6,8 @@
 import type { Dispatch, SetStateAction } from 'react';
 import type { InboxToastModel } from '../components/Toast';
 import type { FileRef } from '../fileRefs';
-import { InboxHeldError, inboxApi } from '../api';
+import { InboxHeldError } from '../api';
+import { postTakeBack } from '../data/actions/takeBack';
 import type { DecisionAwayNotice, DecisionSent } from '../decisions/DecisionMode';
 import { TAKE_BACK_LABEL, takeBackRefusal } from '../takeBack';
 import type { Route } from './route';
@@ -69,7 +70,7 @@ export const decideSent =
   ({ replyId, decisionId, agent }: DecisionSent) => {
     const takeBack = async () => {
       try {
-        await inboxApi.takeBack(replyId);
+        await postTakeBack(replyId);
         setDecide((current) => current ?? { ...sitting, tucked: false, start: decisionId, startNonce: sitting.startNonce + 1 });
         showToast({ icon: 'check', lead: 'Taken back', detail: `${agent} never got it` });
       } catch (error) {
