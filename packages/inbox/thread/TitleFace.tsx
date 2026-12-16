@@ -2,7 +2,7 @@
  * The face beside a thread's title in its bar (the owner's pick B, 2026-12-16): the agent the thread belongs to, 30 px
  * beside a 17 px title (inbox.css `.ib-tface`). It stays that agent's while others write; their messages carry their
  * own. The same icon as the messages' (icons.tsx `AuthorMark`) with what theirs carried: the status mark, its hover
- * card, the linked computer's badge, and here the words a screen reader says.
+ * card, the cloud place badge (boat, Conductor), and here the words a screen reader says.
  * An own start's agent draws its letter tile, as its messages would (parts/ownStartMark.tsx). The box is fixed, so a
  * face that loads late or a status that changes moves nothing.
  *
