@@ -1033,7 +1033,7 @@ for (const direction of ['laptop', 'studio']) {
     const report = (i: number) => 'Report ' + i + '. ' + 'Checked the preview against the latest build. '.repeat(50);
     const lead = await say(session, 'History', report(1), undefined, owner, project);
     for (let i = 2; i <= 20; i++) await say(session, 'History', report(i), lead, owner, project);
-    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'History' }, owner);
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: lead, name: 'History', welcome: {} }, owner);
     const view = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
     try {
       await view.addInitScript(() => {
@@ -1041,21 +1041,37 @@ for (const direction of ['laptop', 'studio']) {
           const rows = document.querySelectorAll('[data-co-chat] .ib-message');
           if (!rows.length) return void requestAnimationFrame(sample);
           document.documentElement.dataset.openingRows = String(rows.length);
-          document.documentElement.dataset.firstY = String(rows[0]!.getBoundingClientRect().top);
+          // The linked header and dock can finish loading independently. Observe
+          // the first unread row immediately before and after each history batch.
+          let y = rows[0]!.getBoundingClientRect().top;
+          let count = rows.length;
+          let shift = 0;
+          const track = () => {
+            const visible = document.querySelectorAll('[data-co-chat] .ib-message');
+            const top = visible[0]!.getBoundingClientRect().top;
+            if (visible.length > count) shift = Math.max(shift, Math.abs(top - y));
+            y = top;
+            count = visible.length;
+            if (count < 20) requestAnimationFrame(track);
+            else document.documentElement.dataset.historyShift = String(shift);
+          };
+          requestAnimationFrame(track);
           document.documentElement.dataset.tailReady = String(rows[rows.length - 1]?.textContent?.includes('Report 20.'));
         };
         requestAnimationFrame(sample);
       });
-      await view.goto(reader.url + '#thread=' + lead);
+      await view.goto(reader.url);
+      await view.locator(`[data-coordinator-nav="${made.coordinator.id}"]`).click();
       const rows = view.locator('[data-co-chat] .ib-message');
       const box = view.locator('[data-co-chat] .ib-rbox textarea').first();
       await box.fill('Keep this draft');
       await expect(rows).toHaveCount(20);
-      const opening = await view.locator('html').evaluate(el => el.dataset);
+      await view.waitForFunction(() => document.documentElement.dataset.historyShift !== undefined);
+      const opening = await view.locator('html').evaluate(el => ({ ...el.dataset }));
       expect(Number(opening.openingRows)).toBeLessThan(20);
       expect(opening.tailReady).toBe('true');
       await expect(rows.first()).toContainText('Report 1.');
-      expect(Math.abs((await rows.first().boundingBox())!.y - Number(opening.firstY))).toBeLessThan(2);
+      expect(Number(opening.historyShift)).toBeLessThan(2);
       await expect(box).toHaveValue('Keep this draft');
     } finally {
       await view.close();
