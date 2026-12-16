@@ -1917,13 +1917,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       const article = anchor.id ? articleOf(anchor.id) : null;
       if (article) {
         body.scrollTop += article.getBoundingClientRect().top - anchor.top;
-        // A step of the middle fold: when the thread below is too short to scroll that far, borrow the room it lacks.
-        const room = roomRef.current;
+        const room = roomRef.current; // A step of the middle fold: when the thread below is too short to scroll that far, borrow the room it lacks.
         const short = Math.ceil(article.getBoundingClientRect().top - anchor.top);
         if (anchor.room && room && short > 1) {
           room.style.height = `${room.offsetHeight + short}px`;
           body.scrollTop += article.getBoundingClientRect().top - anchor.top;
         }
+        const under = anchor.room && capturePlace(body, article); // What came in changes height as it settles (a card, a picture's fit): the message under it is held meanwhile.
+        if (under) holdRef.current = holdPlace(body, under, undefined, undefined, sectionRef.current ?? body);
         // A long message folded from below its top: bring its line into view.
         if (anchor.folding && article.getBoundingClientRect().top < body.getBoundingClientRect().top) article.scrollIntoView?.({ block: 'start' });
       }
@@ -1932,8 +1933,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         focus.focus({ preventScroll: true });
         const r = focus.getBoundingClientRect();
         const b = body.getBoundingClientRect();
-        // A fold step keeps the message under it still, also when the one focused starts far above the view (a tall
-        // message came in next to the fold): only with no message under it is the focus brought into view.
+        // After a fold step the message under it stays: only with none there is the focus brought into view.
         const out = anchor.room ? !article && (r.bottom <= b.top || r.top >= b.bottom) : r.top < b.top + 8 || r.bottom > b.bottom - 8;
         if (out) focus.scrollIntoView?.({ block: 'nearest' });
       }

@@ -1178,6 +1178,27 @@ test.skipIf(!hasDom)('a step whose newest message is taller than the room over t
   }
 });
 
+test.skipIf(!hasDom)('after a step the message under the fold stays put while what came in settles to its own height, until the person scrolls', async () => {
+  const fire = drivenResizeObserver();
+  const el = await render(longThread());
+  const heights: Record<string, number> = { msg_L40: 600, msg_L45: 80 };
+  const view = laidOut(el, heights);
+  act(() => el.querySelector<HTMLButtonElement>('[data-fold-step]')!.click());
+  const at = view.top('msg_L47');
+  expect(at).toBe(80);
+  // A card folds and a picture takes its size, both above the view.
+  heights.msg_L40 = 120;
+  heights.msg_L45 = 300;
+  fire(view.body);
+  expect(view.top('msg_L47')).toBe(at);
+  // The person's hand on the thread ends it: a later change is not answered with a scroll.
+  view.body.dispatchEvent(new Event('touchstart', { bubbles: true }));
+  const top = view.body.scrollTop;
+  heights.msg_L40 = 200;
+  fire(view.body);
+  expect(view.body.scrollTop).toBe(top);
+});
+
 test.skipIf(!hasDom)('the view getting shorter (the reply box opens, the window shrinks) trims the borrowed room, so scrolling to the end never lands in blank', async () => {
   const fire = drivenResizeObserver();
   const el = await render(longThread());
