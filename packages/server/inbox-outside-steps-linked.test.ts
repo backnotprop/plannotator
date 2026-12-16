@@ -196,7 +196,7 @@ test("a turn ends with its last step's word, or with none when the session says 
   }
 }, 120_000);
 
-test("while it waits on the person in its terminal no line says it works", async () => {
+test("while it waits on the person in its terminal the line is told what for", async () => {
   for (const [here, there] of all()) {
     const window = openWindow(here, there);
     await window.show(there.thread);
@@ -204,7 +204,7 @@ test("while it waits on the person in its terminal no line says it works", async
     await state(there, true);
     await waitFor("at work", async () => (await window.turn(there.thread))?.ended_at === undefined);
     await state(there, true, { blocked: { kind: "permission" } });
-    await waitFor("waiting", async () => (await window.turn(there.thread))?.waiting === true);
+    await waitFor("waiting", async () => (await window.turn(there.thread))?.waiting === "permission");
     await state(there, true);
     await waitFor("at work again", async () => (await window.turn(there.thread))?.waiting === undefined);
     await state(there, false);

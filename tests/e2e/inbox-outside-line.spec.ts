@@ -6,6 +6,7 @@
  *
  *  1. The thread opens in the middle of a turn: the line is there at once with the turn's own time, then its steps as
  *     they come; pressing it opens them. No Stop: the Inbox cannot stop it.
+ *     While it waits on the person in its own terminal, the line says so.
  *  2. The turn ends: the line goes. A session nobody looks at is not asked for its steps, nor once the window left.
  *  3. Such a session made a coordinator later: its chat has the same line, on its own computer and on the other.
  *
@@ -37,6 +38,7 @@ interface Machine {
   thread: string;
   /** Its session: at work or not, and whether the last poll's answer asked for its steps. */
   busy: boolean;
+  blocked: 'permission' | 'question' | null;
   wanted: boolean;
 }
 
@@ -64,14 +66,18 @@ const cli = (m: Machine, ...args: string[]) => {
 
 const bridge = async (m: Machine, path: 'poll' | 'event', body: object) =>
   (await (await fetch(`${m.base}/api/inbox/bridge/${path}`, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${m.token}` }, body: JSON.stringify({ session: `ses-${m.name}`, host: 'claude-code', ...body }) })).json()) as Record<string, unknown>;
-const state = (m: Machine, busy: boolean) => bridge(m, 'event', { type: 'state', busy: (m.busy = busy), idle_since: busy ? null : Date.now() });
+const waits = (m: Machine) => (m.blocked ? { blocked: { kind: m.blocked } } : {});
+const state = (m: Machine, busy: boolean, blocked: Machine['blocked'] = null) => {
+  Object.assign(m, { busy, blocked });
+  return bridge(m, 'event', { type: 'state', busy, idle_since: busy ? null : Date.now(), ...waits(m) });
+};
 const steps = (m: Machine, ...events: object[]) => bridge(m, 'event', { type: 'steps', events });
 const tool = (id: string, name: string, input: object) => ({ kind: 'tool', id, name, input });
 
 /** Its connection, as the plugin's: one held poll after another. */
 async function connection(m: Machine): Promise<void> {
   while (!over) {
-    const answer = await bridge(m, 'poll', { waitMs: 2_000, project_path: m.project, started_at: 1_796_000_000_000, busy: m.busy, idle_since: m.busy ? null : Date.now() }).catch(() => null);
+    const answer = await bridge(m, 'poll', { waitMs: 2_000, project_path: m.project, started_at: 1_796_000_000_000, busy: m.busy, idle_since: m.busy ? null : Date.now(), ...waits(m) }).catch(() => null);
     m.wanted = answer?.steps_wanted === true;
     if (!answer) await new Promise((next) => setTimeout(next, 200));
   }
@@ -101,7 +107,7 @@ async function start(name: string): Promise<Machine> {
   };
   const project = join(home, 'harbor');
   mkdirSync(project, { recursive: true });
-  const m: Machine = { name, env, home, project, base: '', token: '', url: '', id: '', thread: '', busy: false, wanted: false };
+  const m: Machine = { name, env, home, project, base: '', token: '', url: '', id: '', thread: '', busy: false, blocked: null, wanted: false };
   m.url = cli(m, '--background');
   rememberInboxOf(dataDir);
   const registry = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
@@ -181,6 +187,15 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
     await desk.waitForTimeout(300);
     await desk.screenshot({ path: join(shotsDir, `${shots}-2-steps.png`) });
     await desk.locator('[data-run-steps-reel]').click();
+
+    // It asks in its own terminal: the line says what for, until it is answered there.
+    await state(there, true, 'permission');
+    for (const p of [desk, phone]) await expect(strip(p).locator('.ib-work-current')).toHaveText('Waiting for your permission in the agent');
+    await desk.waitForTimeout(400);
+    await desk.screenshot({ path: join(shotsDir, `${shots}-3-waiting.png`) });
+    await phone.screenshot({ path: join(shotsDir, `${shots}-3-waiting-phone.png`) });
+    await state(there, true);
+    for (const p of [desk, phone]) await expect(strip(p).locator('.ib-work-current')).toHaveText('Running the tests');
 
     // 2. Over: the line goes, and the next turn brings it back with nothing pressed.
     await steps(there, { kind: 'tool_end', id: 't3' }, { kind: 'turn_end' });

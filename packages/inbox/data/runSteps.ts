@@ -259,8 +259,7 @@ const onVisibility = (listener: () => void): (() => void) => {
 };
 
 /**
- * When the turn under way began, of a thread's agent that the Inbox did not start; null: none, or it waits on the person
- * in its own terminal. While this is used on a visible page its steps are asked for (`threadId` null: not). Only the
+ * When the turn under way began, of a thread's agent that the Inbox did not start; null: none. While this is used on a visible page its steps are asked for (`threadId` null: not). Only the
  * turn's start and end draw the caller again, never a step: `WorkLine` reads those.
  */
 export function useOutsideTurn(threadId: string | null, machine: string | null): number | null {
@@ -279,7 +278,7 @@ export function useOutsideTurn(threadId: string | null, machine: string | null):
     runSteps.subscribe,
     () => {
       const turn = thread ? runSteps.get(thread, far) : null;
-      return turn && turn.ended_at === undefined && !turn.waiting ? turn.turn_at : null;
+      return turn && turn.ended_at === undefined ? turn.turn_at : null;
     },
     () => null,
   );

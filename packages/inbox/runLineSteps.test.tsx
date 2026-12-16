@@ -606,8 +606,9 @@ test.skipIf(!hasDom)('a thread whose agent the Inbox did not start says it shows
   const before = draws;
   own([step(2, 'Read b.ts')]);
   expect(draws).toBe(before);
-  own([], { waiting: true, heard_at: T0 + 3000 });
-  expect(el.textContent).toBe('none');
+  // Waiting on the person in its terminal, its line stays: it says so.
+  own([], { waiting: 'question', heard_at: T0 + 3000 });
+  expect(el.textContent).toBe(String(T0));
   own([], { heard_at: T0 + 4000 });
   expect(el.textContent).toBe(String(T0));
 

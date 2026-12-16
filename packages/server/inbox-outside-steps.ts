@@ -19,8 +19,8 @@ export interface OutsideState {
   idleSince: number | null;
   /** The message that started the turn it is in, or the one about to begin; none: the person typed there. */
   turnItem?: string;
-  /** It waits on the person in its own terminal. */
-  blocked?: boolean;
+  /** What it waits on the person for, in its own terminal. */
+  blocked?: "permission" | "question";
 }
 
 export interface OutsideStepsDeps {
@@ -42,7 +42,7 @@ interface Track {
   open: boolean;
   startedAt: number;
   endedAt: number;
-  waiting: boolean;
+  waiting: OutsideState["blocked"] | null;
 }
 
 export function createOutsideSteps(deps: OutsideStepsDeps) {
@@ -61,7 +61,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
   };
   const start = (thread: string, track: Track, at: number): void => {
     deps.steps.turnStart(thread, at);
-    Object.assign(track, { open: true, startedAt: at, waiting: false });
+    Object.assign(track, { open: true, startedAt: at, waiting: null });
   };
   const end = (thread: string, track: Track): void => {
     deps.steps.turnEnd(thread);
@@ -77,14 +77,14 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     }
     if (!session) return null;
     const state = deps.state(session);
-    if (!track) tracks.set(thread, (track = { session, open: false, startedAt: 0, endedAt: 0, waiting: false }));
+    if (!track) tracks.set(thread, (track = { session, open: false, startedAt: 0, endedAt: 0, waiting: null }));
     if (track.open) {
       // Its steps can say a turn before its `busy` does: only an idle that began after this turn did ends it.
       if (!state || (state.busy === false && state.idleSince !== null && state.idleSince >= track.startedAt)) end(thread, track);
     } else if (state?.busy === true && state.busySince !== null && state.busySince > track.endedAt && deps.belongs(session, thread, state.turnItem)) {
       start(thread, track, state.busySince);
     }
-    const waiting = track.open && state?.blocked === true;
+    const waiting = (track.open && state?.blocked) || null;
     if (waiting !== track.waiting) {
       track.waiting = waiting;
       deps.steps.waiting(thread, waiting);

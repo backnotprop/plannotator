@@ -28,8 +28,8 @@ interface Turn {
 export interface RunSteps {
   /** `at`: when it began, when that was before now. */
   turnStart(launchId: string, at?: number): void;
-  /** Whether the turn waits on the person where the agent runs. */
-  waiting(launchId: string, on: boolean): void;
+  /** What the turn waits on the person for, where the agent runs; null: nothing. */
+  waiting(launchId: string, kind: InboxRunSteps["waiting"] | null): void;
   begin(launchId: string, step: RunStepStart): void;
   /** The step with this key ended. Unknown keys are ignored (a call from before the Inbox heard the turn). */
   update(launchId: string, key: string, step: RunStepStart): void;
@@ -140,10 +140,10 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       if (at !== undefined) next.turn.turn_at = at;
       changed(next, true);
     },
-    waiting(launchId, on) {
+    waiting(launchId, kind) {
       const t = live(launchId);
-      if (!t || (t.turn.waiting === true) === on) return;
-      if (on) t.turn.waiting = true;
+      if (!t || (t.turn.waiting ?? null) === kind) return;
+      if (kind) t.turn.waiting = kind;
       else delete t.turn.waiting;
       changed(t, true);
     },
