@@ -51,7 +51,7 @@
  *   GET  /api/inbox/launch/:id/steps     its agent's steps in this turn or the last (the rolling lines), in memory only
  *   POST /api/inbox/launch/:id/stop      the host's stop (`claude stop`)
  *   POST /api/inbox/launch/:id/open      Terminal: the host's attach command (or what trusts the folder); macOS. From
- *                                        another computer's window or a phone too: it opens where the agent runs
+ *                                        another computer's window or a phone, only `claude attach` to a running session
  *   POST /api/inbox/launch/:id/delete    stop, remove, and the launch folder; the thread stays
  *   POST /api/inbox/launch/:id/retry     Try again after a failed start, restart or connection
  *   POST /api/inbox/launch/:id/trust     Trust folder: the host saves the trust, then Try again (owner only, tailnet too)
@@ -126,7 +126,7 @@ import { LOGIN_ENV_FALLBACKS, launchPlainEnv, launchSpawnEnv, type LaunchEnv } f
 import { pathFoldersOf } from "./env-path";
 import type { LaunchAvailability, LaunchDelivery, LaunchHost, LaunchHostDelivery, LaunchHostContext, LaunchHostPermissions, LaunchHostResult, LaunchLive, LaunchSessions, LaunchStartFailure, LaunchStartWhy, LaunchSuperReader, LaunchTrustOffer, LaunchTurnError, LaunchTurnText } from "./inbox-launch-host";
 import { openPermissionSince } from "./inbox-launch-permission";
-import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
+import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { samePlace } from "./agent-files";
 import { launchTurnErrorNote, writeLaunchNote } from "./inbox-launch-host";
 import { createLimitWaits, limitRow, type LimitReading } from "./inbox-limit-waits";
@@ -2804,10 +2804,18 @@ ${result.text}`);
         // osascript is what decides, not the platform, so the e2e specs' fake runs on a Linux CI runner too. Asked
         // first: `terminal` may hand a session over, and a refused Open must change nothing.
         if (launch.boat) throw new InboxError("open_unavailable", "It runs on your boat machine; there is no session of it on this computer to open.");
+        // From another computer or a phone: a press in a window, and only `claude attach` to a session that runs here now.
+        // Any other command starts an agent or takes a session from the Inbox, so it stays this computer's.
+        if (door || via === "tailnet") {
+          if (!door && !isWindowRequest(req, body, options.serverSession)) return json(INBOX_OPEN_WINDOW_ONLY_BODY, 403);
+          if (launch.agent !== "claude-code" || !launch.session_ref) return json({ error: "Only from this computer.", code: "owner_only" }, 403);
+          const there = (await host.sessions().catch(() => null))?.(launch.session_ref);
+          if (!there || there === "absent" || there.state === "stopped" || there.state === "done") throw new InboxError("open_unavailable", "Its session isn't running, so there is no window to open.");
+        }
         const osascript = e.which("osascript");
         if (!osascript) throw new InboxError("open_unavailable", options.platform === "darwin" ? "osascript is not on PATH; copy the command instead." : "Open in Terminal is for macOS; copy the command instead.");
         // A start or restart the agent refused for trust: the host's command where trust is accepted.
-        const untrusted = !!launch.error || respawnUntrustedOf(memoOf(launch));
+        const untrusted = !(door || via === "tailnet") && (!!launch.error || respawnUntrustedOf(memoOf(launch)));
         const memo = memoOf(launch);
         const held = memo.heldReply;
         memo.openReply = root.to ? (personPending(root.to.session).at(-1)?.id ?? null) : null;

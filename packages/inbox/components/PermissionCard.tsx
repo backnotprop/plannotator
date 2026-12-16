@@ -348,12 +348,14 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
     : outcome === 'closed' ? 'Not answered'
     : (followUp ?? 'No longer waiting').replace(/\.$/, '');
   const notOpened = outcome === 'terminal' && openFailed;
+  // The checklist's marks for a finished item, in place of the agent's: a tick, a cross for a no, a dashed ring for none.
+  const mark = outcome === 'deny' ? 'x' : outcome === 'closed' || (outcome === 'withdrawn' && !followUp) ? null : 'check';
   const reason = outcome === 'deny' ? (q.answer?.other?.trim() || q.answer?.note?.trim() || null) : null;
   const command = kind === 'bash' ? inboxPermissionCommandSummary(read) : null;
   return (
     <section className="pc-card pc-rec" data-perm-record={outcome} aria-label={`${agentNameOf(message.author)}: ${title}`}>
       <button type="button" className="pc-rec-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <AskerMark author={message.author} />
+        <span className="pc-rec-mark" data-mark={mark ?? 'none'} aria-hidden="true">{mark && <Icon name={mark} size={10} />}</span>
         <span className="pc-rec-verb">{verb}</span>{' '}
         <span className="pc-rec-what">{command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
         {command?.hidden && <span className="pc-more-lines">{command.hidden}</span>}
@@ -370,6 +372,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
       )}
       {open && (
         <div className="pc-body">
+          <p className="pc-title">{agentNameOf(message.author)} asked</p>
           {reason && <p className="pc-title">You said: “{reason}”</p>}
           {outcome === 'session' && <p className="pc-title"><Ticks text={sessionLabelOf(labels) ?? ''} /></p>}
           {outcome === 'terminal' && <p className="pc-title" data-perm-handoff="">Confirmation was left to Claude Code{rex ? ' in Rex' : ' in Terminal'}.</p>}

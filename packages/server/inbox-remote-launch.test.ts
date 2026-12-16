@@ -255,7 +255,23 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       const opened = [here.fake.osascript().length, there.fake.osascript().length];
       const open = `/api/inbox/m/${there.id}/launch/${launchId}/open`;
       expect((await barePost(here, open, { idempotency_key: `k-bare-open-${here.name}` })).status).toBe(403);
+      // Another site's page in a browser here, and this machine's token without the window's mark.
+      const { serverSession } = await getJson(here, "/api/inbox/health");
+      const site = await fetch(`${base(here)}${open}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "https://elsewhere.example", "Sec-Fetch-Site": "cross-site" }, body: JSON.stringify({ serverSession, idempotency_key: `k-site-open-${here.name}` }) });
+      expect([site.status, ((await site.json()) as Json).code]).toEqual([403, "cross_origin"]);
+      const doorOpen = (key: string) => fetch(`${base(there)}/api/inbox/device/launch/${launchId}/open`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json", Authorization: `Bearer ${tokenFor(here, there)}` },
+        body: JSON.stringify({ idempotency_key: key }),
+      });
+      const unmarked = await doorOpen(`k-door-open-${here.name}`);
+      expect([unmarked.status, ((await unmarked.json()) as Json).code]).toEqual([403, "window_only"]);
+      expect([here.fake.osascript().length, there.fake.osascript().length]).toEqual(opened);
+      const ran = () => there.fake.calls().filter((c) => c.argv[0] !== "agents" && c.argv[0] !== "--version").length;
+      const ranBefore = ran();
       expect((await windowPost(here, open, { idempotency_key: `k-open-${here.name}` })).status).toBe(200);
+      // It starts, restarts and stops nothing: the window that opens attaches to the session there.
+      expect(ran()).toBe(ranBefore);
       expect([here.fake.osascript().length, there.fake.osascript().length]).toEqual([opened[0]!, opened[1]! + 1]);
       expect(there.fake.osascript().at(-1)!.at(-1)).toContain("claude attach ");
       const stopsBefore = there.fake.calls().filter((c) => c.argv[0] === "stop").length;
@@ -273,6 +289,10 @@ describe("remote launch, on two real Inboxes linked both ways", () => {
       const stop = await windowPost(here, `/api/inbox/m/${there.id}/launch/${launchId}/stop`, { idempotency_key: `k-stop-press-${here.name}` });
       expect(stop.status).toBe(200);
       expect(((await stop.json()) as Json).run.state).toBe("stopped");
+      // Stopped, there is no window to bring up: nothing opens, and nothing starts it.
+      const late = await windowPost(here, open, { idempotency_key: `k-open-late-${here.name}` });
+      expect(((await late.json()) as Json).code).toBe("open_unavailable");
+      expect(there.fake.osascript().length).toBe(opened[1]! + 1);
       expect(there.fake.calls().filter((c) => c.argv[0] === "stop").length).toBe(stopsBefore + 1);
     }
   }, 90_000);
