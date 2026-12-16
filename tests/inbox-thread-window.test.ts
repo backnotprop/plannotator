@@ -32,6 +32,7 @@ test("a caught-up chat keeps its true root, newest 24 and the full gap count", (
 test("keep a complete read when the gap would hide context or change what is new", () => {
   for (const change of [
     { questions: [{ state: "picked" }] }, { questions: [{ state: "open" }] },
+    { launch: { session: "resumed" } }, { coordinator_note: { kind: "switch" } },
     { body: ":::secret\nEXAMPLE_KEY\n:::" }, { scheduled_run: {} }, { handoff: {} },
   ]) {
     const read = caughtUp(80);

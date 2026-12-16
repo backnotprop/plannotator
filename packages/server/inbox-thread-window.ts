@@ -33,6 +33,9 @@ export function firstThreadWindow(read: ThreadModel): InboxThread | null {
   if (kept.some((m) => (m.reply_to && !ids.has(m.reply_to)) || (m.quote && !ids.has(m.quote.of)))) return null;
   for (let i = 1; i < start; i++) {
     const m = messages[i]!;
+    // A reply can start or switch the session. Its launch record drives
+    // the run controls and the pane's refreshes even while folded away.
+    if (m.launch || m.coordinator_note?.kind === "switch") return null;
     if (m.questions?.some((q) => q.state === "open" || q.state === "picked" || (q.sent_reply_id && ids.has(q.sent_reply_id)))) return null;
   }
   const slice = { ...thread, messages: kept, message_window: { start, total } };
