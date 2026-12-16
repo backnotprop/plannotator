@@ -9,7 +9,7 @@ import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import type { InboxVoiceEngine, InboxVoiceStatus } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { Icon } from '../icons';
-import { adoptVoiceSettings, checkVoiceStatus, useVoiceSettings, useVoiceStatus, voiceSentenceStart, voiceService, voiceWhere } from '../voice';
+import { adoptVoiceSettings, checkVoiceStatus, useVoiceSettings, useVoiceStatus, VOICE_ADDRESS_INVALID, voiceSentenceStart, voiceService, voiceWhere } from '../voice';
 
 function Toggle({ on, labelledBy, onClick }: { on: boolean; labelledBy: string; onClick: () => void }) {
   return <button type="button" role="switch" className="ib-sw" aria-checked={on} aria-labelledby={labelledBy} onClick={onClick} />;
@@ -20,8 +20,8 @@ const TERMS_LINE = 'OpenAI’s terms for your ChatGPT account apply.';
 
 const planName = (plan: string | null) => (plan ? `${plan.charAt(0).toUpperCase()}${plan.slice(1)} plan, through` : 'Through');
 
-function CodexStatus({ where, status, checking, service }: { where: string; status: InboxVoiceStatus | null; checking: boolean; service: string }) {
-  const aKey = service === 'OpenAI' ? 'an OpenAI API key' : `an API key for ${service}`;
+function CodexStatus({ where, status, checking, service }: { where: string; status: InboxVoiceStatus | null; checking: boolean; service: string | null }) {
+  const aKey = service === 'OpenAI' ? 'an OpenAI API key' : service ? `an API key for ${service}` : 'an API key';
   const line = (): { label: ReactNode; desc: ReactNode; ok?: boolean } => {
     if (checking || !status) return { label: 'Checking Codex', desc: `Asking Codex on ${where} who is signed in.` };
     switch (status.state) {
@@ -156,6 +156,13 @@ function ApiKey({ onError }: { onError: (message: string | null) => void }) {
   );
 }
 
+/** The API engine's line: where the audio goes. Only OpenAI's says who bills; a custom server's says nothing about money. */
+function apiLine(service: string | null): string {
+  if (!service) return VOICE_ADDRESS_INVALID;
+  if (service === 'OpenAI') return 'Your audio goes to OpenAI’s public speech-to-text API under your own key. OpenAI bills your API account for each minute of audio.';
+  return `Your audio goes to ${service}’s public speech-to-text API under your own key.`;
+}
+
 export function VoiceSettings() {
   const voice = useVoiceSettings();
   const { status, checking } = useVoiceStatus();
@@ -221,7 +228,7 @@ export function VoiceSettings() {
       {on && (
         <section className="ib-sgroup" aria-labelledby="ib-g-voice-engine">
           <h2 id="ib-g-voice-engine">Transcription</h2>
-          <p>{engine === 'codex' ? `${ROUTE_LINE} ${TERMS_LINE}` : `Your audio goes to ${service}’s public speech-to-text API under your own key. ${voiceSentenceStart(service)} bills your API account for each minute of audio.`}</p>
+          <p>{engine === 'codex' ? `${ROUTE_LINE} ${TERMS_LINE}` : apiLine(service)}</p>
           <div className="ib-card">
             <div className="ib-prow">
               <span className="ib-txt">
@@ -234,7 +241,7 @@ export function VoiceSettings() {
                   {(
                     [
                       ['codex', 'Codex login'],
-                      ['api', `${voiceSentenceStart(service)} API key`],
+                      ['api', service ? `${voiceSentenceStart(service)} API key` : 'API key'],
                     ] as const
                   ).map(([id, label]) => (
                     <label key={id} className="ib-seg-o" data-on={engine === id ? '' : undefined}>

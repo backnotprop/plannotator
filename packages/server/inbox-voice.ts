@@ -411,7 +411,7 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
         key: keyState(at),
         computer: via === "tailnet" ? options.computerName() : null,
         intro_due: introDue() && introAudienceOpen(),
-        ...(at.kind === "custom" ? { api_server: serverName(at, via) } : {}),
+        ...(at.kind === "custom" ? { api_server: serverName(at, via) } : at.kind === "invalid" ? { api_address_invalid: true } : {}),
       };
     },
 

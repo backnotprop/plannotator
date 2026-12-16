@@ -13,7 +13,7 @@ import type { FieldVoiceParts } from '@plannotator/ui/components/inbox-thread/re
 import { Icon } from '../icons';
 import { isTouchScreen } from '../phone';
 import { textareaField } from '../voiceField';
-import { useVoiceBlock, useVoiceSettings, useVoiceShown, voiceSentenceStart, voiceService, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
+import { useVoiceBlock, useVoiceSettings, useVoiceShown, VOICE_ADDRESS_INVALID, voiceSentenceStart, voiceService, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
 import { voiceLine, voiceWarning } from '../voiceLine';
 import { placeMarker, samePlace, type MarkerPlace, type MarkerRoom } from '../voiceMarker';
 import { watchVoiceMisses } from '../voiceMiss';
@@ -180,8 +180,8 @@ interface Note {
   settings?: boolean;
 }
 
-function troubleNote(trouble: VoiceTrouble, api: boolean, where: string, apiService: string): Note {
-  const service = api ? apiService : 'ChatGPT';
+function troubleNote(trouble: VoiceTrouble, api: boolean, where: string, apiService: string | null): Note {
+  const service = api ? (apiService ?? 'OpenAI') : 'ChatGPT';
   switch (trouble) {
     case 'notheard':
       return { tone: 'quiet', text: 'Nothing heard, so nothing was sent.' };
@@ -223,10 +223,10 @@ function troubleNote(trouble: VoiceTrouble, api: boolean, where: string, apiServ
   }
 }
 
-const notReadyText = (api: boolean, where: string, apiService: string) =>
-  api ? (apiService === 'OpenAI' ? `Voice needs an OpenAI API key on ${where}.` : `Voice needs an API key for ${apiService} on ${where}.`) : `Voice needs Codex signed in with ChatGPT on ${where}.`;
+const notReadyText = (api: boolean, where: string, apiService: string | null) =>
+  api ? (apiService === null ? VOICE_ADDRESS_INVALID : apiService === 'OpenAI' ? `Voice needs an OpenAI API key on ${where}.` : `Voice needs an API key for ${apiService} on ${where}.`) : `Voice needs Codex signed in with ChatGPT on ${where}.`;
 
-function blockNote(block: VoiceBlock, api: boolean, where: string, apiService: string): Note {
+function blockNote(block: VoiceBlock, api: boolean, where: string, apiService: string | null): Note {
   return block === 'nomic'
     ? { tone: 'quiet', text: 'This page can’t use the microphone. Browsers allow it only over https or on the computer itself.' }
     : { tone: 'quiet', text: notReadyText(api, where, apiService), settings: true };

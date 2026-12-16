@@ -556,6 +556,10 @@ describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
     expect((await w.settings()).voice.api_server).toBe("speech.example.com");
     setUrl("http://127.0.0.1:8000/v1");
     expect((await w.settings()).voice.api_server).toBe("this computer");
+    // An address voice can't use: said as such, never OpenAI.
+    setUrl("http://192.168.7.40:8000/v1");
+    expect((await w.settings()).voice).toMatchObject({ api_address_invalid: true });
+    expect((await w.settings()).voice.api_server).toBeUndefined();
   });
 
   test("the warning about a refused address never holds a secret: scheme, host and port only, and nothing of an address that does not parse", () => {

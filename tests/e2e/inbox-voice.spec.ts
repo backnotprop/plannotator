@@ -2250,7 +2250,7 @@ test.describe('the announcement', () => {
   });
 });
 
-test('a custom inboxVoice.apiUrl: Settings and the mic error name that server; with none set they name OpenAI', async () => {
+test('a custom inboxVoice.apiUrl: Settings and the mic error name that server, an invalid one says voice is off; with none set they name OpenAI', async () => {
   const w = await startWorld({ config: { inboxVoice: { on: true, engine: 'api' } } });
   await setupPost(w, 'voice/key', { key: 'sk-test-made-up-9a1b' });
   const context = await speech.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
@@ -2263,46 +2263,58 @@ test('a custom inboxVoice.apiUrl: Settings and the mic error name that server; w
   const config = () => JSON.parse(readFileSync(join(w.dataDir, 'config.json'), 'utf8'));
   const setUrl = (apiUrl: string | undefined) => writeFileSync(join(w.dataDir, 'config.json'), JSON.stringify({ ...config(), inboxVoice: { on: true, engine: 'api', apiUrl } }));
   const transcription = page.locator('section[aria-labelledby="ib-g-voice-engine"]');
-  const crop = async (name: string, target: Locator) => {
+  const pictures = async (name: string, clip: { x: number; y: number; width: number; height: number }) => {
     mkdirSync(shotsDir, { recursive: true });
     await page.waitForTimeout(250);
-    await target.screenshot({ path: join(shotsDir, `${name}.png`) });
+    await page.screenshot({ path: join(shotsDir, `${name}-window.png`) });
+    await page.screenshot({ path: join(shotsDir, `${name}.png`), clip });
   };
   const settingsShot = async (name: string, words: string[]) => {
     await page.goto(`${w.url}#settings/voice`);
     await page.reload();
     await expect(transcription).toBeVisible();
     for (const said of words) await expect(transcription).toContainText(said);
-    await crop(name, transcription);
+    const box = (await transcription.boundingBox())!;
+    await pictures(name, { x: box.x - 12, y: box.y - 12, width: box.width + 24, height: box.height + 24 });
   };
-  const micError = async (name: string, said: string) => {
-    w.send({ upstream: [{ status: 401 }] });
+  const micNote = async (name: string, trouble: string, said: string) => {
     const box = await openReply(page, w, w.threads[6]!);
     await box.fill('');
     await hold(page, 900);
     await page.mouse.up();
-    const refused = note(pane(page), 'keyrefused');
-    await expect(refused).toContainText(said);
-    const a = (await refused.boundingBox())!;
+    const shown = note(pane(page), trouble);
+    await expect(shown).toContainText(said);
+    const a = (await shown.boundingBox())!;
     const b = (await pane(page).locator('.ib-rbox').boundingBox())!;
     const top = Math.min(a.y, b.y) - 12, bottom = Math.max(a.y + a.height, b.y + b.height) + 12;
     const left = Math.min(a.x, b.x) - 12, right = Math.max(a.x + a.width, b.x + b.width) + 12;
-    await page.waitForTimeout(250);
-    mkdirSync(shotsDir, { recursive: true });
-    await page.screenshot({ path: join(shotsDir, `${name}.png`), clip: { x: left, y: top, width: right - left, height: bottom - top } });
+    await pictures(name, { x: left, y: top, width: right - left, height: bottom - top });
   };
 
   await settingsShot('voice-address-settings-none', ['Your audio goes to OpenAI’s public speech-to-text API under your own key. OpenAI bills your API account for each minute of audio.', 'OpenAI API key', 'Key saved, ending in 9a1b']);
-  await micError('voice-address-mic-none', 'OpenAI refused this API key.');
+  w.send({ upstream: [{ status: 401 }] });
+  await micNote('voice-address-mic-none', 'keyrefused', 'OpenAI refused this API key.');
 
   setUrl('https://speech.example.com/v1');
-  await settingsShot('voice-address-settings-host', ['Your audio goes to speech.example.com’s public speech-to-text API under your own key. speech.example.com bills your API account for each minute of audio.', 'speech.example.com API key', 'API key for speech.example.com']);
+  await settingsShot('voice-address-settings-host', ['Your audio goes to speech.example.com’s public speech-to-text API under your own key.', 'speech.example.com API key', 'API key for speech.example.com']);
   await expect(transcription).not.toContainText('OpenAI');
+  await expect(transcription).not.toContainText('bills');
 
   setUrl(`http://127.0.0.1:${w.upstream}/v1`);
-  await settingsShot('voice-address-settings-local', ['Your audio goes to this computer’s public speech-to-text API under your own key. This computer bills your API account for each minute of audio.', 'This computer API key', 'API key for this computer']);
+  await settingsShot('voice-address-settings-local', ['Your audio goes to this computer’s public speech-to-text API under your own key.', 'This computer API key', 'API key for this computer']);
   await expect(transcription).not.toContainText('OpenAI');
-  await micError('voice-address-mic-local', 'This computer refused this API key.');
+  await expect(transcription).not.toContainText('bills');
+  w.send({ upstream: [{ status: 401 }] });
+  await micNote('voice-address-mic-local', 'keyrefused', 'This computer refused this API key.');
   expect(w.upstreamCalls().at(-1)).toMatchObject({ path: '/v1/audio/transcriptions' });
+
+  // An address voice can't use: Settings says so where the server is named, and a press sends nothing anywhere.
+  setUrl('http://192.168.7.40:8000/v1');
+  const invalid = 'The voice address in config.json (inboxVoice.apiUrl) isn’t valid, so voice is off until it’s fixed.';
+  await settingsShot('voice-address-settings-invalid', [invalid]);
+  await expect(transcription).not.toContainText('OpenAI');
+  const posted = w.upstreamCalls().length;
+  await micNote('voice-address-mic-invalid', 'notready', invalid);
+  expect(w.upstreamCalls()).toHaveLength(posted);
   await context.close();
 });

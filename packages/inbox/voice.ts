@@ -84,10 +84,13 @@ export function voiceWhere(current: InboxVoiceSettings | null): string {
   return current?.computer ?? 'this computer';
 }
 
-/** Where the API engine's audio and key go: OpenAI, or the server config.json names (`api_server`). */
-export function voiceService(current: InboxVoiceSettings | null): string {
-  return current?.api_server ?? 'OpenAI';
+/** Where the API engine's audio and key go: OpenAI, the server config.json names (`api_server`), or nowhere (null) while that address isn't valid. */
+export function voiceService(current: InboxVoiceSettings | null): string | null {
+  return current?.api_address_invalid ? null : (current?.api_server ?? 'OpenAI');
 }
+
+/** Said where the API engine's server is named, while config.json's address can't be used. */
+export const VOICE_ADDRESS_INVALID = 'The voice address in config.json (inboxVoice.apiUrl) isn’t valid, so voice is off until it’s fixed.';
 
 /** A name at the start of a sentence: "this computer" becomes "This computer"; a host stays as it is. */
 export function voiceSentenceStart(name: string): string {

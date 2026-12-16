@@ -5626,6 +5626,8 @@ export interface InboxVoiceSettings {
    * Absent: OpenAI (or an older Inbox).
    */
   api_server?: string;
+  /** config.json's `inboxVoice.apiUrl` is set but not an address voice can use: the API engine is off until it is fixed, never OpenAI instead. */
+  api_address_invalid?: boolean;
 }
 
 /**
