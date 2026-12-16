@@ -630,6 +630,7 @@ packages/ui/utils/highlightCopy.test.ts
 packages/ui/utils/copyShimmer.test.ts
 packages/ui/components/Settings.copyShimmer.test.tsx
 packages/inbox/copyShimmerRow.test.tsx
+apps/portal/copyShimmerOff.test.ts
 packages/ui/components/Viewer.highlightCopy.test.tsx
 packages/ui/components/CodeFilePopout.highlightCopy.test.tsx
 packages/ui/components/plan-diff/PlanCleanDiffView.highlightCopy.test.tsx

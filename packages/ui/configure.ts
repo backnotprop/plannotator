@@ -179,8 +179,8 @@ export interface PlannotatorUIConfig {
   /**
    * When the person copies selected text (Ctrl/Cmd+C, the browser's Copy), a
    * soft band of light crosses the selection's highlight once: a pale tint of
-   * `--primary` in a dark theme, the highlight deepening in a light one, one
-   * even brighten with reduced motion (`utils/copyShimmer`). The copy itself
+   * `--primary` in a dark theme, the highlight deepening in a light one, none
+   * with reduced motion (`utils/copyShimmer`). The copy itself
    * is untouched and Copy buttons are not affected. Default: false, nothing
    * new on copy. Plannotator's plan review, annotate, code review and Inbox
    * pass true.

@@ -2,7 +2,7 @@ import { configStore, useConfigValue } from '@plannotator/ui/config';
 import { Switch } from '../components/SoundRow';
 
 /**
- * Settings → General → Appearance: the copy shimmer's switch (ui's `utils/copyShimmer`, on by default). The config
+ * Settings → Appearance: the copy shimmer's switch (ui's `utils/copyShimmer`, on by default). The config
  * store's `copyShimmer` cookie, the one plan review's Settings → Display and code review's General set, so one choice
  * holds on every surface in this browser; configureUI.ts makes the shimmer follow it at once.
  */

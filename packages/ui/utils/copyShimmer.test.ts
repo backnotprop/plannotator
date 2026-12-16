@@ -3,7 +3,7 @@
  *
  * Failures to catch: a copy with a selection draws no light, or one light per
  * text piece instead of one per line; the light stays on the page; a copy with
- * nothing selected, or from a field, draws one; reduced motion still travels;
+ * nothing selected, or from a field, draws one; reduced motion draws any light;
  * the shimmer prevents the copy or writes the clipboard; a Copy button's own
  * text (another handler's write) shimmers the selection; a failure inside
  * throws into the page; a host that did not opt in gets it; the pending marks'
@@ -140,17 +140,21 @@ describe('copy shimmer', () => {
     expect(layer()).toBeNull();
   });
 
-  test.skipIf(!hasDom)('reduced motion brightens in place: nothing travels', () => {
-    const animations = stage(THREE_LINES);
+  test.skipIf(!hasDom)('reduced motion: no light, over a selection or over pending marks', () => {
+    const animations = stage(`${THREE_LINES}<p><mark id="m">beta</mark></p>`);
+    override(HTMLElement.prototype, 'getClientRects', () => [{ left: 10, right: 110, top: 175, bottom: 195, width: 100, height: 20, x: 10, y: 175 }]);
     override(window, 'matchMedia', (query: string) => ({ matches: query.includes('reduce'), media: query, addEventListener() {}, removeEventListener() {} }));
     setCopyShimmer(true);
     selectSpans('a', 'c');
     copy();
     flush();
+    const mark = document.getElementById('m')!;
+    shimmerCopiedElements([mark]);
+    flush();
 
-    expect(layer()?.getAttribute(COPY_SHIMMER_ATTR)).toBe('reduced');
-    expect(animations.length).toBeGreaterThan(0);
-    for (const a of animations) for (const frame of a.keyframes) expect(frame.transform).toBeUndefined();
+    expect(layer()).toBeNull();
+    expect(mark.style.getPropertyValue('background-image')).toBe('');
+    expect(animations).toEqual([]);
   });
 
   test.skipIf(!hasDom)('a copy another handler wrote with its own text (a Copy button) does not shimmer the selection', () => {
@@ -399,17 +403,34 @@ describe('what plays', () => {
     for (const m of marks.slice(8)) expect(m.getAttribute('style')).toBeNull();
   });
 
-  test.skipIf(!hasDom)('syntax-highlighted code (many tokens a line) plays: the cap counts merged lines, not tokens', () => {
-    // 12 lines of 20 touching tokens: 240 rects, 12 line pieces.
-    const lines = Array.from({ length: 12 }, (_, line) =>
+  test.skipIf(!hasDom)('a code block of more than 20 highlighted lines (many tokens a line) plays: the cap counts merged lines, not tokens', () => {
+    override(window, 'innerHeight', 2_000);
+    // 30 lines of 20 touching tokens: 600 rects, 30 line pieces.
+    const lines = Array.from({ length: 30 }, (_, line) =>
       `<div>${Array.from({ length: 20 }, (_, tok) => `<span id="t${line}-${tok}" data-y="${100 + line * 20}" data-x="${10 + tok * 8}" data-w="8">x</span>`).join('')}</div>`,
     ).join('');
     stage(`<pre>${lines}</pre>`);
     setCopyShimmer(true);
-    selectSpans('t0-0', 't11-19');
+    selectSpans('t0-0', 't29-19');
     copy();
     flush();
-    expect(layer()?.getAttribute('data-lines')).toBe('12');
+    expect(layer()?.getAttribute('data-lines')).toBe('30');
+  });
+
+  test.skipIf(!hasDom)('a pending highlight over more than 20 lines of code (a mark per token) plays under its marks', () => {
+    override(window, 'innerHeight', 2_000);
+    const animations = stage(`<pre>${Array.from({ length: 30 }, (_, line) => `<div>${Array.from({ length: 20 }, (_, tok) => `<mark data-line="${line}" data-tok="${tok}">x</mark>`).join('')}</div>`).join('')}</pre>`);
+    override(HTMLElement.prototype, 'getClientRects', function (this: HTMLElement) {
+      const top = 100 + Number(this.dataset.line) * 20;
+      const left = 10 + Number(this.dataset.tok) * 8;
+      return [{ left, right: left + 8, top, bottom: top + 20, width: 8, height: 20, x: left, y: top }];
+    });
+    setCopyShimmer(true);
+    const marks = Array.from(document.querySelectorAll('mark'));
+    shimmerCopiedElements(marks);
+    flush();
+    expect(marks[0]!.getAttribute('data-lines')).toBe('30');
+    expect(animations).toHaveLength(600);
   });
 
   test.skipIf(!hasDom)('more than 200 visible line pieces play nothing', () => {

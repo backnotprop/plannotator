@@ -1,5 +1,5 @@
 /**
- * Settings → General → Appearance → Copy shimmer (parts/CopyShimmerRow.tsx): on by default; off, a copy in the window
+ * Settings → Appearance → Copy shimmer (parts/CopyShimmerRow.tsx): on by default; off, a copy in the window
  * plays no light at once, with no reload; the choice is the config store's `copyShimmer` cookie, the one plan review's
  * Settings → Display writes, so a choice made in either holds in both.
  *

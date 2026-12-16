@@ -97,7 +97,7 @@ configurePlannotatorUI({
   },
 });
 
-// The copy shimmer follows Settings → General → Appearance → Copy shimmer (the same cookie plan review's Display sets).
+// The copy shimmer follows Settings → Appearance → Copy shimmer (the same cookie plan review's Display sets).
 followCopyShimmerSetting();
 
 // Hover cards for Linear issue links, and bare identifiers of the workspace's teams as links (linearCards.tsx).

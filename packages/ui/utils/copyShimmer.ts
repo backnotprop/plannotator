@@ -13,8 +13,7 @@
  * dark theme the light is a pale tint of `--primary` laid over the highlight
  * (the letters are already light, so they stay as they were); in a light
  * theme the highlight deepens for a moment instead (`multiply`: dark letters
- * stay dark). With reduced motion nothing travels: the highlight brightens
- * once, evenly, and settles.
+ * stay dark). With reduced motion there is no light at all.
  *
  * Nothing is written to the page during the copy event: the browser turns the
  * selection into the clipboard's text after the handlers return, so a node
@@ -66,8 +65,6 @@ export const COPY_SHIMMER_ATTR = 'data-pn-copy-shimmer';
 export const COPY_SHIMMER_DELAY_MS = 75;
 /** ...and crosses the whole selection, its soft tails included, in this long (linear). */
 export const COPY_SHIMMER_SWEEP_MS = 200;
-/** Reduced motion: one even brighten that settles in this long. */
-export const COPY_SHIMMER_REDUCED_MS = 300;
 
 /*
  * Caps, so a select-all costs little: a long page plays nothing, a mid-size
@@ -158,7 +155,7 @@ export function resetCopyShimmer(): void {
  * every mark at once, so the marks' lines read as one surface, and taken off
  * again when it has passed. The letters are never covered, so on a bright
  * mark (a yellow highlight with black letters) the light is real light and
- * the letters stay black. Reduced motion takes the layer's even brighten.
+ * the letters stay black.
  */
 export function shimmerCopiedElements(elements: readonly Element[] | null | undefined): void {
   if (!enabled || !elements || elements.length === 0 || elements.length > MAX_RECTS) return;
@@ -173,8 +170,7 @@ export function shimmerCopiedElements(elements: readonly Element[] | null | unde
         if (rects.length > MAX_RECTS) return;
       }
       if (rects.length === 0) return;
-      if (prefersReducedMotion()) play(rects, connected[0]!, 'boxes', copiedAt);
-      else playUnderMarks(connected.filter((el): el is HTMLElement => el instanceof HTMLElement), rects, connected[0]!, copiedAt);
+      playUnderMarks(connected.filter((el): el is HTMLElement => el instanceof HTMLElement), rects, connected[0]!, copiedAt);
     });
   } catch {
     // Nothing was written: the light is decoration.
@@ -202,7 +198,8 @@ function later(copiedAt: number, job: (copiedAt: number) => void): void {
     if (done) return;
     done = true;
     pending = null;
-    if (!enabled || now() - copiedAt > COPY_SHIMMER_DELAY_MS + COPY_SHIMMER_SWEEP_MS) return;
+    // Reduced motion: no light at all.
+    if (!enabled || prefersReducedMotion() || now() - copiedAt > COPY_SHIMMER_DELAY_MS + COPY_SHIMMER_SWEEP_MS) return;
     try {
       job(copiedAt);
     } catch {
@@ -752,7 +749,6 @@ function play(rects: Measured[], from: Node, mode: 'selection' | 'boxes', copied
   }
   const segs: Box[] = visibleLines.flatMap((l) => l.segs);
   if (segs.length === 0) return;
-  const reduced = prefersReducedMotion();
   const { deepen: light, color } = toneOf(mode, rects[0]!.el);
   const lineHeight = Math.max(...visibleLines.map((l) => l.b - l.t));
 
@@ -762,7 +758,7 @@ function play(rects: Measured[], from: Node, mode: 'selection' | 'boxes', copied
   const h = Math.ceil(Math.max(...segs.map((s) => s.b))) - oy;
 
   const layer = document.createElement('div');
-  layer.setAttribute(COPY_SHIMMER_ATTR, reduced ? 'reduced' : 'sweep');
+  layer.setAttribute(COPY_SHIMMER_ATTR, 'sweep');
   layer.setAttribute('data-lines', String(visibleLines.length));
   layer.setAttribute('aria-hidden', 'true');
   Object.assign(layer.style, {
@@ -784,56 +780,45 @@ function play(rects: Measured[], from: Node, mode: 'selection' | 'boxes', copied
 
   const delay = delaySince(copiedAt);
   // The undo is registered before the layer goes into the page: a throw from here on takes it out again.
-  const { animations, settle } = begin(reduced ? COPY_SHIMMER_REDUCED_MS : delay + COPY_SHIMMER_SWEEP_MS, () => layer.remove());
-  if (reduced) {
-    const flat = document.createElement('div');
-    Object.assign(flat.style, { position: 'absolute', inset: '0', background: color, opacity: '0' });
-    layer.appendChild(flat);
-    document.body.appendChild(layer);
-    animations.push(flat.animate(
-      [{ opacity: 0 }, { opacity: light ? 0.32 : 0.13, offset: 0.3 }, { opacity: 0 }],
-      { duration: COPY_SHIMMER_REDUCED_MS, easing: 'ease-out', fill: 'both' },
+  const { animations, settle } = begin(delay + COPY_SHIMMER_SWEEP_MS, () => layer.remove());
+  const skew = SKEW_DEG;
+  const { fwhm, half, from, to } = sweepOf(w, h, lineHeight);
+  const track = (peak: number, width: number, profileWidth: number): HTMLElement => {
+    const t = document.createElement('div');
+    Object.assign(t.style, { position: 'absolute', left: '0', top: '0', height: '100%', width: `${2 * width}px`, willChange: 'transform' });
+    // A little brighter toward the top of the shape.
+    setMask(t, 'linear-gradient(to bottom, #000, rgb(0 0 0 / 0.72))');
+    const band = document.createElement('div');
+    Object.assign(band.style, { position: 'absolute', inset: '0', background: color, transform: `skewX(${-skew}deg)` });
+    setMask(band, bandStops(peak, profileWidth, width));
+    t.appendChild(band);
+    return t;
+  };
+  const main = track(light ? 0.3 : 0.22, half, fwhm);
+  layer.appendChild(main);
+  const tracks: Array<[HTMLElement, number]> = [[main, half]];
+  // The top edge catches a little more light as the band passes: a soft
+  // feather that fades downward, with no line of its own.
+  const edges = topEdges(visibleLines);
+  if (edges.length && !light) {
+    const sheen = document.createElement('div');
+    Object.assign(sheen.style, { position: 'absolute', inset: '0' });
+    const px = 12;
+    const layers = edges.map((e) => `linear-gradient(to bottom, rgb(0 0 0 / 0.55), #000 3px, rgb(0 0 0 / 0.6) 5.5px, rgb(0 0 0 / 0.25) 8.5px, transparent ${px}px) ${(e.l - ox).toFixed(1)}px ${(e.t - oy).toFixed(1)}px / ${(e.r - e.l).toFixed(1)}px ${px}px no-repeat`).join(', ');
+    sheen.style.setProperty('mask', layers);
+    sheen.style.setProperty('-webkit-mask', layers);
+    const sheenHalf = 1.6 * half;
+    const st = track(0.08, sheenHalf, 1.8 * fwhm);
+    sheen.appendChild(st);
+    layer.appendChild(sheen);
+    tracks.push([st, sheenHalf]);
+  }
+  document.body.appendChild(layer);
+  for (const [t, width] of tracks) {
+    animations.push(t.animate(
+      [{ transform: `translateX(${from - width}px)` }, { transform: `translateX(${to - width}px)` }],
+      { duration: COPY_SHIMMER_SWEEP_MS, delay, easing: 'linear', fill: 'both' },
     ));
-  } else {
-    const skew = SKEW_DEG;
-    const { fwhm, half, from, to } = sweepOf(w, h, lineHeight);
-    const track = (peak: number, width: number, profileWidth: number): HTMLElement => {
-      const t = document.createElement('div');
-      Object.assign(t.style, { position: 'absolute', left: '0', top: '0', height: '100%', width: `${2 * width}px`, willChange: 'transform' });
-      // A little brighter toward the top of the shape.
-      setMask(t, 'linear-gradient(to bottom, #000, rgb(0 0 0 / 0.72))');
-      const band = document.createElement('div');
-      Object.assign(band.style, { position: 'absolute', inset: '0', background: color, transform: `skewX(${-skew}deg)` });
-      setMask(band, bandStops(peak, profileWidth, width));
-      t.appendChild(band);
-      return t;
-    };
-    const main = track(light ? 0.3 : 0.22, half, fwhm);
-    layer.appendChild(main);
-    const tracks: Array<[HTMLElement, number]> = [[main, half]];
-    // The top edge catches a little more light as the band passes: a soft
-    // feather that fades downward, with no line of its own.
-    const edges = topEdges(visibleLines);
-    if (edges.length && !light) {
-      const sheen = document.createElement('div');
-      Object.assign(sheen.style, { position: 'absolute', inset: '0' });
-      const px = 12;
-      const layers = edges.map((e) => `linear-gradient(to bottom, rgb(0 0 0 / 0.55), #000 3px, rgb(0 0 0 / 0.6) 5.5px, rgb(0 0 0 / 0.25) 8.5px, transparent ${px}px) ${(e.l - ox).toFixed(1)}px ${(e.t - oy).toFixed(1)}px / ${(e.r - e.l).toFixed(1)}px ${px}px no-repeat`).join(', ');
-      sheen.style.setProperty('mask', layers);
-      sheen.style.setProperty('-webkit-mask', layers);
-      const sheenHalf = 1.6 * half;
-      const st = track(0.08, sheenHalf, 1.8 * fwhm);
-      sheen.appendChild(st);
-      layer.appendChild(sheen);
-      tracks.push([st, sheenHalf]);
-    }
-    document.body.appendChild(layer);
-    for (const [t, width] of tracks) {
-      animations.push(t.animate(
-        [{ transform: `translateX(${from - width}px)` }, { transform: `translateX(${to - width}px)` }],
-        { duration: COPY_SHIMMER_SWEEP_MS, delay, easing: 'linear', fill: 'both' },
-      ));
-    }
   }
   settle();
 }

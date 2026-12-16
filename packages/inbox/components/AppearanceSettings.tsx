@@ -2,7 +2,7 @@
  * Settings → Appearance (`#settings/appearance`), its own page since 2026-12-04, when General had grown too long: how
  * the Inbox looks. Light, dark or match this computer (Plannotator's one theme preference, so plan review, code
  * review and annotate follow it too), the text size, the font, the sidebar's layout, threads side by side, the agent
- * status marks, the annotation minimap, the palette for each half, and the favicon. The rows are the ones General
+ * status marks, the annotation minimap, the copy shimmer, the palette for each half, and the favicon. The rows are the ones General
  * held, in the same order and the same row look; only their page changed. How the Inbox behaves (notifications,
  * keyboard, this browser's address) stays in General.
  */
