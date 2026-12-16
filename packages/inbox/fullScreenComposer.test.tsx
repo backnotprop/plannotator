@@ -68,12 +68,13 @@ function loopback(path: string, method = 'GET', body?: string | Buffer, headers:
   });
 }
 
-const TESTS = 15;
+const TESTS = 16;
 
 const PNG = Buffer.from('89504e470d0a1a0a0000000d49484452000000020000000308060000009d74c6e10000000d49444154789c636060000000040001f61738550000000049454e44ae426082', 'hex');
 const image = (name: string) => new File([PNG], name, { type: 'image/png' });
 
 /** The window's upload (api.ts uploadFile): an XMLHttpRequest, carried over loopback with the file's bytes. */
+let uploadsHeld: Promise<void> | null = null;
 class LoopbackXhr {
   status = 0;
   responseText = '';
@@ -94,6 +95,7 @@ class LoopbackXhr {
   send(file: Blob) {
     void (async () => {
       const bytes = Buffer.from(await file.arrayBuffer());
+      await uploadsHeld;
       const answer = await loopback(this.path, 'POST', bytes, { 'Content-Type': 'application/octet-stream' });
       if (this.aborted) return;
       this.upload.onprogress?.({ loaded: bytes.length, total: bytes.length, lengthComputable: true });
@@ -569,6 +571,29 @@ test.skipIf(!hasDom)('the reply’s paperclip: not on the Comment tab, first in 
   expect(host!.querySelector('[data-attachment-pane][data-full-view]')).not.toBeNull();
   const model = JSON.parse((await loopback(`/api/inbox/threads/${world.openIn.thread}`)).text) as { thread: { messages: { attachments?: { name: string }[] }[] } };
   expect(model.thread.messages.at(-1)!.attachments?.map((a) => a.name)).toEqual(['footer-375.png']);
+});
+
+test.skipIf(!hasDom)('a file still uploading is something to send from the card: card and box are empty in the press, and the reply leaves with the file', async () => {
+  let release!: () => void;
+  uploadsHeld = new Promise((done) => (release = done));
+  try {
+    await renderFull('shot.png');
+    await click(radio('reply'));
+    choose(clip()!, [image('footer-375.png')]);
+    await until(() => tiles(cardFiles()).length === 1, 'the chosen file in the card');
+    await click(card()!.querySelector<HTMLButtonElement>('[data-fcomp-send]')!);
+    expect(tiles(cardFiles())).toHaveLength(0);
+    // The thread's box behind is off the screen while its Send is out.
+    expect(threadBox()?.closest('[hidden]') == null).toBe(false);
+    expect(posted.filter((p) => p.path.endsWith('/reply'))).toHaveLength(0);
+    release();
+    await until(() => card()?.querySelector('[data-fcomp-sent]') != null, 'the Sent line');
+    const replies = posted.filter((p) => p.path.endsWith('/reply'));
+    expect(replies.map((r) => (r.body.uploads as string[]).length)).toEqual([1]);
+  } finally {
+    release();
+    uploadsHeld = null;
+  }
 });
 
 test.skipIf(!hasDom)('a paste and a drop on the card attach to the reply as on the reply box; a file in the box shows in the card; × takes it from both; files alone make the pill a draft', async () => {

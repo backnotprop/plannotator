@@ -416,7 +416,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "Commands by noun, each with its own page:",
     "",
     "```text",
-    ...commandTree(self),
+    ...commandTree(),
     "```",
     "",
     "## What it is",

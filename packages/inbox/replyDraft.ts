@@ -146,7 +146,7 @@ const carried = new Map<string, ReplyDraftFileOps>();
 const carriesFiles = () => [...carried.values()].some((ops) => ops.add.length > 0);
 /** Files and dictated words that join a thread's draft once its box has let them go, and the Sends they wait for (replyDraftLanding.ts). */
 const landings = replyDraftLandings(() => unsavedChanged());
-const { discardsOf, takeHeldVoiceWords, landInReplyDraft, landWordsInReplyDraft, replySendStarts, replyDraftDiscarded, uploadsWent, uploadsGone } = landings;
+const { discardsOf, takeHeldVoiceWords, landInReplyDraft, landWordsInReplyDraft, replySendStarts, replyFileOut, replyWaitsForFiles, replyDraftDiscarded, uploadsWent, uploadsGone } = landings;
 /** Words the box shows for the thread that no draft holds: a save that did not land, or a remote thread's kept words. */
 const unsavedOf = (threadId: string): string | null => (isRemoteThread(threadId) ? remoteWords.get(threadId) : undefined) ?? failedWords.get(threadId) ?? null;
 /** Per thread: the `updated_at` of the draft this page last knew (the draft words kept here were typed over). */
@@ -1467,14 +1467,14 @@ function useReplyDraft(threadId: string, options: ReplyDraftOptions = {}) {
   return { ...view.read(), view, restoreOffer, save, saveNow, flush, discard, sent, waiting, unsavedNow, wordsNow, claim, release, keepRefused, reload, keepMine, takeTheirs, expectOwnClear, boxTook, heldOf, withMyChanges, settle, aim, quote };
 }
 
-return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone: uploadsGone as ReadonlySet<string>, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };
+return { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone: uploadsGone as ReadonlySet<string>, replySendStarts, replyFileOut, replyWaitsForFiles, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange };
 }
 
 export type ReplyDraftPage = ReturnType<typeof createReplyDraftPage>;
 
 /** The Inbox's page: every thread pane and floater of the window, and its restart guard (unsent.ts). */
 export const inboxReplyDraftPage: ReplyDraftPage = createReplyDraftPage();
-export const { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone, replySendStarts, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange } = inboxReplyDraftPage;
+export const { useReplyDraft, replyDraftSaveEndedAt, takeHeldVoiceWords, replyDraftUnsaved, resetReplyDraftPageForTests, landInReplyDraft, uploadsWent, uploadsGone, replySendStarts, replyFileOut, replyWaitsForFiles, replyDraftDiscarded, landWordsInReplyDraft, onReplyDraftUnsavedChange } = inboxReplyDraftPage;
 
 /** The thread's draft in the store (null: none), or undefined when it could not be read. */
 async function readStoredDraft(store: ReplyDraftStore, threadId: string): Promise<InboxReplyDraft | null | undefined> {

@@ -468,38 +468,9 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   await shootGrouped(plain, second, 'thread-desktop', true);
   expect.soft(plainCovered.meets, `in a thread the header covers the first line: ${JSON.stringify(plainCovered)}`).toBe(false);
 
-  // The Recap, with a summary whose lines the agent wrote as a Markdown list (one long enough to wrap), on a desktop
-  // and a phone: its pictures in .local/test-results/coordinator-recap/. Passes before and after the bullets were fixed,
-  // so its pictures compare the two.
-  const recapLines = [
-    'Done: changelog for 2.4',
-    'Waiting: signing fix, on Apple notarization. The notary service has been slow all week, so this may take until tomorrow morning before we can tag and publish',
-    'Done: download page, on desktop and phone',
-  ];
-  await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ verb: 'summary', text: recapLines.map((line) => `- ${line}`).join('\n'), by: { host: 'claude-code', session, name: 'Claude Code' } }),
-  });
-  const recapShots = join(repo, '.local/test-results/coordinator-recap');
-  mkdirSync(recapShots, { recursive: true });
-  const recapIn = async (p: Page, name: string, whole: boolean) => {
-    // A desktop's Recap button; a phone's header (its name) opens it.
-    await p.locator('section.ib-pane[data-co-chat] :is(button.ib-co-recap, button[data-co-head])').first().click();
-    const recap = p.locator('dialog[data-dialog="coordinator-recap"]');
-    await expect(recap.locator('.ib-co-since-t')).toHaveCount(recapLines.length, { timeout: 30_000 });
-    await expect(recap.locator('.ib-co-since-t').nth(1)).toContainText('until tomorrow morning');
-    for (const scheme of ['light', 'dark'] as const) {
-      await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-      await p.mouse.move(1, 1);
-      await p.waitForTimeout(400);
-      await (whole ? p : recap).screenshot({ path: join(recapShots, `recap-${name}-${scheme}.png`) });
-    }
-    await recap.getByRole('button', { name: 'Close recap' }).click();
-    await expect(recap).toHaveCount(0);
-  };
-  await recapIn(page, 'desktop', false);
-  await recapIn(phone, 'phone', true);
+  // The steps below ran after the Recap pictures (removed with Recap, 2026-12-16), which left both windows dark and in
+  // reduced motion; they measure the scroll a Back keeps, so keep that.
+  for (const p of [page, phone]) await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await backToCoordinator(page);
   await backToCoordinator(page, seeded.thread_id);
   await backToCoordinator(phone);
