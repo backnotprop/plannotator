@@ -95,9 +95,9 @@ function rowText(input: InboxRowPreviewInput, asking?: InboxRowPreviewQuestion):
     const picked = answers.filter((q) => q.answer!.skipped !== true);
     if (picked.length === 1 && picked[0]!.permission) {
       const selected = picked[0]!.answer!.selected[0];
-      if (selected === INBOX_PERMISSION_ALLOW_ONCE) return 'You pressed Approve';
-      if (selected === INBOX_PERMISSION_TERMINAL) return 'You chose to continue in Claude Code';
-      if (selected === INBOX_PERMISSION_DENY) return 'You pressed Deny';
+      if (selected === INBOX_PERMISSION_ALLOW_ONCE) return 'You approved';
+      if (selected === INBOX_PERMISSION_TERMINAL) return 'You continued in Claude Code';
+      if (selected === INBOX_PERMISSION_DENY) return 'You denied';
     }
     // A note-only answer reads as its note, the sent reply's "Note: …" (no empty part between the semicolons).
     const said = picked.map((q) => answerWords(q.answer!) || (q.answer!.note?.trim() ? `Note: ${q.answer!.note.trim()}` : '')).filter(Boolean);

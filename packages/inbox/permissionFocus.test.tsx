@@ -346,7 +346,7 @@ test.skipIf(!hasDom)('the approval record gives the picker and the time of the p
   await render(thread, idsOf(thread));
   const { whenTime } = await import('./format');
   const line = host!.querySelector<HTMLButtonElement>('.pc-rec-line')!;
-  expect(line.textContent).toContain('Sam pressed Approve');
+  expect(line.textContent).toContain('Sam approved');
   expect(line.textContent).toContain('+1 line');
   expect(line.textContent).toContain(whenTime(picked));
   expect(host!.textContent).not.toContain('echo two');

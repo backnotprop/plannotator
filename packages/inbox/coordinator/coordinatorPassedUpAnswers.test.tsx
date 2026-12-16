@@ -277,7 +277,7 @@ test.skipIf(!hasDom)('a question the coordinator did not bring up is not counted
   await until(() => w.store.questionsOf(prompt.id)[0]!.state === 'sent' && w.count() === 'Only questions, 1 open' && card()?.dataset.coPassedUpState === 'folded');
   expect(w.store.questionsOf(prompt.id)[0]).toMatchObject({ state: 'sent', answer: { selected: ['Allow once'] } });
   expect(w.count()).toBe('Only questions, 1 open');
-  expect(card()!.textContent).toMatch(/you pressed approve/i);
+  expect(card()!.textContent).toMatch(/you approved/i);
   expect(card()!.textContent).toContain('inside-the-script');
   await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm-record] button')!.click());
   expect(card()!.textContent).toContain('git push origin main');
