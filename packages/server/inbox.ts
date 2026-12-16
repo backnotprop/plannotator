@@ -292,6 +292,7 @@ import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedI
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
+import { inboxLineByOf } from "./inbox-line-by";
 import { INBOX_CLOUD_MOVE_OFFERED } from "@plannotator/core/inbox-cloud-accounts";
 import { createCloudAccounts } from "./inbox-cloud-accounts";
 import { boatAccount, boatMachine } from "./inbox-boat-machine";
@@ -2589,7 +2590,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const mine = counted.filter((row) => row.project.id === project.id);
       const archived = mine.filter((row) => inboxRowArchived(row)).length;
       // The projects combined into this one: a link to one opens this project. Additive, and only when there are any.
-      const combined = store.combinedInto(project.id).map(({ id, name, root }) => ({ id, name, root }));
+      // Each with its own threads and given name, so a command speaks of it as itself.
+      const combined = store.combinedInto(project.id).map(({ id, name, root, display_name }) => ({ id, name, root, ...(display_name ? { display_name } : {}), threads: counted.filter((row) => row.project_id === id).length }));
       // A snoozed thread is listed (its project stays, for the band) and not unread (nothing shows until it is back).
       const unread = mine.filter((row) => row.unread && !inboxRowSnoozed(row)).length;
       // When its letter mark's picture was set (Set icon… → Your own…), additive: the window's key for the picture.
@@ -5129,6 +5131,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   const saveRulesChange = (change: InboxPromptsChange, saver?: { session: string; host: string | null }) => rulesShared.save(change, saver ?? null);
   // Running sessions hear a change of the rules once, on their next wake or Inbox tool result, across restarts (inbox-rules-told.ts).
+  /** The setup page in words of the coordinator `session` is the chat agent of (set below, with coordinatorSetup). */
+  let setupOfSession: ((session: string) => string | null) | null = null;
   const rulesTold = createRulesTold(loadConfig, {
     file: join(dataDir, "inbox", "rules-told.json"),
     wroteBefore: (session, at) => {
@@ -5136,6 +5140,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return first !== null && first < at;
     },
     coordinating,
+    // Its setup page in words, given as its rules are (inbox-rules-told.ts); bound once coordinatorSetup exists below.
+    coordinatorSetup: (session) => setupOfSession?.(session) ?? null,
   });
   // "Don't ask again" (inbox-dont-ask.ts): the card's tick, the person's own rule and Undo; the agents' add_rule.
   const dontAsk = createInboxDontAsk({
@@ -7484,6 +7490,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return !!open?.given && (!owner || open.sessions.length === 0 || open.sessions.includes(owner));
   };
   // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
+  setupOfSession = (session) => {
+    const chat = coordinators.switchChats().find((c) => !c.ended_at && agentOfChat(c.thread_id, session));
+    const c = chat ? coordinators.get(chat.id) : null;
+    return c ? coordinatorSetup(c) || null : null;
+  };
   const coordinatorSetup = (c: InboxCoordinator): string => {
     const { looks_after: looks, opens, workers, cloud } = coordinatorSettings(c);
     const names = (ids: readonly string[]) => ids.flatMap((id) => store.project(id)?.name ?? []);
@@ -8017,7 +8028,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launched: (c) => launch.launchOfThread(c.thread_id) !== null,
     wakePending: (c, session) => store.pendingReplies(session).some((m) => m.thread_id === c.thread_id && m.coordinator_note?.kind === "watch"),
     onNotRunning: () => heldStoppedSoon(),
-    setup: coordinatorSetup,
+    // Its setup is given once, as the rules are (inbox-rules-told.ts); under each recap only for an older connection,
+    // whose wakes never show that paragraph.
+    setup: (c) => {
+      const owner = store.threadOwner(c.thread_id);
+      return owner?.session && rulesTold.wakesHide(owner.session) ? coordinatorSetup(c) : "";
+    },
     log: (line) => process.stderr.write(`${line}\n`),
   });
   // A new coordinator's agent still starting at the make: the made note is written once it is live (inbox-coordinator-made.ts).
@@ -8025,7 +8041,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: coordinatorOn,
     coordinators,
     threadOwner: (id) => store.threadOwner(id),
-    tellAsCoordinator: (id, input) => store.tellAsCoordinator(id, input),
+    // A note that holds the setup page's words gives them to its agent: no wake repeats them (inbox-rules-told.ts).
+    tellAsCoordinator: (id, input) => {
+      const note = store.tellAsCoordinator(id, input);
+      if (note && input.to?.session) rulesTold.setupCarried(input.to.session, input.body);
+      return note;
+    },
     look: () => coordinatorReads.list(),
     chatLive: coordinatorChatLive,
     setup: coordinatorSetup,
@@ -8501,6 +8522,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       window: !door && body !== undefined && isWindowRequest(req, body, serverSession),
       door: door ? { platform: door.platform, machineName, deviceName: door.name, place: door.place ?? null } : null,
     });
+  };
+
+  /** Who made a project change (inbox-line-by.ts): the caller's words, and the computer this server knows it came from. A phone is the person. */
+  const lineByOf = (req: Request, body: Record<string, unknown>) => {
+    const door = fromDeviceDoor.get(req);
+    if (door && door.platform !== MACHINE_PLATFORM) return undefined;
+    return inboxLineByOf(body.by, door ? (machines?.machineOfDevice(door.device_id)?.name ?? door.name ?? "a linked computer") : (phones?.machineDoor.computerName() ?? null));
   };
 
   const readBody = async (req: Request): Promise<Record<string, unknown>> => {
@@ -9325,7 +9353,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
         return json({ serverSession, cursor: store.cursor(), items: joinLooks([own, ...far.parts], only, url.searchParams.get("good") === "1"), away: far.away });
       }
-      if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
+      if (path === "/api/inbox/projects" && req.method === "GET") {
+        // `?machines=1`: every linked machine's projects too, as its list last said them, each with its `machine` (as the merged list's).
+        if (url.searchParams.get("machines") !== "1" || fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
+        const far = machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id));
+        return json({ serverSession, cursor: store.cursor(), projects: [...projectFolders().map((project) => ({ ...project, machine: machines.selfId })), ...far], self: machines.selfId, machines: machines.machinesView() });
+      }
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local
       // midnight so hours line up with its clock), one project (`project=prj_…`, its combined ones too) or all.
       // Thread names go only into this answer: nothing is written or logged.
@@ -11427,8 +11460,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // The project menu's Rename… and Reset name: `{ name: string | null }`
       // sets or clears the project's `display_name` (store.renameProject). The
-      // same guards as every window write. Window only: not on the phone's
-      // door, and never an agent's (no MCP action).
+      // same guards as every window write. Not on the phone's door. An agent
+      // renames by command (`plannotator inbox projects rename`), and its `by`
+      // is kept on the line; a linked machine's window through the door.
       const projectNameMatch = /^\/api\/inbox\/projects\/([A-Za-z0-9_]+)\/name$/.exec(path);
       if (projectNameMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -11439,8 +11473,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!("name" in body) || (body.name !== null && typeof body.name !== "string")) {
           throw new InboxError("validation_error", "name: the project's new name, or null to go back to its folder's name.", { field: "name" });
         }
-        store.renameProject(projectId, body.name as string | null);
-        return json({ project: projectFolders().find((p) => p.id === projectId) ?? null });
+        const by = lineByOf(req, body);
+        store.renameProject(projectId, body.name as string | null, by);
+        // A project combined into another is shown inside it: the one the person sees.
+        const shown = store.canonicalProjectId(projectId);
+        return json({ project: projectFolders().find((p) => p.id === shown) ?? null, ...(by ? { by } : {}) });
       }
 
       // A project's letter-mark picture (approval "inbox-letter-marks"; inbox-project-pictures.ts). GET: the picture
@@ -11526,9 +11563,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!("into" in body) || (body.into !== null && !isInboxId("prj", body.into))) {
           throw new InboxError("validation_error", "into: the project to combine into, or null to undo a combine.", { field: "into" });
         }
-        store.combineProject(projectId, body.into as string | null);
+        const by = lineByOf(req, body);
+        store.combineProject(projectId, body.into as string | null, by);
         const shown = store.canonicalProjectId(projectId);
-        return json({ project: projectFolders().find((p) => p.id === shown) ?? null });
+        return json({ project: projectFolders().find((p) => p.id === shown) ?? null, ...(by ? { by } : {}) });
       }
 
       // The project menu (design record "inbox-project-menu"): Mark all as
@@ -12129,6 +12167,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   attachmentRoutes = createInboxAttachmentRoutes({
     store,
     serverSession,
+    lineByOf,
     readBody,
     streamIdleMs: options.streamIdleMs,
     scheduleImageCapture: imageCapture.schedule,

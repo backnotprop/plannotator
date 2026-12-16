@@ -1,8 +1,8 @@
 /**
  * What a coordinator is told of its setup page (experimental switch `coordinator`,
- * docs/agent-guides/inbox-coordinator.md): its projects, workers and the person's instructions. Under the
- * recap of every wake with the person's words, so it holds after a restart, a new session or a compacted context with
- * nothing to remember; in the made note; and in a note of its own when the person changes the instructions. Read by
+ * docs/agent-guides/inbox-coordinator.md): its projects, workers and the person's instructions. In the made note,
+ * in a note of its own when the person changes the setup, and otherwise given as its rules are (inbox-rules-told.ts):
+ * once, again when its context started fresh or the words changed, never under every wake. Read by
  * the coordinator only. Pure: no runtime APIs.
  */
 

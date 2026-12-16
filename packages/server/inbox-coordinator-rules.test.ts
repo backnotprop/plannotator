@@ -78,18 +78,24 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("becoming a coordinator brings them once, without the marking words; again only once its context starts fresh", async () => {
+test("becoming a coordinator brings them and its setup page once, without the marking words; again only once its context starts fresh", async () => {
   say(chat, "Ship the importer.");
-  const first = await wakes(COORD, "2026-12-16T08:00:00.000Z");
+  const started = new Date(Date.now() - 3_600_000).toISOString();
+  const first = await wakes(COORD, started);
   expect(first).toContain("as their coordinator. Follow them while you coordinate.]\\nA coordinator never codes");
   expect(first).not.toContain("Only for coordinators");
+  // Its setup page in words came with them, once.
+  expect(first.split("Their ids and folders").length - 1).toBe(1);
   say(chat, "And the exporter.");
-  const later = await wakes(COORD, "2026-12-16T08:00:00.000Z");
+  const later = await wakes(COORD, started);
   expect(later).toContain("[Threads you coordinate now:");
   expect(later).not.toContain("never codes");
+  expect(later).not.toContain("Their ids and folders");
   // A compaction: its next poll says its context started again.
   say(chat, "Status?");
-  expect(await wakes(COORD, "2026-12-16T11:00:00.000Z")).toContain("A coordinator never codes");
+  const fresh = await wakes(COORD, new Date(Date.now() + 1000).toISOString());
+  expect(fresh).toContain("A coordinator never codes");
+  expect(fresh).toContain("Their ids and folders");
 });
 
 test("no other session gets them: not an ordinary one, nor one the coordinator works with, nor its subagent, in a wake, a tool result or after a change", async () => {
@@ -136,6 +142,35 @@ test("only a coordinator saves one, and it must say who a rule is for; nothing o
   // Reworded, it stays what it was.
   await tool(COORD, "add_rule", { rule: "Three agents at most.", replaces: "Only for coordinators: Two agents at most." });
   expect(rulesKept().split("\n")).toEqual([...RULES.split("\n"), "Only for coordinators: Use boat by default.", "Ship on Fridays.", "Name the file.", "Only for coordinators: Three agents at most."]);
+});
+
+test("the person changes its instructions: the change's note says them once, and the next wakes say nothing again", async () => {
+  expect((await post(`/api/inbox/coordinators/${coordinator}/instructions`, { serverSession: server.serverSession, instructions: "Ship small pull requests." }, window_())).status).toBe(200);
+  const noted = await wakes(COORD);
+  expect(noted.split("Ship small pull requests.").length - 1).toBe(1);
+  expect(noted).not.toContain("Their ids and folders");
+  say(chat, "Go on.");
+  const next = await wakes(COORD);
+  expect(next).toContain("Go on.");
+  expect(next).not.toContain("Ship small pull requests.");
+  expect(next).not.toContain("Their ids and folders");
+});
+
+test("an older connection, whose wakes never show the rules paragraph, still reads its setup under each of the person's messages", async () => {
+  const OLD = "ses-old-coord";
+  await wakes(OLD, undefined, false);
+  const oldChat = server.store.startPersonThread({ project_id: project, body: "Look after the docs.", to: { host: "claude-code", session: OLD }, idempotency_key: "old-chat" }).message.id;
+  expect((await post("/api/inbox/coordinators", { serverSession: server.serverSession, thread_id: oldChat, name: "Docs week" }, window_())).status).toBe(200);
+  await wakes(OLD, undefined, false);
+  for (const words of ["Status?", "And the index?"]) {
+    say(oldChat, words);
+    const got = await wakes(OLD, undefined, false);
+    expect(got).toContain(words);
+    expect(got.split("Their ids and folders").length - 1).toBe(1);
+  }
+  // A connection whose wakes show it does not get it under each recap.
+  say(chat, "Next?");
+  expect(await wakes(COORD)).not.toContain("Their ids and folders");
 });
 
 test("an older connection, whose wakes never show the rules paragraph, still reads them under each wake it gets as the coordinator", async () => {
