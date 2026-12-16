@@ -9225,7 +9225,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
         return json({ serverSession, cursor: store.cursor(), items: joinLooks([own, ...far.parts], only, url.searchParams.get("good") === "1"), away: far.away });
       }
-      if (path === "/api/inbox/projects" && req.method === "GET") return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
+      if (path === "/api/inbox/projects" && req.method === "GET") {
+        // `?machines=1`: every linked machine's projects too, as its list last said them, each with its `machine` (as the merged list's).
+        if (url.searchParams.get("machines") !== "1" || fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), projects: projectFolders() });
+        const far = machines.projects().filter((project) => typeof project.id !== "string" || !store.project(project.id));
+        return json({ serverSession, cursor: store.cursor(), projects: [...projectFolders().map((project) => ({ ...project, machine: machines.selfId })), ...far], self: machines.selfId, machines: machines.machinesView() });
+      }
       // Settings → Activity: each thread's messages by hour over `from`..`to` (ISO times; the window sends its local
       // midnight so hours line up with its clock), one project (`project=prj_…`, its combined ones too) or all.
       // Thread names go only into this answer: nothing is written or logged.
@@ -11321,8 +11326,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // The project menu's Rename… and Reset name: `{ name: string | null }`
       // sets or clears the project's `display_name` (store.renameProject). The
-      // same guards as every window write. Window only: not on the phone's
-      // door, and never an agent's (no MCP action).
+      // same guards as every window write. Not on the phone's door, and never
+      // an agent's (no MCP action); a linked machine's window through the door.
       const projectNameMatch = /^\/api\/inbox\/projects\/([A-Za-z0-9_]+)\/name$/.exec(path);
       if (projectNameMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
