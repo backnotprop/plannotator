@@ -13,6 +13,9 @@
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
 import type { RunSteps } from "./inbox-run-steps";
 
+/** How long a Stop waits for the session's word that its turn ended. */
+const STOP_WAIT_MS = 10_000;
+
 export interface OutsideState {
   busy: boolean | null;
   busySince: number | null;
@@ -50,6 +53,11 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
   /** The sessions told to send their steps, each with the connection that was told (its `started_at`). */
   const told = new Map<string, unknown>();
   const listeners = new Set<(session: string) => void>();
+  /** The sessions whose connection can end a turn, and the Stop each was last told of and has not answered. */
+  const stoppable = new Set<string>();
+  const stops = new Map<string, { n: number; said: Promise<boolean>; settle(ok: boolean): void }>();
+  // From the clock, so a restarted Inbox never says a number the session took before.
+  let stopped = Date.now();
 
   const threadsOf = (session: string): string[] => [...deps.watched()].filter((thread) => deps.agentOf(thread) === session);
 
@@ -66,6 +74,8 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
   const end = (thread: string, track: Track): void => {
     deps.steps.turnEnd(thread);
     Object.assign(track, { open: false, endedAt: deps.now() });
+    // Over, by the Stop or by itself: the order must not reach the next turn.
+    stops.get(track.session)?.settle(true);
   };
 
   const settle = (thread: string): Track | null => {
@@ -89,6 +99,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
       track.waiting = waiting;
       deps.steps.waiting(thread, waiting);
     }
+    if (track.open) deps.steps.stops(thread, stoppable.has(session));
     return track;
   };
 
@@ -122,6 +133,40 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
       }
       if (told.delete(session)) for (const [thread, track] of tracks) if (track.session === session) drop(thread, track);
       return false;
+    },
+    /** A poll of the session said whether its connection can end a turn. */
+    polled(session: string, stops: boolean): void {
+      if (stoppable.has(session) === stops) return;
+      if (stops) stoppable.add(session);
+      else stoppable.delete(session);
+      this.sync();
+    },
+    /** Ends the turn the thread's line shows: true once the session says it ended, false when it cannot. */
+    stop(thread: string): Promise<boolean> {
+      const track = settle(thread);
+      if (!track?.open || !stoppable.has(track.session)) return Promise.resolve(false);
+      const { session } = track;
+      const held = stops.get(session);
+      if (held) return held.said;
+      const { promise, resolve } = Promise.withResolvers<boolean>();
+      const timer = setTimeout(() => settleStop(false), STOP_WAIT_MS);
+      const settleStop = (ok: boolean) => {
+        clearTimeout(timer);
+        stops.delete(session);
+        resolve(ok);
+      };
+      stops.set(session, { n: ++stopped, said: promise, settle: settleStop });
+      for (const listener of listeners) listener(session);
+      return promise;
+    },
+    /** The Stop a poll's answer carries, by its number. */
+    stopFor(session: string): number | null {
+      return stops.get(session)?.n ?? null;
+    },
+    /** The session answered it. */
+    stopAnswered(session: string, n: unknown, ok: boolean): void {
+      const stop = stops.get(session);
+      if (stop && stop.n === n) stop.settle(ok);
     },
     /** The session's steps, as its connection sends a launched one's. */
     take(session: string, events: unknown): void {

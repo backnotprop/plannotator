@@ -14,7 +14,7 @@ import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
 import { isAbsolutePath } from './paths'
-import { inboxCommandBriefing, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxCommandBriefing, inboxTurnStoppedText, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import {
   aliveArgv,
   hostPidArgv,
@@ -460,6 +460,7 @@ export class PlannotatorMod {
       tools,
       isBusy: () => this.turns.busy,
       blocked: (now) => this.prompts.kind(now),
+      stopTurn: () => this.stopTurn(),
       // Send now goes into a running main turn, never into this session's own Ask question, and
       // never into a turn another plugin's prompt started (that plugin may read its answer as its own).
       steerableTurn: () => {
@@ -2016,6 +2017,34 @@ export class PlannotatorMod {
     this.prompts.ran(callId)
   }
 
+  /** The person's Stop in the Inbox ended this turn: the command it ran is stopped with it (`onShellReturned`). */
+  private stoppedTurn = false
+
+  /** Never this session's own Ask question, nor a turn another plugin's prompt started (it may wait on the answer). */
+  async stopTurn(): Promise<boolean> {
+    const turn = this.turns.runningTurn
+    if (this.disposed || turn === null || this.turns.ownsTurn(turn) || this.turns.isOtherPluginTurn(turn)) return false
+    this.stoppedTurn = true
+    try {
+      await this.host.abortTurn(turn)
+      return true
+    } catch {
+      this.stoppedTurn = false
+      return false
+    }
+  }
+
+  /**
+   * A main-loop Bash call returned. Claude Code puts the command of a turn that is ended into the background, where its
+   * end starts the session working again: after a Stop it is stopped too. One the agent itself put there goes on.
+   */
+  async onShellReturned(answer: unknown): Promise<void> {
+    const result = (answer as { result?: { backgroundedByTurnAbort?: unknown; backgroundTaskId?: unknown } } | null)?.result
+    if (!this.stoppedTurn || result?.backgroundedByTurnAbort !== true || typeof result.backgroundTaskId !== 'string') return
+    await this.host.stopSubagent?.(result.backgroundTaskId)
+    await this.host.appendUserRow?.(inboxTurnStoppedText())
+  }
+
   /** The call settled (its `tool.call` returned): nothing of it waits. */
   onToolSettled(callId: string): void {
     this.prompts.settled(callId)
@@ -2048,6 +2077,7 @@ export class PlannotatorMod {
     this.inbox?.onMainTurnStart()
     this.autoReload?.onInputMoved()
     this.inputMoved()
+    this.stoppedTurn = false
     const drop = this.turns.onTurnStart(turnId, text)
     if (drop) await this.host.abortTurn(drop).catch(() => undefined)
     this.pushBridgeStatus()

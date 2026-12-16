@@ -17,6 +17,8 @@ export interface InboxRunSteps {
   ended_at?: number;
   /** It waits on the person in its own terminal, for a permission or an answer: the line says so. Additive. */
   waiting?: "permission" | "question";
+  /** Of a session the Inbox did not start: its connection can end this turn, so Stop shows. Additive. */
+  stops?: true;
 }
 
 export const INBOX_RUN_STEPS_KEPT = 40;
@@ -37,6 +39,6 @@ export function readInboxRunSteps(data: unknown): InboxRunSteps | null {
   if (!value || typeof value.launch_id !== "string" || typeof value.turn_at !== "number" || typeof value.count !== "number" || !Array.isArray(value.steps)) return null;
   const steps = value.steps.filter((step): step is InboxRunStep => !!step && typeof step.n === "number" && typeof step.label === "string" && typeof step.at === "number");
   const heard = typeof value.heard_at === "number" ? value.heard_at : (steps[steps.length - 1]?.at ?? value.turn_at);
-  return { launch_id: value.launch_id, turn_at: value.turn_at, count: value.count, steps, heard_at: heard, ...(typeof value.ended_at === "number" ? { ended_at: value.ended_at } : {}), ...(value.waiting === "permission" || value.waiting === "question" ? { waiting: value.waiting } : {}) };
+  return { launch_id: value.launch_id, turn_at: value.turn_at, count: value.count, steps, heard_at: heard, ...(typeof value.ended_at === "number" ? { ended_at: value.ended_at } : {}), ...(value.waiting === "permission" || value.waiting === "question" ? { waiting: value.waiting } : {}), ...(value.stops === true ? { stops: true as const } : {}) };
 }
 

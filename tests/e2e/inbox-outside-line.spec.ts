@@ -8,7 +8,8 @@
  *     they come; pressing it opens them. No Stop: the Inbox cannot stop it.
  *     While it waits on the person in its own terminal, the line says so.
  *  2. The turn ends: the line goes. A session nobody looks at is not asked for its steps, nor once the window left.
- *  3. Such a session made a coordinator later: its chat has the same line, on its own computer and on the other.
+ *  3. A session whose plugin can end a turn has Stop, where a launched agent's is; pressed, the turn ends.
+ *  4. Such a session made a coordinator later: its chat has the same line, on its own computer and on the other.
  *
  * Pictures go to PLANNOTATOR_OUTSIDE_LINE_SHOTS (default .local/proof/outside-line). Temp HOME and
  * PLANNOTATOR_DATA_DIR for each Inbox, NO_BROWSER: the person's Inbox is never touched. Build the binary first (see
@@ -39,6 +40,8 @@ interface Machine {
   /** Its session: at work or not, and whether the last poll's answer asked for its steps. */
   busy: boolean;
   blocked: 'permission' | 'question' | null;
+  /** Its plugin can end a turn; the Stop the last poll's answer carried. */
+  stops: boolean;
   wanted: boolean;
 }
 
@@ -77,8 +80,13 @@ const tool = (id: string, name: string, input: object) => ({ kind: 'tool', id, n
 /** Its connection, as the plugin's: one held poll after another. */
 async function connection(m: Machine): Promise<void> {
   while (!over) {
-    const answer = await bridge(m, 'poll', { waitMs: 2_000, project_path: m.project, started_at: 1_796_000_000_000, busy: m.busy, idle_since: m.busy ? null : Date.now(), ...waits(m) }).catch(() => null);
+    const answer = await bridge(m, 'poll', { waitMs: 2_000, project_path: m.project, started_at: 1_796_000_000_000, busy: m.busy, idle_since: m.busy ? null : Date.now(), ...(m.stops ? { turn_stop: true } : {}), ...waits(m) }).catch(() => null);
     m.wanted = answer?.steps_wanted === true;
+    // As the plugin does: the turn is ended, then it says so.
+    if (typeof answer?.turn_stop === 'number') {
+      await state(m, false);
+      await bridge(m, 'event', { type: 'turn_stop', n: answer.turn_stop, ok: true });
+    }
     if (!answer) await new Promise((next) => setTimeout(next, 200));
   }
 }
@@ -107,7 +115,7 @@ async function start(name: string): Promise<Machine> {
   };
   const project = join(home, 'harbor');
   mkdirSync(project, { recursive: true });
-  const m: Machine = { name, env, home, project, base: '', token: '', url: '', id: '', thread: '', busy: false, blocked: null, wanted: false };
+  const m: Machine = { name, env, home, project, base: '', token: '', url: '', id: '', thread: '', busy: false, blocked: null, stops: false, wanted: false };
   m.url = cli(m, '--background');
   rememberInboxOf(dataDir);
   const registry = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string };
@@ -212,6 +220,33 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
   });
 }
 
+for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Studio']] as const) {
+  test(`${from}’s window stops what the session opened by hand on ${of} does`, async ({ browser }) => {
+    const [here, there] = [from === 'Studio' ? studio : laptop, of === 'Studio' ? studio : laptop];
+    there.stops = true;
+    await state(there, true);
+    for (const phone of [false, true]) {
+      const page = await open(browser, phone);
+      await page.goto(`${here.url}#thread=${there.thread}`);
+      const strip = page.locator('section.ib-pane [data-work-strip]');
+      const stop = strip.getByRole('button', { name: 'Stop', exact: true });
+      await expect(stop).toBeVisible({ timeout: 15_000 });
+      await expect.poll(() => there.wanted, { timeout: 10_000 }).toBe(true);
+      await steps(there, { kind: 'turn_start' }, tool(`s-${from}-${phone}`, 'Bash', { command: 'bun test berths' }));
+      await expect(strip.locator('.ib-work-current')).toHaveText('Running the tests');
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(shotsDir, `stop-${of.toLowerCase()}-in-${from.toLowerCase()}${phone ? '-phone' : ''}.png`) });
+      await (phone ? stop.tap() : stop.click());
+      await expect(page.locator('.ib-work-current')).toHaveCount(0, { timeout: 10_000 });
+      expect(there.busy).toBe(false);
+      await page.context().close();
+      await state(there, true);
+    }
+    await state(there, false);
+    there.stops = false;
+  });
+}
+
 test('a session opened by hand that was made a coordinator has the line in its chat, on both computers', async ({ browser }) => {
   const { serverSession } = (await (await fetch(`${laptop.base}/api/inbox/health`)).json()) as { serverSession: string };
   const made = await fetch(`${laptop.base}/api/inbox/coordinators`, { method: 'POST', headers: { Origin: laptop.base, 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, thread_id: laptop.thread, name: 'Harbor desk' }) });
@@ -229,6 +264,15 @@ test('a session opened by hand that was made a coordinator has the line in its c
     await expect(desk.locator('[data-run-stop]')).toHaveCount(0);
     await desk.waitForTimeout(400);
     await desk.screenshot({ path: join(shotsDir, `coordinator-in-${here.name.toLowerCase()}.png`) });
+    laptop.stops = true;
+    const stop = chat.getByRole('button', { name: 'Stop', exact: true });
+    await expect(stop).toBeVisible({ timeout: 30_000 });
+    await desk.waitForTimeout(400);
+    await desk.screenshot({ path: join(shotsDir, `coordinator-stop-in-${here.name.toLowerCase()}.png`) });
+    await stop.click();
+    await expect(chat.locator('.ib-work-current')).toHaveCount(0, { timeout: 10_000 });
+    laptop.stops = false;
+    await state(laptop, true);
     await desk.context().close();
   }
   await state(laptop, false);

@@ -379,6 +379,8 @@ export function createInboxLaunch(options: {
   /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts): a launch in T3 Code's. */
   t3BusyOf?: (thread: string) => boolean | null;
   runSteps?: RunSteps;
+  /** Ends the turn a thread's line shows, of a session the Inbox did not start (inbox-outside-steps.ts). */
+  stopOutside?: (thread: string) => Promise<boolean>;
   /** `LaunchHostContext.codexLimits`. */
   codexLimits?: (params: unknown) => void;
   /** Background work a launched agent at rest still waits on (inbox-waiting-jobs.ts); its own by default. */
@@ -2692,6 +2694,16 @@ ${result.text}`);
     if (stepsOf && req.method === "GET") {
       if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
       return json({ steps: runSteps.read(stepsOf[1]!) });
+    }
+    const outside = /^\/api\/inbox\/launch\/(msg_[0-9A-HJKMNP-TV-Z]{26})\/stop$/.exec(path);
+    if (outside) {
+      if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+      if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+      const body = await options.readBody(req);
+      if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+      if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+      if (!(await options.stopOutside?.(outside[1]!))) throw new InboxError("not_stoppable", "It did not stop. Stop it in its terminal.");
+      return json({ run: null });
     }
     const match = /^\/api\/inbox\/launch\/(settings|lch_[0-9A-HJKMNP-TV-Z]{26})(?:\/(stop|open|delete|retry|trust))?$/.exec(path);
     if (!match) return null;

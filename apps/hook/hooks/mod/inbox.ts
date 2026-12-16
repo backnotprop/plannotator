@@ -81,6 +81,9 @@ import {
   INBOX_BRIDGE_STEPS_EVENT,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
   parseInboxStepsWanted,
+  parseInboxTurnStop,
+  INBOX_BRIDGE_TURN_STOP_EVENT,
+  INBOX_TURN_STOP_FIELD,
   parseInboxMessagesWanted,
   parseInboxSubagentsWanted,
   type InboxBridgeStep,
@@ -1526,6 +1529,8 @@ export interface InboxLinkOptions {
    * only. Asked every tick; a change goes to the Inbox as a `state` event, and every poll repeats it. Absent: never said.
    */
   blocked?: (now: number) => InboxBlockedKind | null
+  /** Ends the running main-loop turn for the person's Stop in the Inbox: false when there is none it may end. */
+  stopTurn?: () => Promise<boolean>
   /**
    * The main-loop turn running now when a Send now reply may go into it, else
    * null: never the turn of this session's own "Ask this session" question
@@ -1735,6 +1740,8 @@ export class InboxLink {
   /** The Ask AI client, from a poll saying a question waits until it stops (`startAskClient`). */
   private askClient: BridgeHandle | null = null
   private stepsWanted = false
+  /** The last Stop taken (`turn_stop`): said again until answered, it ends one turn only. */
+  private turnStop: number | null = null
   /** This session's subagents, told to the Inbox while it asks (subagents.ts). */
   readonly subagents: SubagentFeed
   private stepQueue: InboxBridgeStep[] = []
@@ -2438,6 +2445,7 @@ export class InboxLink {
       ...inboxBlockedField(this.lastBlocked, this.blockedAt ?? undefined),
       [INBOX_STEER_POLLS_POLL_FIELD]: true,
       ...(this.host.tellSubagent && this.host.stopSubagent && (await this.engineWrites()) ? { [INBOX_SUBAGENTS_DO_FIELD]: true } : {}),
+      ...(this.options.stopTurn && this.host.stopSubagent && (await this.engineWrites()) ? { [INBOX_TURN_STOP_FIELD]: true } : {}),
       // Tags (approval "inbox-tag-agents"): this connection words a reply it was tagged in truthfully.
       [INBOX_TAGS_POLL_FIELD]: true,
       // What this process loaded (additive): the Inbox says when a restart would load a newer plugin.
@@ -2454,6 +2462,12 @@ export class InboxLink {
     this.messagesWanted = parseInboxMessagesWanted(response.text)
     this.subagents.wanted(parseInboxSubagentsWanted(response.text))
     this.subagents.order(parseInboxSubagentOrders(response.text))
+    const stop = parseInboxTurnStop(response.text)
+    if (stop !== null && stop !== this.turnStop && this.options.stopTurn) {
+      this.turnStop = stop
+      const ok = await this.options.stopTurn().catch(() => false)
+      void this.bridge(INBOX_BRIDGE_EVENT_PATH, { type: INBOX_BRIDGE_TURN_STOP_EVENT, n: stop, ok })
+    }
     if (parseInboxAskWaits(response.text)) void this.startAskClient()
     if (this.options.reload) {
       this.options.reload.setOffer(parseInboxReloadOffer(response.text))

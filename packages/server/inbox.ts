@@ -209,6 +209,8 @@ import {
   INBOX_MESSAGES_WANTED_FIELD,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
   INBOX_SUBAGENTS_DO_FIELD,
+  INBOX_TURN_STOP_FIELD,
+  INBOX_BRIDGE_TURN_STOP_EVENT,
   INBOX_SUBAGENTS_WANTED_FIELD,
   INBOX_STEPS_WANTED_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
@@ -6015,6 +6017,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const stepsDue = stepsClaude && !stepsLaunched && outsideSteps.due(session, body.started_at ?? null);
       const stepsWanted = () => (stepsLaunched || (stepsClaude && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
       if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
+      if (bridgeHost(body) === "claude-code") outsideSteps.polled(session, body[INBOX_TURN_STOP_FIELD] === true);
+      const turnStop = () => {
+        const n = outsideSteps.stopFor(session);
+        return n === null ? {} : { [INBOX_TURN_STOP_FIELD]: n };
+      };
       const subagentsAsked = bridgeHost(body) === "claude-code" && subagentsOn() ? { [INBOX_SUBAGENTS_WANTED_FIELD]: subagentsWanted } : {};
       const firstAsked = INBOX_SUBAGENTS_WANTED_FIELD in subagentsAsked && subagentsToldTo.get(session) !== (body.started_at ?? null);
       if (firstAsked) {
@@ -6030,9 +6037,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const items = handedOut();
       const now = commands(items);
       if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
-      if (now.length > 0 || waitMs === 0 || ask.waits(session) || firstAsked || stepsDue || INBOX_SUBAGENTS_DO_FIELD in ordered) {
+      if (now.length > 0 || waitMs === 0 || ask.waits(session) || firstAsked || stepsDue || INBOX_SUBAGENTS_DO_FIELD in ordered || outsideSteps.stopFor(session) !== null) {
         answered();
-        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered });
+        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered, ...turnStop() });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -6051,7 +6058,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           } finally {
             answered();
           }
-          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
+          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders(), ...turnStop() }));
         };
         const timer = setTimeout(finish, waitMs);
         const unsubscribe = store.subscribe((line) => {
@@ -6105,6 +6112,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const launchId = host === "claude-code" ? launch.claudeLaunchOf(session) : null;
       if (launchId) launch.claudeSteps(launchId, body.events);
       else if (sendsClaudeSteps(host)) outsideSteps.take(session, body.events);
+      return json({ ok: true });
+    }
+    if (body.type === INBOX_BRIDGE_TURN_STOP_EVENT) {
+      outsideSteps.stopAnswered(session, body.n, body.ok === true);
       return json({ ok: true });
     }
     if (body.type === INBOX_BRIDGE_SUBAGENTS_EVENT) {
@@ -6940,6 +6951,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return read;
   };
   const launch = createInboxLaunch({
+    stopOutside: (thread) => outsideSteps.stop(thread),
     limitLatest: (host, login) => reportedRoom(planLimits.last(host === "codex" ? "codex" : "claude", login ?? null), login),
     limitRead: async host => {
       if (host === "codex") return shareReading("codex", codexRoom(await codexAccount.read(), codexAccount.readAt() ?? Date.now()));

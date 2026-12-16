@@ -3474,7 +3474,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const footWork = listHome && shownRun?.state === 'working' && !shownRun.own;
   const work = useThreadWork({
     threadId: thread.thread_id, machine: machine?.id ?? null, feed, hidden: parked || covered || questionsOnly.on,
-    inFoot: listHome, launched: !!shownRun, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
+    inFoot: listHome, launched: !!shownRun, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents, onError: setError,
   });
   const runInMessage = !!shownRun && !coordinatorChat && !footWork;
   const [stopSlot, setStopSlot] = useState<HTMLElement | null>(null);
@@ -4440,7 +4440,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   });
   // A file takes the action slot even during upload. Send waits for it.
   const chatReady = waiting || sendCarries || replyFiles.files.length > 0 || skipping || !!planThread.sendWord;
-  const chatStop = footWork && !!launchMenu?.stop && !chatReady && !voice.busy && !sending && !passedSending;
+  const chatStop = ((footWork && !!launchMenu?.stop) || !!work.stop) && !chatReady && !voice.busy && !sending && !passedSending;
   const chatAction = coordinatorChat && (
     <ChatAction
       action={voice.view.phase === 'listening' ? 'finish' : chatStop ? 'stop' : chatReady || sending || voice.busy ? 'send' : 'empty'}
@@ -5159,6 +5159,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         }).concat(work.markersAt(feed.length) ?? [])}
         {threadMoves.end.map((move) => moveLine(move))}<CloudMoveLive threadId={thread.thread_id} />
         {(coordinatorChat || footWork) && shownRun && !runInCard && <RunStopPlace value={coordinatorChat && footWork && !chatStop ? false : stopSlot}><div className="ib-co-runfoot" data-co-run-foot={coordinatorChat ? '' : undefined}><RunLine coordinatorChat={coordinatorChat} footWork={footWork} run={shownRun} canOpen={!!openTerminal} canReaddress={waitingCanMove && anotherCanTake} machine={machine?.id ?? null} machineName={machine?.name ?? null} onChanged={() => onRunChanged?.()} onChangeUrl={changeCloneUrl} /></div></RunStopPlace>}
+        {work.stop && <RunStopPlace value={coordinatorChat && !chatStop ? false : (stopSlot ?? false)}>{work.stop}</RunStopPlace>}
         {reviewView && <ReviewViewNote view={reviewView} />}
         {/* Held replies, "Sending…", the live regions (thread/SendStrip.tsx, the foot's held status): at the questions view's end while it is on. */}
         {!questionsOnly.on && sendStrip}

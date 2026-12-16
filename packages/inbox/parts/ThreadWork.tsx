@@ -1,8 +1,9 @@
-import { useMemo } from 'react';
+import { useMemo, type ReactNode } from 'react';
 import { RunStopSlot } from '../components/RunStop';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { useThreadSubagents } from '../data/subagents';
-import { useOutsideRun } from './outsideRun';
+import { OutsideStop } from './OutsideStop';
+import { useOutsideRun, useStoppable } from './outsideRun';
 import { handoffs, Subagents } from './Subagents';
 import { isWorking } from './sharedActivity';
 import { WorkLine, type WorkLineProps } from './WorkLine';
@@ -17,13 +18,17 @@ interface ThreadWork {
   launched: boolean;
   onJump: (messageId: string) => void;
   onPanel?: () => void;
+  /** Why a Stop did not work. */
+  onError: (words: string | null) => void;
 }
 
 /** The conversation follows membership and state. WorkLine follows the actions
  * separately so that the next action never redraws the whole conversation. */
-export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launched, onJump, onPanel }: ThreadWork) {
+export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launched, onJump, onPanel, onError }: ThreadWork) {
   // An agent the Inbox did not start (opened by hand in a terminal, in T3 Code): the same line, with no Stop.
   const outside = useOutsideRun(inFoot && !hidden && !launched, threadId, machine, feed);
+  const stoppable = useStoppable(outside, threadId, machine);
+  const stop: ReactNode = stoppable && <OutsideStop key={threadId} threadId={threadId} machine={machine} onError={onError} />;
   const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true })?.subagents;
   const gaps = useMemo(() => all?.length ? handoffs(feed, all) : null, [feed, all]);
   const workers = inFoot && all?.length ? all : null;
@@ -39,17 +44,17 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
       </div>);
   }
 
-  function strip({ stop, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void }) {
+  function strip({ stop: slot, ...line }: Omit<WorkLineProps, 'machine' | 'workers'> & { stop?: (el: HTMLElement | null) => void }) {
     const run = line.run ?? outside;
     if (!run && !line.pending && !workers) return null;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
         {(run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
         {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
-        {stop && line.run && <RunStopSlot slot={stop} />}
+        {slot && (line.run || stoppable) && <RunStopSlot slot={slot} />}
       </div>
     );
   }
 
-  return { markersAt, strip, inFoot: !!workers, active: !!live };
+  return { markersAt, strip, inFoot: !!workers, active: !!live, stop };
 }

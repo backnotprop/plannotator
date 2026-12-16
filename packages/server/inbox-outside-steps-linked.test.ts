@@ -8,6 +8,7 @@
  *  - the time of a turn that was under way counted from when the window opened;
  *  - a line that works on after the turn ended with no word of its end, or while the session waits in its terminal;
  *  - another thread of the same session saying that it works;
+ *  - a Stop offered by a session that cannot end its turn, said again to its next turn, or called done when it failed;
  *  - another computer's, or a page's, word starting it.
  *
  * Starts Inboxes: CI runs it.
@@ -17,7 +18,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_STEPS_WANTED_FIELD } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_STEPS_WANTED_FIELD, INBOX_TURN_STOP_FIELD } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { waitFor } from "../../tests/helpers/inbox-world";
@@ -49,8 +50,8 @@ const said = async (m: Machine, path: string, body: object) => {
   return (await answer.json()) as Json;
 };
 /** Its connection's poll. */
-const poll = (m: Machine, busy: boolean, waitMs = 0) =>
-  said(m, INBOX_BRIDGE_POLL_PATH, { waitMs, project_path: m.folder, started_at: 1_796_000_000_000, busy, idle_since: busy ? null : idleSince });
+const poll = (m: Machine, busy: boolean, waitMs = 0, more: object = {}) =>
+  said(m, INBOX_BRIDGE_POLL_PATH, { ...more, waitMs, project_path: m.folder, started_at: 1_796_000_000_000, busy, idle_since: busy ? null : idleSince });
 const state = (m: Machine, busy: boolean, more: object = {}) =>
   said(m, INBOX_BRIDGE_EVENT_PATH, { type: "state", busy, idle_since: busy ? null : (idleSince = Date.now()), ...more });
 const steps = (m: Machine, ...events: object[]) => said(m, INBOX_BRIDGE_EVENT_PATH, { type: "steps", events });
@@ -207,6 +208,51 @@ test("while it waits on the person in its terminal the line is told what for", a
     await waitFor("waiting", async () => (await window.turn(there.thread))?.waiting === "permission");
     await state(there, true);
     await waitFor("at work again", async () => (await window.turn(there.thread))?.waiting === undefined);
+    await state(there, false);
+    window.close();
+  }
+}, 120_000);
+
+test("Stop: only where the session can end its turn, told at once, once, and never to its next turn", async () => {
+  for (const [here, there] of all()) {
+    const window = openWindow(here, there);
+    const can = { [INBOX_TURN_STOP_FIELD]: true };
+    const { serverSession } = await getJson(here, "/api/inbox/health");
+    const press = () => post(here, `/api/inbox/${here === there ? "" : `m/${there.id}/`}launch/${there.thread}/stop`, { serverSession }, { Origin: at(here) });
+    await state(there, true);
+    await window.show(there.thread);
+    await waitFor("at work", async () => (await poll(there, true))[INBOX_STEPS_WANTED_FIELD] === true && (await window.turn(there.thread))?.ended_at === undefined);
+    // An older plugin: no Stop, and a press says so.
+    expect((await window.turn(there.thread))?.stops).toBeUndefined();
+    expect((await press()).status).toBe(409);
+
+    await poll(there, true, 0, can);
+    await waitFor("Stop offered", async () => (await window.turn(there.thread))?.stops === true);
+    const held = poll(there, true, 15_000, can);
+    await new Promise((next) => setTimeout(next, 100));
+    const pressed = press();
+    const n = (await held)[INBOX_TURN_STOP_FIELD];
+    expect(typeof n).toBe("number");
+    await said(there, INBOX_BRIDGE_EVENT_PATH, { type: "turn_stop", n, ok: true });
+    expect((await pressed).status).toBe(200);
+    expect((await poll(there, true, 0, can))[INBOX_TURN_STOP_FIELD]).toBeUndefined();
+
+    // It could not: the person is told.
+    const refused = press();
+    let again: unknown;
+    await waitFor("told again", async () => typeof (again = (await poll(there, true, 0, can))[INBOX_TURN_STOP_FIELD]) === "number");
+    expect(again).not.toBe(n);
+    await said(there, INBOX_BRIDGE_EVENT_PATH, { type: "turn_stop", n: again, ok: false });
+    expect((await refused).status).toBe(409);
+
+    // The turn ends by itself before the session heard of the Stop: its next turn is not told.
+    const late = press();
+    await waitFor("ordered", async () => typeof (await poll(there, true, 0, can))[INBOX_TURN_STOP_FIELD] === "number");
+    await state(there, false);
+    expect((await late).status).toBe(200);
+    await state(there, true);
+    expect((await poll(there, true, 0, can))[INBOX_TURN_STOP_FIELD]).toBeUndefined();
+    await poll(there, true);
     await state(there, false);
     window.close();
   }

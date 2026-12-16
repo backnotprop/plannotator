@@ -1733,7 +1733,11 @@ export function register(on: On) {
         const current = mod
         if (current && !current.isDisposed) await withinMs($, SESSION_PROJECT_EXPORT_MS, () => current.exportSessionProject())
         const input = shellTakeOver(e.command, !!e.agentId)
-        if (!input) return await next(e)
+        if (!input) {
+          const answer = await next(e)
+          if (!e.agentId) void current?.onShellReturned(answer).catch(() => undefined)
+          return answer
+        }
         const instance = await currentMod($)
         if (!instance) return await next(e)
         const answer = await answerShellCall(instance, input)

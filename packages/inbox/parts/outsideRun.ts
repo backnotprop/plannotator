@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import type { InboxMessageWire, InboxRun } from '@plannotator/core/inbox-types';
-import { useOutsideTurn } from '../data/runSteps';
+import { useOutsideStops, useOutsideTurn } from '../data/runSteps';
 
 /**
  * The run a thread's work line draws for an agent the Inbox did not start (server inbox-outside-steps.ts): at work since
@@ -27,6 +27,9 @@ const CLAUDE_HOSTS = new Set(['claude-code', 't3']);
 /** Whether a Claude Code agent (as itself, or as the T3 Code thread it runs in) has a part in the thread: only then is this computer or a linked one asked for its steps. */
 const hasClaudeAgent = (messages: readonly InboxMessageWire[]): boolean =>
   messages.some((m) => (m.author.kind === 'agent' && CLAUDE_HOSTS.has(m.author.host ?? '')) || (m.to && CLAUDE_HOSTS.has(m.to.host)));
+
+/** Whether that run's turn can be ended from here: its connection says so. */
+export const useStoppable = (run: InboxRun | null, threadId: string, machine: string | null): boolean => useOutsideStops(threadId, machine) && run !== null;
 
 /** That run while its agent works; null: none, or `on` is off (a launch's own line speaks, or the thread is out of sight). */
 export function useOutsideRun(on: boolean, threadId: string, machine: string | null, feed: readonly InboxMessageWire[]): InboxRun | null {

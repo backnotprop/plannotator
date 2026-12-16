@@ -30,6 +30,8 @@ export interface RunSteps {
   turnStart(launchId: string, at?: number): void;
   /** What the turn waits on the person for, where the agent runs; null: nothing. */
   waiting(launchId: string, kind: InboxRunSteps["waiting"] | null): void;
+  /** Whether the turn can be ended from the Inbox (a session it did not start). */
+  stops(launchId: string, on: boolean): void;
   begin(launchId: string, step: RunStepStart): void;
   /** The step with this key ended. Unknown keys are ignored (a call from before the Inbox heard the turn). */
   update(launchId: string, key: string, step: RunStepStart): void;
@@ -145,6 +147,13 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       if (!t || (t.turn.waiting ?? null) === kind) return;
       if (kind) t.turn.waiting = kind;
       else delete t.turn.waiting;
+      changed(t, true);
+    },
+    stops(launchId, on) {
+      const t = live(launchId);
+      if (!t || (t.turn.stops === true) === on) return;
+      if (on) t.turn.stops = true;
+      else delete t.turn.stops;
       changed(t, true);
     },
     begin(launchId, start) {

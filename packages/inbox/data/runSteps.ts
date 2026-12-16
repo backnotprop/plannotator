@@ -258,6 +258,12 @@ const onVisibility = (listener: () => void): (() => void) => {
   return () => document.removeEventListener('visibilitychange', listener);
 };
 
+/** Whether that turn can be ended from here. Read beside `useOutsideTurn`, which asks for the steps. */
+export function useOutsideStops(threadId: string, machine: string | null): boolean {
+  const far = farMachine(machine);
+  return useSyncExternalStore(runSteps.subscribe, () => runSteps.get(threadId, far)?.stops === true, () => false);
+}
+
 /**
  * When the turn under way began, of a thread's agent that the Inbox did not start; null: none. While this is used on a visible page its steps are asked for (`threadId` null: not). Only the
  * turn's start and end draw the caller again, never a step: `WorkLine` reads those.

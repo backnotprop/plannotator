@@ -2440,6 +2440,27 @@ export function parseInboxMessagesWanted(text: string): boolean {
 
 export const INBOX_BRIDGE_STEPS_EVENT = 'steps'
 
+/**
+ * On a poll (`true`): this connection can end the session's running turn. On its answer: a Stop the person pressed, by
+ * its number, said again until the connection answers it (the event of the same name, `{ n, ok }`). Older peers never meet it.
+ */
+export const INBOX_TURN_STOP_FIELD = 'turn_stop'
+export const INBOX_BRIDGE_TURN_STOP_EVENT = 'turn_stop'
+
+export function parseInboxTurnStop(text: string): number | null {
+  try {
+    const n = (JSON.parse(text) as Record<string, unknown>)[INBOX_TURN_STOP_FIELD]
+    return Number.isSafeInteger(n) ? (n as number) : null
+  } catch {
+    return null
+  }
+}
+
+/** What the session reads once its command was stopped with its turn: Claude Code had told it that the command still runs. */
+export function inboxTurnStoppedText(): string {
+  return "Plannotator Inbox: the person pressed Stop. The command you were running is stopped too; it no longer runs in the background. Don't start it again unless they ask."
+}
+
 export type InboxBridgeStep =
   | { kind: 'turn_start' }
   | { kind: 'turn_end' }
