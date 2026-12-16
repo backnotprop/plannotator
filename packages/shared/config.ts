@@ -602,7 +602,8 @@ export interface PlannotatorConfig {
    * Inbox voice dictation (approval "inbox-voice"), off unless turned on. Written by Settings → Voice and the
    * announcement (`POST /api/inbox/settings` `{ voice }`).
    */
-  inboxVoice?: { on?: boolean; phonesOnly?: boolean; engine?: "codex" | "api" };
+  /** `apiUrl`, `apiModel`: the `api` engine's OpenAI-compatible server and model, config only (packages/server/inbox-voice-endpoint.ts). */
+  inboxVoice?: { on?: boolean; phonesOnly?: boolean; engine?: "codex" | "api"; apiUrl?: string; apiModel?: string };
   /** The voice announcement: the list intro's rule (`dueAt`, or `shownAt` on a fresh install), claimed with `POST /api/inbox/voice/intro`. `skippedAt`: the check found no ChatGPT login, so it never asks again. */
   inboxVoiceIntro?: { dueAt?: string; shownAt?: string; skippedAt?: string };
   /**

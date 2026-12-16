@@ -64,6 +64,7 @@ function wav(samples = 240): Uint8Array<ArrayBuffer> {
 interface Seen {
   headers: Headers;
   form: FormData;
+  path: string;
 }
 
 /** A fake endpoint: answers each request with the next of `answers` (the last repeats), and keeps what it was sent. */
@@ -74,7 +75,7 @@ function fakeEndpoint(answers: (() => Response | Promise<Response>)[]) {
     hostname: "127.0.0.1",
     port: 0,
     async fetch(req) {
-      seen.push({ headers: req.headers, form: await req.formData() });
+      seen.push({ headers: req.headers, form: await req.formData(), path: new URL(req.url).pathname });
       const answer = answers[Math.min(next++, answers.length - 1)]!;
       return answer();
     },
@@ -497,6 +498,46 @@ describe("the OpenAI API key", () => {
     const w = await world({ openai });
     await w.turnOn({ engine: "api" });
     expect(await body(await w.transcribe())).toMatchObject({ code: "voice_not_ready", reason: "nokey" });
+    expect(openai.seen).toHaveLength(0);
+  });
+});
+
+describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
+  test("gets the clip with its model; the OpenAI key never goes there, and its own key never goes to OpenAI", async () => {
+    const openai = fakeEndpoint([ok("OpenAI.")]);
+    const local = fakeEndpoint([ok("Local.")]);
+    const base = `${local.url}v1`;
+    const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" } });
+    await w.turnOn({ engine: "api" });
+    await w.json("/api/inbox/voice/key", { key: KEY });
+    const config = () => JSON.parse(readFileSync(join(w.dataDir, "config.json"), "utf8"));
+    const setUrl = (apiUrl: string | undefined) => writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ ...config(), inboxVoice: { ...config().inboxVoice, apiUrl, apiModel: "whisper-small" } }));
+
+    setUrl(base);
+    expect((await w.status()).state).toBe("ready");
+    expect(await body(await w.transcribe())).toEqual({ text: "Local." });
+    expect(local.seen[0]!.path).toBe("/v1/audio/transcriptions");
+    expect(local.seen[0]!.form.get("model")).toBe("whisper-small");
+    expect(local.seen[0]!.headers.get("authorization")).toBeNull();
+
+    // A key pasted while the server is set is that server's.
+    await w.json("/api/inbox/voice/key", { key: "local-server-key-1234" });
+    await w.transcribe();
+    expect(local.seen[1]!.headers.get("authorization")).toBe("Bearer local-server-key-1234");
+
+    // Back to OpenAI: that key stays home, the environment's goes.
+    setUrl(undefined);
+    await w.transcribe();
+    expect(openai.seen.map((s) => s.headers.get("authorization"))).toEqual(["Bearer sk-from-the-environment"]);
+    expect(local.seen).toHaveLength(2);
+  });
+
+  test("plain http to another computer is refused, never replaced by OpenAI", async () => {
+    const openai = fakeEndpoint([ok("never")]);
+    const w = await world({ openai, config: { inboxVoice: { on: true, engine: "api", apiUrl: "http://192.168.1.20:8000/v1" } } });
+    await w.json("/api/inbox/voice/key", { key: KEY });
+    expect((await w.status()).state).toBe("unknown");
+    expect(await body(await w.transcribe())).toMatchObject({ code: "voice_not_ready" });
     expect(openai.seen).toHaveLength(0);
   });
 });
