@@ -97,6 +97,7 @@ import { useReloadFlush } from '../thread/reloadFlush';
 import { VoiceRecoveryActions } from '../thread/VoiceRecoveryActions';
 import { LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
 import { replyBoxSetAside } from '../floaters/model';
+import { httpDraftFileUploader } from '../replyDraftHttp';
 import { inboxReplyDraftPage, landInReplyDraft, replySendStarts, replyWaitsForFiles, uploadsGone, uploadsWent, type ReplyBoxTook, type ReplyDraftFiles } from '../replyDraft';
 import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
 import { createTypedSaves, isTypedChange } from '../typedAnswers';
@@ -439,6 +440,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const ownedBox = useRef<(threadId: string) => { text: string; files: ReplyDraftFiles } | null>(() => null);
   /** What the press of Send being handed to the controller is for (`pressSend`); read by `send` inside that press. */
   const pressOptions = useRef<SendOptions>({});
+  const chatUploader = useMemo(() => (coordinatorChat ? httpDraftFileUploader(() => machine?.id ?? null, true) : undefined), [coordinatorChat, machine?.id]);
   const replyComposer = useReplyComposer({
     threadId: thread.thread_id, phone,
     send: () => send(pressOptions.current),
@@ -457,7 +459,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         onPasted: (names) => announce(attachedAnnouncement(names)),
         onAlready: (name) => announce(`${name} is already in your reply`),
         onPutBack: () => announce('The pasted text is back in your reply.'),
-        machine: machine?.id ?? null,
+        machine: machine?.id ?? null, uploader: chatUploader,
         setText: (text) => changeReply(text, true),
         // The thread pane goes while files upload (a phone's Back): they land in the draft all the same.
         onUnmountUploads: keepsReplyDraft(thread.thread_id) ? (uploads) => landLater(threadRef.current.thread_id, uploads) : undefined,

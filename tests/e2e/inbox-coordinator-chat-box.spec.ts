@@ -318,6 +318,11 @@ test('pasted pictures stand whole over the words, a file keeps its name, and × 
   expect((await img.boundingBox())!.y).toBeLessThan((await fieldOf(pane).boundingBox())!.y);
   await page.waitForTimeout(800);
   await shoot(page, '5-picture');
+  // The same chat opened again finds the picture, not its file's name.
+  await page.reload();
+  await expect(files).toHaveCount(1, { timeout: 20_000 });
+  await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+  await fieldOf(pane).click();
   await paste(pane, [{ ...png, name: 'settings.png' }, { name: 'release-notes.pdf', type: 'application/pdf', b64: Buffer.from('%PDF-1.4\n%fake\n'.repeat(900)).toString('base64') }]);
   await expect(files).toHaveCount(3);
   await expect(pane.locator('.ib-pfoot .ib-cp-file:not([data-compose-file-picture])')).toContainText('release-notes.pdf');
@@ -350,6 +355,13 @@ test('each linked computer’s window shows the same line and the same press for
     }
     there.fake.configure({ open: ['go', 'end'], hold: false });
     for (const { pane } of [desk, phone]) await expect(lineOf(pane)).toHaveCount(0, { timeout: 45_000 });
+    // A picture left in the box on the computer is that picture on the phone, from whichever computer keeps it.
+    await fieldOf(desk.pane).click();
+    await paste(desk.pane, [{ name: 'image.png', type: 'image/png', b64: await picture(browser) }]);
+    const onPhone = phone.pane.locator('.ib-pfoot .ib-cp-file img');
+    await expect(onPhone).toHaveCount(1, { timeout: 30_000 });
+    await expect.poll(() => onPhone.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
+    await desk.pane.locator('.ib-pfoot button.ib-cp-fx').click();
     for (const { page } of [desk, phone]) await page.context().close();
   }
 });

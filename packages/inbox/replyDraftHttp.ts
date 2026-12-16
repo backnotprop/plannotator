@@ -74,10 +74,12 @@ export const httpReplyDraftStore: ReplyDraftStore = {
 const notLandedSeen = new Map<string, ReplyDraftNotLanded | null>();
 
 /** A file's bytes as a pending upload on this Inbox, or (`machine`) on the linked machine whose thread it is. */
-export function httpDraftFileUploader(machine: () => string | null): DraftFileUploader {
+export function httpDraftFileUploader(machine: () => string | null, pictures = false): DraftFileUploader {
   return {
     upload: (file, options) => uploadFile(file, { machine: machine(), signal: options.signal, onProgress: options.onProgress }),
     readText: async (uploadId) => (await inboxApi.uploadText(uploadId, machine())).text,
     reuse: (attachmentId, version, options) => reuseAttachment(attachmentId, version, options),
+    // A draft's picture from another window or before a reload, as the picture: the coordinator's chat shows it whole.
+    ...(pictures ? { previewUrl: (uploadId: string) => inboxUrl(`/uploads/${encodeURIComponent(uploadId)}/image`, undefined, machine()) } : {}),
   };
 }
