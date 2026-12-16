@@ -1215,15 +1215,18 @@ describe("pi review server", () => {
       expect(git(repoDir, ["diff", "--staged", "--name-only"])).not.toContain("stage-me.txt");
       expect(git(repoDir, ["status", "--short"])).toContain("?? stage-me.txt");
 
-      await fetch(`${server.url}/api/feedback`, {
+      const { snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
+      const approval = await fetch(`${server.url}/api/feedback`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           approved: true,
+          snapshotId,
           feedback: "LGTM - no changes requested.",
           annotations: [],
         }),
       });
+      expect(approval.status).toBe(200);
       await server.waitForDecision();
     } finally {
       server.stop();
@@ -1629,7 +1632,7 @@ describe("pi review server", () => {
         body: JSON.stringify({ diffType: "jj-current", hideWhitespace: true }),
       });
       expect(hideWhitespaceResponse.status).toBe(200);
-      const hidden = await hideWhitespaceResponse.json() as { rawPatch: string };
+      const hidden = await hideWhitespaceResponse.json() as { rawPatch: string; snapshotId: string };
       expect(hidden.rawPatch).toContain("+after");
       expect(hidden.rawPatch).not.toContain("+const  x = 1;");
 
@@ -1650,11 +1653,12 @@ describe("pi review server", () => {
       expect(stageResponse.status).toBe(400);
       expect(await stageResponse.json()).toEqual({ error: "Staging not available" });
 
-      await fetch(`${server.url}/api/feedback`, {
+      const approval = await fetch(`${server.url}/api/feedback`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approved: true, feedback: "LGTM", annotations: [] }),
+        body: JSON.stringify({ approved: true, snapshotId: hidden.snapshotId, feedback: "LGTM", annotations: [] }),
       });
+      expect(approval.status).toBe(200);
       await server.waitForDecision();
     } finally {
       server.stop();

@@ -20,6 +20,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -145,11 +146,13 @@ for (const [runtime, startServer] of [
           body: JSON.stringify({ diffType: `worktree:${worktree}:uncommitted` }),
         });
         expect(switched.status).toBe(200);
-        expect((await switched.json()).rawPatch).toContain("+# switched");
-        await fetch(`${server.url}/api/feedback`, {
+        const view = await switched.json();
+        expect(view.rawPatch).toContain("+# switched");
+        const approval = await fetch(`${server.url}/api/feedback`, {
           method: "POST", headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approved: true, feedback: NOTE_TEXT, annotations: [] }),
+          body: JSON.stringify({ approved: true, snapshotId: view.snapshotId, feedback: NOTE_TEXT, annotations: [] }),
         });
+        expect(approval.status).toBe(200);
         expect(await server.waitForDecision()).toMatchObject({ approved: true, feedback: NOTE_TEXT, reviewDirectory: worktree });
         expect(process.cwd()).toBe(cwd);
       } finally {
@@ -224,10 +227,11 @@ for (const [runtime, startServer] of [
       });
       try {
         const decision = server.waitForDecision();
+        const { snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
         const response = await fetch(`${server.url}/api/feedback`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approved: true, feedback: APPROVAL_FEEDBACK, annotations: [NOTE] }),
+          body: JSON.stringify({ approved: true, snapshotId, feedback: APPROVAL_FEEDBACK, annotations: [NOTE] }),
         });
         expect(response.status).toBe(200);
 
@@ -264,15 +268,17 @@ for (const [runtime, startServer] of [
       });
       try {
         const decision = server.waitForDecision();
+        const { snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
         const response = await fetch(`${server.url}/api/feedback`, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ approved: true, feedback: "", annotations: [] }),
+          body: JSON.stringify({ approved: true, snapshotId, feedback: "", annotations: [] }),
         });
         expect(response.status).toBe(200);
         const result = await decision;
         expect(result.approved).toBe(true);
         expect(result.feedback).toBe("");
+        expect(result.snapshot).toEqual({ kind: "patch", sha256: createHash("sha256").update(PATCH).digest("hex"), verified: "bytes" });
 
         const projects = readdirSync(join(dataDir, "feedback"));
         expect(projects.length).toBe(1);

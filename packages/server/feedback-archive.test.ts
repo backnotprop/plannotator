@@ -179,10 +179,11 @@ describe("code review submissions are archived", () => {
     const dataDir = useTempDataDir();
     const server = await startReview();
     try {
+      const { snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
       const response = await fetch(`${server.url}/api/feedback`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ approved: true, feedback: "", annotations: [] }),
+        body: JSON.stringify({ approved: true, snapshotId, feedback: "", annotations: [] }),
       });
       expect(response.status).toBe(200);
       const records = readOnlyIndex(dataDir);

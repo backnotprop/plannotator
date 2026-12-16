@@ -363,11 +363,29 @@ export class WorkspaceReviewSession implements WorkspaceReviewState {
       throw new Error(`Workspace diff mode is not available: ${requestedMode}`);
     }
 
-    if (typeof options.hideWhitespace === "boolean") {
-      this.hideWhitespace = options.hideWhitespace;
-    }
+    const hideWhitespace = options.hideWhitespace ?? this.hideWhitespace;
+    const repos = await this.#buildRepos(requestedMode, hideWhitespace);
+    this.repos = repos;
+    this.diffType = requestedMode;
+    this.hideWhitespace = hideWhitespace;
+    this.diffOptions = getWorkspaceDiffOptions(repos);
+    const snapshot = aggregateRepos(repos);
+    this.rawPatch = snapshot.rawPatch;
+    this.gitRef = snapshot.gitRef;
+    this.error = snapshot.error;
+    return snapshot;
+  }
 
-    const repos = await Promise.all(this.repos.map(async (repo) => {
+  /** Recompute for approval without replacing the snapshot used by other requests. */
+  async recomputePatch(diffType: WorkspaceDiffType, hideWhitespace: boolean): Promise<string | null> {
+    const repos = await this.#buildRepos(diffType, hideWhitespace);
+    if (repos.some((repo) => repo.diffType && repo.error)) return null;
+    return aggregateRepos(repos).rawPatch;
+  }
+
+  #buildRepos(requestedMode: WorkspaceDiffType, hideWhitespace: boolean): Promise<WorkspaceRepoRuntimeState[]> {
+
+    return Promise.all(this.repos.map(async (repo) => {
       if (!repo.vcsType || !repo.gitContext) {
         return { ...repo, selected: false, rawPatch: "", gitRef: "" };
       }
@@ -386,7 +404,7 @@ export class WorkspaceReviewSession implements WorkspaceReviewState {
 
       try {
         const diff = await this.runtime.runVcsDiff(repoDiffType, repo.gitContext.defaultBranch, repo.cwd, {
-          hideWhitespace: this.hideWhitespace,
+          hideWhitespace,
         });
         return {
           ...repo,
@@ -407,15 +425,6 @@ export class WorkspaceReviewSession implements WorkspaceReviewState {
         };
       }
     }));
-
-    this.repos = repos;
-    this.diffType = requestedMode;
-    this.diffOptions = getWorkspaceDiffOptions(repos);
-    const snapshot = aggregateRepos(repos);
-    this.rawPatch = snapshot.rawPatch;
-    this.gitRef = snapshot.gitRef;
-    this.error = snapshot.error;
-    return snapshot;
   }
 
   /** Combined staleness fingerprint across EVERY child repo (selected or not —

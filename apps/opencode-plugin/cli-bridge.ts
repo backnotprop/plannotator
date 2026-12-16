@@ -32,6 +32,7 @@ import {
   plannotatorDecisionSubject,
 } from "@plannotator/shared/plannotator-tool";
 import { parseReviewArgs, resolveReviewTarget } from "@plannotator/shared/review-args";
+import { withReviewedSnapshot, type ReviewSnapshot } from "@plannotator/shared/review-approval";
 import {
   composeReviewApprovedMessage,
   getAnnotateApprovedWithNotesPrompt,
@@ -218,6 +219,7 @@ export interface CliReviewOutcome {
   annotationCount?: number;
   decision?: "approved" | "dismissed" | "annotated";
   approved?: boolean;
+  snapshot?: ReviewSnapshot;
   feedback?: string;
   agentSwitch?: string;
   isPRMode?: boolean;
@@ -882,7 +884,7 @@ export function buildReviewPromptFromBridgeOutcome(outcome: CliReviewOutcome): {
     // feedback on approve; deliver it in the approved-with-notes framing
     // instead of discarding it.
     return {
-      message: composeReviewApprovedMessage("opencode", outcome.feedback),
+      message: withReviewedSnapshot(composeReviewApprovedMessage("opencode", outcome.feedback), outcome.snapshot),
       ...(targetAgent && { agent: targetAgent }),
     };
   }

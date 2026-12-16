@@ -9,6 +9,7 @@ export interface DiffFreshness {
   /** Hide the notice for the CURRENT staleness. A further change (different
    * server fingerprint) re-shows it; a diff refresh resets everything. */
   dismiss: () => void;
+  rejectApproval: (snapshotId: string | undefined) => void;
 }
 
 /**
@@ -52,6 +53,9 @@ export function useDiffFreshness({
 }): DiffFreshness {
   const [staleFingerprint, setStaleFingerprint] = useState<string | null>(null);
   const [dismissedFingerprint, setDismissedFingerprint] = useState<string | null>(null);
+  const [rejectedSnapshot, setRejectedSnapshot] = useState<string | undefined>();
+  const approvalRejected = rejectedSnapshot !== undefined && rejectedSnapshot === snapshotId;
+  const noticeKey = approvalRejected ? `approval:${snapshotId}` : staleFingerprint;
   // Latest callback in a ref so the polling effect never resubscribes for it.
   const onAgentCwdRef = useRef(onAgentCwd);
   onAgentCwdRef.current = onAgentCwd;
@@ -119,11 +123,19 @@ export function useDiffFreshness({
   }, [enabled, resetKey, snapshotId]);
 
   const dismiss = useCallback(() => {
-    setDismissedFingerprint(staleFingerprint);
-  }, [staleFingerprint]);
+    setDismissedFingerprint(noticeKey);
+  }, [noticeKey]);
+
+  const rejectApproval = useCallback((id: string | undefined) => {
+    setRejectedSnapshot(id);
+    // A new explicit approval refusal needs a visible Refresh action, even
+    // if the user dismissed the previous refusal for that same snapshot.
+    setDismissedFingerprint(previous => previous === `approval:${id}` ? null : previous);
+  }, []);
 
   return {
-    isStale: staleFingerprint != null && staleFingerprint !== dismissedFingerprint,
+    isStale: noticeKey != null && noticeKey !== dismissedFingerprint,
     dismiss,
+    rejectApproval,
   };
 }

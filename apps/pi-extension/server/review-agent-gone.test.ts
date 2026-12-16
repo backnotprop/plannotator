@@ -95,7 +95,8 @@ describe("Send when the agent is gone (Pi)", () => {
 				const refused = await send(server.url);
 				expect(refused.status).toBe(410);
 				expect(await refused.json()).toMatchObject({ code: "agent_gone" });
-				expect((await send(server.url, { approved: true, feedback: "", annotations: [] })).status).toBe(410);
+				const { snapshotId } = await (await fetch(`${server.url}/api/diff`)).json();
+				expect((await send(server.url, { approved: true, snapshotId, feedback: "", annotations: [] })).status).toBe(410);
 				// Every comment, the global one and its attachment, exactly as written.
 				expect((await (await fetch(`${server.url}/api/draft`)).json()).codeAnnotations).toEqual(DRAFT_COMMENTS);
 				expect(existsSync(join(dataDir, "feedback"))).toBe(false);

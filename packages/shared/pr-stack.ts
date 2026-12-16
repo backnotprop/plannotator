@@ -123,13 +123,16 @@ export async function runPRFullStackDiff(
     };
   }
 
+  if (!FULL_SHA_RE.test(metadata.headSha)) {
+    return { patch: "", label: "Full stack diff unavailable", error: "The PR head is not a full commit ID." };
+  }
   const diffArgs = [
     "diff",
     "--no-ext-diff",
     "--src-prefix=a/",
     "--dst-prefix=b/",
     "--end-of-options",
-    `${baseRef}...HEAD`,
+    `${baseRef}...${metadata.headSha}`,
   ];
   let patch: string;
   try {
@@ -226,14 +229,8 @@ export async function runPRLayerLocalDiff(
 }
 
 /**
- * Staleness fingerprint for the full-stack diff above. The diff is three-dot
- * (`baseRef...HEAD` = merge-base(baseRef, HEAD)..HEAD), so its content changes
- * exactly when HEAD or the MERGE-BASE moves — and NOT when the base branch
- * merely advances past an unchanged fork point. Fingerprinting (merge-base,
- * HEAD) therefore detects the real stale cases (commits on HEAD, a lower
- * stacked PR merging, a rebase/force-push shifting the fork point) without
- * crying stale on every ordinary `origin/<default>` fetch. `null` = cannot
- * fingerprint (treated as always-fresh).
+ * The full-stack diff is pinned to the platform's head SHA. Only movement
+ * of the merge-base changes that snapshot; local commits on HEAD do not.
  */
 export async function getPRFullStackFingerprint(
   runtime: ReviewGitRuntime,
@@ -247,14 +244,13 @@ export async function getPRFullStackFingerprint(
 
   // --no-optional-locks: probes run on a background poll and must never take
   // git's index lock alongside concurrent agent git operations.
-  const head = await runtime.runGit(["--no-optional-locks", "rev-parse", "HEAD"], { cwd });
-  if (head.exitCode !== 0) return null;
+  if (!FULL_SHA_RE.test(metadata.headSha)) return null;
   const mergeBase = await runtime.runGit(
-    ["--no-optional-locks", "merge-base", "--end-of-options", baseRef, "HEAD"],
+    ["--no-optional-locks", "merge-base", "--end-of-options", baseRef, metadata.headSha],
     { cwd },
   );
   if (mergeBase.exitCode !== 0) return null;
-  return `pr-full-stack:${mergeBase.stdout.trim()}:${head.stdout.trim()}`;
+  return `pr-full-stack:${mergeBase.stdout.trim()}:${metadata.headSha}`;
 }
 
 /**

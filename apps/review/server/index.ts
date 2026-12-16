@@ -95,6 +95,7 @@ console.log(
   JSON.stringify({
     gitRef: displayRef,
     approved: result.approved,
+    ...(result.snapshot && { snapshot: result.snapshot }),
     feedback: result.feedback,
     annotations: result.annotations,
   }, null, 2)

@@ -121,6 +121,7 @@ import { loadConfig, saveConfig, resolveAIEnabled, resolvePlanReview, resolveSes
 import { formatIgnoredReviewWords, parseReviewArgs, resolveReviewTarget, withReviewDirectory, type ParsedReviewArgs } from "@plannotator/shared/review-args";
 import { resolveReviewOpenState, type ReviewOpenState } from "@plannotator/shared/review-open-state";
 import { listBranches, type AvailableBranches } from "@plannotator/shared/review-core";
+import { reviewPatchSha256 } from "@plannotator/shared/review-approval";
 import {
   normalizeGoalSetupBundle,
   type GoalSetupStage,
@@ -1122,16 +1123,17 @@ function noteGhAccountForThisRun(access: PRAuthResult): Record<string, string> |
 
 // "-" means stdin; file paths resolve against the given cwd. A read failure
 // is a startup failure: exit 1 like every other review startup failure.
-async function readStaticPatch(patchFile: string, cwd: string): Promise<{ rawPatch: string; gitRef: string }> {
+async function readStaticPatch(patchFile: string, cwd: string): Promise<{ rawPatch: string; gitRef: string; sha256: string }> {
   try {
-    const rawPatch = patchFile === "-"
-      ? await Bun.stdin.text()
-      : await Bun.file(path.resolve(cwd, patchFile)).text();
+    const bytes = patchFile === "-"
+      ? await Bun.stdin.bytes()
+      : await Bun.file(path.resolve(cwd, patchFile)).bytes();
+    const rawPatch = new TextDecoder("utf-8", { ignoreBOM: true }).decode(bytes);
     if (!rawPatch.trim()) {
       console.error("Static patch review requires non-empty unified-diff content.");
       process.exit(1);
     }
-    return { rawPatch, gitRef: patchFile === "-" ? "stdin patch" : patchFile };
+    return { rawPatch, gitRef: patchFile === "-" ? "stdin patch" : patchFile, sha256: reviewPatchSha256(bytes) };
   } catch (err) {
     console.error(`Failed to read patch file: ${err instanceof Error ? err.message : String(err)}`);
     process.exit(1);
@@ -1605,9 +1607,11 @@ if (args[0] === "sessions") {
   let initialBaseExplicit = false;
 
   let rawPatch: string;
+  let staticPatchSha256: string | undefined;
   let gitRef: string;
   let diffError: string | undefined;
   let initialFingerprint: string | undefined;
+  let initialHideWhitespace: boolean | undefined;
   let initialFileIdentities: Record<string, string> | undefined;
   let gitContext: Awaited<ReturnType<typeof prepareLocalReviewDiff>>["gitContext"] | undefined;
   let prMetadata: Awaited<ReturnType<typeof fetchPR>>["metadata"] | undefined;
@@ -1621,6 +1625,7 @@ if (args[0] === "sessions") {
   if (reviewArgs.patchFile) {
     const patch = await readStaticPatch(reviewArgs.patchFile, process.env.PLANNOTATOR_CWD || process.cwd());
     rawPatch = patch.rawPatch;
+    staticPatchSha256 = patch.sha256;
     gitRef = patch.gitRef;
     initialDiffType = "static-patch";
   } else if (isPRMode) {
@@ -1878,6 +1883,7 @@ if (args[0] === "sessions") {
   } else {
     // --- Local Review Mode ---
     const config = loadConfig();
+    initialHideWhitespace = config.diffOptions?.hideWhitespace ?? false;
     const managedVcs = await detectManagedVcs(reviewCwd, reviewArgs.vcsType);
     if (reviewDirectory) reviewCwd = await managedVcs?.getRoot?.(reviewCwd) ?? reviewCwd;
     const forcedVcs = !!reviewArgs.vcsType && reviewArgs.vcsType !== "auto";
@@ -1902,7 +1908,7 @@ if (args[0] === "sessions") {
         requestedDiffType: openState.requestedDiffType,
         requestedBase: openState.requestedBase,
         configuredDiffType: resolveDefaultDiffTypeFor(config, managedVcs?.id),
-        hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
+        hideWhitespace: initialHideWhitespace,
       });
       gitContext = diffResult.gitContext;
       initialDiffType = diffResult.diffType;
@@ -1927,7 +1933,7 @@ if (args[0] === "sessions") {
       });
       workspace = await buildLocalWorkspaceReview(reviewCwd, {
         configuredDiffType: resolveDefaultDiffType(config),
-        hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
+        hideWhitespace: initialHideWhitespace,
       });
       if (workspace.repos.length === 0) {
         console.error("Not in a VCS repo and no nested Git/JJ/GitButler repositories were found.");
@@ -1968,6 +1974,7 @@ if (args[0] === "sessions") {
     liveReviewAgent: reviewLiveTargetOf(process.env.PLANNOTATOR_SESSION_TAG),
     liveReviewKey: liveSession ? { key: liveSession.key, title: liveSession.title } : null,
     rawPatch,
+    staticPatchSha256,
     gitRef,
     patchCwd: reviewArgs.patchFile ? process.env.PLANNOTATOR_CWD || process.cwd() : undefined,
     error: diffError,
@@ -1987,6 +1994,7 @@ if (args[0] === "sessions") {
     // `--guide <id>`: checked at start; only the reader's URL carries it.
     guide: reviewArgs.guide,
     initialFingerprint,
+    initialHideWhitespace,
     initialFileIdentities,
     prMetadata,
     prPatchIncomplete,
@@ -2936,9 +2944,11 @@ if (args[0] === "sessions") {
   let initialBaseExplicit = false;
 
   let rawPatch: string;
+  let staticPatchSha256: string | undefined;
   let gitRef: string;
   let diffError: string | undefined;
   let initialFingerprint: string | undefined;
+  let initialHideWhitespace: boolean | undefined;
   let initialFileIdentities: Record<string, string> | undefined;
   let userDiffType: DiffType | WorkspaceDiffType | undefined;
   let gitContext: Awaited<ReturnType<typeof prepareLocalReviewDiff>>["gitContext"] | undefined;
@@ -2956,6 +2966,7 @@ if (args[0] === "sessions") {
     }
     const patch = await readStaticPatch(reviewArgs.patchFile, process.env.PLANNOTATOR_CWD || process.cwd());
     rawPatch = patch.rawPatch;
+    staticPatchSha256 = patch.sha256;
     gitRef = patch.gitRef;
     userDiffType = "static-patch";
   } else if (isPRMode) {
@@ -2994,6 +3005,7 @@ if (args[0] === "sessions") {
     console.error("Opening code review UI...");
 
     const config = loadConfig();
+    initialHideWhitespace = config.diffOptions?.hideWhitespace ?? false;
     const managedVcs = await detectManagedVcs(reviewCwd, reviewArgs.vcsType);
     if (reviewDirectory) reviewCwd = await managedVcs?.getRoot?.(reviewCwd) ?? reviewCwd;
     const cwd = reviewCwd;
@@ -3019,7 +3031,7 @@ if (args[0] === "sessions") {
         requestedDiffType: openState.requestedDiffType,
         requestedBase: openState.requestedBase,
         configuredDiffType: resolveDefaultDiffTypeFor(config, managedVcs?.id),
-        hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
+        hideWhitespace: initialHideWhitespace,
       });
       gitContext = diffResult.gitContext;
       userDiffType = diffResult.diffType;
@@ -3040,7 +3052,7 @@ if (args[0] === "sessions") {
       });
       workspace = await buildLocalWorkspaceReview(cwd, {
         configuredDiffType: resolveDefaultDiffType(config),
-        hideWhitespace: config.diffOptions?.hideWhitespace ?? false,
+        hideWhitespace: initialHideWhitespace,
       });
       if (workspace.repos.length === 0) {
         console.error("Not in a VCS repo and no nested Git/JJ/GitButler repositories were found.");
@@ -3072,6 +3084,7 @@ if (args[0] === "sessions") {
   const server = await startReviewServer({
     agentPresence: agentWatch ? () => agentWatch.presence() : undefined,
     rawPatch,
+    staticPatchSha256,
     gitRef,
     patchCwd: reviewArgs.patchFile ? process.env.PLANNOTATOR_CWD || process.cwd() : undefined,
     error: diffError,
@@ -3089,6 +3102,7 @@ if (args[0] === "sessions") {
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
     guide: reviewArgs.guide,
     initialFingerprint,
+    initialHideWhitespace,
     initialFileIdentities,
     prMetadata,
     prPatchIncomplete,
@@ -3141,6 +3155,7 @@ if (args[0] === "sessions") {
         ? "approved"
         : "annotated",
     approved: result.approved,
+    ...(result.snapshot && { snapshot: result.snapshot }),
     isPRMode,
     // Always a boolean, so the plugin can tell "not a platform post" from an
     // older CLI that never sends the field (it then falls back to isPRMode).

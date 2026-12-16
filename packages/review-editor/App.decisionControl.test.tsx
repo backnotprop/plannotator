@@ -136,6 +136,7 @@ let submissions: SubmittedBody[] = [];
 /** How many upcoming /api/feedback POSTs answer 500. Each failed attempt is
  *  still recorded in `submissions` so its captured body can be asserted. */
 let failFeedbackPosts = 0;
+let refuseStaleApproval = false;
 /** Upcoming /api/feedback POSTs that reject as a network error (a stopped
  *  server), recorded first. */
 let feedbackNetworkFailures = 0;
@@ -252,6 +253,9 @@ function makeFetch(): typeof fetch {
         endpoint: "feedback",
         ...(JSON.parse(String(init?.body ?? "{}")) as Omit<SubmittedBody, "endpoint">),
       });
+      if (refuseStaleApproval && submissions.at(-1)?.approved) {
+        return Response.json({ reason: "snapshot-stale" }, { status: 409 });
+      }
       if (failFeedbackPosts > 0) {
         failFeedbackPosts -= 1;
         return Response.json({ error: "boom" }, { status: 500 });
@@ -362,6 +366,7 @@ afterEach(async () => {
   if (hasDom && originalMatchMedia) window.matchMedia = originalMatchMedia;
   submissions = [];
   failFeedbackPosts = 0;
+  refuseStaleApproval = false;
   feedbackNetworkFailures = 0;
   advertiseApprovalNotes = false;
   prDiffExtras = null;
@@ -389,11 +394,50 @@ describe.if(hasDom)("review decision control (agent mode)", () => {
     const body = submissions[0]!;
     expect(body.endpoint).toBe("feedback");
     expect(body.approved).toBe(true);
+    expect(body).toMatchObject({ snapshotId: "snap-1" });
     // Empty since PR5: consumers print approve-time feedback, so the old
     // placeholder would be appended to every approval; '' is also what lets
     // the archive record a bare approval as `lgtm` with no sidecar.
     expect(body.feedback).toBe("");
     expect(body.annotations).toEqual([]);
+  });
+
+  test("a stale approval offers Refresh and keeps comments available for feedback", async () => {
+    refuseStaleApproval = true;
+    advertiseApprovalNotes = true;
+    seededExternalAnnotations = [EXTERNAL_FINDING];
+    await mountReview();
+    await settle();
+    await settle();
+    await openMenu();
+    const approve = menuItem("Approve with notes");
+    if (!approve) throw new Error("Approve with notes did not render");
+    await act(async () => approve.click());
+    await settle();
+    expect(document.body.textContent).toContain("Diff out of date");
+    expect(Array.from(document.querySelectorAll("button")).some(button => button.textContent?.trim() === "Refresh")).toBe(true);
+    await act(async () => primaryButton()!.click());
+    await settle();
+    expect(submissions[1]).toMatchObject({ approved: false, annotations: [expect.objectContaining({ id: "ext-1" })] });
+  });
+
+  test("a second stale approval shows Refresh after dismissing the first refusal", async () => {
+    refuseStaleApproval = true;
+    await mountReview();
+    await settle();
+    await act(async () => primaryButton()!.click());
+    await settle();
+    const dismiss = document.querySelector<HTMLButtonElement>('[aria-label="Dismiss stale diff notice"]');
+    expect(dismiss).not.toBeNull();
+    await act(async () => dismiss!.click());
+    expect(document.body.textContent).not.toContain("Diff out of date");
+
+    await act(async () => primaryButton()!.click());
+    await settle();
+    expect(submissions).toHaveLength(2);
+    expect(submissions[1]).toMatchObject({ approved: true, snapshotId: "snap-1" });
+    expect(document.body.textContent).toContain("Diff out of date");
+    expect(Array.from(document.querySelectorAll("button")).some(button => button.textContent?.trim() === "Refresh")).toBe(true);
   });
 
   test("with annotations the primary posts the real feedback body", async () => {
