@@ -126,15 +126,16 @@ describe('raw HTML inside a line', () => {
     expect(matchInlineHtml('<KBD>K</KBD>')).toMatchObject({ kind: 'element', tag: 'kbd' });
   });
 
-  test('a void `<br>` is an element with no close tag, however it is spelled; `</br>` is text', () => {
+  test('a void `<br>` is an element with no close tag, however it is spelled; `</br>` counts as the same break', () => {
     expect(matchInlineHtml('<br>next')).toEqual({ kind: 'void', tag: 'br', length: 4 });
     expect(matchInlineHtml('<br/>next')).toEqual({ kind: 'void', tag: 'br', length: 5 });
     expect(matchInlineHtml('<br />next')).toEqual({ kind: 'void', tag: 'br', length: 6 });
     expect(matchInlineHtml('<BR>next')).toEqual({ kind: 'void', tag: 'br', length: 4 });
     // A capitalised component name stays a component name, as for the other tags.
     expect(matchInlineHtml('<Br>next')).toBeNull();
-    // HTML has no `</br>`: the close tag is a word, and the paragraph draws.
-    expect(matchInlineHtml('</br>next')).toBeNull();
+    // HTML5 parses `</br>` as a `<br>` start tag; the raw HTML block path draws it.
+    expect(matchInlineHtml('</br>next')).toEqual({ kind: 'void', tag: 'br', length: 5 });
+    expect(matchInlineHtml('</br>next')).toEqual(matchInlineHtml('</BR>next'));
     expect(inlineHtmlDrawsNothing('<br>')).toBe(false);
   });
 

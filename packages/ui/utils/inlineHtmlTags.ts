@@ -10,7 +10,9 @@
  *   parents by tag, so an author's `<mark>` would renumber with every comment.
  * - `<br>` is void: it has no content and no close tag, so `<br>`, `<br/>` and
  *   `<br />` each draw a break on their own (GitHub draws one in a table cell
- *   too). `</br>` is not markup, as in HTML.
+ *   too). `</br>` draws one as well: HTML5 parses the close form as `<br>`,
+ *   and the raw HTML block path draws it so. No attribute of the tag reaches
+ *   the page.
  * - A tag the sanitizer drops (DROPPED_HTML_BLOCK_TAGS: `iframe`, `script`,
  *   `form`, `svg`…) is dropped. Its content goes too where the sanitizer drops
  *   it (`script`, `style`, `iframe`, `svg`…: code, never prose); elsewhere its
@@ -35,8 +37,9 @@ const ELEMENTS: ReadonlySet<string> = new Set<InlineHtmlElement>(['sub', 'sup', 
 /**
  * Elements on the allow-list that open and close in one tag: no content, no
  * close tag to look for. `<br>` is the one inline markdown has a use for
- * (`1. foo<br>2. bar` in a table cell, as GitHub draws it); a stray `</br>` is
- * text, as it is in HTML.
+ * (`1. foo<br>2. bar` in a table cell, as GitHub draws it). `</br>` counts as
+ * the same break: HTML5 parses the close form as a start tag, and the raw
+ * HTML block path draws it.
  */
 const VOID_ELEMENTS: ReadonlySet<string> = new Set<InlineHtmlElement>(['br']);
 
@@ -120,10 +123,12 @@ export function matchInlineHtml(text: string, tag: RegExpMatchArray | null = TAG
   const [whole, slash, rawName, attributes, selfClosing] = tag;
   const name = rawName!.toLowerCase();
   // A capitalised name (`<Button>`, `<Kbd>`) is an MDX or JSX component: text, as before.
-  if (slash || !isHtmlTagSpelling(rawName!)) return null;
+  if (!isHtmlTagSpelling(rawName!)) return null;
+  // A void element opens and closes in one tag: `<br>`, `<br/>`, `<br />` and
+  // HTML5's `</br>` all draw the same break; no attribute reaches the page.
+  if (VOID_ELEMENTS.has(name)) return { kind: 'void', tag: name as InlineHtmlElement, length: whole!.length };
+  if (slash) return null;
   if (ELEMENTS.has(name)) {
-    // A void element opens and closes in one tag: `<br>`, `<br/>` and `<br />` alike.
-    if (VOID_ELEMENTS.has(name)) return { kind: 'void', tag: name as InlineHtmlElement, length: whole!.length };
     if (selfClosing) return null;
     const close = closeAfter(text, whole!.length, name);
     if (!close) return null;

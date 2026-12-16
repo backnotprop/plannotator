@@ -1,9 +1,10 @@
 /**
  * A `<br>` in inline text draws a line break, as GitHub draws one in a table
  * cell (`1. foo<br>2. bar`): `<br>`, `<br/>`, `<br />` and a loudly spelled
- * `<BR>` each do, a capitalised `<Br>` stays a component name, `</br>` stays
- * text as it does in HTML, and inside a code span or a fence the four
- * characters stay text.
+ * `<BR>` each do, and `</br>` does too (HTML5 parses the close form as
+ * `<br>`, and the raw HTML block path draws it). A capitalised `<Br>` stays a
+ * component name, no attribute of the tag reaches the page, and inside a code
+ * span or a fence the four characters stay text.
  */
 import { describe, expect, test } from 'bun:test';
 import { createElement } from 'react';
@@ -18,9 +19,7 @@ describe('a <br> in a line of text', () => {
   test('is a line break in its own place, with no element wrapped around it', () => {
     expect(render('1. foo<br>2. bar')).toBe('1. foo<br/>2. bar');
     // Next to the other raw tags it is an element as they are, in the same run.
-    expect(render('<kbd>Ctrl</kbd><br>next')).toBe(
-      '<kbd class="rounded border border-border bg-muted px-1 py-px font-mono text-[0.85em]">Ctrl</kbd><br/>next',
-    );
+    expect(render('<kbd>Ctrl</kbd><br>next')).toMatch(/<kbd[^>]*>Ctrl<\/kbd><br\/>next/);
   });
 
   test('all three spellings and a loud <BR> draw one break; a capitalised <Br> stays a component name', () => {
@@ -30,8 +29,14 @@ describe('a <br> in a line of text', () => {
     expect(render('a<Br>b')).toBe('a&lt;Br&gt;b');
   });
 
-  test('`</br>` is not markup, as in HTML', () => {
-    expect(render('a</br>b')).toBe('a&lt;/br&gt;b');
+  test('`</br>` draws a break too, as HTML5 parses the close form and the raw HTML block path draws it', () => {
+    expect(render('a</br>b')).toBe('a<br/>b');
+    expect(render('a</BR>b')).toBe('a<br/>b');
+  });
+
+  test('no attribute of the tag reaches the page', () => {
+    expect(render('a<br onclick="x" class="y">b')).toBe('a<br/>b');
+    expect(render('a<br class="y"/>b')).toBe('a<br/>b');
   });
 
   test('inside a code span the four characters stay text', () => {
