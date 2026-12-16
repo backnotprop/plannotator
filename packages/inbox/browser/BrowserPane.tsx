@@ -125,6 +125,9 @@ export function BrowserPane(props: {
     [props.records, site],
   );
 
+  // The pane owns the marks: a note sent, removed or hidden leaves the page.
+  const markerStates = useMemo(() => (selected ? { [selected]: 'selected' as const } : {}), [selected]);
+
   const save = async (annotation: Annotation, images?: { path: string; name: string }[]) => {
     if (!site) return;
     try {
@@ -198,6 +201,7 @@ export function BrowserPane(props: {
             onAddAnnotation={(a) => void add(a)}
             onSelectAnnotation={setSelected}
             selectedAnnotationId={selected}
+            markerStates={markerStates}
             mode="selection"
             annotateModeActive={armed}
             onAnnotateModeExit={() => setArmed(false)}
