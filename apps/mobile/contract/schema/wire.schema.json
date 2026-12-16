@@ -6933,6 +6933,9 @@
                                 }
                               }
                             ]
+                          },
+                          "note": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -7022,6 +7025,9 @@
                             }
                           },
                           "text": {
+                            "type": "string"
+                          },
+                          "note": {
                             "type": "string"
                           },
                           "taken_back_at": {
