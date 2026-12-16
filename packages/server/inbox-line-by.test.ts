@@ -15,6 +15,11 @@ describe("who made a project change", () => {
     expect(inboxLineByOf(claim, null)).toEqual({ host: "codex", session: "s-1", name: "Codex" });
   });
 
+  test("a shell no one can be told from is kept as such, with its computer; the person's empty claim is no one", () => {
+    expect(inboxLineByOf({ terminal: true }, "Studio")).toEqual({ terminal: true, computer: "Studio" });
+    expect(inboxLineByOf({}, "Studio")).toBeUndefined();
+  });
+
   test("through a pairing the door names the agent, whatever its body said", async () => {
     let seen: Record<string, unknown> | null = null;
     const handle = async (req: Request) => {

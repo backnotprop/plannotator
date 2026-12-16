@@ -1926,7 +1926,15 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (input) =>
-      guarded(() => {
+      guarded(async () => {
+        // A thread only a linked machine holds: archived there, as this agent's archive (`rename_thread` goes the same way).
+        if (!store.message(ownMessageId(store, input.message_id)) && input.moved_to === undefined && context.resolveOnMachine) {
+          const resolved = input.resolved ?? true;
+          const far = await context.resolveOnMachine(input.message_id, resolved, { session: input.agent_session ?? null, host: null });
+          if (!far) throw new InboxError("message_not_found", `No message ${input.message_id}.`);
+          if (far.held) return ok(far.held, { thread_id: input.message_id, machine: far.machine, held: far.held });
+          return ok(`Thread ${input.message_id} on ${far.name} is ${far.resolved_at ? "resolved" : "open"}.`, { thread_id: input.message_id, machine: far.machine, resolved_at: far.resolved_at });
+        }
         const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null };
         // A thread on a linked computer: questions move only within this Inbox, said as send_message says where it is.
         const far = movedTo && !store.message(movedTo.to.trim()) ? (context.farThreadMachine?.(movedTo.to.trim()) ?? null) : null;

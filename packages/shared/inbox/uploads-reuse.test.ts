@@ -118,7 +118,7 @@ test("a pending reuse holds the blob through a delete; forgotten, the sweep take
   const blob = join(dir, "blobs", source.sent_sha256);
   store.deleteThread(one.thread_id);
   expect(existsSync(blob)).toBe(true);
-  sweepInboxUploads(dir, { keep: new Set(), usedBlobs: new Set(), now: Date.parse(AT) + 25 * 60 * 60 * 1000 });
+  sweepInboxUploads(dir, { keep: () => new Set(), usedBlobs: () => new Set(), now: Date.parse(AT) + 25 * 60 * 60 * 1000 });
   expect(readInboxUpload(dir, upload.upload_id)).toBeNull();
   expect(existsSync(blob)).toBe(false);
 });
@@ -220,7 +220,7 @@ test("a crash mid-copy leaves only a temp the upload sweep takes: nothing half m
   expect(during).toEqual(before);
   // Had the process died there, that name is left in the blob folder; a later sweep removes it once it is old.
   writeFileSync(half, "half a fi");
-  sweepInboxUploads(dir, { keep: new Set([upload.upload_id]), usedBlobs: new Set(), now: Date.now() + 11 * 60_000 });
+  sweepInboxUploads(dir, { keep: () => new Set([upload.upload_id]), usedBlobs: () => new Set(), now: Date.now() + 11 * 60_000 });
   expect(existsSync(half)).toBe(false);
 });
 

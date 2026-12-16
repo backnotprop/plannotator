@@ -19,7 +19,7 @@ import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook
 import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes, waitGone } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { formatInboxHelp } from "./inbox-help";
-import { COMMANDS } from "./inbox-cli/commands";
+import { COMMANDS } from "./inbox-cli/table";
 import { runInboxProjectsCommand } from "./inbox-projects-command";
 
 const entry = resolve(import.meta.dir, "index.ts");
