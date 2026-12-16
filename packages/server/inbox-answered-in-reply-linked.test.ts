@@ -102,6 +102,42 @@ describe("answered in the person's reply, on a linked computer's thread", () => 
     };
   };
 
+  test("a screen question sent either way gets one usable hint and can be replaced on its owner", async () => {
+    const studio = await start(dataDir("picture-studio"));
+    const laptop = await start(dataDir("picture-laptop"));
+    try {
+      const post = (url: string, body: Json) => fetch(url, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+      const offer = await (await post(`${at(laptop.port)}/api/inbox/machines/offer`, {})).json() as Json;
+      expect((await post(`${at(studio.port)}/api/inbox/machines/link`, { link: offer.link, address: at(laptop.port), back: at(studio.port) })).status).toBe(201);
+      for (const [sender, owner] of [[studio, laptop], [laptop, studio]] as const) {
+        const project = join(root, `shop-${owner.port}`);
+        mkdirSync(project);
+        const open = await agent(owner);
+        const thread = (await open({ agent_session: `ses_owner_${owner.port}`, project_path: project, body: "The export screen." })).structured.thread_id;
+        const call = await agent(sender);
+        const send = (args: Json) => call({ agent_session: `ses_ask_${sender.port}`, ...args });
+        const body = ":::question\nWhere should the Export button go?\n\n- [ ] Top\n- [ ] Bottom\n\nRecommended: Top\n:::";
+        const { text, structured } = await send({ body, reply_to: thread });
+        const id = structured.message_id;
+        const ref = `${id}/${structured.questions[0].key}`;
+        expect(owner.store.questionsOf(id)[0]?.state).toBe("open");
+        expect(text).toContain(`supersedes ["${ref}"]`);
+        expect(text).toContain("![Today]");
+        expect(text).not.toContain("take the question back");
+        const fixed = await send({
+          body: body.replace("- [ ] Top\n- [ ] Bottom", "Shows: ![Today](https://example.com/t.png)\n\n- [ ] Top — ![Top](https://example.com/a.png)\n- [ ] Bottom — ![Bottom](https://example.com/b.png)"),
+          reply_to: id, supersedes: [ref],
+        });
+        expect(fixed.structured.superseded).toEqual([ref]);
+        expect(fixed.text).not.toContain("![Today]");
+        expect(owner.store.questionsOf(id)[0]?.state).toBe("superseded");
+      }
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 60_000);
+
   test("an agent here marks its question in the other computer's thread answered, and Reopen from this window lands there", async () => {
     const dataStudio = dataDir("studio");
     const dataLaptop = dataDir("laptop");

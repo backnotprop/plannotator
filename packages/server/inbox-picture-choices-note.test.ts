@@ -18,7 +18,8 @@ import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
-import { choicesWithoutPicturesText, questionsWithoutPictureChoices, sendAgentMessage, type InboxMcpContext } from "./inbox-mcp";
+import { questionsPointingOutText } from "./inbox-question-points-out";
+import { questionsWithoutPictureChoices, sendAgentMessage, type InboxMcpContext } from "./inbox-mcp";
 
 const roots: string[] = [];
 let savedDataDir: string | undefined;
@@ -85,13 +86,13 @@ test("the sent result names this message and the question's key, and the resend 
   const messageId = String(first.structured.message_id);
   const key = (first.structured.questions as { key: string }[])[0]!.key;
   expect(first.choicesWithoutPictures).toEqual({ keys: [key], pictures: 3 });
-  const text = choicesWithoutPicturesText(messageId, first.choicesWithoutPictures);
-  expect(text).toContain(`but 3 pictures sit above it`);
-  expect(text).toContain(`reply_to "${messageId}" and supersedes "${messageId}/${key}"`);
+  const text = questionsPointingOutText(messageId, first.pointsOut);
+  expect(first.pointsOut).toMatchObject([{ outside: 3, choices: ["Forest", "Sunset", "Ocean"] }]);
+  expect(text).toContain(`reply_to "${messageId}" and supersedes ["${messageId}/${key}"]`);
 
   // Doing what it says: the resend lands in the same thread, replaces the question, and gets no advice.
   const again = await sendAgentMessage(context, project, {
-    body: body(ask("question", ...PICTURED)),
+    body: body(ask("question", "Shows: ![Today](today.png)", ...PICTURED)),
     reply_to: messageId,
     supersedes: [`${messageId}/${key}`],
     agent_host: "claude-code",
@@ -100,5 +101,5 @@ test("the sent result names this message and the question's key, and the resend 
   expect(again.structured.thread_id).toBe(first.structured.thread_id);
   expect(again.structured.superseded).toEqual([`${messageId}/${key}`]);
   expect(again.choicesWithoutPictures.keys).toEqual([]);
-  expect(choicesWithoutPicturesText(String(again.structured.message_id), again.choicesWithoutPictures)).toBe("");
+  expect(questionsPointingOutText(String(again.structured.message_id), again.pointsOut)).toBe("");
 });

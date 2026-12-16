@@ -995,20 +995,6 @@ export function recommendedInLabelText(count: number): string {
  */
 export { questionsWithoutPictureChoices } from "./inbox-picture-choices";
 
-/**
- * The send_message result's advice for each such question: send it again as
- * picture choices, replacing this one (`reply_to` the message just sent,
- * `supersedes` its `<message id>/<key>`). Never a refusal. "" when there is none.
- */
-export function choicesWithoutPicturesText(messageId: string, found: { keys: readonly string[]; pictures: number }): string {
-  return found.keys
-    .map(
-      (key) =>
-        ` The question's choices have no pictures, but ${found.pictures} pictures sit above it: visual options are picture choices. Send the question again with reply_to "${messageId}" and supersedes "${messageId}/${key}", each choice as \`- [ ] Label — ![alt](path) what it means\`.`,
-    )
-    .join("");
-}
-
 /** A message id (`msg_` and a 26-character ULID), as an agent might pass one as `thread` by mistake. */
 const MESSAGE_ID_SHAPE = /^msg_[0-9A-HJKMNP-TV-Z]{26}$/i;
 
@@ -1224,7 +1210,7 @@ export async function sendAgentMessage(
   }
   // A question with bare text choices, two or more of them each shown by a picture outside it: send_message advises sending it again as picture choices.
   const choicesWithoutPictures = questionsWithoutPictureChoices(message.body);
-  // A question whose words point at pictures outside its block ("like these pictures"): the card is often shown alone.
+  // One piece of advice per screen decision, including pictures matched by choice label.
   const pointsOut = questionsPointingOut(message.body, choicesWithoutPictures.keys);
   const notFramed = result.replayed ? [] : prototypes.liveSites.filter((site) => site.framed === false).map((site) => site.url);
   return {
@@ -1647,9 +1633,9 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           supersededWords(sent.structured.superseded as string[]) +
           (sent.done > 0 ? `, marking ${sent.done} action item${sent.done === 1 ? "" : "s"} done` : "") +
           (sent.answered > 0 ? `, marking ${sent.answered} question${sent.answered === 1 ? "" : "s"} answered in the person's reply` : "");
-        // The picture-choices advice, on every send it holds for: it fires only when the choices are shown by pictures outside the question.
-        const pictureChoices = choicesWithoutPicturesText(String(sent.structured.message_id), sent.choicesWithoutPictures);
-        const doIt = inboxDoItText(String(sent.structured.message_id), store.questionsOf(String(sent.structured.message_id)));
+        // Never ask the agent both to illustrate a decision and to withdraw it.
+        const pictureKeys = new Set(sent.pointsOut.map(item => item.question));
+        const doIt = inboxDoItText(String(sent.structured.message_id), store.questionsOf(String(sent.structured.message_id)).filter(q => !pictureKeys.has(q.key)));
         // The hints after the sent line, in this order, each "" when it has nothing to say.
         // The ones that start with a space join the sent line; the question-opener warnings
         // follow them, each a line of its own (so no hint is glued onto a warning).
@@ -1665,8 +1651,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck),
           standsForText(sent.structured.stands_for as StandsForSent[] | undefined),
           notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
-          pictureChoices,
-          questionsPointingOutText(String(sent.structured.message_id), sent.pointsOut),
+          sent.replayed ? "" : questionsPointingOutText(String(sent.structured.message_id), sent.pointsOut),
           prototypesNotFramedText(sent.notFramed),
           // Near the top, as some agents read only the start of a result (do-it.ts). Not on a replay.
           sent.replayed || !doIt ? "" : `\n${doIt}`,
