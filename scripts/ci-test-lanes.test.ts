@@ -6,7 +6,7 @@
  *  - a lane in the script but missing from the workflow's matrix (its files
  *    never run), or a matrix entry the script does not know;
  *  - the plain shards losing a bunfig.toml ignore pattern (a CLI
- *    `--path-ignore-patterns` replaces bunfig's, so the e2e and relay specs
+ *    `--path-ignore-patterns` replaces bunfig's, so the e2e specs
  *    would run where they cannot pass) or not leaving out a heavy file;
  *  - a heavy file that is gone, listed twice, or inside an ignored folder;
  *  - the DOM list naming a missing or repeated file, or a file the workflow
