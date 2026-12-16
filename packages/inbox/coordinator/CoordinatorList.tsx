@@ -207,11 +207,10 @@ interface ListProps {
   onJumpToAsk?: (message: string, key: string) => void;
   /** A worker’s question or file lives in the conversation, outside the goal tabs. */
   onJumpToMessage?: (message: string) => void;
-  jumpToAsks?: React.Ref<() => void>;
   history?: PeekProps['history'];
 }
 
-export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, onJumpToMessage, history }: ListProps) {
+export function CoordinatorList({ showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, onJumpToMessage, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -290,7 +289,7 @@ export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordi
             </VisibleRows>
           </WorkerGroup>
         ))}
-        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks jumpToAsks={jumpToAsks} coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
+        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} links={links} onJump={onJumpToAsk} />}
       </div></div>
     </aside>
   );

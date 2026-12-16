@@ -18,7 +18,6 @@ import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
-import { GoalsDone } from './CoordinatorAsks';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
 import { CoordinatorPick } from './CoordinatorPick';
 import { dockTabs, tabCapacity, type TabCapacity } from './dockTabs';
@@ -48,10 +47,22 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: window.location.href }), []);
   useLayoutEffect(() => {
     if (!pending) return;
-    return afterPaint(() => {
+    const cancel = afterPaint(() => {
       setPending(null);
       if (window.location.href === pending.href) pending.open();
     });
+    // Escape before the file is up takes the press back. Without this it would reach the thread and close the chat.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPending(null);
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      cancel();
+      window.removeEventListener('keydown', escape, true);
+    };
   }, [pending]);
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
@@ -99,7 +110,6 @@ interface DockProps extends TabsProps {
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
   onCompact, onBack, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
-  const jumpToAsks = useRef<(() => void) | null>(null);
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
   const [slot, setSlot] = useState<HTMLDivElement | null>(null);
@@ -225,6 +235,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     const line = lines.byId.get(key);
     return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
   }));
+  const onFile = chatOpen || !!(id && fileOf);
+  useLayoutEffect(() => { if (wide && !onFile) onWide?.(); }, [wide, onFile]); // eslint-disable-line react-hooks/exhaustive-deps
   const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
   const openTab = (key: string) => {
     if (key === THREADS) {
@@ -257,11 +269,6 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
         }}>‹ Chat</button>}
         <DockStrip press={chatFile?.press} strip={strip} capacity={capacity} details={details} active={active} idPrefix={prefix} onOpen={openTab} onClose={closeTab}
           trailing={<>
-            {active === THREADS && !selectedPlace && onJumpToAsk && !!coordinator.asks?.length && (
-              <button type="button" className="ib-co-btn ib-co-quiet" data-co-jump-asks="" onClick={() => jumpToAsks.current?.()}>
-                Goals <GoalsDone asks={coordinator.asks} />
-              </button>
-            )}
             {strip.length > 2 && (
               <CoordinatorPick label={`${strip.length - 1} open tabs`} summary={strip.length - 1} value={active}
                 options={strip.map(tab => ({ value: tab.key, label: tab.label, mark: tab.icon }))}
@@ -272,7 +279,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
             )}
             <div className="ib-co-tools-slot" ref={chatOpen ? chatFile?.tools : setSlot} />
             {active === THREADS && viewing && places.length > 1 && <MachineGraph places={places} chosen={selectedPlace} phone={phone} onPick={(key) => setFilter(key === filter ? null : key)} />}
-            {!compact && onWide && (
+            {/* Only an open file fills the window; the Threads list and a thread do not (the person, 2026-12-15). */}
+            {!compact && onWide && onFile && (
               <button type="button" className="ib-co-wide" aria-label={wide ? 'Exit full screen' : 'Full screen'} aria-pressed={wide} title={wide ? 'Exit full screen' : 'Full screen'} onClick={onWide} data-co-wide-toggle="">
                 <Pierre icon={wide ? ArrowsContract12 : Arrows12} />
               </button>
@@ -282,7 +290,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
           <CoordinatorList showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
-            jumpToAsks={jumpToAsks} selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} onOpen={(key) => show({ id: key })}
+            selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>
       </div>
