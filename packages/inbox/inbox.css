@@ -10756,6 +10756,13 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .pn-inbox :is(.ib-rpick-name, .ib-rpick-tick, .ib-rpick-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-rpick-more { display: block; width: 100%; height: 34px; margin-top: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+/* The ended sessions' one quiet line (endedFold.ts): "12 ended", its arrow at the right end, turned up while open. */
+.pn-inbox .ib-rpick-fold { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); text-align: left; cursor: pointer; }
+.ib-rpick-fold-c { flex: none; transition: transform 120ms ease; }
+.ib-rpick-fold[aria-expanded="true"] .ib-rpick-fold-c { transform: rotate(180deg); }
+@media (hover: hover) { .pn-inbox .ib-rpick-fold:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+.pn-inbox .ib-rpick-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pn-inbox .ib-sheet-fold { height: 44px; padding: 0 18px 0 16px; border-radius: 0; font-size: var(--ib-fs-13, 13px); }
 /* Remove on an agent's row (approval "inbox-remove-agent-from-thread", proposal B): quiet words between the name and
    the circle while the row is hovered or holds focus. Hidden it takes no room; shown it takes the name's (the name
    cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. On a screen that can

@@ -1,0 +1,436 @@
+diff --git a/packages/inbox/components/PhoneReplyRecipient.tsx b/packages/inbox/components/PhoneReplyRecipient.tsx
+index fd62e6c0e9..f0c5437296 100644
+--- a/packages/inbox/components/PhoneReplyRecipient.tsx
++++ b/packages/inbox/components/PhoneReplyRecipient.tsx
+@@ -13,7 +13,8 @@
+  *
+  * The rules stay replyRecipients.ts and ThreadPane's (the choice, the most one reply goes to, Send).
+  */
+-import { useCallback, useState } from 'react';
++import { useCallback, useEffect, useState } from 'react';
++import { endedFold } from '@plannotator/ui/components/inbox-thread/reply/recipients/endedFold';
+ import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientPicks, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
+ import { RecipientRowMenu } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowMenu';
+ import { HostMark, Icon } from '../icons';
+@@ -101,7 +102,21 @@ export function PhoneReplyRecipient({
+   // A row's menu is drawn in the sheet: the sheet keeps focus inside itself, and its menu rises from its foot.
+   const [sheet, setSheet] = useState<HTMLElement | null>(null);
+   const listRef = useCallback((node: HTMLDivElement | null) => setSheet(node?.closest<HTMLElement>('[data-sheet]') ?? null), []);
+-  const addAt = rows.findIndex((row) => row.adds || row.start);
++  // The ended sessions' one quiet line (endedFold.ts), as on a computer's list: closed each time the sheet opens.
++  const [endedOpen, setEndedOpen] = useState(false);
++  useEffect(() => {
++    if (!open) setEndedOpen(false);
++  }, [open]);
++  const fold = endedFold(rows, chosenIds, endedOpen);
++  const addAt = fold.rows.findIndex((row) => row.adds || row.start);
++  const foldLine = (
++    <button key="ended-fold" type="button" className="ib-rpick-fold ib-sheet-fold" data-recipient-fold="" aria-expanded={endedOpen} onClick={() => setEndedOpen((was) => !was)}>
++      <span>{REPLY_BOX_WORDS.recipientEndedFold(fold.count)}</span>
++      <svg className="ib-rpick-fold-c" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
++        <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
++      </svg>
++    </button>
++  );
+   return (
+     <>
+       {!first ? (
+@@ -117,7 +132,8 @@ export function PhoneReplyRecipient({
+       <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
+         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
+           {many?.head?.(true)}
+-          {rows.map((row, at) => [at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
++          {fold.rows.map((row, at) => [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
++          {fold.count > 0 && fold.at >= fold.rows.length && foldLine}
+           {onTagAnother && (
+             <>
+               <SheetLine />
+diff --git a/packages/inbox/components/Thread.tsx b/packages/inbox/components/Thread.tsx
+index 55f9c6eb93..637bd2b70b 100644
+--- a/packages/inbox/components/Thread.tsx
++++ b/packages/inbox/components/Thread.tsx
+@@ -531,9 +531,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
+   takeTheirWords.current = (threadId, draft, was) => takeTheirWordsInto(draftTakes(), threadId, draft, was);
+   takeMergedFiles.current = (threadId, draft, wanted) => takeMergedFilesInto(draftTakes(), threadId, draft, wanted);
+   // The sessions the reply box's text tags with `@` (approval "inbox-tag-agents"), as the field reports them.
+-  const [taggedIds, setTaggedIds] = useState<readonly string[]>([]);
++  const [typedTags, setTaggedIds] = useState<readonly string[]>([]);
++  const [handPick, setHandPick] = useState<string | null>(null); // "Hand off" on a row of the "to" list: the next Send hands the thread over
++  const taggedIds = handPick ? [handPick] : typedTags;
+   // What Send does with the agents tagged in the words (approval "inbox-tag-handoff", A2): an Ask until a link says otherwise.
+-  const [tagMode, setTagMode] = useState<TagMode>('ask');
++  const [typedMode, setTagMode] = useState<TagMode>('ask');
++  const tagMode: TagMode = handPick ? 'handoff' : typedMode;
+   const onTagsChange = useCallback((ids: readonly string[]) => {
+     setTaggedIds(tagSeam ? [] : ids); // a coordinator's chat: a tag is the agent's name in the words, never a recipient
+     if (ids.length === 0) setTagMode('ask');
+@@ -549,6 +552,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
+     ownedFor.current = null;
+     setBox({ open: false, text: '' });
+     setTaggedIds([]);
++    setHandPick(null);
+     if (!discarded && keepsReplyDraft(thread.thread_id)) landLater(thread.thread_id, replyFiles.detach());
+     replyFiles.reset();
+   };
+@@ -1064,7 +1068,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
+   const withoutWords = askingSessionOf(thread, { skip: skipIds, carries: false });
+   useReplyHasWords(replyText, coordinatorChat || !!file || withWords?.message !== withoutWords?.message);
+   const hasWords = boxWords() !== '';
+-  const carriesOther = records.length > 0 || replyUploads.length > 0 || draftPastes > 0;
++  const carriesOther = records.length > 0 || replyUploads.length > 0 || draftPastes > 0 || handPick !== null;
+   const sendCarries = hasWords || carriesOther;
+   const wordsAsking = sendCarries ? withWords : withoutWords;
+   const askerToWatch = wordsAsking && askerCanEnd(wordsAsking) ? wordsAsking.session : null;
+@@ -2885,6 +2889,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
+     if (carriedWords && quoteRef.current === quote) forgetQuote();
+     setTaggedIds([]);
+     setTagMode('ask');
++    setHandPick(null);
+     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
+     rcptAim.forget();
+     rcptAsked.current = false;
+@@ -3998,6 +4003,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
+     open: rcptOpen,
+     onOpen: setRcptOpen,
+     onChange: (to) => {
++      setHandPick(null);
+       aimReply(to);
+       announce(`This reply goes to ${namesList(to.map((id) => rcptAgents.find((r) => r.session === id)?.label ?? id))}.`);
+     },
+@@ -4007,6 +4013,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
+     section: sectionRef.current,
+     labels: authors.labels,
+     folderOf: rcptFolderOf,
++    handOff: {
++      can: (row) => row.state === 'live' && tagOpts.some((o) => o.id === row.session && !o.owner && o.wakes && o.taggable),
++      on: (row) => {
++        setHandPick(row.session);
++        announce(`This thread goes to ${row.label} with your next Send.`);
++      },
++      to: handPick,
++    },
+   });
+   const routeChoice = asking ? (
+     <RouteChoice
+diff --git a/packages/inbox/inbox.css b/packages/inbox/inbox.css
+index 06c3d1cf81..c95ff40c33 100644
+--- a/packages/inbox/inbox.css
++++ b/packages/inbox/inbox.css
+@@ -10756,6 +10756,13 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
+ .pn-inbox :is(.ib-rpick-name, .ib-rpick-tick, .ib-rpick-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+ .pn-inbox .ib-rpick-more { display: block; width: 100%; height: 34px; margin-top: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer; }
+ @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
++/* The ended sessions' one quiet line (endedFold.ts): "12 ended", its arrow at the right end, turned up while open. */
++.pn-inbox .ib-rpick-fold { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); text-align: left; cursor: pointer; }
++.ib-rpick-fold-c { flex: none; transition: transform 120ms ease; }
++.ib-rpick-fold[aria-expanded="true"] .ib-rpick-fold-c { transform: rotate(180deg); }
++@media (hover: hover) { .pn-inbox .ib-rpick-fold:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
++.pn-inbox .ib-rpick-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
++.pn-inbox .ib-sheet-fold { height: 44px; padding: 0 18px 0 16px; border-radius: 0; font-size: var(--ib-fs-13, 13px); }
+ /* Remove on an agent's row (approval "inbox-remove-agent-from-thread", proposal B): quiet words between the name and
+    the circle while the row is hovered or holds focus. Hidden it takes no room; shown it takes the name's (the name
+    cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. On a screen that can
+diff --git a/packages/ui/components/inbox-thread/reply/recipients/RecipientRowMenu.tsx b/packages/ui/components/inbox-thread/reply/recipients/RecipientRowMenu.tsx
+index b7ab9c2c74..c09169d34b 100644
+--- a/packages/ui/components/inbox-thread/reply/recipients/RecipientRowMenu.tsx
++++ b/packages/ui/components/inbox-thread/reply/recipients/RecipientRowMenu.tsx
+@@ -25,7 +25,12 @@ export function RecipientRowMenu({
+   triggerRef,
+   phone = false,
+   className = 'ib-rpick-dots',
++  onHandOff,
++  handOffWord,
+ }: {
++  /** The look's alternative B: "Hand off this thread" under Rename…. Absent: Rename… alone. */
++  onHandOff?: () => void;
++  handOffWord?: string;
+   session: string;
+   /** The row's name: the ⋯'s accessible name ("Harbor rollback notes options") and the menu's. */
+   name: string;
+@@ -72,6 +77,12 @@ export function RecipientRowMenu({
+               <Icon name="pen" size={15} />
+               {words.recipientRename}
+             </Menu.Item>
++            {onHandOff && (
++              <Menu.Item className="ib-pmi" label={handOffWord} onClick={onHandOff} data-recipient-action="handoff">
++                <Icon name="forward" size={15} />
++                {handOffWord}
++              </Menu.Item>
++            )}
+           </Menu.Popup>
+         </Menu.Positioner>
+       </Menu.Portal>
+diff --git a/packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.tsx b/packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.tsx
+index c21fea2db6..3c52b1924a 100644
+--- a/packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.tsx
++++ b/packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.tsx
+@@ -26,7 +26,7 @@ function onlyRecipient({ rows, chosen, onTagAnother, onRemove, rename }: Pick<Re
+ }
+ 
+ export function ReplyBoxRecipientControl({ phone, recipients, parts, words }: { phone: boolean; recipients: ReplyBoxRecipients; parts?: RecipientParts; words?: Partial<RecipientWords> }) {
+-  const { rows, chosen, open, onOpen, onChange, maxRecipients, toggle, onTagAnother, onRemove, rename, labels = NO_LABELS, folderOf = NO_FOLDER, section = null } = recipients;
++  const { rows, chosen, open, onOpen, onChange, maxRecipients, toggle, onTagAnother, onRemove, rename, labels = NO_LABELS, folderOf = NO_FOLDER, section = null, handOff } = recipients;
+   const max = maxRecipients ?? RECIPIENTS_MAX;
+   const alone = (id: string) => rows.find((row) => row.session === id)?.alone !== false;
+   return (
+@@ -52,6 +52,7 @@ export function ReplyBoxRecipientControl({ phone, recipients, parts, words }: {
+       folderOf={folderOf}
+       max={max}
+       many={max > 1 ? recipients.many : undefined}
++      handOff={handOff}
+     />
+   );
+ }
+diff --git a/packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx b/packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx
+index 911a0108e3..d1ea2ea3b2 100644
+--- a/packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx
++++ b/packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx
+@@ -30,7 +30,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
+ import { createPortal } from 'react-dom';
+ import { graphemesOf } from '@plannotator/core/inbox-format';
+ import { Icon } from '../../icons';
+-import type { RecipientPicks, RecipientRename, RecipientRow, SessionLabels } from '../types';
++import type { RecipientHandOff, RecipientPicks, RecipientRename, RecipientRow, SessionLabels } from '../types';
++import { endedFold } from './endedFold';
+ import { namesList } from './agentNames';
+ import { skillMenuHost } from '../../field/ComposerFieldBase';
+ import { isImeCompositionKey } from '../../../../utils/commentSubmitKey';
+@@ -50,14 +51,16 @@ import { quietWord, recipientWords, type RecipientWords } from './words';
+ 
+ /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
+ const PILL_TITLE_MAX = 26;
++/** The look's alternative B (pictures only): "Hand off this thread" in a row's ⋯ menu instead of the word on hover. */
++const handOffInMenu = () => (globalThis as { __lookHandoff?: string }).__lookHandoff === 'menu';
+ const NO_LABELS: SessionLabels = {};
+ const NO_FOLDER = () => '';
+ 
+ /** What the chip and the pill draw; `plain`: the words alone, with no chevron (nothing else to pick). */
+-function Face({ tile, full, short, ended, words, plain = false }: { tile: ReactNode; full: string; short: string; ended: boolean; words: RecipientWords; plain?: boolean }) {
++function Face({ tile, full, short, ended, words, plain = false, handing = false }: { tile: ReactNode; full: string; short: string; ended: boolean; words: RecipientWords; plain?: boolean; handing?: boolean }) {
+   return (
+     <>
+-      <span className="ib-rto-l">{words.recipientTo}</span>
++      <span className="ib-rto-l">{handing ? words.recipientHandTo : words.recipientTo}</span>
+       {tile}
+       <span className="ib-rto-n">
+         <span className="ib-rto-full" dir="auto">
+@@ -347,11 +350,14 @@ function RecipientChip({
+   attrs,
+   words: w,
+   plain = false,
++  handing = false,
+ }: {
+   rows: readonly RecipientRow[];
+   chosen: readonly RecipientRow[];
+   open: boolean;
+   onClick: () => void;
++  /** The next Send hands the thread to the one chosen: the chip leads with "hand off to". */
++  handing?: boolean;
+   onKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
+   labels?: SessionLabels;
+   folderOf?: (session: string) => string;
+@@ -411,15 +417,16 @@ function RecipientChip({
+         data-ended={ended ? '' : undefined}
+         data-narrow={narrow ? '' : undefined}
+         data-tight={tight ? '' : undefined}
+-        aria-label={w.recipientChange(spoken, ended, noun)}
++        aria-label={handing ? `${w.recipientHandTo} ${spoken}. Change` : w.recipientChange(spoken, ended, noun)}
+         aria-expanded={open}
++        data-handing={handing ? '' : undefined}
+         // The press must not take focus from the words.
+         onMouseDown={(event) => event.preventDefault()}
+         onClick={onClick}
+         onKeyDown={onKeyDown}
+         {...attrs}
+       >
+-        <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} />
++        <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} handing={handing} />
+       </button>
+     </Tip>
+   );
+@@ -443,7 +450,10 @@ export function ReplyRecipient({
+   plain = false,
+   words,
+   many,
++  handOff,
+ }: {
++  /** "Hand off" on a live row (`RecipientHandOff`). Absent: none. */
++  handOff?: RecipientHandOff;
+   /** Every agent the list offers, live first, ended last. */
+   rows: readonly RecipientRow[];
+   /** Who gets the reply now, the one it answers first (a typed `@` included). */
+@@ -490,6 +500,13 @@ export function ReplyRecipient({
+   const renames = useRowRename(rename, listOpen, () => pillRef.current?.ownerDocument ?? null);
+   const holdsEscape = renames.holdsEscape;
+   useListFocusBack(listOpen, pillRef);
++  // The ended sessions' one quiet line (endedFold.ts): closed each time the list opens.
++  const [endedOpen, setEndedOpen] = useState(false);
++  useEffect(() => {
++    if (!listOpen) setEndedOpen(false);
++  }, [listOpen]);
++  const fold = endedFold(rows, chosenIds, endedOpen);
++  const handing = !!handOff?.to && chosenIds.length === 1 && chosenIds[0] === handOff.to;
+ 
+   // A press outside the pill and its list (and a row's ⋯ menu) closes the list; so does Escape, before anything else
+   // hears it, unless a row's ⋯ menu or its rename field is open: Escape closes that first.
+@@ -533,16 +550,24 @@ export function ReplyRecipient({
+   );
+ 
+   /** "Add an agent": the heading over the running sessions not in the thread yet and the start row, the `@` list's own. */
+-  const addAt = rows.findIndex((row) => row.adds || row.start);
++  const addAt = fold.rows.findIndex((row) => row.adds || row.start);
++  const foldLine = (
++    <button key="ended-fold" type="button" className="ib-rpick-fold" data-recipient-fold="" aria-expanded={endedOpen} onClick={() => setEndedOpen((was) => !was)}>
++      <span>{w.recipientEndedFold(fold.count)}</span>
++      <svg className="ib-rpick-fold-c" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
++        <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
++      </svg>
++    </button>
++  );
+   const list = listOpen ? (
+     <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={w.recipientList(noun)} onMouseDown={(event) => event.preventDefault()} onKeyDown={moveInList} style={spot}>
+       {many?.head?.(false)}
+-      {rows.map((row, at) => {
+-        const head = at === addAt ? (
++      {fold.rows.map((row, at) => {
++        const head = [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? (
+           <div key="add-head" className="ib-tg-gh" data-recipient-add-head="">
+             {w.recipientAddHead}
+           </div>
+-        ) : null;
++        ) : null];
+         if (row.adds && onToggle) {
+           // Not in the thread yet: a pick adds it beside whoever the reply goes to (never alone), as the `@` tag's "Add instead".
+           const on = chosenIds.includes(row.session);
+@@ -580,6 +605,7 @@ export function ReplyRecipient({
+         }
+         return [head, recipientRow(row)];
+       })}
++      {fold.count > 0 && fold.at >= fold.rows.length && foldLine}
+       {onTagAnother && (
+         <button type="button" className="ib-rpick-more" data-recipient-tag="" onClick={onTagAnother}>
+           {w.recipientTagAnother}
+@@ -616,6 +642,11 @@ export function ReplyRecipient({
+               onOpenChange={(next) => renames.onMenu(row.session, next)}
+               onRename={() => renames.start(row.session)}
+               container={host}
++              onHandOff={handOffInMenu() && handOff?.can(row) ? () => {
++                handOff.on(row);
++                onOpen(false);
++              } : undefined}
++              handOffWord="Hand off this thread"
+             />
+           ) : null;
+         if (row.start || !onToggle) {
+@@ -684,6 +715,20 @@ export function ReplyRecipient({
+               </button>
+             )}
+             {dots}
++            {/* Hand off (RecipientHandOff): shown on hover and on focus, as Remove is; the thread goes to that agent with the next Send. */}
++            {!handOffInMenu() && handOff?.can(row) && !renaming && !(handing && handOff.to === row.session) && (
++              <button
++                type="button"
++                className="ib-rpick-rm ib-rpick-hand"
++                data-recipient-hand={row.session}
++                onClick={() => {
++                  handOff.on(row);
++                  onOpen(false);
++                }}
++              >
++                {w.recipientHandOff}
++              </button>
++            )}
+             {/* Remove (approval "inbox-remove-agent-from-thread"): shown on hover and on focus, between the name and the
+                 circle, which never moves; one press, no dialog. Not while the row's name is the rename field. */}
+             {row.removable && onRemove && !renaming && (
+@@ -716,7 +761,7 @@ export function ReplyRecipient({
+   function moveInList(event: ReactKeyboardEvent<HTMLElement>) {
+     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+     // From the chip or pill (the list is portaled away from it, so neither ↓ nor Tab reaches its rows): into the list.
+-    const names = [...(pillRef.current?.ownerDocument.getElementById(listId) ?? event.currentTarget).querySelectorAll<HTMLButtonElement>('.ib-rpick-name:not(:disabled), .ib-rpick-more')];
++    const names = [...(pillRef.current?.ownerDocument.getElementById(listId) ?? event.currentTarget).querySelectorAll<HTMLButtonElement>('.ib-rpick-name:not(:disabled), .ib-rpick-fold, .ib-rpick-more')];
+     if (names.length === 0) return;
+     const at = names.indexOf(event.target as HTMLButtonElement);
+     // Only from a row's name or the chip itself: a rename field or a row's menu inside the list keeps its own ↓ ↑
+@@ -738,7 +783,7 @@ export function ReplyRecipient({
+   if (chip) {
+     return (
+       <>
+-        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} onKeyDown={intoList} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} />
++        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} onKeyDown={intoList} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} handing={handing} />
+         {portal}
+       </>
+     );
+diff --git a/packages/ui/components/inbox-thread/reply/recipients/words.ts b/packages/ui/components/inbox-thread/reply/recipients/words.ts
+index 90cd0d489f..c0f53ca412 100644
+--- a/packages/ui/components/inbox-thread/reply/recipients/words.ts
++++ b/packages/ui/components/inbox-thread/reply/recipients/words.ts
+@@ -23,6 +23,9 @@ export type RecipientWords = Pick<
+   | 'recipientAlso'
+   | 'recipientTagAnother'
+   | 'recipientAddHead'
++  | 'recipientHandTo'
++  | 'recipientHandOff'
++  | 'recipientEndedFold'
+   | 'recipientOptions'
+   | 'recipientRename'
+   | 'recipientUnknownAgent'
+diff --git a/packages/ui/components/inbox-thread/reply/types.ts b/packages/ui/components/inbox-thread/reply/types.ts
+index 81ddc79cac..53ad3b1b4c 100644
+--- a/packages/ui/components/inbox-thread/reply/types.ts
++++ b/packages/ui/components/inbox-thread/reply/types.ts
+@@ -179,6 +179,18 @@ export interface ReplyBoxRecipients {
+   section?: HTMLElement | null;
+   /** The list picks several by tapping rows (`RecipientPicks`), with more than one to pick (`maxRecipients` over 1). Absent: the list as it was. */
+   many?: RecipientPicks;
++  /** "Hand off" on a live row: the thread goes to that agent with the next Send. Absent: no hand-off from the list. */
++  handOff?: RecipientHandOff;
++}
++
++/** Handing the whole thread to one live agent from the "to" list (the reply's own pick stays "this reply"). */
++export interface RecipientHandOff {
++  /** Whether the row offers "Hand off" (a live, woken agent that does not own the thread). */
++  can: (row: RecipientRow) => boolean;
++  /** "Hand off" pressed on a row. */
++  on: (row: RecipientRow) => void;
++  /** The session the next Send hands the thread to, or null. */
++  to: string | null;
+ }
+ 
+ /**
+@@ -240,6 +252,8 @@ export interface RecipientControlProps {
+   max?: number;
+   /** Rows ticked in and out with the list open (`RecipientPicks`). Absent: the list as it was. */
+   many?: RecipientPicks;
++  /** "Hand off" on a live row: the thread goes to that agent with the next Send. Absent: no hand-off from the list. */
++  handOff?: RecipientHandOff;
+ }
+ 
+ // ── Skills, voice, mentions ───────────────────────────────────────────────────────────────────────────────────────
+@@ -834,6 +848,12 @@ export interface ReplyBoxWords {
+   recipientTagAnother: string;
+   /** The heading over the list's part of agents not in the thread yet (rows with `adds`) and its start row. */
+   recipientAddHead: string;
++  /** The chip's lead while the reply hands the thread over ("hand off to"), in `recipientTo`'s place. */
++  recipientHandTo: string;
++  /** A live row's word, on hover and focus: hand the thread to that agent. */
++  recipientHandOff: string;
++  /** The one quiet line the ended rows fold behind ("12 ended"). */
++  recipientEndedFold: (count: number) => string;
+   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
+   recipientOptions: (name: string) => string;
+   recipientRename: string;
+diff --git a/packages/ui/components/inbox-thread/reply/words.ts b/packages/ui/components/inbox-thread/reply/words.ts
+index 3562c24c1d..1a97864389 100644
+--- a/packages/ui/components/inbox-thread/reply/words.ts
++++ b/packages/ui/components/inbox-thread/reply/words.ts
+@@ -43,6 +43,9 @@ export const REPLY_BOX_WORDS: Readonly<ReplyBoxWords> = Object.freeze({
+   recipientAlso: (name: string) => `Also send to ${name}`,
+   recipientTagAnother: 'Tag another agent',
+   recipientAddHead: 'Add an agent',
++  recipientHandTo: 'hand off to',
++  recipientHandOff: 'Hand off',
++  recipientEndedFold: (count: number) => `${count} ended`,
+   // agents/AgentsSection.tsx (the sidebar agent row's ⋯ and its Rename…)
+   recipientOptions: (name: string) => `${name} options`,
+   recipientRename: 'Rename…',

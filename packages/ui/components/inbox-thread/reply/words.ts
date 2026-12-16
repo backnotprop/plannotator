@@ -43,6 +43,9 @@ export const REPLY_BOX_WORDS: Readonly<ReplyBoxWords> = Object.freeze({
   recipientAlso: (name: string) => `Also send to ${name}`,
   recipientTagAnother: 'Tag another agent',
   recipientAddHead: 'Add an agent',
+  recipientHandTo: 'hand off to',
+  recipientHandOff: 'Hand off',
+  recipientEndedFold: (count: number) => `${count} ended`,
   // agents/AgentsSection.tsx (the sidebar agent row's ⋯ and its Rename…)
   recipientOptions: (name: string) => `${name} options`,
   recipientRename: 'Rename…',

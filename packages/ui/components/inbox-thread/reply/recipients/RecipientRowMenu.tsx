@@ -25,7 +25,12 @@ export function RecipientRowMenu({
   triggerRef,
   phone = false,
   className = 'ib-rpick-dots',
+  onHandOff,
+  handOffWord,
 }: {
+  /** The look's alternative B: "Hand off this thread" under Rename…. Absent: Rename… alone. */
+  onHandOff?: () => void;
+  handOffWord?: string;
   session: string;
   /** The row's name: the ⋯'s accessible name ("Harbor rollback notes options") and the menu's. */
   name: string;
@@ -72,6 +77,12 @@ export function RecipientRowMenu({
               <Icon name="pen" size={15} />
               {words.recipientRename}
             </Menu.Item>
+            {onHandOff && (
+              <Menu.Item className="ib-pmi" label={handOffWord} onClick={onHandOff} data-recipient-action="handoff">
+                <Icon name="forward" size={15} />
+                {handOffWord}
+              </Menu.Item>
+            )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>

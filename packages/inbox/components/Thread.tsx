@@ -531,9 +531,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   takeTheirWords.current = (threadId, draft, was) => takeTheirWordsInto(draftTakes(), threadId, draft, was);
   takeMergedFiles.current = (threadId, draft, wanted) => takeMergedFilesInto(draftTakes(), threadId, draft, wanted);
   // The sessions the reply box's text tags with `@` (approval "inbox-tag-agents"), as the field reports them.
-  const [taggedIds, setTaggedIds] = useState<readonly string[]>([]);
+  const [typedTags, setTaggedIds] = useState<readonly string[]>([]);
+  const [handPick, setHandPick] = useState<string | null>(null); // "Hand off" on a row of the "to" list: the next Send hands the thread over
+  const taggedIds = handPick ? [handPick] : typedTags;
   // What Send does with the agents tagged in the words (approval "inbox-tag-handoff", A2): an Ask until a link says otherwise.
-  const [tagMode, setTagMode] = useState<TagMode>('ask');
+  const [typedMode, setTagMode] = useState<TagMode>('ask');
+  const tagMode: TagMode = handPick ? 'handoff' : typedMode;
   const onTagsChange = useCallback((ids: readonly string[]) => {
     setTaggedIds(tagSeam ? [] : ids); // a coordinator's chat: a tag is the agent's name in the words, never a recipient
     if (ids.length === 0) setTagMode('ask');
@@ -549,6 +552,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     ownedFor.current = null;
     setBox({ open: false, text: '' });
     setTaggedIds([]);
+    setHandPick(null);
     if (!discarded && keepsReplyDraft(thread.thread_id)) landLater(thread.thread_id, replyFiles.detach());
     replyFiles.reset();
   };
@@ -1064,7 +1068,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
   const withoutWords = askingSessionOf(thread, { skip: skipIds, carries: false });
   useReplyHasWords(replyText, coordinatorChat || !!file || withWords?.message !== withoutWords?.message);
   const hasWords = boxWords() !== '';
-  const carriesOther = records.length > 0 || replyUploads.length > 0 || draftPastes > 0;
+  const carriesOther = records.length > 0 || replyUploads.length > 0 || draftPastes > 0 || handPick !== null;
   const sendCarries = hasWords || carriesOther;
   const wordsAsking = sendCarries ? withWords : withoutWords;
   const askerToWatch = wordsAsking && askerCanEnd(wordsAsking) ? wordsAsking.session : null;
@@ -2885,6 +2889,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     if (carriedWords && quoteRef.current === quote) forgetQuote();
     setTaggedIds([]);
     setTagMode('ask');
+    setHandPick(null);
     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
     rcptAim.forget();
     rcptAsked.current = false;
@@ -3998,6 +4003,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     open: rcptOpen,
     onOpen: setRcptOpen,
     onChange: (to) => {
+      setHandPick(null);
       aimReply(to);
       announce(`This reply goes to ${namesList(to.map((id) => rcptAgents.find((r) => r.session === id)?.label ?? id))}.`);
     },
@@ -4007,6 +4013,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     section: sectionRef.current,
     labels: authors.labels,
     folderOf: rcptFolderOf,
+    handOff: {
+      can: (row) => row.state === 'live' && tagOpts.some((o) => o.id === row.session && !o.owner && o.wakes && o.taggable),
+      on: (row) => {
+        setHandPick(row.session);
+        announce(`This thread goes to ${row.label} with your next Send.`);
+      },
+      to: handPick,
+    },
   });
   const routeChoice = asking ? (
     <RouteChoice

@@ -30,7 +30,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { createPortal } from 'react-dom';
 import { graphemesOf } from '@plannotator/core/inbox-format';
 import { Icon } from '../../icons';
-import type { RecipientPicks, RecipientRename, RecipientRow, SessionLabels } from '../types';
+import type { RecipientHandOff, RecipientPicks, RecipientRename, RecipientRow, SessionLabels } from '../types';
+import { endedFold } from './endedFold';
 import { namesList } from './agentNames';
 import { skillMenuHost } from '../../field/ComposerFieldBase';
 import { isImeCompositionKey } from '../../../../utils/commentSubmitKey';
@@ -50,14 +51,16 @@ import { quietWord, recipientWords, type RecipientWords } from './words';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
 const PILL_TITLE_MAX = 26;
+/** The look's alternative B (pictures only): "Hand off this thread" in a row's ⋯ menu instead of the word on hover. */
+const handOffInMenu = () => (globalThis as { __lookHandoff?: string }).__lookHandoff === 'menu';
 const NO_LABELS: SessionLabels = {};
 const NO_FOLDER = () => '';
 
 /** What the chip and the pill draw; `plain`: the words alone, with no chevron (nothing else to pick). */
-function Face({ tile, full, short, ended, words, plain = false }: { tile: ReactNode; full: string; short: string; ended: boolean; words: RecipientWords; plain?: boolean }) {
+function Face({ tile, full, short, ended, words, plain = false, handing = false }: { tile: ReactNode; full: string; short: string; ended: boolean; words: RecipientWords; plain?: boolean; handing?: boolean }) {
   return (
     <>
-      <span className="ib-rto-l">{words.recipientTo}</span>
+      <span className="ib-rto-l">{handing ? words.recipientHandTo : words.recipientTo}</span>
       {tile}
       <span className="ib-rto-n">
         <span className="ib-rto-full" dir="auto">
@@ -347,11 +350,14 @@ function RecipientChip({
   attrs,
   words: w,
   plain = false,
+  handing = false,
 }: {
   rows: readonly RecipientRow[];
   chosen: readonly RecipientRow[];
   open: boolean;
   onClick: () => void;
+  /** The next Send hands the thread to the one chosen: the chip leads with "hand off to". */
+  handing?: boolean;
   onKeyDown?: (event: ReactKeyboardEvent<HTMLButtonElement>) => void;
   labels?: SessionLabels;
   folderOf?: (session: string) => string;
@@ -411,15 +417,16 @@ function RecipientChip({
         data-ended={ended ? '' : undefined}
         data-narrow={narrow ? '' : undefined}
         data-tight={tight ? '' : undefined}
-        aria-label={w.recipientChange(spoken, ended, noun)}
+        aria-label={handing ? `${w.recipientHandTo} ${spoken}. Change` : w.recipientChange(spoken, ended, noun)}
         aria-expanded={open}
+        data-handing={handing ? '' : undefined}
         // The press must not take focus from the words.
         onMouseDown={(event) => event.preventDefault()}
         onClick={onClick}
         onKeyDown={onKeyDown}
         {...attrs}
       >
-        <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} />
+        <Face tile={tile} full={words} short={one ? one.short : words} ended={ended} words={w} handing={handing} />
       </button>
     </Tip>
   );
@@ -443,7 +450,10 @@ export function ReplyRecipient({
   plain = false,
   words,
   many,
+  handOff,
 }: {
+  /** "Hand off" on a live row (`RecipientHandOff`). Absent: none. */
+  handOff?: RecipientHandOff;
   /** Every agent the list offers, live first, ended last. */
   rows: readonly RecipientRow[];
   /** Who gets the reply now, the one it answers first (a typed `@` included). */
@@ -490,6 +500,13 @@ export function ReplyRecipient({
   const renames = useRowRename(rename, listOpen, () => pillRef.current?.ownerDocument ?? null);
   const holdsEscape = renames.holdsEscape;
   useListFocusBack(listOpen, pillRef);
+  // The ended sessions' one quiet line (endedFold.ts): closed each time the list opens.
+  const [endedOpen, setEndedOpen] = useState(false);
+  useEffect(() => {
+    if (!listOpen) setEndedOpen(false);
+  }, [listOpen]);
+  const fold = endedFold(rows, chosenIds, endedOpen);
+  const handing = !!handOff?.to && chosenIds.length === 1 && chosenIds[0] === handOff.to;
 
   // A press outside the pill and its list (and a row's ⋯ menu) closes the list; so does Escape, before anything else
   // hears it, unless a row's ⋯ menu or its rename field is open: Escape closes that first.
@@ -533,16 +550,24 @@ export function ReplyRecipient({
   );
 
   /** "Add an agent": the heading over the running sessions not in the thread yet and the start row, the `@` list's own. */
-  const addAt = rows.findIndex((row) => row.adds || row.start);
+  const addAt = fold.rows.findIndex((row) => row.adds || row.start);
+  const foldLine = (
+    <button key="ended-fold" type="button" className="ib-rpick-fold" data-recipient-fold="" aria-expanded={endedOpen} onClick={() => setEndedOpen((was) => !was)}>
+      <span>{w.recipientEndedFold(fold.count)}</span>
+      <svg className="ib-rpick-fold-c" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
   const list = listOpen ? (
     <div ref={markRecipientList} className="ib-tg-menu ib-rpick" id={listId} data-recipient-list="" role="group" aria-label={w.recipientList(noun)} onMouseDown={(event) => event.preventDefault()} onKeyDown={moveInList} style={spot}>
       {many?.head?.(false)}
-      {rows.map((row, at) => {
-        const head = at === addAt ? (
+      {fold.rows.map((row, at) => {
+        const head = [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? (
           <div key="add-head" className="ib-tg-gh" data-recipient-add-head="">
             {w.recipientAddHead}
           </div>
-        ) : null;
+        ) : null];
         if (row.adds && onToggle) {
           // Not in the thread yet: a pick adds it beside whoever the reply goes to (never alone), as the `@` tag's "Add instead".
           const on = chosenIds.includes(row.session);
@@ -580,6 +605,7 @@ export function ReplyRecipient({
         }
         return [head, recipientRow(row)];
       })}
+      {fold.count > 0 && fold.at >= fold.rows.length && foldLine}
       {onTagAnother && (
         <button type="button" className="ib-rpick-more" data-recipient-tag="" onClick={onTagAnother}>
           {w.recipientTagAnother}
@@ -616,6 +642,11 @@ export function ReplyRecipient({
               onOpenChange={(next) => renames.onMenu(row.session, next)}
               onRename={() => renames.start(row.session)}
               container={host}
+              onHandOff={handOffInMenu() && handOff?.can(row) ? () => {
+                handOff.on(row);
+                onOpen(false);
+              } : undefined}
+              handOffWord="Hand off this thread"
             />
           ) : null;
         if (row.start || !onToggle) {
@@ -684,6 +715,20 @@ export function ReplyRecipient({
               </button>
             )}
             {dots}
+            {/* Hand off (RecipientHandOff): shown on hover and on focus, as Remove is; the thread goes to that agent with the next Send. */}
+            {!handOffInMenu() && handOff?.can(row) && !renaming && !(handing && handOff.to === row.session) && (
+              <button
+                type="button"
+                className="ib-rpick-rm ib-rpick-hand"
+                data-recipient-hand={row.session}
+                onClick={() => {
+                  handOff.on(row);
+                  onOpen(false);
+                }}
+              >
+                {w.recipientHandOff}
+              </button>
+            )}
             {/* Remove (approval "inbox-remove-agent-from-thread"): shown on hover and on focus, between the name and the
                 circle, which never moves; one press, no dialog. Not while the row's name is the rename field. */}
             {row.removable && onRemove && !renaming && (
@@ -716,7 +761,7 @@ export function ReplyRecipient({
   function moveInList(event: ReactKeyboardEvent<HTMLElement>) {
     if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
     // From the chip or pill (the list is portaled away from it, so neither ↓ nor Tab reaches its rows): into the list.
-    const names = [...(pillRef.current?.ownerDocument.getElementById(listId) ?? event.currentTarget).querySelectorAll<HTMLButtonElement>('.ib-rpick-name:not(:disabled), .ib-rpick-more')];
+    const names = [...(pillRef.current?.ownerDocument.getElementById(listId) ?? event.currentTarget).querySelectorAll<HTMLButtonElement>('.ib-rpick-name:not(:disabled), .ib-rpick-fold, .ib-rpick-more')];
     if (names.length === 0) return;
     const at = names.indexOf(event.target as HTMLButtonElement);
     // Only from a row's name or the chip itself: a rename field or a row's menu inside the list keeps its own ↓ ↑
@@ -738,7 +783,7 @@ export function ReplyRecipient({
   if (chip) {
     return (
       <>
-        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} onKeyDown={intoList} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} />
+        <RecipientChip rows={rows} chosen={chosen} open={open} onClick={() => onOpen(!open)} onKeyDown={intoList} labels={labels} folderOf={folderOf} noun={noun} buttonRef={pillRef} attrs={{ 'aria-controls': open ? listId : undefined }} words={w} handing={handing} />
         {portal}
       </>
     );

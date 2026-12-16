@@ -13,7 +13,8 @@
  *
  * The rules stay replyRecipients.ts and ThreadPane's (the choice, the most one reply goes to, Send).
  */
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { endedFold } from '@plannotator/ui/components/inbox-thread/reply/recipients/endedFold';
 import { REPLY_BOX_WORDS, renameOffers, useRowRename, type RecipientPicks, type RecipientRename } from '@plannotator/ui/components/inbox-thread/reply';
 import { RecipientRowMenu } from '@plannotator/ui/components/inbox-thread/reply/recipients/RecipientRowMenu';
 import { HostMark, Icon } from '../icons';
@@ -101,7 +102,21 @@ export function PhoneReplyRecipient({
   // A row's menu is drawn in the sheet: the sheet keeps focus inside itself, and its menu rises from its foot.
   const [sheet, setSheet] = useState<HTMLElement | null>(null);
   const listRef = useCallback((node: HTMLDivElement | null) => setSheet(node?.closest<HTMLElement>('[data-sheet]') ?? null), []);
-  const addAt = rows.findIndex((row) => row.adds || row.start);
+  // The ended sessions' one quiet line (endedFold.ts), as on a computer's list: closed each time the sheet opens.
+  const [endedOpen, setEndedOpen] = useState(false);
+  useEffect(() => {
+    if (!open) setEndedOpen(false);
+  }, [open]);
+  const fold = endedFold(rows, chosenIds, endedOpen);
+  const addAt = fold.rows.findIndex((row) => row.adds || row.start);
+  const foldLine = (
+    <button key="ended-fold" type="button" className="ib-rpick-fold ib-sheet-fold" data-recipient-fold="" aria-expanded={endedOpen} onClick={() => setEndedOpen((was) => !was)}>
+      <span>{REPLY_BOX_WORDS.recipientEndedFold(fold.count)}</span>
+      <svg className="ib-rpick-fold-c" width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+        <path d="M2 3.5 5 6.5 8 3.5" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    </button>
+  );
   return (
     <>
       {!first ? (
@@ -117,7 +132,8 @@ export function PhoneReplyRecipient({
       <BottomSheet open={open} onClose={() => (renames.holdsEscape ? renames.cancel() : onOpen(false))} title={`Who gets this ${noun}`} host={section} attrs={{ 'data-recipient-list': '' }}>
         <div ref={listRef} className="ib-sheet-list" role="listbox" aria-label={`Who gets this ${noun}`} aria-multiselectable={onToggle ? true : undefined}>
           {many?.head?.(true)}
-          {rows.map((row, at) => [at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
+          {fold.rows.map((row, at) => [at === fold.at && fold.count > 0 ? foldLine : null, at === addAt ? <AddHead key="add-head" /> : null, sheetRowOf(row)])}
+          {fold.count > 0 && fold.at >= fold.rows.length && foldLine}
           {onTagAnother && (
             <>
               <SheetLine />
