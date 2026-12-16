@@ -3260,9 +3260,20 @@ export interface InboxThread {
  */
 export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled" | "swarm";
 
+/**
+ * The agent that wrote a line for the person, from a command (`plannotator inbox projects rename`): its host, session
+ * and the computer it ran on, as far as it said. Kept on the line only; nothing reads it back yet.
+ */
+export interface InboxLineBy {
+  host?: string;
+  session?: string;
+  name?: string;
+  computer?: string;
+}
+
 /** One line of the store: a full snapshot of one record. */
 export type InboxLine =
-  | { v: 1; seq: number; at: string; kind: "project"; id: string; record: InboxProject }
+  | { v: 1; seq: number; at: string; kind: "project"; id: string; record: InboxProject; by?: InboxLineBy }
   | { v: 1; seq: number; at: string; kind: "message"; id: string; record: InboxMessage }
   | { v: 1; seq: number; at: string; kind: "question"; id: string; record: InboxQuestionRecord }
   | { v: 1; seq: number; at: string; kind: "annotation"; id: string; record: InboxAnnotationRecord }

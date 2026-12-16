@@ -610,7 +610,7 @@ test('the agent command: a combine shows in an open window, and an undo from ano
   expect(combined.stderr).toBe('');
   expect(combined.status).toBe(0);
   expect(combined.stdout).toContain('Combined Marketing site into docs. To undo: ');
-  expect(combined.stdout).toContain(` inbox projects undo ${ids.site}`);
+  expect(combined.stdout).toContain(` inbox projects separate ${ids.site}`);
   // The window that was open follows, with nothing to reload.
   await expect(row(page, 'Marketing site')).toHaveCount(0);
   await expect.poll(() => rowProject(page, threads.site)).toBe('docs');

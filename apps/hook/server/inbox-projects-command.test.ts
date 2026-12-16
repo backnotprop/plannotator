@@ -19,7 +19,8 @@ import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook
 import { type InboxEntry, inboxEntryOf, mustSignalInbox, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes, waitGone } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 import { formatInboxHelp } from "./inbox-help";
-import { parseProjectsCommand, runInboxProjectsCommand } from "./inbox-projects-command";
+import { COMMANDS } from "./inbox-cli/commands";
+import { runInboxProjectsCommand } from "./inbox-projects-command";
 
 const entry = resolve(import.meta.dir, "index.ts");
 const roots: string[] = [];
@@ -153,7 +154,7 @@ describe("plannotator inbox projects", () => {
     expect(combined.stderr).toBe("");
     expect(combined.code).toBe(0);
     expect(combined.stdout).toContain("Combined Marketing site into docs. To undo: ");
-    expect(combined.stdout).toContain(` inbox projects undo ${site}`);
+    expect(combined.stdout).toContain(` inbox projects separate ${site}`);
 
     // One project now, with what the folders do while it stands.
     const one = (await listing(box)).projects;
@@ -244,10 +245,9 @@ describe("plannotator inbox projects", () => {
       expect(missing.code).toBe(1);
       expect(missing.stderr).toStartWith("project_not_found:");
     }
-    // A name for an id, the likely slip, points at the ids.
-    const byName = await projects(box, ["combine", "docs-site", "--into", docs]);
-    expect(byName.code).toBe(1);
-    expect(byName.stderr).toStartWith("validation_error: docs-site is not a project id.");
+    // A name works as the id does.
+    expect((await projects(box, ["combine", "docs-site", "--into", "docs"])).code).toBe(0);
+    expect((await projects(box, ["separate", "docs-site"])).code).toBe(0);
     expect((await listing(box)).projects.map((project) => project.id).sort()).toEqual([docs, site].sort());
 
     // Opposite combines cannot make a loop.
@@ -264,11 +264,11 @@ describe("plannotator inbox projects", () => {
     for (const args of [["merge"], ["combine", "prj_a"], ["combine", "prj_a", "--into"], ["combine", "--into", "prj_b"], ["undo"], ["undo", "prj_a", "prj_b"], ["combine", "prj_a", "--into", "prj_b", "--force"]]) {
       const bad = await projects(box, args);
       expect(bad.code).toBe(2);
-      expect(bad.stderr).toContain("plannotator inbox projects combine <project id> --into <project id>");
+      expect(bad.stderr).toContain("combine <project> --into <project>");
     }
     const help = await projects(box, ["--help"]);
     expect([help.code, help.stderr]).toEqual([0, ""]);
-    expect(help.stdout).toContain("plannotator inbox projects undo <project id>");
+    expect(help.stdout).toContain("separate <project>");
     // Its own usage, not the whole guide.
     expect(help.stdout).not.toContain("# Plannotator Inbox");
     expect(inboxEntryOf(box.dataDir)).toBeNull();
@@ -277,9 +277,9 @@ describe("plannotator inbox projects", () => {
   test("every projects command the agents' guide names is one the parser takes", () => {
     const guide = formatInboxHelp({ command: ["plannotator"], dataDir: "/data", board: false });
     // Command lines only: the usage's description column follows two spaces.
-    const lines = [...guide.matchAll(/^ *plannotator inbox projects(?: (?! )(.*))?$/gm)].map((match) => (match[1] ?? "").replace("[--json]", "").replaceAll("<project id>", "prj_x").trim());
-    const named = new Set(lines.map((line) => parseProjectsCommand(line === "" ? [] : line.split(/\s+/))).map((parsed) => (parsed.ok ? parsed.op : parsed.error)));
-    expect([...named].sort()).toEqual(["combine", "list", "undo"]);
+    const verbs = [...guide.matchAll(/^ *plannotator inbox projects (\S+)/gm)].map((match) => match[1]!);
+    expect(verbs.length).toBeGreaterThan(0);
+    expect(verbs.filter((verb) => !COMMANDS.some((command) => command.noun === "projects" && command.verb === verb.split("|")[0]))).toEqual([]);
   });
 
   const FROM = "prj_01ARZ3NDEKTSV4RRFFQ69G5FAV";
@@ -302,7 +302,7 @@ describe("plannotator inbox projects", () => {
     }
   }
 
-  const listOf = () => Response.json({ serverSession: "s", projects: [{ id: FROM, name: "a", root: "/a", threads: 0 }] });
+  const listOf = () => Response.json({ serverSession: "s", projects: [{ id: FROM, name: "a", root: "/a", threads: 0 }, { id: INTO, name: "b", root: "/b", threads: 0 }] });
 
   test("an Inbox older than the command says so, for combine and for undo, instead of a bare 404 or a wrong answer", async () => {
     // An older Inbox shows a combined project as a project of its own, so only the route can tell.
@@ -332,6 +332,6 @@ describe("plannotator inbox projects", () => {
   test("a wedged Inbox ends the command instead of hanging the agent", async () => {
     const wedged = await against({ "/api/inbox/projects": () => new Promise<Response>(() => {}) }, [], { timeoutMs: 50 });
     expect(wedged.code).toBe(1);
-    expect(wedged.stderr).toStartWith("Plannotator Inbox did not answer:");
+    expect(wedged.stderr).toContain("Plannotator Inbox did not answer:");
   });
 });

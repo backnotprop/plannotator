@@ -28,6 +28,7 @@
  * folder load too (`createInboxHtmlAssets`).
  */
 
+import { inboxLineByOf } from "./inbox-line-by";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { FileHandle } from "node:fs/promises";
 import { constants as fsConstants } from "node:fs";
@@ -742,6 +743,11 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await guardedBody(req);
       if (body instanceof Response) return body;
+      // A command's delete (`plannotator inbox projects delete`) says who did it, written before the folder goes, to
+      // the Inbox's own log (inbox/inbox.log for a detached Inbox), outside the record it deletes.
+      const by = inboxLineByOf(body.by);
+      const gone = store.project(deleteProject[1]!);
+      if (by && gone) process.stderr.write(`Inbox: project ${gone.id} (${gone.name}) deleted by ${JSON.stringify(by)}\n`);
       store.deleteProject(deleteProject[1]!);
       context.onThreadsGone?.();
       return json({ ok: true, store: store.diskUsage() });
