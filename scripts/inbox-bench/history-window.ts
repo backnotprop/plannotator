@@ -142,6 +142,41 @@ async function agentSays(threadId: string, session: string): Promise<string> {
   return token;
 }
 
+/** BENCH_PROFILE=1: a CPU profile around one action, its top functions by self and by total time (a non-minified build reads best). */
+const profiling = !!process.env.BENCH_PROFILE;
+async function profiled<T>(label: string, action: () => Promise<T>): Promise<T> {
+  if (!profiling) return action();
+  await page.call("Profiler.enable");
+  await page.call("Profiler.setSamplingInterval", { interval: 200 });
+  await page.call("Profiler.start");
+  const result = await action();
+  const { profile } = await page.call("Profiler.stop");
+  type Node = { id: number; callFrame: { functionName: string; url: string; lineNumber: number }; children?: number[] };
+  const nodes = new Map<number, Node>(profile.nodes.map((n: Node) => [n.id, n]));
+  const parent = new Map<number, number>();
+  for (const n of nodes.values()) for (const c of n.children ?? []) parent.set(c, n.id);
+  const self = new Map<number, number>();
+  profile.samples.forEach((id: number, i: number) => self.set(id, (self.get(id) ?? 0) + (profile.timeDeltas[i] ?? 0) / 1000));
+  const name = (n: Node) => (n.callFrame.functionName || "(anon)") + " " + n.callFrame.url.split("/").pop() + ":" + n.callFrame.lineNumber;
+  const selfBy = new Map<string, number>();
+  const totalBy = new Map<string, number>();
+  for (const [id, ms] of self) {
+    const n = nodes.get(id)!;
+    selfBy.set(name(n), (selfBy.get(name(n)) ?? 0) + ms);
+    const seen = new Set<string>();
+    for (let at: number | undefined = id; at !== undefined; at = parent.get(at)) {
+      const k = name(nodes.get(at)!);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      totalBy.set(k, (totalBy.get(k) ?? 0) + ms);
+    }
+  }
+  const top = (m: Map<string, number>, n: number) => [...m].sort((a, b) => b[1] - a[1]).slice(0, n).map(([k, v]) => Math.round(v) + "ms " + k);
+  console.log("PROFILE", label, "self", JSON.stringify(top(selfBy, 30)));
+  console.log("PROFILE", label, "total", JSON.stringify(top(totalBy, 60)));
+  return result;
+}
+
 const median = (xs: number[]) => { const s = [...xs].sort((a, b) => a - b); return s.length ? s[Math.floor((s.length - 1) / 2)]! : -1; };
 
 async function benchmark() {
@@ -152,11 +187,11 @@ async function benchmark() {
   await timedLoad("openMs", origin + "/", firstRow);
   await sleep(1500);
   // 2. Switch to threads never opened, then the long one and the one with pictures.
-  for (const id of probes) { await openRow("switchUnseenMs", id); await sleep(700); }
-  await openRow("longUnseenMs", long); await sleep(1200);
+  for (const [k, id] of probes.entries()) { await (k === 1 ? profiled("switchUnseen", () => openRow("switchUnseenMs", id)) : openRow("switchUnseenMs", id)); await sleep(700); }
+  await profiled("longUnseen", () => openRow("longUnseenMs", long)); await sleep(1200);
   await openRow("picturesUnseenMs", pictures); await sleep(1500);
   // 3. Back to threads seen a moment ago (this window holds them).
-  for (const id of probes.slice(0, 4)) { await openRow("switchSeenMs", id); await sleep(700); }
+  for (const [k, id] of probes.slice(0, 4).entries()) { await (k === 1 ? profiled("switchSeen", () => openRow("switchSeenMs", id)) : openRow("switchSeenMs", id)); await sleep(700); }
   // 4. An agent's message, written to drawn, in the open thread.
   const open = probes[3]!;
   for (let i = 0; i < 5; i++) {
@@ -169,7 +204,7 @@ async function benchmark() {
   for (let i = 0; i < 3; i++) {
     await page.goto("about:blank");
     await sleep(400);
-    await timedLoad("reopenMs", origin + "/", firstRow);
+    await (i === 1 ? profiled("reopen", () => timedLoad("reopenMs", origin + "/", firstRow)) : timedLoad("reopenMs", origin + "/", firstRow));
     await sleep(1500);
   }
   // 6. Reopen at a thread link (the window as it was left), a seen one.
