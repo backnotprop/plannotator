@@ -173,6 +173,9 @@ describe("threads and projects by command, on two linked computers", () => {
       const onA = ask(a.store, "a-ask");
       const onB = ask(b.store, "b-ask");
       const gone = thread(b.store, "b-gone").thread;
+      // Two threads the person deletes in the window while B is away: one gets a message there before B is back.
+      const heldNewer = thread(b.store, "b-held-newer").thread;
+      const heldPlain = thread(b.store, "b-held-plain").thread;
       await waitFor("B's threads on A", async () => JSON.stringify((await get(a.port, "/api/inbox/threads?machines=1")).sections).includes(gone), 20_000);
 
       // An agent's read, here and there, then its unread: the question stays open, and no line is written as the person's.
@@ -182,6 +185,12 @@ describe("threads and projects by command, on two linked computers", () => {
         expect(read.by).toMatchObject({ session: "ses-cli" });
         await waitFor("the read there", () => store.message(id)?.person_read_seq != null, 20_000);
         expect((await command(port, "threads", ["show", id])).thread.questions).toBe(1);
+        // Read, its open question still keeps it in Waiting on you, in the list of either computer.
+        for (const listPort of [a.port, b.port]) {
+          const rowIn = async () => ((await get(listPort, "/api/inbox/threads?machines=1")).sections as Json[]).flatMap((s) => (s.threads as Json[]).map((t) => ({ ...t, section: s.id }))).find((t) => t.thread_id === id);
+          await waitFor("the read on the list", async () => (await rowIn())?.read_at != null, 20_000);
+          expect((await rowIn())!.section).toBe("waiting");
+        }
         await command(a.port, "threads", ["unread", id]);
         await waitFor("the unread there", () => store.message(id)?.person_read_seq == null, 20_000);
         expect(await people(port, id)).toEqual([]);
@@ -202,6 +211,14 @@ describe("threads and projects by command, on two linked computers", () => {
       expect([code, out.join("")]).toEqual([1, ""]);
       expect(err.join("")).toContain("nothing was deleted and nothing waits for later");
       expect((await get(a.port, `/api/inbox/outbox?machine=${bId}`)).waiting).toEqual([]);
+      // The window's own Delete while B is away is held, as before.
+      await waitFor("B offline on A", async () => ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.state === "offline", 30_000);
+      const session = (await get(a.port, "/api/inbox/health")).serverSession;
+      for (const id of [heldNewer, heldPlain]) {
+        const press = await fetch(`${at(a.port)}/api/inbox/m/${bId}/threads/${id}/delete`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(a.port) }, body: JSON.stringify({ serverSession: session, idempotency_key: `window-delete-${id}` }) });
+        expect(press.status).toBe(202);
+      }
+      const newer = b.store.sendMessage({ project_id: b.store.message(heldNewer)!.project_id, author: { kind: "agent", host: "claude-code", session: "ses_late", name: "Claude Code" }, reply_to: heldNewer, body: "Written after the Delete" }).message.id;
       // The person writes there while it is away from here; B comes back and takes what A holds for it.
       const later = b.store.sendMessage({ project_id: b.store.message(gone)!.project_id, author: { kind: "agent", host: "claude-code", session: "ses_late", name: "Claude Code" }, reply_to: gone, body: "Newer work" }).message.id;
       b = await start(dataB);
@@ -211,6 +228,10 @@ describe("threads and projects by command, on two linked computers", () => {
       await waitFor("B back and its pin landed", () => b.store.pins().some((p) => p.thread_id === onB), 60_000);
       expect(b.store.message(gone)).not.toBeNull();
       expect(b.store.message(later)).not.toBeNull();
+      // The held Delete took the thread with nothing newer, and kept the one written to since: it is in A's list again.
+      expect(b.store.message(heldPlain)).toBeNull();
+      expect(b.store.message(newer)).not.toBeNull();
+      await waitFor("the kept thread on A's list", async () => JSON.stringify((await get(a.port, "/api/inbox/threads?machines=1")).sections).includes(heldNewer), 20_000);
     } finally {
       a.stop();
       b.stop();
