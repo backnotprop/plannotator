@@ -199,13 +199,14 @@ export const AITab: React.FC<AITabProps> = ({
   const endBelow = (block: Element, pane: Element) => block.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
   const handleTranscriptScroll = (event: React.UIEvent<HTMLElement>) => {
     const pane = event.currentTarget;
-    const up = pane.scrollTop < lastScrollTopRef.current;
+    // A pixel of slack: WebKit can report a follow's position a fraction lower.
+    const up = pane.scrollTop < lastScrollTopRef.current - 1;
     lastScrollTopRef.current = pane.scrollTop;
     const block = latestBlock();
     // Up: released as soon as the end leaves the view. Down: taken up again
     // within a few lines of it, as an animated scroll lands a little short of
     // a growing answer.
-    if (block) followingRef.current = up ? endBelow(block, pane) <= 0 : endBelow(block, pane) < 80;
+    if (block) followingRef.current = up ? endBelow(block, pane) <= 1 : endBelow(block, pane) < 80;
   };
   useEffect(() => {
     const block = latestBlock();
