@@ -1692,6 +1692,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         going.pass = given.pass;
         // It would start outside the ticked projects: that build does not read them.
         if (body.only !== undefined && given.only !== true) throw older();
+        if (body.verb === "steps" && given.steps !== true) throw older();
       } catch (error) {
         commandsGoing.delete(going);
         throw error instanceof InboxError && error.code === "machine_offline" ? away(false) : error;

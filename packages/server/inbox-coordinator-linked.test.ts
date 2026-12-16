@@ -101,11 +101,11 @@ const getJson = async (m: Machine, path: string): Promise<Json> => (await (await
 const post = (m: Machine, path: string, body: Json, window = false) =>
   fetch(`${base(m)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...(window ? { Origin: base(m), "Sec-Fetch-Site": "same-origin" } : {}) }, body: JSON.stringify(body) });
 
-const mcp = async (m: Machine, args: Json): Promise<string> => {
+const mcp = async (m: Machine, args: Json, name = "send_message"): Promise<string> => {
   const response = await fetch(`${base(m)}/mcp`, {
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: args } }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
   });
   return await response.text();
 };
@@ -485,6 +485,87 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 180_000);
 
+  test("correct steps there silently, keep them through a stale write, tell the worker on its next turn", async () => {
+    for (const [here, there] of pairs()) {
+      const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Checklist", body: "Check the release." });
+      const thread = started.json.thread as string;
+      const messages = async () => (await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[];
+      const agent = await waitFor("worker's answer", async () => (await messages()).find((m) => m.author.kind === "agent"));
+      const worker = { agent_host: "claude-code", agent_session: agent.author.session };
+      const step = "Release notes";
+      const why = "Published on Friday.";
+      const update = (other: string) => mcp(there, { ...worker, thread_id: thread, steps: [{ step, status: "waiting" }, { step: "Review", status: other }] }, "steps");
+      expect(await update("doing")).toContain("Steps saved");
+      const before = words(there);
+      const list = { verb: "steps", thread };
+      const fix = { ...list, steps: [step], as: "done", why };
+      expect((await command(here, list)).text).toContain(step);
+      expect((await command(here, { verb: "show", thread })).text).toContain(step);
+      const line = lines.get(there.id)!;
+      line.older = true;
+      try {
+        expect((await command(here, fix)).code).toBe("machine_needs_update");
+      } finally {
+        line.older = false;
+      }
+      expect((await command(here, { ...list, steps: [step], as: "done" })).status).toBe(422);
+      expect((await command(here, { verb: "quiet", thread })).status).toBe(200);
+      expect((await command(here, fix)).status).toBe(200);
+      expect(await update("done")).toContain(why);
+      expect((await command(here, list)).json.checklists[0].steps.map((s: Json) => s.status)).toEqual(["done", "done"]);
+      expect(words(there)).toBe(before);
+      expect((await messages()).some((m) => m.body.includes(why))).toBe(false);
+      // The fake writes the words it received into an existing transcript.
+      const dir = join(there.w.dataDir, "agents-home", ".claude", "projects", there.project.root.replace(/[^A-Za-z0-9]/g, "-"));
+      mkdirSync(dir, { recursive: true });
+      const transcript = join(dir, `${worker.agent_session}.jsonl`);
+      writeFileSync(transcript, "");
+      expect((await command(here, { verb: "tell", thread, text: "Check again." })).status).toBe(200);
+      await waitFor("the next turn", async () => words(there) > before);
+      const wake = await waitFor("the worker reads the words", async () => readFileSync(transcript, "utf8"));
+      for (const word of ["Desk", step, why]) expect(wake).toContain(word);
+      await update("done");
+      expect((await command(here, list)).text).toContain("[waiting]");
+      await command(here, { verb: "done", thread });
+      expect((await command(here, fix)).status).toBe(200);
+      expect((await command(here, { verb: "show", thread })).text).toContain(step);
+    }
+  }, 120_000);
+
+  test("all checklists have names, ambiguous or missing steps change nothing, and a released thread is off limits", async () => {
+    for (const here of all) {
+      const { thread } = await agentThread(here, join(here.w.root, "two-lists"), "ses-first");
+      const step = "Publish";
+      const list = { verb: "steps", thread };
+      const why = "No release today.";
+      const fix = { ...list, steps: [step], as: "dropped", why };
+      const send = (session: string, extra: string) => mcp(here, { reply_to: thread, agent_session: session, agent_host: "claude-code", body: extra, steps: [{ step, status: "waiting" }, { step: extra, status: "done" }] });
+      await send("ses-first", "Read");
+      await send("ses-second", "Write");
+      expect((await command(here, fix)).code).toBe("thread_not_managed");
+      await command(here, { verb: "adopt", thread });
+      for (const verb of ["steps", "show"]) {
+        const shown = await command(here, { verb, thread });
+        for (const word of ["Read", "Write", "Claude Code 2"]) expect(shown.text).toContain(word);
+        expect(shown.json.checklists).toHaveLength(2);
+      }
+      expect((await command(here, fix)).error).toContain("--to");
+      expect((await command(here, { ...fix, to: "Claude Code 3" })).status).toBe(422);
+      expect((await command(here, { ...fix, of: here.coordinator }, "ses-first")).code).toBe("only_itself");
+      expect((await command(here, { ...fix, steps: ["Read", "Missing"] })).status).toBe(422);
+      expect((await command(here, list)).text).not.toContain("[dropped]");
+      expect((await command(here, { ...fix, to: "Claude Code 2" })).status).toBe(200);
+      expect(await send("ses-second", "Write")).toContain(why);
+      expect((await command(here, list)).json.checklists.map((l: Json) => l.steps[0].status).sort()).toEqual(["dropped", "waiting"]);
+      expect(await mcp(here, { thread_id: thread, agent_session: "ses-first" }, "read_thread")).toContain(why);
+      const several = await command(here, { ...fix, steps: ["Read", "Write"], as: "doing" });
+      expect(several.json.changed).toBe(2);
+      expect(several.json.checklists.map((l: Json) => l.steps[1].status)).toEqual(["doing", "doing"]);
+      await command(here, { verb: "release", thread });
+      expect((await command(here, fix)).code).toBe("thread_not_managed");
+    }
+  }, 60_000);
+
   test("a plan's limit its agents there are near is one line here, with the computer's name", async () => {
     const resets = new Date(Date.now() + 2 * 3_600_000).toISOString();
     for (const [here, there] of pairs()) {
@@ -622,6 +703,7 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await command(here, { verb: "show", thread: own.thread })).code).toBe("thread_not_managed");
       await waitFor("its row, known here", async () => (await command(here, { verb: "follow", threads: [own.thread] })).status === 200);
       await waitFor("read here", async () => (await command(here, { verb: "show", thread: own.thread })).status === 200);
+      expect((await command(here, { verb: "steps", thread: own.thread })).code).toBe("thread_not_managed");
       expect((await command(here, { verb: "tell", thread: own.thread, text: "Hi." })).code).toBe("thread_not_managed");
       expect((await command(here, { verb: "list" })).text).not.toContain(own.thread);
 

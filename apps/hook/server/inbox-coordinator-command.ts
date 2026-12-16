@@ -13,6 +13,7 @@
  * bad usage and every verb say only that it is off, and no Inbox is started.
  */
 
+import { INBOX_STEP_STATUSES } from "@plannotator/core/inbox-types";
 import { resolve } from "node:path";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
@@ -31,7 +32,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "steps", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -70,6 +71,8 @@ export interface CoordinatorCall {
   path?: string;
   item?: string;
   pick?: string[];
+  steps?: string[];
+  as?: string;
   threads?: string[];
   remove?: boolean;
   details?: string;
@@ -139,6 +142,7 @@ const TAKES: Record<Verb, string[]> = {
   start: ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in"],
   agents: ["--project", "--text", "--after"],
   send: ["--name", "--body"],
+  steps: ["--to", "--as", "--why"],
   tell: ["--to"],
   adopt: [],
   release: [],
@@ -278,6 +282,15 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (!name?.trim() || !body?.trim()) return { ok: false, error: "coordinator send takes --name <short name> and --body <what you want done and what done means>." };
       const call = { to: rest[0]!, name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
+    }
+    case "steps": {
+      const [thread, ...steps] = rest;
+      const as = value("--as"), why = value("--why"), to = value("--to");
+      if (thread?.trim() && !steps.length && as === undefined && why === undefined && to === undefined) return done({ thread });
+      if (!thread?.trim() || !steps.length || !steps.every((s) => s.trim()) || !(INBOX_STEP_STATUSES as readonly string[]).includes(as ?? "") || !why?.trim() || (to !== undefined && !to.trim())) {
+        return { ok: false, error: 'coordinator steps <thread> ["<step>"... --as todo|doing|done|waiting|dropped --why <sentence> [--to "<name>"]]' };
+      }
+      return done({ thread, steps, as, why, ...(to ? { to } : {}) });
     }
     case "tell": {
       // Every id the words come after is told the same.
