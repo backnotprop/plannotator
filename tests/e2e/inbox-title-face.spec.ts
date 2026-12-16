@@ -71,9 +71,9 @@ async function agentOn(m: Machine, name: string, host: string): Promise<SimAgent
 }
 
 /** A thread of one agent's two messages and the person's reply between them. */
-async function thread(m: Machine, agent: SimAgent, subject: string): Promise<{ id: string; last: string }> {
+async function thread(m: Machine, agent: SimAgent, subject: string, name: string): Promise<{ id: string; last: string }> {
   const project = scratchProject(join(m.root, 'code'), 'harbor');
-  const first = await agent.send({ project_path: project, subject, thread: 'Release batch', body: 'I took two of the six myself. The berth list fix is in and tested.' });
+  const first = await agent.send({ project_path: project, subject, thread: name, body: 'I took two of the six myself. The berth list fix is in and tested.' });
   const reply = await fetch(`${base(m)}/api/inbox/messages/${first.message_id}/reply`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ idempotency_key: `r-${subject}`, words: 'Good. Ship the fix first.' }) });
   expect(reply.status).toBe(200);
   const last = await agent.send({ project_path: project, reply_to: String(first.message_id), body: 'On it: the fix ships first, then the other four.' });
@@ -122,8 +122,8 @@ test.afterAll(async () => {
 });
 
 test('a thread on the linked computer: the face beside the title, none on the messages, the title above the names', async () => {
-  const far = await thread(laptop, await agentOn(laptop, 'Claude Code', 'claude-code'), 'harbor rollout on Laptop');
-  const near = await thread(studio, await agentOn(studio, 'Claude Code', 'claude-code'), 'harbor rollout on Studio');
+  const far = await thread(laptop, await agentOn(laptop, 'Claude Code', 'claude-code'), 'harbor rollout on Laptop', 'Release batch');
+  const near = await thread(studio, await agentOn(studio, 'Claude Code', 'claude-code'), 'harbor rollout on Studio', 'Release batch');
   await expect.poll(async () => (await (await fetch(`${base(studio)}/api/inbox/threads?machines=1`)).text()).includes(far.id), { timeout: 20_000 }).toBe(true);
   await page.goto(studio.url);
   const seen: Record<string, Awaited<ReturnType<typeof geometry>>> = {};
@@ -142,7 +142,7 @@ test('a thread on the linked computer: the face beside the title, none on the me
 
 test('pictures held back, then a second agent joining: nothing the person reads moves', async () => {
   const claude = await agentOn(studio, 'Claude Code', 'claude-code');
-  const t = await thread(studio, claude, 'Tide feed check');
+  const t = await thread(studio, claude, 'Tide feed check', 'Tide feed');
   let hold = true;
   await page.route(/\/(api\/inbox\/agent-faces|icon-sets\/|api\/inbox\/own-icons?\/)|\.(png|webp|svg)(\?|$)/, async (route) => {
     if (hold) await new Promise((done) => setTimeout(done, 2000));
