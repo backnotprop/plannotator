@@ -562,14 +562,15 @@ describe("an OpenAI-compatible server (inboxVoice.apiUrl)", () => {
     const written: string[] = [];
     const spy = spyOn(process.stderr, "write").mockImplementation((chunk: string | Uint8Array) => (written.push(String(chunk)), true));
     try {
-      expect(resolveVoiceEndpoint("http://ada:pw-sekrit-1@192.168.1.20:8000/v1/tok-sekrit-2?key=sekrit-3#sekrit-4").kind).toBe("invalid");
+      expect(resolveVoiceEndpoint("http://ada:pw-sekrit-1@192.168.7.31:8001/v1/tok-sekrit-2?key=sekrit-3#sekrit-4").kind).toBe("invalid");
       expect(resolveVoiceEndpoint("not an address sk-sekrit-5").kind).toBe("invalid");
     } finally {
       spy.mockRestore();
     }
-    expect(written).toHaveLength(2);
-    expect(written[0]).toContain("(http://192.168.1.20:8000)");
-    expect(written[1]).toContain("inboxVoice.apiUrl is not used");
+    const warnings = written.filter((line) => line.includes("inboxVoice.apiUrl"));
+    expect(warnings).toHaveLength(2);
+    expect(warnings[0]).toContain("inboxVoice.apiUrl (http://192.168.7.31:8001) is not used");
+    expect(warnings[1]).toContain("inboxVoice.apiUrl is not used");
     expect(written.join("")).not.toContain("sekrit");
   });
 });
