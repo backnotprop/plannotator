@@ -2996,12 +2996,12 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, c
     const firstLive = first ? (live?.sessions.find((s) => s.session === first) ?? null) : null;
     const aimedTo = firstLive ? { host: firstLive.host, session: firstLive.session } : isStartRow(first) ? replyStart?.to : undefined;
     const pillExtra = pillActive && !handingTo && rcptPicked ? rcptPicked.slice(1) : [];
-    const to = chosen ? { host: chosen.host, session: chosen.session } : aimedTo;
     // live or not as this window last read it. One not live any more is the server's refusal (409), never another agent.
     const aimedHost = aimed
       ? (firstLive?.host ?? rcptAgents.find((r) => r.session === aimed)?.host ?? tagOpts.find((o) => o.id === aimed)?.host ?? rcptGone.get(aimed) ?? null)
       : null;
     const aimedAway: { host?: string; session: string } | undefined = aimed ? { session: aimed, ...(aimedHost ? { host: aimedHost } : {}) } : undefined;
+    const to = chosen ? { host: chosen.host, session: chosen.session } : (aimedTo ?? (rcptAgents.some((r) => r.session === aimed && r.state === 'live') ? aimedAway : undefined)); // a live pick the project's list lacks takes an ended asker's parts too
     sendingFromComposer.current = options.stayFull === true;
     sendStarts.current += 1;
     const sendThread = thread.thread_id;

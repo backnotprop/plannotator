@@ -255,3 +255,65 @@ test.skipIf(!hasDom)('a phone: the sheet has the same part; a tap adds the agent
   await send();
   expect(replyPost().body.tags).toEqual([{ host: 'claude-code', session: 'ses_fern', label: expect.any(String), mode: 'add' }]);
 });
+
+// The owner's case (0.29.33): an agent picked under "Add an agent" and the thread's agent taken out of the choice
+// (unticked, or removed from the thread). The added agent is live, so it takes the words alone, at the first Send;
+// before, its row could never lead: the untick did nothing and every Send opened the list and posted nothing.
+const chosenOf = (el: Element | null) => el?.getAttribute('data-recipient-chosen');
+const sendOnce = async (wait: () => boolean) => {
+  await click([...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Send') ?? null);
+  await until(() => posted.some((p) => p.path.endsWith('/reply')) || wait(), 'the reply');
+  expect(list()).toBeNull();
+  expect(posted.filter((p) => p.path.endsWith('/reply'))).toHaveLength(1);
+};
+
+test.skipIf(!hasDom)('a computer: the added agent picked and the other unticked, Send goes to the added agent alone', async () => {
+  await openReply(false);
+  const chip = await openList();
+  await click(q('[data-recipient-add="ses_fern"] .ib-rpick-name'));
+  await click(chip);
+  await until(() => list() !== null, 'the list again');
+  await click(q('[data-recipient-tick="ses_pi"]'));
+  expect(chosenOf(chip)).toBe('ses_fern');
+  await sendOnce(() => list() !== null);
+  const { body } = replyPost();
+  expect(body.to).toEqual({ host: 'claude-code', session: 'ses_fern' });
+  expect(body.tags).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('a computer: the added agent picked and the thread\'s agent removed, the first Send goes to the added agent', async () => {
+  await openReply(false);
+  const chip = await openList();
+  await click(q('[data-recipient-add="ses_fern"] .ib-rpick-name'));
+  await click(chip);
+  await until(() => list() !== null, 'the list again');
+  await click(q('[data-recipient-remove="ses_pi"]'));
+  await until(() => posted.some((p) => p.path.endsWith('/remove-agent')), 'the removal');
+  await settle();
+  expect(chosenOf(chip)).toBe('ses_fern');
+  if (list()) await click(chip);
+  await sendOnce(() => list() !== null);
+  expect(replyPost().body.to).toEqual({ host: 'claude-code', session: 'ses_fern' });
+});
+
+test.skipIf(!hasDom)('a phone: the added agent picked and the other unticked, Send goes to the added agent alone', async () => {
+  await openReply(true);
+  await until(() => q('[data-reply-row] [data-recipient]') !== null, 'the control');
+  const control = () => q<HTMLButtonElement>('[data-reply-row] [data-recipient]')!;
+  await click(control());
+  await until(() => addRows().length > 0, 'the sheet\'s add part');
+  await click(q('[data-recipient-add="ses_fern"]'));
+  await until(() => q('[data-sheet][data-shown]') === null, 'the sheet to close');
+  await click(control());
+  await until(() => q('[data-recipient-tick="ses_pi"]') !== null, 'the sheet again');
+  await click(q('[data-recipient-tick="ses_pi"]'));
+  expect(chosenOf(control())).toBe('ses_fern');
+  act(() => (document.activeElement as HTMLElement | null)?.blur());
+  const close = q('[data-sheet][data-shown]');
+  if (close) {
+    act(() => window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })));
+    await until(() => q('[data-sheet][data-shown]') === null, 'the sheet to close');
+  }
+  await sendOnce(() => q('[data-sheet][data-shown]') !== null);
+  expect(replyPost().body.to).toEqual({ host: 'claude-code', session: 'ses_fern' });
+});
