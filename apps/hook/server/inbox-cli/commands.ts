@@ -240,8 +240,10 @@ export const COMMANDS: readonly Command[] = [
     check: (a) => ((a.words.length > 0) === a.flags.has("--reset") ? "rename takes a new name, or --reset." : null),
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
-      const now = after(ref, await ctx.post(ref, { name: a.flags.has("--reset") ? null : a.words.join(" ") }));
-      return { text: `Renamed ${called(ref)} to ${now.folder.name}.\n`, json: { project: shapeOf(now) }, undo: line(ctx, `rename ${ref.folder.id} ${nameBack(ref.folder)}`, ref) };
+      const name = a.flags.has("--reset") ? null : a.words.join(" ");
+      const now = after(ref, await ctx.post(ref, { name }));
+      // An older Inbox answers no project for one combined into another: the name asked for is the one it has.
+      return { text: `Renamed ${called(ref)} to ${now === ref ? (name ?? "its folder's name") : now.folder.name}.\n`, json: { project: shapeOf(now) }, undo: line(ctx, `rename ${ref.folder.id} ${nameBack(ref.folder)}`, ref) };
     },
   },
   {
