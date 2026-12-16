@@ -29,7 +29,7 @@
  * .local/proof/phone-compose-send), the keyboard's stand-in drawn in grey.
  */
 
-import { chromium, devices, expect, test, webkit, type Browser, type Page } from '@playwright/test';
+import { chromium, devices, expect, test, webkit, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -290,7 +290,7 @@ function sendInReach(l: Layout, name: string): void {
   // 36 px to the eye; its `::after` makes it 44 px to the touch (phoneComposer.css).
   expect(l.send.bottom - l.send.top, `${name}: Send is 36 px tall`).toBeGreaterThanOrEqual(35.5);
   expect(l.foot.bottom - l.foot.top, `${name}: the foot is one row`).toBeLessThanOrEqual(56);
-  const left = Math.max(...[l.clip, l.skills, l.to, l.count, l.mic, l.saved].map((part) => part?.right ?? 0));
+  const left = Math.max(...[l.clip, l.skills, l.to, l.count, l.mic].map((part) => part?.right ?? 0));
   expect(l.send.left - left, `${name}: Send's gap from the left-hand buttons`).toBeGreaterThanOrEqual(7.5);
 }
 
@@ -304,7 +304,7 @@ function toOnScreen(l: Layout, name: string): void {
   expect(l.to!.bottom, `${name}: To ends above the keyboard`).toBeLessThanOrEqual(l.seen + 0.5);
   const before = Math.max(...[l.clip, l.count, l.skills].map((part) => part?.right ?? 0));
   expect(l.to!.left, `${name}: To clears the buttons on its left`).toBeGreaterThanOrEqual(before - 0.5);
-  const after = Math.min(...[l.saved, l.mic, l.send].map((part) => part?.left ?? Infinity));
+  const after = Math.min(...[l.mic, l.send].map((part) => part?.left ?? Infinity));
   expect(l.to!.right, `${name}: To clears what is on its right`).toBeLessThanOrEqual(after + 0.5);
   // The button's box can stay clear while what it holds runs out of it: the chevron is what would land on its neighbour.
   if (l.chevron) expect(l.chevron.right, `${name}: the chevron stays in To`).toBeLessThanOrEqual(l.to!.right + 0.5);
@@ -322,6 +322,11 @@ function headWhole(l: Layout, name: string): void {
   expect(l.title!.left, `${name}: the title clears Cancel`).toBeGreaterThanOrEqual(l.cancel!.right - 0.5);
   if (l.save) expect(l.title!.right, `${name}: the title clears Save draft`).toBeLessThanOrEqual(l.save.left + 0.5);
   if (l.save) expect(l.save.bottom, `${name}: Save draft is on the top bar's line`).toBeLessThanOrEqual(l.bar.bottom + 0.5);
+  if (l.saved) {
+    expect(l.saved.left, `${name}: the saved check clears the title`).toBeGreaterThanOrEqual(l.title!.right);
+    expect(l.saved.right, `${name}: saved fits the bar`).toBeLessThanOrEqual(l.bar.right);
+    expect(l.saved.bottom, `${name}: saved is on the bar`).toBeLessThanOrEqual(l.bar.bottom);
+  }
   expect(l.bar.bottom, `${name}: the top bar is over the card`).toBeLessThanOrEqual(l.card.top + 0.5);
 }
 
@@ -396,9 +401,13 @@ for (const engine of ENGINES) {
         const sheet = sheetOf(page);
         const field = sheet.locator('[data-compose-text] textarea');
         await field.focus();
+        const beforeSave = await read(page);
         await field.fill(MESSAGE);
+        await expect(sheet.locator('[data-compose-saved]')).toBeVisible();
 
         const closed = await read(page);
+        expect(closed.to!.right - closed.to!.left, 'autosave leaves To its width').toBeCloseTo(beforeSave.to!.right - beforeSave.to!.left, 0);
+        headWhole(closed, 'saved, keyboard closed');
         sendInReach(closed, 'keyboard closed');
         noGap(closed, 'keyboard closed');
         toOnScreen(closed, 'keyboard closed');

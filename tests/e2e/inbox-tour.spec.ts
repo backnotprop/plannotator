@@ -26,13 +26,15 @@
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * Shots and the video go to PLANNOTATOR_TOUR_SHOTS (default .local/proof/tour).
  */
-import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { savedConfig } from '../helpers/saved-config';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { isWindowHousekeeping } from './window-housekeeping';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -86,10 +88,7 @@ async function agentWrites(w: World, body: string, subject: string): Promise<str
   }
 }
 
-function config(w: World): Record<string, any> {
-  const file = join(w.dataDir, 'config.json');
-  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
-}
+const config = (w: World): Record<string, any> => savedConfig(w.dataDir);
 
 /** The person's list as the server holds it, without what moves on its own. */
 async function ownList(w: World): Promise<string> {
@@ -464,13 +463,16 @@ async function walk(page: Page, to: number, options: WalkOptions = {}): Promise<
   await shot('11-yours');
 }
 
-/** Routes the tour may ask for: its own read-only routes, the window's reads, the `tour` setting and the window's presence report. */
+/**
+ * Routes the tour may ask for: its own read-only routes, the window's reads, the `tour` setting, and the window's own
+ * housekeeping (its presence report and the anonymous usage counter: window-housekeeping.ts), which is not the tour's.
+ */
 function writesOf(page: Page): string[] {
   const writes: string[] = [];
   page.on('request', (r) => {
     if (r.method() === 'GET' || r.method() === 'HEAD') return;
     const path = new URL(r.url()).pathname;
-    if (path === '/api/inbox/window') return;
+    if (isWindowHousekeeping(path)) return;
     writes.push(`${r.method()} ${path} ${r.postData()?.slice(0, 120) ?? ''}`);
   });
   return writes;

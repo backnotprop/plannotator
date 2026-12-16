@@ -22,9 +22,15 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { attachmentSequence, type AttachmentStep } from './stepping';
 import { clearFileDrafts, fileDraftKey, peekFileDrafts } from './fileCommentDrafts';
+import { fileCommentsUnsaved } from './fileCommentsUnsaved';
+import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
+
+// A stand-in Mermaid runtime draws here; Pele is DiagramBlock.engine.test.tsx's.
+drawMermaidFencesWithMermaid();
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
+const { CommentPictures } = (hasDom ? await import('./commentPictures') : {}) as typeof import('./commentPictures');
 const diagramSvg = hasDom ? await import('@plannotator/ui/test-setup/diagramSvg') : null;
 const mermaid = hasDom ? await import('@plannotator/ui/utils/mermaid') : null;
 const bridge = hasDom ? await import('@plannotator/ui/components/html-viewer/bridge-script') : null;
@@ -508,6 +514,26 @@ test.skipIf(!hasDom)('an annotation edited in the panel and not saved: the step 
   expect(server.saved).toEqual([]);
 });
 
+test.skipIf(!hasDom)("the page's Reload stops for a saved comment's edit box changed, and not for one opened and left as it was", async () => {
+  serve();
+  const record = {
+    id: 'ann-1',
+    attachment_id: scope.id,
+    path: scope.path,
+    version: 'current',
+    message_id: M1,
+    annotation: { id: 'ann-1', blockId: 'block-2', startOffset: 0, endOffset: 8, type: 'COMMENT', text: 'Five is fine.', originalText: 'Payment', createdA: 1 },
+  } as unknown as InboxAnnotationRecord;
+  await render(<Pane start={scope} steps={[]} records={[record]} />);
+  await waitFor(() => expect(pane().querySelector('[data-annotation-id="ann-1"]')).not.toBeNull());
+  await act(async () => pane().querySelector<HTMLButtonElement>('[data-annotation-id="ann-1"] button:is([title="Edit annotation"], [aria-label="Edit annotation"])')!.click());
+  const editBox = pane().querySelector<HTMLTextAreaElement>('[data-annotation-id="ann-1"] textarea')!;
+  expect(editBox.value).toBe('Five is fine.');
+  expect(fileCommentsUnsaved()).toBe(false);
+  await type(editBox, 'Make it eight for big accounts.');
+  expect(fileCommentsUnsaved()).toBe(true);
+});
+
 test.skipIf(!hasDom)('a page posting the bridge step every 50 ms without focus never moves the pane', async () => {
   serve();
   const steps: { id: string }[] = [];
@@ -927,4 +953,26 @@ test.skipIf(!hasDom)('an image comment saved as its file closes is a comment, ne
   await act(async () => showPane(true));
   await waitFor(() => expect(row()).not.toBeNull());
   expect(row()!.value).toBe('');
+});
+
+const pictureButton = () => document.querySelector('[data-comment-popover] button[aria-label="Attachments"]');
+test.skipIf(!hasDom)('a file\'s comment box offers no picture button where nothing can upload it (the tour)', async () => {
+  serve();
+  await render(<Pane start={scope} steps={[]} />);
+  await commentOnPhrase('Partial refunds stay out of v1.');
+  expect(pictureButton()).toBeNull();
+});
+
+test.skipIf(!hasDom)('a file\'s comment box in a thread offers the attachments button for pictures and files, with no typed path or URL', async () => {
+  serve();
+  await render(
+    <CommentPictures thread="thr_01K7AAAAAAAAAAAAAAAAAAAAAA" records={[]}>
+      <Pane start={scope} steps={[]} />
+    </CommentPictures>,
+  );
+  await commentOnPhrase('Partial refunds stay out of v1.');
+  expect(pictureButton()).not.toBeNull();
+  await act(async () => (pictureButton() as HTMLButtonElement).click());
+  expect(document.querySelector('input[placeholder="Paste path or URL..."]')).toBeNull();
+  expect(document.body.textContent).toContain('Drop a file or click to browse');
 });

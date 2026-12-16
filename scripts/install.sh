@@ -2,8 +2,6 @@
 set -e
 
 REPO="backnotprop/plannotator"
-SEM_REPO="Ataraxy-Labs/sem"
-SEM_VERSION="v0.8.0"
 INSTALL_DIR="$HOME/.local/bin"
 
 # First plannotator release that carries SLSA build-provenance attestations.
@@ -70,7 +68,7 @@ MODEL_INVOCABLE_FLAG=""
 NON_INTERACTIVE=0
 RECONFIGURE=0
 # Binary-only mode. Installs just the plannotator binary (to $INSTALL_DIR) and
-# no persistent state elsewhere — no sem sidecar, no CallDiff or agent-terminal runtime, no
+# no persistent state elsewhere — no CallDiff runtime, no
 # skills, hooks, slash commands, or per-agent config (Claude, Codex, OpenCode,
 # Gemini, Kiro, Vibe, Qwen Code). Set by --minimal (1) / --no-minimal (0); -1 =
 # neither flag given (fall through to the PLANNOTATOR_MINIMAL env var). Resolved
@@ -87,6 +85,7 @@ SKIP_KIRO_FLAG=0
 SKIP_VIBE_FLAG=0
 SKIP_OPENCODE_FLAG=0
 SKIP_QWEN_FLAG=0
+SKIP_ZCODE_FLAG=0
 # Same shape, but scoped to the skills/slash-command sparse checkout rather
 # than one agent's home: --skip-skills turns the whole fetch into a no-op for
 # every scope it writes (Claude, ~/.agents, OpenCode, Gemini, Kiro), including
@@ -107,7 +106,7 @@ Usage: install.sh [--version <tag>] [--verify-attestation | --skip-attestation]
                   [--extras | --no-extras] [--model-invocable <list>|none]
                   [--minimal | --no-minimal] [--skip-codex] [--skip-gemini]
                   [--skip-kiro] [--skip-vibe] [--skip-opencode] [--skip-skills]
-                  [--skip-qwen] [--with-t3 | --without-t3]
+                  [--skip-qwen] [--skip-zcode] [--with-t3 | --without-t3]
                   [--skip-claude-plugin] [--non-interactive] [--reconfigure] [--help]
        install.sh <tag>
 
@@ -141,10 +140,10 @@ Options:
                          (e.g. plannotator-review,plannotator-compound), or
                          "none". Skills are user-invoked-only by default.
   --minimal              Install only the plannotator binary (aliased
-                         --binary-only). Skips the sem semantic-diff sidecar,
-                         the CallDiff runtime, the agent-terminal runtime, and every per-agent
-                         integration (skills, hooks, slash commands, and config
-                         for Claude, Codex, OpenCode, Gemini, Kiro, and Vibe). No
+                         --binary-only). Skips the CallDiff runtime and every
+                         per-agent integration (skills, hooks, slash commands, and config
+                         for Claude, Codex, OpenCode, Gemini, Kiro, Vibe,
+                         Qwen Code, and ZCode). No
                          persistent state is written outside $HOME/.local/bin
                          (a temp download file is still used and removed). Also
                          enabled by exporting PLANNOTATOR_MINIMAL=1.
@@ -172,8 +171,8 @@ Options:
                          skipInstall.vibe.
   --skip-opencode        Do not write the OpenCode integration (command stubs
                          under ~/.config/opencode/commands and the OpenCode
-                         plugin cache clear). OpenCode has no detection leg,
-                         so this is a plain do-not-write switch. Env var:
+                         plugin cache clear) even when OpenCode is detected.
+                         Env var:
                          PLANNOTATOR_SKIP_OPENCODE_INSTALL; config key:
                          skipInstall.opencode.
   --skip-qwen            Same opt-out for the Qwen Code integration (the
@@ -181,10 +180,16 @@ Options:
                          install`, and the skills under ${QWEN_HOME:-~/.qwen}).
                          Env var: PLANNOTATOR_SKIP_QWEN_INSTALL; config key:
                          skipInstall.qwen.
+  --skip-zcode           Same opt-out for the ZCode integration (the commands,
+                         hooks and MCP server under ${ZCODE_HOME:-~/.zcode},
+                         and the plugin source in the Plannotator data folder).
+                         Env var: PLANNOTATOR_SKIP_ZCODE_INSTALL; config key:
+                         skipInstall.zcode.
   --skip-skills          Do not fetch or write the /plannotator-* skills and
                          slash commands (the sparse checkout that feeds Claude
-                         Code, ~/.agents, OpenCode, Gemini, Kiro, Vibe, and the
-                         Qwen Code extension), the extras, or the skill-scope
+                         Code, ~/.agents, OpenCode, Gemini, Kiro, Vibe, the
+                         Qwen Code extension, and ZCode's plugin source), the
+                         extras, or the skill-scope
                          cleanup sweeps. Nothing
                          already installed is removed. The binary, hooks, and
                          per-agent config still install. Use it where
@@ -207,6 +212,13 @@ Options:
                          saved by a previous run.
   -h, --help             Show this help and exit.
 
+Only the apps found on this machine get files: Claude Code skills when Claude
+Code is found, ~/.agents/skills when an app that reads it is found (Codex,
+Qwen Code, Pi, Oh My Pi, Gemini CLI, OpenCode, Vibe,
+DSH, Copilot CLI, Amp, Cline, Cursor), OpenCode commands when
+OpenCode is found. A folder that already holds Plannotator's files keeps being updated.
+Install an app later and the next update (or a re-run) sets it up.
+
 Guided install: when run in a terminal for the first time (or with
 --reconfigure), the installer asks whether to install the extra skills and
 whether any skills should be callable by the model. Answers are saved to
@@ -224,16 +236,6 @@ gh login is required. The credential-free path needs one JSON tool on PATH
 (node, python3, or jq) to extract the bundle; without one, and whenever the
 public bundle fetch or bundle verification does not complete, gh's
 authenticated fetch runs as the fallback.
-
-The optional semantic-diff sidecar (the 'sem' binary, used by code review) is
-installed after Plannotator itself. Skip it by exporting
-PLANNOTATOR_SKIP_SEM_INSTALL=1. Its download is time-bounded, so a slow network
-never blocks an otherwise-complete install.
-
-The optional annotate agent terminal runtime is installed after Plannotator
-itself. Skip it by exporting PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL=1. If
-Node/npm is unavailable, Plannotator still installs and annotate mode works
-without the integrated terminal.
 
 Examples:
   curl -fsSL https://plannotator.ai/install.sh | bash
@@ -288,6 +290,9 @@ while [ $# -gt 0 ]; do
             fi
             VERIFY_ATTESTATION_FLAG=1
             shift
+            ;;
+        --skip-agent-terminal|--skip-agent-terminal-install|--with-agent-terminal|--without-agent-terminal)
+            shift # Compatibility with older install scripts.
             ;;
         --with-call-flow)
             WITH_CALL_FLOW_FLAG=1
@@ -388,6 +393,10 @@ while [ $# -gt 0 ]; do
             SKIP_QWEN_FLAG=1
             shift
             ;;
+        --skip-zcode)
+            SKIP_ZCODE_FLAG=1
+            shift
+            ;;
         --skip-skills)
             SKIP_SKILLS_FLAG=1
             shift
@@ -423,7 +432,7 @@ done
 
 # Resolve binary-only mode. Precedence: --minimal / --no-minimal flag >
 # PLANNOTATOR_MINIMAL env var > default (off). The env var lets `curl ... | bash`
-# runs opt in without a flag, matching how PLANNOTATOR_SKIP_SEM_INSTALL et al.
+# runs opt in without a flag, matching how PLANNOTATOR_SKIP_SKILLS_INSTALL et al.
 # work; --no-minimal lets a flag override an env var that enables it.
 minimal=0
 case "${PLANNOTATOR_MINIMAL:-}" in
@@ -635,6 +644,8 @@ skip_opencode=0
 skip_opencode_source=""
 skip_qwen=0
 skip_qwen_source=""
+skip_zcode=0
+skip_zcode_source=""
 # skipInstall.skills is not an agent — it opts out of the skills/slash-command
 # checkout for every scope at once — but it shares the same three layers and
 # the same key region, so it rides along in the loop below.
@@ -670,7 +681,7 @@ if [ -f "$_config_dir/config.json" ]; then
         }' "$_config_dir/config.json" 2>/dev/null) || _skip_install_block=""
 fi
 if [ -n "$_skip_install_block" ]; then
-    for _agent in codex gemini kiro vibe opencode qwen skills claudePlugin; do
+    for _agent in codex gemini kiro vibe opencode qwen zcode skills claudePlugin; do
         if printf '%s' "$_skip_install_block" | grep -q "\"$_agent\"[[:space:]]*:[[:space:]]*false"; then
             continue # explicit false is a veto, never a skip
         fi
@@ -699,6 +710,10 @@ if [ -n "$_skip_install_block" ]; then
                 qwen)
                     skip_qwen=1
                     skip_qwen_source="config skipInstall.qwen"
+                    ;;
+                zcode)
+                    skip_zcode=1
+                    skip_zcode_source="config skipInstall.zcode"
                     ;;
                 skills)
                     skip_skills=1
@@ -774,6 +789,16 @@ case "${PLANNOTATOR_SKIP_QWEN_INSTALL:-}" in
         skip_qwen_source=""
         ;;
 esac
+case "${PLANNOTATOR_SKIP_ZCODE_INSTALL:-}" in
+    1|true|yes|TRUE|YES|True|Yes)
+        skip_zcode=1
+        skip_zcode_source="PLANNOTATOR_SKIP_ZCODE_INSTALL"
+        ;;
+    0|false|no|FALSE|NO|False|No)
+        skip_zcode=0
+        skip_zcode_source=""
+        ;;
+esac
 case "${PLANNOTATOR_SKIP_SKILLS_INSTALL:-}" in
     1|true|yes|TRUE|YES|True|Yes)
         skip_skills=1
@@ -818,6 +843,10 @@ if [ "$SKIP_QWEN_FLAG" -eq 1 ]; then
     skip_qwen=1
     skip_qwen_source="--skip-qwen"
 fi
+if [ "$SKIP_ZCODE_FLAG" -eq 1 ]; then
+    skip_zcode=1
+    skip_zcode_source="--skip-zcode"
+fi
 if [ "$SKIP_SKILLS_FLAG" -eq 1 ]; then
     skip_skills=1
     skip_skills_source="--skip-skills"
@@ -845,14 +874,51 @@ if [ "$verify_attestation" -eq 1 ]; then
     fi
 fi
 
-binary_url="https://github.com/${REPO}/releases/download/${latest_tag}/${binary_name}"
+release_download_url_allowed() {
+    local url="$1" authority host
+    case "$url" in
+        https://*) authority="${url#https://}" ;;
+        http://*) authority="${url#http://}" ;;
+        *) return 1 ;;
+    esac
+    authority="${authority%%[/?#]*}"
+    case "$authority" in
+        ""|*@*) return 1 ;;
+    esac
+    case "$url" in
+        https://*) return 0 ;;
+    esac
+    host="$(printf '%s' "$authority" | tr '[:upper:]' '[:lower:]')"
+    case "$host" in
+        "[::1]"|"[::1]:"*) return 0 ;;
+    esac
+    host="${host%%:*}"
+    [ "$host" = "localhost" ] && return 0
+    [[ "$host" =~ ^127\.[0-9]{1,3}\.[0-9]{1,3}\.[0-9]{1,3}$ ]]
+}
+
+release_download_base="https://github.com/${REPO}/releases/download"
+release_download_override="${PLANNOTATOR_RELEASE_DOWNLOAD_URL:-}"
+# Read the value as update-prepare does (trim, then drop trailing slashes), so
+# the binary and the checksum Plannotator pinned come from the same place.
+release_download_override="${release_download_override#"${release_download_override%%[![:space:]]*}"}"
+release_download_override="${release_download_override%"${release_download_override##*[![:space:]]}"}"
+while [ "${release_download_override%/}" != "$release_download_override" ]; do
+    release_download_override="${release_download_override%/}"
+done
+if [ -n "$release_download_override" ] && release_download_url_allowed "$release_download_override"; then
+    release_download_base="$release_download_override"
+fi
+
+binary_url="${release_download_base}/${latest_tag}/${binary_name}"
 checksum_url="${binary_url}.sha256"
 
 mkdir -p "$INSTALL_DIR"
 
-# Release downloads retry a dropped connection (#2788): the binary is about
-# 200 MB, and one HTTP/2 reset or timeout used to fail the whole install or
-# update. --retry-all-errors (curl 7.71+) also retries the errors plain
+# Release downloads retry a dropped connection (#2788): one HTTP/2 reset or
+# timeout used to fail the whole install or update. This is for the small
+# .sha256; the binary resumes instead (download_release_binary below).
+# --retry-all-errors (curl 7.71+) also retries the errors plain
 # --retry treats as final, such as an HTTP/2 stream error (curl 92); an older
 # curl rejects the option, so it gets --retry alone. The probe puts the
 # option before --version, which ends curl's option parsing.
@@ -880,20 +946,76 @@ download_release_file() {
     return "$_dl_status"
 }
 
-tmp_file=$(mktemp)
-# Six hours per attempt, and no retry starts after an hour: a link at about
-# 0.08 Mbit/s (10 KB/s) still finishes the ~200 MB binary (a slow update must
-# still succeed; a retry starts again from zero, so it never helps a slow
-# link), and a connection that only trickles stops instead of holding the
-# update without end. Exit 1, not curl's code: the updater gives some codes a
-# meaning.
-binary_status=0
-download_release_file "$binary_url" "$tmp_file" 21600 3600 || binary_status=$?
-if [ "$binary_status" -ne 0 ]; then
-    rm -f "$tmp_file"
-    echo "Could not download ${binary_name} ${latest_tag} (curl exit ${binary_status}). Nothing was changed; try again later." >&2
-    exit 1
-fi
+# download_release_binary <url> <file>: the binary download continues where a
+# dropped or stalled connection stopped, instead of starting the ~200 MB again
+# from zero. Each attempt is one curl run: the first starts at byte 0, each
+# later one asks for the rest with a Range request (curl -C -), always from
+# <url> again (a github.com URL that redirects to a signed one that expires,
+# so the redirected URL is never reused). curl's own --retry is not used here:
+# it throws away the bytes of the attempt it retries. Bounds: at most 30
+# attempts, at most 4 in a row that add no bytes, 2 s apart, and nothing runs
+# past 6 hours from the start, so a link at about 10 KB/s still finishes the
+# binary and a dead or trickling one stops. A stall (below 1 byte/s for 60 s)
+# ends an attempt and the next one continues. A server that ignores the Range
+# (curl exit 33) gets the whole file again, and later attempts start from zero.
+# After an HTTP/2 error (curl 92) the attempts go over HTTP/1.1. curl's error
+# is printed only when it gives up, and the status is its last exit code. The
+# SHA-256 check below still covers the whole file.
+# PLANNOTATOR_DOWNLOAD_STALL_SECONDS and PLANNOTATOR_DOWNLOAD_RETRY_DELAY are
+# internal knobs for the tests.
+download_release_binary() {
+    _db_url="$1"
+    _db_file="$2"
+    _db_stall="${PLANNOTATOR_DOWNLOAD_STALL_SECONDS:-60}"
+    case "$_db_stall" in ''|*[!0-9]*|0) _db_stall=60 ;; esac
+    _db_delay="${PLANNOTATOR_DOWNLOAD_RETRY_DELAY:-2}"
+    case "$_db_delay" in ''|*[!0-9]*) _db_delay=2 ;; esac
+    _db_deadline=$((SECONDS + 21600))
+    _db_attempt=0
+    _db_idle=0
+    _db_range=1
+    _db_http=()
+    while :; do
+        _db_attempt=$((_db_attempt + 1))
+        _db_resume=()
+        _db_have=$(wc -c < "$_db_file" 2>/dev/null | tr -d ' ') || _db_have=0
+        case "$_db_have" in ''|*[!0-9]*) _db_have=0 ;; esac
+        if [ "$_db_have" -gt 0 ]; then
+            if [ "$_db_range" -eq 1 ]; then
+                _db_resume=(-C -)
+            else
+                : > "$_db_file"
+                _db_have=0
+            fi
+        fi
+        _db_left=$((_db_deadline - SECONDS))
+        [ "$_db_left" -ge 1 ] || _db_left=1
+        _db_status=0
+        _db_err=$(curl -fsSL ${_db_http[@]+"${_db_http[@]}"} ${_db_resume[@]+"${_db_resume[@]}"} \
+            --connect-timeout 30 --max-time "$_db_left" --speed-limit 1 --speed-time "$_db_stall" \
+            -o "$_db_file" "$_db_url" 2>&1) || _db_status=$?
+        [ "$_db_status" -ne 0 ] || return 0
+        if [ "$_db_status" -eq 33 ]; then
+            _db_range=0
+        fi
+        if [ "$_db_status" -eq 92 ] && [ "${#_db_http[@]}" -eq 0 ]; then
+            echo "The download hit an HTTP/2 error; trying again over HTTP/1.1..." >&2
+            _db_http=(--http1.1)
+        fi
+        _db_now=$(wc -c < "$_db_file" 2>/dev/null | tr -d ' ') || _db_now=0
+        case "$_db_now" in ''|*[!0-9]*) _db_now=0 ;; esac
+        if [ "$_db_now" -gt "$_db_have" ]; then
+            _db_idle=0
+        else
+            _db_idle=$((_db_idle + 1))
+        fi
+        if [ "$_db_attempt" -ge 30 ] || [ "$_db_idle" -ge 4 ] || [ "$SECONDS" -ge "$_db_deadline" ]; then
+            [ -z "$_db_err" ] || printf '%s\n' "$_db_err" >&2
+            return "$_db_status"
+        fi
+        sleep "$_db_delay"
+    done
+}
 
 # Safe updates (step 1): `plannotator update`, Update now and auto-update run
 # this script after the running Plannotator downloaded it, and the .sha256 of
@@ -929,7 +1051,7 @@ else
     checksum_status=0
     download_release_file "$checksum_url" "$checksum_file" 120 || checksum_status=$?
     if [ "$checksum_status" -ne 0 ]; then
-        rm -f "$checksum_file" "$tmp_file"
+        rm -f "$checksum_file"
         echo "Could not download the checksum for ${binary_name} ${latest_tag} (curl exit ${checksum_status}). Nothing was changed; try again later." >&2
         exit 1
     fi
@@ -941,17 +1063,73 @@ else
         *[!0123456789abcdef]*) expected_checksum="" ;;
     esac
     if [ "${#expected_checksum}" -ne 64 ]; then
-        rm -f "$tmp_file"
         echo "The checksum file for ${binary_name} ${latest_tag} is not a SHA-256 checksum. Nothing was changed; try again later." >&2
         exit 1
     fi
 fi
 
-if [ "$(uname -s)" = "Darwin" ]; then
-    actual_checksum=$(shasum -a 256 "$tmp_file" | cut -d' ' -f1)
-else
-    actual_checksum=$(sha256sum "$tmp_file" | cut -d' ' -f1)
+sha256_of() {
+    if [ "$(uname -s)" = "Darwin" ]; then
+        shasum -a 256 "$1" | cut -d' ' -f1
+    else
+        sha256sum "$1" | cut -d' ' -f1
+    fi
+}
+
+packed_suffixes=".tar.xz .gz"
+case "${PLANNOTATOR_SKIP_COMPRESSED_DOWNLOAD:-}" in
+    1|true|yes|TRUE|YES|True|Yes) packed_suffixes="" ;;
+esac
+
+can_unpack() {
+    case "$1" in
+        .tar.xz) command -v tar >/dev/null 2>&1 && { [ "$(uname -s)" = "Darwin" ] || command -v xz >/dev/null 2>&1; } ;;
+        .gz) command -v gzip >/dev/null 2>&1 ;;
+        *) return 1 ;;
+    esac
+}
+
+unpack_release_asset() {
+    case "$1" in
+        .tar.xz) tar -xJOf "$2" "$binary_name" ;;
+        .gz) gzip -dc < "$2" ;;
+    esac > "$3" 2>/dev/null
+}
+
+tmp_file=$(mktemp)
+taken=""
+actual_checksum=""
+for packed_suffix in $packed_suffixes; do
+    can_unpack "$packed_suffix" || continue
+    curl -fsSLI -o /dev/null --connect-timeout 30 --max-time 60 "${binary_url}${packed_suffix}" 2>/dev/null || continue
+    packed_file=$(mktemp)
+    if download_release_binary "${binary_url}${packed_suffix}" "$packed_file" 2>/dev/null &&
+        unpack_release_asset "$packed_suffix" "$packed_file" "$tmp_file"; then
+        actual_checksum=$(sha256_of "$tmp_file")
+        if [ "$actual_checksum" = "$expected_checksum" ]; then
+            taken="${binary_name}${packed_suffix}"
+        fi
+    fi
+    rm -f "$packed_file"
+    [ -z "$taken" ] || break
+    : > "$tmp_file"
+    actual_checksum=""
+done
+
+if [ -z "$taken" ]; then
+    # Exit 1, not curl's code: the updater gives some codes a meaning.
+    binary_status=0
+    download_release_binary "$binary_url" "$tmp_file" || binary_status=$?
+    if [ "$binary_status" -ne 0 ]; then
+        rm -f "$tmp_file"
+        echo "Could not download ${binary_name} ${latest_tag} (curl exit ${binary_status}). Nothing was changed; try again later." >&2
+        exit 1
+    fi
+    taken="$binary_name"
 fi
+echo "Downloaded ${taken}."
+
+[ -n "$actual_checksum" ] || actual_checksum=$(sha256_of "$tmp_file")
 
 if [ "$actual_checksum" != "$expected_checksum" ]; then
     rm -f "$tmp_file"
@@ -1228,6 +1406,7 @@ write_install_flags() {
     [ "$SKIP_VIBE_FLAG" = "1" ] && _if_add skip-vibe
     [ "$SKIP_OPENCODE_FLAG" = "1" ] && _if_add skip-opencode
     [ "$SKIP_QWEN_FLAG" = "1" ] && _if_add skip-qwen
+    [ "$SKIP_ZCODE_FLAG" = "1" ] && _if_add skip-zcode
     [ "$SKIP_SKILLS_FLAG" = "1" ] && _if_add skip-skills
     [ "$SKIP_CLAUDE_PLUGIN_FLAG" = "1" ] && _if_add skip-claude-plugin
     _if_path="$_config_dir/install-flags.json"
@@ -1238,9 +1417,15 @@ write_install_flags() {
     } 2>/dev/null || rm -f "$_if_path.tmp.$$" 2>/dev/null || true
 }
 
+# Retire only the old downloaded runtime after the binary swap. Leave links alone.
+_old_runtime="$_config_dir/vendor/agent-terminal"
+if [ -d "$_old_runtime" ] && [ ! -L "$_config_dir/vendor" ] && [ ! -L "$_old_runtime" ]; then
+    rm -rf -- "$_old_runtime" 2>/dev/null || true
+fi
+
 # Binary-only mode stops here: the binary is installed, so print PATH advice and
 # exit before any sidecar download, agent integration, skill checkout, config
-# write, cache clear, or cleanup migration runs. No persistent state is written
+# write, or cache clear. No persistent state is written
 # outside $INSTALL_DIR except install-flags.json (write_install_flags above),
 # which is what lets a later auto-update stay binary-only. See the MINIMAL_FLAG /
 # PLANNOTATOR_MINIMAL resolution near the top.
@@ -1271,126 +1456,6 @@ if [ "$T3_HOOK_FLAG" -ne -1 ]; then
     fi
 fi
 
-# The sem archives' SHA-256 for SEM_VERSION, pinned here instead of read from
-# the release's checksums.txt, which would come over the same connection as
-# the archive. Bump them with SEM_VERSION (keep install.ps1 / install.cmd in step).
-sem_sha256_for_asset() {
-    case "$1" in
-        sem-darwin-arm64.tar.gz) echo "a98235ac9f8fae93364ddb7c681036fbe33af756db40e067331ef2091ecc8e6a" ;;
-        sem-linux-arm64.tar.gz)  echo "c0d4ccede55e166481358013c397f2772e4d76b72df45d567c45792b8033aec9" ;;
-        sem-linux-x86_64.tar.gz) echo "d3476497d8e5648ddb4aa6f82f75ad1a21d0155a5941744c744f464109928707" ;;
-        *)                       return 1 ;;
-    esac
-}
-
-sem_asset_for_platform() {
-    case "$platform" in
-        darwin-arm64) echo "sem-darwin-arm64.tar.gz" ;;
-        linux-arm64)  echo "sem-linux-arm64.tar.gz" ;;
-        linux-x64)    echo "sem-linux-x86_64.tar.gz" ;;
-        *)            return 1 ;;
-    esac
-}
-
-install_sem_sidecar() {
-    case "${PLANNOTATOR_SKIP_SEM_INSTALL:-}" in
-        1|true|yes|TRUE|YES|True|Yes)
-            echo "Skipping semantic diff sidecar install (PLANNOTATOR_SKIP_SEM_INSTALL is set)"
-            return 0
-            ;;
-    esac
-
-    sem_asset="$(sem_asset_for_platform 2>/dev/null || true)"
-    if [ -z "$sem_asset" ]; then
-        echo "Skipping semantic diff sidecar install (sem does not publish ${platform})"
-        return 0
-    fi
-
-    sem_dir="${_config_dir}/vendor/sem/${SEM_VERSION}"
-    sem_bin="${sem_dir}/sem"
-    if [ -x "$sem_bin" ] && "$sem_bin" --version 2>/dev/null | grep -q '^sem '; then
-        echo "Semantic diff sidecar already installed at ${sem_bin}"
-        return 0
-    fi
-
-    tmp_sem_dir="$(mktemp -d)"
-    sem_archive="${tmp_sem_dir}/${sem_asset}"
-    sem_base_url="https://github.com/${SEM_REPO}/releases/download/${SEM_VERSION}"
-
-    # Bounded so a slow/hung download of this optional sidecar can't wedge an
-    # install where plannotator itself already landed. On timeout curl fails and
-    # we skip gracefully. Opt out entirely with PLANNOTATOR_SKIP_SEM_INSTALL=1.
-    if ! curl -fsSL --connect-timeout 10 --max-time 120 -o "$sem_archive" "${sem_base_url}/${sem_asset}"; then
-        echo "Skipping semantic diff sidecar install (download failed)"
-        rm -rf "$tmp_sem_dir"
-        return 0
-    fi
-
-    expected_sem_checksum="$(sem_sha256_for_asset "$sem_asset" 2>/dev/null || true)"
-    if [ -z "$expected_sem_checksum" ]; then
-        echo "Skipping semantic diff sidecar install (checksum missing for ${sem_asset})"
-        rm -rf "$tmp_sem_dir"
-        return 0
-    fi
-
-    if [ "$(uname -s)" = "Darwin" ]; then
-        actual_sem_checksum="$(shasum -a 256 "$sem_archive" | cut -d' ' -f1)"
-    else
-        actual_sem_checksum="$(sha256sum "$sem_archive" | cut -d' ' -f1)"
-    fi
-
-    if [ "$actual_sem_checksum" != "$expected_sem_checksum" ]; then
-        echo "Skipping semantic diff sidecar install (checksum mismatch)"
-        rm -rf "$tmp_sem_dir"
-        return 0
-    fi
-
-    if ! tar -xzf "$sem_archive" -C "$tmp_sem_dir"; then
-        echo "Skipping semantic diff sidecar install (extract failed)"
-        rm -rf "$tmp_sem_dir"
-        return 0
-    fi
-
-    extracted_sem="$(find "$tmp_sem_dir" -type f -name sem -print -quit)"
-    if [ -z "$extracted_sem" ]; then
-        echo "Skipping semantic diff sidecar install (binary missing from archive)"
-        rm -rf "$tmp_sem_dir"
-        return 0
-    fi
-
-    if ! mkdir -p "$sem_dir"; then
-        echo "Skipping semantic diff sidecar install (directory creation failed)"
-        rm -rf "$tmp_sem_dir"
-        return 0
-    fi
-    if ! cp "$extracted_sem" "$sem_bin"; then
-        echo "Skipping semantic diff sidecar install (copy failed)"
-        rm -rf "$tmp_sem_dir"
-        return 0
-    fi
-    if ! chmod +x "$sem_bin"; then
-        echo "Skipping semantic diff sidecar install (chmod failed)"
-        rm -f "$sem_bin"
-        rm -rf "$tmp_sem_dir"
-        return 0
-    fi
-    rm -rf "$tmp_sem_dir"
-    echo "Semantic diff sidecar installed to ${sem_bin}"
-}
-
-install_agent_terminal_runtime() {
-    case "${PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL:-}" in
-        1|true|yes|TRUE|YES|True|Yes)
-            echo "Skipping agent terminal runtime install (PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set)"
-            return 0
-            ;;
-    esac
-
-    if ! "$INSTALL_DIR/plannotator" install-runtime agent-terminal; then
-        echo "Skipping agent terminal runtime install (plannotator install-runtime failed)"
-    fi
-}
-
 # Strictly opt-in: Call flow is off by default, so a default install never
 # downloads even its pruned core. Review-specific packs install in-app.
 install_call_flow_runtime() {
@@ -1404,8 +1469,6 @@ install_call_flow_runtime() {
     fi
 }
 
-install_sem_sidecar
-install_agent_terminal_runtime
 install_call_flow_runtime
 
 print_path_advice
@@ -1414,6 +1477,43 @@ print_path_advice
 # Codex stores config and state under $CODEX_HOME when set, falling back to
 # ~/.codex (https://developers.openai.com/codex/config-advanced).
 CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
+
+# Install only what the person's own apps need. An app's folder counts as the
+# app only when it holds something an outside skills installer (`npx skills
+# add -g`, or an earlier Plannotator) would not have made on its own: a folder
+# that holds just skills/ (or the other names given) is not the app.
+dir_has_other_than() {
+    _dho_dir="$1"
+    shift
+    [ -d "$_dho_dir" ] || return 1
+    for _dho_entry in "$_dho_dir"/* "$_dho_dir"/.[!.]* "$_dho_dir"/..?*; do
+        [ -e "$_dho_entry" ] || [ -L "$_dho_entry" ] || continue
+        _dho_name="${_dho_entry##*/}"
+        _dho_skip=0
+        for _dho_ignored in skills .DS_Store "$@"; do
+            [ "$_dho_name" = "$_dho_ignored" ] && _dho_skip=1
+        done
+        [ "$_dho_skip" -eq 1 ] || return 0
+    done
+    return 1
+}
+
+# Detection for the agents found by their home folder alone (Gemini, Kiro,
+# Vibe): the folder exists and is not just a skills/ folder.
+app_home_found() {
+    [ -d "$1" ] || return 1
+    [ -e "$1/skills" ] || return 0
+    dir_has_other_than "$1"
+}
+
+# A skill folder that already holds a copy of Plannotator's skills keeps being
+# updated, even when its app is not found any more. Nothing is ever deleted.
+has_plannotator_skills() {
+    for _hps_skill in plannotator-review plannotator-annotate plannotator-last plannotator-inbox plannotator; do
+        [ -f "$1/$_hps_skill/SKILL.md" ] && return 0
+    done
+    return 1
+}
 
 codex_home_has_user_config() {
     [ -d "$CODEX_DIR" ] || return 1
@@ -1426,7 +1526,7 @@ if command -v codex >/dev/null 2>&1 || codex_home_has_user_config; then
 fi
 
 kiro_available=0
-if command -v kiro-cli >/dev/null 2>&1 || [ -d "$HOME/.kiro" ]; then
+if command -v kiro-cli >/dev/null 2>&1 || app_home_found "$HOME/.kiro"; then
     kiro_available=1
 fi
 
@@ -1441,7 +1541,7 @@ fi
 # reach on Windows).
 VIBE_HOME="${VIBE_HOME:-$HOME/.vibe}"
 vibe_available=0
-if [ -d "$VIBE_HOME" ]; then
+if app_home_found "$VIBE_HOME"; then
     vibe_available=1
 fi
 
@@ -1469,6 +1569,96 @@ if [ -d "$QWEN_DIR" ]; then
         [ -d "$QWEN_DIR/extensions" ]; then
         qwen_available=1
     fi
+fi
+
+# ZCode keeps its user state in $ZCODE_HOME when set, else ~/.zcode. Like
+# Qwen, detection requires that folder, so an unrelated `zcode` on PATH never
+# gains a ~/.zcode. The folder alone is not enough (ZCode's preinstalled tools
+# create it); ZCode writes cli/config.json on first launch, so it also needs
+# that file or a zcode binary on PATH. The plugin's hooks and commands are
+# installed into this folder.
+case "${ZCODE_HOME:-}" in
+    "") ZCODE_DIR="$HOME/.zcode" ;;
+    "~") ZCODE_DIR="$HOME" ;;
+    "~/"*) ZCODE_DIR="$HOME/${ZCODE_HOME#??}" ;;
+    /*) ZCODE_DIR="$ZCODE_HOME" ;;
+    *) ZCODE_DIR="$PWD/$ZCODE_HOME" ;;
+esac
+zcode_available=0
+if [ -d "$ZCODE_DIR" ]; then
+    if command -v zcode >/dev/null 2>&1 || [ -f "$ZCODE_DIR/cli/config.json" ]; then
+        zcode_available=1
+    fi
+fi
+
+# Gemini CLI: ~/.gemini, unless all it holds is a skills/ folder.
+gemini_available=0
+if app_home_found "$HOME/.gemini"; then
+    gemini_available=1
+fi
+
+# Claude Code: the claude command, or a Claude config folder holding more than
+# skills/. Its skills go to ${CLAUDE_CONFIG_DIR:-~/.claude}/skills only then,
+# or when that folder already has Plannotator's skills (they keep updating).
+CLAUDE_SKILLS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
+claude_available=0
+if command -v claude >/dev/null 2>&1 || dir_has_other_than "${CLAUDE_CONFIG_DIR:-$HOME/.claude}"; then
+    claude_available=1
+fi
+
+# OpenCode: the opencode or opencode2 command, OpenCode's own data or cache
+# folder, or a config folder holding more than the skills/ and commands/ an
+# outside installer (or an earlier Plannotator) makes. Its command stubs are
+# written only then, or when Plannotator's stubs are already there.
+OPENCODE_CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+OPENCODE_COMMANDS_DIR="$OPENCODE_CONFIG_DIR/commands"
+opencode_available=0
+if command -v opencode >/dev/null 2>&1 || command -v opencode2 >/dev/null 2>&1 ||
+    [ -d "${XDG_DATA_HOME:-$HOME/.local/share}/opencode" ] ||
+    [ -d "${XDG_CACHE_HOME:-$HOME/.cache}/opencode" ] ||
+    dir_has_other_than "$OPENCODE_CONFIG_DIR" commands; then
+    opencode_available=1
+fi
+
+pi_available=0
+if command -v pi >/dev/null 2>&1 || command -v omp >/dev/null 2>&1; then
+    pi_available=1
+fi
+
+# ~/.agents/skills is read by Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI,
+# OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline and Cursor. Claude Code does not read it. Written only when one of them is
+# found, or when Plannotator's skills are already there.
+AGENTS_SKILLS_DIR="$HOME/.agents/skills"
+agents_skill_readers=""
+[ "$codex_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Codex"
+[ "$qwen_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Qwen Code"
+command -v pi >/dev/null 2>&1 && agents_skill_readers="${agents_skill_readers}, Pi"
+command -v omp >/dev/null 2>&1 && agents_skill_readers="${agents_skill_readers}, Oh My Pi"
+[ "$gemini_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Gemini CLI"
+[ "$opencode_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, OpenCode"
+[ "$vibe_available" -eq 1 ] && agents_skill_readers="${agents_skill_readers}, Vibe"
+# Agents the installer sets up nothing else for: found by their command alone.
+for _reader in "dsh:DSH" "copilot:Copilot CLI" "amp:Amp" "cline:Cline" "cursor-agent:Cursor"; do
+    if command -v "${_reader%%:*}" >/dev/null 2>&1; then
+        agents_skill_readers="${agents_skill_readers}, ${_reader#*:}"
+    fi
+done
+agents_skill_readers="${agents_skill_readers#, }"
+
+install_claude_skills=0
+if [ "$claude_available" -eq 1 ] || has_plannotator_skills "$CLAUDE_SKILLS_DIR"; then
+    install_claude_skills=1
+fi
+install_agents_skills=0
+if [ -n "$agents_skill_readers" ] || has_plannotator_skills "$AGENTS_SKILLS_DIR"; then
+    install_agents_skills=1
+fi
+install_opencode_commands=0
+if [ "$skip_opencode" -eq 0 ] && {
+    [ "$opencode_available" -eq 1 ] ||
+        [ -n "$(find "$OPENCODE_COMMANDS_DIR" -maxdepth 1 -name 'plannotator-*.md' -print -quit 2>/dev/null)" ]
+}; then
+    install_opencode_commands=1
 fi
 
 if [ "$codex_available" -eq 1 ] && [ "$skip_codex" -eq 1 ]; then
@@ -1711,13 +1901,32 @@ repair_legacy_plugin_hooks "$PLUGIN_MARKETPLACE_DIR" || true
 # (${CLAUDE_CONFIG_DIR:-~/.claude}/plugins/installed_plugins.json, at user
 # scope), run the two commands this script used to only print. This runs after
 # the repair above, so a repaired clone is what gets copied. It never installs
-# the plugin, never touches another marketplace or plugin, never prompts (stdin
+# the plugin, never touches another marketplace or plugin (apart from the
+# companion plannotator-run, below), never prompts (stdin
 # is /dev/null), and never fails the install: each command is time-bounded and
 # a failure prints the manual commands. Opt out with --skip-claude-plugin,
 # PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or skipInstall.claudePlugin; --minimal
 # exits before this. install.ps1 / install.cmd carry the same steps.
 CLAUDE_PLUGIN_ID="plannotator@plannotator"
+# The companion plugin (apps/hook-run): installed, then kept updated, next to
+# the plugin above, only on Claude Code 2.1.326 or later, because Claude Code
+# before 2.1.326 refuses the companion's hook. Never removed on an older one.
+CLAUDE_RUN_PLUGIN_ID="plannotator-run@plannotator"
+CLAUDE_RUN_PLUGIN_MIN_CLAUDE="2.1.326"
 CLAUDE_PLUGIN_REGISTRY="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/plugins/installed_plugins.json"
+# Claude Code's user settings: `claude plugin disable` writes
+# "plannotator@plannotator": false under enabledPlugins here.
+CLAUDE_USER_SETTINGS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"
+# The record the daily check keeps (packages/server/claude-run-companion.ts,
+# RUN_COMPANION_MARKER, in the data dir). The companion is installed once per
+# Claude Code config folder, so companionSeenIn has one entry per folder (its
+# real path): {"seen":true,"mainInstalledAt":"<the main plugin's installedAt>"},
+# written once the companion was installed by Plannotator or found installed
+# there. Absent now, with this folder's entry from this same install of the
+# main plugin, means the person removed it, and it stays removed. No entry
+# (another folder, an older record), or a main plugin installed again since
+# (Claude Code sets installedAt anew; an update keeps it): it is installed.
+CLAUDE_RUN_PLUGIN_MARKER="$_config_dir/claude-run-companion.json"
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
 claude_plugin_state="none"
@@ -1725,11 +1934,18 @@ claude_plugin_version=""
 # The installed plugin's version before this run (for notify_claude_plugin_reload).
 claude_plugin_from_version=""
 
-# The registry value for plannotator@plannotator (a JSON array of per-scope
-# install records; an object in the older v1 file), or nothing.
+# The registry value for plannotator@plannotator, or the plugin id in $1 (a
+# JSON array of per-scope install records; an object in the older v1 file),
+# or nothing.
 claude_plugin_registry_entry() {
-    [ -f "$CLAUDE_PLUGIN_REGISTRY" ] || return 0
-    awk -v key="\"$CLAUDE_PLUGIN_ID\"" '
+    claude_json_member "$CLAUDE_PLUGIN_REGISTRY" "${1:-$CLAUDE_PLUGIN_ID}"
+}
+
+# The text of the first object or array value of key $2 in JSON file $1, or
+# nothing.
+claude_json_member() {
+    [ -f "$1" ] || return 0
+    awk -v key="\"$2\"" '
         { buf = buf $0 "\n" }
         END {
             pos = 1
@@ -1761,7 +1977,7 @@ claude_plugin_registry_entry() {
                 }
                 pos = i + length(key)
             }
-        }' "$CLAUDE_PLUGIN_REGISTRY" 2>/dev/null || true
+        }' "$1" 2>/dev/null || true
 }
 
 # The user-scope install record (flat JSON object text), or nothing. A record
@@ -1769,7 +1985,7 @@ claude_plugin_registry_entry() {
 # project- or local-scope-only install is left alone, because `claude plugin
 # update` works on the user scope by default.
 claude_plugin_user_record() {
-    _cp_entry=$(claude_plugin_registry_entry | tr -d '\r\n')
+    _cp_entry=$(claude_plugin_registry_entry "${1:-}" | tr -d '\r\n')
     [ -n "$(printf '%s' "$_cp_entry" | tr -d ' \t[]{}')" ] || return 0
     if printf '%s' "$_cp_entry" | grep -q '"scope"[[:space:]]*:'; then
         printf '%s' "$_cp_entry" | tr '}' '\n' |
@@ -1777,6 +1993,62 @@ claude_plugin_user_record() {
     else
         printf '%s\n' "$_cp_entry"
     fi
+}
+
+# The person turned the plugin off in Claude Code's user settings: false for
+# it under enabledPlugins, and only there (as install.ps1 reads it). A file
+# whose enabledPlugins cannot be told apart (absent, or named more than once)
+# reads as not disabled.
+claude_plugin_disabled() {
+    _cp_n=$(grep -o '"enabledPlugins"' "$CLAUDE_USER_SETTINGS" 2>/dev/null | wc -l | tr -d ' \t')
+    [ "$_cp_n" = "1" ] || return 1
+    claude_json_member "$CLAUDE_USER_SETTINGS" enabledPlugins | tr -d '\r\n' |
+        grep -Eq "\"${CLAUDE_PLUGIN_ID}\"[[:space:]]*:[[:space:]]*false"
+}
+
+# Claude Code's config folder as the daily check keys it in that record (its
+# real path), or nothing when it cannot be read or holds a character this
+# script does not write into JSON (then nothing is decided: a missing
+# companion is installed, and no entry is written).
+claude_run_plugin_folder() {
+    _rp_dir=$(CDPATH= cd -P -- "${CLAUDE_CONFIG_DIR:-$HOME/.claude}" 2>/dev/null && pwd -P) || return 0
+    printf '%s' "$_rp_dir" | LC_ALL=C grep -q '[[:cntrl:]"\\]' && return 0
+    printf '%s' "$_rp_dir"
+}
+
+# The main plugin's installedAt now (its user record), or nothing.
+claude_run_plugin_main_at() {
+    _rp_main=$(claude_plugin_field "$(claude_plugin_user_record)" installedAt)
+    case "$_rp_main" in ''|*[!0-9A-Za-z:.+-]*) return 0 ;; esac
+    printf '%s' "$_rp_main"
+}
+
+# That record has this folder's entry, written beside this same install of
+# the main plugin (its installedAt). Anything else, an unreadable record
+# included, reads as never seen here.
+claude_run_plugin_seen_here() {
+    _rp_dir=$(claude_run_plugin_folder)
+    _rp_main=$(claude_run_plugin_main_at)
+    [ -n "$_rp_dir" ] && [ -n "$_rp_main" ] || return 1
+    grep -qF -e "\"$_rp_dir\":{\"seen\":true,\"mainInstalledAt\":\"$_rp_main\"}" "$CLAUDE_RUN_PLUGIN_MARKER" 2>/dev/null
+}
+
+# Note in that record that the companion is installed in this folder, keeping
+# the daily check's checkedAt and the other folders' entries (as every writer
+# writes them, compact; anything else is dropped and reads as never seen).
+# Written whole to a temp file and renamed; never fails.
+claude_run_plugin_mark_seen() {
+    _rp_dir=$(claude_run_plugin_folder)
+    _rp_main=$(claude_run_plugin_main_at)
+    [ -n "$_rp_dir" ] && [ -n "$_rp_main" ] || return 0
+    _rp_at=$(grep -Eo '"checkedAt"[[:space:]]*:[[:space:]]*[0-9]+' "$CLAUDE_RUN_PLUGIN_MARKER" 2>/dev/null | head -n 1 | grep -Eo '[0-9]+$' || true)
+    _rp_others=$(grep -Eo '"([^"\\]|\\.)*":\{"seen":true,"mainInstalledAt":"[^"\\]*"\}' "$CLAUDE_RUN_PLUGIN_MARKER" 2>/dev/null |
+        awk -v p="\"$_rp_dir\":{" 'index($0, p) != 1 { printf "%s,", $0 }' || true)
+    {
+        mkdir -p "$_config_dir" &&
+        printf '{%s"companionSeenIn":{%s"%s":{"seen":true,"mainInstalledAt":"%s"}}}\n' "${_rp_at:+\"checkedAt\":$_rp_at,}" "$_rp_others" "$_rp_dir" "$_rp_main" > "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" &&
+        mv -f "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" "$CLAUDE_RUN_PLUGIN_MARKER"
+    } 2>/dev/null || rm -f "$CLAUDE_RUN_PLUGIN_MARKER.tmp.$$" 2>/dev/null || true
 }
 
 # One string field of an install record.
@@ -1876,10 +2148,14 @@ update_claude_plugin_if_installed() {
         echo "Claude Code plugin: not updated: pinned to ${latest_tag}; updating would install the newest plugin."
         return 0
     fi
-    # Seconds per command. Internal knob for the tests; the default covers a
-    # slow git fetch of the marketplace clone.
-    _cp_secs="${PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT:-120}"
-    case "$_cp_secs" in ''|*[!0-9]*|0) _cp_secs=120 ;; esac
+    # Seconds per command. Internal knob for the tests. Claude Code stops its
+    # own git clone or fetch of the marketplace after 120 s unless
+    # CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS says otherwise, which failed updates on
+    # slow links: the commands get 10 minutes for git (a value the person set
+    # is kept), and 11 for the whole command.
+    _cp_secs="${PLANNOTATOR_CLAUDE_PLUGIN_TIMEOUT:-660}"
+    case "$_cp_secs" in ''|*[!0-9]*|0) _cp_secs=660 ;; esac
+    _cp_git_ms="${CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS:-600000}"
     # One private directory for claude's output and the timeout marker.
     _cp_tmp=$(mktemp -d "${TMPDIR:-/tmp}/plannotator-claude-plugin.XXXXXX" 2>/dev/null) || _cp_tmp=""
     if [ -z "$_cp_tmp" ] || [ ! -d "$_cp_tmp" ]; then
@@ -1898,9 +2174,9 @@ update_claude_plugin_if_installed() {
     for _cp_step in marketplace plugin; do
         _cp_rc=0
         if [ "$_cp_step" = "marketplace" ]; then
-            run_with_time_limit "$_cp_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE "$_cp_claude" plugin marketplace update plannotator >"$_cp_log" 2>&1 || _cp_rc=$?
+            run_with_time_limit "$_cp_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin marketplace update plannotator >"$_cp_log" 2>&1 || _cp_rc=$?
         else
-            run_with_time_limit "$_cp_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE "$_cp_claude" plugin update "$CLAUDE_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || _cp_rc=$?
+            run_with_time_limit "$_cp_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin update "$CLAUDE_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || _cp_rc=$?
         fi
         if [ "$_cp_rc" -eq 124 ]; then
             _cp_failed="timed out after ${_cp_secs}s"
@@ -1915,6 +2191,47 @@ update_claude_plugin_if_installed() {
         fi
         [ -z "$_cp_failed" ] || break
     done
+    # The companion plugin, after both commands above, only when one local
+    # `claude --version` has a line `<x.y.z> (Claude Code)` at 2.1.326 or
+    # later (anything else is an unknown version and does nothing), and only
+    # while the person has not disabled the plugin. Installed unless the
+    # record says Plannotator installed or saw it in this config folder beside
+    # this same install of the main plugin (then the person removed it, and it
+    # stays removed); updated when it is there. It is silent: nothing is printed
+    # for it, whatever happens,
+    # and it never changes the result. `--version` gets its own short limit
+    # (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for the
+    # tests): a check that takes seconds must not hold an install for 11 min.
+    # The companion's own install or update gets 60 s (the marketplace was
+    # just fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too): on a
+    # time-out nothing is printed and the install goes on.
+    if [ -z "$_cp_failed" ] && [ "$_cp_missing" -eq 0 ] && ! claude_plugin_disabled; then
+        _cp_run_secs="${PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT:-60}"
+        case "$_cp_run_secs" in ''|*[!0-9]*|0) _cp_run_secs=60 ;; esac
+        _cp_ver_secs="${PLANNOTATOR_CLAUDE_VERSION_TIMEOUT:-20}"
+        case "$_cp_ver_secs" in ''|*[!0-9]*|0) _cp_ver_secs=20 ;; esac
+        _cp_cc=""
+        if run_with_time_limit "$_cp_ver_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE "$_cp_claude" --version >"$_cp_log" 2>/dev/null; then
+            # The first line that reads `x.y.z (Claude Code)`, as the daily
+            # check reads it (a wrapper may print its own line first).
+            _cp_cc=$(tr -d '\r' < "$_cp_log" 2>/dev/null | sed 's/^[[:space:]]*//' |
+                sed -n 's/^\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\) (Claude Code).*/\1/p' | head -n 1)
+        fi
+        if [ -n "$_cp_cc" ] && awk -v a="$_cp_cc" -v b="$CLAUDE_RUN_PLUGIN_MIN_CLAUDE" 'BEGIN {
+            split(a, x, "."); split(b, y, ".")
+            for (i = 1; i <= 3; i++) if (x[i] + 0 != y[i] + 0) exit (x[i] + 0 < y[i] + 0)
+            exit 0
+        }'; then
+            if [ -n "$(claude_plugin_user_record "$CLAUDE_RUN_PLUGIN_ID")" ]; then
+                claude_run_plugin_seen_here || claude_run_plugin_mark_seen
+                run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin update "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1 || true
+            elif ! claude_run_plugin_seen_here; then
+                if run_with_time_limit "$_cp_run_secs" "$_cp_tmp/timed-out" env -u CLAUDECODE CLAUDE_CODE_PLUGIN_GIT_TIMEOUT_MS="$_cp_git_ms" "$_cp_claude" plugin install "$CLAUDE_RUN_PLUGIN_ID" --scope user >"$_cp_log" 2>&1; then
+                    claude_run_plugin_mark_seen
+                fi
+            fi
+        fi
+    fi
     rm -rf "$_cp_tmp" 2>/dev/null || true
     if [ "$_cp_missing" -eq 1 ]; then
         claude_plugin_state="no-marketplace"
@@ -2104,10 +2421,11 @@ fi
 #   OpenCode 2: npm/<name>@<spec>/<generation>/ (packages/util/src/npm.ts),
 #               so our plugin is npm/@plannotator/opencode@<spec>
 #               (opencode@latest for the documented config entry).
-# Only our own package's entries are removed. An OpenCode opt-out (#1178)
-# leaves OpenCode's own cache directory alone; the Bun package cache is a
-# shared cache, not OpenCode's home, and is always cleared.
-if [ "$skip_opencode" -eq 0 ]; then
+# Only our own package's entries are removed, and only when OpenCode was found.
+# An OpenCode opt-out (#1178) leaves OpenCode's own cache directory alone. The
+# Bun package cache and Pi's /tmp/jiti cache are cleared only when OpenCode or
+# Pi (or Oh My Pi) was found: they are shared caches other tools use too.
+if [ "$skip_opencode" -eq 0 ] && [ "$opencode_available" -eq 1 ]; then
     OPENCODE_CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/opencode"
     rm -rf "$OPENCODE_CACHE_DIR/node_modules/@plannotator" "$OPENCODE_CACHE_DIR/packages/@plannotator" 2>/dev/null || true
     # A running OpenCode 2 service that has the plugin was asked above and keeps its cache.
@@ -2120,10 +2438,11 @@ if [ "$skip_opencode" -eq 0 ]; then
     # The scope directory goes only when nothing else is left in it.
     rmdir "$OPENCODE_CACHE_DIR/npm/@plannotator" 2>/dev/null || true
 fi
-rm -rf "$HOME/.bun/install/cache/@plannotator" 2>/dev/null || true
-
-# Clear Pi jiti cache to force fresh download on next run
-rm -rf /tmp/jiti 2>/dev/null || true
+if [ "$opencode_available" -eq 1 ] || [ "$pi_available" -eq 1 ]; then
+    rm -rf "$HOME/.bun/install/cache/@plannotator" 2>/dev/null || true
+    # Clear Pi jiti cache to force fresh download on next run
+    rm -rf /tmp/jiti 2>/dev/null || true
+fi
 
 # Pi extension (#902). `pi install npm:@plannotator/pi-extension` runs a bare
 # `npm install @plannotator/pi-extension` in <agent dir>/npm. npm may settle on
@@ -2260,6 +2579,244 @@ update_pi_extension_if_present() {
     fi
 }
 
+# Oh My Pi (OMP) loads the Pi extension as an OMP plugin (#1814). With `omp` on
+# PATH this installs it, or updates the install it has, with OMP's own plugin
+# commands: `omp plugin install <npm name>` and `omp plugin upgrade <name>`
+# (which moves an npm plugin to the newest version). Both are OMP's CLI
+# (can1357/oh-my-pi packages/coding-agent/src/cli/plugin-cli.ts, 7f38fc6) and
+# neither prompts. Installed means the package is in OMP's plugin manifest:
+# `<plugins>/package.json` dependencies, `<plugins>` being
+# $XDG_DATA_HOME/omp/plugins once $XDG_DATA_HOME/omp exists (Linux and macOS),
+# else ~/.omp/plugins (packages/utils/src/dirs.ts); a listed package whose own
+# package.json can't be read is installed again. An exact version in the
+# manifest (`omp plugin install @plannotator/pi-extension@0.28.60`) is the
+# person's pin, left as is, as the Pi step leaves one in Pi's settings; so is
+# a local build: `<plugins>/node_modules/@plannotator/pi-extension` is a
+# symlink, all `omp plugin link <path>` and `omp plugin install <path>` write
+# besides a lock entry, with nothing in the manifest (plugins/manager.ts
+# `link`), or the manifest holds a git spec. Each
+# call is time-bounded (its process group, so omp's bun or npm stops too), with
+# stdin from /dev/null, run in the home folder (never a project's plugin
+# scope); a failure or a hang never fails the install: it prints the command
+# to run. A pinned run (--version naming an older tag) installs nothing in
+# OMP (OMP would record that exact version as a pin) and prints the command,
+# and leaves an existing install as it is. Skipped by --minimal (it exits before this), like the Pi step,
+# which has no opt-out of its own either. install.ps1 and install.cmd's
+# :UpdateOmpExtension carry the same step.
+OMP_EXTENSION_PACKAGE="@plannotator/pi-extension"
+# none (no omp) | installed | updated | current | behind | pinned | skipped | failed
+omp_extension_state="none"
+# The command the closing section prints when the step could not finish.
+omp_extension_manual="omp plugin install ${OMP_EXTENSION_PACKAGE}"
+
+# OMP's plugin folder, the one it installs into: the XDG one once
+# $XDG_DATA_HOME/omp exists, as OMP picks.
+omp_plugin_dir() {
+    if [ -n "${XDG_DATA_HOME:-}" ] && [ -d "$XDG_DATA_HOME/omp" ]; then
+        printf '%s\n' "$XDG_DATA_HOME/omp/plugins"
+    else
+        printf '%s\n' "$HOME/.omp/plugins"
+    fi
+}
+
+# OMP's plugin folders: that one, then, with XDG, ~/.omp/plugins too, where OMP
+# keeps its plugins instead when another agent dir (PI_CODING_AGENT_DIR) or a
+# profile is in use (dirs.ts `isDefault`). ompPluginDirs in
+# packages/server/inbox-agents.ts reads the same folders.
+omp_plugin_dirs() {
+    omp_plugin_dir
+    if [ -n "${XDG_DATA_HOME:-}" ] && [ -d "$XDG_DATA_HOME/omp" ]; then
+        printf '%s\n' "$HOME/.omp/plugins"
+    fi
+}
+
+# The extension's spec in one plugin folder: the manifest's ("^0.29.1",
+# "0.28.60"), the target of a linked local build (a path), or "".
+omp_extension_spec_in() {
+    _omp_entry="$1/node_modules/@plannotator/pi-extension"
+    if [ -L "$_omp_entry" ]; then
+        _omp_s=$(readlink "$_omp_entry" 2>/dev/null)
+        printf '%s\n' "${_omp_s:-$_omp_entry}"
+        return 0
+    fi
+    if [ -f "$1/package.json" ] && grep -q '"@plannotator/pi-extension"[[:space:]]*:' "$1/package.json" 2>/dev/null; then
+        _omp_s=$(tr -d '\n' < "$1/package.json" 2>/dev/null | grep -o '"@plannotator/pi-extension"[[:space:]]*:[[:space:]]*"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/')
+        printf '%s\n' "${_omp_s:-listed}"
+    fi
+}
+
+# The extension's spec as OMP has it, or "" when OMP has none: a pin (an exact
+# version) or a local build (a link's target, a git spec) in any of
+# omp_plugin_dirs; any other spec only in the folder OMP installs into.
+omp_extension_spec() {
+    omp_plugin_dirs | {
+        _omp_plain=""
+        _omp_kept=""
+        _omp_first=1
+        while IFS= read -r _omp_dir; do
+            _omp_s=$(omp_extension_spec_in "$_omp_dir")
+            if [ -z "$_omp_kept" ] && [ -n "$_omp_s" ]; then
+                case "$_omp_s" in
+                    *:*|*/*|*\\*|.*) _omp_kept="$_omp_s" ;;
+                    *) if printf '%s' "$_omp_s" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then _omp_kept="$_omp_s"; fi ;;
+                esac
+            fi
+            if [ "$_omp_first" -eq 1 ]; then
+                _omp_plain="$_omp_s"
+                _omp_first=0
+            fi
+        done
+        printf '%s\n' "${_omp_kept:-$_omp_plain}"
+    }
+}
+
+# The extension's version as OMP installed it in the folder it installs into:
+# "" when OMP's manifest does not list it, "unknown" when it does but the
+# package can't be read.
+omp_extension_version() {
+    _omp_dir=$(omp_plugin_dir)
+    if [ -f "$_omp_dir/package.json" ] && grep -q '"@plannotator/pi-extension"[[:space:]]*:' "$_omp_dir/package.json" 2>/dev/null; then
+        _omp_v=$(sed -n 's/.*"version"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' "$_omp_dir/node_modules/@plannotator/pi-extension/package.json" 2>/dev/null | head -n 1)
+        printf '%s\n' "${_omp_v:-unknown}"
+    fi
+}
+
+# run_with_time_limit, with the command in its own process group, stopped as a
+# whole on the limit (omp's bun or npm child too). Same arguments and status.
+run_with_time_limit_group() {
+    _rtg_secs="$1"
+    _rtg_flag="$2"
+    shift 2
+    rm -f "$_rtg_flag" 2>/dev/null || true
+    set -m
+    "$@" </dev/null &
+    _rtg_pid=$!
+    set +m
+    (
+        _rtg_sleep=""
+        trap '[ -n "$_rtg_sleep" ] && kill "$_rtg_sleep" 2>/dev/null; exit 0' TERM
+        sleep "$_rtg_secs" &
+        _rtg_sleep=$!
+        wait "$_rtg_sleep"
+        : > "$_rtg_flag"
+        kill -TERM -- "-$_rtg_pid" 2>/dev/null || kill -TERM "$_rtg_pid" 2>/dev/null
+        sleep 5 &
+        _rtg_sleep=$!
+        wait "$_rtg_sleep"
+        kill -KILL -- "-$_rtg_pid" 2>/dev/null || kill -KILL "$_rtg_pid" 2>/dev/null
+    ) >/dev/null 2>&1 </dev/null &
+    _rtg_dog=$!
+    _rtg_rc=0
+    wait "$_rtg_pid" || _rtg_rc=$?
+    kill -TERM "$_rtg_dog" 2>/dev/null || true
+    wait "$_rtg_dog" 2>/dev/null || true
+    if [ -f "$_rtg_flag" ]; then
+        return 124
+    fi
+    return "$_rtg_rc"
+}
+
+update_omp_extension_if_present() {
+    command -v omp >/dev/null 2>&1 || return 0
+    _omp_secs="${PLANNOTATOR_OMP_PLUGIN_TIMEOUT:-180}"
+    case "$_omp_secs" in ''|*[!0-9]*|0) _omp_secs=180 ;; esac
+    _omp_target="${latest_tag#v}"
+    _omp_spec=$(omp_extension_spec)
+    _omp_before=$(omp_extension_version)
+    # A local build (a linked folder's path, a git URL): an npm range or tag never holds ":", "/"
+    # or "\" and never starts with ".". The person's own, never installed or upgraded over.
+    case "$_omp_spec" in
+        *:*|*/*|*\\*|.*)
+            omp_extension_state="pinned"
+            echo "Oh My Pi: Plannotator extension is a local build in OMP (${_omp_spec}), left as is."
+            return 0 ;;
+    esac
+    # An exact version (the rule install.ps1, install.cmd and the Inbox use; "0.29.x" is a range): the person's pin.
+    # The way off it installs with no version, which OMP records as a range.
+    if printf '%s' "$_omp_spec" | grep -Eq '^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$'; then
+        omp_extension_state="pinned"
+        echo "Oh My Pi: Plannotator extension pinned to ${_omp_spec#v} in OMP, left as is. To move it: omp plugin install ${OMP_EXTENSION_PACKAGE}"
+        return 0
+    fi
+    _omp_pinned=0
+    if [ "$VERSION_EXPLICIT" -eq 1 ] && [ "${PLANNOTATOR_UPDATE_VERSION:-}" != "$latest_tag" ]; then
+        _omp_pinned=1
+    fi
+    # A listed package that can't be read is installed again (OMP reinstalls it).
+    _omp_update=0
+    if [ -n "$_omp_before" ] && [ "$_omp_before" != "unknown" ]; then _omp_update=1; fi
+    if [ "$_omp_update" -eq 1 ] && [ "$_omp_pinned" -eq 1 ]; then
+        omp_extension_state="pinned"
+        echo "Oh My Pi: the Plannotator extension was not updated: pinned to ${latest_tag}; updating would install the newest extension."
+        return 0
+    fi
+    # A pinned run never installs a fresh one: OMP would record that exact version, a pin every later update leaves.
+    if [ "$_omp_pinned" -eq 1 ]; then
+        omp_extension_state="skipped"
+        omp_extension_manual="omp plugin install ${OMP_EXTENSION_PACKAGE}@${_omp_target}"
+        echo "Oh My Pi: the Plannotator extension was not installed: pinned to ${latest_tag}. To install that version: ${omp_extension_manual}"
+        return 0
+    fi
+    if [ "$_omp_update" -eq 1 ]; then
+        omp_extension_manual="omp plugin upgrade ${OMP_EXTENSION_PACKAGE}"
+        _omp_doing="update"
+    else
+        omp_extension_manual="omp plugin install ${OMP_EXTENSION_PACKAGE}"
+        _omp_doing="install"
+    fi
+    _omp_tmp=$(mktemp -d "${TMPDIR:-/tmp}/plannotator-omp.XXXXXX" 2>/dev/null) || _omp_tmp=""
+    if [ -z "$_omp_tmp" ]; then
+        omp_extension_state="failed"
+        echo "Oh My Pi: could not ${_omp_doing} the Plannotator extension (no temporary folder). Run this, then restart OMP:"
+        echo "  ${omp_extension_manual}"
+        return 0
+    fi
+    _omp_rc=0
+    if [ "$_omp_update" -eq 1 ]; then
+        echo "Updating the Plannotator extension in Oh My Pi..."
+        (cd "$HOME" && run_with_time_limit_group "$_omp_secs" "$_omp_tmp/timed-out" omp plugin upgrade "$OMP_EXTENSION_PACKAGE") >"$_omp_tmp/out" 2>&1 || _omp_rc=$?
+    else
+        _omp_spec_arg="$OMP_EXTENSION_PACKAGE"
+        echo "Installing the Plannotator extension in Oh My Pi..."
+        (cd "$HOME" && run_with_time_limit_group "$_omp_secs" "$_omp_tmp/timed-out" omp plugin install "$_omp_spec_arg") >"$_omp_tmp/out" 2>&1 || _omp_rc=$?
+    fi
+    _omp_after=$(omp_extension_version)
+    if [ "$_omp_rc" -ne 0 ] || [ -z "$_omp_after" ] || [ "$_omp_after" = "unknown" ]; then
+        if [ "$_omp_rc" -eq 124 ]; then
+            _omp_why="it did not finish within ${_omp_secs}s"
+        elif [ "$_omp_rc" -ne 0 ]; then
+            # Printable text only: a carriage return (a progress line) ends a line, colour codes go.
+            _omp_last=$(tr '\r' '\n' < "$_omp_tmp/out" 2>/dev/null | tr -cd '\12\40-\176' | sed 's/\[[0-9;]*[A-Za-z]//g; s/[[:space:]]*$//' | grep -v '^[[:space:]]*$' | tail -n 1 | cut -c1-200)
+            _omp_why="omp exited ${_omp_rc}${_omp_last:+: ${_omp_last}}"
+        elif [ -z "$_omp_after" ]; then
+            _omp_why="OMP's plugin folder does not list it"
+        else
+            _omp_why="its package in OMP's plugin folder can't be read"
+        fi
+        rm -rf "$_omp_tmp"
+        omp_extension_state="failed"
+        echo "Oh My Pi: could not ${_omp_doing} the Plannotator extension (${_omp_why}). Run this, then restart OMP:"
+        echo "  ${omp_extension_manual}"
+        return 0
+    fi
+    rm -rf "$_omp_tmp"
+    if ! pi_version_at_least "$_omp_after" "$_omp_target"; then
+        # The registry does not have this release yet (npm lagging, a mirror).
+        omp_extension_state="behind"
+        omp_extension_manual="omp plugin upgrade ${OMP_EXTENSION_PACKAGE}"
+        echo "Oh My Pi: Plannotator extension still ${_omp_after} (this release is ${_omp_target}). To update it later: ${omp_extension_manual}"
+    elif [ "$_omp_update" -eq 0 ]; then
+        omp_extension_state="installed"
+        echo "Oh My Pi: Plannotator extension installed (${_omp_after}). Restart OMP to load it."
+    elif [ "$_omp_before" = "$_omp_after" ]; then
+        omp_extension_state="current"
+        echo "Oh My Pi: Plannotator extension already up to date (${_omp_after})."
+    else
+        omp_extension_state="updated"
+        echo "Oh My Pi: Plannotator extension updated (${_omp_after}). Restart OMP to load it."
+    fi
+}
+
 # --- Aggressive cleanup of skills/commands we no longer manage ---
 # Echo each removal; ignore missing entries.
 
@@ -2288,8 +2845,6 @@ done
 # migrations ledger under the Plannotator data dir — because copies the user
 # reinstalls via `npx skills add` are byte-identical to ours and can only be
 # told apart by remembering that this cleanup already ran.
-CLAUDE_SKILLS_DIR="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/skills"
-AGENTS_SKILLS_DIR="$HOME/.agents/skills"
 MIGRATIONS_DIR="$_config_dir/migrations"
 EXTRAS_MIGRATION="$MIGRATIONS_DIR/2026-06-extras-default-install-removed"
 if [ ! -f "$EXTRAS_MIGRATION" ]; then
@@ -2539,7 +3094,33 @@ fi
 # are skipped on failure and complete when the user re-runs the installer.
 # Nothing is fetched under --skip-skills, so git stops being a requirement
 # there — a git-less machine must still get the binary, hooks, and config.
-if [ "$skip_skills" -eq 0 ] && ! command -v git &>/dev/null; then
+# The checkout feeds only the apps found above (or folders that already hold
+# Plannotator's files). With none of them, nothing is fetched and git is not
+# needed: the person gets the binary and Plannotator's own files only.
+skills_fetch_needed=0
+if [ "$install_claude_skills" -eq 1 ] || [ "$install_agents_skills" -eq 1 ] || [ "$install_opencode_commands" -eq 1 ] ||
+    { [ "$gemini_available" -eq 1 ] && [ "$skip_gemini" -eq 0 ]; } ||
+    { [ "$kiro_available" -eq 1 ] && [ "$skip_kiro" -eq 0 ]; } ||
+    { [ "$vibe_available" -eq 1 ] && [ "$skip_vibe" -eq 0 ]; } ||
+    { [ "$qwen_available" -eq 1 ] && [ "$skip_qwen" -eq 0 ]; } ||
+    { [ "$zcode_available" -eq 1 ] && [ "$skip_zcode" -eq 0 ]; }; then
+    skills_fetch_needed=1
+fi
+# One short line for each skill folder this run leaves out.
+if [ "$skip_skills" -eq 0 ] && { [ "$install_claude_skills" -eq 0 ] || [ "$install_agents_skills" -eq 0 ] || [ "$install_opencode_commands" -eq 0 ]; }; then
+    echo ""
+    if [ "$install_claude_skills" -eq 0 ]; then
+        echo "Claude Code: not found, so no skills were written."
+    fi
+    if [ "$install_agents_skills" -eq 0 ]; then
+        echo "Shared agent skills: no app that reads ~/.agents/skills was found, so none were written."
+    fi
+    if [ "$skip_opencode" -eq 0 ] && [ "$install_opencode_commands" -eq 0 ]; then
+        echo "OpenCode: not found, so no commands were written."
+    fi
+fi
+
+if [ "$skip_skills" -eq 0 ] && [ "$skills_fetch_needed" -eq 1 ] && ! command -v git &>/dev/null; then
     echo "Error: git is required to install Plannotator's skills and slash commands." >&2
     echo "Install git, then run this installer again." >&2
     echo "To install without them, re-run with --skip-skills." >&2
@@ -2548,7 +3129,6 @@ fi
 
 KIRO_SKILLS_DIR="$HOME/.kiro/skills"
 VIBE_SKILLS_DIR="$VIBE_HOME/skills"
-OPENCODE_COMMANDS_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode/commands"
 GEMINI_COMMANDS_DIR="$HOME/.gemini/commands"
 skills_tmp=$(mktemp -d)
 
@@ -2562,6 +3142,17 @@ copy_skill_if_present() {
         rm -rf "$target_dir/$(basename "$source_dir")"
         cp -r "$source_dir" "$target_dir/"
     fi
+}
+
+# /diagram may already be a personal or Effective HTML skill. Only update our copy.
+install_diagram_skill() {
+    local src="apps/skills/core/diagram" dest="$1/diagram"
+    [ -f "$src/SKILL.md" ] || return 0
+    if [ -L "$dest" ] || { [ -e "$dest" ] && [ ! -f "$dest/.plannotator-installed" ]; }; then
+        return 0
+    fi
+    mkdir -p "$dest/agents" && cp "$src/agents/openai.yaml" "$dest/agents/" &&
+        cp "$src/.plannotator-installed" "$src/SKILL.md" "$dest/"
 }
 
 # Copy every command file in a directory if the source dir exists.
@@ -2632,7 +3223,7 @@ checkout_failed=0
     # Exit 0 BEFORE the clone so no network call is made and checkout_failed
     # stays 0 — an opt-out is not a fetch failure and must not trip the guard
     # below. The report was already printed above the git check.
-    if [ "$skip_skills" -eq 1 ]; then
+    if [ "$skip_skills" -eq 1 ] || [ "$skills_fetch_needed" -eq 0 ]; then
         exit 0
     fi
 
@@ -2678,7 +3269,7 @@ checkout_failed=0
     fi
     cd repo || exit 1
     if [ "$sparse_clone" -eq 1 ]; then
-        if ! git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code 2>"$git_err"; then
+        if ! git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code apps/zcode 2>"$git_err"; then
             surface_git_error
             exit 1
         fi
@@ -2697,7 +3288,9 @@ checkout_failed=0
     # whose prose bodies the model follows via its own shell; the `!`…``
     # injection is a Claude-Code-only extension, so the two are sourced
     # separately rather than sharing one body.
-    if [ -d "apps/skills/claude" ] && [ -n "$(ls -A apps/skills/claude 2>/dev/null)" ]; then
+    if [ "$install_claude_skills" -eq 0 ]; then
+        :
+    elif [ -d "apps/skills/claude" ] && [ -n "$(ls -A apps/skills/claude 2>/dev/null)" ]; then
         mkdir -p "$CLAUDE_SKILLS_DIR"
         copy_skill_if_present apps/skills/claude/plannotator-review "$CLAUDE_SKILLS_DIR"
         copy_skill_if_present apps/skills/claude/plannotator-annotate "$CLAUDE_SKILLS_DIR"
@@ -2707,34 +3300,38 @@ checkout_failed=0
         # injection form — its body is pure prose — so Claude installs the
         # same single-sourced copy Codex gets from apps/skills/core.
         copy_skill_if_present apps/skills/core/plannotator "$CLAUDE_SKILLS_DIR"
+        install_diagram_skill "$CLAUDE_SKILLS_DIR"
         echo "Installed Claude Code skills to ${CLAUDE_SKILLS_DIR}/"
     else
         echo "Tag ${latest_tag} predates the per-agent skill layout — skipping Claude Code skill install"
     fi
-    if [ -d "apps/skills/core" ] && [ -n "$(ls -A apps/skills/core 2>/dev/null)" ]; then
+    if [ "$install_agents_skills" -eq 0 ]; then
+        :
+    elif [ -d "apps/skills/core" ] && [ -n "$(ls -A apps/skills/core 2>/dev/null)" ]; then
         mkdir -p "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator-review "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator-annotate "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator-last "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator-inbox "$AGENTS_SKILLS_DIR"
         copy_skill_if_present apps/skills/core/plannotator "$AGENTS_SKILLS_DIR"
-        echo "Installed shared agent skills to ${AGENTS_SKILLS_DIR}/"
+        install_diagram_skill "$AGENTS_SKILLS_DIR"
+        echo "Installed shared agent skills to ${AGENTS_SKILLS_DIR}/${agents_skill_readers:+ (for ${agents_skill_readers})}"
     else
         echo "Tag ${latest_tag} predates the core/extra skill layout — skipping shared agent skill install"
     fi
 
-    # OpenCode slash command stubs (the plugin intercepts execution) —
-    # always installed when the checkout provides them. Guard the echo on
+    # OpenCode slash command stubs (the plugin intercepts execution) — only
+    # when OpenCode was found or the stubs are already there. Guard the echo on
     # the same condition as the copy so old pinned tags don't report a
     # success that never happened (ps1/cmd already gate this way).
-    if [ "$skip_opencode" -eq 0 ] && [ -d "apps/opencode-plugin/commands" ] && [ -n "$(ls -A apps/opencode-plugin/commands 2>/dev/null)" ]; then
+    if [ "$install_opencode_commands" -eq 1 ] && [ -d "apps/opencode-plugin/commands" ] && [ -n "$(ls -A apps/opencode-plugin/commands 2>/dev/null)" ]; then
         copy_commands_if_present apps/opencode-plugin/commands "$OPENCODE_COMMANDS_DIR"
         echo "Installed OpenCode commands to ${OPENCODE_COMMANDS_DIR}/"
     fi
 
     # Gemini native TOML commands — only when Gemini is present and not
     # opted out (#1178; skip_gemini is inherited by this subshell).
-    if [ -d "$HOME/.gemini" ] && [ "$skip_gemini" -eq 0 ] && [ -d "apps/gemini/commands" ] && [ -n "$(ls -A apps/gemini/commands 2>/dev/null)" ]; then
+    if [ "$gemini_available" -eq 1 ] && [ "$skip_gemini" -eq 0 ] && [ -d "apps/gemini/commands" ] && [ -n "$(ls -A apps/gemini/commands 2>/dev/null)" ]; then
         copy_commands_if_present apps/gemini/commands "$GEMINI_COMMANDS_DIR"
         echo "Installed Gemini commands to ${GEMINI_COMMANDS_DIR}/"
     fi
@@ -2750,6 +3347,7 @@ checkout_failed=0
         # form, so Kiro receives the single-sourced core copy like every other
         # scope. Without it, Kiro users get the action skills but no reference.
         copy_skill_if_present apps/skills/core/plannotator "$KIRO_SKILLS_DIR"
+        install_diagram_skill "$KIRO_SKILLS_DIR"
         # Extras come from apps/skills/extra (not duplicated into apps/kiro-cli/skills).
         copy_skill_if_present apps/skills/extra/plannotator-setup-goal "$KIRO_SKILLS_DIR"
         copy_skill_if_present apps/skills/extra/plannotator-visual-explainer "$KIRO_SKILLS_DIR"
@@ -2782,6 +3380,14 @@ checkout_failed=0
         cp -R apps/qwen-code/extension "$skills_tmp/qwen-extension" 2>/dev/null || rm -rf "$skills_tmp/qwen-extension"
     fi
 
+    # ZCode's plugin source (commands, hooks, MCP, skill) travels out of this
+    # subshell for the integration step below. With --skip-skills the checkout
+    # never runs, so that step writes only the config hooks and MCP server.
+    if [ "$zcode_available" -eq 1 ] && [ "$skip_zcode" -eq 0 ] && [ -d "apps/zcode" ]; then
+        rm -rf "$skills_tmp/zcode-source"
+        cp -R apps/zcode "$skills_tmp/zcode-source" 2>/dev/null || rm -rf "$skills_tmp/zcode-source"
+    fi
+
     # Vibe — hand-maintained skills (origin baked in) plus the single-sourced
     # knowledge skill. A Vibe opt-out (#1178) leaves $VIBE_HOME entirely
     # untouched. VIBE_HOME is resolved above alongside the Vibe detection.
@@ -2798,9 +3404,66 @@ checkout_failed=0
         # other scope does. Without it, Vibe users get launchers but no CLI
         # reference.
         copy_skill_if_present apps/skills/core/plannotator "$VIBE_SKILLS_DIR"
+        install_diagram_skill "$VIBE_SKILLS_DIR"
         echo "Installed Vibe skills to ${VIBE_SKILLS_DIR}/"
     fi
 ) || checkout_failed=1
+# --- ZCode (Desktop and CLI) support ---
+# ZCode reads user-scope commands from $ZCODE_DIR/commands and runs hooks/MCP
+# servers configured in $ZCODE_DIR/cli/config.json. A Desktop install has no
+# zcode CLI on PATH, so the hooks are written here with the binary's absolute
+# path instead of asking the person to add a marketplace. The plugin source is
+# kept under the Plannotator data folder for marketplace installs and updates.
+# Like the Qwen Code extension step, this never fails the install: it runs as
+# a function called with `|| true` (set -e does not apply inside it), and
+# `zcode-install` creates the folders it writes into itself.
+install_zcode_if_present() {
+    [ "$zcode_available" -eq 1 ] || return 0
+    if [ "$skip_zcode" -eq 1 ]; then
+        echo ""
+        echo "ZCode: detected, skipped (${skip_zcode_source})."
+        echo "No files under ${ZCODE_DIR} were written or removed."
+        return 0
+    fi
+    if ! "$INSTALL_DIR/plannotator" zcode-install --help </dev/null >/dev/null 2>&1; then
+        echo ""
+        echo "This Plannotator release predates the ZCode integration; nothing was written for ZCode."
+        return 0
+    fi
+    ZCODE_CONFIG="$ZCODE_DIR/cli/config.json"
+    ZCODE_COMMANDS_DIR="$ZCODE_DIR/commands"
+    ZCODE_PLUGIN_DIR="$_config_dir/zcode-plugin"
+    ZCODE_SOURCE="$skills_tmp/zcode-source"
+    PLANNOTATOR_BIN="${INSTALL_DIR}/plannotator"
+
+    # One writer for all three installers: the binary itself. It merges the
+    # hooks and MCP server, copies the commands (only over files carrying
+    # the Plannotator marker) and keeps the plugin source current.
+    zcode_args=(
+        zcode-install
+        --config "$ZCODE_CONFIG"
+        --binary "$PLANNOTATOR_BIN"
+    )
+    if [ "$skip_skills" -eq 1 ]; then
+        echo "ZCode commands and plugin source skipped (${skip_skills_source})."
+    else
+        if [ -d "$ZCODE_SOURCE/commands" ]; then
+            zcode_args+=(--commands-source "$ZCODE_SOURCE/commands" --commands-dest "$ZCODE_COMMANDS_DIR")
+        else
+            echo "ZCode commands are not in this checkout; skipped the command files." >&2
+        fi
+        if [ -d "$ZCODE_SOURCE" ]; then
+            zcode_args+=(--plugin-source "$ZCODE_SOURCE" --plugin-dest "$ZCODE_PLUGIN_DIR")
+        fi
+    fi
+
+    if ! "$PLANNOTATOR_BIN" "${zcode_args[@]}" </dev/null; then
+        echo "ZCode setup did not complete; see the message above. ${ZCODE_CONFIG} was left as it was." >&2
+    fi
+    return 0
+}
+install_zcode_if_present || true
+
 
 # --- Qwen Code extension (only when Qwen Code is detected) ---
 # The extension (apps/qwen-code/extension: the plan-review hook on
@@ -3117,8 +3780,12 @@ fi
 # anyone on an older extension that declared the skill in its manifest.
 update_pi_extension_if_present
 
+# Install or update the extension in Oh My Pi if omp is installed (see
+# update_omp_extension_if_present).
+update_omp_extension_if_present
+
 # --- Gemini CLI support (only if Gemini is installed) ---
-if [ -d "$HOME/.gemini" ] && [ "$skip_gemini" -eq 1 ]; then
+if [ "$gemini_available" -eq 1 ] && [ "$skip_gemini" -eq 1 ]; then
     # HONEST three-state reporting (#1178): detected-but-skipped is its own
     # state. Nothing under ~/.gemini is created, updated, or removed.
     echo ""
@@ -3126,7 +3793,7 @@ if [ -d "$HOME/.gemini" ] && [ "$skip_gemini" -eq 1 ]; then
     if [ -f "$HOME/.gemini/settings.json" ] && grep -q '"plannotator"' "$HOME/.gemini/settings.json" 2>/dev/null; then
         echo "An existing Gemini integration at ~/.gemini/settings.json was left untouched."
     fi
-elif [ -d "$HOME/.gemini" ]; then
+elif [ "$gemini_available" -eq 1 ]; then
     # Install policy file
     GEMINI_POLICIES_DIR="$HOME/.gemini/policies"
     mkdir -p "$GEMINI_POLICIES_DIR"
@@ -3221,7 +3888,7 @@ if [ "$vibe_available" -eq 1 ] && [ "$skip_vibe" -eq 1 ]; then
         echo "An existing Vibe integration at ${VIBE_HOOKS} was left untouched."
     fi
     echo "Note: the shared agent skills in ~/.agents/skills serve multiple agents"
-    echo "and are still installed."
+    echo "and are installed when one of them is found."
 elif [ "$vibe_available" -eq 1 ]; then
     mkdir -p "$VIBE_HOME"
     PLANNOTATOR_BIN="${INSTALL_DIR}/plannotator"
@@ -3268,6 +3935,9 @@ VIBE_HOOKS_BLOCK_EOF
     echo "Installed Vibe plan-review hook at ${VIBE_HOOKS}"
 fi
 
+# The OpenCode section prints only when OpenCode was found, its stubs were
+# already there, or the person opted out (the opt-out is reported honestly).
+if [ "$opencode_available" -eq 1 ] || [ "$install_opencode_commands" -eq 1 ] || [ "$skip_opencode" -eq 1 ]; then
 echo ""
 echo "=========================================="
 echo "  OPENCODE USERS"
@@ -3292,13 +3962,13 @@ else
     echo ""
     echo "Then restart OpenCode (OpenCode 2: run opencode2 reload). The /plannotator-review, /plannotator-annotate, and /plannotator-last commands are ready!"
 fi
+fi
 # Agent-specific closing sections print only for agents this run detected,
 # reusing the detection each integration block above already ran (Pi: `pi` on
 # PATH, as update_pi_extension_if_present checks; Gemini: ~/.gemini; Codex:
-# codex_available; Kiro: kiro_available). A detected-but-skipped agent keeps its
-# honest "detected, skipped" section. OpenCode has no detection leg and its
-# command stubs are written for everyone, so its section stays universal, as
-# does the Claude Code block. Output only: nothing here decides what installs.
+# codex_available; Kiro: kiro_available; OpenCode: opencode_available; Claude
+# Code: claude_available). A detected-but-skipped agent keeps its honest
+# "detected, skipped" section. Output only: nothing here decides what installs.
 pi_detected=0
 if command -v pi >/dev/null 2>&1; then
     pi_detected=1
@@ -3317,23 +3987,32 @@ if [ "$pi_detected" -eq 1 ]; then
     echo ""
     echo "  pi update npm:@plannotator/pi-extension"
 fi
-# Oh My Pi (OMP) loads the Pi extension as an OMP plugin (#1814). This run
-# installs nothing into OMP: the section says how, because "Ask this session"
-# in OMP comes only from the extension, never from the CLI run in OMP's shell.
+# Oh My Pi (OMP): the step above installed or updated the extension; the
+# section says what it did, and the command only when it could not.
 if command -v omp >/dev/null 2>&1; then
     echo ""
     echo "=========================================="
     echo "  OH MY PI (OMP) USERS"
     echo "=========================================="
     echo ""
-    echo "Install or update the Plannotator extension in OMP:"
+    case "$omp_extension_state" in
+        installed|updated)
+            echo "The Plannotator extension is installed in OMP. Restart OMP (/restart in each open"
+            echo "session) to load it." ;;
+        current|pinned|behind)
+            echo "The Plannotator extension is installed in OMP." ;;
+        *)
+            echo "Install the Plannotator extension in OMP:"
+            echo ""
+            echo "  ${omp_extension_manual}"
+            echo ""
+            echo "Then restart OMP." ;;
+    esac
     echo ""
-    echo "  omp plugin install @plannotator/pi-extension"
-    echo ""
-    echo "Then restart OMP and open reviews with /plannotator-review, /plannotator-annotate and"
-    echo "/plannotator-last. Reviews opened that way can use Ask this session."
+    echo "Open reviews with /plannotator-review, /plannotator-annotate and /plannotator-last."
+    echo "Reviews opened that way can use Ask this session."
 fi
-if [ -d "$HOME/.gemini" ]; then
+if [ "$gemini_available" -eq 1 ]; then
     echo ""
     echo "=========================================="
     echo "  GEMINI CLI USERS"
@@ -3486,6 +4165,16 @@ if [ "$qwen_available" -eq 1 ]; then
         fi
     fi
 fi
+# The Claude Code section prints only when Claude Code was found or its skills
+# were already there. Otherwise one line says nothing was set up for it.
+if [ "$claude_available" -eq 0 ] && [ "$install_claude_skills" -eq 0 ]; then
+    echo ""
+    echo "=========================================="
+    echo "  PLANNOTATOR INSTALLED"
+    echo "=========================================="
+    echo ""
+    echo "Install an app later? The next Plannotator update sets it up, or run this installer again."
+else
 echo ""
 echo "=========================================="
 if [ "$skip_skills" -eq 1 ]; then
@@ -3529,6 +4218,7 @@ if [ "$skip_skills" -eq 1 ]; then
     echo "Re-run the installer without the opt-out to add them."
 else
     echo "The /plannotator-review, /plannotator-annotate, and /plannotator-last commands are ready to use after you restart Claude Code!"
+fi
 fi
 
 if [ "$skip_skills" -eq 0 ] && [ "$extras_choice" != "yes" ]; then

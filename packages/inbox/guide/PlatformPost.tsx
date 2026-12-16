@@ -3,7 +3,7 @@
  * goes). This is the review app's PR-mode posting, reused whole: `buildReviewSubmission` (inline comments, file-level
  * comments on GitHub, the review body's file-scoped and "Comments outside the diff" sections), `buildPlatformReviewBody`,
  * `submitPlatformReviewTargets` (retry-safe target states, the partial result and its narrowed retry) and
- * `ReviewSubmissionDialog` (the same dialog, its Comment / Request changes choice, GitLab's missing request-changes,
+ * `ReviewSubmissionDialog` (the same dialog, its Comment / Request changes choice,
  * the partial and blocked notices). Only the request goes elsewhere: to the Inbox's `POST /api/inbox/pulls/review`.
  *
  * Reached as `#platform-post` (package.json `imports`). It imports review-editor, which does not compile under the
@@ -71,7 +71,7 @@ const TOO_MANY_FILE_COMMENTS = 'This review has too many file comments to post a
 /** Between a PR's URL and a commit, in a target of that commit. */
 const AT = '#plannotator-at-';
 
-export default function PlatformPost({ pull, open, comments, readComments, anchor, post, onClose, onPosted, onWent, hostReadsAgain }: PlatformPostProps) {
+export default function PlatformPost({ pull, open, comments, readComments, anchor, post, onClose, onPosted, onWent, hostReadsAgain, onLeft }: PlatformPostProps) {
   const rules = platformRules(pull);
   const [action, setAction] = useState<PlatformAction>('comment');
   const [chooseEvent, setChooseEvent] = useState(false);
@@ -85,6 +85,17 @@ export default function PlatformPost({ pull, open, comments, readComments, ancho
       return false;
     }
   });
+  // A summary written and not posted, in a dialog the host takes away open (the PR merged under it): handed to the
+  // host, never dropped. One that went is cleared before (`setGeneral('')`), so it is never handed back.
+  const leaving = useRef({ open, general, onLeft });
+  leaving.current = { open, general, onLeft };
+  useEffect(
+    () => () => {
+      const { open: wasOpen, general: words, onLeft: keep } = leaving.current;
+      if (wasOpen && words.trim()) keep?.(words);
+    },
+    [],
+  );
   const gone = useRef(new Set<string>());
   const opened = useRef(false);
   // The head this plan's lines are on: it posts there, whatever the PR has moved to. A commit that cannot take it
@@ -140,7 +151,8 @@ export default function PlatformPost({ pull, open, comments, readComments, ancho
     const narrow = (from: SubmissionTarget, target: SubmissionTarget): SubmissionTarget => {
       const partial = from.partial!;
       const { body: owedBody, ...retry } = partial.retry;
-      const body = buildPlatformReviewBody(retry.action, pull.platform, owedBody !== undefined ? general : '', target);
+      const fileScopedBody = [target.fileScopedBody, ...target.fileLevelComments.map((c) => `**${c.path}:** ${c.body}`)].filter((part) => part.trim()).join('\n\n');
+      const body = buildPlatformReviewBody(retry.action, pull.platform, owedBody !== undefined ? general : '', { ...target, fileScopedBody, fileLevelComments: [] });
       return {
         ...target,
         status: 'partial',
@@ -325,7 +337,8 @@ export default function PlatformPost({ pull, open, comments, readComments, ancho
       took.current.clear();
       setPlan({ targets: [], orphans: [] });
       setGeneral('');
-      onPosted({ action, url: pull.url, posted, head: planHead.current });
+      // What went: an older GitLab posts a request for changes as a comment.
+      onPosted({ action: attempt.postedAs ?? action, url: pull.url, posted, head: planHead.current });
     } finally {
       setSubmitting(false);
     }

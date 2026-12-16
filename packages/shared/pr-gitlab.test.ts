@@ -2,8 +2,35 @@ import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fetchGlMR, fetchGlMRContext, parsePaginatedArray, submitGlMRReview } from "./pr-gitlab";
+import { parseDiffToFiles } from "@plannotator/core/diff-files";
+import { checkGlAuth, fetchGlMR, fetchGlMRContext, parsePaginatedArray, reconstructPatch, submitGlMRReview, type GitLabDiffEntry } from "./pr-gitlab";
 import type { CommandResult, PRReviewFileComment, PRRuntime } from "./pr-types";
+
+describe("reconstructPatch", () => {
+  const entry = (path: string, more: Partial<GitLabDiffEntry> = {}): GitLabDiffEntry => ({
+    old_path: path, new_path: path, new_file: false, deleted_file: false, renamed_file: false,
+    diff: "@@ -1 +1 @@\n-before\n+after\n", ...more,
+  });
+  const shown = (entries: GitLabDiffEntry[]) =>
+    parseDiffToFiles(reconstructPatch(entries)).map(({ path, additions, deletions }) => ({ path, additions, deletions }));
+
+  test("a file whose diff has no final line break does not swallow the next file", () => {
+    expect(shown([entry("ledger.py", { diff: "@@ -1 +1 @@\n-total = 0\n+total = 1" }), entry("format.py")])).toEqual([
+      { path: "ledger.py", additions: 1, deletions: 1 },
+      { path: "format.py", additions: 1, deletions: 1 },
+    ]);
+  });
+
+  test("git's no-newline marker stays the file's last line", () => {
+    const patch = reconstructPatch([entry("ledger.py", { diff: "@@ -1 +1 @@\n-a\n+b\n\\ No newline at end of file" }), entry("format.py")]);
+    expect(patch).toContain("+b\n\\ No newline at end of file\ndiff --git a/format.py b/format.py\n");
+  });
+
+  test("a path with a tab or a line break in it is shown whole", () => {
+    expect(shown([entry("notes\tdraft.md"), entry("line\nbreak.md", { new_file: true, diff: "@@ -0,0 +1 @@\n+x\n" })]).map(({ path }) => path))
+      .toEqual(["notes\tdraft.md", "line\nbreak.md"]);
+  });
+});
 
 describe("fetchGlMR", () => {
   test("uses GitLab raw diffs so binary markers and collapsed files are preserved", async () => {
@@ -519,14 +546,22 @@ describe("submitGlMRReview", () => {
     options: {
       diffRefsReject?: boolean;
       approvalReject?: boolean;
+      approval?: CommandResult;
+      graphql?: CommandResult;
+      noUser?: boolean;
     } = {},
-  ): { runtime: PRRuntime; postedBodies: string[] } {
+  ): { runtime: PRRuntime; postedBodies: string[]; graphqlInputs: unknown[] } {
     const postedBodies: string[] = [];
+    const graphqlInputs: unknown[] = [];
     return {
       postedBodies,
+      graphqlInputs,
       runtime: {
         async runCommand(_command, args) {
           const endpoint = args[1] ?? "";
+          if (endpoint === "/user" && !options.noUser) {
+            return { stdout: JSON.stringify({ username: "dana" }), stderr: "", exitCode: 0 };
+          }
           if (endpoint === "projects/g%2Fp/merge_requests/1") {
             if (options.diffRefsReject) {
               throw new Error("spawn glab ENOENT");
@@ -557,9 +592,14 @@ describe("submitGlMRReview", () => {
               ? { stdout: "", stderr: `rejected ${payload.body}`, exitCode: 1 }
               : { stdout: "{}", stderr: "", exitCode: 0 };
           }
+          if (endpoint === "graphql" && options.graphql) {
+            graphqlInputs.push(payload);
+            return options.graphql;
+          }
           if (endpoint.endsWith("/approve") && options.approvalReject) {
             throw new Error("spawn glab ENOENT");
           }
+          if (endpoint.endsWith("/approve") && options.approval) return options.approval;
           return { stdout: "", stderr: `unexpected endpoint: ${endpoint}`, exitCode: 1 };
         },
       },
@@ -729,37 +769,191 @@ describe("submitGlMRReview", () => {
     });
   });
 
-  test("reports repeated approval-only spawn failures consistently as partial", async () => {
+  // Like Bitbucket: a decision that fails before anything else landed changed
+  // nothing, so it is an error the review stays open on, with no retry locked to it.
+  test("throws an approval-only spawn failure, unchanged on retry", async () => {
     const { runtime } = makeSubmissionRuntime(new Set(), { approvalReject: true });
 
-    const first = await submitGlMRReview(
-      runtime,
-      REF,
-      "head",
-      "approve",
-      "",
-      [],
-    );
-    const retry = await submitGlMRReview(
-      runtime,
-      REF,
-      "head",
-      "approve",
-      "",
-      [],
-    );
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      await expect(submitGlMRReview(runtime, REF, "head", "approve", "", [])).rejects.toThrow(
+        "Failed to approve MR: spawn glab ENOENT",
+      );
+    }
+  });
 
-    const expected = {
+  // What glab gives when GitLab refuses an author's approval on a project that forbids it.
+  const refused: CommandResult = {
+    stdout: JSON.stringify({ message: "401 Unauthorized" }),
+    stderr: "glab: 401 Unauthorized (HTTP 401)",
+    exitCode: 1,
+  };
+
+  test("a refused approval carries GitLab's answer: thrown alone, partial after comments posted", async () => {
+    const alone = makeSubmissionRuntime(new Set(), { approval: refused });
+    const error = await submitGlMRReview(alone.runtime, REF, "head", "approve", "", []).catch((e: Error) => e);
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toStartWith("GitLab refused the approval (401 Unauthorized).");
+
+    const withComments = makeSubmissionRuntime(new Set(), { approval: refused });
+    const result = await submitGlMRReview(withComments.runtime, REF, "head", "approve", "", comments);
+    expect(result).toMatchObject({
       status: "partial",
-      postedFileCommentCount: 0,
+      postedFileCommentCount: 2,
+      approval: "failed",
+      approvalError: (error as Error).message,
+      retry: { action: "approve", fileComments: [] },
+    });
+  });
+
+  const graphqlOk = (data: unknown): CommandResult => ({ stdout: JSON.stringify({ data }), stderr: "", exitCode: 0 });
+
+  test("request_changes posts the comments, adds the user as a reviewer, then requests changes", async () => {
+    const { runtime, postedBodies, graphqlInputs } = makeSubmissionRuntime(new Set(), {
+      graphql: graphqlOk({ mergeRequestSetReviewers: { errors: [] }, mergeRequestRequestChanges: { errors: [] } }),
+    });
+
+    await expect(
+      submitGlMRReview(runtime, REF, "head", "request_changes", "Please fix", comments),
+    ).resolves.toEqual({ status: "complete" });
+    expect(postedBodies).toEqual(["Please fix", "First finding", "Second finding"]);
+    expect(graphqlInputs).toEqual([
+      { query: expect.any(String), variables: { projectPath: "g/p", iid: "1", username: "dana" } },
+    ]);
+    const { query } = graphqlInputs[0] as { query: string };
+    expect(query).toContain("operationMode: APPEND");
+    expect(query.indexOf("mergeRequestSetReviewers")).toBeLessThan(query.indexOf("mergeRequestRequestChanges"));
+  });
+
+  test("request_changes reports an unreadable current user as partial without calling GraphQL", async () => {
+    const { runtime, graphqlInputs } = makeSubmissionRuntime(new Set(), { graphql: graphqlOk({}), noUser: true });
+
+    await expect(
+      submitGlMRReview(runtime, REF, "head", "request_changes", "", comments),
+    ).resolves.toMatchObject({
+      status: "partial",
+      approval: "failed",
+      approvalError: "Failed to request changes on MR: could not read the current GitLab user",
+      retry: { action: "request_changes", fileComments: [] },
+    });
+    expect(graphqlInputs).toEqual([]);
+  });
+
+  test.each<{ name: string; graphql: CommandResult; error: string }>([
+    {
+      name: "a reviewer append error",
+      graphql: graphqlOk({ mergeRequestSetReviewers: { errors: ["Cannot assign reviewers"] }, mergeRequestRequestChanges: null }),
+      error: "Failed to request changes on MR: Cannot assign reviewers",
+    },
+    {
+      name: "a request-changes error",
+      graphql: graphqlOk({ mergeRequestSetReviewers: { errors: [] }, mergeRequestRequestChanges: { errors: ["Invalid permissions"] } }),
+      error: "Failed to request changes on MR: Invalid permissions",
+    },
+    {
+      name: "a top-level GraphQL error",
+      graphql: { stdout: JSON.stringify({ data: null, errors: [{ message: "Field doesn't exist" }] }), stderr: "", exitCode: 0 },
+      error: "Failed to request changes on MR: Field doesn't exist",
+    },
+    {
+      name: "a glab failure",
+      graphql: { stdout: "", stderr: "401 Unauthorized", exitCode: 1 },
+      error: "Failed to request changes on MR: 401 Unauthorized",
+    },
+  ])("request_changes reports $name as partial with a request_changes-only retry", async ({ graphql, error }) => {
+    const { runtime } = makeSubmissionRuntime(new Set(), { graphql });
+
+    await expect(
+      submitGlMRReview(runtime, REF, "head", "request_changes", "", comments),
+    ).resolves.toEqual({
+      status: "partial",
+      postedFileCommentCount: 2,
       failedFileComments: [],
       reviewBodyPosted: false,
       approval: "failed",
-      approvalError: "Failed to approve MR: spawn glab ENOENT",
-      retry: { action: "approve", fileComments: [] },
-    };
-    expect(first).toEqual(expected);
-    expect(retry).toEqual(expected);
+      approvalError: error,
+      retry: { action: "request_changes", fileComments: [] },
+    });
+  });
+
+  // What GitLab before 18.9 answers (the shape gitlab.com gives for an unknown mutation field): HTTP 200 with no
+  // `data`, so nothing ran; glab exits 1, prints the body on stdout and the message on stderr.
+  const missingMutation = (extensions = true): CommandResult => ({
+    stdout: JSON.stringify({
+      errors: [{
+        message: "Field 'mergeRequestRequestChanges' doesn't exist on type 'Mutation'",
+        locations: [{ line: 3, column: 3 }],
+        path: ["mutation", "mergeRequestRequestChanges"],
+        ...(extensions ? { extensions: { code: "undefinedField", typeName: "Mutation", fieldName: "mergeRequestRequestChanges" } } : {}),
+      }],
+    }),
+    stderr: "glab: Field 'mergeRequestRequestChanges' doesn't exist on type 'Mutation'",
+    exitCode: 1,
+  });
+
+  test.each([true, false])("request_changes on a GitLab without the mutation finishes as a plain comment (extensions: %p)", async (extensions) => {
+    const { runtime, postedBodies, graphqlInputs } = makeSubmissionRuntime(new Set(), { graphql: missingMutation(extensions) });
+
+    await expect(
+      submitGlMRReview(runtime, REF, "head", "request_changes", "Please fix", comments),
+    ).resolves.toEqual({ status: "complete", postedAs: "comment" });
+    // Every comment went once, and the decision was asked once: nothing to retry.
+    expect(postedBodies).toEqual(["Please fix", "First finding", "Second finding"]);
+    expect(graphqlInputs).toHaveLength(1);
+  });
+
+  test("request_changes on a GitLab without the mutation keeps a partial post's retry to its comments", async () => {
+    await withFailedCommentDataDir(async () => {
+      const { runtime } = makeSubmissionRuntime(new Set(["Second finding"]), { graphql: missingMutation() });
+
+      await expect(
+        submitGlMRReview(runtime, REF, "head", "request_changes", "", comments),
+      ).resolves.toMatchObject({
+        status: "partial",
+        approval: "not-requested",
+        postedAs: "comment",
+        retry: { action: "comment", fileComments: [comments[1]] },
+      });
+    });
+  });
+
+  test.each<{ name: string; graphql: CommandResult; error: string }>([
+    {
+      name: "a permission error glab exits 1 on",
+      graphql: {
+        stdout: JSON.stringify({
+          errors: [{ message: "The resource that you are attempting to access does not exist or you don't have permission to perform this action" }],
+          data: { mergeRequestSetReviewers: null, mergeRequestRequestChanges: null },
+        }),
+        stderr: "glab: The resource that you are attempting to access does not exist or you don't have permission to perform this action",
+        exitCode: 1,
+      },
+      error: "Failed to request changes on MR: glab: The resource that you are attempting to access does not exist or you don't have permission to perform this action",
+    },
+    {
+      name: "another unknown field",
+      graphql: {
+        stdout: JSON.stringify({
+          errors: [{
+            message: "Field 'mergeRequestSetReviewers' doesn't exist on type 'Mutation'",
+            extensions: { code: "undefinedField", typeName: "Mutation", fieldName: "mergeRequestSetReviewers" },
+          }],
+        }),
+        stderr: "glab: Field 'mergeRequestSetReviewers' doesn't exist on type 'Mutation'",
+        exitCode: 1,
+      },
+      error: "Failed to request changes on MR: glab: Field 'mergeRequestSetReviewers' doesn't exist on type 'Mutation'",
+    },
+    {
+      name: "an unreachable server",
+      graphql: { stdout: "", stderr: "dial tcp: lookup gitlab.example: no such host", exitCode: 1 },
+      error: "Failed to request changes on MR: dial tcp: lookup gitlab.example: no such host",
+    },
+  ])("request_changes still reports $name as a failure, never as a comment", async ({ graphql, error }) => {
+    const { runtime } = makeSubmissionRuntime(new Set(), { graphql });
+
+    const result = await submitGlMRReview(runtime, REF, "head", "request_changes", "", comments);
+    expect(result).toMatchObject({ status: "partial", approval: "failed", approvalError: error, retry: { action: "request_changes" } });
+    expect(result).not.toHaveProperty("postedAs");
   });
 });
 
@@ -840,5 +1034,31 @@ describe("submitGlMRReview positions", () => {
     expect(positions).toEqual([
       { position_type: "text", base_sha: "base", head_sha: "head", start_sha: "start", new_path: "src/keep.ts", old_path: "src/keep.ts", new_line: 3 },
     ]);
+  });
+});
+
+describe("checkGlAuth", () => {
+  const runtimeFor = (signedIn: string[], calls: string[][]): PRRuntime => ({
+    async runCommand(command, args) {
+      calls.push([command, ...args]);
+      const at = args.indexOf("--hostname");
+      // A newer glab without --hostname checks the current context's host: here a self-hosted one that is signed out.
+      const host = at >= 0 ? args[at + 1]! : "git.northwind.example";
+      return signedIn.includes(host)
+        ? { stdout: `${host}\n  ✓ Logged in to ${host} as dana\n`, stderr: "", exitCode: 0 }
+        : { stdout: "", stderr: `${host}\n  x ${host} has not been authenticated with glab.`, exitCode: 1 };
+    },
+  });
+
+  test("gitlab.com is checked by name, not as whatever host the current context names", async () => {
+    const calls: string[][] = [];
+    await expect(checkGlAuth(runtimeFor(["gitlab.com"], calls), "gitlab.com")).resolves.toBeUndefined();
+    expect(calls).toEqual([["glab", "auth", "status", "--hostname", "gitlab.com"]]);
+  });
+
+  test("a self-hosted host is checked by name, and a signed-out one says how to sign in", async () => {
+    const calls: string[][] = [];
+    await expect(checkGlAuth(runtimeFor([], calls), "git.northwind.example")).rejects.toThrow("glab auth login --hostname git.northwind.example");
+    expect(calls).toEqual([["glab", "auth", "status", "--hostname", "git.northwind.example"]]);
   });
 });

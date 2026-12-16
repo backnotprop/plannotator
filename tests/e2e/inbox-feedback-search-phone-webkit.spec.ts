@@ -6,7 +6,7 @@
  * Build the binary first (see inbox.spec.ts), then
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-feedback-search-phone-webkit.spec.ts`.
  */
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -33,7 +33,8 @@ test.use({ hasTouch: true, isMobile: true, deviceScaleFactor: 2, viewport: { wid
 async function openSheet(page: Page) {
   await page.goto(url);
   await page.locator('.ib-lhead .ib-sb-trigger').tap();
-  await page.locator('[data-feedback-nav]').tap();
+  await page.locator('[data-help-button]').tap();
+  await page.locator('[data-help-menu] [data-help-item="feedback"]').tap();
   await expect(page.locator('dialog.ib-fbk-phone')).toBeVisible();
   await page.locator('[data-feedback-message]').focus();
 }
@@ -91,6 +92,7 @@ test('words survive a tap outside the sheet', async ({ page }) => {
   await page.touchscreen.tap(195, 40);
   await expect(page.locator('dialog.ib-fbk-phone')).toHaveCount(0);
   await page.locator('.ib-lhead .ib-sb-trigger').tap();
-  await page.locator('[data-feedback-nav]').tap();
+  await page.locator('[data-help-button]').tap();
+  await page.locator('[data-help-menu] [data-help-item="feedback"]').tap();
   await expect(page.locator('[data-feedback-message]')).toHaveValue('zebras dancing on saturn');
 });

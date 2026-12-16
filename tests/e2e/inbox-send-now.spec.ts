@@ -18,7 +18,7 @@
  * PLANNOTATOR_SEND_NOW_SHOTS when it names a folder.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -131,6 +131,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const env = {
     PATH: process.env.PATH ?? '',
     HOME: root,
+    PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -220,11 +221,36 @@ test('Claude Code at work: the reply reads "Undelivered · … is working" with 
   await expect(row.locator('.ib-title')).toHaveText('Migration shipped');
   await expect(tick).not.toHaveAttribute('title', /./);
   // Waiting on a busy agent (approval "inbox-busy-agent-reply"): "Undelivered" in place of the count, and on hover
-  // the row's own Send now takes the count's and the time's place (so the tick's tooltip is not offered then).
+  // the row's own Send now, with Archive and Snooze, takes the time's place (so the tick's tooltip is not offered then).
   await expect(row.locator('[data-undelivered]')).toHaveText(/^Undelivered/);
   await row.hover();
-  await expect(page.locator(`[data-row="${sent.thread_id}"] > [data-row-send-now]`)).toBeVisible();
+  const actions = page.locator(`[data-row="${sent.thread_id}"] > .ib-racts`);
+  await expect(actions.locator('[data-row-send-now]')).toBeVisible();
+  await expect(actions.locator('[data-row-send-now]')).toHaveAccessibleName('Send now: Migration shipped');
+  // One clock on the hovered row, Snooze's: the queued tick (a clock too) goes clear while the actions show, and the
+  // row's name still says it is queued.
+  await expect(actions.locator('[data-row-snooze]')).toBeVisible();
+  await expect(tick).toHaveCSS('opacity', '0');
+  // A visibility:hidden ancestor drops the clock from WebKit's native button name even when the tick is visible.
+  await expect(row.locator('.ib-t')).toHaveCSS('visibility', 'visible');
+  await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
+  await expect(row).not.toHaveAccessibleName(/Undelivered/);
   await page.mouse.move(0, 0);
+  await expect(tick).toHaveCSS('opacity', '1');
+  // Keyboard focus also puts the actions over the clock, with no pointer on the row.
+  await page.keyboard.press('Tab');
+  await row.focus();
+  await expect(tick).toHaveCSS('opacity', '0');
+  await expect(row.locator('.ib-t')).toHaveCSS('visibility', 'visible');
+  await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
+  await expect(row).not.toHaveAccessibleName(/Undelivered/);
+  // Focus on the row that no key gave (a click's, a menu's close) draws the actions unshown: the tick stays.
+  await pane.getByRole('heading', { name: 'Migration shipped' }).click();
+  await row.evaluate((el) => (el as HTMLElement).focus());
+  expect(await row.evaluate((el) => el.matches(':focus-visible'))).toBe(false);
+  await expect(actions).toBeHidden();
+  await expect(tick).toBeVisible();
+  await expect(tick).toHaveCSS('opacity', '1');
   // Handed out without `now` while nobody pressed it.
   await expect.poll(() => connection.commands.length, { timeout: 15_000 }).toBe(1);
   expect(connection.commands[0]!.now).toBeUndefined();
@@ -232,7 +258,7 @@ test('Claude Code at work: the reply reads "Undelivered · … is working" with 
 
   await button.click();
   await expect(line).toHaveAttribute('data-delivery', 'sending');
-  await expect(line).toHaveText('Sending to Claude Code now…');
+  await expect(line.locator('.ib-dl-text')).toHaveText('Sending to Claude Code now…');
   await expect(button).toHaveCount(0);
   await expect.poll(() => connection.commands[0]?.now, { timeout: 15_000 }).toBe(true);
   await expect(tick).toHaveAttribute('data-tick', 'sending');
@@ -261,7 +287,7 @@ test('idle: "Sending to Claude Code…", no Send now', async () => {
   await replyInWindow(page, 'Great. Post the numbers in the PR.');
   const line = pane.locator('[data-delivery]');
   await expect(line).toHaveAttribute('data-delivery', 'sending');
-  await expect(line).toHaveText('Sending to Claude Code…');
+  await expect(line.locator('.ib-dl-text')).toHaveText('Sending to Claude Code…');
   await expect(pane.locator('[data-send-now]')).toHaveCount(0);
   await shot(page, '4-sending-idle');
 });
@@ -276,7 +302,7 @@ test('an MCP-only agent: "Saved for … It sees it when it next reads this threa
   await expect(pane.getByRole('heading', { name: 'Docs pass done' })).toBeVisible();
   await replyInWindow(page, 'Thanks.');
   const line = pane.locator('[data-delivery]');
-  await expect(line).toHaveText('Saved for Claude Code. It sees it when it next reads this thread.');
+  await expect(line.locator('.ib-dl-text')).toHaveText('Saved for Claude Code. It sees it when it next reads this thread.');
   await expect(pane.locator('[data-send-now]')).toHaveCount(0);
   // The list holds still while the thread is open: when its first read came after the look, the row sits in
   // Quiet (folded), where the reply shows in place.

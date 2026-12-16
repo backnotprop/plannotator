@@ -99,6 +99,15 @@ export function isRemoteSession(): boolean {
 }
 
 /**
+ * Remote mode that only SSH turned on (`PLANNOTATOR_REMOTE` unset): mirrors
+ * packages/server/remote.ts. A loopback request is answered as in a local
+ * session (`isSshTunnelRequest` in this-machine.ts).
+ */
+export function isSshDetectedRemote(): boolean {
+	return getRemoteOverride() === null && Boolean(process.env.SSH_TTY || process.env.SSH_CONNECTION);
+}
+
+/**
  * Get the server ports to try, in order.
  * - PLANNOTATOR_PORT accepts a fixed port or inclusive range
  * - Remote sessions default to 19432 (for port forwarding)
@@ -174,9 +183,13 @@ const RETRY_DELAY_MS = 500;
 
 export async function listenOnPort(
 	server: Server,
+	preferredPort?: number,
 ): Promise<{ port: number; portSource: "env" | "remote-default" | "random" }> {
 	const { ports, portSource, isRange } = getServerPortConfiguration();
 	const portsToTry = isRange ? ports : Array(MAX_RETRIES).fill(ports[0]);
+	// Try a denied plan's former port once, then fall back immediately to a fresh port.
+	const localPort = portSource === "random" ? preferredPort : undefined;
+	if (localPort) portsToTry.unshift(localPort);
 
 	for (const [index, port] of portsToTry.entries()) {
 		try {
@@ -207,6 +220,7 @@ export async function listenOnPort(
 			return { port: addr.port, portSource };
 		} catch (err: unknown) {
 			const isAddressInUse = isAddressInUseError(err);
+			if (port === localPort && (isAddressInUse || (err as NodeJS.ErrnoException)?.code === "EACCES")) continue;
 			if (isAddressInUse && index < portsToTry.length - 1) {
 				if (!isRange) {
 					await new Promise((r) => setTimeout(r, RETRY_DELAY_MS));
@@ -297,6 +311,7 @@ async function openGlimpse(url: string): Promise<boolean> {
 			resolve(opened);
 		};
 
+		// windows-hide-guard: starts the app window the person asked for, which windowsHide would start hidden.
 		const child = spawn(glimpseCli, args, {
 			detached: true,
 			stdio: ["pipe", "ignore", "ignore"],
@@ -384,6 +399,7 @@ export async function openBrowser(url: string): Promise<{
 			args = [url];
 		}
 
+		// windows-hide-guard: starts the app window the person asked for, which windowsHide would start hidden.
 		const child = spawn(cmd, args, { detached: true, stdio: "ignore" });
 		// A failed launch exists only as an async "error" event; reporting
 		// opened: true unconditionally hides it (#1472).

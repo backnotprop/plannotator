@@ -8,6 +8,7 @@ import {
   cleanPastedPath,
   cloneAt,
   folderBrowserView,
+  folderChild,
   folderRefusalWords,
   homeRelative,
   needsNameRead,
@@ -19,6 +20,7 @@ import {
   type FolderRead,
   type FolderRow,
 } from './homeFolders';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /**
  * "Another folder on <machine>…" (remote launch, approval addendum "existing folders"): a folder under one machine's
@@ -158,12 +160,12 @@ function useCloneTarget(at: string | null, url: string | null, machineId: string
 }
 
 /** A row's words, for its label and for VoiceOver (G1: the full name, then its place). */
-function rowAria(row: FolderRow): string {
+function rowAria(row: FolderRow, adds: boolean): string {
   switch (row.kind) {
     case 'start':
-      return `Start in ${row.name}, ${row.path}`;
+      return `${adds ? 'Add' : 'Start in'} ${row.name}, ${row.path}`;
     case 'create':
-      return `Create ${row.name} and start, a new folder at ${row.path}`;
+      return `Create ${row.name} and ${adds ? 'add it' : 'start'}, a new folder at ${row.path}`;
     case 'fix':
       return `Go to ${row.path.replace(/\/$/, '')}, the path with ${row.name} in place of ${row.from}`;
     case 'noaccess':
@@ -188,7 +190,10 @@ export function HomeFolderBrowser({
   onTyped,
   clone = null,
   onGitUrl,
+  adds = false,
 }: {
+  /** The folder is added to what is ticked (FolderMenu `ticks`), not started in: the rows say Add. */
+  adds?: boolean;
   machine: HomeFolderMachine;
   /**
    * The folder picked, as the server takes it (`~/code/billing-api`), its own name, and what the Send does there:
@@ -219,6 +224,7 @@ export function HomeFolderBrowser({
   const { parent, tail } = splitFolderPath(shown);
   const asleep = machine.asleep === true;
   const drives = machine.drives ?? [];
+  const shortcuts = drives.filter((drive) => drive.shortcut !== false);
   // Which place the path is in: a drive, else home (a full path elsewhere: none of them).
   const here = placeOf(shown, drives);
   const atHome = shown.startsWith('~');
@@ -232,7 +238,7 @@ export function HomeFolderBrowser({
   const read = useFolderRead(refused || quietHere ? null : parent, machine.id, asleep, retry);
   const ok = read && 'answer' in read ? read.answer : null;
   // A name typed that is none of the folders read: the full path is read too (a file? a folder that can't be opened?).
-  const nameRead = useFolderRead(needsNameRead(ok, tail) ? `${parent === '~' ? '~' : parent === '/' ? '' : parent}/${tail}` : null, machine.id, asleep, retry);
+  const nameRead = useFolderRead(needsNameRead(ok, tail) ? folderChild(parent, tail) : null, machine.id, asleep, retry);
   const slow = quietHere || (!!read && 'error' in read && read.code === 'folder_slow');
   // Remember which drive didn't answer, and forget it once one of its folders is read.
   useEffect(() => {
@@ -269,7 +275,7 @@ export function HomeFolderBrowser({
     observer.observe(row);
     return () => observer.disconnect();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drives.length]);
+  }, [shortcuts.length]);
   const tryAgain = () => {
     if (here) quietDrives.delete(quietKey(machine.id, here.path));
     setRetry((n) => n + 1);
@@ -279,10 +285,12 @@ export function HomeFolderBrowser({
   // "Choose in Finder…": waiting on the dialog on this computer.
   const [finding, setFinding] = useState(false);
   const okName = nameRead && 'answer' in nameRead ? nameRead.answer : null;
+  // A name the machine won't offer (Windows hides AppData by its mark, not a dot): its words, not a blank.
+  const nameRefused = nameRead && 'error' in nameRead && (nameRead.code === 'folder_hidden' || nameRead.code === 'folder_system') ? nameRead.error : null;
   const target = useCloneTarget(clone ? cloneAt(shown, ok, okName) : null, clone?.url ?? null, machine.id, asleep);
   const view = asleep
     ? { note: null, rows: [] as FolderRow[], after: null }
-    : folderBrowserView({ typed: shown, read: ok, nameRead: okName, error: quietHere ? `${here!.name} isn't responding.` : read && 'error' in read ? read.error : null, clone: clone ? { repo: clone.repo, target } : null });
+    : folderBrowserView({ typed: shown, read: ok, nameRead: okName, nameRefused, error: quietHere ? `${here!.name} isn't responding.` : read && 'error' in read ? read.error : null, clone: clone ? { repo: clone.repo, target } : null });
   const rows = view.rows;
   const rowsKey = rows.map((row) => `${row.kind}>${row.path}`).join('\n');
 
@@ -323,7 +331,7 @@ export function HomeFolderBrowser({
   };
 
   const onKey = (event: ReactKeyboardEvent) => {
-    if (event.nativeEvent.isComposing) return;
+    if (holdsImeEscape(event) || isImeCompositionKey(event)) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -388,15 +396,15 @@ export function HomeFolderBrowser({
       () => setFinding(false),
     );
   };
-  const placesRow = (drives.length > 0 || machine.finder === true) && !clone && (
+  const placesRow = (shortcuts.length > 0 || machine.finder === true) && !clone && (
     <div className="ib-hfb-places" data-home-folders-places="" ref={placesRef} onScroll={measurePlaces} data-more-before={more.before ? '' : undefined} data-more-after={more.after ? '' : undefined}>
-      {drives.length > 0 && (
+      {shortcuts.length > 0 && (
         <div className="ib-seg ib-seg-sm" role="radiogroup" aria-label="Places">
           <button type="button" className="ib-seg-o" role="radio" aria-checked={atHome} data-on={atHome ? '' : undefined} onClick={() => goTo(HOME_FOLDER_START)} data-home-folders-place="home">
             <Icon name="folder" size={14} />
             Home
           </button>
-          {drives.map((drive) => {
+          {shortcuts.map((drive) => {
             const on = here?.path === drive.path;
             const quiet = quietDrives.has(quietKey(machine.id, drive.path));
             return (
@@ -468,13 +476,13 @@ export function HomeFolderBrowser({
       case 'start':
         return (
           <>
-            Start in <b>{row.name}</b>
+            {adds ? 'Add' : 'Start in'} <b>{row.name}</b>
           </>
         );
       case 'create':
         return (
           <>
-            Create <b>{row.name}</b> and start
+            Create <b>{row.name}</b> and {adds ? 'add it' : 'start'}
           </>
         );
       case 'fix':
@@ -588,7 +596,7 @@ export function HomeFolderBrowser({
               role="option"
               aria-selected={i === at}
               aria-disabled={row.kind === 'noaccess' ? 'true' : undefined}
-              aria-label={rowAria(row)}
+              aria-label={rowAria(row, adds)}
               className={`ib-cp-opt ib-cp-fopt${lead(row) ? ' ib-hfb-start' : ''}${(row.kind === 'create' || row.kind === 'cloneInto') && row.quiet ? ' ib-hfb-quiet' : ''}${row.kind === 'noaccess' ? ' ib-hfb-noaccess' : ''}${twoLine(row) ? ' ib-hfb-two' : ''}${i === at ? ' ib-hl' : ''}`}
               data-home-folder-row={row.kind}
               data-home-folder-start={row.kind === 'start' ? row.path : undefined}

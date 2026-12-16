@@ -12,7 +12,7 @@
     "./t3-client": "./t3-client.ts"
   },
   "scripts": {
-    "build": "bun ../../scripts/require-bun.ts && bun build ../../apps/hook/server/index.ts --target bun --compile --outfile dist/plannotator",
+    "build": "bun ../../scripts/require-bun.ts && bun build ../../apps/hook/server/index.ts --target bun --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --outfile dist/plannotator",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

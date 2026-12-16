@@ -16,7 +16,8 @@ export { resolvePlatformDecisionAction } from '../../review-editor/reviewDecisio
  * but not this, so the correction counts as new: it has not gone, and the follow-up offers it.
  */
 export function postedSignature(c: CodeAnnotation): string {
-  return JSON.stringify([c.id, c.text ?? '', c.suggestedCode ?? '', c.conventionalLabel ?? '', c.decorations ?? [], c.filePath, c.lineStart, c.lineEnd, c.side, c.scope ?? 'line']);
+  // A removal ('', #4797) reads apart from no suggestion; every other signature is as before.
+  return JSON.stringify([c.id, c.text ?? '', c.suggestedCode === '' ? [''] : c.suggestedCode ?? '',c.conventionalLabel ?? '', c.decorations ?? [], c.filePath, c.lineStart, c.lineEnd, c.side, c.scope ?? 'line']);
 }
 
 /**
@@ -29,7 +30,8 @@ export function onPullDiff(comments: readonly CodeAnnotation[], guideFiles: read
 
 /** The PR as `#platform-post` posts it, or null when it can't be: closed, merged, or its head commit unknown. */
 export function postablePull(pull: InboxPull | null | undefined): PlatformPostPull | null {
-  if (!pull || !pull.head_sha || !inboxPullIsOpen(pull)) return null;
+  // A Bitbucket pull request is reviewed on Bitbucket: nothing is posted from here.
+  if (!pull || pull.platform === 'bitbucket' || !pull.head_sha || !inboxPullIsOpen(pull)) return null;
   return { key: pull.key, url: pull.url, number: pull.number, title: pull.title, repo: pull.repo, host: pull.host, platform: pull.platform, head_sha: pull.head_sha, mine: pull.mine };
 }
 
@@ -37,22 +39,23 @@ export function platformRules(pull: PlatformPostPull): PlatformRules {
   const caps = getPRPlatformCapabilities({ platform: pull.platform });
   // The person's own PR: the forge refuses their approval (and on GitHub their request for changes).
   const selfAuthored = pull.mine && caps.selfReviewBlocked;
+  const noun = caps.changeLabel === 'MR' ? 'merge request' : 'pull request';
   return {
     label: caps.label,
     mrLabel: caps.changeLabel,
     selfAuthored,
     requestChangesSupported: caps.requestChanges,
+    selfRequestChangesBlocked: caps.selfRequestChangesBlocked,
     requestChangesUnavailableReason: !caps.requestChanges
       ? `${caps.label} has no request-changes review; this posts as a comment.`
-      : selfAuthored
-        ? `You can't request changes on your own pull request on ${caps.label}.`
+      : selfAuthored && caps.selfRequestChangesBlocked
+        ? `You can't request changes on your own ${noun} on ${caps.label}.`
         : undefined,
   };
 }
 
-/** The posted confirmation's words (GitLab has no request-changes review: it went as a comment). */
 export function postedWords(posted: { label: string; action: string }): string {
   if (posted.action === 'approve') return `Approved on ${posted.label}`;
-  if (posted.action === 'request_changes' && posted.label !== 'GitLab') return `Changes requested on ${posted.label}`;
+  if (posted.action === 'request_changes') return `Changes requested on ${posted.label}`;
   return `Review posted on ${posted.label}`;
 }

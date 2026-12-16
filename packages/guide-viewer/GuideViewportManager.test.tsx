@@ -10,6 +10,7 @@ import {
   useGuideFileWindow,
 } from './GuideViewportManager';
 import { GuideView } from './GuideView';
+import { holdPagePlace, pagePlaceHeld } from './pagePlace';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -338,6 +339,58 @@ describe('GuideViewportProvider window', () => {
     expect(mountedIds()).not.toContain(ids[5]);
   });
 
+  // Guards End on a slow machine: the browser's scroll can stall a frame or two half way. Ending the key's scroll at
+  // the first still frame mounted the files on screen there (inbox-review-jumps.spec.ts, End, in CI).
+  test.skipIf(!hasDom)('End that stalls for two frames half way mounts nothing there, and draws where it ends', async () => {
+    const scroller = await renderInScroller();
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 20_000 });
+    const frame = manualFrames();
+    DrivenIntersectionObserver.current!.deliver((id) => ids.slice(0, 5).includes(id));
+    await frame();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }));
+    await scrollTo(scroller, 9_000);
+    DrivenIntersectionObserver.current!.deliver((id) => ids.slice(18, 22).includes(id));
+    await frame();
+    await frame();
+    await frame();
+    expect(mountedIds()).toEqual(ids.slice(0, 5));
+
+    await scrollTo(scroller, 19_000);
+    DrivenIntersectionObserver.current!.deliver((id) => ids.slice(36).includes(id));
+    await frame();
+    await frame();
+    await frame();
+    expect(mountedIds()).toEqual(expect.arrayContaining(ids.slice(36)));
+    expect(mountedIds()).not.toContain(ids[20]);
+  });
+
+  // Guards End on a busy machine: the observer's news of the files passed half way can arrive after the scroll is over.
+  test.skipIf(!hasDom)('End whose observer still names files it passed mounts none of them at the end', async () => {
+    const scroller = await renderInScroller();
+    Object.defineProperty(scroller, 'scrollHeight', { configurable: true, value: 16_000 });
+    scroller.getBoundingClientRect = () => new DOMRectReadOnly(0, 0, 1_000, 1_000);
+    for (const [index, id] of ids.entries()) {
+      scroller.querySelector<HTMLElement>(`[data-shell="${id}"]`)!.getBoundingClientRect = () => new DOMRectReadOnly(0, index * 400 - scroller.scrollTop, 1_000, 300);
+    }
+    const frame = manualFrames();
+    DrivenIntersectionObserver.current!.deliver((id) => ids.slice(0, 5).includes(id));
+    await frame();
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'End' }));
+    await scrollTo(scroller, 8_000);
+    DrivenIntersectionObserver.current!.deliver((id) => ids.slice(18, 22).includes(id));
+    await frame();
+    await scrollTo(scroller, 15_000);
+    for (let i = 0; i < 4; i++) await frame();
+    expect(mountedIds().filter((id) => ids.slice(18, 22).includes(id))).toEqual([]);
+
+    DrivenIntersectionObserver.current!.deliver((id) => ids.slice(35).includes(id));
+    for (let i = 0; i < 4; i++) await frame();
+    expect(mountedIds()).toEqual(expect.arrayContaining(ids.slice(37)));
+    expect(mountedIds()).not.toContain(ids[20]);
+  });
+
   /** End pressed and its scroll come to rest at the end of a scroll `height()` px tall. */
   async function endPressed(height: () => number) {
     const scroller = await renderInScroller();
@@ -647,7 +700,13 @@ describe('a jump', () => {
     shell.getBoundingClientRect = () => new DOMRectReadOnly(0, targetTop, 1_000, 300);
     return {
       calls,
-      jump: (options?: { instant?: boolean }) => act(async () => jump(options)),
+      scroller,
+      /** `then`: what else happens in the same task as the jump, before any frame. */
+      jump: (options?: { instant?: boolean }, then?: () => void) =>
+        act(async () => {
+          jump(options);
+          then?.();
+        }),
       moveTarget: (top: number) => {
         targetTop = top;
       },
@@ -723,6 +782,41 @@ describe('a jump', () => {
     view.moveTarget(300);
     await view.frames(4);
     expect(view.top()).toBe(300);
+  });
+
+  // Guards a search match in the review app's full-height guide: the file's renderer moves the page to the matched line
+  // in the frame after the reveal's jump to the file, which can come before the landing's first look.
+  test.skipIf(!hasDom)('the page moved by someone else before the first frame lets the jump go', async () => {
+    const view = await setup(5_000);
+    let scrollTop = 0;
+    Object.defineProperty(view.scroller, 'scrollTop', { configurable: true, get: () => scrollTop, set: (top: number) => { scrollTop = top; } });
+    await view.jump({ instant: true }, () => {
+      scrollTop = 24_000;
+      view.moveTarget(-23_000);
+    });
+    await view.frames(4);
+    expect(view.top()).toBe(-23_000);
+    expect(view.calls).toEqual(['instant']);
+  });
+
+  // Guards a file picked in the Inbox's side rail (or J/K, a chapter) while Whole file holds the reader's line: that hold
+  // puts the page back after every resize, and this jump runs in a frame callback before that frame's scroll event.
+  test.skipIf(!hasDom)('Whole file keeping the reader\'s line lets go before the jump moves the page', async () => {
+    const view = await setup(5_000);
+    const ended: string[] = [];
+    const release = holdPagePlace(view.scroller, () => {
+      ended.push('ended');
+      release();
+    });
+    const move = HTMLElement.prototype.scrollIntoView;
+    let heldWhenMoved: boolean | null = null;
+    HTMLElement.prototype.scrollIntoView = function (this: HTMLElement, options?: boolean | ScrollIntoViewOptions) {
+      heldWhenMoved ??= pagePlaceHeld(view.scroller);
+      move.call(this, options);
+    };
+    await view.jump();
+    expect(ended).toEqual(['ended']);
+    expect(heldWhenMoved).toBe(false);
   });
 
   test.skipIf(!hasDom)('once settled the jump lets go: a later height change is not pulled back', async () => {

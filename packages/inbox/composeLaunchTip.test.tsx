@@ -2,8 +2,8 @@
  * The Launch tip in compose (approval "launch-tip", variant Beside; compose/launchTip.ts). A plain New message whose To
  * can start an agent, on an Inbox that has the tip for this page, claims it once and shows the card in the To row.
  *
- * The failures this catches: the tip shown at + on a project row, a reopened draft, the tour, or with no claim (a guest,
- * or stamped already), or claimed there and so used up; a claim the Inbox refused still drawing it; the first Escape
+ * The failures this catches: the tip shown at + on a project row, a reopened draft, the tour, or with no claim (stamped
+ * already), or claimed there and so used up; a claim the Inbox refused still drawing it; the first Escape
  * closing the box instead of only the tip; the tip taking focus (from To or the message) or Got it leaving focus on a
  * button that is going; the tip staying up once To is opened or Send is pressed; To not described by its words, or
  * no polite announcement; a phone's card staying over the message once it is tapped.
@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxComposeLaunch } from '@plannotator/core/inbox-types';
 import type { DraftView, MachineView } from './api';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./compose/ComposeDialog') : {}) as typeof import('./compose/ComposeDialog');
@@ -140,8 +141,7 @@ test.skipIf(!hasDom)('a plain New message that can start an agent: claimed once,
   // Longer than To takes to load on a loaded runner, so "not in the first frames" is not a race with that load.
   LAUNCH_TIP_TIMES.delayMs = 200;
   await open();
-  const focused = document.activeElement;
-  expect(focused === toButton()).toBe(true);
+  expectFocusOn(toButton(), 'To');
   // Never in the box's first frames: it waits for the box to settle.
   expect(tip() !== null).toBe(false);
   await until(() => tip() !== null, 'the tip');
@@ -156,7 +156,7 @@ test.skipIf(!hasDom)('a plain New message that can start an agent: claimed once,
   await until(() => inDialog('[data-compose-paste-live]')!.textContent === LAUNCH_TIP_SAID, 'the announcement');
   // Never a ring: To wears its hover fill (a data attribute), and focus never moved.
   expect(toButton().hasAttribute('data-launch-tip')).toBe(true);
-  expect(document.activeElement === focused).toBe(true);
+  expectFocusOn(toButton(), 'To');
   await settle();
   expect(claims).toBe(1);
 });
@@ -168,7 +168,7 @@ test.skipIf(!hasDom)('Escape: the first closes only the tip, the box stays; the 
   expect(closed).toBe(0);
   expect(inDialog('.ib-cp-to') !== null).toBe(true);
   expect(toButton().hasAttribute('aria-describedby')).toBe(false);
-  expect(document.activeElement === toButton()).toBe(true);
+  expectFocusOn(toButton(), 'To');
   key(document.activeElement!, 'Escape');
   expect(closed).toBe(1);
 });
@@ -190,15 +190,14 @@ test.skipIf(!hasDom)('Got it: a pointer press keeps focus in the message; a keyb
   expect(down.defaultPrevented).toBe(true);
   act(() => ok().click());
   await until(() => tip() === null, 'the tip gone');
-  expect(document.activeElement === field()).toBe(true);
+  expectFocusOn(field(), 'the message');
   act(() => root?.unmount());
   host?.remove();
 
   await openWithTip();
   act(() => ok().focus());
-  expect(document.activeElement === ok()).toBe(true);
   act(() => ok().click());
-  expect(document.activeElement === toButton()).toBe(true);
+  expectFocusOn(toButton(), 'To');
   await until(() => tip() === null, 'the tip gone');
 });
 
@@ -219,7 +218,6 @@ test.skipIf(!hasDom)('a phone: the card leaves once the message is tapped', asyn
   expect(inDialog('.ib-cp-foot [data-compose-to]')!.hasAttribute('data-launch-tip')).toBe(true);
   act(() => field().focus());
   await until(() => tip() === null, 'the tip gone');
-  expect(document.activeElement === field()).toBe(true);
 });
 
 test.skipIf(!hasDom)('+ on a project row and a reopened draft: never shown, never claimed (not used up)', async () => {
@@ -236,7 +234,7 @@ test.skipIf(!hasDom)('+ on a project row and a reopened draft: never shown, neve
   expect(claims).toBe(0);
 });
 
-test.skipIf(!hasDom)('no claim offered (a guest, stamped already), the tour, or To unable to start an agent: never shown, never claimed', async () => {
+test.skipIf(!hasDom)('no claim offered (stamped already), the tour, or To unable to start an agent: never shown, never claimed', async () => {
   await open({}, { tip: null });
   await settle();
   expect(tip() !== null).toBe(false);
@@ -285,11 +283,10 @@ test.skipIf(!hasDom)('Escape on Got it: the tip leaves and focus goes to To, nev
   await openWithTip();
   const ok = inDialog('[data-launch-tip-ok]') as HTMLButtonElement;
   act(() => ok.focus());
-  expect(document.activeElement === ok).toBe(true);
   key(ok, 'Escape');
-  expect(document.activeElement === toButton()).toBe(true);
+  expectFocusOn(toButton(), 'To');
   await until(() => tip() === null, 'the tip gone');
-  expect(document.activeElement === toButton()).toBe(true);
+  expectFocusOn(toButton(), 'To');
   expect(closed).toBe(0);
 });
 

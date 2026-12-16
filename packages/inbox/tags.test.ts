@@ -19,6 +19,8 @@ import {
   type TagOption,
 } from './tags';
 import { tagTokenSpans } from './tagHighlight';
+import { mentionMatches, mentionToken, mentionTrigger } from '@plannotator/ui/utils/mentions';
+import { namedTagOptions } from './thread/useThreadSessions';
 
 const time = (iso: string) => iso.slice(11, 16);
 const live = (session: string, host: string, project: { id: string; name: string }, extra: Partial<TaggableSession> = {}): TaggableSession => ({
@@ -82,6 +84,19 @@ describe('the picker', () => {
     ]);
   });
 
+  test('typing the name the person gave an agent finds it, as its label does; the token stays the label', () => {
+    // The name the person gave, as the thread sets it on the options (useThreadSessions.ts `namedTagOptions`).
+    const options = namedTagOptions(tagOptions(model, 'cc-owner', billing.id, time), new Map([['pi-1', 'Rollback helper']]));
+    const people = tagPeople(options);
+    const found = (typed: string) => mentionMatches(people, mentionTrigger(`ask @${typed}`, `ask @${typed}`.length)!, new Set(), ['agent'], false).map((p) => p.id);
+    expect(found('rollback')).toEqual(['pi-1']);
+    expect(found('Pi')).toContain('pi-1');
+    // A row with no given name is not found by another row's.
+    expect(found('helper')).toEqual(['pi-1']);
+    const picked = people.find((p) => p.id === 'pi-1')!;
+    expect(mentionToken(picked)).toBe('@Pi');
+  });
+
   test('what a Send carries: the tagged sessions with their labels, never the owner, each once', () => {
     const options = tagOptions(model, 'cc-owner', billing.id, time);
     expect(tagsToSend(['pi-1', 'cc-owner', 'pi-1', 'codex-1', 'gone'], options, 'cc-owner')).toEqual([
@@ -110,6 +125,9 @@ describe('the picker', () => {
     expect(onlyComment.get('msg-b')).toEqual([{ host: 'pi', session: 'pi-1', label: 'Pi' }]);
     // The earlier target's owner tagged in a comment is tagged on the last reply; the last reply's owner never is.
     expect(sendTagsByTarget(targets, ['cc-owner'], new Map([['msg-a', ['cc-two']]]), options).get('msg-b')!.map((t) => t.session)).toEqual(['cc-two']);
+    // A coordinator's chat (no options: the pane's tagSeam): a tag in a comment or the words goes to no one.
+    const toNoOne = sendTagsByTarget(targets, ['pi-1'], new Map([['msg-a', ['codex-1']], ['msg-b', ['cc-two']]]), null);
+    expect([...toNoOne]).toEqual([['msg-a', []], ['msg-b', []]]);
   });
 
   test('the heads-ups: one for a session that does not own the thread, another for one that cannot be woken', () => {
@@ -210,6 +228,12 @@ describe('the reply box line (approval "inbox-tag-handoff", A2)', () => {
     expect(tagModeLine([herdr, pi], 'ask')!.links.map((l) => l.mode)).toEqual(['add']);
     expect(tagModeLine([pi, codex], 'ask')).toMatchObject({ names: 'Pi and Codex', links: [] });
     expect(tagModeLine([pi, codex], 'ask')!.after).toBe(" · Codex isn't woken: it sees your reply the next time it reads this thread");
+  });
+
+  test('twelve tags: the line names two and counts the rest, so it stays one line on a phone', () => {
+    const twelve = Array.from({ length: 12 }, (_, i) => opt(`ses_${i}`, `Claude Code (session ${i + 1})`));
+    expect(tagModeLine(twelve, 'ask')!.names).toBe('Claude Code (session 1), Claude Code (session 2) and 10 more');
+    expect(tagModeLine([herdr, pi, codex], 'ask')!.names).toBe('Claude Code (herdr), Pi and Codex');
   });
 
   test('a mode no longer offered (a second tag, an agent not woken) sends as an Ask', () => {

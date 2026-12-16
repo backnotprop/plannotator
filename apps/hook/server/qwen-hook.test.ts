@@ -38,6 +38,7 @@ const AGENT_MARKERS = [
   "PLANNOTATOR_ORIGIN", "CLAUDE_PROJECT_DIR", "PLANNOTATOR_CWD", "CODEX_THREAD_ID", "COPILOT_CLI", "OPENCODE",
   "GEMINI_CLI", "OMPCODE", "QWEN_CODE", "QWEN_CODE_SESSION_ID", "QWEN_CODE_PROJECT_DIR", "QWEN_PROJECT_DIR",
   "QWEN_HOME", "QWEN_RUNTIME_DIR", "PLANNOTATOR_HOST_RESULT_FILE",
+  "ZCODE_SESSION_ID", "ZCODE_PROJECT_DIR", "ZCODE_PLUGIN_ROOT", "ZCODE_PLUGIN_DATA",
 ];
 
 function scratch(): { root: string; data: string; ready: string } {
@@ -53,6 +54,7 @@ function env(s: { root: string; data: string; ready: string }, extra: Record<str
     ...(base as Record<string, string>),
     HOME: s.root,
     QWEN_HOME: join(s.root, ".qwen"),
+    PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9",
     PLANNOTATOR_DATA_DIR: s.data,
     PLANNOTATOR_PORT: "0",
     PLANNOTATOR_REMOTE: "0",

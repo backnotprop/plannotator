@@ -2,7 +2,7 @@
  * Server-only PR/MR dispatch.
  *
  * Each platform is one `PRProvider` implementation (pr-github.ts,
- * pr-gitlab.ts, pr-bitbucket.ts) registered in `PROVIDERS`; the exported
+ * pr-gitlab.ts, pr-bitbucket.ts, pr-forgejo.ts) registered in `PROVIDERS`; the exported
  * functions look the provider up from `PRRef.platform` and delegate. Optional
  * provider methods are capabilities: a platform that omits one gets the
  * documented neutral answer (no viewed state, no stack, empty PR list), and
@@ -18,10 +18,12 @@
 
 import { checkGhAuth, getGhUser, fetchGhPR, fetchGhPRContext, fetchGhRequestedReviewers, fetchGhPRFileContent, fetchGhPRFileBytes, submitGhPRReview, foldFileLevelComments, fetchGhPRViewedFiles, markGhFilesViewed, fetchGhPRStack, fetchGhPRList, fetchGhPRTree, upsertGhDescriptionSection, upsertGhMarkedComment } from "./pr-github";
 import { checkGlAuth, getGlUser, fetchGlMR, fetchGlMRContext, fetchGlFileContent, fetchGlFileBytes, submitGlMRReview, fetchGlTree, upsertGlDescriptionSection, upsertGlMarkedNote } from "./pr-gitlab";
+import { fetchGlMRList, fetchGlMRStack } from "./pr-gitlab-stack";
 import { checkBbAuth, getBbUser, fetchBbPR, fetchBbPRContext, fetchBbFileContent, fetchBbFileBytes, submitBbPRReview, fetchBbPRList, fetchBbTree } from "./pr-bitbucket";
+import { checkFjAuth, getFjUser, fetchFjPR, fetchFjPRContext, fetchFjFileContent, fetchFjFileBytes, submitFjPRReview, fetchFjPRList, fetchFjTree } from "./pr-forgejo";
 import { ensureGhPRAccess, ghScopedRuntime } from "./pr-github-account";
 import type { PRMarkedCommentInput, PRMarkedResult, PRMarkedSectionInput } from "./pr-marked";
-import type { BitbucketPRRef, GithubPRRef, GitlabMRRef, Platform, PRAuthResult, PRFileBytesResult, PRRuntime, PRRef, PRMetadata, PRContext, PRReviewFileComment, PRReviewFileLevelComment, PRReviewAction, PRReviewSubmissionResult, PRStackTree, PRListItem, PRTreeResult } from "./pr-types";
+import type { BitbucketPRRef, ForgejoPRRef, GithubPRRef, GitlabMRRef, Platform, PRAuthResult, PRFileBytesResult, PRRuntime, PRRef, PRMetadata, PRContext, PRReviewFileComment, PRReviewFileLevelComment, PRReviewAction, PRReviewSubmissionResult, PRStackTree, PRListItem, PRTreeResult } from "./pr-types";
 
 // Re-export the browser-safe surface so server callers can keep using
 // pr-provider as a single facade. Browser code imports from pr-types
@@ -30,6 +32,9 @@ export * from "./pr-types";
 // GitLab's JSON diff entries as one unified patch (the Inbox's stack diff reads a compare through it).
 export { entryMissingContent as glEntryMissingContent, parsePaginatedArray, reconstructPatch as reconstructGitlabPatch, type GitLabDiffEntry } from "./pr-gitlab";
 export { entryMissingContent as ghEntryMissingContent, reconstructGhPatch, type GitHubFileEntry } from "./pr-github";
+export { fetchBbPRCard } from "./pr-bitbucket";
+export { accountName as bbAccountName, BitbucketApiError, BitbucketTokenCommandError, BITBUCKET_TOKEN_COMMAND_TTL_MS, fetchBbAuthoredPulls, fetchBbOpenPulls, fetchBbViewer, forgetBitbucketCommandTokens, type BbAccount, type BbPullRequest } from "./pr-bitbucket";
+export { fetchFjPRCard } from "./pr-forgejo";
 
 // --- Provider contract ---
 
@@ -56,7 +61,8 @@ export interface PRProvider<R extends PRRef = PRRef> {
   ): Promise<PRReviewSubmissionResult>;
   /** Server-side per-file viewed state. Absent: no viewed sync. */
   fetchViewedFiles?(runtime: PRRuntime, ref: R): Promise<Record<string, boolean>>;
-  markFilesViewed?(runtime: PRRuntime, ref: R, prNodeId: string, filePaths: string[], viewed: boolean): Promise<void>;
+  /** Resolves with the files the platform did not change; throws when none changed. */
+  markFilesViewed?(runtime: PRRuntime, ref: R, prNodeId: string, filePaths: string[], viewed: boolean): Promise<{ failed: string[] }>;
   /** Stack discovery. Absent: the client falls back to a branch-inferred stack. */
   fetchStack?(runtime: PRRuntime, ref: R, metadata: PRMetadata): Promise<PRStackTree | null>;
   /** Recent PRs for the switcher. Absent: an empty list. */
@@ -102,11 +108,11 @@ const gitlabProvider: PRProvider<GitlabMRRef> = {
   fetchFileContent: fetchGlFileContent,
   fetchFileBytes: fetchGlFileBytes,
   fetchTree: fetchGlTree,
+  fetchStack: fetchGlMRStack,
+  fetchList: fetchGlMRList,
   upsertMarkedComment: upsertGlMarkedNote,
   upsertDescriptionSection: upsertGlDescriptionSection,
-  // GitLab has no file-level discussion: file comments ride the body (#1599).
-  submitReview: (runtime, ref, headSha, action, body, fileComments, fileLevelComments) =>
-    submitGlMRReview(runtime, ref, headSha, action, foldFileLevelComments(body, fileLevelComments), fileComments),
+  submitReview: submitGlMRReview,
 };
 
 const bitbucketProvider: PRProvider<BitbucketPRRef> = {
@@ -116,11 +122,24 @@ const bitbucketProvider: PRProvider<BitbucketPRRef> = {
   fetchContext: fetchBbPRContext,
   fetchFileContent: fetchBbFileContent,
   fetchFileBytes: fetchBbFileBytes,
-  // File comments fold into the body like GitLab (see the capability note).
   submitReview: (runtime, ref, headSha, action, body, fileComments, fileLevelComments) =>
     submitBbPRReview(runtime, ref, headSha, action, foldFileLevelComments(body, fileLevelComments), fileComments),
   fetchList: fetchBbPRList,
   fetchTree: fetchBbTree,
+};
+
+const forgejoProvider: PRProvider<ForgejoPRRef> = {
+  checkAuth: checkFjAuth,
+  getUser: getFjUser,
+  fetchPR: fetchFjPR,
+  fetchContext: fetchFjPRContext,
+  fetchFileContent: fetchFjFileContent,
+  fetchFileBytes: fetchFjFileBytes,
+  // File-level comments fold into the body: the review post anchors line comments only.
+  submitReview: (runtime, ref, headSha, action, body, fileComments, fileLevelComments) =>
+    submitFjPRReview(runtime, ref, headSha, action, foldFileLevelComments(body, fileLevelComments), fileComments),
+  fetchList: fetchFjPRList,
+  fetchTree: fetchFjTree,
 };
 
 type ProviderRegistry = { [P in Platform]: PRProvider<Extract<PRRef, { platform: P }>> };
@@ -129,6 +148,7 @@ const PROVIDERS: ProviderRegistry = {
   github: githubProvider,
   gitlab: gitlabProvider,
   bitbucket: bitbucketProvider,
+  forgejo: forgejoProvider,
 };
 
 /** The provider for a ref's platform. */
@@ -247,9 +267,10 @@ export async function markPRFilesViewed(
   prNodeId: string,
   filePaths: string[],
   viewed: boolean,
-): Promise<void> {
+): Promise<{ failed: string[] }> {
   const provider = getPRProvider(ref);
   if (provider.markFilesViewed) return provider.markFilesViewed(runtimeFor(runtime, ref), ref, prNodeId, filePaths, viewed);
+  return { failed: [] };
 }
 
 /**

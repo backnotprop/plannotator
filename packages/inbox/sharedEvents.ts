@@ -43,18 +43,21 @@
  * tailnet address never share (and a tab left on an old port has its own).
  */
 
+import { runEvents } from './data/runEvents';
+import { EARLY_FRAMES_MAX, EVENTS_CHANNEL, takeEarlyEvents, type ChannelLike } from './earlyList';
 import { inboxUrl } from './inboxUrl';
-import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers } from './liveStream';
+import { windowStamp } from './thisWindow';
+import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers, type LiveStreamWatch } from './liveStream';
 import type { InboxEventFrame, InboxEventHandlers, InboxEventWindow } from './api';
 
 /** The Web Lock the leader holds while it holds the stream. */
 export const EVENTS_LOCK = 'plannotator-inbox-events';
 /** The channel the leader passes frames on. */
-export const EVENTS_CHANNEL = 'plannotator-inbox-events';
+export { EVENTS_CHANNEL };
 /** Each tab's own lock, held for its life; its release tells the leader the tab is gone. */
 export const WINDOW_LOCK_PREFIX = 'plannotator-inbox-window:';
 /** Frames a tab keeps from the channel before it subscribes (its first list read): beyond this it reads the list again anyway. */
-export const EARLY_FRAMES_MAX = 5000;
+export { EARLY_FRAMES_MAX };
 
 /** What travels on the channel. `v` lets a later shape be ignored by an older tab. */
 export type SharedEventsMessage =
@@ -93,12 +96,6 @@ export const FOLLOWER_STALE_JITTER_MS = 5_000;
 
 interface LockManagerLike {
   request(name: string, options: { signal?: AbortSignal; steal?: boolean }, callback: () => Promise<unknown> | unknown): Promise<unknown>;
-}
-
-interface ChannelLike {
-  postMessage(message: unknown): void;
-  close(): void;
-  onmessage: ((event: { data: unknown }) => void) | null;
 }
 
 /** What the module needs from the page; tests pass fakes. */
@@ -159,8 +156,9 @@ let active: { servedBy: () => string | null } | null = null;
  */
 export function prepareInboxEvents(channel: (name: string) => ChannelLike = defaultChannel): void {
   if (early || !sharedInboxEventsSupported()) return;
-  const frames: unknown[] = [];
-  const opened = channel(EVENTS_CHANNEL);
+  const prepared = channel === defaultChannel ? takeEarlyEvents() : undefined;
+  const frames: unknown[] = prepared?.frames ?? [];
+  const opened = prepared?.channel ?? channel(EVENTS_CHANNEL);
   opened.onmessage = (event) => {
     // A heartbeat carries nothing to keep (and would take a record's place under the cap).
     const data = event.data as { type?: unknown; frame?: { name?: unknown } } | null;
@@ -187,12 +185,40 @@ export function inboxEventsServedBy(): string | null {
   return active?.servedBy() ?? null;
 }
 
+/** The live watches of this page's subscriptions (shared or own stream), for `nudgeInboxEvents` and linkRetry.ts. */
+const watches = new Set<Pick<LiveStreamWatch, 'nudge' | 'down' | 'heardAt'>>();
+
+/**
+ * The person asked for what is new (a pull to refresh, Inbox clicked): a stream that has missed a heartbeat is opened
+ * again now (liveStream.ts `nudge`), besides the list read the refresh makes, so the rows that come after it arrive too.
+ * `force` (linkRetry.ts, a read landed after an outage): opened again now whatever was tried lately.
+ */
+export function nudgeInboxEvents(force = false): void {
+  for (const watch of watches) watch.nudge(force);
+}
+
+/** A read failed fast (linkRetry.ts): a stream with no frame for a missed heartbeat says "Reconnecting…" now. */
+export function inboxEventsDown(): void {
+  for (const watch of watches) watch.down();
+}
+
+/** Whether this page listens to the stream (it does once its first list landed). */
+export function inboxEventsWatched(): boolean {
+  return watches.size > 0;
+}
+
+/** Whether this page's stream brought a frame at or after `at`. */
+export function inboxEventsHeardSince(at: number): boolean {
+  for (const watch of watches) if (watch.heardAt() >= at) return true;
+  return false;
+}
+
 function defaultChannel(name: string): ChannelLike {
   return new BroadcastChannel(name) as unknown as ChannelLike;
 }
 
 function defaultSendGone(windowId: string, unloading: boolean): void {
-  const body = JSON.stringify({ window: windowId, gone: true });
+  const body = JSON.stringify({ window: windowId, gone: true, at: windowStamp() });
   try {
     if (unloading && typeof navigator.sendBeacon === 'function') {
       if (navigator.sendBeacon(inboxUrl('/window'), new Blob([body], { type: 'application/json' }))) return;
@@ -230,7 +256,7 @@ export function parseEventStreamText(text: string): InboxEventFrame[] {
   }
   return frames;
 }
-const INBOX_EVENT_FRAME_NAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'artifact-pins', 'snoozes', 'thread-pulls', 'rows', 'sidebar', 'agent-faces', 'reactions', 'capabilities', 'shapes', 'machine', 'machines', 'outbox', 'heartbeat'] as const;
+const INBOX_EVENT_FRAME_NAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
 
 async function defaultCatchUp(cursor: number): Promise<InboxEventFrame[]> {
   const res = await fetch(inboxUrl(`/events?cursor=${cursor}&once=1`), { headers: { Accept: 'text/event-stream' }, cache: 'no-store' });
@@ -340,9 +366,13 @@ export function subscribeSharedInboxEvents(
    * closed tab for good.
    */
   let departed = false;
+  let connected = false;
   const tabHandlers: InboxEventHandlers = {
     ...handlers,
     onConnect: (hello) => {
+      // A reconnect may have missed `event: runs`: the run cards on screen read again (not on the first connect).
+      if (connected) runEvents.emit({ all: true });
+      connected = true;
       if (!departed) handlers.onConnect?.(hello);
     },
   };
@@ -696,6 +726,7 @@ export function subscribeSharedInboxEvents(
       graceLate: () => !leading,
     },
   );
+  watches.add(liveness);
   trace({ type: 'subscribe', cursor, window: win.id });
   // Live before the backlog: a frame that reached the early channel names the
   // leader, and the report that follows (`onConnect`) reads `served_by` from
@@ -780,6 +811,7 @@ export function subscribeSharedInboxEvents(
     if (stopped) return;
     stopped = true;
     liveness.stop();
+    watches.delete(liveness);
     cancelCheck();
     if (pingTimer) clearInterval(pingTimer);
     pingTimer = null;
@@ -847,10 +879,12 @@ export function subscribeOwnInboxEvents(
     },
   );
   let close = env.open(lastSeq, onFrame, win);
+  watches.add(liveness);
   return () => {
     if (stopped) return;
     stopped = true;
     liveness.stop();
+    watches.delete(liveness);
     close();
   };
 }

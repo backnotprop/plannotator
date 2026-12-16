@@ -7,7 +7,7 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { loadConfig } from "@plannotator/shared/config";
+import { loadConfig, saveConfig } from "@plannotator/shared/config";
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import {
   agentHomeAllowed,
@@ -16,6 +16,7 @@ import {
   geminiDir,
   connectInboxAgents,
   createAgentEnvironmentFor,
+  devinDir,
   formatConnectReport,
   formatSeconds,
   isPlannotatorInboxCommand,
@@ -115,6 +116,56 @@ describe("agents with their own `mcp add`", () => {
     expect(byName.devin).toEqual(["mcp", "add", "-s", "user", "plannotator-inbox", "--", ...SELF, "inbox", "mcp"]);
     expect(byName.amp).toEqual(["mcp", "add", "plannotator-inbox", "--", ...SELF, "inbox", "mcp"]);
     expect(byName.pi).toEqual(["mcp", "add", "plannotator-inbox", "--", ...SELF, "inbox", "mcp"]);
+  });
+
+  describe("Devin (Devin CLI, and Devin Desktop's Devin Local, which reads the same files)", () => {
+    const devinFile = (name: string) => join(fake.home, ".config", "devin", name);
+    const entryIn = (name: string) => (existsSync(devinFile(name)) ? JSON.parse(readFileSync(devinFile(name), "utf8")).mcpServers?.["plannotator-inbox"] : undefined);
+
+    test("3000.3 and later: added to mcp_config.json, found there on the next run, removed with -s user", async () => {
+      fake.install("devin");
+      const report = await connect();
+      expect(report.added).toEqual(["windsurf"]);
+      expect(report.failed).toEqual([]);
+      expect(entryIn("mcp_config.json")).toEqual({ command: SELF[0], args: ["inbox", "mcp"] });
+      expect(readInboxAgents(dataDir).agents.windsurf).toMatchObject({ state: "added", reach: "mcp", path: devinFile("mcp_config.json") });
+
+      const again = await connect();
+      expect(again.already).toEqual(["windsurf"]);
+      expect(adds()).toHaveLength(1);
+
+      const plan = planInboxAgentRemoval(dataDir, environment(), OURS);
+      expect(plan.items.map((item) => item.describe)).toEqual(["MCP server plannotator-inbox from Windsurf / Devin (devin mcp remove -s user plannotator-inbox)"]);
+      expect(await plan.items[0]!.apply()).toBeNull();
+      expect(entryIn("mcp_config.json")).toBeUndefined();
+    });
+
+    test("before 3000.3: added to config.json's mcpServers, and found there on the next run", async () => {
+      fake.install("devin");
+      const old = { FAKE_DEVIN_VERSION: "devin 2026.7.16 (4723f912)" };
+      const report = await connect(old);
+      expect(report.added).toEqual(["windsurf"]);
+      expect(entryIn("config.json")).toEqual({ command: SELF[0], args: ["inbox", "mcp"] });
+      expect(existsSync(devinFile("mcp_config.json"))).toBe(false);
+      expect((await connect(old)).already).toEqual(["windsurf"]);
+      expect(adds()).toHaveLength(1);
+    });
+
+    test("an entry an older Devin left in config.json is found, not added again", async () => {
+      fake.install("devin");
+      mkdirSync(dirname(devinFile("config.json")), { recursive: true });
+      writeFileSync(devinFile("config.json"), JSON.stringify({ mcpServers: { "plannotator-inbox": { command: "plannotator", args: ["inbox", "mcp"] } } }));
+      const report = await connect();
+      expect(report.already).toEqual(["windsurf"]);
+      expect(adds()).toEqual([]);
+    });
+
+    test("its folder: $XDG_CONFIG_HOME/devin, and %APPDATA%\\devin on Windows, where XDG_CONFIG_HOME is not read", () => {
+      expect(devinDir(environment({ XDG_CONFIG_HOME: "/scratch/xdg" }))).toBe(join("/scratch/xdg", "devin"));
+      expect(devinDir(environment({ XDG_CONFIG_HOME: "/scratch/xdg" }, "darwin"))).toBe(join("/scratch/xdg", "devin"));
+      expect(devinDir(environment({ XDG_CONFIG_HOME: "/scratch/xdg", APPDATA: "/scratch/roaming" }, "win32"))).toBe(join("/scratch/roaming", "devin"));
+      expect(devinDir(environment({ XDG_CONFIG_HOME: "/scratch/xdg" }, "win32"))).toBe(join(fake.home, "AppData", "Roaming", "devin"));
+    });
   });
 
   test("an entry that already runs Plannotator (any path) is found, not added again", async () => {
@@ -252,6 +303,17 @@ describe("agents connected by one key in a plain-JSON file", () => {
       mcpServers: { other: { command: "x" }, "plannotator-inbox": { command: SELF[0], args: ["inbox", "mcp"] } },
       theme: 1,
     });
+  });
+
+  test("Antigravity: its one MCP file, there and empty as the products leave it, gets the key", async () => {
+    mkdirSync(join(fake.home, ".gemini", "antigravity-cli"), { recursive: true });
+    const file = join(fake.home, ".gemini", "config", "mcp_config.json");
+    mkdirSync(dirname(file), { recursive: true });
+    writeFileSync(file, "");
+    const report = await connect();
+    expect(report.added).toEqual(["antigravity"]);
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual({ mcpServers: { "plannotator-inbox": { command: SELF[0], args: ["inbox", "mcp"] } } });
+    expect((await connect()).already).toContain("antigravity");
   });
 
   test("a write that changes nothing is skipped (the file is not touched)", () => {
@@ -406,6 +468,61 @@ describe("Pi and OpenCode with Plannotator's extension or plugin: the tool switc
     expect(fake.calls()).toEqual([]);
   });
 
+  test("Hermes Agent with Plannotator's plugin: its tool on, and Hermes's own config set lets the plugin wake its sessions, once", async () => {
+    fake.install("hermes");
+    const plugin = join(fake.home, ".hermes", "plugins", "plannotator");
+    mkdirSync(plugin, { recursive: true });
+    writeFileSync(join(plugin, "plugin.yaml"), readFileSync(join(import.meta.dir, "..", "..", "apps", "hermes-plugin", "plugin.yaml")));
+    const report = await connect();
+    expect(report.added).toEqual(["hermes"]);
+    expect(loadConfig().inboxTool).toEqual({ hermes: true });
+    expect(fake.calls()).toEqual([{ name: "hermes", args: ["config", "set", "plugins.entries.plannotator.allow_gateway_injection", "true"] }]);
+    expect((await connect()).added).toEqual([]);
+    expect(fake.calls()).toHaveLength(1);
+  });
+
+  test("Hermes Agent's wake switch: turned on by the run says which setting and how to undo it; already on, hermes is not run and nothing is said", async () => {
+    fake.install("hermes");
+    const plugin = join(fake.home, ".hermes", "plugins", "plannotator");
+    mkdirSync(plugin, { recursive: true });
+    writeFileSync(join(plugin, "plugin.yaml"), readFileSync(join(import.meta.dir, "..", "..", "apps", "hermes-plugin", "plugin.yaml")));
+    writeFileSync(join(fake.home, ".hermes", "config.yaml"), "plugins:\n  entries:\n    plannotator:\n      allow_gateway_injection: true\n");
+    const already = await connect();
+    expect(already.added).toEqual(["hermes"]);
+    expect(fake.calls()).toEqual([]);
+    expect(formatConnectReport(already).join("\n")).not.toContain("allow_gateway_injection");
+
+    rmSync(join(dataDir, "inbox", "agents.json"), { force: true });
+    writeFileSync(join(fake.home, ".hermes", "config.yaml"), "plugins:\n  entries: {}\n");
+    const changed = await connect();
+    expect(fake.calls()).toHaveLength(1);
+    expect(formatConnectReport(changed)).toContain(
+      "Plannotator turned on Hermes Agent's plugins.entries.plannotator.allow_gateway_injection, so your replies can start a turn in the session that asked. To turn it off: hermes config set plugins.entries.plannotator.allow_gateway_injection false",
+    );
+  });
+
+  test("Hermes Agent without the plugin is left to the person with the one-line install, and hermes is never run", async () => {
+    fake.install("hermes");
+    mkdirSync(join(fake.home, ".hermes"), { recursive: true });
+    const report = await connect();
+    expect(report.manual).toEqual(["hermes"]);
+    expect(report.manual_why).toEqual([{ agent: "hermes", why: "add Plannotator's Hermes Agent plugin (hermes plugins install backnotprop/plannotator/apps/hermes-plugin --enable)" }]);
+    expect(loadConfig().inboxTool).toBeUndefined();
+    expect(fake.calls()).toEqual([]);
+  });
+
+  test("Hermes Agent: a refused config set is reported and tried again on the next run", async () => {
+    fake.install("hermes");
+    const plugin = join(fake.home, ".hermes", "plugins", "plannotator");
+    mkdirSync(plugin, { recursive: true });
+    writeFileSync(join(plugin, "plugin.yaml"), readFileSync(join(import.meta.dir, "..", "..", "apps", "hermes-plugin", "plugin.yaml")));
+    const failed = await connect({ FAKE_AGENT_FAIL: "hermes" });
+    expect(failed.failed.map((entry) => entry.agent)).toEqual(["hermes"]);
+    expect(failed.failed[0]!.reason).toContain("hermes config set plugins.entries.plannotator.allow_gateway_injection true exited with code 3");
+    expect((await connect()).already).toEqual(["hermes"]);
+    expect(fake.calls()).toHaveLength(2);
+  });
+
   test("Cline with Plannotator's plugin installed from npm: inboxTool on for it, and cline is never run", async () => {
     fake.install("cline");
     const pkg = join(fake.home, ".cline", "plugins", "_installed", "npm", "plannotator-cline-1a2b3c", "package", "node_modules", "@plannotator", "cline");
@@ -456,6 +573,28 @@ describe("Pi and OpenCode with Plannotator's extension or plugin: the tool switc
     expect(loadConfig().inboxTool).toBeUndefined();
   });
 
+  test("OpenClaw with Plannotator's plugin from npm: inboxTool on for it, and openclaw is never run", async () => {
+    fake.install("openclaw");
+    const pkg = join(fake.home, ".openclaw", "npm", "projects", "plannotator-openclaw-3f2a", "node_modules", "@plannotator", "openclaw");
+    mkdirSync(pkg, { recursive: true });
+    writeFileSync(join(pkg, "package.json"), JSON.stringify({ name: "@plannotator/openclaw", version: "0.28.61" }));
+    const report = await connect();
+    expect(report.added).toEqual(["openclaw"]);
+    expect(report.manual).toEqual([]);
+    expect(loadConfig().inboxTool).toEqual({ openclaw: true });
+    expect(fake.calls()).toEqual([]);
+  });
+
+  test("OpenClaw without the plugin is left to the person; a ClawHub install under OPENCLAW_STATE_DIR is found", async () => {
+    const state = join(fake.root, "claw-state");
+    mkdirSync(join(state, "extensions", "plannotator"), { recursive: true });
+    expect((await connect({ OPENCLAW_STATE_DIR: state })).manual).toEqual(["openclaw"]);
+    expect(loadConfig().inboxTool).toBeUndefined();
+    writeFileSync(join(state, "extensions", "plannotator", "package.json"), JSON.stringify({ name: "@plannotator/openclaw", version: "0.28.61" }));
+    expect((await connect({ OPENCLAW_STATE_DIR: state })).added).toEqual(["openclaw"]);
+    expect(fake.calls()).toEqual([]);
+  });
+
   test("Claude Code: nothing written; said to be on already", async () => {
     mkdirSync(join(fake.home, ".claude"), { recursive: true });
     writeFileSync(join(fake.home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
@@ -469,6 +608,47 @@ describe("Pi and OpenCode with Plannotator's extension or plugin: the tool switc
   });
 });
 
+describe("an MCP command override (inboxMcpCommand, PLANNOTATOR_INBOX_MCP_COMMAND)", () => {
+  // The failures this guards: an agent connected around the wrapper the person (or the app hosting the Inbox) set,
+  // an entry that runs the wrapper taken for someone else's and never written again, or one uninstall leaves behind.
+  const WRAP = ["/opt/wrap/bin/inbox", "--host", "orca"];
+  const cursorEntry = () => JSON.parse(readFileSync(join(fake.home, ".cursor", "mcp.json"), "utf8")).mcpServers["plannotator-inbox"];
+
+  test("config.json's command is what every connect path writes and records, and uninstall removes it", async () => {
+    saveConfig({ inboxMcpCommand: WRAP });
+    fake.install("codex");
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    const report = await connect();
+    expect(report.added.sort()).toEqual(["codex", "cursor"]);
+    expect(adds()).toEqual([{ name: "codex", args: ["mcp", "add", "plannotator-inbox", "--", ...WRAP] }]);
+    expect(cursorEntry()).toEqual({ command: WRAP[0], args: WRAP.slice(1) });
+    expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: WRAP });
+    expect((await connect()).already.sort()).toEqual(["codex", "cursor"]);
+    expect(adds()).toHaveLength(1);
+
+    const plan = planInboxAgentRemoval(dataDir, environment(), OURS);
+    expect(plan.items).toHaveLength(2);
+    for (const item of plan.items) expect(await item.apply()).toBeNull();
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "absent" });
+    // The file Plannotator created holds nothing else, so it goes with the entry.
+    expect(existsSync(join(fake.home, ".cursor", "mcp.json"))).toBe(false);
+  });
+
+  test("the env var wins over config.json, and an entry already running the override (no record) is found, not foreign", async () => {
+    saveConfig({ inboxMcpCommand: ["/from/config"] });
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    writeFileSync(join(fake.home, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { "plannotator-inbox": { command: WRAP[0], args: WRAP.slice(1) } } }));
+    const report = await connect({ PLANNOTATOR_INBOX_MCP_COMMAND: JSON.stringify(WRAP) });
+    expect(report.foreign).toEqual([]);
+    expect(report.already).toEqual(["cursor"]);
+    expect(readInboxAgents(dataDir).agents.cursor?.state).toBe("found");
+
+    mkdirSync(join(fake.home, ".kiro", "settings"), { recursive: true });
+    await connect({ PLANNOTATOR_INBOX_MCP_COMMAND: JSON.stringify(WRAP) });
+    expect(JSON.parse(readFileSync(join(fake.home, ".kiro", "settings", "mcp.json"), "utf8")).mcpServers["plannotator-inbox"]).toEqual({ command: WRAP[0], args: WRAP.slice(1) });
+  });
+});
+
 describe("later runs", () => {
   test("an agent installed since the first run is connected, and said once as new", async () => {
     fake.install("codex");
@@ -479,6 +659,122 @@ describe("later runs", () => {
     expect(report.added).toEqual(["amp"]);
     expect(formatConnectReport(report)).toEqual(["Connected Amp to the Inbox (new on this computer)."]);
     expect(formatConnectReport(await connect())).toEqual([]);
+  });
+});
+
+describe("an entry Plannotator added, once its command changed", () => {
+  const OLD = ["/old/place/plannotator"];
+  const connectAs = (selfCommand: readonly string[], extra: Partial<Parameters<typeof connectInboxAgents>[0]> = {}) =>
+    connectInboxAgents({ dataDir, selfCommand, environment: environment(), ...extra });
+  const cursorFile = () => join(fake.home, ".cursor", "mcp.json");
+
+  test("is rewritten to this command, through the agent's own CLI or the one key; the rest of the file is kept", async () => {
+    fake.install("codex");
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    writeFileSync(cursorFile(), '{\n  "mcpServers": {\n    "other": { "command": "x" }\n  }\n}\n');
+    await connectAs(OLD);
+    const report = await connectAs(SELF);
+    expect(report.updated).toEqual(["codex", "cursor"]);
+    expect(report.added).toEqual([]);
+    expect(formatConnectReport(report)).toEqual(["The plannotator-inbox entry Plannotator added for Codex and Cursor now runs this Plannotator."]);
+    expect(fake.calls().slice(-2)).toEqual([
+      { name: "codex", args: ["mcp", "remove", "plannotator-inbox"] },
+      { name: "codex", args: ["mcp", "add", "plannotator-inbox", "--", ...OURS] },
+    ]);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "ours", argv: OURS });
+    expect(JSON.parse(readFileSync(cursorFile(), "utf8")).mcpServers).toEqual({ other: { command: "x" }, "plannotator-inbox": { command: SELF[0], args: ["inbox", "mcp"] } });
+    expect(readInboxAgents(dataDir).agents.codex).toMatchObject({ state: "added", command: OURS });
+    expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: OURS });
+    // Uninstall still removes it, the file back to the person's own entries.
+    for (const item of planInboxAgentRemoval(dataDir, environment(), OURS).items) expect(await item.apply()).toBeNull();
+    expect(JSON.parse(readFileSync(cursorFile(), "utf8")).mcpServers).toEqual({ other: { command: "x" } });
+  });
+
+  test("an entry that runs another Plannotator still on disk (a second install) is left alone, so two installs never fight", async () => {
+    // The owner's rule: rewrite only when the old program no longer exists.
+    const second = join(fake.root, "second-install", "plannotator");
+    mkdirSync(dirname(second), { recursive: true });
+    writeFileSync(second, "");
+    fake.install("codex");
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    await connectAs([second]);
+    const cursorBefore = readFileSync(cursorFile(), "utf8");
+    const calls = fake.calls().length;
+    const report = await connectAs(SELF);
+    expect(report.updated).toBeUndefined();
+    expect(fake.calls().slice(calls).filter((call) => call.args[0] === "mcp")).toEqual([]);
+    expect(readFileSync(cursorFile(), "utf8")).toBe(cursorBefore);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "ours", argv: [second, "inbox", "mcp"] });
+    expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: [second, "inbox", "mcp"] });
+  });
+
+  test("an entry that already runs what this run writes is never taken out and added again, even when its program is gone", async () => {
+    fake.install("codex");
+    await connectAs(OLD);
+    const calls = fake.calls().length;
+    const report = await connectAs(OLD);
+    expect(report.updated).toBeUndefined();
+    expect(fake.calls().slice(calls).filter((call) => call.args[0] === "mcp")).toEqual([]);
+  });
+
+  test("with an MCP command override set, a stale entry is rewritten to the override, and then left alone", async () => {
+    const WRAP = ["/opt/wrap/bin/inbox", "--host", "orca"];
+    fake.install("codex");
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    await connectAs(OLD);
+    saveConfig({ inboxMcpCommand: WRAP });
+    const report = await connectAs(SELF);
+    expect(report.updated).toEqual(["codex", "cursor"]);
+    expect(fake.calls().slice(-1)).toEqual([{ name: "codex", args: ["mcp", "add", "plannotator-inbox", "--", ...WRAP] }]);
+    expect(JSON.parse(readFileSync(cursorFile(), "utf8")).mcpServers["plannotator-inbox"]).toEqual({ command: WRAP[0], args: WRAP.slice(1) });
+    expect(readInboxAgents(dataDir).agents.cursor).toMatchObject({ state: "added", command: WRAP });
+    // The override's own program is not on disk either, but the entry already runs it: never taken out again.
+    const calls = fake.calls().length;
+    expect((await connectAs(SELF)).updated).toBeUndefined();
+    expect(fake.calls().slice(calls).filter((call) => call.args[0] === "mcp")).toEqual([]);
+  });
+
+  test("an entry the person made or changed (even to run another plannotator) is never rewritten", async () => {
+    mkdirSync(join(fake.home, ".cursor"), { recursive: true });
+    // Kiro's entry was there first: found, so the person's.
+    const kiro = join(fake.home, ".kiro", "settings", "mcp.json");
+    mkdirSync(dirname(kiro), { recursive: true });
+    const found = JSON.stringify({ mcpServers: { "plannotator-inbox": { command: "/usr/local/bin/plannotator", args: ["inbox", "mcp"] } } });
+    writeFileSync(kiro, found);
+    await connectAs(OLD);
+    expect(readInboxAgents(dataDir).agents.cursor?.state).toBe("added");
+    // Cursor's, added by Plannotator, then changed by hand.
+    const changed = JSON.stringify({ mcpServers: { "plannotator-inbox": { command: "/home/me/bin/plannotator", args: ["inbox", "mcp"] } } });
+    writeFileSync(cursorFile(), changed);
+    const report = await connectAs(SELF);
+    expect(report.updated).toBeUndefined();
+    expect(readFileSync(cursorFile(), "utf8")).toBe(changed);
+    expect(readFileSync(kiro, "utf8")).toBe(found);
+    expect(readInboxAgents(dataDir).agents.kiro?.state).toBe("found");
+  });
+
+  test("a rewrite whose new entry does not land forgets the record, so the next run adds it", async () => {
+    fake.install("codex");
+    await connectAs(OLD);
+    const e = environment();
+    const failingAdd: AgentEnvironment = { ...e, run: (argv, options) => (argv.includes("add") ? Promise.resolve({ exitCode: 3, timedOut: false, stdout: "", stderr: "no" }) : e.run(argv, options)) };
+    const report = await connectInboxAgents({ dataDir, selfCommand: SELF, environment: failingAdd });
+    expect(report.failed.map((failure) => failure.agent)).toEqual(["codex"]);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "absent" });
+    expect(readInboxAgents(dataDir).agents.codex).toBeUndefined();
+    expect((await connectAs(SELF)).added).toEqual(["codex"]);
+    expect(readCodexEntry(join(fake.home, ".codex", "config.toml"))).toEqual({ kind: "ours", argv: OURS });
+  });
+
+  test("`except`: those agents are left alone, neither connected nor rewritten", async () => {
+    fake.install("codex", "amp");
+    expect((await connectAs(OLD, { except: ["codex"] })).added).toEqual(["amp"]);
+    expect(readInboxAgents(dataDir).agents.codex).toBeUndefined();
+    expect(fake.calls().filter((call) => call.name === "codex" && call.args[0] === "mcp")).toEqual([]);
+    const report = await connectAs(SELF, { except: ["amp"] });
+    expect(report.added).toEqual(["codex"]);
+    expect(report.updated).toBeUndefined();
+    expect(readInboxAgents(dataDir).agents.amp).toMatchObject({ state: "added", command: [...OLD, "inbox", "mcp"] });
   });
 });
 

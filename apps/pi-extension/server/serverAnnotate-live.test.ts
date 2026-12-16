@@ -88,8 +88,6 @@ describe("pi annotate server: live app mode (annotate-app)", () => {
 			expect(plan.previousPlan).toBeUndefined();
 			expect(plan.versionInfo).toBeUndefined();
 			expect(plan.diffCurrent).toBeUndefined();
-			// Agent terminal stays unavailable for live sessions.
-			expect((plan.agentTerminal as { enabled: boolean }).enabled).toBe(false);
 
 			// The proxy serves the composed bridge body: config prelude with the
 			// session token and both editor origin forms (localhost first), then
@@ -214,7 +212,7 @@ describe("pi annotate server: live app mode (annotate-app)", () => {
 
 		async function loadDraft(server: { url: string }): Promise<{ feedback?: string } | null> {
 			const res = await fetch(`${server.url}/api/draft`);
-			if (res.status === 404) return null;
+			if (res.status === 204) return null;
 			expect(res.status).toBe(200);
 			return (await res.json()) as { feedback?: string };
 		}

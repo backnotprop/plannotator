@@ -8,7 +8,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { forgeRefKey, forgeRefLabel, parseForgeRefUrl } from "@plannotator/core/forge-ref-card";
+import { forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
 import { forgeRefLinks } from "@plannotator/core/forge-refs";
 import {
   createRefCards,
@@ -212,7 +212,8 @@ describe("parsing", () => {
     expect(d).toMatchObject({ platform: "gitlab", kind: "pull", number: 7, repo: "acme/sub/tools", state: "draft", comments: 2, linked: [] });
     expect(d.pull).toMatchObject({ base: "main", head: "fast", additions: 40, deletions: 5, files: 4, review: "review_required", checks: { state: "failure", passed: 2, failed: 1, total: 3 } });
     expect(d.author?.avatarUrl).toBe("https://gitlab.com/uploads/-/system/user/avatar/1/a.png");
-    expect(d.assignees[0].avatarUrl).toBe("https://secure.gravatar.com/avatar/abc?s=80");
+    // A photo at Gravatar is never fetched (the card draws the initial).
+    expect(d.assignees[0].avatarUrl).toBeNull();
     expect(d.lastComment).toMatchObject({ body: "Please rebase", author: { login: "rev", avatarUrl: null } });
     expect(d.labels).toEqual([{ name: "ci", color: "6699cc" }]);
     const merged = parseGitlabRefAnswer(JSON.stringify(gitlabMR({ state: "merged", draft: false, approved: true, detailedMergeStatus: "NOT_OPEN", headPipeline: { status: "SUCCESS", jobs: { nodes: [] } } })), "gitlab.com", "pull");
@@ -375,10 +376,10 @@ describe("fetching", () => {
     expect(self.args.find((s) => s.startsWith("query="))).toContain("issue(iid: $iid)");
   });
 
-  test("an unknown host is never fetched; the CLI missing reads quietly", async () => {
+  test("an unknown host is never fetched; the CLI missing says so, on a self-managed host too", async () => {
     const r = runner(() => err("", 127));
     const cards = createRefCards({ run: r.run });
-    expect(await cards.get("https://github.acme.dev/acme/widgets/pull/1")).toMatchObject({ ok: false, error: "unsupported" });
+    expect(await cards.get("https://github.acme.dev/acme/widgets/pull/1")).toMatchObject({ ok: false, error: "cli_missing", problem: { code: "tool.missing" } });
     expect(await cards.get("https://example.com/acme/widgets/pull/1")).toBeNull();
     expect(r.queries()).toHaveLength(0);
     expect(await cards.get(PR_URL)).toMatchObject({ ok: false, error: "cli_missing" });
@@ -409,8 +410,9 @@ describe("fetching", () => {
     // A host gh is signed in to (GitHub Enterprise) is fetched, with --hostname.
     expect(await cards.get("https://github.acme.dev/acme/widgets/pull/12")).toMatchObject({ ok: true });
     expect(r.queries()[0].args.slice(0, 4)).toEqual(["api", "graphql", "--hostname", "github.acme.dev"]);
-    // The signed-in hosts are read once per CLI, not per hover.
-    expect(r.calls.filter((c) => c.args[0] === "auth").map((c) => c.cli).sort()).toEqual(["gh", "glab"]);
+    // The signed-in hosts are read once per CLI, not per hover (glab's `--all` named no host, so it was asked once more
+    // without it, as a glab without the flag is).
+    expect(r.calls.filter((c) => c.args[0] === "auth").map((c) => [c.cli, ...c.args].join(" ")).sort()).toEqual(["gh auth status --json hosts", "glab auth status", "glab auth status --all"]);
   });
 
   test("gh's JSON: an account with no state, or a state other than success, does not make its host signed in", async () => {
@@ -485,6 +487,100 @@ describe("fetching", () => {
     expect(r.queries()[0].args).toContain("repo=2048");
     expect(r.queries()[1].args).toContain("owner=true");
     expect(r.queries()[1].args).toContain("repo=null");
+  });
+});
+
+describe("Bitbucket Cloud", () => {
+  const BB_URL = "https://bitbucket.org/acme/widgets/pull-requests/3";
+
+  function bitbucketCard(): ForgeRefCardData {
+    return {
+      platform: "bitbucket",
+      kind: "pull",
+      repo: "acme/widgets",
+      number: 3,
+      url: BB_URL,
+      title: "Ship it",
+      state: "open",
+      author: { login: "Ada", avatarUrl: "https://avatar-management--avatars.us-west-2.prod.public.atl-paas.net/0/a/128" },
+      createdAt: "2026-10-01T00:00:00Z",
+      updatedAt: "2026-10-02T00:00:00Z",
+      closedAt: null,
+      labels: [],
+      assignees: [],
+      comments: 0,
+      body: "",
+      bodyCut: false,
+      lastComment: null,
+      linked: [],
+      pull: { base: "main", head: "feat", additions: 1, deletions: 0, files: 1, review: null, checks: null },
+    };
+  }
+
+  test("links parse: pull requests and issues numbered apart, a look-alike host is no forge", () => {
+    expect(parseForgeRefUrl(`${BB_URL}/diff`)).toMatchObject({ platform: "bitbucket", host: "bitbucket.org", owner: "acme", repo: "widgets", number: 3, kind: "pull" });
+    const issue = parseForgeRefUrl("https://bitbucket.org/acme/widgets/issues/3")!;
+    expect(issue).toMatchObject({ platform: "bitbucket", kind: "issue" });
+    expect(forgeRefKey(issue)).not.toBe(forgeRefKey(parseForgeRefUrl(BB_URL)!));
+    expect(forgeRefLabel(parseForgeRefUrl(BB_URL)!)).toBe("#3");
+    for (const bad of ["https://bitbucket.org-evil.example/a/b/pull-requests/1", "https://bitbucket.org.evil.example/a/b/pull-requests/1", "https://bitbucket.org/a/b/pull/1"]) {
+      expect(parseForgeRefUrl(bad)).toBeNull();
+    }
+  });
+
+  test("a pull request is read once through the reader, no CLI runs, and its avatar is inlined", async () => {
+    const r = runner(() => ok(githubPR()));
+    const reads: unknown[] = [];
+    const cards = createRefCards({
+      run: r.run,
+      avatar: async () => "data:image/png;base64,AA==",
+      bitbucket: async (ref) => {
+        reads.push(ref);
+        return bitbucketCard();
+      },
+    });
+    const [a, b] = await Promise.all([cards.get(BB_URL), cards.get(`${BB_URL}/commits`)]);
+    expect(a).toEqual(b);
+    if (!a?.ok) throw new Error("expected data");
+    expect(a.data.author?.avatarUrl).toBe("data:image/png;base64,AA==");
+    expect(reads).toEqual([{ workspace: "acme", repo: "widgets", number: 3 }]);
+    expect(r.calls).toHaveLength(0);
+  });
+
+  test("without a reader, and for an issue, the answer is unsupported and nothing runs", async () => {
+    const r = runner(() => ok(githubPR()));
+    let reads = 0;
+    const withReader = createRefCards({ run: r.run, avatar: async () => null, bitbucket: async () => (reads++, bitbucketCard()) });
+    expect(await withReader.get("https://bitbucket.org/acme/widgets/issues/3")).toMatchObject({ ok: false, error: "unsupported" });
+    expect(reads).toBe(0);
+    const without = createRefCards({ run: r.run, avatar: async () => null });
+    expect(await without.get(BB_URL)).toMatchObject({ ok: false, error: "unsupported" });
+    expect(r.calls).toHaveLength(0);
+  });
+
+  test("failures read quietly: no token or a rejected one is signed out, a hidden PR is not found, a 429 pauses the host", async () => {
+    let now = 1_000;
+    let status = 401;
+    let reads = 0;
+    const cards = createRefCards({
+      run: runner(() => ok(githubPR())).run,
+      now: () => now,
+      avatar: async () => null,
+      bitbucket: async () => {
+        reads++;
+        throw Object.assign(new Error("no"), { status });
+      },
+    });
+    expect(await cards.get(BB_URL)).toMatchObject({ error: "signed_out" });
+    status = 404;
+    now += REF_FAILURE_MS + 1;
+    expect(await cards.get(BB_URL)).toMatchObject({ error: "not_found" });
+    status = 429;
+    now += REF_FAILURE_MS + 1;
+    expect(await cards.get(BB_URL)).toMatchObject({ error: "rate_limited" });
+    const before = reads;
+    expect(await cards.get("https://bitbucket.org/acme/widgets/pull-requests/4")).toMatchObject({ error: "rate_limited" });
+    expect(reads).toBe(before);
   });
 });
 

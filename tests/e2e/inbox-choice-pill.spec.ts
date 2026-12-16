@@ -5,13 +5,13 @@
  * in a real browser against the compiled binary: an agent asks two questions through
  * `plannotator inbox mcp` (a picture choice whose text holds a second image and inline
  * code, and a plain choice with inline code), and the image and the code keep ui's 4px
- * radius while each Recommended tag keeps its pill.
+ * radius. The picture tile keeps its pill and the text row has a flat recommendation below its label.
  *
  * Screenshots land in PLANNOTATOR_CHOICE_PILL_SHOTS (default .local/proof/choice-pill/).
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { deflateSync } from 'node:zlib';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -90,7 +90,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-choice-pill-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   url = started.stdout.trim();
@@ -117,7 +117,7 @@ test.afterAll(async () => {
 
 const radius = (el: Element) => getComputedStyle(el).borderTopLeftRadius;
 
-test('an image and inline code in a choice keep 4px; the Recommended tag keeps its pill', async () => {
+test('an image and inline code in a choice keep 4px; only the tile keeps a recommendation pill', async () => {
   const sent = await claude.send({ project_path: project, subject: 'Choice radii', body: BODY }, { wakes: true });
   await page.goto(`${url}#thread=${sent.thread_id as string}`);
   const cards = page.locator('section.ib-pane fieldset.question-block');
@@ -134,13 +134,17 @@ test('an image and inline code in a choice keep 4px; the Recommended tag keeps i
   expect(await tile.locator('[data-question-part="choice"] code').evaluate(radius)).toBe('4px');
   expect(await cards.nth(1).locator('[data-question-part="choice"] code').first().evaluate(radius)).toBe('4px');
 
-  // Both Recommended tags: the pill (Soft card on) and the tag's letter spacing, as before.
-  for (const tag of [tile.locator('[data-question-tag="rec"]'), cards.nth(1).locator('[data-question-part="choice"] [data-question-tag="rec"]')]) {
-    await expect(tag).toHaveText('Recommended');
-    expect(await tag.evaluate(radius)).toBe('999px');
-  }
-  // The eyebrow's Open tag keeps its own rule's pill, unchanged.
-  const open = cards.nth(1).locator('[data-question-tag="open"]');
-  await expect(open).toHaveText('Open');
-  expect(await open.evaluate(radius)).toBe('999px');
+  const tileTag = tile.locator('[data-question-tag="rec"]');
+  await expect(tileTag).toHaveText('Recommended');
+  expect(await tileTag.evaluate(radius)).toBe('999px');
+
+  // A recommendation without a reason still names its radio, on a separate line below the choice.
+  const plain = cards.nth(1).locator('[data-question-part="choice"]:has([data-question-recommendation])');
+  const cue = plain.locator('[data-question-recommendation]');
+  await expect(cue).toHaveText('Recommended');
+  await expect(cards.nth(1).getByRole('radio', { name: /npm ci.*Recommended/ })).toBeVisible();
+  expect(await cue.evaluate(radius)).toBe('0px');
+  expect(await plain.evaluate((el) => el.querySelector('code')!.getBoundingClientRect().bottom <=
+    el.querySelector('[data-question-recommendation]')!.getBoundingClientRect().top)).toBe(true);
+  await expect(cards.nth(1).locator('[data-question-heading] [data-question-tag="open"]')).toBeVisible();
 });

@@ -4,7 +4,8 @@
  * a scratch HOME (tests/helpers/fake-agents.ts). `--background` (what agents
  * run) never connects; a person's `plannotator inbox` does, whether it starts
  * the Inbox or finds one an agent started; a later run connects an agent
- * installed since and says so once; PLANNOTATOR_INBOX_CONNECT=0 skips it.
+ * installed since and says so once; PLANNOTATOR_INBOX_CONNECT=0 and
+ * --no-connect skip it.
  */
 import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, writeFileSync } from "node:fs";
@@ -14,7 +15,8 @@ import { INBOX_NOTE_START } from "@plannotator/server/inbox-agent-notes";
 import { createFakeAgents, type FakeAgents } from "../../../tests/helpers/fake-agents";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { savedConfig } from "../../../tests/helpers/saved-config";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 
 const entry = resolve(import.meta.dir, "index.ts");
 let stubs: string[] = [];
@@ -31,12 +33,17 @@ afterEach(async () => {
     if (running) started.push({ entry: running, root: world.root });
   }
   await stopProvenInboxes(started.splice(0));
-  for (const world of worlds.splice(0)) world.remove();
-});
+  for (const world of worlds.splice(0)) {
+    // And any no registry names: the person's `inbox --no-open` that never wrote one.
+    await stopInboxesUnder(world.root);
+    world.remove();
+  }
+}, 30_000);
 
 function world(): FakeAgents {
   const w = createFakeAgents("plannotator-connect-cli-");
   worlds.push(w);
+  stopInboxesUnderWhenGone(w.root);
   return w;
 }
 
@@ -121,6 +128,25 @@ test("a person's run that starts the Inbox connects once it listens; PLANNOTATOR
   expect(adds(w)).toEqual(["codex"]);
 }, 60_000);
 
+test("--no-connect (Plannotator Desktop's start) serves the Inbox and connects nothing; a typed run still connects", async () => {
+  const w = world();
+  w.install("codex");
+  const dataDir = join(w.home, ".plannotator");
+  const proc = Bun.spawn([process.execPath, "run", entry, "inbox", "--no-open", "--no-connect"], { cwd: w.root, env: envOf(w), stdout: "ignore", stderr: "ignore", stdin: "ignore" });
+  const deadline = Date.now() + 30_000;
+  while (!inboxEntryOf(dataDir) && Date.now() < deadline) await Bun.sleep(100);
+  expect(inboxEntryOf(dataDir)).not.toBeNull();
+  // Long enough for a connect run that started once the Inbox listened to have called the fake agent.
+  await Bun.sleep(1_500);
+  expect(proc.exitCode).toBeNull();
+  expect(w.calls()).toEqual([]);
+
+  const typed = await cli(w, ["inbox", "--no-open"]);
+  expect(typed.code).toBe(0);
+  expect(typed.stderr).toContain("Connected Codex to the Inbox.");
+  expect(adds(w)).toEqual(["codex"]);
+}, 60_000);
+
 test("an older Inbox's detached start (its Restart into this binary: only the lock marker, no terminal) never connects", async () => {
   // What 0.28.17's Restart, --background and connections spawn: `inbox
   // --no-open` with PLANNOTATOR_INBOX_LOCK_HELD=1 and no PLANNOTATOR_INBOX_DETACHED,
@@ -182,7 +208,7 @@ test("plannotator inbox --notes adds only the notes named, starts nothing, and a
   expect(existsSync(join(w.home, ".pi"))).toBe(false);
   expect(existsSync(join(w.home, ".cursor"))).toBe(false);
   expect(existsSync(join(w.home, ".plannotator", "inbox", "inbox.json"))).toBe(false);
-  expect(JSON.parse(readFileSync(join(w.home, ".plannotator", "config.json"), "utf8")).inboxAgentNotes).toEqual({ offered: true, asked: ["codex", "gemini", "cursor"] });
+  expect(savedConfig(join(w.home, ".plannotator")).inboxAgentNotes).toEqual({ offered: true, asked: ["codex", "gemini", "cursor"] });
 
   const bad = await cli(w, ["inbox", "--notes", "vscode"]);
   expect(bad.code).toBe(1);

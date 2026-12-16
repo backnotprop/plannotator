@@ -1,0 +1,191 @@
+/* Native diagram files share DiagramCanvas's camera. Its UI is drawn in screen pixels over the measured SVG. */
+.ndr {
+  position: relative;
+  isolation: isolate;
+  container-type: inline-size;
+  width: 100%;
+  min-width: 0;
+  overflow: hidden;
+  background: var(--background);
+  color: var(--foreground);
+  font-family: var(--font-sans);
+}
+@layer components {
+  .ndr { height: 100%; }
+  .ndr-inline { height: clamp(18rem, 54vh, 38rem); }
+}
+.ndr-surface { position: absolute; inset: 0; }
+.ndr-status { padding: 1rem; font-size: 13px; overflow-wrap: anywhere; }
+.ndr [data-diagram-canvas]:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* A part is a thing to press (pointer); empty canvas is a thing to hold (grab, the canvas's own); a pan holds it everywhere. */
+.ndr [data-native-hit] { cursor: pointer; }
+.ndr [data-panning] [data-native-hit] { cursor: grabbing; }
+/* Under a mouse, the part under the pointer takes a faint tint at once: paint only, no border, nothing moves. Not
+   while panning, not on the part already lit, and never on touch (a tap would leave it stuck). */
+@media (hover: hover) {
+  .ndr [data-diagram-canvas]:not([data-panning]) [data-native-hit]:not([data-selected], [data-native-ref-badge]):hover > rect {
+    fill: color-mix(in srgb, var(--primary) 7%, transparent);
+  }
+}
+.ndr [data-selected] rect { fill: color-mix(in srgb, var(--primary) 5%, transparent); stroke: var(--primary); stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.ndr [data-selected] polyline { stroke: color-mix(in srgb, var(--primary) 50%, transparent); stroke-width: 5px; }
+/* A moving camera carries this layer with one transform (from its top-left) until the next render places its targets. */
+.ndr-targets { position: absolute; inset: 0; pointer-events: none; transform-origin: 0 0; }
+.ndr-key-hit { position: absolute; padding: 0; border: none; border-radius: 5px; background: transparent; pointer-events: none; }
+.ndr-key-hit:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ndr [data-native-ref-badge] { color: var(--primary); cursor: pointer; }
+.ndr [data-native-ref-badge] rect { fill: color-mix(in srgb, var(--primary) 12%, var(--card)); }
+.ndr [data-native-ref-badge] text { fill: currentColor; font: 600 11px var(--font-sans); font-variant-numeric: tabular-nums; }
+/* Zoomed out (REF_DOT_SCALE), a 6 px dot: the badge's count would be wider than the part's words. */
+.ndr [data-native-ref-dot] circle { fill: var(--primary); stroke: var(--card); stroke-width: 1.5px; }
+.ndr-bubble { position: absolute; z-index: 2; display: grid; place-items: center; width: 25px; height: 25px; padding: 0; transform: translate(-50%, -50%); border: 0; background: transparent; cursor: pointer; }
+/* Two parts' pins can overlap at an edge at Fit: the pin under the pointer, in focus or open comes to the top, still under the note (20) and the controls (10). */
+.ndr-bubble:hover, .ndr-bubble:focus-visible, .ndr-bubble[aria-expanded=true], .ndr-bubble[aria-pressed=true] { z-index: 3; }
+.ndr-bubble::before { content: ""; position: absolute; inset: -3px; }
+.ndr-bubble svg { position: absolute; inset: 0; width: 100%; height: 100%; filter: drop-shadow(0 1px 3px rgb(0 0 0 / .3)); }
+.ndr-bubble path { fill: var(--annotation-comment, var(--primary)); stroke: white; stroke-width: 1.65; }
+/* Host-owned notes (`notes="host"`): no note opens, so the selected comment's pin is outlined in the text colour. */
+.ndr-bubble[aria-pressed=true] path { stroke: var(--foreground); stroke-width: 2.4; }
+.ndr-bubble span { position: relative; transform: translate(-.5px, -1.5px); color: white; font: 700 10px/1 system-ui, sans-serif; }
+/* A drawing that continues past the frame's top or bottom fades out there, under the pins and the controls. */
+.ndr-more { position: absolute; left: 0; right: 0; z-index: 1; height: 56px; pointer-events: none; }
+.ndr-more[data-native-more=below] { bottom: 0; background: linear-gradient(to bottom, transparent, var(--background)); }
+.ndr-more[data-native-more=above] { top: 0; background: linear-gradient(to top, transparent, var(--background)); }
+.ndr [data-diagram-zoom-strip], .ndr .ndr-ask-button {
+  position: absolute;
+  bottom: max(8px, env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  height: 28px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  box-shadow: 0 1px 4px rgb(0 0 0 / .06);
+}
+.ndr [data-diagram-zoom-strip] { left: max(8px, env(safe-area-inset-left)); right: auto; padding: 1px; gap: 0; transition: opacity 120ms ease-out; }
+.ndr [data-diagram-zoom-strip] button { min-width: 24px; width: auto; height: 24px; border-radius: 6px; }
+.ndr [data-diagram-zoom-strip] button:not(:has(span)) { width: 24px; padding: 0; }
+.ndr [data-diagram-zoom-strip] svg { width: 14px; height: 14px; }
+.ndr [data-diagram-zoom-strip] span { font-size: 11px; }
+/* At rest under a mouse the drawing stands alone: the strip shows while the pointer is over the frame or the keyboard is in it (useFrameChrome). */
+/* Hidden, it takes no pointer (a tap there reaches the drawing, not an unseen button); the keyboard still reaches it, and shows it. */
+.ndr-surface[data-chrome=rest] [data-diagram-zoom-strip] { opacity: 0; pointer-events: none; }
+.ndr-surface[data-chrome=rest] [data-diagram-zoom-strip]:focus-within { opacity: 1; pointer-events: auto; }
+@media (prefers-reduced-motion: reduce) { .ndr [data-diagram-zoom-strip] { transition: none; } }
+.ndr .ndr-ask-button { right: max(8px, env(safe-area-inset-right)); z-index: 10; gap: 5px; padding: 0 9px; font-size: 12px; }
+.ndr .ndr-ask-button svg { width: 14px; height: 14px; }
+.ndr-card {
+  position: absolute;
+  z-index: 20;
+  box-sizing: border-box;
+  width: min(280px, calc(100% - 16px));
+  max-height: calc(100% - 16px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  user-select: text;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: 0 12px 36px -8px rgb(0 0 0 / .22), 0 2px 6px rgb(0 0 0 / .08);
+  font-size: 13px;
+  line-height: 1.45;
+  cursor: default;
+}
+.ndr-card[data-pinned][data-mode=references] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent), 0 12px 36px -8px rgb(0 0 0 / .22); }
+.ndr-card-head { padding: 10px 36px 10px 12px; overflow-wrap: anywhere; user-select: none; }
+.ndr-card[data-pinned] .ndr-card-head { cursor: grab; touch-action: none; }
+.ndr-ends, .ndr-note-heading { color: var(--muted-foreground); font-size: 11.5px; }
+.ndr-summary { margin: 3px 0 0; font-size: 12.5px; line-height: 1.5; }
+.ndr-card-head strong { display: block; font-size: 13.5px; font-weight: 600; }
+.ndr .ndr-close { position: absolute; right: 6px; top: 6px; width: 28px; height: 28px; color: var(--muted-foreground); }
+.ndr-references, .ndr-actions, .ndr-editor-actions { border-top: 1px solid var(--border); }
+.ndr-references { padding: 8px 12px 10px; overflow-wrap: anywhere; }
+.ndr-references ul { list-style: none; margin: -3px -5px 10px; padding: 0 0 8px; border-bottom: 1px solid var(--border); }
+.ndr-references li { margin: 0; padding: 0; }
+.ndr-references li button, .ndr-reference-title, .ndr-link, .ndr-file-actions, .ndr-actions, .ndr-note-heading, .ndr-ask-context { display: flex; align-items: center; gap: 7px; }
+.ndr-references svg, .ndr-ask-context svg { flex-shrink: 0; }
+.ndr-references li button { width: 100%; min-height: 30px; padding: 4px 6px; border-radius: 7px; text-align: start; }
+.ndr-references li button[aria-current=true] { color: var(--primary); background: color-mix(in srgb, var(--primary) 9%, transparent); }
+.ndr-reference-title { font-size: 13px; font-weight: 600; }
+.ndr-file-path { margin-top: 6px; font: 11.5px/1.5 var(--font-mono); }
+.ndr-link { width: fit-content; margin-top: 5px; color: var(--primary); font-size: 12px; }
+.ndr-file-actions { justify-content: space-between; margin-top: 8px; color: var(--muted-foreground); font-size: 11.5px; }
+.ndr-file-actions:empty { display: none; }
+.ndr-actions { gap: 2px; padding: 4px 6px; }
+.ndr .ndr-icon-action { width: 28px; height: 28px; color: var(--muted-foreground); }
+.ndr .ndr-icon-action:hover { color: var(--foreground); }
+.ndr .ndr-icon-action svg { width: 15px; height: 15px; }
+/* compactCard: a popover about a tooltip's size. Title on one line, references as links, actions as icons. */
+.ndr-card[data-compact] { width: max-content; min-width: 0; max-width: min(260px, calc(100% - 16px)); border-radius: 8px; box-shadow: 0 4px 16px -4px rgb(0 0 0 / .18), 0 1px 3px rgb(0 0 0 / .08); }
+.ndr-card[data-compact][data-pinned] { box-shadow: 0 0 0 1px color-mix(in srgb, var(--primary) 30%, transparent), 0 4px 16px -4px rgb(0 0 0 / .18); }
+.ndr-compact { display: grid; gap: 2px; padding: 3px 4px 3px 10px; }
+.ndr-compact-row { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.ndr-compact-title { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 12.5px; font-weight: 600; line-height: 18px; }.ndr-compact-refs { display: grid; gap: 2px; margin: 0; padding: 0 6px 4px 0; list-style: none; }
+.ndr-compact-refs .ndr-link { max-width: 100%; margin: 0; padding: 0; border: 0; background: none; cursor: pointer; font: 500 12px/18px var(--font-sans); text-decoration: none; }
+.ndr-compact-refs .ndr-link:hover { text-decoration: underline; }
+.ndr-compact-refs span.ndr-link { color: var(--muted-foreground); cursor: default; }
+.ndr-compact-refs .ndr-link span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ndr-compact-refs .ndr-link svg { flex: none; width: 13px; height: 13px; }
+.ndr-compact-actions { display: flex; flex: none; align-items: center; gap: 0; }
+.ndr-compact-actions .ndr-icon-action { width: 26px; height: 26px; }
+/* Under a finger the compact card's icons and links get the old card's 44px hit area; the icons keep their size. */
+@media (any-pointer: coarse) {
+  .ndr-compact-actions .ndr-icon-action, .ndr-compact-refs .ndr-link { min-width: 44px; min-height: 44px; }
+}
+/* poster: the whole drawing as one picture that opens it large. */
+.ndr.ndr-poster-frame { height: auto; min-height: 0; max-height: none; }
+.ndr .ndr-poster { display: block; width: 100%; padding: 0; border: 0; border-radius: inherit; background: transparent; cursor: pointer; }
+.ndr .ndr-poster:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ndr .ndr-poster img { display: block; width: 100%; height: auto; max-height: min(65vh, 32rem); object-fit: contain; pointer-events: none; user-select: none; }
+/* The comment editor: as compact as the app's comment card (comment-card.css): words first, one row of buttons, no rule between. */
+.ndr-editor textarea { display: block; box-sizing: border-box; width: 100%; min-height: 44px; max-height: 30dvh; margin: 0; padding: 10px 12px 2px; border: 0; border-radius: 0; background: transparent; color: var(--foreground); outline-offset: -2px; resize: none; font: 14px/1.5 var(--font-sans); }
+.ndr-editor-actions { display: flex; justify-content: flex-end; align-items: center; gap: 6px; padding: 4px 8px 8px; }
+.ndr-card .ndr-editor-actions { border-top: 0; }
+.ndr-editor-lead { display: flex; align-items: center; gap: 0; margin-right: auto; }
+.ndr-error { padding: 0 12px 8px; font-size: 12px; color: var(--destructive); }
+.ndr-saved { padding: 12px 38px 12px 14px; }
+.ndr-saved p { margin: 5px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
+.ndr-note-heading button { color: var(--primary); }
+.ndr-ask {
+  position: absolute;
+  z-index: 30;
+  inset: 0 0 0 auto;
+  width: min(400px, 94%);
+  display: flex;
+  flex-direction: column;
+  user-select: text;
+  border-left: 1px solid var(--border);
+  background: var(--card);
+  box-shadow: -8px 0 32px rgb(0 0 0 / .07);
+  cursor: default;
+}
+.ndr-ask header { position: relative; display: flex; align-items: center; min-height: 54px; padding-inline: 20px 46px; border-bottom: 1px solid var(--border); }
+.ndr-ask header .ndr-close { top: 10px; right: 10px; width: 34px; height: 34px; }
+.ndr-ask-context { align-items: flex-start; flex: 1; min-height: 0; overflow: auto; padding: 16px 20px; font-size: 13px; font-weight: 550; overflow-wrap: anywhere; }
+.ndr-ask-context svg { margin-top: 2px; }
+.ndr-ask .ndr-editor { margin: 12px; border: 1px solid var(--border); border-radius: 12px; overflow: auto; }
+.ndr-ask .ndr-editor-actions { border: 0; }
+.ndr-ask [data-ask-destination=side] .ndr-editor-actions button { width: 32px; height: 32px; border-radius: 50%; }
+@container (max-width: 640px) {
+  .ndr .ndr-card[data-positioned-note] { width: calc(100% - 16px); max-height: calc(100% - 16px); }
+  .ndr .ndr-card:not([data-positioned-note]) { inset: auto 8px max(8px, env(safe-area-inset-bottom)) !important; width: auto; max-height: calc(100% - 16px); }
+  .ndr [data-diagram-zoom-strip], .ndr .ndr-ask-button { height: 46px; bottom: max(10px, env(safe-area-inset-bottom)); }
+  .ndr [data-diagram-zoom-strip] { left: 10px; }
+  .ndr .ndr-ask-button { right: 10px; }
+  .ndr [data-diagram-zoom-strip] button, .ndr-actions button, .ndr-editor-actions button,
+  .ndr-compact-actions .ndr-icon-action, .ndr-compact-refs .ndr-link { min-width: 44px; min-height: 44px; }
+  .ndr .ndr-close { width: 40px; height: 40px; top: 1px; right: 1px; }
+  .ndr-editor textarea { font-size: 16px; }
+}
+
+.ndr-expanded { display: flex; flex: 1; min-height: 0; container-type: inline-size; }
+.ndr-expanded-file { display: flex; min-height: 0; width: clamp(310px, 42%, 760px); border-left: 1px solid var(--border); background: var(--background); }
+@container (max-width: 640px) {
+  .ndr-expanded-file { position: absolute; inset: 0; z-index: 12; width: 100%; }
+}
+/* A host's own column beside the drawing (`renderExpandedAside`): right of the canvas, under it in a narrow window. */
+.ndr-expanded-aside { flex: none; width: 320px; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border-left: 1px solid var(--border); background: var(--background); }
+@media (max-width: 640px) {
+  .ndr-expanded-with-aside { flex-direction: column; }
+  .ndr-expanded-with-aside .ndr-expanded-aside { width: auto; max-height: 45%; border-left: 0; border-top: 1px solid var(--border); }
+}

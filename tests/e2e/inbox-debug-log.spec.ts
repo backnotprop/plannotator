@@ -14,7 +14,7 @@
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-debug-log.spec.ts`.
  */
 
-import { expect, test, devices, type Browser, type Page } from '@playwright/test';
+import { expect, HELD_DRIFT_OFF, test, devices, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import net from 'node:net';
@@ -95,6 +95,7 @@ async function inbox(name: string, debug: boolean) {
   const env = {
     PATH: process.env.PATH ?? '',
     HOME: root,
+    PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -139,20 +140,31 @@ async function open(browser: Browser, world: Awaited<ReturnType<typeof inbox>>, 
   return { thread: sent.thread_id as string, page };
 }
 
-async function pick(page: Page, count: number, from = 0): Promise<void> {
+/**
+ * `saved`: wait for the server's answer to each pick. It adds the card's "Picked … · in your draft" line, which moves
+ * the cards below; a press on the next card while they move can miss. A pick the link cuts never gets that answer.
+ */
+async function pick(page: Page, count: number, from = 0, saved = true): Promise<void> {
   const cards = page.locator('fieldset[data-question-key]');
   for (let i = from; i < from + count; i += 1) {
     await cards.nth(i).locator('[data-question-option]').filter({ hasText: 'Yes' }).click();
     await expect(cards.nth(i).locator('input:checked')).toHaveCount(1);
+    if (saved) await expect(cards.nth(i).locator('[data-question-host-footer]')).toContainText('Picked');
   }
 }
 
+/**
+ * The file's whole lines. The server writes while this reads, so the last line may be cut off (no newline yet): it is
+ * left for the next read. Every whole line must be JSON: a malformed one still throws.
+ */
 const logOf = (dataDir: string): Line[] => {
   const path = join(dataDir, 'inbox', 'debug.log');
   if (!existsSync(path)) return [];
-  return readFileSync(path, 'utf8')
-    .trim()
+  const text = readFileSync(path, 'utf8');
+  return text
+    .slice(0, text.lastIndexOf('\n') + 1)
     .split('\n')
+    .filter((line) => line !== '')
     .map((line) => JSON.parse(line) as Line);
 };
 
@@ -196,10 +208,12 @@ test('a healthy Send on this computer: press, the reply on both sides, clear, wi
   expect(lines.filter((l) => l.id === end.id && l.side === 'window').map((l) => l.ev)).toEqual(['req_start', 'req_head', 'req_end']);
   const order = [...lines].sort((a, b) => Number(a.seq ?? 0) - Number(b.seq ?? 0)).filter((l) => l.side === 'window' && l.id === end.id || l.ev === 'send_press' || l.ev === 'send_clear').map((l) => l.ev);
   expect(order).toEqual(['send_press', 'req_start', 'req_head', 'req_end', 'send_clear']);
-  expect(windowEv(lines, 'page_load').at(-1)?.protocol).toBeTruthy();
+  // The reload revalidates the cached page (304), so its HTTP version comes on the first answer over the network.
+  expect(windowEv(lines, 'page_load').at(-1)?.protocol ?? windowEv(lines, 'protocol').at(-1)?.protocol).toBeTruthy();
 });
 
 test('the reply never arrived: after a refresh the file shows the window started it and the server never saw it', async ({ browser }) => {
+  test.info().annotations.push({ type: HELD_DRIFT_OFF, description: 'the page reads through a link this test closes at its end' });
   const world = await inbox('never-arrived', true);
   const link = new Link(Number(new URL(world.url).port));
   await link.listen();
@@ -235,6 +249,7 @@ test('the reply never arrived: after a refresh the file shows the window started
 });
 
 test('the reply landed and its answer was lost: the server ended it, and the window has no end', async ({ browser }) => {
+  test.info().annotations.push({ type: HELD_DRIFT_OFF, description: 'the page reads through a link this test closes at its end' });
   const world = await inbox('answer-lost', true);
   const link = new Link(Number(new URL(world.url).port));
   await link.listen();
@@ -261,6 +276,7 @@ test('the reply landed and its answer was lost: the server ended it, and the win
 });
 
 test('a pick hung: the open request is the pick, and no reply was ever started', async ({ browser }) => {
+  test.info().annotations.push({ type: HELD_DRIFT_OFF, description: 'the page reads through a link this test closes at its end' });
   const world = await inbox('pick-hung', true);
   const link = new Link(Number(new URL(world.url).port));
   await link.listen();
@@ -268,7 +284,7 @@ test('a pick hung: the open request is the pick, and no reply was ever started',
     const { page } = await open(browser, world, `http://127.0.0.1:${link.port}/`);
     await pick(page, 7);
     link.cutAt('/picks HTTP/', false);
-    await pick(page, 1, 7);
+    await pick(page, 1, 7, false);
     await footSend(page).click();
     await expect(footSend(page)).toBeDisabled();
     await page.waitForTimeout(1_000);

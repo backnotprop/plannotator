@@ -13,7 +13,7 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxStore } from '../shared/inbox/store';
 import { inboxDeliveryState, type InboxListRow, type InboxListSection, type InboxRowDelivery } from '@plannotator/core/inbox-types';
 import { deliveryLine, waitInputs, type DeliveryLineInput, type RecipientConnection } from './deliveryLine';
-import { deliveriesReadList, hasMovingDelivery, rowDeliveryLine, rowDeliveryName, rowDeliverySpoken, rowTimeIso } from './rowDelivery';
+import { deliveriesReadList, hasMovingDelivery, rowDeliveryLine, rowDeliveryName, rowDeliverySpoken, rowTimeIso, rowWait } from './rowDelivery';
 
 const time = (iso: string) => `at ${iso.slice(11, 16)}`;
 const AT = '2026-10-20T15:41:00.000Z';
@@ -76,6 +76,56 @@ describe('the row and the thread agree', () => {
     expect(count).toBe(2 * 2 * 2 * 2 * 2 * connections.length);
   });
 
+  // The owner's report (2026-12-10): "Sending to Claude Code…" for 36 minutes. The row says what the line says.
+  test('a reply its idle session has not taken for 10 minutes: the row is queued, with the Undelivered badge and the line as tooltip', () => {
+    const now = Date.parse(AT) + 10 * 60_000;
+    const connection: RecipientConnection = { busy: false, idle_since: AT, send_now: true };
+    const facts = { delivered: false, undelivered: false, askerEnded: false, wakes: true, sendingNow: false, connection, waitingSince: AT };
+    const line = deliveryLine({ name: 'Claude Code', deliveredAt: null, time, wakes: true, sendingNow: false, connection, waitingSince: AT, now });
+    const decision = inboxDeliveryState({ ...facts, now });
+    const row: InboxRowDelivery = {
+      kind: 'reply', state: decision.state, reason: decision.reason, send_now: decision.sendNow, message_id: 'msg_x', at: null, host: 'claude-code', name: null,
+      ...(decision.wait ? { waiting_since: decision.wait.since, steerable: decision.wait.steerable, auto_send_at: decision.wait.autoSendAt } : {}),
+    };
+    expect(row.state).toBe('queued');
+    expect(line.state).toBe('queued');
+    expect(rowDeliveryLine(row, time, now)).toBe('Undelivered 10 min · Claude Code has not taken it yet');
+    expect(rowDeliveryLine(row, time, now)).toBe(line.text);
+    expect(rowWait(row, now)).toMatchObject({ since: AT, steerable: false });
+    // Within its first minute the same row draws no badge: it is still on its way.
+    expect(rowWait(row, Date.parse(AT) + 30_000)).toBeNull();
+    expect(inboxDeliveryState({ ...facts, now: Date.parse(AT) + 30_000 }).state).toBe('sending');
+  });
+
+  // Send now (or the 5-minute auto mark) after a long wait: the thread says "Sending to Claude Code now…", and the row
+  // draws no grey "has not taken it yet" until a minute after the press; then both say it, without a new read.
+  test('Send now pressed 6 minutes into the wait: the row and the thread both read Sending for a minute from the press', () => {
+    const pressed = Date.parse(AT) + 6 * 60_000;
+    const connection: RecipientConnection = { busy: true, idle_since: null, send_now: true };
+    const facts = { delivered: false, undelivered: false, askerEnded: false, wakes: true, sendingNow: true, connection, waitingSince: AT, nowBy: 'auto' as const, nowAt: new Date(pressed).toISOString() };
+    const rowAt = (now: number): InboxRowDelivery => {
+      const decision = inboxDeliveryState({ ...facts, now });
+      return {
+        kind: 'reply', state: decision.state, reason: decision.reason, send_now: decision.sendNow, message_id: 'msg_x', at: null, host: 'claude-code', name: null,
+        ...(decision.wait ? { waiting_since: decision.wait.since, steerable: decision.wait.steerable, auto_send_at: decision.wait.autoSendAt } : {}),
+        ...(decision.wait?.sending ? { sending_since: decision.wait.sending.from } : {}),
+      };
+    };
+    const lineAt = (now: number) => deliveryLine({ name: 'Claude Code', deliveredAt: null, time, wakes: true, sendingNow: true, connection, waitingSince: AT, nowBy: 'auto', nowAt: facts.nowAt, now });
+    // The row as the server sent it at the press, read by the window then and 59 s later: no badge, the thread's words.
+    const row = rowAt(pressed);
+    for (const now of [pressed, pressed + 59_000]) {
+      expect(lineAt(now).text).toBe('Sending to Claude Code now…');
+      expect(rowWait(row, now)).toBeNull();
+      expect(rowDeliveryLine(row, time, now)).toBe(lineAt(now).text);
+    }
+    // A minute after the press, the same row (no new read) turns with the thread.
+    const later = pressed + 60_000;
+    expect(lineAt(later).text).toBe('Undelivered 7 min · Claude Code has not taken it yet');
+    expect(rowWait(row, later)).toMatchObject({ since: AT, steerable: false });
+    expect(rowDeliveryLine(row, time, later)).toBe(lineAt(later).text);
+  });
+
   test('each state is reached', () => {
     const states = new Set([...inputs()].map((input) => deliveryLine(input).state));
     expect([...states].sort()).toEqual(['delivered', 'queued', 'saved', 'sending', 'undelivered']);
@@ -100,6 +150,15 @@ describe('the row words', () => {
     expect(rowDeliverySpoken({ ...base, kind: 'ack', state: 'queued' })).toBe('Looks good, queued for Claude Code');
   });
 
+  // Approval "inbox-t3-reply-waiting-line": the row says what the thread's line says, never "Queued for …".
+  test('waiting on T3: the accessible name and the tooltip are the thread line, for a Claude and a Codex thread alike', () => {
+    for (const host of ['t3', 'codex']) {
+      const waiting: InboxRowDelivery = { ...base, host, reason: 'next_turn', send_now: false, t3_wait: 'closed' };
+      expect(rowDeliverySpoken(waiting)).toBe('Waiting for T3 Code');
+      expect(rowDeliveryLine(waiting)).toBe('Waiting for T3 Code. T3 isn\'t answering. Open T3 and this goes in by itself.');
+    }
+  });
+
   // Approval "inbox-stopped-reply": the accessible name says what the tooltip and the thread say, never "Queued".
   test('held by a stopped Claude Code session: the accessible name says Stopped, as the tooltip does', () => {
     const stopped: InboxRowDelivery = { ...base, reason: 'stopped', send_now: false };
@@ -108,6 +167,15 @@ describe('the row words', () => {
     expect(rowDeliverySpoken({ ...stopped, kind: 'ack' })).toBe('Looks good, stopped: goes in when you type in that session');
     // Once it went in: Delivered.
     expect(rowDeliverySpoken({ ...stopped, state: 'delivered', reason: 'delivered', at: AT })).toBe('Delivered to Claude Code');
+  });
+
+  // An agy conversation not linked yet: the accessible name is the tooltip's sentence, its command included.
+  test('saved for an agy conversation not linked yet: the accessible name says the command, as the tooltip does', () => {
+    const link: InboxRowDelivery = { ...base, host: 'antigravity', state: 'saved', reason: 'link', send_now: false };
+    const sentence = 'Saved for Antigravity. To wake it, ask the agent to run: plannotator inbox antigravity';
+    expect(rowDeliveryLine(link, time)).toBe(sentence);
+    expect(rowDeliverySpoken(link)).toBe(sentence);
+    expect(rowDeliverySpoken({ ...link, kind: 'ack' })).toBe('Looks good, saved for Antigravity. To wake it, ask the agent to run: plannotator inbox antigravity');
   });
 
   test("a 👍's tooltip, in its Undo window and after", () => {

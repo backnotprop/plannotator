@@ -305,7 +305,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const dataDir = join(root, 'data');
   const home = join(root, 'home');
   mkdirSync(home);
-  const env = { PATH: process.env.PATH ?? '', HOME: home, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER };
+  const env = { PATH: process.env.PATH ?? '', HOME: home, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
@@ -573,7 +573,8 @@ test('diagram: a tap on a node drafts a comment on it; saved, its badge shows', 
   const { page } = world;
   const flow = world.attachments.flow;
   await openAttachment(flow);
-  const node = page.locator('[data-surface-attachment] svg g.node', { hasText: 'Pick a host' }).first();
+  // Pele draws the fence (`g.pele-node`); Mermaid's `g.node` if it falls back.
+  const node = page.locator('[data-surface-attachment] svg :is(g.node, g.pele-node)', { hasText: 'Pick a host' }).first();
   await expect(node).toBeVisible({ timeout: 30_000 });
   const from = mark();
   await node.click();

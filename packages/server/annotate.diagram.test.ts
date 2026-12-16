@@ -52,6 +52,21 @@ async function planPayload(filePath: string, markdown: string) {
 }
 
 describe("/api/plan", () => {
+  test("a native diagram opens as itself, both as the root and through a plan link", async () => {
+    const text = JSON.stringify({ title: "Order flow", columns: [{ id: "receive", title: "Receive" }] });
+    const file = join(dir, "orders.diagram.json");
+    writeFileSync(file, text);
+    const server = await startAnnotateServer({ markdown: text, filePath: file, htmlContent: MINIMAL_HTML });
+    try {
+      const plan = await (await fetch(`${server.url}/api/plan`)).json();
+      expect(plan).toMatchObject({ plan: text, renderAs: "plannotator-diagram" });
+      const sibling = await (await fetch(`${server.url}/api/doc?path=${encodeURIComponent(file)}`)).json();
+      expect(sibling).toMatchObject({ markdown: text, renderAs: "plannotator-diagram" });
+    } finally {
+      server.stop();
+    }
+  });
+
   test("a .mmd file is served as mermaid with its raw text as the body", async () => {
     const file = join(dir, "flow.mmd");
     writeFileSync(file, MERMAID);
@@ -130,12 +145,12 @@ describe("CLI target resolution", () => {
     if (!py.ok) expect(py.message).toContain("File type not supported: .py");
   });
 
-  test("a .env is still not annotatable even though it is plain text", async () => {
+  test("a .env named explicitly is annotatable (annotate-env-file.test.ts covers what it keeps)", async () => {
     writeFileSync(join(dir, ".env"), "SECRET=1\n");
     const result = await resolveAnnotateTarget({
       rawFilePath: ".env", projectRoot: dir, noJina: true, renderMarkdown: false, log: () => {},
     });
-    expect(result.ok).toBe(false);
+    expect(result.ok).toBe(true);
   });
 
   test("the 2MB annotatable cap applies to a diagram source", async () => {

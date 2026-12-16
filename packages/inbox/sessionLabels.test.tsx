@@ -78,6 +78,11 @@ describe('the @ picker', () => {
     expect(option!.label.startsWith('Investigate the')).toBe(true);
     expect(option!.label.endsWith('checkout test')).toBe(true);
     expect(option!.label).toContain('…');
+    // The row's hover carries the whole name the token cut; an unnamed row has none.
+    expect(option!.full).toBe(long);
+    const [twin] = tagOptions(model([live('a', 'claude-code', long), live('b', 'claude-code', long)]), null, 'prj_1', time);
+    expect(twin!.full).toBe(`${long} (Claude Code)`);
+    expect(tagOptions(model([live('a', 'claude-code')]), null, 'prj_1', time)[0]!.full).toBeNull();
     const [markup] = tagOptions(model([live('a', 'claude-code', '<img src=x onerror=alert(1)> [x](y)')]), null, 'prj_1', time);
     expect(markup!.label).toBe('<img src=x onerror=alert(1)> x (y)');
   });
@@ -216,37 +221,34 @@ async function draw(node: ReactNode) {
 }
 
 describe('drawn', () => {
-  test.skipIf(!hasDom)("a named session's message keeps its agent's name and adds the label after it; the unnamed one is untouched; a cleared name goes", async () => {
+  test.skipIf(!hasDom)("several sessions: a named session's message leads with its name, its agent heard after it; the unnamed one is untouched; a cleared name goes", async () => {
+    // A thread of several sessions names each by its session; a thread of one keeps "Claude Code · <label>" (the
+    // next tests).
     const { ThreadPane } = await import('./components/Thread');
     const long = 'Fix the login redirect loop for SSO users on the admin console';
     setSessionLabels({ 'ses-login': 'Fix login redirect', 'ses-docs': long, 'ses-other': 'Not in this thread' });
     const el = await draw(<ThreadPane thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />);
     const nameOf = (id: string) => el.querySelector(`[data-message-article="${id}"] .ib-fl-nm`)!;
-    // Both names, the agent first, the label in its own quieter part.
-    expect(nameOf('msg_1').textContent).toBe('Claude Code · Fix login redirect');
-    expect(nameOf('msg_1').querySelector('[data-author-agent]')!.textContent).toBe('Claude Code');
-    expect(nameOf('msg_1').querySelector('.ib-fl-lbl [data-author-label]')!.textContent).toBe('Fix login redirect');
-    expect(nameOf('msg_1').hasAttribute('data-session-label')).toBe(true);
-    // A long label is cut in the middle, both ends kept; the agent's name is whole.
-    expect(nameOf('msg_2').querySelector('[data-author-agent]')!.textContent).toBe('Claude Code');
-    expect(nameOf('msg_2').querySelector('[data-author-label]')!.textContent).toBe(shortLabel(long, 32));
-    expect(nameOf('msg_2').querySelector('[data-author-label]')!.textContent).toStartWith('Fix the login');
-    expect(nameOf('msg_2').querySelector('[data-author-label]')!.textContent).toEndWith('console');
-    // Unnamed: the same element and words as before.
-    expect(nameOf('msg_3').textContent).toBe('Claude Code');
-    expect(nameOf('msg_3').hasAttribute('data-session-label')).toBe(false);
+    // The session's name alone, whole (the line's end cuts it with "…"); no label part.
+    expect(nameOf('msg_1').textContent).toBe('Fix login redirect');
+    expect(nameOf('msg_1').hasAttribute('data-session-name')).toBe(true);
+    expect(nameOf('msg_1').querySelector('.ib-fl-lbl')).toBeNull();
+    expect(nameOf('msg_2').textContent).toBe(long);
+    // Unnamed: its agent's name as the reply's "to" list numbers it (the third Claude Code here), no label part.
+    expect(nameOf('msg_3').textContent).toBe('Claude Code 3');
+    expect(nameOf('msg_3').hasAttribute('data-session-name')).toBe(false);
     expect(nameOf('msg_3').querySelector('.ib-fl-lbl')).toBeNull();
-    expect(el.querySelector('[data-message-article="msg_3"] [data-fold-head]')!.getAttribute('aria-label')).toStartWith('Claude Code, ');
-    expect(el.querySelector('.ib-pbody')!.hasAttribute('data-session-labels')).toBe(true);
-    // A screen reader hears both names, the whole label, on the fold button (folded and open heads alike).
+    expect(el.querySelector('[data-message-article="msg_3"] [data-fold-head]')!.getAttribute('aria-label')).toStartWith('Claude Code 3, ');
+    // A screen reader hears the session's name, then its agent, on the fold button (folded and open heads alike).
     for (const id of ['msg_1', 'msg_2']) {
-      const want = id === 'msg_1' ? 'Claude Code (Fix login redirect), ' : `Claude Code (${long}), `;
+      const want = id === 'msg_1' ? 'Fix login redirect, Claude Code, ' : `${long}, Claude Code, `;
       expect(el.querySelector(`[data-message-article="${id}"] [data-fold-head]`)!.getAttribute('aria-label')).toStartWith(want);
     }
 
     act(() => setSessionLabels({}));
+    // The first Claude Code in the thread: its agent's name alone.
     expect(nameOf('msg_1').textContent).toBe('Claude Code');
-    expect(nameOf('msg_1').querySelector('.ib-fl-lbl')).toBeNull();
+    expect(nameOf('msg_1').hasAttribute('data-session-name')).toBe(false);
     expect(el.querySelector('.ib-pbody')!.hasAttribute('data-session-labels')).toBe(false);
   });
 
@@ -309,6 +311,18 @@ describe('drawn', () => {
     expect(top('ses-c')).toBe('Docs pass');
     expect(el.querySelector('[data-readdress-send]')!.textContent).toBe('Send to Claude Code · Review');
   });
+
+  test.skipIf(!hasDom)('an Oh My Pi session (host pi) is named Oh My Pi in the rows and on the button; a Pi session stays Pi', async () => {
+    const { SendToAnotherSession } = await import('./compose/SendToAnotherSession');
+    const row = (session: string, extra: object) => ({ session, host: 'pi', started_at: '2026-11-03T09:00:00.000Z', last_seen_at: '2026-11-03T09:10:00.000Z', busy: false, idle_since: null, wrote_thread: false, ...extra });
+    const sessions = [row('ses-omp', { runtime: 'oh-my-pi' }), row('ses-pi', {})];
+    const liveModel = { serverSession: 's', home: '/home/me', project: PROJECT, sessions } as LiveSessionsModel;
+    const el = await draw(<SendToAnotherSession messageId="msg_9" ended={{ host: 'claude-code', session: 'ses-login' }} project="ai-collab" live={liveModel} onReload={async () => {}} onMoved={async () => {}} />);
+    act(() => el.querySelector<HTMLButtonElement>('[data-readdress-open]')!.click());
+    expect(el.querySelector('[data-readdress-session="ses-omp"] .ib-t')!.textContent).toStartWith('Oh My Pi · started');
+    expect(el.querySelector('[data-readdress-session="ses-pi"] .ib-t')!.textContent).toStartWith('Pi · started');
+    expect(el.querySelector('[data-readdress-send]')!.textContent).toBe('Send to Oh My Pi');
+  });
 });
 
 describe('a session id that is a name Object has', () => {
@@ -335,7 +349,8 @@ describe('a session id that is a name Object has', () => {
       </>,
     );
     expect([...el.querySelectorAll('[role="img"][data-row-agents]')].map((node) => node.getAttribute('aria-label'))).toEqual(['2 Claude Code sessions', 'Claude Code']);
-    expect([...el.querySelectorAll('.ib-fl-nm')].map((node) => node.textContent)).toEqual(['Claude Code', 'Claude Code']);
+    // Two unnamed sessions of one agent: numbered as the reply's "to" list names them, never a prototype's name.
+    expect([...el.querySelectorAll('.ib-fl-nm')].map((node) => node.textContent)).toEqual(['Claude Code', 'Claude Code 2']);
     expect(el.querySelector('[data-session-label]')).toBeNull();
     expect(el.querySelector('.ib-pbody')!.hasAttribute('data-session-labels')).toBe(false);
     expect(el.textContent).not.toContain('native code');

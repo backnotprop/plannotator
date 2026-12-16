@@ -1,5 +1,5 @@
-import { cloneElement, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
-import { ContextMenu } from '@base-ui/react/context-menu';
+import { PaneCanMarkRead } from '../panes/paneReadMenu';
+import { useContext, cloneElement, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
@@ -7,17 +7,35 @@ import { focusAfterSwap, SnoozeTimes, type SnoozeView } from '@plannotator/ui/co
 import { matchesShortcutBinding } from '@plannotator/ui/shortcuts';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { isEditableTarget, keyTarget } from '../shortcuts/guards';
-import { useShortcutAria, withShortcut } from '../shortcuts/hint';
+import { useShortcutAria } from '../shortcuts/hint';
 import { copyAuthor, copyMarkdown, messageMarkdown, threadMarkdown } from '../copyMarkdown';
 import { plural, shortAgentName, whenTime } from '../format';
 import { Icon } from '../icons';
-import { DECISIONS_POST_TO_WORDS, decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
-import { inboxApi, type DecisionsPostTo } from '../api';
-import { RefMarkIcon } from '../board/RefMark';
-import { useThreadPulls } from '../threadPulls/ThreadPulls';
+import { decisionExportUrl, threadHasQuestionCards } from '../decisionExport';
+import { canPostDecisionsOn, useThreadPulls } from '../threadPulls/ThreadPulls';
+import { PostOnPullGroup, useDecisionsPostTo } from '../threadPulls/PostOnPull';
 import { Tip } from './Tip';
+import { PhoneMenuSheet } from './PhoneMenuSheet';
+import { useThreadTags } from '../threadTags';
+import { AddTagItem, AddTagList } from './AddTagMenu';
 import { useMessageArm } from '../messageArming';
 import type { InboxToastModel } from './Toast';
+import { TAKE_BACK_LABEL } from '../takeBack';
+import { PaneMenuItems } from '../panes/PaneMenu';
+import { PaneMenuItem } from '../threadPane/PaneMenuItem';
+import { WorkerMenuItems, type WorkerSteps } from '../coordinator/WorkerMenuItems';
+import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
+import { TickRailMenuItem } from '../parts/TickRailMenu';
+import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
+import { useIsCoordinatorChat } from '../coordinator/coordinatorStore';
+import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
+import { useThreadShipMenu } from '../pulls/ThreadShip';
+import type { MessageReactApi } from '../thread/messageReact';
+import { MenuEmojiRow, offeredCells } from '../thread/ReactStrip';
+import { useSavedReactions } from '../reactions';
+import { canRenameThread } from '../data/actions/renameThread';
+import { startThreadRename, useThreadRenameHost } from '../thread/threadRename';
+import { useSharedAuthorName } from '../thread/authorNameContext';
 
 /**
  * Copy a message, copy a thread (design record "inbox-copy-message", option
@@ -38,26 +56,105 @@ export interface CopyMenuHost {
   onToast?: (toast: Omit<InboxToastModel, 'id'>) => void;
   /** A phone: ⋯ always shown, the menu a sheet from the bottom edge, no right-click. */
   phone: boolean;
+  /** Read the thread again (after New thread from this message's reply). */
+  onChanged?: () => Promise<void> | void;
+  /** Reactions on any agent message (approval "inbox-reactions-every-message"): the menu's emoji row and Reply. */
+  react?: MessageReactApi;
 }
 
 /** The message as the toast and the menu's name say it: "Claude Code, 7:34 PM" (`short`: a long agent name cut, for the toast). */
-function who(message: InboxMessageWire, short = false): string {
-  const name = copyAuthor(message);
+function who(message: InboxMessageWire, short = false, shared: (message: InboxMessageWire) => string | null = () => null): string {
+  const name = shared(message) ?? copyAuthor(message);
   return `${short ? shortAgentName(name) : name}, ${whenTime(message.created_at)}`;
 }
 
-function useCopies({ thread, linkOf, onToast }: CopyMenuHost) {
+function useCopies(host: () => CopyMenuHost) {
+  // In a thread with more than one agent, the author as the thread names it ("Claude Code 2"; thread/authorNames.tsx).
+  const shared = useSharedAuthorName();
   const say = (ok: boolean, lead: string, detail: string, speech?: string) =>
-    onToast?.(ok ? { icon: 'check', lead, detail, ...(speech && speech !== `${lead}. ${detail}` ? { speech } : {}) } : { icon: 'warn', lead: "Couldn't copy" });
-  const named = (lead: string, message: InboxMessageWire) => say(true, lead, who(message, true), `${lead}. ${who(message)}`);
-  const subject = `“${thread.subject ?? '(no subject)'}”`;
+    host().onToast?.(ok ? { icon: 'check', lead, detail, ...(speech && speech !== `${lead}. ${detail}` ? { speech } : {}) } : { icon: 'warn', lead: "Couldn't copy" });
+  const named = (lead: string, message: InboxMessageWire) => say(true, lead, who(message, true, shared), `${lead}. ${who(message, false, shared)}`);
+  const subject = () => `“${host().thread.subject ?? '(no subject)'}”`;
   return {
     message: (message: InboxMessageWire) => void copyMarkdown(messageMarkdown(message)).then((ok) => (ok ? named('Message copied', message) : say(false, '', ''))),
-    messageLink: (message: InboxMessageWire) => void copyTextToClipboard(linkOf(message.id)).then((ok) => (ok ? named('Link copied', message) : say(false, '', ''))),
-    thread: () => void copyMarkdown(threadMarkdown(thread)).then((ok) => say(ok, 'Thread copied', plural(thread.messages.length, 'message'))),
-    threadLink: () => void copyTextToClipboard(linkOf()).then((ok) => say(ok, 'Link copied', subject)),
-    threadId: () => void copyTextToClipboard(thread.thread_id).then((ok) => say(ok, 'Thread ID copied', subject)),
+    messageLink: (message: InboxMessageWire) => void copyTextToClipboard(host().linkOf(message.id)).then((ok) => (ok ? named('Link copied', message) : say(false, '', ''))),
+    thread: () => {
+      const { thread } = host();
+      void copyMarkdown(threadMarkdown(thread)).then((ok) => say(ok, 'Thread copied', plural(thread.messages.length, 'message')));
+    },
+    threadLink: () => void copyTextToClipboard(host().linkOf()).then((ok) => say(ok, 'Link copied', subject())),
+    threadId: () => void copyTextToClipboard(host().thread.thread_id).then((ok) => say(ok, 'Thread ID copied', subject())),
   };
+}
+
+/**
+ * One message's menu items, the same in its ⋯ menu, a phone's sheet and the thread's shared right-click menu
+ * (approval "inbox-reactions-every-message", item 5): an agent's message leads with the person's emoji ending in the
+ * face (the full tray), then Reply and New thread from this message; then Copy message, Copy link to message, and
+ * Copy thread.
+ */
+export function MessageMenuItems({ message, newest, takeBack, live, phone }: { message: InboxMessageWire; newest: { readonly current: CopyMenuHost }; takeBack: (() => void) | null; live: boolean; phone: boolean }) {
+  const copies = useCopies(() => newest.current);
+  const shared = useSharedAuthorName();
+  const react = newest.current.react;
+  const saved = useSavedReactions();
+  const reacts = !!react && live && react.offered(message) && offeredCells(saved, react.plain()).length > 0;
+  const replies = !!react && live && message.author.kind === 'agent';
+  const newThread = live && newThreadFromMessageOffered(message);
+  return (
+    <>
+      {/* The popup is named already (aria-label): the title is for the eye only, on a phone's sheet. */}
+      <div className="ib-pm-title" aria-hidden="true">
+        {shared(message) ?? copyAuthor(message)} · {whenTime(message.created_at)}
+      </div>
+      {reacts && (
+        <>
+          <MenuEmojiRow message={message} api={react!} phone={phone} />
+          <Menu.Separator className="ib-pm-sep" />
+        </>
+      )}
+      {takeBack && (
+        <>
+          <Menu.Item className="ib-pmi" label={TAKE_BACK_LABEL} onClick={takeBack} data-take-back-item="">
+            <Icon name="reply" size={15} />
+            {TAKE_BACK_LABEL}
+          </Menu.Item>
+          <Menu.Separator className="ib-pm-sep" />
+        </>
+      )}
+      {/* Take back's place: an act on this message leads (Take back is the person's, these an agent's). */}
+      {(replies || newThread) && (
+        <>
+          {replies && (
+            <Menu.Item className="ib-pmi" label="Reply" onClick={() => react!.reply(message)} data-reply-item="">
+              <Icon name="reply" size={15} />
+              Reply
+            </Menu.Item>
+          )}
+          {newThread && (
+            <Menu.Item className="ib-pmi" label={NEW_THREAD_FROM_MESSAGE_LABEL} disabled={newThreadFromMessageSending(message.id)} onClick={() => void askNewThreadFromMessage(message, newest.current)} data-new-thread-item="">
+              <Icon name="moveOut" size={15} />
+              {NEW_THREAD_FROM_MESSAGE_LABEL}
+            </Menu.Item>
+          )}
+          <Menu.Separator className="ib-pm-sep" />
+        </>
+      )}
+      <Menu.Item className="ib-pmi" label="Copy message" onClick={() => copies.message(message)} data-copy-item="message">
+        <Icon name="copy" size={15} />
+        Copy message
+      </Menu.Item>
+      <Menu.Item className="ib-pmi" label="Copy link to message" onClick={() => copies.messageLink(message)} data-copy-item="message-link">
+        <Icon name="link" size={15} />
+        Copy link to message
+      </Menu.Item>
+      <Menu.Separator className="ib-pm-sep" />
+      <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">
+        <Icon name="stack" size={15} />
+        Copy thread
+      </Menu.Item>
+    </>
+  );
 }
 
 /**
@@ -76,17 +173,24 @@ function usePortal<T extends HTMLElement>() {
 }
 
 /**
- * One open message's menu: its ⋯ (handed to `head` to place after Reply) and,
- * off a phone, a right-click on the head line `head` draws.
+ * One open message's ⋯ (handed to `head` to place after Reply) and its menu, a sheet on a phone. A right-click
+ * anywhere on the message, or a hold on a phone, opens the thread's one shared menu with the same items.
  */
-export function MessageMenu(props: CopyMenuHost & { message: InboxMessageWire; head: (more: ReactElement) => ReactElement }) {
-  const { message, phone } = props;
-  const copies = useCopies(props);
+export function MessageMenu(props: {
+  phone: boolean;
+  newest: { readonly current: CopyMenuHost };
+  message: InboxMessageWire;
+  head: (more: ReactElement) => ReactElement;
+  takeBackOf?: () => (() => void) | null;
+  /** The message can be replied to (Reply's own rule): an agent's message then offers New thread from this message. */
+  live?: boolean;
+}) {
+  const { message, phone, newest } = props;
   const { ref: more, portal } = usePortal<HTMLButtonElement>();
   const [open, setOpen] = useState(false);
-  const [contextOpen, setContextOpen] = useState(false);
+  const onTakeBack = open ? (props.takeBackOf?.() ?? null) : null;
   const arm = useMessageArm();
-  const named = who(message);
+  const named = who(message, false, useSharedAuthorName());
   // Shift+F10 or the context-menu key on the message's head (approval "inbox-keyboard-keys-2026-11-07", item 6): its
   // ⋯ menu opens, focus on the first item, as a row's and a card's menus open by key.
   const menuPopup = useRef<HTMLDivElement>(null);
@@ -99,7 +203,7 @@ export function MessageMenu(props: CopyMenuHost & { message: InboxMessageWire; h
   }, [open]);
   const onHeadKey = (event: ReactKeyboardEvent) => {
     // A text field in the head keeps its keys (Shift+F10 there is the field's own menu).
-    if (event.nativeEvent.isComposing || open || contextOpen || isEditableTarget(keyTarget(event.nativeEvent))) return;
+    if (event.nativeEvent.isComposing || open || isEditableTarget(keyTarget(event.nativeEvent))) return;
     const menuKey = event.key === 'ContextMenu' || inboxThreadShortcuts.shortcuts.messageMenu.bindings.some((binding) => matchesShortcutBinding(event.nativeEvent, binding));
     if (!menuKey) return;
     event.preventDefault();
@@ -121,27 +225,7 @@ export function MessageMenu(props: CopyMenuHost & { message: InboxMessageWire; h
     window.addEventListener('contextmenu', swallow, true);
     window.addEventListener('pointerdown', done, true);
   };
-  const items = (
-    <>
-      {/* The popup is named already (aria-label): the title is for the eye only, on a phone's sheet. */}
-      <div className="ib-pm-title" aria-hidden="true">
-        {copyAuthor(message)} · {whenTime(message.created_at)}
-      </div>
-      <Menu.Item className="ib-pmi" label="Copy message" onClick={() => copies.message(message)} data-copy-item="message">
-        <Icon name="copy" size={15} />
-        Copy message
-      </Menu.Item>
-      <Menu.Item className="ib-pmi" label="Copy link to message" onClick={() => copies.messageLink(message)} data-copy-item="message-link">
-        <Icon name="link" size={15} />
-        Copy link to message
-      </Menu.Item>
-      <Menu.Separator className="ib-pm-sep" />
-      <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">
-        <Icon name="stack" size={15} />
-        Copy thread
-      </Menu.Item>
-    </>
-  );
+  const items = <MessageMenuItems message={message} newest={newest} takeBack={onTakeBack} live={!!props.live} phone={phone} />;
   if (!arm.armed) {
     // Far from the view (messageArming.tsx): the same ⋯ and head line, with no menus behind them yet. A press (or the
     // menu key on the head) arms the message and opens its menu.
@@ -179,7 +263,7 @@ export function MessageMenu(props: CopyMenuHost & { message: InboxMessageWire; h
           ref={more}
           className="ib-mut ib-mmore"
           aria-label={`More: ${named}`}
-          data-open={open || contextOpen ? '' : undefined}
+          data-open={open ? '' : undefined}
           data-phone={phone ? '' : undefined}
           data-message-more={message.id}
         >
@@ -198,19 +282,8 @@ export function MessageMenu(props: CopyMenuHost & { message: InboxMessageWire; h
   );
   const head = props.head(trigger);
   if (phone) return head;
-  return (
-    <ContextMenu.Root onOpenChange={setContextOpen}>
-      <ContextMenu.Trigger render={head} onKeyDown={onHeadKey} />
-      <ContextMenu.Portal container={portal ?? undefined}>
-        <ContextMenu.Positioner className="ib-pm-pos">
-          {/* Focus goes back to the message's ⋯, never the page. */}
-          <ContextMenu.Popup className="ib-pm" aria-label={`Message from ${named}`} data-message-menu={message.id} data-context="" finalFocus={more}>
-            {items}
-          </ContextMenu.Popup>
-        </ContextMenu.Positioner>
-      </ContextMenu.Portal>
-    </ContextMenu.Root>
-  );
+  // A right-click anywhere on the message is the thread's one shared menu (thread/MessageReactHost.tsx).
+  return cloneElement(head as ReactElement<{ onKeyDown?: (event: ReactKeyboardEvent) => void }>, { onKeyDown: onHeadKey });
 }
 
 
@@ -240,28 +313,31 @@ export interface ThreadMoreLaunch {
  *
  * A launched thread (`launch`) leads with its own group above all of these, on desktop and phone alike.
  *
- * Off a phone the read button and Snooze are icons in the bar (`ThreadSnooze`), so the menu leads with Unsnooze (a
- * snoozed thread), Pin thread (Unpin thread while pinned; only when the Inbox keeps pins: `pin` is absent on an older
- * one) and Mark unread where the bar's read button does not offer it (`markUnread`; markRead.ts `canMarkUnread`).
- * Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
+ * It leads, on desktop and phone alike (the owner, 2026-11-11: the read and Snooze icons left the bar to give the title
+ * its room), with every read action (`markRead`, and `markUnread`, which on a thread marked read is the way back to
+ * the top; markRead.ts `canMarkUnread`), then Snooze, which swaps the menu in place for "‹ Snooze until" and its times (H opens it there:
+ * `snoozeRequest`), and Unsnooze; then a divider, Pin thread in its own group (only when the Inbox keeps pins: `pin`
+ * is absent on an older one), with Add to Priority (Remove from Priority on a thread in it) after it, then Add tag (its tags swap in place; only when the Inbox keeps tags, approval "inbox-thread-tags"). Then Copy thread, then Copy link and Copy thread ID, then, in its own group, Archive thread (Unarchive thread on an
  * archived one; the owner, 2026-11-01: move it into the ⋯). None has a key. Request guided review (`requestGuide`)
- * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it.
- *
- * On a phone the bar has neither, and the sheet leads with them: every read action a desktop has (`markRead`,
- * `moveBack` on a thread marked read, `markUnread`), then
- * Snooze, which swaps the sheet in place for "‹ Snooze until" and its times, and Unsnooze; then a divider, Pin thread
- * in its own group, and the rest as above.
+ * has its own group above Archive, on desktop and in the phone sheet alike, only where the thread offers it. Hide
+ * message rail (Show message rail while hidden; parts/TickRailMenu.tsx) has its own group right above Archive, on a
+ * computer, only on a thread whose rail has ticks to show. On a phone whose bar gave the thread pane's header button
+ * away for room (headFit.ts `pane`), "Work and decisions" comes before the read actions (threadPane/PaneMenuItem.tsx),
+ * and "Only questions" after it when the bar gave the questions switch away too (`questions`, thread/QuestionsOnlyMenuItem.tsx).
  */
 export function ThreadMore(
   props: CopyMenuHost & {
     pin?: { pinned: boolean; onToggle: () => void };
-    /** A phone's Mark read: the header's read button, moved into the sheet. */
+    /** Add to Priority (`on` false) or Remove from Priority; absent where the thread's row offers neither. */
+    priority?: { on: boolean; onToggle: () => void };
+    /** Mark read (E), offered while something here waits on the person. */
     markRead?: () => void;
-    /** A phone's Move back to the top on a thread marked read: the pressed Read button's click, moved into the sheet. */
-    moveBack?: () => void;
+    canMarkRead?: boolean;
     markUnread?: () => void;
     archive?: { archived: boolean; onToggle: () => void };
     snooze?: ThreadSnoozeProps;
+    /** H (Thread.tsx): each new request opens the menu at Snooze's times. */
+    snoozeRequest?: number;
     /** Request guided review (guideRequest.ts): its own group above Archive, only where the thread offers it. */
     requestGuide?: () => void;
     /** Add a pull request to the thread (approval "inbox-pr-binding"): opens the PRs card on its Add field. */
@@ -269,50 +345,63 @@ export function ThreadMore(
     /**
      * Post decisions (step 2): Export decisions' "Post on a pull request" group, one row per PR on the thread; with
      * none, its Add a pull request… opens the PRs card and posts on the PR once it is added (`addPullThenPost`).
-     * Absent where the thread's PRs can't be changed (a guest, another machine's thread).
+     * Absent where the thread's PRs can't be changed (another machine's thread).
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
+    /** The coordinator keeps space for the active tab and its neighbors. */
+    chatActions?: {
+      steps?: WorkerSteps;
+      artifacts: { label: string; open: () => void } | null;
+      fold: { allOpen: boolean; toggle: () => void } | null;
+    };
   },
 ) {
-  const { thread, phone, pin, markRead, moveBack, markUnread, archive, snooze, requestGuide, addPull, postDecisions, launch } = props;
-  const copies = useCopies(props);
+  const { thread, phone, pin, priority, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
+  const markRead = (useContext(PaneCanMarkRead) ?? props.canMarkRead ?? true) ? props.markRead : undefined;
+  const markReadKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'markRead' });
+  const snoozeKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'snooze' });
+  const copies = useCopies(() => props);
   const { ref, portal } = usePortal<HTMLButtonElement>();
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<SnoozeView | null>(null);
+  // Ship (approval "inbox-ship-mode", item 7): while the thread's pull request ships, Ship log and Stop shipping lead.
+  const ship = useThreadShipMenu(thread, phone, ref.current, props.onToast);
+  // Add tag's list, swapped in as Snooze's times are (approval "inbox-thread-tags").
+  const [tagView, setTagView] = useState(false);
+  const tags = useThreadTags();
+  const tagging = !!tags?.can(thread.thread_id);
+  // Only a new request opens it: the menu mounting again (J/K into a thread) keeps it shut.
+  const seenRequest = useRef(snoozeRequest);
+  useEffect(() => {
+    if (snoozeRequest === seenRequest.current) return;
+    seenRequest.current = snoozeRequest;
+    if (!snooze || snooze.blocked) return;
+    setView('times');
+    setOpen(true);
+  }, [snoozeRequest, snooze]);
   // A phone's "‹ Export decisions" sub-view (the sheet swaps in place, as Snooze's times do).
   const [exportView, setExportView] = useState(false);
   const exportOffered = threadHasQuestionCards(thread);
   const exportBack = useRef(false);
   // The thread's PRs for the Post group: read while the menu is open (the PR button keeps them current otherwise).
   const { answer: pullsAnswer } = useThreadPulls(thread.thread_id, open && exportOffered && !!postDecisions);
-  const linked = pullsAnswer?.pulls ?? [];
+  // Only the PRs decisions can post on (a Bitbucket PR is refused by the server, so it gets no row).
+  const linked = pullsAnswer ? pullsAnswer.pulls.filter(canPostDecisionsOn) : null;
   // Where to post (config.json `inboxDecisionsPostTo`): read when the menu opens, saved on a pick.
-  const [postTo, setPostTo] = useState<DecisionsPostTo | null>(null);
-  const postOffered = open && exportOffered && !!postDecisions;
-  useEffect(() => {
-    if (!postOffered) return;
-    let live = true;
-    inboxApi
-      .decisionsPostTo()
-      .then((value) => live && setPostTo(value))
-      .catch(() => {
-        // An older Inbox (no setting): no "Where to post" group.
-      });
-    return () => {
-      live = false;
-    };
-  }, [postOffered]);
+  const [postTo, pickPostTo] = useDecisionsPostTo(open && exportOffered && !!postDecisions);
   // Back from the times: focus goes to Snooze again, not to the item now at its old index.
   const backed = useRef(false);
+  const tagBack = useRef(false);
   const popup = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
-    if (view !== null || exportView || !backed.current) return;
+    if (view !== null || exportView || tagView || !backed.current) return;
     backed.current = false;
-    const item = exportBack.current ? '[data-thread-export-item]' : '[data-thread-snooze-item]';
+    const item = exportBack.current ? '[data-thread-export-item]' : tagBack.current ? '[data-add-tag-item]' : '[data-thread-snooze-item]';
     exportBack.current = false;
+    tagBack.current = false;
     return focusAfterSwap(() => popup.current?.querySelector<HTMLElement>(item));
-  }, [view, exportView]);
+  }, [view, exportView, tagView]);
   useLayoutEffect(() => {
     if (!exportView) return;
     return focusAfterSwap(() => popup.current?.querySelector<HTMLElement>('[data-decision-export]'));
@@ -324,47 +413,7 @@ export function ThreadMore(
   const postGroup = postDecisions && (
     <>
       <Menu.Separator className="ib-pm-sep" />
-      <Menu.Group>
-        <Menu.GroupLabel className="ib-pm-glabel">Post on a pull request</Menu.GroupLabel>
-        {linked.map((pull) => (
-          <Menu.Item key={pull.pull} className="ib-pmi" label={pull.ref} onClick={() => postDecisions.post(pull.ref)} data-decision-post={pull.ref}>
-            <RefMarkIcon kind="pr" state={pull.state} size={15} />
-            {pull.ref}
-          </Menu.Item>
-        ))}
-        {pullsAnswer && linked.length === 0 && (
-          <Menu.Item className="ib-pmi" label="Add a pull request" onClick={postDecisions.addPullThenPost} data-decision-post-add="">
-            <Icon name="link" size={15} />
-            Add a pull request…
-          </Menu.Item>
-        )}
-        {/* Where to post belongs to the PR rows (the owner, 2026-11-10: "should be a part of the PR section"): in the same
-            group, no divider, a quiet indented sub-choice under them. */}
-        {postTo && (
-          <Menu.RadioGroup
-            aria-label="Where to post"
-            className="ib-pm-subchoice"
-            data-decision-post-where=""
-            value={postTo}
-            onValueChange={(next: DecisionsPostTo) => {
-              if (next === postTo) return;
-              const was = postTo;
-              setPostTo(next);
-              inboxApi.saveDecisionsPostTo(next).catch(() => setPostTo(was));
-            }}
-          >
-            <div className="ib-pm-sublabel" aria-hidden="true">
-              Where to post
-            </div>
-            {DECISIONS_POST_TO_WORDS.map(({ value, label }) => (
-              <Menu.RadioItem key={value} value={value} closeOnClick={false} className="ib-pmi ib-pmi-sub" label={label} data-decision-post-to={value}>
-                {postTo === value ? <Icon name="check" size={13} /> : <span className="ib-pmi-slot" aria-hidden="true" />}
-                {label}
-              </Menu.RadioItem>
-            ))}
-          </Menu.RadioGroup>
-        )}
-      </Menu.Group>
+      <PostOnPullGroup pulls={linked} post={postDecisions.post} addPullThenPost={postDecisions.addPullThenPost} postTo={postTo} onPostTo={pickPostTo} />
     </>
   );
   const downloads = (
@@ -409,15 +458,9 @@ export function ThreadMore(
   const readItems = (
     <>
       {markRead && (
-        <Menu.Item className="ib-pmi" label="Mark read" onClick={markRead} data-thread-read-item="">
+        <Menu.Item className="ib-pmi" label="Mark read" onClick={markRead} aria-keyshortcuts={phone ? undefined : markReadKeys} data-thread-read-item="">
           <Icon name="mailOpen" size={15} />
           Mark read
-        </Menu.Item>
-      )}
-      {moveBack && (
-        <Menu.Item className="ib-pmi" label="Move back to the top" onClick={moveBack} data-thread-move-back-item="">
-          <Icon name="inbox" size={15} />
-          Move back to the top
         </Menu.Item>
       )}
       {markUnread && (
@@ -440,8 +483,14 @@ export function ThreadMore(
       {pin.pinned ? 'Unstar thread' : 'Star thread'}
     </Menu.Item>
   );
-  const phoneLeads = !!(markRead || moveBack || markUnread || snooze);
-  const lead = phone ? (
+  const priorityItem = priority && (
+    <Menu.Item className="ib-pmi" label={priority.on ? 'Remove from Priority' : 'Add to Priority'} onClick={priority.onToggle} data-thread-priority-item="">
+      <Icon name={priority.on ? 'toBottom' : 'toTop'} size={15} />
+      {priority.on ? 'Remove from Priority' : 'Add to Priority'}
+    </Menu.Item>
+  );
+  const leadItems = !!(markRead || markUnread || snooze);
+  const lead = (
     <>
       {readItems}
       {snooze?.blocked && (
@@ -452,7 +501,7 @@ export function ThreadMore(
         </Menu.Item>
       )}
       {snooze && !snooze.blocked && (
-        <Menu.Item className="ib-pmi" label="Snooze" closeOnClick={false} onClick={() => setView('times')} data-thread-snooze-item="">
+        <Menu.Item className="ib-pmi" label="Snooze" closeOnClick={false} onClick={() => setView('times')} aria-keyshortcuts={phone ? undefined : snoozeKeys} data-thread-snooze-item="">
           <Icon name="clock" size={15} />
           Snooze
           <span className="ib-zsub">
@@ -461,39 +510,47 @@ export function ThreadMore(
         </Menu.Item>
       )}
       {unsnoozeItem}
-      {phoneLeads && pin && <Menu.Separator className="ib-pm-sep" />}
+      {leadItems && (pin || priority || tagging) && <Menu.Separator className="ib-pm-sep" />}
       {pinItem}
-    </>
-  ) : (
-    <>
-      {unsnoozeItem}
-      {pinItem}
-      {readItems}
+      {priorityItem}
+      <AddTagItem threadId={thread.thread_id} onOpen={() => setTagView(true)} />
     </>
   );
-  // Whether anything leads the menu (the divider before Copy thread): off a phone, Snooze itself is in the bar.
-  const leads = phone ? phoneLeads || !!pin : !!(snooze?.snoozed || pin || markRead || moveBack || markUnread);
+  // Whether anything leads the menu (the divider before Copy thread).
+  const leads = leadItems || !!pin || !!priority || tagging;
+  // Rename… (thread/ThreadNameField.tsx): the bar's title becomes a field, which takes focus as the menu closes.
+  const toField = useRef(false);
+  const rename = () => {
+    toField.current = true;
+    startThreadRename(thread.thread_id);
+  };
+  // A refused save's toast and the read after a save are this pane's, whichever menu asked (the row's too).
+  useThreadRenameHost(thread.thread_id, { onToast: props.onToast, onSaved: () => void props.onChanged?.() });
+  // A coordinator's chat: its name is the coordinator's (its header, the sidebar, the reply box).
+  const renameLabel = useIsCoordinatorChat(thread.thread_id) ? 'Rename coordinator…' : 'Rename thread…';
   return (
     <Menu.Root
       modal={false}
       open={open}
       onOpenChange={(next) => {
+        if (next) toField.current = false;
         setOpen(next);
         if (!next) {
           setView(null);
           setExportView(false);
+          setTagView(false);
         }
       }}
     >
       <Tip content="More">
-        <Menu.Trigger ref={ref} className="ib-iconbtn ib-tmore" aria-label="More" data-thread-more="">
+        <Menu.Trigger ref={ref} className="ib-iconbtn ib-tmore" aria-label="More" data-thread-more="" data-snooze-key={!phone && snooze && !snooze.blocked ? '' : undefined}>
           <Icon name="dots" size={18} />
         </Menu.Trigger>
       </Tip>
       <Menu.Portal container={portal ?? undefined}>
         {phone && <Menu.Backdrop className="ib-pm-scrim" />}
         <Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={4} data-phone={phone ? '' : undefined}>
-          <Menu.Popup ref={popup} className="ib-pm" aria-label={thread.subject ?? 'Thread'} data-thread-menu="">
+          <Menu.Popup ref={popup} className="ib-pm" aria-label={thread.subject ?? 'Thread'} data-thread-menu="" data-thread-snooze-menu={view ? '' : undefined} finalFocus={() => !toField.current}>
             {view && snooze ? (
               <>
                 {/* A phone's sheet keeps its title over the times (the approved phone sheet). */}
@@ -511,6 +568,22 @@ export function ThreadMore(
                   }}
                   onPick={snooze.onPick}
                   onClose={() => setOpen(false)}
+                />
+              </>
+            ) : tagView && tagging ? (
+              <>
+                {phone && (
+                  <div className="ib-pm-title" dir="auto" aria-hidden="true">
+                    {thread.subject ?? '(no subject)'}
+                  </div>
+                )}
+                <AddTagList
+                  threadId={thread.thread_id}
+                  onBack={() => {
+                    backed.current = true;
+                    tagBack.current = true;
+                    setTagView(false);
+                  }}
                 />
               </>
             ) : exportView && exportOffered ? (
@@ -535,10 +608,10 @@ export function ThreadMore(
                 {downloads}
               </>
             ) : (
-              <>
-                <div className="ib-pm-title" dir="auto" aria-hidden="true">
-                  {thread.subject ?? '(no subject)'}
-                </div>
+              // A phone: its rows outgrow a short screen, so a sheet with a head that stays and a way out (PhoneMenuSheet).
+              <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
+                <WorkerMenuItems trigger={ref} steps={props.chatActions?.steps} />
+                {ship.items}
                 {launch && (launch.copyAttach || launch.stop || launch.remove) && (
                   <>
                     {launch.copyAttach && (
@@ -562,8 +635,28 @@ export function ThreadMore(
                     <Menu.Separator className="ib-pm-sep" />
                   </>
                 )}
+                <PaneMenuItems />
+                {props.chatActions?.artifacts && (
+                  <Menu.Item className="ib-pmi" label={props.chatActions.artifacts.label} onClick={props.chatActions.artifacts.open}>
+                    <Icon name="artifacts" size={15} />{props.chatActions.artifacts.label}
+                  </Menu.Item>
+                )}
+                {props.chatActions?.fold && (
+                  <Menu.Item className="ib-pmi" label={props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'} onClick={props.chatActions.fold.toggle}>
+                    <Icon name={props.chatActions.fold.allOpen ? 'fold' : 'unfold'} size={15} />
+                    {props.chatActions.fold.allOpen ? 'Fold the earlier messages' : 'Expand all messages'}
+                  </Menu.Item>
+                )}
+                {phone && <PaneMenuItem trigger={ref} />}
+                {phone && <QuestionsOnlyMenuItem trigger={ref} />}
                 {lead}
                 {leads && <Menu.Separator className="ib-pm-sep" />}
+                {canRenameThread(thread.thread_id) && (
+                  <Menu.Item className="ib-pmi" label={renameLabel} onClick={rename} data-thread-rename-item="">
+                    <Icon name="pen" size={15} />
+                    {renameLabel}
+                  </Menu.Item>
+                )}
                 <Menu.Item className="ib-pmi" label="Copy thread" onClick={() => copies.thread()} data-copy-item="thread">
                   <Icon name="stack" size={15} />
                   Copy thread
@@ -598,6 +691,8 @@ export function ThreadMore(
                     </Menu.Item>
                   </>
                 )}
+                {!phone && <TickRailMenuItem threadId={thread.thread_id} />}
+                <CoordinatorMenuItem thread={thread} />
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />
@@ -612,76 +707,12 @@ export function ThreadMore(
                     </Menu.Item>
                   </>
                 )}
-              </>
+              </PhoneMenuSheet>
             )}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
-    </Menu.Root>
-  );
-}
-
-/**
- * The thread header's Snooze clock, off a phone (approval "inbox-thread-header", 2026-11-02): an icon after the read
- * button, before the subject. It opens the times as a menu of their own, titled "Snooze until" (Later today,
- * Tomorrow, In 3 days, Next week, then Pick a time, which swaps in its two lists, "‹ Pick a time" going back), as
- * inbox-snooze defines them. Base UI carries the keys (arrows, type-ahead, Escape, focus back to the clock); no new
- * shortcut. Unsnooze stays in ⋯ More.
- */
-export function ThreadSnooze({ snooze, openRequest = 0 }: { snooze: ThreadSnoozeProps; openRequest?: number }) {
-  const { ref, portal } = usePortal<HTMLButtonElement>();
-  const [open, setOpen] = useState(false);
-  const [view, setView] = useState<SnoozeView>('times');
-  // H (Thread.tsx): each request opens the menu at its times, focus on the first; picking still snoozes.
-  const popup = useRef<HTMLDivElement>(null);
-  const keyOpened = useRef(false);
-  const snoozeKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'snooze' });
-  // Only a new request opens it: the clock mounting again (Z after Shift+E, J/K into a thread) keeps it shut.
-  const seenRequest = useRef(openRequest);
-  useEffect(() => {
-    if (openRequest === seenRequest.current) return;
-    seenRequest.current = openRequest;
-    keyOpened.current = true;
-    setView('times');
-    setOpen(true);
-  }, [openRequest]);
-  useEffect(() => {
-    if (!open || !keyOpened.current) return;
-    keyOpened.current = false;
-    const frame = requestAnimationFrame(() => popup.current?.querySelector<HTMLElement>('[data-snooze-choice]')?.focus());
-    return () => cancelAnimationFrame(frame);
-  }, [open]);
-  // A machine that must update first (approval "inbox-machine-update"): Snooze stays, and says why. After the hooks.
-  if (snooze.blocked) {
-    return (
-      <Tip content={`Update ${snooze.blocked.name} to snooze here`}>
-        <button type="button" className="ib-iconbtn ib-snooze-blocked" aria-label={`Snooze: update ${snooze.blocked.name} first`} onClick={snooze.blocked.onPress} data-thread-snooze="" data-snooze-blocked="">
-          <Icon name="clock" size={17} />
-        </button>
-      </Tip>
-    );
-  }
-  return (
-    <Menu.Root
-      modal={false}
-      open={open}
-      onOpenChange={(next) => {
-        setOpen(next);
-        if (!next) setView('times');
-      }}
-    >
-      <Tip content={withShortcut('Snooze', { scope: inboxThreadShortcuts, action: 'snooze' })}>
-        <Menu.Trigger ref={ref} className="ib-iconbtn" aria-label="Snooze" aria-keyshortcuts={snoozeKeys} data-thread-snooze="">
-          <Icon name="clock" size={17} />
-        </Menu.Trigger>
-      </Tip>
-      <Menu.Portal container={portal ?? undefined}>
-        <Menu.Positioner className="ib-pm-pos" side="bottom" align="start" sideOffset={4}>
-          <Menu.Popup ref={popup} className="ib-pm" aria-label="Snooze until" data-thread-snooze-menu="" finalFocus={ref}>
-            <SnoozeTimes view={view} onView={setView} onPick={snooze.onPick} onClose={() => setOpen(false)} />
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
+      {ship.log}
     </Menu.Root>
   );
 }

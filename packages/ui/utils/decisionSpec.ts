@@ -97,16 +97,6 @@ export interface DecisionSpecInput {
   /** Does the runtime deliver feedback on approve? Gates every approve-carrying item. */
   approvalNotesSupported: boolean;
   /**
-   * M1 ruling: the session's feedback was already delivered through the
-   * annotate agent terminal, which is why `hasFeedback` reads false. The
-   * empty-flip state keeps its `Done` primary AND its transport (the outer
-   * agent's stdout consumer may never have seen the terminal delivery, so
-   * the full payload still posts) — only the copy changes, because "reviewed
-   * with no feedback" would be a lie in that state. Copy is free prose,
-   * NOT frozen.
-   */
-  feedbackDelivered?: boolean;
-  /**
    * PR6 (§3.4): presence selects the platform (PR/MR destination) arm — the
    * same DecisionSpec shape with NO composer and NO confirm items, ever:
    * every platform action opens the existing ReviewSubmissionDialog, whose
@@ -159,14 +149,18 @@ export interface DecisionPlatformInput {
   /** The viewer authored this PR/MR: approve paths mute, never disappear. */
   selfAuthored: boolean;
   /**
-   * #1611: whether the platform has a real request-changes review (GitHub
-   * does, GitLab does not). `false` makes the request-changes rows say they
-   * post as a comment. Absent keeps the original copy, so a host that never
-   * sets it renders exactly what it rendered before. When supported, a
-   * self-authored PR mutes Request changes too (GitHub refuses it on your own
-   * PR) and adds a live "Comment…" row so the empty state is never a dead end.
+   * #1611: whether the platform has a real request-changes decision. `false`
+   * makes the request-changes rows say they post as a comment. Absent keeps
+   * the original copy, so a host that never sets it renders exactly what it
+   * rendered before. When supported, a self-authored PR mutes Request changes
+   * too and adds a live "Comment…" row so the empty state is never a dead end.
    */
   requestChangesSupported?: boolean;
+  /**
+   * `false` keeps Request changes live on a self-authored PR (GitLab accepts
+   * it from the author). Absent follows `selfAuthored`.
+   */
+  selfRequestChangesBlocked?: boolean;
 }
 
 export const DECISION_NOTE_PLACEHOLDER = 'Add a note...';
@@ -255,13 +249,7 @@ function buildEmptySpec(input: DecisionSpecInput, approvalFlow: boolean): Decisi
           id: 'primary',
           // Frozen copy (maintainer-approved): 'Done'.
           label: 'Done',
-          // M1 ruling: in the agent-terminal delivered state the transport is
-          // unchanged (the full payload still posts, because the outer agent
-          // on stdout may never have seen the terminal delivery), so the
-          // tooltip must not claim "no feedback". Free prose, NOT frozen.
-          title: input.feedbackDelivered
-            ? 'Finish: sends the session record (feedback already shared in the terminal)'
-            : 'Finish: records that you reviewed with no feedback',
+          title: 'Finish: records that you reviewed with no feedback',
           // Maintainer ruling (post-demo): Done without a gate is a positive
           // finish, NOT an approval — no success tone, no check icon, so it
           // can never be mistaken for the gate/review Approve.
@@ -387,7 +375,9 @@ function buildPlatformSpec(input: DecisionSpecInput, platform: DecisionPlatformI
   const selfReasonShort = `You can't approve your own ${platform.mrLabel}`;
   const requestChangesUnsupported = platform.requestChangesSupported === false;
   // GitHub refuses REQUEST_CHANGES on your own PR, exactly like APPROVE.
-  const requestChangesMuted = selfAuthored && platform.requestChangesSupported === true;
+  const requestChangesMuted = selfAuthored
+    && platform.requestChangesSupported === true
+    && platform.selfRequestChangesBlocked !== false;
   const selfRequestChangesShort = `You can't request changes on your own ${platform.mrLabel}`;
   const postsAsComment = `Posts as a comment; ${platform.label} has no request-changes review`;
 

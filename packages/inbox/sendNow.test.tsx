@@ -159,13 +159,13 @@ test.skipIf(!hasDom)('idle: "Sending to Claude Code…"; after Send now: "Sendin
   connection = { busy: false, idle_since: '2026-10-16T17:04:00.000Z', send_now: true };
   let el = await render(thread());
   expect(line(el).getAttribute('data-delivery')).toBe('sending');
-  expect(line(el).textContent).toBe('Sending to Claude Code…');
+  expect(line(el).querySelector('.ib-dl-text')?.textContent).toBe('Sending to Claude Code…');
   act(() => root?.unmount());
   host?.remove();
 
   connection = { busy: true, idle_since: null, send_now: true };
   el = await render(thread({ reply: { deliver_now_at: '2026-10-16T17:06:00.000Z' } }));
-  expect(line(el).textContent).toBe('Sending to Claude Code now…');
+  expect(line(el).querySelector('.ib-dl-text')?.textContent).toBe('Sending to Claude Code now…');
   expect(el.querySelector('[data-send-now]')).toBeNull();
   act(() => root?.unmount());
   host?.remove();
@@ -181,7 +181,7 @@ test.skipIf(!hasDom)('idle: "Sending to Claude Code…"; after Send now: "Sendin
 test.skipIf(!hasDom)('an agent that only reads the thread (no connection polls for it): the truthful wording, no Send now', async () => {
   connection = null;
   const el = await render(thread({ wakes: false }));
-  expect(line(el).textContent).toBe('Saved for Claude Code. It sees it when it next reads this thread.');
+  expect(line(el).querySelector('.ib-dl-text')?.textContent).toBe('Saved for Claude Code. It sees it when it next reads this thread.');
   expect(el.querySelector('[data-send-now]')).toBeNull();
 });
 
@@ -209,6 +209,41 @@ test.skipIf(!hasDom)('Send now refused (the connection went away): the reason sh
   await settle();
   expect(el.querySelector('[data-send-now-error]')?.textContent).toBe('That session is not connected now; it gets this when it is back.');
   expect(line(el).getAttribute('data-delivery')).toBe('queued');
+});
+
+// The owner's report (2026-12-10): an idle session did not take a reply for 36 minutes, and the line said "Sending to
+// Claude Code…" the whole time. Past its first minute the line says how long and that the agent has not taken it.
+test.skipIf(!hasDom)('an idle session that has not taken the reply for 10 minutes: Undelivered, not Sending; Take back stays; no Send now', async () => {
+  const since = (ms: number) => ({ [REPLY]: { since: new Date(Date.now() - ms).toISOString(), auto_since: null } });
+  connection = { busy: false, idle_since: '2026-10-16T17:04:00.000Z', send_now: true, waits: since(10 * 60_000) };
+  let el = await render(thread());
+  expect(line(el).getAttribute('data-delivery')).toBe('queued');
+  expect(line(el).textContent).toStartWith('Undelivered 10 min · Claude Code has not taken it yet');
+  expect(line(el).textContent).not.toContain('Sending');
+  expect(line(el).textContent).not.toContain("can't go in sooner");
+  expect(el.querySelector('[data-take-back]')).not.toBeNull();
+  expect(el.querySelector('[data-send-now]')).toBeNull();
+  act(() => root?.unmount());
+  host?.remove();
+
+  // Its first seconds: Sending, as before.
+  connection = { busy: false, idle_since: '2026-10-16T17:04:00.000Z', send_now: true, waits: since(20_000) };
+  el = await render(thread());
+  expect(line(el).getAttribute('data-delivery')).toBe('sending');
+  expect(line(el).querySelector('.ib-dl-text')?.textContent).toBe('Sending to Claude Code…');
+  expect(el.querySelector('[data-take-back]')).not.toBeNull();
+});
+
+// After the refusal that says it was delivered, the thread is read again so the line settles to Delivered.
+test.skipIf(!hasDom)('Send now refused because it was already delivered: the thread is read again', async () => {
+  connection = { busy: true, idle_since: null, send_now: true };
+  sendNowAnswer = Response.json({ error: 'This message was already delivered.', code: 'already_delivered' }, { status: 409 });
+  let changed = 0;
+  const el = await render(thread(), undefined, async () => void (changed += 1));
+  const before = changed;
+  await act(async () => (el.querySelector('[data-send-now]') as HTMLButtonElement).click());
+  await settle();
+  expect(changed - before).toBe(1);
 });
 
 /** A thread whose last word is the agent's, marked 👍 and sent through to its waking session (`note_id`), not taken yet. */

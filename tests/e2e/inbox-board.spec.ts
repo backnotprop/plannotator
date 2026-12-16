@@ -23,7 +23,7 @@
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
-import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -137,7 +137,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   forge.github(14, pull(14, 'Delivery ticks on list rows', {}));
   forge.github(15, pull(15, 'electron-forge 7', {}));
   forge.github(11, githubItem({ __typename: 'Issue', number: 11, title: 'Electron forge drops the icon', url: 'https://github.com/acme/widgets/issues/11', state: 'OPEN', stateReason: null, createdAt: hoursAgo(80), updatedAt: hoursAgo(3), closedAt: null, body: '', author: person('sam'), labels: { nodes: [] }, assignees: { nodes: [] }, comments: { totalCount: 0, nodes: [] }, closedByPullRequestsReferences: { nodes: [] } }));
-  const env = { PATH: `${forge.dir}:${process.env.PATH ?? ''}`, HOME: root, PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  const env = { PATH: `${forge.dir}:${process.env.PATH ?? ''}`, HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const src = join(root, 'src');
@@ -316,6 +316,13 @@ test("an agent's cards appear live as it makes and moves them, bold until opened
   expect(await page.locator('.ib-blanes').evaluate((el) => el.scrollWidth <= el.clientWidth + 1)).toBe(true);
   await blur(page);
   await both(page, 'board-1440');
+  // Only the first hover mounts a card's time tip. Arming its text must leave the button focused.
+  const open = card(page, ids.vite).locator('[data-card-open]');
+  await open.focus();
+  await card(page, ids.vite).locator('.ib-bc-age').hover();
+  await expect(page.locator('[data-side].bg-popover')).toHaveText(/^Last heard /);
+  await expect(open).toBeFocused();
+  await blur(page);
   // The mark's component tooltip: the link, its title and its state.
   await card(page, ids.vite).locator('[data-card-mark]').hover();
   await expect(page.locator('[data-side].bg-popover')).toHaveText('#12 vite 8 for the review app · Merged', { timeout: 2000 });

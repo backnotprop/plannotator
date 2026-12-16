@@ -24,7 +24,7 @@
  * first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
-import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
+import { expect, test, type Browser, type Locator, type Page } from './inbox-test';
 import { cardChip, countLink, fileHighlight, fileUrl, highlight, layout, onScreen, openThread, pane, pointerOffTheEdge, quietThread, rowOf, rowShown, seededThread, startWorld, stopWorld, theList, threadUrl, type ListThread, type ListWorld } from './inbox-comments-list-world';
 
 let world: ListWorld;
@@ -241,8 +241,9 @@ test('the full-screen card count opens the list above the card; Escape takes the
   await expect(page.locator('[data-fcomp]')).toBeVisible();
   await expect(chip).toBeFocused();
 
-  // From inside the page: the bridge's Escape takes the list, and Annotate stays on.
+  // From inside the page, with Annotate on (the page opens in Interact): the bridge's Escape takes the list, and Annotate stays on.
   const pen = page.locator('[data-full-view-pen]');
+  await pen.click();
   await expect(pen).toHaveAttribute('aria-pressed', 'true');
   await chip.click();
   await expect(list).toBeVisible();
@@ -456,6 +457,11 @@ test('on a phone, the last comment removed from the card leaves focus on the car
 async function pinOnPage(page: Page, t: ListThread): Promise<Locator> {
   await page.goto(fileUrl(world, t, t.page, 'side'));
   const frame = page.frameLocator('[data-attachment-pane] iframe').first();
+  // The page opens in Interact unless Annotate was turned on in this thread: a pin needs Annotate.
+  const pen = page.locator('[data-attachment-pane] [data-html-annotate-toggle]');
+  await expect(pen).toBeVisible();
+  if ((await pen.getAttribute('aria-pressed')) === 'false') await pen.click();
+  await expect(pen).toHaveAttribute('aria-pressed', 'true');
   await frame.getByRole('heading', { name: 'Dead-lettered charges' }).click();
   const composer = page.locator('[data-comment-popover]');
   await composer.locator('textarea').first().fill('Say how many are waiting.');
@@ -472,12 +478,21 @@ test('an HTML page\'s pin leaves with its comment: after Send, after Remove in t
 
   const sent = await seededThread(world);
   const pin = await pinOnPage(page, sent);
+  const comments = panel.locator('[data-annotations-sheet]');
+  await expect(comments).toHaveAccessibleName('Comments, 1');
+  await expect(comments).toHaveText('1');
   await footSend(page).click();
   await expect(pane(page).locator('[data-foot-status]')).toHaveCount(0);
   // What was sent stays as an earlier comment, read only; its pin does not.
+  await expect(comments).toHaveAccessibleName('Comments, 1 earlier');
+  await expect(comments).toHaveText('1');
+  await expect(comments).toHaveAttribute('aria-expanded', 'false');
+  await comments.click();
   await expect(panel.locator('[data-earlier-row]')).toBeVisible();
   await expect(panel.locator('.ib-apanel [data-annotation-id]')).toHaveCount(0);
   await expect(pin).toHaveCount(0);
+
+  await comments.click();
 
   const listed = await seededThread(world);
   await pinOnPage(page, listed);
@@ -488,7 +503,8 @@ test('an HTML page\'s pin leaves with its comment: after Send, after Remove in t
 
   const paneOwn = await seededThread(world);
   await pinOnPage(page, paneOwn);
-  const entry = panel.locator('[data-annotation-id]').first();
+  await comments.click();
+  const entry = panel.locator('[data-annotation-id]').filter({ hasText: 'Say how many are waiting.' });
   await entry.hover();
   await entry.getByRole('button').last().click();
   await expect(pin).toHaveCount(0);
@@ -501,12 +517,29 @@ test('a highlight leaves the open file with its comment after Send', async ({ br
   await page.goto(fileUrl(world, t, t.plan, 'side'));
   await expect(fileHighlight(page)).toBeVisible();
   await pointerOffTheEdge(page);
+  await page.locator('[data-attachment-pane] [data-annotations-sheet]').click();
   await pane(page).locator('.ib-footrow').getByRole('button', { name: 'Send' }).click();
   await expect(pane(page).locator('[data-foot-status]')).toHaveCount(0);
   const filePane = page.locator('[data-attachment-pane]');
   await expect(filePane.locator('[data-earlier-row]')).toBeVisible();
   await expect(filePane.locator('.ib-apanel [data-annotation-id]')).toHaveCount(0);
   await expect(fileHighlight(page)).toHaveCount(0);
+  await page.context().close();
+});
+
+test('pressing a file highlight reveals its card again after closing Comments', async ({ browser }) => {
+  const page = await desk(browser);
+  const t = await seededThread(world);
+  await page.goto(fileUrl(world, t, t.plan, 'side'));
+  const card = page.locator(`.ib-apanel [data-annotation-id="${t.onPlan}"]`);
+  await expect(fileHighlight(page)).toBeVisible();
+  await expect(card).toBeHidden();
+  await fileHighlight(page).click();
+  await expect(card).toBeInViewport();
+  await page.locator('[data-attachment-pane] [data-annotations-sheet]').click();
+  await expect(card).toBeHidden();
+  await fileHighlight(page).click();
+  await expect(card).toBeInViewport();
   await page.context().close();
 });
 

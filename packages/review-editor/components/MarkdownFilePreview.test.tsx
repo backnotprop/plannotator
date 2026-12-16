@@ -5,7 +5,9 @@
  * section it was in). The same comment shows in the other view by its text,
  * and says so when its text is not there. Mermaid and Graphviz fences draw
  * through the diagram engine the server advertises (loaded on demand), and
- * render as code without it or when it fails to load.
+ * render as code without it or when it fails to load. Ctrl+C with the
+ * composer open copies the selected words (`utils/highlightCopy`, through the
+ * shared highlighter).
  *
  * DOM-gated (DOM_TESTS=1) and registered in .github/workflows/test.yml's
  * "Run UI seam-contract + DOM tests" step.
@@ -178,6 +180,29 @@ describe.if(hasDom)('commenting in a Markdown preview', () => {
     expect(marksText(el)).toBe('new installer');
   });
 
+  test('Ctrl+C with the composer open copies the selected words; text typed and selected in it copies natively', async () => {
+    const el = await mount();
+    await selectText(el, 'new installer');
+    const area = document.body.querySelector<HTMLTextAreaElement>('[data-comment-popover] textarea')!;
+    expect(area).not.toBeNull();
+    area.focus();
+    const copyAt = (target: EventTarget) => {
+      const data = new Map<string, string>();
+      const event = new Event('copy', { bubbles: true, cancelable: true }) as ClipboardEvent;
+      Object.defineProperty(event, 'clipboardData', { value: { setData: (k: string, v: string) => data.set(k, v), getData: (k: string) => data.get(k) ?? '' } });
+      target.dispatchEvent(event);
+      return { prevented: event.defaultPrevented, plain: data.get('text/plain') };
+    };
+    expect(copyAt(area)).toEqual({ prevented: true, plain: 'new installer' });
+
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Link the page.');
+      area.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    area.setSelectionRange(0, 4);
+    expect(copyAt(area)).toEqual({ prevented: false, plain: undefined });
+  });
+
   test('a comment made in one view is found in the other by its text', async () => {
     const el = await mount();
     await selectText(el, 'stays the same');
@@ -212,7 +237,7 @@ describe.if(hasDom)('commenting in a Markdown preview', () => {
   });
 
   /** An added Markdown file, previewed whole, under the given review state. */
-  async function mountAdded(text: string, stateExtras: Record<string, unknown> = {}) {
+  async function mountAdded(text: string, stateExtras: Record<string, unknown> = {}, previewProps: Partial<React.ComponentProps<typeof MarkdownFilePreview>> = {}) {
     const patch = [
       'diff --git a/docs/guide.md b/docs/guide.md',
       'new file mode 100644',
@@ -234,6 +259,7 @@ describe.if(hasDom)('commenting in a Markdown preview', () => {
             patch={patch}
             contents={{ fileContents: { forPath: 'docs/guide.md', old: null, new: text }, loading: false, stale: false }}
             variant="single"
+            {...previewProps}
           />
         </ReviewStateProvider>,
       );
@@ -320,6 +346,26 @@ describe.if(hasDom)('commenting in a Markdown preview', () => {
     await settle(30);
     expect(imgSrcs(el)).toContain('https://tracker.example/p.png');
     expect(el.querySelector('[data-markdown-preview-remote-images]')).toBeNull();
+  });
+
+  test('a page that never loads remote images: each is the quiet placeholder, in a PR review or not, with nothing offering to load it', async () => {
+    for (const extras of [{ prMetadata: { url: 'https://github.com/o/r/pull/1' } }, {}]) {
+      const el = await mountAdded(REMOTE_DOC, extras, { neverLoadRemoteImages: true });
+      await settle(30);
+      expect(imgSrcs(el)).toEqual(['/api/review-markdown-image?doc=docs%2Fguide.md&side=new&src=img%2Fa.png&snapshot=snap-1']);
+      expect(el.querySelectorAll('[data-image-unavailable]').length).toBe(2);
+      expect(el.querySelector('[data-markdown-preview-remote-images]')).toBeNull();
+      expect(el.querySelector('[data-markdown-preview-load-remote]')).toBeNull();
+      // A click on a placeholder loads nothing.
+      const placeholder = el.querySelector('[data-image-unavailable]') as HTMLElement;
+      await act(async () => { placeholder.click(); await new Promise((r) => setTimeout(r, 30)); });
+      await settle(30);
+      expect(imgSrcs(el)).toEqual(['/api/review-markdown-image?doc=docs%2Fguide.md&side=new&src=img%2Fa.png&snapshot=snap-1']);
+      await act(async () => root!.unmount());
+      host!.remove();
+      root = null;
+      host = null;
+    }
   });
 
   test('an image source is sent to the route as written, never trimmed', async () => {

@@ -10,18 +10,20 @@
  *    highlight; the reply box's chip counts it and lists it under the message;
  *  - Send carries it, and the agent's read_thread returns the quote and the
  *    comment under "Feedback on your message from <time> (<message id>)";
- *  - the person's own message and a question card's words open no toolbar;
+ *  - the person's own message and a question card's words open the toolbar too
+ *    (approval "inbox-annotate-own-and-questions"; no Delete on the person's own words);
  *  - on a phone-wide window (390 px) the same, and the toolbar stays in the window.
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  * PNGs land in <PLANNOTATOR_E2E_PROOF_DIR or .local/proof>/message-comments/.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { agentWhenTime } from '../../packages/core/inbox-format';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 
@@ -123,7 +125,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-message-comments-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
@@ -206,13 +208,18 @@ test("a comment on words in an agent's message: toolbar, composer, highlight, ch
 
   // Send: the agent reads the quote and the comment.
   await page.locator('.ib-rbox textarea').fill('One note on the backoff.');
+  const sentFrom = new Date();
   await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
   await expect(page.locator('.ib-rbox')).toHaveCount(0);
   const answer = await claude.nextReply(sent.thread_id as string, 10);
   const body = answer.body as string;
   expect(body).toContain('One note on the backoff.');
   expect(body).toContain('# Feedback on your messages');
-  expect(body).toMatch(new RegExp(`## Feedback on your message from \\d{1,2}:\\d{2} [AP]M \\(${id}\\)`));
+  // The message's time as the agent reads it: "2:58 PM" the same day, "Dec 5, 11:59 PM" when the Send fell past midnight.
+  // The page and this process share the runner's time zone; the Send's "now" lies between the click and the reply.
+  const at = ((await claude.readThread(sent.thread_id as string)) as { messages: { id: string; created_at: string }[] }).messages.find((m) => m.id === id)!.created_at;
+  const heading = (now: Date) => `## Feedback on your message from ${agentWhenTime(at, now)} (${id})`;
+  expect([heading(sentFrom), heading(new Date(answer.created_at as string))]).toContainEqual(body.split('\n').find((line) => line.startsWith('## Feedback on your message from')));
   expect(body).toContain('Feedback on: "two, four and eight seconds"');
   expect(body).toContain('> Cap the total wait too, say 30 seconds.');
   // The words across blocks: under "Feedback on:", in a fence longer than any backtick run in them.
@@ -236,7 +243,7 @@ test("a comment on words in an agent's message: toolbar, composer, highlight, ch
   expect(world.errors).toEqual([]);
 });
 
-test("the person's own message and a question card's words open no toolbar", async () => {
+test("the person's own message and a question card's words open the toolbar (approval inbox-annotate-own-and-questions)", async () => {
   const { page, claude, project } = world;
   const sent = await claude.send({ project_path: project, subject: 'Rounding', thread: 'rounding', body: QUESTION });
   await page.goto(`${world.url}#thread=${sent.thread_id}`);
@@ -247,14 +254,14 @@ test("the person's own message and a question card's words open no toolbar", asy
   await page.mouse.down();
   await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2, { steps: 6 });
   await page.mouse.up();
-  await page.waitForTimeout(300);
-  await expect(toolbar(page)).toHaveCount(0);
-  // The agent's own words above the card still take a comment.
+  await expect(toolbar(page)).toBeVisible();
+  await page.keyboard.press('Escape');
+  // The agent's own words above the card take a comment as before.
   await dragSelect(page, sent.message_id as string, 'before I merge');
   await expect(toolbar(page)).toBeVisible();
   await page.keyboard.press('Escape');
 
-  // The person's own reply: no toolbar.
+  // The person's own reply: the toolbar, without Delete.
   await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
   await page.locator('.ib-rbox textarea').fill('Holding this one until Monday.');
   await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
@@ -262,8 +269,47 @@ test("the person's own message and a question card's words open no toolbar", asy
   await expect(mine).toContainText('Holding this one');
   const id = await mine.getAttribute('data-message-id');
   await dragSelect(page, id!, 'Holding this one');
-  await page.waitForTimeout(300);
-  await expect(toolbar(page)).toHaveCount(0);
+  await expect(toolbar(page)).toBeVisible();
+  await expect(toolbar(page).getByRole('button', { name: 'Comment' })).toBeVisible();
+  await expect(toolbar(page).getByRole('button', { name: 'Delete' })).toHaveCount(0);
+  await page.keyboard.press('Escape');
+});
+
+test("words marked in the person's own message while it is still sending offer no comment; once it is sent, the comment stays on it", async () => {
+  const { page, claude, project } = world;
+  const sent = await claude.send({ project_path: project, subject: 'Slow line', thread: 'slow-line', body: 'The invoice job is ready to merge.' });
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
+  let go!: () => void;
+  const gate = new Promise<void>((done) => (go = done));
+  await page.route('**/api/inbox/messages/*/reply', async (route) => {
+    await gate;
+    await route.continue();
+  });
+  try {
+    await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+    await page.locator('.ib-rbox textarea').fill('Merge it after the Friday release.');
+    await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
+    const sending = page.locator('article[data-sending] .ib-body');
+    await expect(sending).toContainText('Friday release');
+    await sending.getByText('Merge it after').dblclick();
+    await page.waitForTimeout(500);
+    await expect(toolbar(page)).toHaveCount(0);
+  } finally {
+    go();
+  }
+  const mine = page.locator('article[data-author="person"]:not([data-sending]) [data-message-id]');
+  await expect(mine).toContainText('Friday release');
+  const id = (await mine.getAttribute('data-message-id'))!;
+  await dragSelect(page, id, 'Friday release');
+  await toolbar(page).getByRole('button', { name: 'Comment' }).click();
+  const composer = page.locator('[data-comment-popover] textarea');
+  await composer.fill('This Friday, not the next.');
+  await composer.press('ControlOrMeta+Enter');
+  const mark = page.locator(`[data-message-id="${id}"] mark.annotation-highlight`);
+  await expect(mark).toHaveText('Friday release');
+  await page.reload();
+  await expect(mark).toHaveText('Friday release');
+  await page.unroute('**/api/inbox/messages/*/reply');
 });
 
 test('on a phone-wide window: the same toolbar, composer, highlight and chip, inside the window', async ({ browser }) => {

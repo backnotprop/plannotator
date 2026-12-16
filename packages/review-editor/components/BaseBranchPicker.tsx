@@ -197,7 +197,7 @@ export const BaseBranchPicker: React.FC<BaseBranchPickerProps> = ({
             />
           }
         >
-            <span className="text-[10px] uppercase tracking-wide opacity-60 flex-shrink-0">
+            <span className="text-xs opacity-60 flex-shrink-0">
               {copy.triggerLabel}
             </span>
             <span className="truncate flex-1 text-left">{chipLabel(selectedBase)}</span>
@@ -215,7 +215,7 @@ export const BaseBranchPicker: React.FC<BaseBranchPickerProps> = ({
       <Popover.Portal>
         <Popover.Positioner side="bottom" align={align} sideOffset={4} className="z-50">
           <Popover.Popup
-            className="w-80 max-w-[calc(100vw-16px)] bg-popover text-popover-foreground border border-border rounded shadow-lg overflow-hidden origin-[var(--transform-origin)] transition-opacity data-starting-style:opacity-0 data-ending-style:opacity-0"
+            className="w-80 max-w-[calc(100vw-16px)] bg-popover text-popover-foreground border border-border rounded shadow-lg overflow-hidden origin-[var(--transform-origin)] transition-opacity ease-out data-starting-style:opacity-0 data-ending-style:opacity-0"
             initialFocus={() => searchRef.current}
           >
           <div className="p-2 border-b border-border/50">
@@ -241,12 +241,12 @@ export const BaseBranchPicker: React.FC<BaseBranchPickerProps> = ({
               <button
                 type="button"
                 onClick={() => handleSelect(trimmedQuery)}
-                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-muted focus:outline-none focus:bg-muted text-foreground"
+                className="w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-foreground/8 focus:outline-none focus:bg-foreground/8 text-foreground"
               >
                 <span className="flex-1 truncate">
                   Use <span className="font-mono">{trimmedQuery}</span> as base
                 </span>
-                <span className="text-[10px] uppercase tracking-wide text-muted-foreground px-1 py-0.5 rounded bg-muted">
+                <span className="text-xs text-muted-foreground px-1 py-0.5 rounded bg-muted">
                   commit
                 </span>
               </button>
@@ -319,7 +319,7 @@ const BranchGroup: React.FC<BranchGroupProps> = ({
   onSelect,
 }) => (
   <div className="py-1">
-    <div className="px-3 pb-1 text-[10px] uppercase tracking-wide text-muted-foreground">
+    <div className="px-3 pb-1 text-xs text-muted-foreground">
       {title}
     </div>
     {branches.map((branch) => {
@@ -330,7 +330,7 @@ const BranchGroup: React.FC<BranchGroupProps> = ({
           key={branch}
           type="button"
           onClick={() => onSelect(branch)}
-          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-muted focus:outline-none focus:bg-muted ${
+          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-foreground/8 focus:outline-none focus:bg-foreground/8 ${
             isSelected ? 'text-foreground font-medium' : 'text-foreground/80'
           }`}
         >
@@ -343,7 +343,7 @@ const BranchGroup: React.FC<BranchGroupProps> = ({
           </span>
           <span className="truncate flex-1">{branch}</span>
           {isDetected && (
-            <span className="text-[10px] uppercase tracking-wide text-muted-foreground px-1 py-0.5 rounded bg-muted">
+            <span className="text-xs text-muted-foreground px-1 py-0.5 rounded bg-muted">
               detected
             </span>
           )}
@@ -369,7 +369,7 @@ const CommitList: React.FC<CommitListProps> = ({ commits, selectedBase, onSelect
           type="button"
           onClick={() => onSelect(c.sha)}
           title={`${c.sha}\n${c.subject}\n${c.relativeDate} · ${c.author}`}
-          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-muted focus:outline-none focus:bg-muted ${
+          className={`w-full flex items-center gap-2 px-3 py-1.5 text-xs text-left hover:bg-foreground/8 focus:outline-none focus:bg-foreground/8 ${
             isSelected ? 'text-foreground font-medium' : 'text-foreground/80'
           }`}
         >
@@ -382,7 +382,7 @@ const CommitList: React.FC<CommitListProps> = ({ commits, selectedBase, onSelect
           </span>
           <span className="font-mono text-muted-foreground flex-shrink-0">{c.shortSha}</span>
           <span className="truncate flex-1">{c.subject}</span>
-          <span className="text-[10px] text-muted-foreground flex-shrink-0">{c.relativeDate}</span>
+          <span className="text-xs text-muted-foreground flex-shrink-0">{c.relativeDate}</span>
         </button>
       );
     })}

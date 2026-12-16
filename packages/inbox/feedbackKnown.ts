@@ -8,8 +8,10 @@
  * list's ⋮ menu → View → Simple list (listView.ts); `settings-<section>` opens that Settings section;
  * `settings-experimental` opens Capabilities on its Experimental group. A link opens real release notes or docs.
  *
- * Experimental features held until 0.29 (packages/server/inbox.ts `heldSwitch`: Code review, Shape, System) are
- * not here: their switches are hidden, so nothing may offer them.
+ * Shape and System are not here. The window has no Shape, and System is held (packages/server/inbox.ts
+ * `SYSTEM_SETTINGS_ROW_VISIBLE`): its switch is hidden, so nothing may offer either. Code review's switch shows to
+ * everyone since the owner's call of 2026-11-17; its one answer (approved word for word, 2026-12-09) is reviewing
+ * code without an agent.
  *
  * Matching is whole words and whole phrases, no stems: "moves" never finds "remove". An entry matches on one of its
  * `phrases`, or when every `near` group has a word that is not negated ("doesn't move" is praise) and they sit
@@ -17,6 +19,7 @@
  * entries marked `whenBroken`: a "turn it on" answer to a bug report misleads.
  */
 import type { SettingsSection } from './settingsRoute';
+import { INBOX_DOCS_URL } from './docsLink';
 
 export type FeedbackAction = 'simple-list' | `settings-${SettingsSection}` | 'settings-experimental';
 
@@ -40,7 +43,7 @@ export interface KnownAnswer {
 }
 
 const RELEASE = 'https://github.com/backnotprop/plannotator/releases/tag/';
-const DOCS = 'https://plannotator.ai/docs/reference/inbox/';
+const DOCS = INBOX_DOCS_URL;
 
 const AGENTS = ['agent', 'agents', 'claude', 'claude code', 'session', 'sessions'];
 
@@ -118,14 +121,26 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   {
     id: 'phone',
     answer: 'Use the Inbox on your phone, over your tailnet',
-    action: { kind: 'settings-devices', label: 'Open Settings → Devices' },
+    action: { kind: 'settings-devices', label: 'Open Settings → Remote devices' },
     faq: {
       question: 'Can I use the Inbox on my phone?',
-      answer: 'Yes, over your tailnet: open the address from Settings → Devices on your phone.',
+      answer: 'Yes, over your tailnet: open the address from Settings → Remote devices on your phone.',
     },
     feature: 'Over your tailnet',
     match: {
       phrases: ['on my phone', 'from my phone', 'on my iphone', 'from my iphone', 'on my ipad', 'on mobile', 'from mobile', 'mobile app', 'phone app', 'iphone app', 'android app', 'ipad app', 'away from my desk', 'away from my computer', 'on the go', 'tailscale', 'tailnet'],
+    },
+  },
+  {
+    id: 'review-without-agent',
+    answer: 'Turn on Code review in Settings, then choose New review and "Open the diff"',
+    action: { kind: 'settings-capabilities', label: 'Open Settings' },
+    faq: {
+      question: 'Can I review code without an agent?',
+      answer: 'Yes. Turn on Code review in Settings, then choose New review and "Open the diff".',
+    },
+    match: {
+      phrases: ['review code without an agent', 'review code without agents', 'review without an agent', 'review without agents', 'review code myself', 'review the diff myself', 'see the diff without an agent'],
     },
   },
   {
@@ -154,7 +169,7 @@ export const KNOWN_ANSWERS: readonly KnownAnswer[] = [
   {
     id: 'theme',
     answer: 'Choose light or dark, the text size and the colors',
-    action: { kind: 'settings-general', label: 'Open Settings → General' },
+    action: { kind: 'settings-appearance', label: 'Open Settings → Appearance' },
     feature: 'Settings, Appearance',
     match: {
       phrases: [
@@ -373,7 +388,7 @@ export function knownAnswerFor(text: string, hidden: readonly string[] = []): Kn
 
 /**
  * The answers this Inbox can't follow, from its settings read: starting agents where it is not offered (Windows),
- * and a switch the Inbox does not report (an older Inbox, or a tailnet guest's read). Nothing until settings load.
+ * and a switch the Inbox does not report (an older Inbox). Nothing until settings load.
  */
 export function hiddenKnownAnswers(
   settings: { launch?: { unsupported?: boolean }; board?: unknown; steps?: unknown; bro?: unknown; float_drafts?: unknown; experimental?: unknown } | null,

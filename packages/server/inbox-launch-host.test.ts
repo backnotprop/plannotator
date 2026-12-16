@@ -17,13 +17,15 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import type { InboxLaunchRecord, InboxQuestion } from "@plannotator/core/inbox-types";
+import type { InboxLaunchRecord, InboxListRow, InboxQuestion } from "@plannotator/core/inbox-types";
 import { INBOX_RUN_START_GRACE_MS } from "@plannotator/core/inbox-run-line";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
-import { createInboxLaunch } from "./inbox-launch";
+import { createInboxLaunch, RUN_FIRST_READ_WAIT_MS } from "./inbox-launch";
 import { ANSWER_SETTLE_MS, createLaunchPermissions } from "./inbox-launch-claude-permission";
-import { launchNoteText, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
+import { resolveInboxLaunch } from "@plannotator/shared/config";
+import { launchStartOf } from "./inbox-launch-env";
+import { launchNoteText, launchSettingStartOf, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchLive, type LaunchTrustOffer } from "./inbox-launch-host";
 import { createLaunchQuestions } from "./inbox-launch-permission";
 
 const restore: (() => void)[] = [];
@@ -41,7 +43,7 @@ function setEnv(name: string, value: string) {
 }
 
 /** `homeDir`: the home folder the engine is given, spelled from the real one (a link to it, a trailing slash). */
-function setup(options: { homeDir?: (home: string, root: string) => string; adapt?: (host: LaunchHost) => void } = {}) {
+function setup(options: { homeDir?: (home: string, root: string) => string; adapt?: (host: LaunchHost) => void; platform?: NodeJS.Platform; ownEnv?: Record<string, string>; version?: string; onChange?: () => void } = {}) {
   const root = mkdtempSync(join(tmpdir(), "plannotator-launch-host-"));
   restore.push(() => rmSync(root, { recursive: true, force: true }));
   const dataDir = join(root, "data");
@@ -61,34 +63,41 @@ function setup(options: { homeDir?: (home: string, root: string) => string; adap
   /** The login-shell reads the engine made, and the context it gave the hosts. */
   const logins = { count: 0 };
   let context: LaunchHostContext | null = null;
-  const launch = createInboxLaunch({
+  const make = () => createInboxLaunch({
     store,
     live: { runStateOf: () => null },
     dataDir,
     serverSession: "srv",
     homeDir: options.homeDir ? options.homeDir(home, root) : home,
-    platform: "darwin",
+    platform: options.platform ?? "darwin",
     loginEnv: async () => (logins.count++, { HOME: home, PATH: "", FAKE_LOGIN: "yes" }),
-    ownEnv: () => ({ HOME: home, PATH: "" }),
+    ownEnv: () => options.ownEnv ?? { HOME: home, PATH: "" },
     installDirs: [],
     displayFolder: (path) => path,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
-    onChange: () => {},
+    onChange: options.onChange ?? (() => {}),
     selfCommand: ["plannotator"],
     hosts: (made) => ((context = made), [fake.host]),
     now: () => clock.now,
+    ...(options.version ? { version: options.version } : {}),
   });
+  const launch = make();
   restore.push(() => launch.stop());
+  /** The Inbox started again over the same store and host (the sessions live on outside it). */
+  const restart = () => {
+    const next = make();
+    restore.push(() => next.stop());
+    return next;
+  };
   /** From the window. `warning`: what a Trust folder click says the person read; by default the offer's line, as the window sends it. */
-  const post = (id: string, action: string, via = "local", owner?: boolean, warning: string | null | undefined = fake.faults.offer?.read().warning) =>
+  const post = (id: string, action: string, via = "local", warning: string | null | undefined = fake.faults.offer?.read().warning) =>
     launch.route(
       new Request(`http://127.0.0.1/api/inbox/launch/${id}/${action}`, { method: "POST", headers: { Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv", warning }) }),
       `/api/inbox/launch/${id}/${action}`,
       via,
-      owner,
     );
-  return { store, clock, project, home, fake, launch, post, logins, context: () => context! };
+  return { store, clock, project, home, fake, launch, post, logins, restart, context: () => context! };
 }
 
 /** An offer whose reading is one line, and no facts. */
@@ -124,7 +133,8 @@ describe("a thread note quoting an agent", () => {
     const note = { author: { host: "fake-agent", session: "s1", name: "Fake Agent" }, body: "It failed.", key: "note-1" };
     writeLaunchNote({ store, onChange: () => changed.push("changed") }, root, note, (line) => lines.push(line));
     const written = store.message(store.threadMessageIds(root.thread_id).at(-1)!)!;
-    expect(written).toMatchObject({ body: "It failed.", reply_to: second.id, author: { kind: "agent", session: "s1" } });
+    // Marked as the Inbox's own note, so the sound never rings for it (the window's notify.ts).
+    expect(written).toMatchObject({ body: "It failed.", reply_to: second.id, author: { kind: "agent", session: "s1" }, launch_note: true });
     expect(changed).toEqual(["changed"]);
 
     const broken = { sendMessage: () => { throw new Error("the disk is full"); }, threadMessageIds: () => [] } as unknown as InboxStore;
@@ -290,6 +300,37 @@ describe("a second agent behind LaunchHost", () => {
     // Never held: the next ask reads it again.
     await context().loginEnv();
     expect(logins.count).toBe(2);
+  });
+
+  test("Windows: a start gets the Inbox's own env (its sign-in, PATH and profile names), without the names a launch never passes", async () => {
+    const logins: Record<string, string>[] = [];
+    const ownEnv = {
+      Path: "C:\\Windows\\System32;C:\\Users\\me\\.local\\bin",
+      USERPROFILE: "C:\\Users\\me",
+      ANTHROPIC_API_KEY: "not-a-key",
+      PLANNOTATOR_PORT: "59812",
+      PLANNOTATOR_SESSION_ID: "outer",
+      CLAUDECODE: "1",
+    };
+    const { store, project, launch, logins: reads, context } = setup({
+      platform: "win32",
+      ownEnv,
+      adapt: (host) => {
+        const start = host.start.bind(host);
+        host.start = (record, input) => (logins.push({ ...input.login }), start(record, input));
+      },
+    });
+    // No login shell runs on Windows: the Inbox's own env through the launch filter stands in.
+    const read = await context().loginEnv();
+    expect(reads.count).toBe(0);
+    expect(read).toEqual({ PATH: "C:\\Windows\\System32;C:\\Users\\me\\.local\\bin", USERPROFILE: "C:\\Users\\me", ANTHROPIC_API_KEY: "not-a-key" });
+
+    const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+    const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+    const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-win", thread_name: "Tidy", launch: prepared.launch }).message;
+    launch.begin(root);
+    await until(() => logins.length === 1);
+    expect(logins[0]).toEqual(read);
   });
 
   test("the Inbox stops: each host's close lets go of what it holds", () => {
@@ -460,6 +501,126 @@ describe("a second agent behind LaunchHost", () => {
   });
 });
 
+describe("a host whose plugin a project's own settings turn on (#3065)", () => {
+  /** Off for the machine; on only in a check that names `project.root`. Records each check's folders. */
+  const onlyInProject = (asked: (readonly string[] | undefined)[], projectRoot: () => string) => (host: LaunchHost) => {
+    host.available = async (folders) => {
+      asked.push(folders);
+      return folders?.includes(projectRoot()) ? { ok: true, version: "1.0.0" } : { ok: false, missing: false, reason: "its plugin is off", code: "plugin_off" };
+    };
+  };
+
+  test("To offers it, Send in that project starts it with the project's folder checked, and a scratch Send is still refused", async () => {
+    const asked: (readonly string[] | undefined)[] = [];
+    let projectRoot = "";
+    // Home is the temp root, so the project is a folder in home (a project on another drive is never read for this).
+    const { project, launch } = setup({ homeDir: (_home, root) => root, adapt: onlyInProject(asked, () => projectRoot) });
+    projectRoot = project.root;
+
+    const block = (await launch.composeBlock())!;
+    expect(block.agents.map((a) => a.agent)).toEqual([FAKE]);
+    expect((block.not_ready ?? []).map((row) => row.agent)).not.toContain(FAKE);
+    expect(asked).toContainEqual([project.root]);
+
+    asked.length = 0;
+    const prepared = await launch.prepare(launch.target({ launch: { agent: FAKE, project_id: project.id } })!, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+    expect(prepared.launch.folder).toBe(project.root);
+    expect(asked).toEqual([[project.root]]);
+
+    await expect(launch.prepare(launch.target({ launch: { agent: FAKE, scratch: true } })!, { name: "Scratch", body: "Scratch.", resolveProject: async () => project })).rejects.toMatchObject({ code: "agent_unavailable" });
+  });
+});
+
+describe("a host too old for the plugin that carries its messages (held)", () => {
+  const tooOld = (host: LaunchHost) => {
+    host.available = async () => ({ ok: false, missing: false, reason: "Fake Agent 2.1.280 is older than 2.1.314", code: "too_old", held: { version: "2.1.280", needs: "2.1.314" } });
+  };
+
+  test("not among the agents anything starts, its facts in not_ready with this Inbox's release, and a Send is refused", async () => {
+    const { project, launch } = setup({ adapt: tooOld, version: "0.29.9" });
+    const block = (await launch.composeBlock())!;
+    expect(block.agents).toEqual([]);
+    expect(block.not_ready).toContainEqual({ agent: FAKE, name: "Fake Agent", code: "too_old", held: { version: "2.1.280", needs: "2.1.314", plannotator: "0.29.9" } });
+    await expect(launch.prepare(launch.target({ launch: { agent: FAKE, project_id: project.id } })!, { name: "Tidy", body: "Tidy.", resolveProject: async () => project })).rejects.toMatchObject({
+      code: "agent_unavailable",
+      message: "Fake Agent can't be started here: Fake Agent 2.1.280 is older than 2.1.314. Nothing was sent.",
+    });
+  });
+
+  test("a plain too_old (launch's own floor) carries no held facts", async () => {
+    const { launch } = setup({
+      adapt: (host) => {
+        host.available = async () => ({ ok: false, missing: false, reason: "too old", code: "too_old" });
+      },
+    });
+    const row = (await launch.composeBlock())!.not_ready?.find((n) => n.agent === FAKE);
+    expect(row).toEqual({ agent: FAKE, name: "Fake Agent", code: "too_old" });
+  });
+});
+
+test("a stopped process's background job cannot reappear when a reply restarts its session", async () => {
+  const KEY = "k".repeat(64);
+  const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
+  const { store, clock, project, fake, launch } = t;
+  const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+  const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+  launch.begin(root);
+  await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+  fake.poll("session-f1", true, clock.now);
+  store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+  await launch.runOf(root.id);
+  clock.now += 1_000;
+  fake.poll("session-f1", false, clock.now);
+  mkdirSync(join(store.dir, "launch", prepared.launch.id), { recursive: true });
+  writeFileSync(join(store.dir, "launch", prepared.launch.id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY } }));
+  const path = `/api/inbox/launch/${prepared.launch.id}/waiting`;
+  const say = async (key: string, jobs: object[]) => (await launch.waitingRoute(new Request(`http://127.0.0.1${path}`, { method: "POST", body: JSON.stringify({ key, jobs }) }), path))!.status;
+  const waiting = () => launch.decorateLaunched({ thread_id: root.thread_id, resolved_at: null, delivery: null } as unknown as InboxListRow).waiting_on?.what;
+  expect(await say(KEY, [{ id: "b1", what: "Old build" }])).toBe(200);
+  expect(waiting()).toBe("Old build");
+  const answer = store.sendMessage({ project_id: project.id, author: { kind: "agent", host: FAKE, session: "session-f1", name: "Fake Agent" }, body: "Started.", reply_to: root.id, idempotency_key: "answer" }).message;
+  expect((await t.post(prepared.launch.id, "stop"))!.status).toBe(200);
+  expect(waiting()).toBeUndefined();
+  clock.now += 1_000;
+  const { reply } = store.sendReply(answer.id, { words: "Continue.", idempotency_key: "reply" });
+  await until(() => fake.calls.includes("resume f1"));
+  store.recordDelivery(reply.id, { host: FAKE, session: "session-f1" });
+  fake.poll("session-f1", true, clock.now);
+  expect((await launch.runOf(root.id))?.state).toBe("working");
+  clock.now += 1_000;
+  fake.poll("session-f1", false, clock.now);
+  expect(await launch.runOf(root.id)).toBeNull();
+  expect(waiting()).toBeUndefined();
+});
+
+test("the Stop hook's route: the launch's own key only; its list shows on the row at rest, an empty one clears it", async () => {
+  const KEY = "k".repeat(64);
+  const t = setup({ adapt: (host) => void (host.permissions = (context) => createLaunchPermissions({ ...context, holdMs: 0 })) });
+  const { store, clock, project, fake, launch } = t;
+  const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+  const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+  const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+  launch.begin(root);
+  await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+  fake.poll("session-f1", true, clock.now);
+  store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+  await launch.runOf(root.id);
+  clock.now += 1_000;
+  fake.poll("session-f1", false, clock.now);
+  mkdirSync(join(store.dir, "launch", prepared.launch.id), { recursive: true });
+  writeFileSync(join(store.dir, "launch", prepared.launch.id, "settings.json"), JSON.stringify({ env: { PLANNOTATOR_LAUNCH_KEY: KEY } }));
+  const path = `/api/inbox/launch/${prepared.launch.id}/waiting`;
+  const say = async (key: string, jobs: object[]) => (await launch.waitingRoute(new Request(`http://127.0.0.1${path}`, { method: "POST", body: JSON.stringify({ key, jobs }) }), path))!.status;
+  const waiting = () => launch.decorateLaunched({ thread_id: root.thread_id, resolved_at: null, delivery: null } as never).waiting_on?.what;
+  expect(await say("x".repeat(64), [{ id: "b1", what: "Run the tests" }])).toBe(403);
+  expect(waiting()).toBeUndefined();
+  expect(await say(KEY, [{ id: "b1", what: "Run the tests" }])).toBe(200);
+  expect(waiting()).toBe("Run the tests");
+  expect(await say(KEY, [])).toBe(200);
+  expect(waiting()).toBeUndefined();
+});
+
 describe("an answered permission question, with a host that lists its own prompt", () => {
   const KEY = "k".repeat(64);
   const WAITING = { status: "waiting", state: "running", waitingFor: "permission prompt" };
@@ -532,6 +693,88 @@ describe("an answered permission question, with a host that lists its own prompt
   });
 });
 
+describe("opening a launched thread never waits on the host's slow read (#4207)", () => {
+  const WAITING = { status: "waiting", state: "running", waitingFor: "permission prompt" };
+  const WORKING = { status: "busy", state: "running", waitingFor: null };
+
+  /** A launched session at work, on a host whose every read waits until the test answers it (`reads`), as a hung `claude agents --json` would. */
+  async function hungHost(options: { restartedWithCheckHung?: boolean } = {}) {
+    const reads: ((sessions: (ref: string) => typeof WAITING | typeof WORKING) => void)[] = [];
+    const changes = { count: 0 };
+    const t = setup({
+      adapt: (host) => {
+        host.sessions = () => new Promise((done) => reads.push(done));
+      },
+      onChange: () => changes.count++,
+    });
+    const { store, clock, project, fake } = t;
+    let launch = t.launch;
+    const target = launch.target({ launch: { agent: FAKE, project_id: project.id } })!;
+    const prepared = await launch.prepare(target, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+    const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-hung", thread_name: "Tidy", launch: prepared.launch }).message;
+    launch.begin(root);
+    await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+    fake.poll("session-f1", true, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+    if (options.restartedWithCheckHung) {
+      // The Inbox started again, and the agent's own check (`available`) now hangs too: nothing is known of the host.
+      fake.host.available = () => new Promise(() => {});
+      launch = t.restart();
+      fake.poll("session-f1", true, clock.now);
+    }
+    /** The thread read's run line and how long it took (ms). */
+    const timed = async () => {
+      const started = performance.now();
+      const run = await launch.runOf(root.id, true);
+      return { state: run?.state ?? null, ms: performance.now() - started };
+    };
+    return { ...t, reads, changes, timed };
+  }
+
+  test("with a last answer, the read answers from it at once; the late answer reaches the window and the next read shows it", async () => {
+    const { clock, reads, changes, timed } = await hungHost();
+    // The first read ever has nothing to draw from: it waits, but only briefly.
+    const first = await timed();
+    expect(first.state).toBe("working");
+    expect(first.ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS + 1_000);
+    expect(reads).toHaveLength(1);
+    let before = changes.count;
+    reads[0]!(() => WAITING);
+    await until(() => changes.count > before);
+    expect((await timed()).state).toBe("waiting_terminal");
+
+    // Ten seconds on, the host's answer is stale and its next read hangs: the thread still opens at once, from the last answer.
+    clock.now += 10_001;
+    const stale = await timed();
+    expect(stale.state).toBe("waiting_terminal");
+    expect(stale.ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS);
+    expect(reads).toHaveLength(2);
+    // A second open meanwhile starts no second read.
+    expect((await timed()).ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS);
+    expect(reads).toHaveLength(2);
+    // The read lands late: the engine says so (the window's `event: deliveries`), and the next read draws the new answer.
+    before = changes.count;
+    reads[1]!(() => WORKING);
+    await until(() => changes.count > before);
+    expect((await timed()).state).toBe("working");
+    expect(reads).toHaveLength(2);
+  });
+
+  test("a host never read yet, whose check and read both hang, holds the read no longer than the bound; the late answer still lands", async () => {
+    const { reads, changes, timed } = await hungHost({ restartedWithCheckHung: true });
+    const first = await timed();
+    expect(first.state).toBe("working");
+    expect(first.ms).toBeGreaterThanOrEqual(RUN_FIRST_READ_WAIT_MS - 50);
+    expect(first.ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS + 1_000);
+    const before = changes.count;
+    reads[0]!(() => WAITING);
+    await until(() => changes.count > before);
+    const next = await timed();
+    expect(next.state).toBe("waiting_terminal");
+    expect(next.ms).toBeLessThan(RUN_FIRST_READ_WAIT_MS);
+  });
+});
+
 describe("Trust folder (`trustOffer`)", () => {
   /** A launch whose start was refused for trust, and an offer that counts its writes and starts the host trusting. */
   async function refused(options: { atHome?: boolean; homeDir?: (home: string, root: string) => string } = {}) {
@@ -589,14 +832,14 @@ describe("Trust folder (`trustOffer`)", () => {
     const read = fake.faults.offer!.read().warning;
     const fresh = "This folder has 2 hooks that will run once you trust it.";
     fake.faults.offer = offerOf(fresh, fake.faults.offer!.accept);
-    const refused1 = await refusal(post(id, "trust", "local", undefined, read));
+    const refused1 = await refusal(post(id, "trust", "local", read));
     expect(refused1).toMatchObject({ code: "trust_warning_changed" });
     expect(refused1!.message).toContain(fresh);
     // A window that sent no line read none.
-    expect(await refusal(post(id, "trust", "local", undefined, null))).toMatchObject({ code: "trust_warning_changed" });
+    expect(await refusal(post(id, "trust", "local", null))).toMatchObject({ code: "trust_warning_changed" });
     expect(accepts.count).toBe(0);
     expect(startsOf(fake.calls)).toBe(1);
-    expect((await post(id, "trust", "local", undefined, fresh))!.status).toBe(200);
+    expect((await post(id, "trust", "local", fresh))!.status).toBe(200);
     expect(accepts.count).toBe(1);
     await until(() => store.message(root.id)!.launch!.session_ref === "f1");
   });
@@ -617,34 +860,27 @@ describe("Trust folder (`trustOffer`)", () => {
     await until(() => store.message(root.id)!.launch!.session_ref === "f1");
   });
 
-  test("the owner alone: a guest's read has no offer and the route refuses it; the owner over the tailnet clicks like the window", async () => {
+  test("an agent's read has no offer; the owner over the tailnet clicks like the window", async () => {
     const { store, post, launch, root, id, accepts } = await refused();
     expect((await launch.runOf(root.id, false))!.trust).toBeUndefined();
-    // Not the home folder: the guest's how-to says to run the agent there.
-    expect((await launch.runOf(root.id, false))!.home_folder).toBeUndefined();
-    expect(await refusal(post(id, "trust", "tailnet", false))).toMatchObject({ code: "owner_only" });
-    // The default for a tailnet request is no owner, too.
-    expect(await refusal(post(id, "trust", "tailnet"))).toMatchObject({ code: "owner_only" });
     expect(accepts.count).toBe(0);
     expect((await launch.runOf(root.id, true))!.trust).toEqual({ warning: "This folder has 1 hook that will run once you trust it." });
-    expect((await post(id, "trust", "tailnet", true))!.status).toBe(200);
+    expect((await post(id, "trust", "tailnet"))!.status).toBe(200);
     await until(() => store.message(root.id)!.launch!.session_ref === "f1");
   });
 
-  test("Open in Terminal is this computer's: over the tailnet the owner and a guest are refused alike", async () => {
+  test("Open in Terminal is this computer's: over the tailnet it is refused", async () => {
     const { post, id } = await refused();
-    for (const owner of [true, false, undefined]) {
-      const answer = (await post(id, "open", "tailnet", owner))!;
-      expect(answer.status).toBe(403);
-      expect(await answer.json()).toMatchObject({ code: "owner_only" });
-    }
+    const answer = (await post(id, "open", "tailnet"))!;
+    expect(answer.status).toBe(403);
+    expect(await answer.json()).toMatchObject({ code: "owner_only" });
   });
 
   test("the owner's window alone: an agent's bare local call, with or without this run's session, saves nothing and starts nothing", async () => {
     const { fake, launch, id, accepts } = await refused();
     const warning = fake.faults.offer!.read().warning;
     const bare = (headers: Record<string, string>, body: Record<string, unknown>) =>
-      launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/trust`, { method: "POST", headers, body: JSON.stringify({ warning, ...body }) }), `/api/inbox/launch/${id}/trust`, "local", true);
+      launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/trust`, { method: "POST", headers, body: JSON.stringify({ warning, ...body }) }), `/api/inbox/launch/${id}/trust`, "local");
     for (const answer of [await bare({}, { serverSession: "srv" }), await bare({}, {}), await bare({ Origin: "http://127.0.0.1", Host: "127.0.0.1" }, {}), await bare({ Origin: "http://other.example", Host: "127.0.0.1" }, { serverSession: "srv" })]) {
       expect(answer!.status).toBe(403);
       expect(((await answer!.json()) as { code: string }).code).toBe("window_only");
@@ -714,7 +950,7 @@ describe("Trust folder (`trustOffer`)", () => {
     const { fake, post, launch, root, id } = await refused({ atHome: true });
     fake.faults.offer = null;
     expect((await launch.runOf(root.id, true))!.trust).toBeUndefined();
-    // The how-to then says the home folder can't be trusted, for the owner and a guest alike.
+    // The how-to then says the home folder can't be trusted, for the window and an agent's read alike.
     expect(await launch.runOf(root.id, true)).toMatchObject({ untrusted: true, home_folder: true });
     expect(await launch.runOf(root.id, false)).toMatchObject({ untrusted: true, home_folder: true });
     expect(await refusal(post(id, "trust"))).toMatchObject({ code: "trust_failed" });
@@ -739,7 +975,7 @@ describe("the trust how-to, from Claude Code's own trust key", () => {
     const root = world.store.startPersonThread({ project_id: project.id, body: "Tidy.", to: { host: "claude-code", session: `launch:${LAUNCH_ID}` }, idempotency_key: "howto", launch: record }).message;
     world.store.settleLaunch(root.id, { error: { code: "untrusted", text: `${folder} isn't a trusted folder yet.`, at } });
     const run = await world.launch.runOf(root.id, true);
-    // A guest reads the same sentence: the how-to is about the folder, not who is reading.
+    // An agent's read has the same sentence: the how-to is about the folder, not who is reading.
     const guest = await world.launch.runOf(root.id, false);
     if (!run?.trust) expect([guest?.trust_covers_home, guest?.home_folder]).toEqual([run?.trust_covers_home, run?.home_folder]);
     return { untrusted: run?.untrusted, trust: run?.trust, covers: run?.trust_covers_home, home: run?.home_folder };
@@ -800,5 +1036,78 @@ describe("the trust how-to, from Claude Code's own trust key", () => {
   test("everyone else with no button keeps the words that help: a folder above home, and a scratch root at home with no repo", async () => {
     expect(await refusedIn((_home, root) => root)).toEqual(RUN_IT_THERE);
     expect(await refusedIn((home) => inside(home, "one"), { scratch: true })).toEqual(RUN_IT_THERE);
+  });
+});
+
+describe("the Inbox list's Hide: what counts as an agent's new activity (attentionSince)", () => {
+  const WAITING = { status: "waiting", state: "running", waitingFor: "permission prompt" };
+  const WORKING = { status: "working", state: "running" };
+  /** Past the host read's 10 s, so the next line reads the host again. */
+  const STALE = 11_000;
+
+  async function launched(waits: { now: boolean }) {
+    const t = setup({ adapt: (host) => void (host.sessions = async () => () => (waits.now ? WAITING : WORKING)) });
+    const { store, clock, project, fake, launch } = t;
+    const prepared = await launch.prepare(launch.target({ launch: { agent: FAKE, project_id: project.id } })!, { name: "Tidy", body: "Tidy.", resolveProject: async () => project });
+    const root = store.startPersonThread({ project_id: project.id, body: "Tidy.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+    launch.begin(root);
+    await until(() => store.message(root.id)!.launch!.session_ref === "f1");
+    fake.poll("session-f1", true, clock.now);
+    store.recordDelivery(root.id, { host: FAKE, session: "session-f1" });
+    return { ...t, root: store.message(root.id)!, launchId: prepared.launch.id };
+  }
+
+  test("a Terminal prompt already there when the Inbox starts again is not new; one that begins after is", async () => {
+    const waits = { now: false };
+    const { clock, launch, root, restart } = await launched(waits);
+    waits.now = true;
+    clock.now += STALE;
+    expect((await launch.runOf(root.id))!.state).toBe("waiting_terminal");
+    expect(launch.attentionSince()(root.thread_id)).not.toBeNull();
+
+    // A restart: the same prompt, first seen by this Inbox now, is not news.
+    clock.now += 1_000;
+    const again = restart();
+    clock.now += STALE;
+    expect((await again.runOf(root.id))!.state).toBe("waiting_terminal");
+    expect(again.attentionSince()(root.thread_id)).toBeNull();
+
+    // It answers, works, then asks again: that prompt is new.
+    waits.now = false;
+    clock.now += STALE;
+    expect((await again.runOf(root.id))!.state).not.toBe("waiting_terminal");
+    waits.now = true;
+    clock.now += STALE;
+    expect((await again.runOf(root.id))!.state).toBe("waiting_terminal");
+    expect(again.attentionSince()(root.thread_id)).not.toBeNull();
+  });
+
+  test("the person's own Stop is not the agent's activity", async () => {
+    const { launch, root, launchId, post } = await launched({ now: false });
+    expect((await launch.runOf(root.id))!.state).not.toBe("stopped");
+    await post(launchId, "stop");
+    expect(await launch.runOf(root.id)).toMatchObject({ state: "stopped", stopped_by_person: true });
+    expect(launch.attentionSince()(root.thread_id)).toBeNull();
+  });
+});
+
+describe("each login read reaches the hosts", () => {
+  test("a host with loginRead gets the whole env of every login read the engine makes", async () => {
+    const seen: Record<string, string>[] = [];
+    const t = setup({ adapt: (host) => Object.assign(host, { loginRead: (login: Record<string, string>) => seen.push({ ...login }) }) });
+    await t.context().loginEnv();
+    expect(t.logins.count).toBe(1);
+    expect(seen).toEqual([{ HOME: t.home, PATH: "", FAKE_LOGIN: "yes" }]);
+  });
+});
+
+describe("Settings → Agents' full permissions for agents other than Claude Code", () => {
+  test("only once the person turned it on: never set is off for them, while Claude Code still follows the person's own bypass mode", () => {
+    const of = (inboxLaunch: { fullPermissions?: boolean }) => launchSettingStartOf({ config: () => resolveInboxLaunch({ inboxLaunch }) });
+    expect(of({})).toEqual({ full: false, ownMode: false, bypass: false });
+    expect(of({ fullPermissions: false })).toEqual({ full: false, ownMode: false, bypass: false });
+    expect(of({ fullPermissions: true })).toEqual({ full: true, ownMode: false, bypass: false });
+    // Claude Code, the switch never set, its own settings in bypass mode: full, as before.
+    expect(launchStartOf({ setting: null, defaultMode: "bypassPermissions", shellSkips: false, consent: true, disabled: false }).full).toBe(true);
   });
 });

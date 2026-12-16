@@ -1,0 +1,13 @@
+[
+  "packages/inbox/App.tsx",
+  "packages/inbox/components/Thread.tsx",
+  "packages/inbox/components/AttachmentPane.tsx",
+  "packages/inbox/api.ts",
+  "packages/inbox/pulls/pullReviewKept.test.tsx",
+  "packages/inbox/compose/ComposeDialog.tsx",
+  "packages/inbox/components/InboxList.tsx",
+  "packages/inbox/tour/Tour.tsx",
+  "packages/inbox/pulls/pullReview.test.tsx",
+  "packages/inbox/board/BoardPage.tsx",
+  "packages/inbox/accountsSection.test.tsx"
+]

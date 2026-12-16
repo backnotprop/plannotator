@@ -1,6 +1,8 @@
 import React, { useMemo, useState, useEffect } from 'react';
 import { FileDiff } from '@pierre/diffs/react';
 import { getSingularPatch } from '@pierre/diffs';
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
+import { PIERRE_LONG_LINE_OPTIONS } from '@plannotator/core/pierre-long-lines';
 import type { DiffLineBgIntensity } from '@plannotator/shared/config';
 import { extendThemeSwitch, useTheme } from '@plannotator/ui/components/ThemeProvider';
 import { useConfigValue } from '@plannotator/ui/config';
@@ -80,7 +82,7 @@ export const DiffHunkPreview: React.FC<DiffHunkPreviewProps> = ({
   const fileDiff = useMemo(() => {
     if (!shown) return undefined;
     try {
-      // Robustly handle all three hunk formats the tour agent might produce:
+      // Robustly handle all three hunk formats a caller might pass:
       //   1. Full git diff: starts with "diff --git" — use as-is
       //   2. File-level diff: starts with "--- " — prepend "diff --git" line only
       //   3. Bare hunk: starts with "@@ " — prepend full synthetic headers
@@ -89,7 +91,7 @@ export const DiffHunkPreview: React.FC<DiffHunkPreviewProps> = ({
         : shown.startsWith('--- ')
           ? `diff --git a/file b/file\n${shown}`
           : `diff --git a/file b/file\n--- a/file\n+++ b/file\n${shown}`;
-      return getSingularPatch(patch);
+      return getSingularPatch(withBlankContextPrefixes(patch));
     } catch {
       return undefined;
     }
@@ -119,7 +121,7 @@ export const DiffHunkPreview: React.FC<DiffHunkPreviewProps> = ({
 
   if (!fileDiff) {
     return (
-      <div className="px-3 py-2 text-[11px] text-muted-foreground/30 italic">
+      <div className="px-3 py-2 text-xs text-muted-foreground/30 italic">
         Diff not available
       </div>
     );
@@ -140,6 +142,8 @@ export const DiffHunkPreview: React.FC<DiffHunkPreviewProps> = ({
             diffStyle: 'unified',
             disableLineNumbers: true,
             overflow: 'wrap',
+            // Long lines drawn whole, never cut (pierre-long-lines.ts).
+            ...PIERRE_LONG_LINE_OPTIONS,
             // A narrowed hunk starts mid-file; Pierre would otherwise spend a
             // row on an "N unmodified lines" separator for the lines it cut
             // (which are not even unmodified on a new file).
@@ -150,7 +154,7 @@ export const DiffHunkPreview: React.FC<DiffHunkPreviewProps> = ({
       {!expanded && (
         <button
           onClick={(e) => { e.stopPropagation(); setExpanded(true); }}
-          className="w-full text-[10px] text-muted-foreground hover:text-foreground py-1 bg-muted/20 border-t border-border/20 transition-colors"
+          className="w-full text-xs text-muted-foreground hover:text-foreground py-1 bg-muted/20 border-t border-border/20 transition-colors"
         >
           Show full context
         </button>

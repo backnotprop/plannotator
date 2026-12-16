@@ -4,6 +4,10 @@
  */
 
 import { spawn } from "node:child_process";
+import { StringDecoder } from "node:string_decoder";
+import { refRunnerKill } from "../generated/ref-cards.ts";
+import { forgeCliSpawn } from "../generated/cli-lookup.ts";
+import { loadConfig, resolveForgejoToken } from "../generated/config.ts";
 
 import {
 	type PRMetadata,
@@ -36,44 +40,74 @@ import {
 
 const nodeCommandRuntime: PRRuntime = {
 	async runCommand(cmd, args, options) {
+		const signal = options?.signal;
+		// With a signal, its own process group (POSIX), so an abort also ends what the command started.
+		const group = !!signal && process.platform !== "win32";
 		return new Promise((resolve, reject) => {
-			// options.env is added to (never replacing) the environment: another gh account's token (#2157).
-			const proc = spawn(cmd, args, {
+			// options.env is added to (never replacing) the environment: another gh account's token (#2157). gh / glab
+			// by absolute path, also from a folder this process's PATH lacks (packages/shared/cli-lookup.ts).
+			const spawnAs = forgeCliSpawn(cmd, { ...process.env, ...options?.env });
+			const proc = spawn(spawnAs.command, args, {
 				stdio: ["ignore", "pipe", "pipe"],
-				...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
+				windowsHide: true,
+				env: spawnAs.env,
+				...(group ? { detached: true } : {}),
 			});
+			const stop = () =>
+				refRunnerKill((sig) => {
+					if (group && proc.pid) process.kill(-proc.pid, sig);
+					else proc.kill(sig);
+				});
+			if (signal?.aborted) stop();
+			else signal?.addEventListener("abort", stop, { once: true });
+			const done = () => signal?.removeEventListener("abort", stop);
 			let stdout = "";
 			let stderr = "";
+			// A decoder per stream keeps a UTF-8 character split across two chunks whole.
+			const outText = new StringDecoder("utf8");
+			const errText = new StringDecoder("utf8");
 			proc.stdout?.on("data", (chunk: Buffer) => {
-				stdout += chunk.toString();
+				stdout += outText.write(chunk);
 			});
 			proc.stderr?.on("data", (chunk: Buffer) => {
-				stderr += chunk.toString();
+				stderr += errText.write(chunk);
 			});
-			proc.on("error", reject);
+			proc.on("error", (error) => {
+				done();
+				reject(error);
+			});
 			proc.on("close", (exitCode) => {
-				resolve({ stdout, stderr, exitCode: exitCode ?? 1 });
+				done();
+				resolve({ stdout: stdout + outText.end(), stderr: stderr + errText.end(), exitCode: exitCode ?? 1 });
 			});
 		});
 	},
 	async runCommandWithInput(cmd, args, input, options) {
 		return new Promise((resolve, reject) => {
-			const proc = spawn(cmd, args, {
+			const spawnAs = forgeCliSpawn(cmd, { ...process.env, ...options?.env });
+			const proc = spawn(spawnAs.command, args, {
 				stdio: ["pipe", "pipe", "pipe"],
-				...(options?.env ? { env: { ...process.env, ...options.env } } : {}),
+				windowsHide: true,
+				env: spawnAs.env,
 			});
 			let stdout = "";
 			let stderr = "";
+			// A decoder per stream keeps a UTF-8 character split across two chunks whole.
+			const outText = new StringDecoder("utf8");
+			const errText = new StringDecoder("utf8");
 			proc.stdout?.on("data", (chunk: Buffer) => {
-				stdout += chunk.toString();
+				stdout += outText.write(chunk);
 			});
 			proc.stderr?.on("data", (chunk: Buffer) => {
-				stderr += chunk.toString();
+				stderr += errText.write(chunk);
 			});
 			proc.on("error", reject);
 			proc.on("close", (exitCode) => {
-				resolve({ stdout, stderr, exitCode: exitCode ?? 1 });
+				resolve({ stdout: stdout + outText.end(), stderr: stderr + errText.end(), exitCode: exitCode ?? 1 });
 			});
+			// A gh that exits before reading its input (signed out, a bad flag) closes the pipe: the write then fails
+			// with EPIPE. Unhandled, that error ends the process; its exit code and stderr are the real answer.
+			proc.stdin?.on("error", () => {});
 			proc.stdin?.write(input);
 			proc.stdin?.end();
 		});
@@ -92,6 +126,8 @@ const prRuntime: PRRuntime = {
 		if (!active.runCommandWithInput) return Promise.reject(new Error(`${cmd}: this runtime takes no input`));
 		return active.runCommandWithInput(cmd, args, input, options);
 	},
+	// The Forgejo token configured for exactly this origin; artifact fetches send it to that origin only.
+	forgejoToken: (origin) => resolveForgejoToken(loadConfig(), origin),
 };
 
 /**
@@ -160,7 +196,7 @@ export function markPRFilesViewed(
 	prNodeId: string,
 	filePaths: string[],
 	viewed: boolean,
-): Promise<void> {
+): Promise<{ failed: string[] }> {
 	return markPRFilesViewedCore(prRuntime, ref, prNodeId, filePaths, viewed);
 }
 

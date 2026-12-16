@@ -33,7 +33,7 @@
  * PNGs land in .local/proof/search/ (PLANNOTATOR_E2E_PROOF_DIR).
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -89,7 +89,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   rmSync(proofDir, { recursive: true, force: true });
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-search-e2e-');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   url = started.stdout.trim();
@@ -114,9 +114,10 @@ test.afterAll(async () => {
 test('the Search entry sits under the Tater mark; no key but the chord and / opens the palette', async () => {
   await page.goto(url);
   const entry = page.locator('.ib-side .ib-sp-entry');
-  // The keycap is drawn from its attribute (shortcuts/hint.tsx), so the entry's words are "Search".
+  // Show keys on buttons is off by default: no keycap; the entry still names its chord.
   await expect(entry).toHaveText('Search');
-  await expect(entry.locator('[data-shortcut-hint="inbox-search.openSearch"]')).toHaveAttribute('data-keycap', /^(⌘K|Ctrl K)$/);
+  await expect(entry.locator('[data-shortcut-hint]')).toHaveCount(0);
+  await expect(entry).toHaveAttribute('aria-keyshortcuts', /^(Meta|Control)\+K \/$/);
   await expect(entry).toHaveAttribute('aria-haspopup', 'dialog');
   // Under the brand, above Inbox.
   const brand = await page.locator('.ib-side .ib-brand').boundingBox();
@@ -257,6 +258,8 @@ for (const platform of [
     const ctx = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
     try {
       await ctx.addInitScript((value) => Object.defineProperty(Navigator.prototype, 'platform', { get: () => value, configurable: true }), platform.value);
+      // Show keys on buttons on (off by default), so the entry draws its keycap.
+      await ctx.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
       const p = await ctx.newPage();
       await p.goto(`${url}#thread=${world.threads.retry}`);
       const hint = p.locator('.ib-side .ib-sp-entry [data-shortcut-hint="inbox-search.openSearch"]');
@@ -500,16 +503,17 @@ test('every result starts with its mark; the selected row stands apart from the 
   await answered(page, 'retry');
   const rows = palette(page).locator('[role="option"][data-result]');
   await expect(rows.first()).toBeVisible();
-  // Each result's first child is its mark, drawn (a visible icon), and hidden from a screen reader.
+  // Each result's first child is its mark, drawn (a visible icon), and silent to a screen reader: an agent's mark is
+  // open to one for its place's label ("On boat"), and these agents have no place.
   const marks = await rows.evaluateAll((all) =>
     all.map((row) => {
       const mark = row.firstElementChild as HTMLElement;
       const box = mark.querySelector('svg, img')?.getBoundingClientRect();
-      return { type: row.getAttribute('data-result'), id: row.getAttribute('data-result-id'), isMark: mark.classList.contains('ib-sp-mark'), mark: mark.getAttribute('data-row-mark'), hidden: mark.getAttribute('aria-hidden'), drawn: Boolean(box && box.width >= 14 && box.height >= 14) };
+      return { type: row.getAttribute('data-result'), id: row.getAttribute('data-result-id'), isMark: mark.classList.contains('ib-sp-mark'), mark: mark.getAttribute('data-row-mark'), silent: mark.getAttribute('aria-hidden') === 'true' || (mark.textContent === '' && mark.querySelector('[aria-label], title, img[alt]:not([alt=""])') === null), drawn: Boolean(box && box.width >= 14 && box.height >= 14) };
     }),
   );
   expect(marks.length).toBeGreaterThan(3);
-  for (const m of marks) expect(m, JSON.stringify(m)).toMatchObject({ isMark: true, hidden: 'true', drawn: true });
+  for (const m of marks) expect(m, JSON.stringify(m)).toMatchObject({ isMark: true, silent: true, drawn: true });
   const want: Record<string, string> = { thread: 'comment', file: 'doc', guide: 'book', project: 'folder' };
   for (const m of marks.filter((r) => r.type !== 'message')) expect(m.mark).toBe(want[m.type!]);
   expect(new Set(marks.map((m) => m.type))).toEqual(new Set(['thread', 'message', 'file']));

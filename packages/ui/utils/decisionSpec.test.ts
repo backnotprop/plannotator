@@ -106,25 +106,6 @@ describe('buildDecisionSpec state matrix', () => {
     expect(itemIds(gateNoCap)).toEqual(['note-with-feedback', 'discard-and-finish']);
   });
 
-  // M1 ruling fact-guard: in the agent-terminal delivered state the Done
-  // transport still posts the FULL payload, so the copy must never claim
-  // "no feedback" — while the primary label itself stays the frozen 'Done'.
-  it('feedbackDelivered keeps the Done primary but drops the "no feedback" claim', () => {
-    const base = {
-      app: 'annotate' as const, gate: false, count: 0,
-      hasFeedback: false, approvalNotesSupported: false,
-    };
-    const plain = buildDecisionSpec(base);
-    const delivered = buildDecisionSpec({ ...base, feedbackDelivered: true });
-
-    expect(delivered.primary.label).toBe('Done'); // frozen copy, maintainer-approved
-    expect(delivered.primary.title).not.toContain('no feedback');
-    // The two states must actually differ — a regression that ignores the
-    // flag would silently restore the lying tooltip.
-    expect(delivered.primary.title).not.toBe(plain.primary.title);
-    expect(delivered.items.map((item) => item.id)).toEqual(plain.items.map((item) => item.id));
-  });
-
   it('review, no feedback → Approve; phase-1 menu is Request changes only', () => {
     const phase1 = buildDecisionSpec({
       app: 'review', gate: true, count: 0, hasFeedback: false, approvalNotesSupported: false,
@@ -213,7 +194,6 @@ describe('buildDecisionSpec invariants', () => {
             approvalNotesSupported: false,
             platform: { label: 'GitHub', mrLabel: 'PR', selfAuthored, requestChangesSupported },
           })))),
-      ...allInputs().map((input) => ({ ...input, feedbackDelivered: true })),
     ];
     for (const input of inputs) {
       const spec = buildDecisionSpec(input);
@@ -373,7 +353,28 @@ describe('buildDecisionSpec platform arm (PR6, §3.4)', () => {
     expect(itemIds(other)).not.toContain('note-with-feedback');
   });
 
-  // A platform without a request-changes review (GitLab) must not promise one:
+  // GitLab accepts requested changes from the MR's author, so only Approve
+  // mutes on your own MR there.
+  it('keeps Request changes live on your own MR where the platform allows it', () => {
+    for (const count of [0, 3]) {
+      const own = buildDecisionSpec({
+        ...platformInput(count, true),
+        platform: { label: 'GitLab', mrLabel: 'MR', selfAuthored: true, requestChangesSupported: true, selfRequestChangesBlocked: false },
+      });
+      const other = buildDecisionSpec({
+        ...platformInput(count, false),
+        platform: { label: 'GitLab', mrLabel: 'MR', selfAuthored: false, requestChangesSupported: true, selfRequestChangesBlocked: false },
+      });
+      expect(itemIds(own)).toEqual(itemIds(other));
+      for (const item of own.items) {
+        expect(!!item.muted).toBe(item.tone === 'success');
+      }
+      const requestRow = own.items.find((item) => item.id === (count === 0 ? 'request-changes' : 'note-with-feedback'));
+      expect(requestRow?.subtitle).not.toContain("can't request changes");
+    }
+  });
+
+  // A platform without a request-changes review must not promise one:
   // both request-changes rows say they post as a comment, and nothing mutes
   // on self-authorship because a comment on your own MR is allowed.
   it('says Request changes posts as a comment where the platform has no such review', () => {
@@ -381,10 +382,10 @@ describe('buildDecisionSpec platform arm (PR6, §3.4)', () => {
       for (const selfAuthored of [false, true]) {
         const spec = buildDecisionSpec({
           ...platformInput(count, selfAuthored),
-          platform: { label: 'GitLab', mrLabel: 'MR', selfAuthored, requestChangesSupported: false },
+          platform: { label: 'Forge', mrLabel: 'MR', selfAuthored, requestChangesSupported: false },
         });
         const row = spec.items.find((item) => item.id === (count === 0 ? 'request-changes' : 'note-with-feedback'));
-        expect(row?.subtitle).toContain('GitLab has no request-changes review');
+        expect(row?.subtitle).toContain('Forge has no request-changes review');
         expect(row?.muted).toBeUndefined();
       }
     }

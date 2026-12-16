@@ -63,6 +63,8 @@ export interface CodeSnippetPreviewProps {
   sheet?: boolean;
   /** The window's element, for a host that moves focus into `actions`. */
   windowRef?: React.Ref<HTMLDivElement>;
+  /** Makes each code row a button: clicking it answers the row's one-based line. Absent: read-only rows. */
+  onLineClick?: (line: number) => void;
 }
 
 export const CodeSnippetPreview: React.FC<CodeSnippetPreviewProps> = ({
@@ -80,6 +82,7 @@ export const CodeSnippetPreview: React.FC<CodeSnippetPreviewProps> = ({
   container,
   sheet = false,
   windowRef: hostWindowRef,
+  onLineClick,
 }) => {
   const allLines = contents.split('\n');
   const targetStart = Math.max(0, line - 1);
@@ -158,6 +161,7 @@ export const CodeSnippetPreview: React.FC<CodeSnippetPreviewProps> = ({
 
   const preview = (
     <div
+      data-pn-portal=""
       ref={(element) => {
         windowRef.current = element;
         if (typeof hostWindowRef === 'function') hostWindowRef(element);
@@ -191,8 +195,13 @@ export const CodeSnippetPreview: React.FC<CodeSnippetPreviewProps> = ({
               return (
                 <tr
                   key={index}
-                  className={target ? 'bg-primary/15' : 'hover:bg-white/5'}
+                  className={`${target ? 'bg-primary/15' : 'hover:bg-white/5'}${onLineClick ? ' cursor-pointer' : ''}`}
                   data-target-line={target ? 'true' : undefined}
+                  data-snippet-line={index + 1}
+                  onClick={onLineClick ? () => {
+                    if (window.getSelection()?.toString()) return;
+                    onLineClick(index + 1);
+                  } : undefined}
                 >
                   <td className={`select-none text-right pr-3 pl-3 py-0 align-top font-mono w-8 whitespace-nowrap ${target ? 'text-primary' : 'text-muted-foreground/40'}`} style={{ userSelect: 'none' }}>{index + 1}</td>
                   <td
@@ -211,7 +220,7 @@ export const CodeSnippetPreview: React.FC<CodeSnippetPreviewProps> = ({
   return createPortal(
     sheet ? (
       <>
-        <div className="fixed inset-0 z-[9998] bg-black/30" data-code-snippet-scrim="" onClick={onDismiss} />
+        <div className="fixed inset-0 z-[9998] bg-black/30" data-code-snippet-scrim="" data-pn-portal="" onClick={onDismiss} />
         {preview}
       </>
     ) : (

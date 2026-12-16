@@ -2,13 +2,15 @@ import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState,
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { parseInboxGitUrl, type InboxGitRepo } from '@plannotator/core/inbox-git-url';
 import { inboxPermissionCodeSpans } from '@plannotator/core/inbox-permission';
-import { inboxApi, type CloneReach, type CloneTargetAnswer } from '../api';
+import { inboxApi } from '../api';
+import type { CloneReach, CloneTargetAnswer } from '../data/launchFolders';
 import { Icon } from '../icons';
 import { tildePath } from '../format';
 import { FolderPath } from './ToPicker';
 import { filterLaunchProjects, otherFolderMatches, scratchMatches, SCRATCH_PICK, type LaunchProject } from './model';
 import { HomeFolderBrowser } from './HomeFolderBrowser';
 import { cleanPastedPath, drivePathOf, homeRelative, looksLikePath, placeOf, unpluggedDrive, type FolderDrive } from './homeFolders';
+import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /**
  * The folder menu (launch, UX screen 03): where a new session starts, picked
@@ -20,7 +22,7 @@ import { cleanPastedPath, drivePathOf, homeRelative, looksLikePath, placeOf, unp
  *
  * Last, under a line: "New scratch folder" and the folder a Send would make
  * (`<root>/<thread-name slug>`). While the agent does not trust the root yet
- * and no press of Trust and start can (a guest, a root at home) it reads "New
+ * and no press of Trust and start can (a root at home) it reads "New
  * scratch folder · trust it once", shows the root, and says under it that the
  * first start asks to trust the root once: that start fails as untrusted, and
  * its run line trusts the root (Trust folder, or Open in Terminal), so one
@@ -85,6 +87,24 @@ export interface FolderGroup {
   drives?: readonly FolderDrive[] | null;
   /** "Choose in Finder…" in its browser: this computer, its own window, macOS. */
   finder?: boolean;
+  /** Ticks: another computer than the coordinator's. Its projects are ticked; no folder is added there from here. */
+  far?: boolean;
+}
+
+/**
+ * New coordinator and a coordinator's setup page: several projects are ticked, not one picked (coordinatorTicks.ts).
+ * A project's row is a checkbox and the menu stays open; "All projects" leads; the one it sits in says so; "Another
+ * folder…" reads "Add a folder…" and comes back to the list with that folder ticked.
+ */
+export interface FolderTicks {
+  ids: ReadonlySet<string>;
+  /** The one it sits in; null: none is marked. */
+  sits: string | null;
+  all: boolean;
+  onAll: () => void;
+  onToggle: (project: LaunchProject) => void;
+  /** With linked computers: this list's own caption, theirs under it, and what is ticked there (coordinatorComputers.ts). */
+  far?: { here: { name: string; quiet: string | null }; groups: readonly FolderGroup[]; has: (machine: string, project: string) => boolean; onToggle: (project: LaunchProject, machine: string) => void };
 }
 
 /** A clone picked: the URL as pasted, the repo it names, and its own folder on that machine (`~/…`). */
@@ -98,6 +118,7 @@ export interface ClonePick {
 
 /** The folder browser's pick key in the keys' walk: never a project id (`prj_…`) or the scratch pick. */
 const OTHER_PICK = '~other';
+const ALL_PICK = '~all';
 /** A machine's clone row, and its "Clone into another folder…", in the keys' walk. */
 const CLONE_PICK = '~clone';
 const CLONE_OTHER_PICK = '~clone-other';
@@ -115,6 +136,7 @@ interface CloneRow {
 }
 
 type Row =
+  | { key: string; kind: 'all'; group: FolderGroup }
   | { key: string; kind: 'project'; project: LaunchProject; group: FolderGroup }
   | { key: string; kind: 'scratch'; scratch: ScratchRow; group: FolderGroup }
   | { key: string; kind: 'other'; group: FolderGroup }
@@ -213,7 +235,12 @@ export function FolderMenu({
   clonePicked = null,
   drives = null,
   finder = false,
+  machine = null,
+  ticks = null,
 }: {
+  ticks?: FolderTicks | null;
+  /** Without `groups`: the machine whose projects and folders these are (null: this computer); its browser reads there. */
+  machine?: string | null;
   projects: readonly LaunchProject[];
   selected: string | null;
   /** The machine of the project To names (null: this computer). */
@@ -258,11 +285,14 @@ export function FolderMenu({
   // The folder browser open in place of the list, for one machine's group: by its id (null: this computer), so the
   // browser always sees that machine as it is now (asleep since, or gone).
   const [otherId, setOtherId] = useState<string | null | undefined>(undefined);
-  const grouped = !!groups;
+  const far = ticks?.far ?? null;
+  const grouped = !!groups || !!far;
   // Without linked machines: one group with no caption, so the menu is exactly what it was.
+  const tickedIn = (group: FolderGroup, id: string) => !!ticks && (group.far && group.machine ? ticks.far?.has(group.machine, id) === true : ticks.ids.has(id));
+  const tick = (group: FolderGroup, project: LaunchProject) => (group.far && group.machine ? ticks?.far?.onToggle(project, group.machine) : ticks?.onToggle(project));
   const all = useMemo<readonly FolderGroup[]>(
-    () => groups ?? [{ machine: null, name: '', quiet: null, home, projects, last: null, scratch: scratch && onScratch ? scratch : null, notice: null, cloneInto, drives, finder }],
-    [groups, home, projects, scratch, onScratch, cloneInto, drives, finder],
+    () => groups ?? [{ machine, name: far?.here.name ?? '', quiet: far?.here.quiet ?? null, home, projects, last: null, scratch: scratch && onScratch ? scratch : null, notice: null, cloneInto, drives, finder }, ...(far?.groups ?? [])],
+    [groups, far, machine, home, projects, scratch, onScratch, cloneInto, drives, finder],
   );
   const other = otherId === undefined ? null : (all.find((group) => group.machine === otherId) ?? null);
   // A path in the filter (B4): the projects under it, and each machine's "Another folder…" opens there.
@@ -271,7 +301,7 @@ export function FolderMenu({
   // A git URL in the filter (C1-C17): each machine's clone row. A bare `acme/billing-api` stays a project search (C3).
   const git = onClone && typedPath === null ? parseInboxGitUrl(query) : null;
   const repo = git?.kind === 'repo' ? git : null;
-  const askable = useMemo(() => (repo ? all.filter((g) => !g.notice && !g.asleep).map((g) => g.machine) : []), [repo, all]);
+  const askable = useMemo(() => (repo ? all.filter((g) => !g.notice && !g.asleep && !g.far).map((g) => g.machine) : []), [repo, all]);
   const cloneReads = useCloneReads(repo, query.trim(), askable);
   // An unknown host (C7, C8): offered once a machine's git reads it as a repo; said when none can.
   const checkedReach = repo?.unchecked ? (askable.length > 0 ? cloneReads.reach.get(askable[0] ?? '') : undefined) : 'ok';
@@ -311,7 +341,7 @@ export function FolderMenu({
         const named = grouped && words.length > 0 && words.every((w) => group.name.toLowerCase().includes(w));
         if (git) {
           // A git URL: each machine's clone row (an asleep one's too: it clones when it's back), never its projects.
-          const offered = repoShown && !group.notice;
+          const offered = repoShown && !group.notice && !group.far;
           return { group, projects: [], scratch: null, notice: repoShown ? group.notice : null, other: false, drives: [] as FolderDrive[], path: null as string | null, clone: offered ? cloneRowOf(group) : null, cloneOther: offered && !group.asleep && !cloneRowOf(group).already };
         }
         if (typedPath !== null) {
@@ -321,7 +351,7 @@ export function FolderMenu({
             const folder = tildePath(p.root, group.home);
             return folder === at || folder.startsWith(`${at}/`);
           });
-          return { group, projects: under, scratch: null, notice: null, other: !!onFolder && !group.notice && !group.asleep, drives: [] as FolderDrive[], path: homeRelative(typedPath, group.home), clone: null, cloneOther: false };
+          return { group, projects: under, scratch: null, notice: null, other: !!onFolder && !group.far && !group.notice && !group.asleep, drives: [] as FolderDrive[], path: homeRelative(typedPath, group.home), clone: null, cloneOther: false };
         }
         return {
           group,
@@ -330,11 +360,11 @@ export function FolderMenu({
           notice: group.notice && (named || words.length === 0) ? group.notice : null,
           // A group that offers anything to start in (not a machine's notice) ends with "Another folder on <machine>…".
           // Not for an asleep machine: its folders can't be read, and its caption already says it is asleep.
-          other: !!onFolder && !group.notice && !group.asleep && (named || otherFolderMatches(query)),
+          other: !!onFolder && !group.far && !group.notice && !group.asleep && (named || otherFolderMatches(query)),
           // Its drives, after "Another folder…": all of them with no words, else the ones the words name.
           drives:
-            onFolder && !group.notice && !group.asleep
-              ? (group.drives ?? []).filter((d) => named || words.length === 0 || words.every((w) => d.name.toLowerCase().includes(w) || (d.network === true && 'network drive'.includes(w))))
+            onFolder && !group.far && !group.notice && !group.asleep
+              ? (group.drives ?? []).filter((d) => d.shortcut !== false && (named || words.length === 0 || words.every((w) => d.name.toLowerCase().includes(w) || (d.network === true && 'network drive'.includes(w)))))
               : [],
           path: null as string | null,
           clone: null as CloneRow | null,
@@ -346,7 +376,8 @@ export function FolderMenu({
   }, [all, grouped, query, onFolder, typedPath, git, repoShown, cloneReads]);
   const rows = useMemo<Row[]>(
     () =>
-      shown.flatMap((g) => [
+      shown.flatMap((g, gi) => [
+        ...(ticks && gi === 0 && query.trim() === '' ? [{ key: rowKey(g.group.machine, ALL_PICK), kind: 'all' as const, group: g.group }] : []),
         ...g.projects.map((project) => ({ key: rowKey(g.group.machine, project.id), kind: 'project' as const, project, group: g.group })),
         ...(g.scratch ? [{ key: rowKey(g.group.machine, SCRATCH_PICK), kind: 'scratch' as const, scratch: g.scratch, group: g.group }] : []),
         ...(g.other ? [{ key: rowKey(g.group.machine, OTHER_PICK), kind: 'other' as const, group: g.group }] : []),
@@ -354,7 +385,8 @@ export function FolderMenu({
         ...(g.clone ? [{ key: rowKey(g.group.machine, CLONE_PICK), kind: 'clone' as const, clone: g.clone, group: g.group }] : []),
         ...(g.cloneOther ? [{ key: rowKey(g.group.machine, CLONE_OTHER_PICK), kind: 'cloneOther' as const, group: g.group }] : []),
       ]),
-    [shown],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [shown, !!ticks, query],
   );
   // The keys walk the projects, then the scratch row, then "Another folder…", group after group.
   const ids = useMemo(() => rows.map((row) => row.key), [rows]);
@@ -436,6 +468,8 @@ export function FolderMenu({
     } else if (row.kind === 'drive') openDrive(row.group.machine, row.drive);
     else if (row.kind === 'clone') pickClone(row.group, row.clone);
     else if (row.kind === 'cloneOther') openCloneOther(row.group);
+    else if (row.kind === 'all') ticks?.onAll();
+    else if (ticks) tick(row.group, row.project);
     else onPick(row.project, row.group.machine);
   };
 
@@ -452,7 +486,7 @@ export function FolderMenu({
 
   const onKey = (event: ReactKeyboardEvent) => {
     // The folder browser takes its own keys.
-    if (event.nativeEvent.isComposing || other) return;
+    if (holdsImeEscape(event) || isImeCompositionKey(event) || other) return;
     if (event.key === 'Escape') {
       event.preventDefault();
       event.stopPropagation();
@@ -471,9 +505,7 @@ export function FolderMenu({
       setHlId(ids[next]!);
       return;
     }
-    if (event.key === 'Enter') {
-      // The copy button of a machine's line takes its own Enter.
-      if ((event.target as Element).closest?.('[data-compose-folder-copy]')) return;
+    if (event.key === 'Enter' && event.target === inputRef.current) {
       event.preventDefault();
       if (hl >= 0 && rows[hl]) choose(rows[hl]);
     }
@@ -494,6 +526,7 @@ export function FolderMenu({
           key={browseClone ? `clone:${browseClone.url}` : 'folder'}
           machine={{ id: other.machine, name: named, asleep: other.asleep === true, home: other.home, drives: other.drives ?? null, finder: other.finder === true && !phone }}
           phone={phone}
+          adds={!!ticks && !browseClone}
           clone={browseClone ? { url: browseClone.url, repo: browseClone.repo.repo } : null}
           initialPath={
             browseClone
@@ -522,6 +555,8 @@ export function FolderMenu({
           onPick={(folder, name, how) => {
             if (how === 'clone' && browseClone) onClone?.({ url: browseClone.url, repo: browseClone.repo, folder, name, machine: other.machine });
             else onFolder?.(folder, name, other.machine, how === 'create');
+            // Ticked: back to the list, which shows it.
+            if (ticks) setOtherId(undefined);
           }}
         />
       </div>
@@ -535,7 +570,7 @@ export function FolderMenu({
             <Icon name="chevL" size={16} />
             Back
           </button>
-          <span>Start in</span>
+          <span>{ticks ? 'Projects' : 'Start in'}</span>
         </div>
       )}
       <div className="ib-cp-filter">
@@ -557,7 +592,7 @@ export function FolderMenu({
           onPaste={onPaste}
         />
       </div>
-      <div className="ib-cp-list" role="listbox" id={`ib-cp-flist-${uid}`} aria-label="Projects">
+      <div className="ib-cp-list" role="listbox" id={`ib-cp-flist-${uid}`} aria-label="Projects" aria-multiselectable={ticks ? true : undefined}>
         {rows.length === 0 && !shown.some((g) => g.notice) && !git && <div className="ib-cp-none">No project matches.</div>}
         {shown.map((g, gi) => {
           const group = g.group;
@@ -565,6 +600,32 @@ export function FolderMenu({
           const on = grouped ? `${group.name}${group.quiet ? `, ${group.quiet}` : ''}` : null;
           return (
             <Fragment key={group.machine ?? ''}>
+              {ticks &&
+                gi === 0 &&
+                query.trim() === '' &&
+                (() => {
+                  const i = at++;
+                  return (
+                    <>
+                      <div
+                        id={optionId(i)}
+                        role="option"
+                        aria-selected={ticks.all}
+                        className={`ib-cp-opt ib-cp-fopt${hl === i ? ' ib-hl' : ''}`}
+                        data-compose-folder-all=""
+                        onPointerMove={() => hl !== i && setHlId(rowKey(group.machine, ALL_PICK))}
+                        onMouseDown={(event) => event.preventDefault()}
+                        onClick={ticks.onAll}
+                      >
+                        <TickBox on={ticks.all} />
+                        <span className="ib-cp-op">All projects</span>
+                        <span className="ib-cp-of">Starts agents anywhere</span>
+                        <span className="ib-cp-check" aria-hidden="true" />
+                      </div>
+                      <div className="ib-cp-cap-line" role="presentation" />
+                    </>
+                  );
+                })()}
               {grouped && (
                 <div className={`ib-cp-cap${gi > 0 ? ' ib-cp-cap-line' : ''}`} aria-hidden="true" data-compose-folder-group={group.machine ?? 'self'}>
                   <b dir="auto">{group.name}</b>
@@ -607,6 +668,7 @@ export function FolderMenu({
               )}
               {g.projects.map((project) => {
                 const i = at++;
+                const sits = ticks?.sits === project.id && !group.far;
                 const folder = tildePath(project.root, gHome);
                 const last = grouped && project.id === group.last;
                 // Its drive isn't plugged in, or (a network drive) isn't answering: said after its name.
@@ -619,18 +681,18 @@ export function FolderMenu({
                     key={project.id}
                     id={optionId(i)}
                     role="option"
-                    aria-selected={!unplugged && i === hl}
+                    aria-selected={ticks ? tickedIn(group, project.id) : !unplugged && i === hl}
                     aria-disabled={unplugged ? 'true' : undefined}
-                    aria-label={`${project.name}${last ? ', you started it here last' : ''}, ${folder}${on ? `, on ${on}` : ''}${unplugged ? `, ${unplugged} isn't connected. Connect it to start here.` : project.exists ? (slowDrive ? `, ${slowDrive} isn't responding` : '') : ', not there any more'}`}
+                    aria-label={`${project.name}${sits ? ', sits here' : ''}${last ? ', you started it here last' : ''}, ${folder}${on ? `, on ${on}` : ''}${unplugged ? `, ${unplugged} isn't connected. Connect it to start here.` : project.exists ? (slowDrive ? `, ${slowDrive} isn't responding` : '') : ', not there any more'}`}
                     className={`ib-cp-opt ib-cp-fopt${unplugged ? ' ib-cp-unplugged' : ''}${!unplugged && i === hl ? ' ib-hl' : ''}`}
                     data-compose-folder-option={project.id}
                     data-compose-folder-machine={group.machine ?? undefined}
                     data-missing={project.exists ? undefined : ''}
                     onPointerMove={() => !unplugged && i !== hl && setHlId(rowKey(group.machine, project.id))}
                     onMouseDown={(event) => event.preventDefault()}
-                    onClick={() => !unplugged && onPick(project, group.machine)}
+                    onClick={() => !unplugged && (ticks ? tick(group, project) : onPick(project, group.machine))}
                   >
-                    <Icon name="folder" size={15} />
+                    {ticks ? <TickBox on={tickedIn(group, project.id)} /> : <Icon name="folder" size={15} />}
                     {project.exists ? (
                       <span className="ib-cp-op" dir="auto">
                         {project.name}
@@ -651,8 +713,9 @@ export function FolderMenu({
                       </s>
                     )}
                     {unplugged ? <span className="ib-cp-of">Connect it to start here</span> : <FolderPath path={folder} drive={onDrive} />}
-                    <span className="ib-cp-check" aria-hidden="true">
-                      {project.id === selected && group.machine === selectedMachine && <Icon name="check" size={15} />}
+                    <span className="ib-cp-check" aria-hidden="true" data-sits={sits ? '' : undefined}>
+                      {sits && 'Sits here'}
+                      {!ticks && project.id === selected && group.machine === selectedMachine && <Icon name="check" size={15} />}
                     </span>
                   </div>
                 );
@@ -698,7 +761,7 @@ export function FolderMenu({
               {g.other &&
                 (() => {
                   const i = at++;
-                  const words = grouped ? `Another folder on ${group.name}…` : 'Another folder…';
+                  const words = ticks ? 'Add a folder…' : grouped ? `Another folder on ${group.name}…` : 'Another folder…';
                   return (
                     <>
                       {!grouped && !g.scratch && g.projects.length > 0 && <div className="ib-cp-cap-line" role="presentation" />}
@@ -713,7 +776,7 @@ export function FolderMenu({
                         onMouseDown={(event) => event.preventDefault()}
                         onClick={() => openOther(group.machine)}
                       >
-                        <Icon name="folder" size={15} />
+                        <Icon name={ticks ? 'folderPlus' : 'folder'} size={15} />
                         <span className="ib-cp-op" dir="auto">
                           {words}
                         </span>
@@ -846,6 +909,15 @@ export function FolderMenu({
         )}
       </div>
     </div>
+  );
+}
+
+/** A row's checkbox, the Board chip's own box. */
+function TickBox({ on }: { on: boolean }) {
+  return (
+    <span className="ib-cp-board-box ib-cp-tick" data-on={on ? '' : undefined} aria-hidden="true">
+      {on && <Icon name="check" size={11} />}
+    </span>
   );
 }
 

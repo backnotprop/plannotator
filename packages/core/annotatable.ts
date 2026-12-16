@@ -9,6 +9,8 @@
  * - Markdown/plain docs: .md .mdx .txt
  * - Config/data formats: .yaml .yml .json .jsonc .json5 .toml .ini .cfg
  *   .conf .properties .csv .tsv .log .xml .env.example
+ * - LaTeX sources: .tex .sty .bib (shown as highlighted source, like config
+ *   files; `.cls` is left out: Apex and VBA class files share it)
  * - Diagram sources: .mmd .mermaid (Mermaid) and .dot .gv (Graphviz)
  * - AsciiDoc: .adoc .asciidoc
  *
@@ -38,12 +40,20 @@
  * became a heading and a backticked name a code chip. `.txt` stays markdown:
  * it is prose as often as not.
  *
+ * `.env` files (`.env`, `.env.local`, … — `isSecretEnvPath`) commonly hold
+ * secrets, so they are annotatable only when the person names one: the CLI's
+ * explicit path (an absolute path, or one relative to the project). They are
+ * never found by name search, listed in the folder browser or opened as a
+ * linked document, and an annotate session on one keeps nothing in the data
+ * dir: no version history copy, no submit record, no feedback archive entry
+ * (the servers turn annotate history off for it; `computeAnnotateHistory`
+ * refuses it too). What the person then does with it is theirs: Ask AI, a
+ * share link, the feedback the agent gets. Through 0.28.61 they were refused.
+ * `.env.example` (the secret-free template convention) is an ordinary code
+ * document. `.env` is still denylisted for the user-configurable extra
+ * extensions below, so no config value makes it searchable or listed.
+ *
  * Deliberate exclusions:
- * - `.env` — commonly holds secrets, and annotate's per-file version history
- *   copies file contents into the data dir (`~/.plannotator/history/`).
- *   `.env.example` (the secret-free template convention) is accepted.
- *   `.env` is also denylisted for the user-configurable extra extensions
- *   below, so no config value can register it.
  * - Source-code extensions (.ts, .py, …) — those belong to the code-file
  *   link/popout system (`CODE_FILE_REGEX` in `code-file.ts`) and would also
  *   flood the annotate folder file browser.
@@ -66,14 +76,14 @@
 
 /** Built-in plain-text extension pattern (no leading anchor, no trailing `$`). */
 const BUILTIN_TEXT_PATTERN =
-	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml)|\.env\.example)`;
+	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)`;
 
 /** Built-in plain-text + raw-HTML extension pattern. */
 const BUILTIN_DOC_PATTERN =
-	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|html?|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml)|\.env\.example)`;
+	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|html?|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)`;
 
 /** Which diagram engine a diagram-source extension belongs to. */
-export type DiagramRenderKind = "mermaid" | "graphviz";
+export type DiagramRenderKind = "mermaid" | "graphviz" | "plannotator-diagram";
 
 const MERMAID_FILE_RE = /\.(?:mmd|mermaid)$/i;
 const GRAPHVIZ_FILE_RE = /\.(?:dot|gv)$/i;
@@ -86,14 +96,15 @@ const GRAPHVIZ_FILE_RE = /\.(?:dot|gv)$/i;
  */
 export function diagramRenderKindForPath(input: string): DiagramRenderKind | null {
 	const trimmed = input.trim();
+	if (/\.diagram\.json$/i.test(trimmed)) return "plannotator-diagram";
 	if (MERMAID_FILE_RE.test(trimmed)) return "mermaid";
 	if (GRAPHVIZ_FILE_RE.test(trimmed)) return "graphviz";
 	return null;
 }
 
-/** True when `value` is one of the two diagram render kinds. */
+/** True when `value` is one of the diagram render kinds. */
 export function isDiagramRenderKind(value: unknown): value is DiagramRenderKind {
-	return value === "mermaid" || value === "graphviz";
+	return value === "mermaid" || value === "graphviz" || value === "plannotator-diagram";
 }
 
 /**
@@ -121,8 +132,22 @@ export type DocumentRenderKind = DiagramRenderKind | "asciidoc" | "code";
 
 const ASCIIDOC_FILE_RE = /\.(?:adoc|asciidoc)$/i;
 
-/** Config and data files shown as their own text: one code block, never markdown. */
-const CODE_DOCUMENT_RE = /(?:\.(?:ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml)|\.env\.example)$/i;
+/** Config and data files, and LaTeX sources, shown as their own text: one code block, never markdown. */
+const CODE_DOCUMENT_RE = /(?:\.(?:ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)$/i;
+
+/** A `.env` file that may hold secrets: `.env` or `.env.<anything>`, but not the `.env.example` template. */
+const SECRET_ENV_RE = /(?:^|[\\/])\.env(?:\.[^\\/]+)?$/i;
+
+/**
+ * Whether `path` names a `.env` file (`.env`, `.env.local`, `.env.production`;
+ * not `.env.example`). Annotatable only when named explicitly, and never
+ * copied into the data dir (see the module comment).
+ */
+export function isSecretEnvPath(path: string | null | undefined): boolean {
+	if (!path) return false;
+	const trimmed = path.trim();
+	return SECRET_ENV_RE.test(trimmed) && !/\.env\.example$/i.test(trimmed);
+}
 
 /**
  * Shiki grammar per code-document extension. `.cfg` and `.conf` have none:
@@ -140,7 +165,10 @@ const CODE_DOCUMENT_LANGUAGES: ReadonlyArray<readonly [RegExp, string]> = [
 	[/\.csv$/i, "csv"],
 	[/\.tsv$/i, "tsv"],
 	[/\.log$/i, "log"],
+	[/\.(?:tex|sty)$/i, "latex"],
+	[/\.bib$/i, "bibtex"],
 	[/\.env\.example$/i, "dotenv"],
+	[SECRET_ENV_RE, "dotenv"],
 ];
 
 /**
@@ -164,7 +192,7 @@ export function documentRenderKindForPath(input: string): DocumentRenderKind | n
 	if (diagram !== null) return diagram;
 	const trimmed = input.trim();
 	if (ASCIIDOC_FILE_RE.test(trimmed)) return "asciidoc";
-	return CODE_DOCUMENT_RE.test(trimmed) ? "code" : null;
+	return CODE_DOCUMENT_RE.test(trimmed) || isSecretEnvPath(trimmed) ? "code" : null;
 }
 
 /** True when `value` is a diagram kind, `"asciidoc"` or `"code"`. */
@@ -321,7 +349,7 @@ export function isExtraMarkdownPath(input: string, extra: readonly string[] = []
  * keep in sync with the patterns above.
  */
 export const ANNOTATABLE_EXTENSIONS_HINT =
-	".md, .mdx, .txt, .adoc, .asciidoc, .html, .htm, .mmd, .mermaid, .dot, .gv, .yaml, .yml, .json, .jsonc, .json5, .toml, .ini, .cfg, .conf, .properties, .csv, .tsv, .log, .xml, .env.example";
+	".md, .mdx, .txt, .adoc, .asciidoc, .html, .htm, .mmd, .mermaid, .dot, .gv, .yaml, .yml, .json, .jsonc, .json5, .toml, .ini, .cfg, .conf, .properties, .csv, .tsv, .log, .xml, .tex, .sty, .bib, .env.example";
 
 /** The accepted-set hint with any configured extra extensions appended. */
 export function buildAnnotatableExtensionsHint(extra: readonly string[] = []): string {

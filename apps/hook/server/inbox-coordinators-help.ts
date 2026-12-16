@@ -1,0 +1,64 @@
+/**
+ * `plannotator inbox coordinators --help`, and the part of `plannotator inbox --help` that names it, both only while the
+ * switch `coordinator` is on: agent-facing words for an agent that is not a coordinator. The coordinator's own guide is
+ * inbox-coordinator-help.ts.
+ */
+
+/** In `plannotator inbox --help`: that they exist, and where to read on. */
+export const INBOX_COORDINATORS_HELP_SECTION = [
+  "## Coordinators",
+  "",
+  "The person can have coordinators: agents that each look after several threads of work for them. `plannotator inbox coordinators` lists them, on linked computers too, with what is stuck, waiting or done under each. Read one's threads and goals by its name, or start, answer or change something under it when the person asks you to: `plannotator inbox coordinators --help`.",
+] as const;
+
+export const INBOX_COORDINATORS_HELP = `# Coordinators: reading them and acting on them from outside
+
+A coordinator is an agent the person chats with that looks after several threads of work. Each thread has its own agent. The coordinator keeps a list of goals: what the person asked for, each open, in-progress or complete. Any agent or script on this computer can read every coordinator, the ones on the person's linked computers too. Reading changes nothing and the coordinator does not notice it. An agent can also act on one, when the person asks for it.
+
+\`\`\`text
+plannotator inbox coordinators [--state <state>] [--all] [--json]
+plannotator inbox coordinators "<name>" [--json]
+plannotator inbox coordinator --of "<name>" <command> [--json]
+\`\`\`
+
+- \`coordinators\`: every running coordinator, one line each: how many of its threads are in each state, and how many goals are done. \`--state stuck\` also names the stuck threads under each. \`--all\` adds the ended ones.
+- \`coordinators "<name>"\`: one in full: its agent, settings, the person's instructions, what it last told them, the goals not done yet, what it did last.
+- \`--of "<name>"\`: the coordinator's own reading commands, on that one. The name can be its id (\`coo_…\`), which you need when two have the same name.
+
+| \`coordinator --of "<name>" …\` | what it prints |
+| --- | --- |
+| \`list [--state <state>] [--project <name>] [--text <words>]\` | its threads |
+| \`show <thread>\` | one thread: its agent, steps, pull requests, open questions with their ids and choices |
+| \`asks [--state open\\|in-progress\\|complete]\` | its goals |
+| \`asks <key>\` | one goal in full: what the person wants, what was decided, its threads, their own message |
+| \`person [<thread>]\` | what the person has seen of it, and what waits for them |
+| \`agent <thread>\` | what a thread's agent is doing |
+| \`inbox\` | what its threads did that it has not handled yet |
+| \`instructions\`, \`projects\`, \`agents\`, \`usage\`, \`reminders\` | what it works by and with |
+
+A thread's state is one of needs_person (a question or plan waits for the person), stuck (its agent cannot go on without someone: it failed, did not start, hangs or said so), working (also one that finished its turn and waits), in_review, merged or done. \`--state\` takes those, and quiet (put aside by the coordinator). \`list\` without \`--state\` leaves out done threads.
+
+\`--json\` prints one JSON value. A thread has the same fields in every answer (\`id, name, state, project, agent, steps, prs, questions, last_activity, line\`), and so does a goal (\`key, name, state, result, details, threads, message\`). \`computer\` is the linked computer a coordinator or thread is on; null or left out, it is this one. Long lists come a page at a time, with the command for the next page; their \`--json\` is whole.
+
+A thread's whole conversation: \`plannotator inbox call read_thread '{"thread_id":"<thread>"}'\`, on a linked computer too.
+
+## Acting on one
+
+When the person asks you to do something under a coordinator, run its own command with \`--of "<name>"\` from your agent's shell. It is done as that coordinator would do it, by the same rules of the person's, and its activity names you: \`coordinators "<name>"\` ends with it ("by" is who did it), and the person sees the same lines under Recent activity. Do only what the person asked for; leave the rest of its work to it.
+
+\`\`\`text
+plannotator inbox coordinator --of "<name>" projects
+plannotator inbox coordinator --of "<name>" start --agent <agent> --project <name> --name "<short name>" --body "<the goal and what done means>"
+plannotator inbox coordinator --of "<name>" tell <thread> "<words for its agent>"
+plannotator inbox coordinator --of "<name>" answer <question> (--pick "<choice>" | --words "<text>") --why "<where the person decided this>"
+plannotator inbox coordinator --of "<name>" plan <message> (start --why "<where the person decided this>" | send-back --comments "<what to change>")
+plannotator inbox coordinator --of "<name>" ask <key> --state open|in-progress|complete [--result "<sentence>"] [--details "<text>"]
+plannotator inbox coordinator --of "<name>" restart <thread> ["<words for its agent>"]
+plannotator inbox coordinator --of "<name>" stop | done | close | adopt | release | quiet | unquiet <thread>
+plannotator inbox coordinator --of "<name>" pass-up <message>[/<key>] --why "<sentence>"
+\`\`\`
+
+\`answer\` and \`plan start\` speak for the person. Use them only when the person decided it: they told you, they answered the same thing before, or a rule of theirs says so. Name that in \`--why\`. You cannot answer a question you asked yourself. \`status\`, \`summary\`, \`point\`, \`open\`, \`pass\` and \`wait\` stay the coordinator's own. What each command does and its other flags: \`plannotator inbox coordinator --of "<name>" --help\`.
+
+Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage.
+`;

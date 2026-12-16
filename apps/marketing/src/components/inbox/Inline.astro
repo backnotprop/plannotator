@@ -1,0 +1,21 @@
+---
+// Words from src/lib/inbox-agents.ts, with `backticks` as inline code and
+// [words](/a/path/) as a link to another page of the site.
+interface Props {
+  text: string;
+}
+
+// split() with two capture groups gives [text, label, href, text, …]; each run
+// of text or label is then split on backticks (odd parts are code).
+const pieces = Astro.props.text.split(/\[([^\]]+)\]\((\/[^)\s]*)\)/);
+const runs = pieces
+  .map((piece, i) => ({ kind: i % 3, parts: piece.split('`'), href: pieces[i + 1] }))
+  .filter((r) => r.kind !== 2);
+---
+{runs.map((r) =>
+  r.kind === 1 ? (
+    <a class="ag-link" href={r.href}>{r.parts.map((part, i) => (i % 2 ? <code>{part}</code> : part))}</a>
+  ) : (
+    r.parts.map((part, i) => (i % 2 ? <code>{part}</code> : part))
+  ),
+)}

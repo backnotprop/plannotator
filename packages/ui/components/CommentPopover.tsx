@@ -1,13 +1,17 @@
-import React, { useState, useEffect, useMemo, useRef, useCallback, useId } from 'react';
+import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import type { ImageAttachment } from '../types';
+import { countToolbarAction } from '../utils/usageCount';
 import { AttachmentsButton } from './AttachmentsButton';
+import { CommentCardToolsContext } from './CommentCardTools';
+import { useHostCommentDraft } from '../hooks/useHostCommentDraft';
 import { useDraggable } from '../hooks/useDraggable';
 import { SparklesIcon } from './SparklesIcon';
 import { Icon } from './inbox-thread/icons';
 import { commentCardAimX, getCommentCardEnabled, getCommentCardLayout } from '../utils/commentCardPolicy';
 import { hasUnsavedCommentContent } from '../utils/commentContent';
-import { isCommentSubmitKey } from '../utils/commentSubmitKey';
+import { commentBoxDrafts, commentDraftEpoch, mayRestoreCommentDraft, noteCommentDraftSent, onCommentDraftsReset } from '../utils/commentDraftStore';
+import { isCommentSubmitKey, isImeCompositionKey } from '../utils/commentSubmitKey';
 import { useConfigValue } from '../config/useConfig';
 import { useSkillReferenceAutocomplete } from '../hooks/useSkillReferenceAutocomplete';
 import { HumanOnlySkillNotice, SkillReferenceMenu } from './SkillReferenceMenu';
@@ -15,8 +19,10 @@ import { ComposerTokenTextarea, type ComposerMentionChips } from './ComposerToke
 import { useMentionAutocomplete } from '../hooks/useMentionAutocomplete';
 import { MentionAutocompleteMenu, mentionActiveOptionId } from './MentionAutocomplete';
 import type { MentionSource } from '../utils/mentions';
+import { globalCommentLabel } from '../utils/globalCommentLabels';
 import {
   hasPrimaryCoarsePointer,
+  layoutViewportHeight,
   shouldUseExpandedComposer,
   useVisibleViewportBounds,
   type VisibleViewportBounds,
@@ -32,6 +38,8 @@ export interface CommentAskAIContext {
   /** Agent-facing identity of the selected element(s), for a pinpoint on a
    *  raw-HTML or live-app surface. Rides with the question; not displayed. */
   detail?: string;
+  /** Bounded human-readable identity for a diagram question posted to its thread. */
+  diagramScope?: string;
   /** 1-based source lines of a markdown text selection (see
    *  `AIQuestion.scope.lineStart`). Rides with the question; not displayed. */
   lineStart?: number;
@@ -154,10 +162,24 @@ interface CommentPopoverProps {
   /** Opt-in: why the last submit failed (Shape: a Change it that did not reach the server), shown under the
    *  header with `role="alert"` while the person's words stay in the box. Absent → nothing, as always. */
   errorText?: string;
+  /** Opt-in: drawn under the header, above the words (Shape: what was asked or changed on this part, and the
+   *  answers). Absent → nothing, as always. */
+  before?: React.ReactNode;
   /** Opt-in: `side` opens the popover beside the anchor (right, else left),
    *  falling back to below/above when neither side has room (an image region
    *  in the image viewer). Absent → below/above, as always. */
   placement?: 'below' | 'side';
+  /** Opt-in, for the comment card with `placement: 'side'`: the card ends above this element's foot (as much
+   *  of it as shows), so what the host draws under it is never covered (a live html block's caption and its
+   *  pen, under the block's frame). The card goes beside the anchor (right, else left), from the anchor's top
+   *  down when that fits above the foot and from the foot up when the anchor is low; with no room on either
+   *  side, over the anchor, else under it, else on it, always above the foot. A phone docks the card as
+   *  always. Absent → as always. */
+  keepAbove?: HTMLElement | null;
+  /** Opt-in: the box the popover stays inside (Shape: the board, in a thread's pane), placed and clamped by its
+   *  edges rather than only the window's; with no room above or below it there, a sheet at the box's foot rather
+   *  than the window's dialog. Absent → the window, as always. */
+  within?: HTMLElement | null;
   /** Opt-in: the stacking level, for a composer over a surface that is
    *  itself above the page (the image viewer is z-200). Absent → 100. */
   zIndex?: number;
@@ -171,16 +193,24 @@ const MAX_POPOVER_WIDTH = 384;
 const GAP = 8;
 
 // Module-level draft store: survives popover unmount so reopening the same key restores in-progress text.
-const draftStore = new Map<string, { text: string; images: ImageAttachment[] }>();
+// (`utils/commentDraftStore`: this window's memory, or the host's `commentDraftStore`; cleared by `resetCommentDrafts()`.)
+const draftStore = commentBoxDrafts;
 
 /**
  * Put words back as the `draftKey` draft after their save failed (the
  * popover clears the draft on submit), so the next open of that composer
- * shows them. A draft typed since is newer and is kept.
+ * shows them. A draft typed since is newer and is kept. Words sent before a
+ * `resetCommentDrafts()` are not put back after it; `openedAt` (the
+ * `commentDraftEpoch()` a host read as its save began) does the same for a
+ * save the box did not send.
  */
-export function restoreCommentDraft(draftKey: string, text: string): void {
-  if (!draftStore.has(draftKey) && text.trim() !== '') draftStore.set(draftKey, { text, images: [] });
+export function restoreCommentDraft(draftKey: string, text: string, images: ImageAttachment[] = [], openedAt?: number): void {
+  if (!mayRestoreCommentDraft(draftKey, openedAt)) return;
+  if (!draftStore.has(draftKey) && (text.trim() !== '' || images.length > 0)) draftStore.set(draftKey, { text, images });
 }
+
+/** Forget every unsent comment's words, the picture-region and diagram drafts, and the draft marks' places. */
+export { resetCommentDrafts } from '../utils/commentDraftStore';
 
 /** Whether words (or images) wait as the `draftKey` draft: a closed composer that kept them. */
 export function hasCommentDraft(draftKey: string): boolean {
@@ -188,15 +218,15 @@ export function hasCommentDraft(draftKey: string): boolean {
 }
 
 /** Mirrors the latest text + images into `draftStore[draftKey]` so they outlive popover unmount. No-op without a key. */
-function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[]) {
+function useCommentDraftSync(draftKey: string | undefined, text: string, images: ImageAttachment[], openedAt: number) {
   useEffect(() => {
     if (!draftKey) return;
     if (hasUnsavedCommentContent(text, images)) {
-      draftStore.set(draftKey, { text, images });
+      draftStore.set(draftKey, { text, images }, openedAt);
     } else {
       draftStore.delete(draftKey);
     }
-  }, [draftKey, text, images]);
+  }, [draftKey, text, images, openedAt]);
 }
 
 interface CommentPopoverPosition {
@@ -206,6 +236,23 @@ interface CommentPopoverPosition {
   width: number;
   maxHeight: number;
   requiresExpanded: boolean;
+}
+
+/** `bounds` cut to `el`'s box, `inset` in from its edges (the window's bounds when `el` is absent or not laid out). */
+export function boundsWithin(bounds: VisibleViewportBounds, el: HTMLElement | null | undefined, inset = 8): VisibleViewportBounds {
+  const r = el?.getBoundingClientRect();
+  if (!r || r.width <= 0 || r.height <= 0) return bounds;
+  const top = Math.max(bounds.top, r.top + inset);
+  const left = Math.max(bounds.left, r.left + inset);
+  const right = Math.max(left, Math.min(bounds.right, r.right - inset));
+  const bottom = Math.max(top, Math.min(bounds.bottom, r.bottom - inset));
+  return { top, left, right, bottom, width: right - left, height: bottom - top };
+}
+
+/** A popover with no room by its anchor inside `bounds`: a sheet at their foot, as wide as a popover may be. */
+export function sheetWithin(bounds: VisibleViewportBounds): CommentPopoverPosition {
+  const width = Math.min(MAX_POPOVER_WIDTH, bounds.width);
+  return { top: bounds.bottom, left: bounds.left + (bounds.width - width) / 2, flipAbove: true, width, maxHeight: Math.max(0, bounds.height * 0.75), requiresExpanded: false };
 }
 
 export function computeCommentPopoverPosition(
@@ -255,6 +302,23 @@ export interface CommentCardGeometry { docked: boolean; above: boolean; style: R
 export const COMMENT_CARD_WIDTH = 352;
 /** The least room the card takes by the words; with less on both sides it docks. */
 const CARD_NEED = 132;
+/** With `keepAbove`: the room a card beside its anchor needs under the anchor's top to open downward. */
+const CARD_SIDE_ROOM = 200;
+/** With `keepAbove`: the space left between the card and the foot. */
+const CARD_FLOOR_GAP = 6;
+/** With `within` (`commentCard: { bounds }`): how far in from that element's left and right edges the card stays. */
+export const COMMENT_CARD_WITHIN_INSET = 8;
+
+/** How much of `el` shows, at its foot: its own bottom edge, or that of an ancestor that clips it sooner. */
+export function visibleFootOf(el: HTMLElement): number {
+  let foot = el.getBoundingClientRect().bottom;
+  for (let up = el.parentElement; up && up !== document.body; up = up.parentElement) {
+    const style = getComputedStyle(up);
+    if (style.overflowY === 'visible' && style.overflowX === 'visible') continue;
+    foot = Math.min(foot, up.getBoundingClientRect().bottom);
+  }
+  return foot;
+}
 
 /**
  * The comment card's place. It never sits on the words it is about: a card beside them (under, else over; with
@@ -269,10 +333,16 @@ export function computeCommentCardGeometry(
     phone: boolean;
     expanded: boolean;
     pane: Pick<DOMRect, 'left' | 'right' | 'bottom' | 'width'> | null;
+    /** The layout viewport's height (`layoutViewportHeight`), which a docked card's `bottom` is measured from. */
     viewportHeight: number;
     footTop?: number | null;
     aimX?: number | null;
     placement?: 'below' | 'side';
+    /** `keepAbove`'s foot: with `placement: 'side'`, the card ends above this line. */
+    floor?: number | null;
+    /** The host's column (`commentCard: { bounds }`): a card under or over the words stays inside its left and
+     *  right edges, `COMMENT_CARD_WITHIN_INSET` in, and on screen. Narrower than the card: the window's clamp. */
+    within?: Pick<DOMRect, 'left' | 'right'> | null;
   },
 ): CommentCardGeometry {
   // The pane's foot is never covered: the card ends above it. A short window keeps the room instead.
@@ -281,7 +351,7 @@ export function computeCommentCardGeometry(
   }
   const dock = (): CommentCardGeometry => {
     if (opts.phone) {
-      return { docked: true, above: false, style: { left: bounds.left + 8, width: bounds.width - 16, bottom: opts.viewportHeight - bounds.bottom + 8, maxHeight: Math.max(160, bounds.height * 0.6) } };
+      return { docked: true, above: false, style: { left: bounds.left + 8, width: bounds.width - 16, bottom: opts.viewportHeight - bounds.bottom + 8, maxHeight: Math.min(bounds.height, Math.max(160, bounds.height * 0.6)) } };
     }
     const pane = opts.pane ?? { left: bounds.left, right: bounds.right, bottom: bounds.bottom, width: bounds.width };
     const width = Math.min(pane.width - 24, opts.expanded ? 760 : 680);
@@ -290,6 +360,29 @@ export function computeCommentCardGeometry(
   };
   if (!anchor || opts.phone || opts.expanded) return dock();
   const width = Math.min(COMMENT_CARD_WIDTH, bounds.width);
+  if (opts.placement === 'side' && opts.floor != null) {
+    // Above the foot (`keepAbove`), inside the pane. The card's height is its words', so a card that opens
+    // upward is held by its bottom edge.
+    const foot = Math.min(bounds.bottom, opts.floor - CARD_FLOOR_GAP);
+    if (foot - bounds.top < CARD_NEED) return dock();
+    const minLeft = Math.max(bounds.left, opts.pane ? opts.pane.left + 8 : bounds.left);
+    const maxRight = Math.min(bounds.right, opts.pane ? opts.pane.right - 8 : bounds.right);
+    const up = (left: number, bottomEdge: number): CommentCardGeometry => ({ docked: false, above: true, style: { left, width, bottom: opts.viewportHeight - bottomEdge, maxHeight: bottomEdge - bounds.top } });
+    const right = anchor.right + GAP * 1.75;
+    const left = anchor.left - GAP * 1.75 - width;
+    const sideLeft = right + width <= maxRight ? right : left >= minLeft ? left : null;
+    if (sideLeft !== null) {
+      const top = Math.max(bounds.top, anchor.top);
+      if (foot - top >= CARD_SIDE_ROOM) return { docked: false, above: false, style: { left: sideLeft, width, top, maxHeight: foot - top } };
+      return up(sideLeft, foot);
+    }
+    const middle = Math.max(minLeft, Math.min(anchor.left + anchor.width / 2 - width / 2, maxRight - width));
+    const overTop = anchor.top - GAP;
+    if (overTop - bounds.top >= CARD_NEED) return up(middle, overTop);
+    const under = anchor.bottom + GAP;
+    if (foot - under >= CARD_NEED) return { docked: false, above: false, style: { left: middle, width, top: under, maxHeight: foot - under } };
+    return up(middle, foot);
+  }
   if (opts.placement === 'side') {
     const right = anchor.right + GAP * 1.75;
     const left = anchor.left - GAP * 1.75 - width;
@@ -306,7 +399,14 @@ export function computeCommentCardGeometry(
   let left = anchor.left + anchor.width / 2 - width / 2;
   // The Comment button sits at the row's right end (8 px in, about 92 px wide): its middle goes under the pointer.
   if (opts.aimX != null) left = opts.aimX - (width - 8 - 46);
-  left = Math.max(bounds.left, Math.min(left, bounds.right - width));
+  let minLeft = bounds.left;
+  let maxRight = bounds.right;
+  if (opts.within) {
+    const inLeft = Math.max(bounds.left, opts.within.left + COMMENT_CARD_WITHIN_INSET);
+    const inRight = Math.min(bounds.right, opts.within.right - COMMENT_CARD_WITHIN_INSET);
+    if (inRight - inLeft >= width) { minLeft = inLeft; maxRight = inRight; }
+  }
+  left = Math.max(minLeft, Math.min(left, maxRight - width));
   return {
     docked: false,
     above,
@@ -368,7 +468,10 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   yieldState,
   headerText,
   errorText,
+  before,
   placement = 'below',
+  keepAbove,
+  within,
   zIndex,
   autoFocus = true,
 }) => {
@@ -380,6 +483,8 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   });
   // The comment card (opt-in, `configurePlannotatorUI({ commentCard })`): read once, so a box never changes look open.
   const [card] = useState(() => allowCard && getCommentCardEnabled());
+  const CardTools = useContext(CommentCardToolsContext);
+  const [toolsBusy, setToolsBusy] = useState(false);
   const [mode, setMode] = useState<'popover' | 'dialog'>(() =>
     prefersExpandedComposer && !card ? 'dialog' : 'popover'
   );
@@ -391,9 +496,15 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   const [dialogIsForced, setDialogIsForced] = useState(false);
   // A preference-driven dialog is never the forced kind.
   const forcedDialog = dialogIsForced && !prefersExpandedComposer;
-  const initialDraft = draftKey ? draftStore.get(draftKey) : undefined;
+  const [openedAt, setOpenedAt] = useState(commentDraftEpoch);
+  const [initialDraft] = useState(() => (draftKey ? draftStore.get(draftKey) : undefined));
   const [text, setText] = useState(initialDraft?.text ?? initialText);
   const [images, setImages] = useState<ImageAttachment[]>(allowImages ? initialDraft?.images ?? [] : []);
+  const [picturesPending, setPicturesPending] = useState(false);
+  const hostDraft = useHostCommentDraft(isGlobal ? draftKey : undefined, text, allowImages ? images : [], (draft) => {
+    setText(draft.text);
+    if (allowImages) setImages(draft.images);
+  });
   const [position, setPosition] = useState<CommentPopoverPosition | null>(null);
   // Direction of an open popover that has scrolled out of view, or null when on-screen.
   const [offscreen, setOffscreen] = useState<'above' | 'below' | null>(null);
@@ -425,21 +536,26 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   if (cardAim.current === undefined) cardAim.current = card ? commentCardAimX() : null;
   useEffect(() => {
     if (!card) return;
-    const { pane: paneSel, foot: footSel } = getCommentCardLayout();
+    const { pane: paneSel, foot: footSel, bounds: boundsSel } = getCommentCardLayout();
     const update = () => {
       const rect = cardAnchorRect(anchorEl, anchorRect);
-      let paneEl: HTMLElement | null = null;
-      if (paneSel) {
-        paneEl = anchorEl?.closest<HTMLElement>(paneSel) ?? null;
-        if (!paneEl && rect) paneEl = (document.elementFromPoint(rect.left + 1, rect.top + 1) as HTMLElement | null)?.closest<HTMLElement>(paneSel) ?? null;
-      }
+      // The host's element (a CSS selector) the words are in: up from the anchor, else under the words' start.
+      const around = (sel: string): HTMLElement | null => {
+        const el = anchorEl?.closest<HTMLElement>(sel) ?? null;
+        if (el || !rect) return el;
+        return (document.elementFromPoint(rect.left + 1, rect.top + 1) as HTMLElement | null)?.closest<HTMLElement>(sel) ?? null;
+      };
+      const paneEl = paneSel ? around(paneSel) : null;
       const pane = paneEl?.getBoundingClientRect() ?? null;
+      const withinRect = boundsSel ? around(boundsSel)?.getBoundingClientRect() : null;
+      const within = withinRect && withinRect.width > 0 ? withinRect : null;
       const feet = footSel && paneEl
         ? [...paneEl.querySelectorAll<HTMLElement>(footSel)].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 0 && r.width > 0)
         : [];
       const footTop = feet.length ? Math.min(...feet.map((r) => r.top)) - 4 : null;
       setCardGeo(computeCommentCardGeometry(rect, visibleBounds, {
-        phone: cardPhone, expanded: cardExpanded, pane, viewportHeight: window.innerHeight, footTop, aimX: cardAim.current, placement,
+        phone: cardPhone, expanded: cardExpanded, pane, viewportHeight: layoutViewportHeight(window), footTop, aimX: cardAim.current, placement,
+        floor: keepAbove ? visibleFootOf(keepAbove) : null, within,
       }));
     };
     update();
@@ -449,7 +565,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       window.removeEventListener('scroll', update, true);
       window.removeEventListener('resize', update);
     };
-  }, [card, anchorEl, anchorRect, visibleBounds, cardPhone, cardExpanded, placement]);
+  }, [card, anchorEl, anchorRect, visibleBounds, cardPhone, cardExpanded, placement, keepAbove]);
   // Docked at the foot: the words the comment is about are scrolled up above the card, never left under it.
   const cardDocked = cardGeo?.docked ?? false;
   useEffect(() => {
@@ -479,7 +595,16 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     setImages(allowImages ? nextDraft?.images ?? [] : []);
   }, [draftKey, initialText, allowImages]);
 
-  useCommentDraftSync(draftKey, text, allowImages ? images : []);
+  useCommentDraftSync(draftKey, text, allowImages ? images : [], openedAt);
+  // `resetCommentDrafts()` (a host's change of person) while this box is open: the last person's words go from the
+  // screen, and what is typed next is kept as the new session's.
+  const initialTextRef = useRef(initialText);
+  initialTextRef.current = initialText;
+  useEffect(() => onCommentDraftsReset(() => {
+    setText(initialTextRef.current);
+    setImages([]);
+    setOpenedAt(commentDraftEpoch());
+  }), []);
 
   useEffect(() => {
     onDraftChange?.(text, allowImages ? images : undefined);
@@ -499,7 +624,12 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     const update = () => {
       const rect = anchorEl?.getBoundingClientRect() ?? anchorRect;
       if (!rect) return;
-      const nextPosition = computeCommentPopoverPosition(rect, visibleBounds, placement);
+      const bounds = within ? boundsWithin(visibleBounds, within) : visibleBounds;
+      const nextPosition = computeCommentPopoverPosition(rect, bounds, placement);
+      if (nextPosition.requiresExpanded && within) {
+        setPosition(sheetWithin(bounds));
+        return;
+      }
       if (nextPosition.requiresExpanded) {
         setDialogIsForced(true);
         setMode('dialog');
@@ -513,7 +643,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     return () => {
       window.removeEventListener('scroll', update, true);
     };
-  }, [anchorEl, anchorRect, mode, visibleBounds, wasDragged, placement, card]);
+  }, [anchorEl, anchorRect, mode, visibleBounds, wasDragged, placement, card, within]);
 
   // Surface a "jump back" arrow when an open popover scrolls out of view.
   // Re-measures whenever the popover repositions (position updates every scroll
@@ -575,7 +705,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     (focusDisposition: 'restore-opener' | 'preserve-pointer-target' = 'restore-opener') => {
       if (draftKey) {
         if (hasUnsavedCommentContent(text, allowImages ? images : [])) {
-          draftStore.set(draftKey, { text, images: allowImages ? images : [] });
+          draftStore.set(draftKey, { text, images: allowImages ? images : [] }, openedAt);
         } else {
           draftStore.delete(draftKey);
         }
@@ -583,7 +713,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       onClose();
       if (focusDisposition === 'restore-opener') restoreOpeningFocus();
     },
-    [allowImages, draftKey, images, onClose, restoreOpeningFocus, text],
+    [allowImages, draftKey, images, onClose, openedAt, restoreOpeningFocus, text],
   );
 
   // Click-outside for popover mode
@@ -732,21 +862,29 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   );
 
   const runExtraAction = (action: NonNullable<CommentPopoverProps['extraActions']>[number]) => {
-    if (action.spends && draftKey) draftStore.delete(draftKey);
+    if (action.spends && draftKey) {
+      draftStore.delete(draftKey);
+      hostDraft.clear();
+    }
     action.onSelect(text.trim());
   };
 
   const handleSubmit = useCallback(() => {
     const canSubmitEmpty = allowEmptySubmit && initialText.trim().length > 0;
+    if (picturesPending || toolsBusy) return;
     if (hasUnsavedContent || canSubmitEmpty) {
-      if (draftKey) draftStore.delete(draftKey);
+      if (draftKey) {
+        draftStore.delete(draftKey);
+        noteCommentDraftSent(draftKey);
+      }
+      hostDraft.clear();
       const submitImages = allowImages && images.length > 0 ? images : undefined;
       // Without a mentionSource this is the two-argument call it always was.
       if (mentionSource) onSubmit(text, submitImages, mentionAc.mentionIds);
       else onSubmit(text, submitImages);
       restoreOpeningFocus();
     }
-  }, [text, images, onSubmit, draftKey, allowImages, allowEmptySubmit, initialText, hasUnsavedContent, restoreOpeningFocus, mentionSource, mentionAc.mentionIds]);
+  }, [text, images, onSubmit, draftKey, allowImages, allowEmptySubmit, initialText, hasUnsavedContent, restoreOpeningFocus, mentionSource, mentionAc.mentionIds, picturesPending, toolsBusy, hostDraft]);
 
   const handleAskAI = useCallback(async () => {
     const question = text.trim();
@@ -769,18 +907,21 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       textareaRef.current?.focus();
       return;
     }
+    countToolbarAction('ask_ai');
     if (draftKey) draftStore.delete(draftKey);
+    hostDraft.clear();
     onDraftChange?.('', allowImages ? [] : undefined);
     onClose();
-  }, [allowImages, askAIContext, contextText, draftKey, isGlobal, onAskAI, onClose, onDraftChange, text]);
+  }, [allowImages, askAIContext, contextText, draftKey, hostDraft, isGlobal, onAskAI, onClose, onDraftChange, text]);
 
   const handleExtra = useCallback(() => {
     if (!extraAction) return;
     extraAction.onAction(text.trim());
     if (draftKey) draftStore.delete(draftKey);
+    hostDraft.clear();
     onDraftChange?.('', allowImages ? [] : undefined);
     onClose();
-  }, [allowImages, draftKey, extraAction, onClose, onDraftChange, text]);
+  }, [allowImages, draftKey, extraAction, hostDraft, onClose, onDraftChange, text]);
 
   // After the primary action in the DOM, so Tab reaches it second; `order` keeps it at the footer's end on screen,
   // and Tab goes the way the eye reads the two: the primary, then this.
@@ -824,6 +965,12 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
 
   const enterSavesComment = useConfigValue('enterSavesComment');
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+    // Escape during composition belongs to the IME. Leave its default alone
+    // and keep it from reaching the comment dialog or the app's close shortcut.
+    if (e.key === 'Escape' && isImeCompositionKey(e)) {
+      e.stopPropagation();
+      return;
+    }
     if (skillAc.onKeyDown(e)) return;
     if (mentionAc.onKeyDown(e)) return;
     if (e.key === 'Escape') {
@@ -852,7 +999,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
   };
 
   const headerLabel = headerText ?? (isGlobal
-    ? 'Global Comment'
+    ? globalCommentLabel('label', 'Global Comment')
     : contextText
       ? `"${contextText.length > 50 ? contextText.slice(0, 50) + '...' : contextText}"`
       : 'Comment');
@@ -864,9 +1011,19 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     </p>
   ) : null;
 
+  const draftConflictRow = hostDraft.conflict !== undefined ? (
+    <p role="status" data-comment-draft-conflict="" className="pn-cbox-conflict px-3 pt-2 text-xs text-muted-foreground">
+      <span>This comment changed in another window.</span>
+      <button type="button" className="font-medium text-foreground underline" onClick={hostDraft.takeTheirs}>Use that one</button>
+      <button type="button" className="font-medium text-foreground underline" onClick={hostDraft.keepMine}>Keep mine</button>
+    </p>
+  ) : null;
+
   const canSubmit =
-    hasUnsavedContent ||
-    (allowEmptySubmit && initialText.trim().length > 0);
+    !picturesPending &&
+    !toolsBusy &&
+    (hasUnsavedContent ||
+    (allowEmptySubmit && initialText.trim().length > 0));
   const canAskAI = !!onAskAI && !askAIDisabled && text.trim().length > 0;
   const showsSkillMenu = skillAc.menu !== null;
 
@@ -916,6 +1073,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       : {};
     const discard = () => {
       if (draftKey) draftStore.delete(draftKey);
+      hostDraft.clear();
       setText('');
       setImages([]);
       onDraftChange?.('', allowImages ? [] : undefined);
@@ -928,6 +1086,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           <button
             type="button"
             data-popover-layer="true"
+            data-pn-portal=""
             className="pn-cbox-back"
             data-at={offscreen}
             onClick={scrollToPopover}
@@ -940,20 +1099,21 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
         <div
           ref={popoverRef}
           data-comment-popover="true"
+          data-pn-portal=""
           data-comment-card=""
           data-docked={cardGeo.docked ? '' : undefined}
           data-above={cardGeo.above ? '' : undefined}
           data-expanded={cardExpanded ? '' : undefined}
           data-phone={cardPhone ? '' : undefined}
           role="dialog"
-          aria-label={isGlobal ? 'Global comment' : on ? `Comment on ${on}` : 'Comment'}
+          aria-label={isGlobal ? globalCommentLabel('label', 'Global comment') : on ? `Comment on ${on}` : 'Comment'}
           tabIndex={-1}
           className={`pn-cbox${yieldClass}`}
           data-dragged={cardDragged ? '' : undefined}
           style={{ ...(cardDragged ? cardDragStyle : cardGeo.style), ...(zIndex !== undefined ? { zIndex } : {}), ...(showsSkillMenu ? { overflow: 'visible' } : {}) }}
           onPointerDown={(e) => e.stopPropagation()}
           onKeyDown={(e) => {
-            if (e.key !== 'Escape' || e.defaultPrevented) return;
+            if (e.key !== 'Escape' || e.defaultPrevented || isImeCompositionKey(e)) return;
             e.preventDefault();
             e.stopPropagation();
             if (cardExpanded) setCardExpanded(false);
@@ -989,9 +1149,11 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             title={quote ?? undefined}
             {...(cardDraggable ? { ...dragHandleProps, 'data-comment-card-handle': '', onMouseDown: (e: React.MouseEvent) => e.preventDefault() } : {})}
           >
-            {isGlobal ? 'Global comment' : on ?? 'Comment'}
+            {isGlobal ? globalCommentLabel('label', 'Global comment') : on ?? 'Comment'}
           </div>
           {errorRow}
+          {before}
+          {draftConflictRow}
           {chipsRow}
           <div className="pn-cbox-field">
             <ComposerTokenTextarea
@@ -1000,7 +1162,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
               onChange={(e) => { setText(e.target.value); readComposerCaret(); }}
               onKeyDown={handleKeyDown}
               onSelectCaret={readComposerCaret}
-              placeholder={isGlobal ? 'Add a global comment…' : 'Comment…'}
+              placeholder={isGlobal ? globalCommentLabel('placeholder', 'Add a global comment…') : 'Comment…'}
               sizeClassName={cardExpanded ? 'pn-cbox-ta pn-cbox-ta-full' : 'pn-cbox-ta'}
               skillReferences={skillReferences}
               tokens={skillAc.referenceTokens}
@@ -1013,6 +1175,19 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
             {mentionSource?.renderNotice?.(mentionChipPeople)}
             <MentionAutocompleteMenu id={mentionListboxId} menu={mentionAc.menu} onSelect={mentionAc.select} />
           </div>
+          {images.some((image) => image.kind === 'file') && (
+            <ul className="pn-cbox-files" aria-label="Attached files">
+              {images.filter((image) => image.kind === 'file').map((file) => (
+                <li key={file.path} className="pn-cbox-file" title={file.name}>
+                  <Icon name="doc" size={13} />
+                  <span className="pn-cbox-file-name">{file.name}</span>
+                  <button type="button" aria-label={`Remove ${file.name}`} onClick={() => setImages((prev) => prev.filter((i) => i.path !== file.path))}>
+                    <Icon name="x" size={12} />
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           {/* Screen order is Tab order: the tools, the bin, then Comment at the right end. */}
           <div className="pn-cbox-row">
             {quickLookGoodButton}
@@ -1021,9 +1196,11 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
                 images={images}
                 onAdd={(img) => setImages((prev) => [...prev, img])}
                 onRemove={(path) => setImages((prev) => prev.filter((i) => i.path !== path))}
+                onPendingChange={setPicturesPending}
                 variant="inline"
               />
             )}
+            {CardTools && <CardTools textareaRef={textareaRef} phone={cardPhone} onBusyChange={setToolsBusy} />}
             {onAskAI && (
               <button type="button" className="pn-cbox-tool pn-cbox-word" onClick={handleAskAI} disabled={!canAskAI} title={canAskAI ? 'Ask AI this question' : 'Type a question to ask AI'}>
                 <SparklesIcon className="w-3.5 h-3.5" />
@@ -1072,6 +1249,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     return createPortal(
       <div
         data-comment-popover="true"
+        data-pn-portal=""
         className="pn-visible-viewport-overlay z-[100] flex items-center justify-center"
         style={zIndex !== undefined ? { zIndex } : undefined}
       >
@@ -1092,7 +1270,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           ref={popoverRef}
           role="dialog"
           aria-modal="true"
-          aria-label={isGlobal ? 'Global comment' : 'Comment'}
+          aria-label={isGlobal ? globalCommentLabel('label', 'Global comment') : 'Comment'}
           tabIndex={-1}
           className={`relative w-full max-w-xl max-h-full min-h-0 bg-popover border border-border rounded-xl shadow-2xl flex flex-col ${
             showsSkillMenu ? 'overflow-visible' : 'overflow-hidden'
@@ -1102,7 +1280,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           }}
           onPointerDown={(e) => e.stopPropagation()}
           onKeyDown={(e) => {
-            if (e.key !== 'Escape') return;
+            if (e.key !== 'Escape' || isImeCompositionKey(e)) return;
             e.preventDefault();
             e.stopPropagation();
             handleClose();
@@ -1141,6 +1319,8 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           </div>
 
           {errorRow}
+          {before}
+          {draftConflictRow}
           {chipsRow}
 
           {/* Textarea */}
@@ -1161,7 +1341,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
               onChange={(e) => { setText(e.target.value); readComposerCaret(); }}
               onKeyDown={handleKeyDown}
               onSelectCaret={readComposerCaret}
-              placeholder={isGlobal ? 'Add a global comment...' : 'Add a comment...'}
+              placeholder={isGlobal ? globalCommentLabel('placeholder', 'Add a global comment...') : 'Add a comment...'}
               sizeClassName="min-h-32 max-h-full"
               skillReferences={skillReferences}
               tokens={skillAc.referenceTokens}
@@ -1219,6 +1399,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
                   images={images}
                   onAdd={(img) => setImages((prev) => [...prev, img])}
                   onRemove={(path) => setImages((prev) => prev.filter((i) => i.path !== path))}
+                  onPendingChange={setPicturesPending}
                   variant="inline"
                 />
               )}
@@ -1239,6 +1420,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
         <button
           type="button"
           data-popover-layer="true"
+          data-pn-portal=""
           onClick={scrollToPopover}
           title="Scroll back to your open comment"
           className={`fixed left-1/2 -translate-x-1/2 z-[101] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-popover border border-border shadow-lg text-xs text-muted-foreground hover:text-foreground transition-colors ${offscreen === 'above' ? 'top-3' : 'bottom-3'}`}
@@ -1250,6 +1432,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       <div
         ref={popoverRef}
         data-comment-popover="true"
+        data-pn-portal=""
       className={`fixed z-[100] bg-popover border border-border rounded-xl shadow-2xl flex flex-col${yieldClass}`}
       style={dragPosition
         ? {
@@ -1311,6 +1494,8 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       </div>
 
       {errorRow}
+      {before}
+          {draftConflictRow}
       {chipsRow}
 
       {/* Textarea */}
@@ -1329,7 +1514,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           onChange={(e) => { setText(e.target.value); readComposerCaret(); }}
           onKeyDown={handleKeyDown}
           onSelectCaret={readComposerCaret}
-          placeholder={isGlobal ? 'Add a global comment...' : 'Add a comment...'}
+          placeholder={isGlobal ? globalCommentLabel('placeholder', 'Add a global comment...') : 'Add a comment...'}
           sizeClassName="max-h-64 min-h-[4.5rem]"
           skillReferences={skillReferences}
           tokens={skillAc.referenceTokens}
@@ -1388,6 +1573,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
               images={images}
               onAdd={(img) => setImages((prev) => [...prev, img])}
               onRemove={(path) => setImages((prev) => prev.filter((i) => i.path !== path))}
+              onPendingChange={setPicturesPending}
               variant="inline"
             />
           )}

@@ -1,8 +1,8 @@
 /**
  * First run, "One next step" (components/EmptyState.tsx; the approved design
  * inbox-connect-next-step, variant C), on each of the mock's computers:
- * Typical, Plugin missing, Nothing found, Tool locked off, and a page that
- * cannot read this computer's agents (opened over the tailnet). Turn on goes
+ * Typical, Plugin missing, Nothing found, Tool locked off, and a read of the
+ * agents that failed. Turn on goes
  * through POST /api/inbox/agents (a recording fetch) and the card moves to the
  * next step; Not now puts a step off; installing is a command to copy; MCP is
  * folded behind "Use MCP instead"; Message opens compose to the live session.
@@ -16,6 +16,7 @@ import { inboxToolCostText, type InboxAgentsModel } from '@plannotator/core/inbo
 import type { ComposeSessionsModel } from './api';
 import { SCENARIOS, agentsModel, missing, ready, toolOff } from './connectSteps.fixtures';
 import { MCP_WAKE_LINE, WAKE_LINE, mcpWakeLine, wakeLine } from './connectSteps';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { EmptyState } = (hasDom ? await import('./components/EmptyState') : {}) as typeof import('./components/EmptyState');
@@ -50,7 +51,7 @@ interface Mounted {
   model: () => InboxAgentsModel | null;
 }
 
-function mount(start: InboxAgentsModel | null, options: { unavailable?: 'tailnet' | 'failed' | null; sessions?: ComposeSessionsModel | null; onRetry?: () => void } = {}): Mounted {
+function mount(start: InboxAgentsModel | null, options: { unavailable?: 'failed' | null; sessions?: ComposeSessionsModel | null; onRetry?: () => void } = {}): Mounted {
   host = document.createElement('div');
   host.className = 'pn-inbox';
   document.body.appendChild(host);
@@ -246,12 +247,6 @@ test.skipIf(!hasDom)('all set: nothing left, a quiet card, and Message is the pr
   expect(button(m.el, 'Message Claude Code')!.classList.contains('ib-pri')).toBe(true);
 });
 
-test.skipIf(!hasDom)('the agents cannot be read here (a page over the tailnet): the first step with the commands, and where to connect in one click', () => {
-  const m = mount(null, { unavailable: 'tailnet' });
-  expect(text(card(m.el).querySelector('h3'))).toBe('Connect your first agent');
-  expect(text(card(m.el))).toContain('Open the Inbox on the computer to connect agents with one click.');
-});
-
 test.skipIf(!hasDom)('while the agents load, nothing but the heading shows', () => {
   const m = mount(null);
   expect(m.el.querySelector('.ib-cn')).toBeNull();
@@ -259,11 +254,10 @@ test.skipIf(!hasDom)('while the agents load, nothing but the heading shows', () 
   expect(text(m.el.querySelector('h2'))).toBe('No agent has written yet');
 });
 
-test.skipIf(!hasDom)('a read of the agents that failed on this computer says so, with Try again; never the tailnet line', async () => {
+test.skipIf(!hasDom)('a read of the agents that failed on this computer says so, with Try again', async () => {
   let retried = 0;
   const m = mount(null, { unavailable: 'failed', onRetry: () => retried++ });
   expect(text(card(m.el).querySelector('h3'))).toBe('Connect your first agent');
-  expect(text(card(m.el))).not.toContain('Open the Inbox on the computer');
   expect(text(card(m.el).querySelector('[data-agents-failed]'))).toBe('The Inbox could not read the agents on this computer. Try again');
   await click(button(card(m.el), 'Try again')!);
   expect(retried).toBe(1);
@@ -305,14 +299,14 @@ test.skipIf(!hasDom)('while it saves, Turn on keeps focus (aria-disabled, never 
   const saving = button(card(m.el), 'Turning on…')!;
   expect(saving.disabled).toBe(false);
   expect(saving.getAttribute('aria-disabled')).toBe('true');
-  expect(document.activeElement).toBe(saving);
+  expectFocusOn(saving);
   await click(saving);
   expect(calls).toBe(1);
   await act(async () => {
     release();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(document.activeElement).toBe(button(card(m.el), 'Try again')!);
+  expectFocusOn(button(card(m.el), 'Try again'));
 });
 
 test.skipIf(!hasDom)('a Claude Code session running now counts as connected, even when no settings file the Inbox reads enables the plugin (a project setting, --plugin-dir)', () => {
@@ -439,4 +433,26 @@ test.skipIf(!hasDom)('without Codex on this computer, neither wake line names it
   expect(other).toBeTruthy();
   await click(other!);
   expect(text(m.el.querySelector('[data-wake-note="mcp"]'))).toBe(MCP_WAKE_LINE);
+});
+
+test.skipIf(!hasDom)("Connect names the files it writes and adds the agent's note with its entry, never later by itself", async () => {
+  const note = { agent: 'codex' as const, path: '~/.codex/AGENTS.md', target: null, state: 'absent' as const, create: true, created: false, reason: null };
+  const codex = { detected: true, reach: { kind: 'mcp' as const, on: false, state: 'not_connected' as const, path: '~/.codex/config.toml', locked: false, reason: null }, note };
+  const m = mount(agentsModel({ 'claude-code': ready(), codex }));
+  const hero = card(m.el);
+  expect(hero.getAttribute('data-connect-step')).toBe('codex');
+  expect(text(hero.querySelector('.ib-cn-writes'))).toBe('Writes ~/.codex/config.toml and a note in ~/.codex/AGENTS.md.');
+  const sent: { body: Record<string, unknown> }[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ ...agentsModel({ 'claude-code': ready(), codex: { ...codex, reach: { ...codex.reach, on: true, state: 'connected' } } }), error: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  await click(button(hero, 'Connect')!);
+  expect(sent.map((s) => s.body)).toEqual([{ agent: 'codex', reach: true, note: true }]);
+
+  // A note already there: the line names the entry alone, and Connect sends no note.
+  act(() => root?.unmount());
+  host?.remove();
+  const written = mount(agentsModel({ 'claude-code': ready(), codex: { ...codex, note: { ...note, state: 'added' as const } } }));
+  expect(text(card(written.el).querySelector('.ib-cn-writes'))).toBe('Writes ~/.codex/config.toml.');
 });

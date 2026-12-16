@@ -177,10 +177,21 @@ describe("parseInboxCardRef: any other web link (user feedback #10)", () => {
     expect(sourceOf("https://github.com/acme/widgets/pull/12")).toBe("github");
     expect(sourceOf("https://gitlab.com/g/p/-/merge_requests/3")).toBe("gitlab");
     expect(sourceOf("https://bitbucket.org/acme/widgets/pull-requests/2")).toBe("bitbucket");
+    // Its link stays Bitbucket's own, and a Bitbucket issue is no card reference.
+    expect(parseInboxCardRef("https://bitbucket.org/acme/widgets/pull-requests/2")?.url).toBe("https://bitbucket.org/acme/widgets/pull-requests/2");
+    expect(sourceOf("https://bitbucket.org/acme/widgets/issues/2")).toBe("web");
     expect(sourceOf("https://example.atlassian.net/browse/DEMO-1")).toBe("jira");
     expect(sourceOf("https://acme.youtrack.cloud/issue/PROJ-1")).toBe("youtrack");
     // A web link is never a PR.
     expect(parseInboxCardRef("https://www.notion.so/acme/Roadmap", "pr")).toBeNull();
+  });
+
+  test("a Forgejo / Gitea PR link stays a plain link to its own address (the Board has no Forgejo source)", () => {
+    // Never a GitHub-sourced PR, and never the GitHub-shaped `/pull/N` link.
+    for (const url of ["https://codeberg.org/acme/widgets/pulls/7", "https://git.acme.corp/acme/widgets/pulls/7", "http://forgejo.lan:3000/acme/widgets/pulls/7"]) {
+      expect(parseInboxCardRef(url)).toMatchObject({ kind: "link", source: "web", url });
+      expect(parseInboxCardRef(url, "pr")).toBeNull();
+    }
   });
 
   test("other schemes, credentials, whitespace and no scheme are refused", () => {

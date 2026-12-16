@@ -12,7 +12,9 @@ import { applyHighlight, codeBlockClassName, codeBlockKeepsLayout, ensureHighlig
 import { chunkSegments, codeSegmentsToHtml, wordDiffSegments } from "../../utils/codeDiffSegments";
 import { useFenceTheme } from "../../hooks/useFenceTheme";
 import { ListItemBody } from "../ListItemBody";
+import { SourceLikeInlineContext } from "../InlineMarkdown";
 import { BlockquoteBlock, BLOCKQUOTE_CLASS_NAME } from "../blocks/BlockquoteBlock";
+import { parseTableContent } from "../blocks/TableBlock";
 import type { Block, Annotation, EditorMode, ImageAttachment } from "../../types";
 import { AnnotationType } from "../../types";
 import {
@@ -28,6 +30,11 @@ import { AnnotationToolbar } from "../AnnotationToolbar";
 import { CommentPopover } from "../CommentPopover";
 import { FloatingQuickLabelPicker } from "../FloatingQuickLabelPicker";
 import { getIdentity } from "../../utils/identity";
+import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from "../ImageResolverContext";
+import { getImageSrc } from "../ImageThumbnail";
+import { isMermaidLanguage } from "../diagramLanguages";
+import { useLocalLinkMatch, useLocalLinkResolver } from "../LocalLinkContext";
+import { useHighlightCopy } from "../../utils/highlightCopy";
 
 /**
  * Which version a rendered chunk comes from: 'old' for a removed block and
@@ -53,6 +60,15 @@ export interface PlanDiffCodeDocument {
 
 /** Provided only when a host passes `codeDocument`; absent, chunks parse as markdown. */
 const CodeDocumentContext = createContext<PlanDiffCodeDocument | null>(null);
+
+const ImageBaseDirContext = createContext<string | undefined>(undefined);
+
+/**
+ * Draws an unchanged mermaid fence in the Rendered mode (PlanDiffViewer gives
+ * it). Absent, the fence shows as code: code review's page must not reach a
+ * diagram engine (tests/entry-assets.test.ts).
+ */
+export const PlanDiffDiagramContext = createContext<((block: Block) => React.ReactNode) | null>(null);
 
 interface PlanCleanDiffViewProps {
   blocks: PlanDiffBlock[];
@@ -99,6 +115,8 @@ interface PlanCleanDiffViewProps {
    * Absent, the view renders exactly as before.
    */
   codeDocument?: PlanDiffCodeDocument;
+  /** The document's folder, for a relative image path (as Viewer's `imageBaseDir`). */
+  imageBaseDir?: string;
 }
 
 const DEFAULT_UNCHANGED_CLASS = "opacity-60 hover:opacity-100 transition-opacity";
@@ -109,11 +127,23 @@ const DEFAULT_UNCHANGED_CLASS = "opacity-60 hover:opacity-100 transition-opacity
  */
 const STRIKE_CLASS = "line-through decoration-destructive/30";
 
-export const PlanCleanDiffView: React.FC<PlanCleanDiffViewProps> = ({
+/**
+ * The diff is a view of the source: `[^1]`, character references and bare
+ * `www.` / e-mail addresses stay as written in every block it draws (its own
+ * inline renderer, the shared quote and list pieces, a host's `renderBlock`).
+ */
+export const PlanCleanDiffView: React.FC<PlanCleanDiffViewProps> = (props) => (
+  <SourceLikeInlineContext.Provider value={true}>
+    <ImageBaseDirContext.Provider value={props.imageBaseDir}>
+      <PlanCleanDiffViewBody {...props} />
+    </ImageBaseDirContext.Provider>
+  </SourceLikeInlineContext.Provider>
+);
+
+const PlanCleanDiffViewBody: React.FC<PlanCleanDiffViewProps> = ({
   blocks,
   annotations = [],
   onAddAnnotation,
-  onSelectAnnotation,
   selectedAnnotationId = null,
   mode = "selection",
   wordLevel = true,
@@ -143,7 +173,14 @@ export const PlanCleanDiffView: React.FC<PlanCleanDiffViewProps> = ({
     block: PlanDiffBlock;
     index: number;
     diffContext: Annotation['diffContext'];
+    /** The words dragged over when the composer opened: Ctrl+C copies them. */
+    selectedWords?: string;
   } | null>(null);
+
+  // A click on a block opens its composer, whose textarea then takes the
+  // focus and with it the person's selection, so Ctrl+C would copy nothing.
+  // Keep the words they dragged over inside that block.
+  useHighlightCopy(commentPopover?.selectedWords);
 
   const [quickLabelPicker, setQuickLabelPicker] = useState<{
     anchorEl: HTMLElement;
@@ -307,6 +344,7 @@ export const PlanCleanDiffView: React.FC<PlanCleanDiffViewProps> = ({
       block: hoveredBlock.block,
       index: hoveredBlock.index,
       diffContext: hoveredBlock.diffContext,
+      selectedWords: selectedWordsIn(hoveredBlock.element),
     });
     setHoveredBlock(null);
   };
@@ -352,6 +390,7 @@ export const PlanCleanDiffView: React.FC<PlanCleanDiffViewProps> = ({
         block,
         index,
         diffContext,
+        selectedWords: selectedWordsIn(element),
       });
     }
   }, [createDiffAnnotation, getBlockContent]);
@@ -509,6 +548,16 @@ export const PlanCleanDiffView: React.FC<PlanCleanDiffViewProps> = ({
 
 // --- Line gutter + fold row (optional seams) ---
 
+/** The words the person has selected inside `element`, for Ctrl+C once its
+ *  composer has the focus; undefined when the selection is elsewhere or empty. */
+function selectedWordsIn(element: HTMLElement): string | undefined {
+  const live = window.getSelection();
+  if (!live || live.isCollapsed || live.rangeCount === 0) return undefined;
+  if (!element.contains(live.getRangeAt(0).commonAncestorContainer)) return undefined;
+  const text = live.toString();
+  return text.trim() ? text : undefined;
+}
+
 /** "11–12", or "14" for one line; null when the side has no lines. */
 function rangeLabel(start?: number, end?: number): string | null {
   if (start === undefined) return null;
@@ -609,7 +658,7 @@ const DiffBlockRenderer: React.FC<DiffBlockRendererProps> = ({
           // with the changed ones, which sit past a 3px border and 0.75rem.
           style={codeDocument ? { paddingLeft: "calc(3px + 0.75rem)" } : undefined}
         >
-          <MarkdownChunk content={block.content} />
+          <MarkdownChunk content={block.content} diagrams={wordLevel} />
         </div>
       );
 
@@ -885,13 +934,14 @@ const CodeWordDiff: React.FC<{
   );
 };
 
-const MarkdownChunk: React.FC<{ content: string; side?: PlanDiffSide }> = ({ content, side = "new" }) => {
+/** `diagrams`: draw a mermaid fence as its diagram (an unchanged chunk in the Rendered mode). */
+const MarkdownChunk: React.FC<{ content: string; side?: PlanDiffSide; diagrams?: boolean }> = ({ content, side = "new", diagrams = false }) => {
   const codeDocument = useContext(CodeDocumentContext);
   if (codeDocument) return <CodeChunk content={content} language={codeDocument.language} side={side} />;
-  return <ParsedMarkdownChunk content={content} side={side} />;
+  return <ParsedMarkdownChunk content={content} side={side} diagrams={diagrams} />;
 };
 
-const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide }> = ({ content, side }) => {
+const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide; diagrams: boolean }> = ({ content, side, diagrams }) => {
   const renderBlock = useContext(RenderBlockContext);
   const blocks = React.useMemo(
     () => parseMarkdownToBlocks(content),
@@ -923,13 +973,15 @@ const ParsedMarkdownChunk: React.FC<{ content: string; side: PlanDiffSide }> = (
           key={block.id}
           block={block}
           orderedIndex={orderedIndices[i]}
+          diagrams={diagrams}
         />
       ))}
     </>
   );
 };
 
-const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null }> = ({ block, orderedIndex }) => {
+const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null; diagrams?: boolean }> = ({ block, orderedIndex, diagrams }) => {
+  const drawDiagram = useContext(PlanDiffDiagramContext);
   switch (block.type) {
     case "heading": {
       const level = block.level || 1;
@@ -949,7 +1001,7 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
       if (block.alertKind) {
         const paragraphs = block.content.split(/\n\n+/);
         return (
-          <blockquote className={BLOCKQUOTE_CLASS_NAME}>
+          <blockquote className={BLOCKQUOTE_CLASS_NAME} dir="auto">
             {paragraphs.map((para, i) => (
               <p key={i} className={i > 0 ? "mt-2" : ""}>
                 <InlineMarkdown text={para} />
@@ -983,23 +1035,15 @@ const SimpleBlockRenderer: React.FC<{ block: Block; orderedIndex?: number | null
     }
 
     case "code":
+      if (diagrams && drawDiagram && isMermaidLanguage(block.language)) return <>{drawDiagram(block)}</>;
       return <SimpleCodeBlock block={block} />;
 
     case "hr":
       return <hr className="border-border/30 my-8" />;
 
     case "table": {
-      const lines = block.content.split('\n').filter(line => line.trim());
-      if (lines.length === 0) return null;
-      const parseRow = (line: string): string[] =>
-        line.replace(/^\|/, '').replace(/\|$/, '').split(/(?<!\\)\|/).map(cell => cell.trim().replace(/\\\|/g, '|'));
-      const headers = parseRow(lines[0]);
-      const rows: string[][] = [];
-      for (let i = 1; i < lines.length; i++) {
-        const line = lines[i].trim();
-        if (/^[\|\-:\s]+$/.test(line)) continue;
-        rows.push(parseRow(line));
-      }
+      const { headers, rows } = parseTableContent(block.content);
+      if (headers.length === 0) return null;
       return (
         <div className="my-4 overflow-x-auto">
           <table className="min-w-full border-collapse text-sm">
@@ -1085,6 +1129,13 @@ function sanitizeLinkUrl(url: string): string | null {
 }
 
 const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
+  // A host's image and link rules (ImageResolverContext, LocalLinkContext and
+  // LocalLinkMatchContext), as the document view applies them. With no
+  // provider, every image and link renders exactly as before.
+  const resolveImage = useImageResolver();
+  const imageBaseDir = useContext(ImageBaseDirContext);
+  const resolveLocalLink = useLocalLinkResolver();
+  const matchLocalLink = useLocalLinkMatch();
   const parts: React.ReactNode[] = [];
   let remaining = text;
   let key = 0;
@@ -1100,7 +1151,8 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
     if (match) {
       const tag = match[1] as "ins" | "del";
       const className =
-        tag === "ins" ? "plan-diff-word-added" : "plan-diff-word-removed";
+        (tag === "ins" ? "plan-diff-word-added" : "plan-diff-word-removed") +
+        (/^\s*!\[[^\]]*\]\([^)]+\)\s*$/.test(match[2]) ? " plan-diff-word-image" : "");
       if (tag === "ins") {
         parts.push(
           <ins key={key++} className={className}>
@@ -1166,7 +1218,68 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       continue;
     }
 
+    // Images resolve as the document view's do: a host resolver first
+    // (a placeholder for `unavailable`), then the image URL seam.
+    match = remaining.match(/^!\[([^\]]*)\]\(([^)]+)\)/);
+    if (match) {
+      const resolvedImage = resolveImage?.(match[2]) ?? null;
+      const src = resolvedImage?.kind === "src" ? resolvedImage.src
+        : /^(https?:\/\/|data:|blob:)/i.test(match[2]) ? match[2]
+        : getImageSrc(match[2], imageBaseDir);
+      parts.push(
+        resolvedImage?.kind === "unavailable" ? (
+          <span key={key++} className={UNAVAILABLE_IMAGE_CLASS} title={resolvedImage.title} data-image-unavailable="">
+            {match[1] || "Image"}
+          </span>
+        ) : (
+          <img key={key++} src={src} alt={match[1]} width={resolvedImage?.width} className="max-w-full rounded my-2" loading="lazy" />
+        ),
+      );
+      remaining = remaining.slice(match[0].length);
+      previousChar = match[0][match[0].length - 1] || previousChar;
+      continue;
+    }
+
     match = remaining.match(/^\[([^\]]+)\]\(([^)]+)\)/);
+    const localLink = match && resolveLocalLink && matchLocalLink(match[2]) ? resolveLocalLink(match[2]) : null;
+    if (match && localLink) {
+      // A host's answer for this link: inert text with its tooltip, or a link
+      // whose click the host handles (the browser never follows it).
+      const label = <InlineMarkdown text={match[1]} />;
+      if (localLink.kind === "unavailable") {
+        const inert = (
+          <span className="text-muted-foreground underline decoration-dotted underline-offset-2" data-local-link="unavailable">
+            {label}
+          </span>
+        );
+        parts.push(
+          localLink.wrap ? (
+            <React.Fragment key={key++}>{localLink.wrap(inert)}</React.Fragment>
+          ) : (
+            <span key={key++} title={localLink.title}>{inert}</span>
+          ),
+        );
+        if (localLink.after) parts.push(<React.Fragment key={key++}>{localLink.after}</React.Fragment>);
+      } else {
+        const link = (
+          <a
+            href={localLink.href ?? match[2]}
+            title={localLink.wrap ? undefined : localLink.title}
+            onClick={(event) => {
+              event.preventDefault();
+              localLink.open();
+            }}
+            className="text-primary underline underline-offset-2 hover:text-primary/80"
+          >
+            {label}
+          </a>
+        );
+        parts.push(<React.Fragment key={key++}>{localLink.wrap ? localLink.wrap(link) : link}</React.Fragment>);
+      }
+      remaining = remaining.slice(match[0].length);
+      previousChar = match[0][match[0].length - 1] || previousChar;
+      continue;
+    }
     if (match) {
       // Recursively parse the anchor text so <ins>/<del> diff tags (and
       // other inline markdown) inside the link render correctly instead of

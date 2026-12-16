@@ -5,7 +5,8 @@
  * process, tests/helpers/inbox-dom-server.ts in `whats-new` mode: this Inbox
  * is 0.28.19, the one before it 0.28.18, the release API a fake on loopback).
  * What is proved: the link shows and opens the notes the server fetched by the
- * release's tag; with update checks off and no notes saved there is no link.
+ * release's tag, and goes once they were looked at; with update checks off and
+ * no notes saved there is no link.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -30,9 +31,11 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
 
+/** The page's own request, as the browser sends it: a write carries the window's Origin (the Inbox's window-only writes need it). */
 function loopback(path: string, method = 'GET', body?: string): Promise<{ status: number; text: string }> {
   return new Promise((done, fail) => {
-    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}` } }, (res) => {
+    const origin = method === 'GET' ? {} : { Origin: `http://127.0.0.1:${port}` };
+    const req = request({ host: '127.0.0.1', port, path, method, headers: { 'Content-Type': 'application/json', Host: `127.0.0.1:${port}`, ...origin } }, (res) => {
       const chunks: Buffer[] = [];
       res.on('data', (c: Buffer) => chunks.push(c));
       res.on('end', () => done({ status: res.statusCode ?? 0, text: Buffer.concat(chunks).toString('utf8') }));
@@ -135,6 +138,11 @@ test.skipIf(!hasDom)("the link shows after an update installed by hand, and open
   await until(() => !el.querySelector('[data-whats-new-page]'), 'the Inbox again');
   expect(window.history.length).toBe(entries);
   expect(window.location.hash).toBe('');
+  // The notes were looked at: the link goes, with the Help menu's dot, once the Inbox has the mark (this page's
+  // cookies do not stick under happy-dom, so the Inbox's answer is what clears it here), and the Inbox keeps it.
+  await until(() => !el.querySelector('[data-whats-new-link]'), 'the link to go once the notes were looked at');
+  expect(el.querySelector('[data-help-dot]')).toBeNull();
+  expect(JSON.parse((await loopback('/api/inbox/threads')).text).whats_new_seen).toBe('0.28.19');
 });
 
 test.skipIf(!hasDom)('update checks off and no notes saved: no link', async () => {

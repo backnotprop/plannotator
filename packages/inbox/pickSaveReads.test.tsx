@@ -44,6 +44,8 @@ let frames: Map<string, (event: MessageEvent<string>) => void>;
 let seq = 1_000_000;
 let saves = 0;
 let reads: string[] = [];
+/** Every request answered, `METHOD /path` in the order the answers came: what the open waits on. */
+let answered: string[] = [];
 /** The agents reads since the window opened, never cleared by a test: the load reads them twice (App.tsx `refreshAgents`). */
 let agentsReads = 0;
 let slow = false;
@@ -72,7 +74,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 
 const frame = (name: string, data: object) => frames.get(name)?.(new MessageEvent(name, { data: JSON.stringify(data) }));
 
-const TESTS = 9;
+const TESTS = 10;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -119,6 +121,7 @@ beforeEach(() => {
   world = worlds.shift()!;
   saves = 0;
   reads = [];
+  answered = [];
   agentsReads = 0;
   slow = false;
   hang = false;
@@ -132,6 +135,7 @@ beforeEach(() => {
     const path = String(input);
     const method = init?.method ?? 'GET';
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
+    answered.push(`${method} ${path.split('?')[0]}`);
     if (method === 'POST' && path.endsWith('/picks') && answer.status === 200) {
       saves += 1;
       lastPicked = (JSON.parse(answer.text) as { questions: object[] }).questions[0] ?? null;
@@ -199,6 +203,10 @@ async function open() {
   const field = () => host!.querySelector<HTMLTextAreaElement>('textarea[aria-label^="Other answer"]');
   await until(() => field() !== null, 'the question card');
   await until(() => frames.has('record'), 'the stream');
+  // The thread opening records the look and then reads the list (App.tsx `usePaneOpening`). That read belongs to the
+  // load, but on a slow runner it lands after the card shows and was counted as the saves' (2 for 1): wait for it.
+  const seen = `POST ${threadRoute()}/seen`;
+  await until(() => answered.includes(seen) && answered.slice(answered.lastIndexOf(seen) + 1).includes('GET /api/inbox/threads'), "the look's list read");
   await wait(200);
   reads = [];
   return field()!;
@@ -226,24 +234,40 @@ async function closePane() {
 test.skipIf(!hasDom)('a run of saves reads nothing until the last one lands, then the list and the drafts once, never the thread or its files', async () => {
   const field = await open();
   slow = true;
-  let words = '';
+  // The first letter answers the question (open → picked): it saves at once, and its run reads what shows the pick.
+  type(field, 'w');
+  await until(() => saves === 1, 'the first save');
+  await until(() => count('/api/inbox/drafts') > 0, 'the read after the first save');
+  await wait(SAVE_MS + 120);
+  // One save's echo is not a whole re-read: the list once, the drafts once (the pick is unsent work), and nothing of
+  // the thread, whose pane drew the save's answer already.
+  expect(count('/api/inbox/threads')).toBe(1);
+  expect(count('/api/inbox/drafts')).toBe(1);
+  expect(count(threadRoute())).toBe(0);
+  expect(count(`${threadRoute()}/attachments`)).toBe(0);
+});
+
+test.skipIf(!hasDom)('words typed in an answer already picked save once after the pause and read nothing: no row or draft label moved', async () => {
+  const field = await open();
+  type(field, 'w');
+  await until(() => saves === 1 && count('/api/inbox/drafts') > 0, 'the first save and its reads');
+  await wait(SAVE_MS + 120);
+  reads = [];
+  slow = true;
+  let words = 'w';
   for (let i = 0; i < 24; i += 1) {
     words += 'w';
     type(field, words);
     await wait(25);
   }
-  expect(saves).toBeGreaterThanOrEqual(3);
-  // Saves went through, and the window read nothing for them.
+  // No save while the person types (typedAnswers.ts), then one with the last words.
+  expect(saves).toBe(1);
+  await until(() => saves === 2, 'the save after the pause');
+  await until(() => (lastPicked as { answer?: { other?: string } } | null)?.answer?.other === words, 'the last words saved');
+  await wait(SAVE_MS + 300);
+  expect(field.value).toBe(words);
+  // The question stayed picked: nothing the list, the decisions or the drafts show moved, so nothing is read.
   expect(reads.filter((path) => (path.startsWith('/api/inbox/threads') && !path.endsWith('/ask')) || path === '/api/inbox/drafts' || path === '/api/inbox/decisions')).toEqual([]);
-
-  await until(() => field.value === words && count('/api/inbox/drafts') > 0, 'the read after the last save');
-  await wait(SAVE_MS + 120);
-  // One save's echo is not a whole re-read: the list once, the drafts once (the pick is unsent work), and nothing of
-  // the thread, whose pane drew each save's answer already.
-  expect(count('/api/inbox/threads')).toBe(1);
-  expect(count('/api/inbox/drafts')).toBe(1);
-  expect(count(threadRoute())).toBe(0);
-  expect(count(`${threadRoute()}/attachments`)).toBe(0);
 });
 
 test.skipIf(!hasDom)("a save's record that comes after its answer reads nothing more, and a list read with nothing new draws nothing", async () => {
@@ -276,13 +300,22 @@ test.skipIf(!hasDom)("a save's record that comes after its answer reads nothing 
 
 test.skipIf(!hasDom)('a record that is not a question line is read at once, whatever is saving', async () => {
   const field = await open();
+  // The thread's own message as the Inbox sends it, for a later message of the same agent.
+  const { thread } = JSON.parse((await loopback(threadRoute())).text) as { thread: { messages: Record<string, unknown>[] } };
+  const { questions: _q, actions: _a, subject: _s, subject_question: _sq, seq: _seq, ...root } = thread.messages[0]!;
+  const words = 'Meanwhile the refund worker passed on staging.';
   hang = true;
   type(field, 'a');
   await until(() => saves === 1, 'the save');
-  // An agent wrote meanwhile: the thread is read now, with the save still out.
+  reads = [];
+  // An agent wrote meanwhile: its message shows in the open thread and the list is read now, with the save still out.
+  // The window takes the message into the thread it holds (data/apply/stream.ts), so the thread itself is read again
+  // only when that cannot show everything (openThreadReads.ts): a read of it is not what proves the record was heard.
   seq += 1;
-  frame('record', { seq, kind: 'message', first: false, message: { id: 'msg_x', thread_id: world.waiting, author: { kind: 'agent' }, body: '' } });
-  await until(() => count(threadRoute()) === 1, 'the read of that record');
+  frame('record', { seq, kind: 'message', first: false, message: { ...root, id: 'msg_01MEANWHILE000000000000000', body: words } });
+  await until(() => (host!.textContent ?? '').includes(words), 'the message in the open thread');
+  await until(() => count('/api/inbox/threads') === 1, 'the list read for that record');
+  expect(saves).toBe(1);
 });
 
 const ownQuestion = async () => {

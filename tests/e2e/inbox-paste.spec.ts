@@ -23,7 +23,7 @@
  * PNGs land in .local/proof/paste-images/ (and PASTE_SHOTS_DIR when set).
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -130,7 +130,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   if (extraShots) mkdirSync(extraShots, { recursive: true });
   const root = inboxScratch('plannotator-inbox-paste-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
@@ -301,9 +301,9 @@ test('the reply box: files dropped on the thread open the reply holding them; th
   const box = pane.locator('.ib-rbox');
   await expect(box.locator('[data-compose-file="done"][data-compose-file-name="ledger-q3-export.png"]')).toHaveCount(1);
 
-  // The paperclip, beside Send in the box's row: any file, its own name kept.
-  const clip = box.locator('[data-reply-row] label.ib-rclip');
-  await expect(clip).toHaveAccessibleName('Attach files');
+  // The + (the paperclip's place), beside Send in the box's row; its Attach a file is the same picker: any file, its own name kept.
+  const plus = box.locator('[data-reply-row] [data-reply-plus]');
+  await expect(plus).toHaveAccessibleName('Add');
   await box.locator('[data-reply-attach]').setInputFiles({ name: 'currency-notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Currency\n\nEUR rows lose the column.\n') });
   await expect(box.locator('[data-compose-file="done"][data-compose-file-name="currency-notes.md"]')).toHaveCount(1);
 

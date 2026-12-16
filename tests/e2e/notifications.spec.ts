@@ -109,6 +109,18 @@ function config(): { inboxNotifications?: Record<string, unknown> } {
   return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
 }
 
+/** Machine state (state.json, beside config.json): where `inboxNotifications.allowedOrigin` is saved (#3779). */
+function state(): { inboxNotifications?: Record<string, unknown> } {
+  const file = join(world.dataDir, 'state.json');
+  return existsSync(file) ? JSON.parse(readFileSync(file, 'utf8')) : {};
+}
+
+/** The origin notifications were last turned on at: state.json's, else a copy an older version left in config.json. */
+function savedOrigin(): unknown {
+  const saved = state().inboxNotifications;
+  return saved && 'allowedOrigin' in saved ? saved.allowedOrigin : config().inboxNotifications?.allowedOrigin;
+}
+
 function startInbox(): string {
   const started = spawnSync(binary, ['inbox', '--background'], { env: world.env, encoding: 'utf8', timeout: 60_000 });
   // Each start's pid, for the teardown (inbox-scratch.ts): the registry names only the latest.
@@ -225,6 +237,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
     env: {
       PATH: process.env.PATH ?? '',
       HOME: home,
+      PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
       PLANNOTATOR_DATA_DIR: dataDir,
       PLANNOTATOR_BROWSER: NO_BROWSER,
       NO_BROWSER,
@@ -367,7 +380,7 @@ test('Settings shows the status, a test and the reach; after a port change "move
   // On by default, and allowed by the browser: the one notifications switch reads on.
   await expect(main).toHaveAttribute('aria-checked', 'true');
   await expect(block.getByRole('switch', { name: 'Desktop notifications' })).toHaveCount(1);
-  // The card's other switches are named: the question sound's and the Mark read warning's; no second notifications switch.
+  // The card's other switches are named: the sound's and the Mark read warning's; no second notifications switch.
   await expect(block.getByRole('switch', { name: 'Play a sound' })).toHaveCount(1);
   await expect(block.getByRole('switch', { name: 'Warn before Mark read sets questions aside' })).toHaveCount(1);
   await expect(block.getByRole('switch')).toHaveCount(3);
@@ -376,7 +389,10 @@ test('Settings shows the status, a test and the reach; after a port change "move
   await expect.poll(() => config().inboxNotifications?.enabled).toBe(false);
   await main.click();
   await expect(main).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(() => config().inboxNotifications).toEqual({ dismissed: false, enabled: true, allowedOrigin: new URL(world.url).origin });
+  // The settings stay in config.json; the origin is machine state in state.json.
+  await expect
+    .poll(() => ({ settings: config().inboxNotifications, origin: savedOrigin() }))
+    .toEqual({ settings: { dismissed: false, enabled: true }, origin: new URL(world.url).origin });
   await page.locator('.ib-spage').evaluate((el) => el.scrollTo(0, el.scrollHeight));
   await shot('7.2-settings-notifications');
 
@@ -404,7 +420,7 @@ test('Settings shows the status, a test and the reach; after a port change "move
   await expect.poll(() => page.evaluate(() => window.__notifications.prompts)).toEqual([new URL(url).origin]);
   await context.grantPermissions(['notifications'], { origin: new URL(url).origin });
   await expect(page.locator('[data-notification-ask]')).toHaveCount(0);
-  await expect.poll(() => config().inboxNotifications?.allowedOrigin).toBe(new URL(url).origin);
+  await expect.poll(() => savedOrigin()).toBe(new URL(url).origin);
 });
 
 test('an Inbox restart forgets the windows; the open tab reconnects and reports its permission as it is now', async () => {
@@ -424,8 +440,10 @@ test('an Inbox restart forgets the windows; the open tab reconnects and reports 
   await page.goto(url);
 });
 
-test('with permission, a Stopped thread raises exactly one notification with the subject', async () => {
+test('with Decision mode off, a Stopped thread raises exactly one notification with the subject', async () => {
   const { page } = world;
+  // Exercise the thread and burst fallback (including the desktop click signal) until the queue test below.
+  expect((await page.request.post(`${world.url}api/inbox/settings`, { data: { decision_mode: { on: false } } })).ok()).toBe(true);
   await page.goto(world.url);
   await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible();
   await setFront(false, false);
@@ -762,6 +780,34 @@ test('a fresh load of an address that kept its click= opens that screen and drop
   // `#settings` alone is General on a desktop, so only another section shows the value was read past.
   await loaded('#settings/about', 'about');
   await fresh.close();
+});
+
+test('Decision mode on: one banner counts questions across projects and opens the thread that raised it', async () => {
+  const { page } = world;
+  expect((await page.request.post(`${world.url}api/inbox/settings`, { data: { decision_mode: { on: true } } })).ok()).toBe(true);
+  const summary = page.waitForResponse(response => {
+    const url = new URL(response.url());
+    return url.pathname === '/api/inbox/decisions' && url.searchParams.has('summary');
+  });
+  await page.goto(world.url);
+  const before = (await (await summary).json()).decisions.length;
+  expect(before).toBeGreaterThan(0);
+  await setFront(false, false);
+  const baseline = (await calls()).length;
+  const codex = await agent('Codex', 'codex');
+  let latest = '';
+  for (const [i, project] of [world.docs, world.billing].entries()) {
+    const sent = await codex.send({ project_path: project, body: question('Publish the migration guide for ' + i + '?') });
+    await expect.poll(async () => (await calls()).length).toBe(baseline + i + 1);
+    latest = sent.thread_id;
+    const current = (await calls()).at(-1)!;
+    expect(current.title.startsWith(`${before + i + 1} `)).toBe(true);
+    expect(current.tag).toBe('plannotator-inbox-decisions');
+  }
+  const addresses = await addressesDuring(async () => void (await clickLast()));
+  expect(addresses.some(hash => hash.includes('click='))).toBe(true);
+  await expect(page.locator(`section.ib-pane[data-thread-id="${latest}"]`)).toBeVisible();
+  await expect(page.locator('[data-decision-mode], [data-decision-pill]')).toHaveCount(0);
 });
 
 test('no page errors along the way', () => {

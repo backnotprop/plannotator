@@ -52,9 +52,10 @@ describe("no prompts.inbox: every host gets the built-in line, byte for byte", (
       expect(line).toContain("never also ask it in the chat with a blocking question tool");
       expect(line).not.toContain("isn't here");
     }
-    // Only the line for a host without the wake sends the agent to read_thread.
-    expect(INBOX_REMINDER_TEXT).not.toContain("read_thread");
-    expect(INBOX_REMINDER_TEXT_NO_WAKE).toContain("read_thread");
+    // Only the line for a host without the wake says the reply does not come by itself, and sends the agent to the
+    // send result (which says to read the thread, and to tell a person in the chat).
+    expect(INBOX_REMINDER_TEXT).not.toContain("send result");
+    expect(INBOX_REMINDER_TEXT_NO_WAKE).toContain("does not come back here by itself: do what the send result says");
     expect(INBOX_REMINDER_TEXT_NO_WAKE).not.toContain("wait_for_reply");
   });
 
@@ -99,6 +100,11 @@ describe("custom reminder text", () => {
     expect(resolveInboxReminderText({ prompts: { inbox: { reminder: "Shared.", runtimes: { pi: { reminder: "  " } } } } }, "pi")).toBe("Shared.");
     expect(resolveInboxReminderText({ prompts: { inbox: { reminder: "Shared.", runtimes: { pi: { reminder: over } } } } }, "pi")).toBe("Shared.");
     expect(resolveInboxReminderText({ prompts: { inbox: { reminder: atCap } } }, "pi")).toBe(atCap);
+    // The cap is Claude Code's ceiling for hook text (10,000), less the thread list: 6,000 characters
+    // (refused through 0.28.61, at 4,128) are the person's reminder now.
+    expect(INBOX_REMINDER_MAX_CHARS).toBeLessThanOrEqual(9_000);
+    const long = "z".repeat(6_000);
+    expect(resolveInboxReminderText({ prompts: { inbox: { reminder: long } } }, "pi")).toBe(long);
   });
 
   test("the text is kept as written: whitespace, line breaks, quotes", () => {

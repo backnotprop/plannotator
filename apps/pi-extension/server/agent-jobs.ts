@@ -11,6 +11,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { spawn, execFileSync, execFile, type ChildProcess } from "node:child_process";
 import { resolve as resolvePath } from "node:path";
 import { promisify } from "node:util";
+import { StringDecoder } from "node:string_decoder";
 
 const execFileAsync = promisify(execFile);
 import {
@@ -20,6 +21,7 @@ import {
 	type AgentCapabilities,
 	isTerminalStatus,
 	jobSource,
+	launchLabelOf,
 	serializeAgentSSEEvent,
 	AGENT_HEARTBEAT_COMMENT,
 	AGENT_HEARTBEAT_INTERVAL_MS,
@@ -27,6 +29,7 @@ import {
 import { resolveGuideLaunchInstructions } from "../generated/guide-instructions-store.ts";
 import { gitColorFreeEnvironment } from "../generated/review-core.ts";
 import { askAiChildEnv } from "../generated/ai/providers/ask-ai-env.ts";
+import { findCodexCli, withCodexCli } from "../generated/codex-cli.ts";
 import { killWindowsProcessTree, planAgentJobSpawn } from "../generated/ai/providers/command-path.ts";
 import { ghAccountEnvForPRUrl } from "../generated/pr-github-account.ts";
 import type { GuideLaunchReview } from "../generated/guide-format.ts";
@@ -44,6 +47,7 @@ import { json, parseBody } from "./helpers.ts";
 import { crossOriginRefusalBody } from "../generated/request-origin.ts";
 import { checkServerSession, serverSessionMismatchBody } from "../generated/server-session.ts";
 import { isSameOriginRequest } from "./request-origin-guard.ts";
+import { createAcpChoicesLoader, startAcpReview } from "../generated/acp-review.ts";
 
 // ---------------------------------------------------------------------------
 // Route prefixes
@@ -53,18 +57,21 @@ const BASE = "/api/agents";
 const JOBS = `${BASE}/jobs`;
 const JOBS_STREAM = `${JOBS}/stream`;
 const CAPABILITIES = `${BASE}/capabilities`;
+// POST ?engine=<id>: an ACP engine's model and effort lists, read from its own
+// session when a person picks it (starts the agent, so never on a GET).
+const ENGINE_CHOICES = `${BASE}/engine-choices`;
 
 // Providers whose command is owned by the server. Client-supplied argv is never
 // spawned for these — buildCommand must produce the command or the launch fails.
 const SERVER_BUILT_PROVIDERS: ReadonlySet<string> = new Set([
 	"claude",
 	"codex",
-	"tour",
 	"guide",
 	"cursor",
 	"opencode",
 	"pi",
 	"copilot",
+	"antigravity",
 ]);
 
 // ---------------------------------------------------------------------------
@@ -77,15 +84,16 @@ export function whichPath(cmd: string): string | null {
 		const bin = process.platform === "win32" ? "where" : "which";
 		// Pass the live env explicitly: under Bun, execFileSync without `env` looks
 		// the binary up on the STARTUP PATH, not the current process.env.PATH.
-		const out = execFileSync(bin, [cmd], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], env: process.env });
+		const out = execFileSync(bin, [cmd], { encoding: "utf-8", stdio: ["pipe", "pipe", "pipe"], env: process.env, windowsHide: true });
 		return out.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? null;
 	} catch {
 		return null;
 	}
 }
 
+/** Codex: on PATH, else the ChatGPT or Codex app's own CLI, which a job then runs (`withCodexCli`). */
 export function whichCmd(cmd: string): boolean {
-	return whichPath(cmd) !== null;
+	return (cmd === "codex" ? findCodexCli(whichPath(cmd)) : whichPath(cmd)) !== null;
 }
 
 /**
@@ -228,7 +236,6 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 	const capabilities: AgentCapability[] = [
 		{ id: "claude", name: "Claude Code", available: whichCmd("claude") },
 		{ id: "codex", name: "Codex CLI", available: whichCmd("codex") },
-		{ id: "tour", name: "Code Tour", available: whichCmd("claude") || whichCmd("codex") },
 		{
 			id: "guide",
 			name: "Guided Review",
@@ -255,15 +262,23 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 		: Promise.all(Object.values(MARKER_ENGINES).map(async (engine) => {
 				const found = await markerBinary(engine).catch(() => null);
 				if (!found) return;
-				for (const c of capabilities) if (c.id === engine.id || c.id === "guide") c.available = true;
+				// An ACP engine (Antigravity) runs reviews only, never a Guided Review.
+				for (const c of capabilities) if (c.id === engine.id || (c.id === "guide" && !engine.acp)) c.available = true;
 			})).then(() => undefined);
 
 	const markerModelsCache = new Map<string, MarkerModel[]>();
+	const acpChoices = createAcpChoicesLoader();
 	async function buildCapabilitiesResponse(): Promise<AgentCapabilities> {
 		await capabilitiesReady;
 		const providers = await Promise.all(capabilities.map(async (c) => {
 			const engine = MARKER_ENGINES[c.id as MarkerEngineId];
 			if (!engine || !c.available) return c;
+			if (engine.acp) {
+				// Available from PATH alone: its lists come from its own session, read
+				// only when a person picks it (ENGINE_CHOICES); until then, unknown.
+				const known = acpChoices.known(engine.id);
+				return known ? { ...c, models: known.models, ...(known.efforts.length ? { efforts: known.efforts } : {}) } : c;
+			}
 			let models = markerModelsCache.get(engine.id);
 			if (!models) {
 				const program = await markerBinary(engine);
@@ -273,6 +288,20 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			return { ...c, models };
 		}));
 		return { mode, providers, available: providers.some((p) => p.available) };
+	}
+
+	/** An ACP engine's model and effort lists, read from its own session (acp-review.ts). Mirrors packages/server/agent-jobs.ts. */
+	async function loadEngineChoices(engineId: string): Promise<{ status: number; body: unknown }> {
+		await capabilitiesReady;
+		const engine = MARKER_ENGINES[engineId as MarkerEngineId];
+		const cap = capabilities.find((c) => c.id === engineId);
+		if (!engine?.acp || !cap?.available) return { status: 404, body: { error: `No model list to read for ${engineId || "that engine"}` } };
+		const program = await markerBinary(engine);
+		if (!program) return { status: 404, body: { error: `${engine.name} is not installed` } };
+		const choices = await acpChoices.load(engine.id, [program.name, ...engine.acp.args], getCwd(), { ...askAiChildEnv(), PWD: resolvePath(getCwd()) });
+		return choices
+			? { status: 200, body: choices }
+			: { status: 502, body: { error: `${engine.name} did not list its models` } };
 	}
 
 	// --- SSE broadcasting ---
@@ -296,7 +325,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 		command: string[],
 		label: string,
 		outputPath?: string,
-		spawnOptions?: { captureStdout?: boolean; stdinPrompt?: string; cwd?: string; prompt?: string; engine?: string; model?: string; effort?: string; reasoningEffort?: string; fastMode?: boolean; thinking?: string; prUrl?: string; diffScope?: string; diffContext?: AgentJobInfo["diffContext"]; reviewProfileId?: string; reviewProfileLabel?: string; changedFilesSnapshot?: string[]; guideContext?: AgentJobInfo["guideContext"]; launchReview?: GuideLaunchReview },
+		spawnOptions?: { captureStdout?: boolean; stdinPrompt?: string; cwd?: string; prompt?: string; engine?: string; model?: string; effort?: string; reasoningEffort?: string; fastMode?: boolean; thinking?: string; prUrl?: string; diffScope?: string; diffContext?: AgentJobInfo["diffContext"]; reviewProfileId?: string; reviewProfileLabel?: string; launchLabel?: string; changedFilesSnapshot?: string[]; guideContext?: AgentJobInfo["guideContext"]; launchReview?: GuideLaunchReview },
 	): AgentJobInfo {
 		const source = jobSource(id);
 
@@ -321,6 +350,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			...(spawnOptions?.guideContext && { guideContext: spawnOptions.guideContext }),
 			...(spawnOptions?.reviewProfileId && { reviewProfileId: spawnOptions.reviewProfileId }),
 			...(spawnOptions?.reviewProfileLabel && { reviewProfileLabel: spawnOptions.reviewProfileLabel }),
+			...(spawnOptions?.launchLabel && { launchLabel: spawnOptions.launchLabel }),
 		};
 
 		let proc: ChildProcess | null = null;
@@ -331,24 +361,21 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			// On Windows a CLI installed as a .cmd shim (Pi's pi.cmd) starts
 			// through cmd.exe, as Ask AI starts it (#2372); Node cannot spawn
 			// one by its bare name. Elsewhere this is the command as built.
-			const launch = planAgentJobSpawn(command, {
-				which: whichPath,
-				stdinPrompt: spawnOptions?.stdinPrompt,
-				promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,
-			});
+			// An ACP engine (Antigravity) is not spawned as a one-shot CLI: its one
+			// prompt turn runs through acp-review.ts, which reads as a child process.
+			const acpEngine = !!jobMarkerEngine(provider, spawnOptions?.engine)?.acp;
+			const launch = acpEngine
+				? { command, verbatim: false, stdinPrompt: undefined, unsafeScript: undefined }
+				: planAgentJobSpawn(withCodexCli(command, whichPath), {
+					which: whichPath,
+					stdinPrompt: spawnOptions?.stdinPrompt,
+					promptOnStdin: jobMarkerEngine(provider, spawnOptions?.engine)?.promptOnStdin,
+				});
 			if (launch.unsafeScript) throw new Error(launch.unsafeScript);
 			const stdinPrompt = launch.stdinPrompt;
 			const hasStdinPrompt = !!stdinPrompt;
 
-			proc = spawn(launch.command[0]!, launch.command.slice(1), {
-				cwd: spawnCwd,
-				windowsVerbatimArguments: launch.verbatim,
-				stdio: [
-					hasStdinPrompt ? "pipe" : "ignore",
-					captureStdout ? "pipe" : "ignore",
-					"pipe",
-				],
-				env: {
+			const jobEnv = {
 					// The live env with Plannotator's own integration off (the Inbox MCP,
 					// the agent tool, the plan and Stop hooks). No job uses it: each
 					// returns its result on stdout or in its output file (ask-ai-env.ts).
@@ -368,8 +395,28 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 					// A GitHub PR the active gh account can't see runs as the signed-in
 					// account chosen for its repo (#2157); a job for any other PR gets nothing.
 					...ghAccountEnvForPRUrl(spawnOptions?.prUrl),
-				},
-			});
+			};
+
+			proc = acpEngine
+				? (startAcpReview({
+					command,
+					cwd: spawnCwd,
+					env: jobEnv,
+					prompt: spawnOptions?.stdinPrompt ?? "",
+					model: spawnOptions?.model,
+					effort: spawnOptions?.thinking,
+				}) as unknown as ChildProcess)
+				: spawn(launch.command[0]!, launch.command.slice(1), {
+					cwd: spawnCwd,
+					windowsVerbatimArguments: launch.verbatim,
+					windowsHide: true,
+					stdio: [
+						hasStdinPrompt ? "pipe" : "ignore",
+						captureStdout ? "pipe" : "ignore",
+						"pipe",
+					],
+					env: jobEnv,
+				});
 
 			// Write prompt to stdin and close (for providers that read prompt from stdin)
 			if (hasStdinPrompt && proc.stdin) {
@@ -397,7 +444,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 				// events — handled in onJobComplete).
 				const emitLogLine = (line: string) => {
 					if (!line.trim()) return;
-					// Tour jobs with the Claude engine also stream Claude JSONL.
+					// Guide jobs with the Claude engine also stream Claude JSONL.
 					if (provider === "claude" || spawnOptions?.engine === "claude") {
 						const formatted = formatClaudeLogEvent(line);
 						if (formatted !== null) broadcast({ type: "job:log", jobId: id, delta: formatted + '\n' });
@@ -427,8 +474,10 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 				// carry the trailing partial line until a later chunk completes it,
 				// otherwise records split across chunks are dropped from live logs.
 				let logLineCarry = "";
+				// A decoder keeps a UTF-8 character split across two chunks whole.
+				const stdoutText = new StringDecoder("utf8");
 				proc.stdout.on("data", (chunk: Buffer) => {
-					const text = chunk.toString();
+					const text = stdoutText.write(chunk);
 					stdoutBuf += text;
 					const lines = (logLineCarry + text).split('\n');
 					logLineCarry = lines.pop() ?? "";
@@ -445,8 +494,9 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			let logFlushTimer: ReturnType<typeof setTimeout> | null = null;
 
 			if (proc.stderr) {
+				const stderrText = new StringDecoder("utf8");
 				proc.stderr.on("data", (chunk: Buffer) => {
-					const text = chunk.toString();
+					const text = stderrText.write(chunk);
 					stderrBuf = (stderrBuf + text).slice(-500);
 					logPending += text;
 
@@ -510,14 +560,14 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 						// otherwise still see/use. Cursor, OpenCode, and Pi are fail-closed —
 						// an unexpected throw during prompt-enforced ingestion must fail the
 						// job, not pass it. (Their handlers normally fail by mutation and
-						// never throw; this guards future refactors.) Tour and guide widen
-						// that fail-closed rule too: both are single-shot, all-or-nothing
-						// outputs with nothing meaningful partially ingested, so an
+						// never throw; this guards future refactors.) Guide widens
+						// that fail-closed rule too: it is a single-shot, all-or-nothing
+						// output with nothing meaningful partially ingested, so an
 						// unexpected throw means the whole result is unusable.
 						if (MARKER_ENGINES[provider as MarkerEngineId]) {
 							entry.info.status = "failed";
 							entry.info.error = err instanceof Error ? err.message : `${provider} result ingestion failed`;
-						} else if (provider === "tour" || provider === "guide") {
+						} else if (provider === "guide") {
 							entry.info.status = "failed";
 							entry.info.error = `Result ingestion failed: ${err instanceof Error ? err.message : String(err)}`;
 						}
@@ -626,6 +676,17 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 			// --- GET /api/agents/capabilities ---
 			if (url.pathname === CAPABILITIES && req.method === "GET") {
 				json(res, await buildCapabilitiesResponse());
+				return true;
+			}
+
+			// --- POST /api/agents/engine-choices?engine=<id> ---
+			if (url.pathname === ENGINE_CHOICES && req.method === "POST") {
+				if (!isSameOriginRequest(req)) {
+					json(res, crossOriginRefusalBody(), 403);
+					return true;
+				}
+				const { status, body } = await loadEngineChoices(url.searchParams.get("engine") ?? "");
+				json(res, body, status);
 				return true;
 			}
 
@@ -847,6 +908,7 @@ export function createAgentJobHandler(options: AgentJobHandlerOptions) {
 						diffContext: jobDiffContext,
 						reviewProfileId: jobReviewProfileId,
 						reviewProfileLabel: jobReviewProfileLabel,
+						launchLabel: launchLabelOf(body.label, label),
 						changedFilesSnapshot: jobChangedFilesSnapshot,
 						guideContext: jobGuideContext,
 						launchReview: jobLaunchReview,

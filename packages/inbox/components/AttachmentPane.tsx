@@ -1,34 +1,36 @@
 import { forwardRef, useCallback, useEffect, useId, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { MentionSource } from '@plannotator/ui/utils/mentions';
-import type { SelectionActionContext } from '@plannotator/ui/utils/selectionActions';
-import { fileSideSource } from '../ask/sideSource';
-import { useSideButton } from '../ask/sideButton';
+import { ExpandedDiagramEdition } from './InlineDiagrams';
+import { diagramFileReader } from './DiagramFileReader';
+import { commentsEmptyHint } from './commentsEmptyHint';
+import { useFileQuestions } from '../ask/useFileQuestions';
 import {
   formatInboxVideoTime,
   inboxAttachmentKindLabel,
   inboxVideoMeta,
-  isInboxTextKind,
   readInboxVideoTime,
   type InboxAnnotationRecord,
   type InboxAttachmentState,
   type InboxProjectRepo,
 } from '@plannotator/core/inbox-types';
-import { CodeFileView } from '@plannotator/ui/components/CodeFilePopout';
+import { CodeFileView } from '../lazyParts';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { AnnotationPanel } from '@plannotator/ui/components/AnnotationPanel';
-import { AnnotationToolstrip } from '@plannotator/ui/components/AnnotationToolstrip';
-import { HtmlSurfaceControls } from '@plannotator/ui/components/HtmlSurfaceControls';
-import { HtmlViewer } from '@plannotator/ui/components/html-viewer';
+import { PaneToolstrip } from '../parts/PaneToolstrip';
+import { useFileFocus, useFileTools, useSmallTab } from '../coordinator/fileTools';
+import { HtmlViewer, type HtmlViewerFrame } from '@plannotator/ui/components/html-viewer';
+import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
 import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport';
 import type { Annotation, EditorMode, InputMethod } from '@plannotator/ui/types';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
 import { groupAnnotationsByDocument, type AnnotationScope } from '@plannotator/ui/utils/annotationScope';
-import { InboxApiError, type AttachmentView, type LinkedPageView } from '../api';
+import { InboxApiError } from '../api';
 import { attachmentDrawReady } from '../threadDrawReady';
-import { selectionOnPhrase, useInboxFileSource } from '../fileSource';
+import { useFileStage, useStageNeighbours, viewerImageUrl } from '../fileStage';
+import { pageFrameTooLarge, suggestionFor, useInboxFileSource } from '../fileSource';
 import { folderOf, resolveInboxHtmlLink } from '../htmlLinks';
 import { htmlAssetRouteFromDocument } from '@plannotator/ui/utils/htmlLinkNavigation';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
@@ -46,51 +48,61 @@ import {
   codeRangeMatches,
   codeRangeOf,
   compareVideoTimes,
-  inboxViewKind,
-  type InboxCodeRange,
+  relocateCodeRange,
 } from '../attachments';
 import { whenTime, formatBytes } from '../format';
-import { useRefRepo } from '../links';
+export { relocateCodeRange };
+import { useFileRefLinks } from '../mentionLinks';
 import { inboxMarkdownImageBase } from '../images';
+import { useCommentPictures } from '../commentPictures'; import { useAttachmentPagePorts } from '../views/pagePorts';
 import { ImageAttachmentView, type ImageSwipeEdges } from './ImageAttachmentView';
 import type { WheelHintGate } from '@plannotator/ui/components/ImageZoomStage';
 import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAttachmentView';
-import { OpenInControl, type OpenInSurface } from './OpenIn';
-import { AttachmentStepper, type StepSource } from './AttachmentStepper';
+import { FullScreenMore, type OpenInSurface } from './OpenIn';
+import { AttachmentStepper, FilePeek, peekSheetHost, type StepSource } from './AttachmentStepper';
 import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, type AttachmentStep } from '../stepping';
 import { Icon } from '../icons';
+import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
+import type { RowSave } from '../heldRowComment';
+import { claimedBox, useHeldFileComments } from '../heldFileComment';
+import { useReopenWatch } from './reopenWatch';
 import { useNarrowerThan } from '../narrower';
-import { showsContents, useContentsShown } from '../contents';
+import { contentsButtonMode, showsContents, useContentsRailWaited, useContentsShown } from '../contents';
+import { scrollerOf } from './fileScroller';
+import { useFileFootVar } from '../thread/fileFootVar';
+export { fileFootRow, FILE_FOOT_ROW } from './fileScroller';
 import { CONTENTS_RAIL_MIN_PANE_WIDTH as RAIL_MIN_PAGE_WIDTH } from '@plannotator/ui/utils/annotationHelpers';
-import { ContentsHide, ContentsPanel, type ContentsButtonMode } from './ContentsPanel';
-import { DeferredMarkdownContentsRail } from '@plannotator/ui/components/DeferredMarkdownContentsRail';
+import { ContentsPanel, type ContentsButtonMode } from './ContentsPanel';
+import { FileContentsRail } from '../parts/FileContentsRail';
 import { FullViewBar, GATHERED, type FullViewBarHandle, type ToolbarState } from './FullViewBar';
-import { ArtifactPinButton } from './ArtifactPinButton';
-import { ReuseButton } from '../reuse';
 import { FullScreenComposer, FullScreenComposerContext, type FullScreenComposerValue } from './FullScreenComposer';
-import { forgetComposerOpened, useComposerFolded } from '../fullScreenComposer';
+import { forgetComposerOpened } from '../fullScreenComposer';
 import { HtmlPageCommentRow, useHtmlPageComment, type PageCommentParking } from './HtmlPageComment';
-import { anchorKeyOf, draftHasWords, FileDraftContext, fileDraftKey, keepFileDrafts, peekFileDrafts, takeFileDrafts, type FileCommentDraft, type FileDraftSeat, type RowDraft } from '../fileCommentDrafts';
+import { markSavedHere } from '../fileSavedHere';
+import { anchorKeyOf, draftHasWords, FileDraftContext, fileDraftKey, keepFileDrafts, peekFileDrafts, takeFileDrafts, type CommentDraft, type FileCommentDraft, type FileDraftSeat, type RowDraft } from '../fileCommentDrafts';
 import { releaseWindowZoom, useWindowPinched } from '../windowPinch';
-import { FilePeek, peekSheetHost } from './AttachmentStepper';
-import { CommentCount, EarlierSection, commentsLabel } from './EarlierSection';
+import { EarlierSection } from './EarlierSection';
+import { useFilePanel } from './filePanel';
+import { PaneCommentsButton } from '../parts/PaneCommentsButton';
+import { inHostSlot, type PaneHost } from '../parts/paneHost';
 import { earlierCommentsOn } from '../earlierComments';
-import { FullScreenMore } from './OpenIn';
+import { AttachmentRefCards } from './AttachmentRefCards';
 import { fileSwipeMode, prefersReducedMotion, useFileSwipe } from '../fileSwipe';
+import { useTouchStepBar } from '../touchStepBar';
 import { FileSwipeCard } from './FileSwipeCard';
 import { ImageSwipePeek, isImageStep } from './ImageSwipePeek';
 import { OptionCaption } from './OptionCaption';
 import { FIRST_OPTION_NOTE, LAST_OPTION_NOTE, optionAnnouncement, type OptionSet } from '../optionSets';
 import { createPortal } from 'react-dom';
-import type { Notice } from './Markup';
-import { MarkupPicture } from './Markup';
-import { isWordlessMarkup, MARKUP_ONLY_TEXT } from '../markup';
-import { useShortcutScope } from '@plannotator/ui/shortcuts';
+import { fileCardBody, type Notice } from './Markup';
+import { isWordlessMarkup, MARKUP_ONLY_TEXT, markupOf } from '../markup';
+import { useShortcutScope } from '../panes/scope';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
-import { ShortcutHint, withShortcut } from '../shortcuts/hint';
-import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
-import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
+import { ShortcutHint } from '../shortcuts/hint';
+import { ViewHead } from './ViewHead';
+import { approvalParts } from './AttachmentApproval';
+import { inOverlay, isComposingKey, isEditableTarget, keyboardFocused, keyTarget, modalOpen } from '../shortcuts/guards';
 import { escapeRung, type EscapeRung } from '../escapeLadder';
 import { Tip } from './Tip';
 import { CopyFileButton } from './CopyFileButton';
@@ -98,31 +110,20 @@ import { LinkedMarkdown } from './LinkedMarkdown';
 import { PAGE_DESKTOP_WIDTH, desktopFitScale, pageIsWide, readPageSize, shownPageSize, writePageSize, type PageSize } from '../pageSize';
 import { tapNearSizeIcon, useSizeIconFade } from '../sizeIconFade';
 import { useFileQuestionViewerProps, type FileQuestions } from '../fileQuestions';
+import { whenStill } from '../whenStill';
+import { unsavedComposer, unsavedComposers } from './unsavedComposers';
+import { openPaneUnsaved, registerOpenFilePane } from '../fileCommentsUnsaved';
+import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, type LinkedPage, type PageStart } from './htmlPageFrame';
+import { fileVersions } from './FileVersions';
+import { versionLineWords } from './versionLineWords';
+import { useAttachmentView } from '../thread/useAttachmentView';
+export { unsavedComposer, unsavedComposers };
 
-/**
- * The pane width below which the 300 px comments panel beside the thread
- * folds into the header's Comments button and opens over the file (as a
- * phone's sheet does): beside it the file would keep under 480 px. A file
- * beside the thread at 1280 px and wider keeps the panel docked; full screen
- * has its own panel, floating over the page.
- */
+/** Below this a 300px comments column would leave the file less than 480px. */
 export const FOLD_PANEL_BELOW = 780;
 
 /** How long the note says why a link in an attached page opened nothing. */
 export const LINK_NOTE_MS = 5000;
-
-/** A page an attached HTML page links to, shown read-only over it: its path in the page's folder and the fragment its link named. */
-type LinkedPage = LinkedPageView & { relative: string; hash: string; attachmentId: string };
-
-/** The route's `linked=` value: the page's path in the folder, then `#fragment`. */
-export function linkedValue(relative: string, hash: string): string {
-  return hash ? `${relative}#${hash}` : relative;
-}
-
-export function splitLinked(value: string): { relative: string; hash: string } {
-  const at = value.indexOf('#');
-  return at < 0 ? { relative: value, hash: '' } : { relative: value.slice(0, at), hash: value.slice(at + 1) };
-}
 
 /** The space between full screen's changed note and the code's top row, which grows under the note (Copy file stays clear of it). */
 export const CODE_ROW_BELOW_NOTE = 8;
@@ -130,23 +131,8 @@ export const CODE_ROW_BELOW_NOTE = 8;
 /** How long full screen's step chip names the new file. */
 export const FULL_VIEW_CHIP_MS = 1600;
 
-/** What sits at a file's foot in full screen (an image's or a film's comment row, a phone's "Comment at"): the toolbar, the chips and the toast keep above it. */
-export const FILE_FOOT_ROW = '[data-image-composer], [data-file-foot]';
-
-/**
- * The file's foot row as drawn: the first FILE_FOOT_ROW that is not hidden (full screen's composer keeps
- * the comment row drawn but `hidden` while the card is minimized, and the pill is then the foot).
- */
-export function fileFootRow(section: ParentNode): HTMLElement | null {
-  for (const row of section.querySelectorAll<HTMLElement>(FILE_FOOT_ROW)) if (!row.closest('[hidden]')) return row;
-  return null;
-}
-
 /** Hide / Show tools: the html-annotate scope's existing chord (⌘⇧X), HTML files only, through the file viewer's scope. */
 const TOOLS_CHORD = inboxFileViewerShortcuts.shortcuts.toggleTools.bindings[0]!;
-
-/** How long the contents rail may take to load (its idle wait is 2 s at most) and measure before the Contents button stands in. */
-const RAIL_WAIT_MS = 2500;
 
 /** Drafts that close themselves on this same Escape (their own window listener): the selection toolbar, the quick-label picker. */
 const SELF_CLOSING_DRAFTS = '[data-pn-annotation-toolbar-row], [data-quick-label-picker]';
@@ -156,6 +142,9 @@ const paneEscapes = new WeakSet<Event>();
 
 export interface AttachmentPaneProps {
   attachment: InboxAttachmentState;
+  onOpenLatestDiagram?: () => void;
+  latestDiagram?: InboxAttachmentState | null;
+  onOpenDiagramFile?: (ref: NativeDiagramFileReference) => void;
   /**
    * The file's pin (approval "inbox-artifact-stars"): its thread and its artifact key (the shown image's id for an
    * image both shown and attached). Pin / Unpin sits in the viewer's bar and the pane's header. Absent (the tour): none.
@@ -188,10 +177,10 @@ export interface AttachmentPaneProps {
    * its header.
    */
   full: boolean;
-  /** Full screen is the only way the window can show the file (a phone, a narrow window: stack.ts): the toolbar leads with Back to the thread instead of Side by side. */
+  /** Full screen is the only way the window can show the file (a phone, a narrow window: stack.ts): the toolbar leads with Back instead of Side by side. */
   fullLocked?: boolean;
   /**
-   * × and Escape's last rung close the file, back to the thread (fullScreenOrigin.ts): a full screen opened from
+   * × and Escape's last rung close the file (fullScreenOrigin.ts): a full screen opened from
    * the thread alone, and wherever the file can only be full screen. False: they put the file back beside the
    * thread, where it was before full screen. Absent: only where it can only be full screen.
    */
@@ -253,6 +242,7 @@ export interface AttachmentPaneProps {
    * ends say "Last option" / "First option". Absent: the thread's files.
    */
   optionSet?: OptionSet | null;
+  optionPick?: { picked: boolean; pick: () => void };
   /**
    * The file's place in `steps` when the host knows it: a picture two choices
    * share is in an option set twice, and only the host knows which choice was
@@ -262,18 +252,27 @@ export interface AttachmentPaneProps {
   stepAt?: number | null;
   /**
    * A phone (phone.ts): always full screen; the toolbar sits bottom right
-   * with 44 px targets and leads with Back to the thread, its `4/9 ⌄` pill
+   * with 44 px targets and leads with Back, its `4/9 ⌄` pill
    * opens every file of the thread, a sideways swipe on the file steps
    * (fileSwipe.ts; an image too: approval "inbox-image-swipe"), and the comments open as a
    * bottom sheet instead of a drawer.
    */
   phone?: boolean;
   /**
+   * An HTML file's Annotate (true) or Interact (false) as a file opens in this pane: the thread's last choice,
+   * which `onArmed` reports. Absent: Interact.
+   */
+  armedStart?: boolean;
+  /** The person chose Annotate (true) or Interact (false) on an HTML file. */
+  onArmed?: (armed: boolean) => void;
+  /**
    * A link in an attached HTML page names another file of the thread: open it
    * in this pane as a new history entry (Back returns to the page), in the
    * frame it is in now. Absent: `onStep`.
    */
   onOpenLinked?: (attachmentId: string) => void;
+  /** The `?…#…` an HTML page opens with, from a message's link (`mock.html?variant=2`): attachment `id` only; a new object applies again. */
+  pageStart?: PageStart | null;
   /**
    * How a link to this Inbox opens in this window, or null when it does not (App.tsx's `inboxLink`). Absent (the
    * tour): every link is another site's.
@@ -303,6 +302,8 @@ export interface AttachmentPaneProps {
    * body's. Absent or null (a file whose message recorded none, the tour): the cards stay read-only.
    */
   questions?: FileQuestions | null;
+  /** A page that draws the pane's controls in its own bars (parts/paneHost.tsx); full screen keeps its own bar. */
+  host?: PaneHost | null;
 }
 
 /**
@@ -317,113 +318,8 @@ export interface AttachmentPaneHandle {
   exitFull: () => void;
 }
 
-/** The pane on screen (one at a time), as whether it holds a comment not saved yet. */
-let openPane: { unsaved: () => boolean } | null = null;
-
-/** Whether the file open now holds a comment not saved yet (saved words compared: an edit not changed is not unsaved). */
-export function openPaneUnsaved(): boolean {
-  return openPane?.unsaved() ?? false;
-}
-
-/** The first of `unsavedComposers`, or null. `savedText` answers an annotation's saved words by id. */
-export function unsavedComposer(pane: HTMLElement | null, savedText: (id: string) => string | undefined = () => undefined): HTMLTextAreaElement | null {
-  return unsavedComposers(pane, savedText)[0] ?? null;
-}
-
-/**
- * Every composer of the open file with words (or a drawing) not yet saved, or
- * an existing comment being edited whose words differ from the saved ones,
- * in this order: comment popovers, a diagram's composer, the file's own row
- * (`data-image-composer`), edit boxes. Their textareas.
- */
-export function unsavedComposers(
-  pane: HTMLElement | null,
-  savedText: (id: string) => string | undefined = () => undefined,
-  owns: (area: HTMLTextAreaElement) => boolean = () => true,
-): HTMLTextAreaElement[] {
-  const found: HTMLTextAreaElement[] = [];
-  const typed = (area: HTMLTextAreaElement) => area.value.trim() !== '';
-  // Plannotator's comment popover (text, HTML pinpoint, code lines) draws in a portal on the page: only the pane's own.
-  for (const area of document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')) {
-    if (typed(area) && owns(area)) found.push(area);
-  }
-  if (!pane) return found;
-  for (const area of pane.querySelectorAll<HTMLTextAreaElement>('[data-diagram-composer] textarea, [data-image-composer] textarea')) {
-    if (typed(area)) found.push(area);
-  }
-  // An image drawn on but not yet commented.
-  const drawn = pane.querySelector<HTMLElement>('[data-image-composer] .ib-markup');
-  const row = drawn ? pane.querySelector<HTMLTextAreaElement>('[data-image-composer] textarea') : null;
-  if (row && !found.includes(row)) found.push(row);
-  // A comment being edited (the annotation panel's card, a code line's inline comment, which Pierre may draw in its shadow root).
-  const roots: ParentNode[] = [pane];
-  for (const container of pane.querySelectorAll('diffs-container')) if (container.shadowRoot) roots.push(container.shadowRoot);
-  for (const scope of roots) {
-    for (const area of scope.querySelectorAll<HTMLTextAreaElement>('[data-annotation-id] textarea, [data-code-annotation-id] textarea')) {
-      const owner = area.closest('[data-annotation-id], [data-code-annotation-id]');
-      const id = owner?.getAttribute('data-annotation-id') ?? owner?.getAttribute('data-code-annotation-id') ?? '';
-      if (area.value.trim() !== (savedText(id) ?? '').trim()) found.push(area);
-    }
-  }
-  return found;
-}
-
-/**
- * Run `then` once `el` stops moving: the same box three frames running (or after about a second). A file opening
- * beside the thread slides in as the list and sidebar fold away; a comment box placed before that would stay where
- * its words were mid-slide, so one put back waits, as a person's click always does.
- */
-function whenStill(el: () => HTMLElement | null, then: () => void): () => void {
-  let last = '';
-  let still = 0;
-  let frames = 0;
-  let id = requestAnimationFrame(function tick() {
-    const box = el()?.getBoundingClientRect();
-    const now = box ? `${box.left},${box.top},${box.width},${box.height}` : '';
-    still = now === last ? still + 1 : 0;
-    last = now;
-    if (still >= 3 || ++frames >= 60) then();
-    else id = requestAnimationFrame(tick);
-  });
-  return () => cancelAnimationFrame(id);
-}
-
-/**
- * Where a kept line comment's lines are in the file now: where they were when they still read the same, else the
- * nearest place they do (the file was edited above them), else null (they changed: the words wait, on nothing).
- */
-export function relocateCodeRange(range: InboxCodeRange, text: string): { lineStart: number; lineEnd: number } | null {
-  const lines = text.split('\n');
-  const count = range.lineEnd - range.lineStart + 1;
-  const matchesAt = (start: number) => start >= 1 && start + count - 1 <= lines.length && codeRangeMatches(range, lines.slice(start - 1, start - 1 + count).join('\n'));
-  // Every start, nearest first: a file cut far shorter still finds lines that moved a long way up.
-  const reach = Math.max(range.lineStart, lines.length);
-  for (let distance = 0; distance <= reach; distance++) {
-    for (const start of distance === 0 ? [range.lineStart] : [range.lineStart - distance, range.lineStart + distance]) {
-      if (matchesAt(start)) return { lineStart: start, lineEnd: start + count - 1 };
-    }
-  }
-  return null;
-}
-
-/** The element that scrolls the open file (a document, code, or an image at its own size). */
-function scrollerOf(pane: HTMLElement | null): HTMLElement | null {
-  if (!pane) return null;
-  // The file's own, never a linked Markdown document drawn over it.
-  const doc = pane.querySelector<HTMLElement>('.ib-docscroll:not(.ib-linkeddoc)');
-  if (doc) return doc;
-  const code = pane.querySelector('.ib-codeview diffs-container')?.shadowRoot?.querySelector<HTMLElement>('[data-code]');
-  if (code) return code;
-  return pane.querySelector<HTMLElement>('.ib-imgstage');
-}
-
-/**
- * A comment box's suggestion (the tour's, FileSuggestion) for words selected in a text file: offered when
- * the selection is on its phrase (selectionOnPhrase); a stray selection, a single word of it included, opens an empty box.
- */
-export function suggestionFor(_text: string, suggestion: { phrase?: string; comment: string }, selected: string): string | undefined {
-  return suggestion.phrase && selectionOnPhrase(suggestion.phrase, selected) ? suggestion.comment : undefined;
-}
+/** The panes on screen (one per thread pane) say what they hold in fileCommentsUnsaved.ts: links (App.tsx) and Reload ask. */
+export { openPaneUnsaved };
 
 /** What the pane keeps per file until it closes: the version chosen, where it was read to, and the image's size. */
 interface FileMemory {
@@ -434,14 +330,6 @@ interface FileMemory {
 
 const NO_ANNOTATIONS: Annotation[] = [];
 const noop = () => {};
-/** Focus that shows its ring (the keyboard's), not a finger's press. Where `:focus-visible` is unknown, counted as shown. */
-const focusVisible = (el: Element) => {
-  try {
-    return el.matches(':focus-visible');
-  } catch {
-    return true;
-  }
-};
 
 const recordKey = (path: string, version: string) => (version === 'current' ? path : `${path}#${version.slice(0, 12)}`);
 
@@ -452,90 +340,59 @@ const recordKey = (path: string, version: string) => (version === 'current' ? pa
  */
 export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPaneProps>(function AttachmentPane(props, ref) {
   const { attachment, version } = props;
-  const [view, setView] = useState<AttachmentView | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  // The text grew past what the window reads whole (413): the Download card instead.
-  const [tooLarge, setTooLarge] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(props.focusId);
-  const [unanchored, setUnanchored] = useState<ReadonlySet<string>>(new Set());
+  const source = useInboxFileSource();
+  const stage = useFileStage(source);
+  const {
+    view, kind, effectiveVersion, currentUnavailable, readsText,
+    error, setError, tooLarge, setTooLarge, unanchored, setUnanchored, reportUnanchored,
+  } = useAttachmentView(stage, attachment, version);
+  const held = useHeldWrite(setError); // a comment held for the thread's linked computer: a status until it confirms
   const [inputMethod, setInputMethod] = useState<InputMethod>('drag');
   const [mode, setMode] = useState<EditorMode>('selection');
-  // The pen. On a phone it starts off, so a tap does what the page says.
-  const [armed, setArmed] = useState(props.phone !== true);
+  // The pen. It starts off (a click does what the page says) unless the person turned it on in this thread.
+  const [armed, setArmed] = useState(props.armedStart === true);
+  const armedStartRef = useRef(props.armedStart === true);
+  armedStartRef.current = props.armedStart === true;
+  const onArmedRef = useRef(props.onArmed);
+  onArmedRef.current = props.onArmed;
+  useEffect(() => onArmedRef.current?.(armed), [armed]);
+  // A read-only file takes no comments, and has no pen to turn Annotate off: it always runs in Interact.
+  const annotating = armed && !props.readOnly;
   const [scope, setScope] = useState<AnnotationScope>('all');
   const viewerRef = useRef<ViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
-  const source = useInboxFileSource();
+  const pictures = useCommentPictures(), pagePorts = useAttachmentPagePorts(attachment, props.attachments, props.fromPerson); // `views`: an agent's page acts, and draws its message's pictures
   const suggestion = source.suggestion?.(attachment) ?? null;
 
-  // The current file cannot be read (gone, or no longer the file that was sent): the sent version opens.
-  const currentUnavailable = attachment.unavailable !== null;
-  const effectiveVersion = currentUnavailable ? 'sent' : version;
-  const downloadName = `Download ${attachment.name}${effectiveVersion === 'sent' ? ' (the version it sent)' : ''}`;
   // Images in a Markdown file load relative to its folder, for the version on screen (#2228); one
   // that cannot load is drawn as its alt text, as in a message body (Thread.tsx).
   const imageBaseDir = inboxMarkdownImageBase(attachment.id, effectiveVersion);
   const resolveImage = useCallback<ImageResolver>(
-    (src) => ({ kind: 'src', src: /^(https?:|data:|blob:)/i.test(src) ? src : getImageSrc(src, imageBaseDir) }),
-    [imageBaseDir],
+    (src) => source.markdownImage?.(src) ?? { kind: 'src', src: /^(https?:|data:|blob:)/i.test(src) ? src : getImageSrc(src, imageBaseDir) },
+    [imageBaseDir, source],
   );
-  // Data and log files are drawn as code (inboxViewKind).
-  const kind = inboxViewKind(attachment.kind, attachment.name);
-  // Text kinds read through the view route; an image draws from its own route, a PDF or a file downloads.
-  const readsText = isInboxTextKind(kind);
 
-  useEffect(() => {
-    let cancelled = false;
-    setView(null);
-    setTooLarge(false);
-    setError(null);
-    setUnanchored(new Set());
-    if (!readsText) return;
-    source
-      .view(attachment, effectiveVersion)
-      .then(async (next) => {
-        // Its code's grammars and KaTeX are chunks loaded on first use (#2593): the file draws once they are in,
-        // so its code paints highlighted and its math typeset, never plain first (threadDrawReady.ts).
-        await attachmentDrawReady(kind, attachment.name, next.text, next.text.length <= CODE_HIGHLIGHT_MAX_CHARS);
-        if (!cancelled) setView(next);
-      })
-      .catch((cause) => {
-        if (cancelled) return;
-        if (cause instanceof InboxApiError && cause.code === 'attachment_too_large') setTooLarge(true);
-        else setError(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.');
-      });
-    return () => {
-      cancelled = true;
-    };
-    // A changed file on disk (a new hash) reads again.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [attachment.id, effectiveVersion, attachment.current?.sha256, readsText, source]);
-
-  useEffect(() => setSelectedId(props.focusId), [props.focusId, attachment.id]);
-
-  // Below FOLD_PANEL_BELOW the comments panel folds into the header's button (a file beside the thread at about 920 to 1220 px).
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
-  useEffect(() => {
-    if (props.focusRequest) sectionRef.current?.focus({ preventScroll: true });
-  }, [props.focusRequest]);
+  useFileFocus(sectionRef, attachment.id, props.focusRequest);
 
   // ── Stepping (design record "inbox-attachment-stepping", v2) ──────────────
   const steps = props.steps ?? [];
   const named = props.stepAt ?? null;
   const index = named !== null && steps[named] && stepIndexOf([steps[named]!], attachment.id) === 0 ? named : stepIndexOf(steps, attachment.id);
   const multi = steps.length > 1 && index >= 0;
-  /** A question's picture choices (optionSets.ts): what the pane steps through; the sheet still lists `allSteps`. */
   const optionSet = multi && props.optionSet ? props.optionSet : null;
   const optionSetRef = useRef(optionSet);
   optionSetRef.current = optionSet;
   const allSteps = props.allSteps ?? steps;
   const allIndex = stepIndexOf(allSteps, attachment.id);
-  /** The thread's files outside the set being stepped through (the pill's sheet lists them). */
   const outsideSet = Math.max(0, allSteps.length - steps.length);
   const phone = props.phone === true;
   const [menuOpen, setMenuOpen] = useState(false);
   /** Full screen (approval "inbox-one-fullscreen"): the file fills the window under one floating toolbar. */
   const full = props.full;
+  const tabSlot = useFileTools(full, !!props.fullLocked);
+  const tinyTab = useSmallTab(phone ? tabSlot : null);
+  const touch = useTouchStepBar(phone, multi && !(full && optionSet));
   /** Full screen's composer: an image, a film, a recording and an HTML page draw it (the comment row of the first three goes inside it). */
   const hasComposer = full && !!props.composer && (kind === 'image' || kind === 'video' || kind === 'audio' || kind === 'html');
   /**
@@ -618,27 +475,43 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       window.visualViewport?.removeEventListener('resize', remeasure);
     };
   }, [full, attachment.id]);
+  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge;
+  const annotationVersion = view?.version ?? (effectiveVersion === 'sent' ? attachment.sent_sha256 : 'current');
+  // The panel lists the thread's other files too, each under its own name (record 2.4).
+  const documents = useMemo(() => {
+    const byKey = new Map<string, { path: string; label: string; annotations: Annotation[] }>();
+    for (const record of props.records) {
+      const owner = props.attachments.find((a) => a.id === record.attachment_id) ?? attachment;
+      const key = recordKey(record.path, record.version);
+      const entry = byKey.get(key) ?? {
+        path: key,
+        label: `${attachmentLabel(owner, props.projectRoot)}${record.version === 'current' ? '' : ' (sent)'}`,
+        annotations: [],
+      };
+      entry.annotations.push(annotationOf(record));
+      byKey.set(key, entry);
+    }
+    return [...byKey.values()];
+  }, [props.records, props.attachments, props.projectRoot, attachment]);
+  const currentKey = recordKey(attachment.path, annotationVersion);
+  const otherFiles = documents.some((d) => d.path !== currentKey);
+  // A PDF or any other download takes no comments: no panel (nor a Comments button) unless other files have comments to list, or it has earlier ones.
+  const hasPanel = !isDownload || otherFiles || earlierCount > 0;
   /** ⋯ is open (a popover in the toolbar). */
   const [moreOpen, setMoreOpen] = useState(false);
+  useEffect(() => setMoreOpen(false), [full, narrowPane]);
   /** Beside the thread in a narrow pane: the header's button opens the panel as a sheet over the file (inbox.css). */
   const folded = !full && (phone || narrowPane);
   /** Full screen on a desktop: the comments float over the page at its right (the page keeps its width). */
   const drawerMode = full && !phone;
   /** Where the panel is a sheet over the file: folded beside the thread, or full screen on a phone (a bottom sheet). */
   const sheetMode = folded || (full && phone);
-  const [sheet, setSheet] = useState(false);
-  useEffect(() => {
-    if (!sheetMode) setSheet(false);
-  }, [sheetMode]);
-  /**
-   * Full screen's floating comments panel: never opened by itself (a new comment only bumps the count), and closed
-   * again when the person leaves the file: full screen ends, another file opens, or the file closes (the pane goes).
-   */
-  const [drawer, setDrawer] = useState(false);
-  /** A comment on another file picked in the open panel: the panel stays open there, focus on that comment's card. */
+  const { open: panelRequested, show: showPanel, choose: choosePanel, selectedId, setSelectedId, selectMark } = useFilePanel(attachment.id, props.focusId, setToolbar);
+  const panelOpen = hasPanel && panelRequested;
+  const sheet = sheetMode && panelOpen;
+  const drawer = drawerMode && panelOpen;
+  /** A comment on another file picked in the open panel: focus on that comment's card. */
   const keepPanelFor = useRef<string | null>(null);
-  /** The panel is open: the floating panel in full screen on a desktop, else the sheet. */
-  const panelOpen = drawerMode ? drawer : sheetMode && sheet;
   const sheetButtonRef = useRef<HTMLButtonElement>(null);
   const sheetId = useId();
   /** Focus back on what opens the panel: the count (or, with the toolbar tucked, its handle), else the header's button. */
@@ -649,8 +522,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   };
   /** Close the panel from inside it (its close, Escape): focus goes back to the button that opened it. */
   const closeSheet = () => {
-    if (drawerMode) setDrawer(false);
-    else setSheet(false);
+    choosePanel(false);
     focusPanelButton();
     // A phone's toolbar is hidden under its open sheet: focus lands once it shows again.
     if (phone) requestAnimationFrame(focusPanelButton);
@@ -666,8 +538,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   };
   const togglePanel = () => {
     setMenuOpen(false);
-    if (drawerMode) setDrawer(!drawer);
-    else setSheet((v) => !v);
+    choosePanel(!panelOpen);
   };
   const [endNote, setEndNote] = useState<string | null>(null);
   const endTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -694,6 +565,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // The image viewer's "⌘ + scroll to zoom" hint shows once while the pane is open, not once per file (#2127).
   const wheelHint = useRef<WheelHintGate>({ shown: false }).current;
   const remember = (id: string, patch: FileMemory) => memory.current.set(id, { ...memory.current.get(id), ...patch });
+  const stepVersion = (file: InboxAttachmentState) => (file.unavailable !== null ? 'sent' : (memory.current.get(file.id)?.version ?? 'current'));
+  useStageNeighbours(stage, multi ? steps : [], index, { attachment, version: effectiveVersion }, readsText ? view?.attachment.id === attachment.id : kind !== 'image', stepVersion);
   /** How the last step was asked for, so focus lands in the right place once the next file is in. */
   const pendingStep = useRef<StepSource | null>(null);
   /** Which of the option card's arrows asked for the step in flight, so focus can go back to it. */
@@ -763,12 +636,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const savedHere = useRef<{ at: string; id: string; text: string }[]>([]);
   const recordsRef = useRef(props.records);
   // Whether the file holds a comment not saved yet, for the window's link listener (App.tsx): an edit not changed is not unsaved.
+  // The page's Reload also asks whether the file's own row holds a drawing or files with no words (`rowHolds`).
   useEffect(() => {
-    const entry = { unsaved: () => !readOnlyRef.current && unsavedComposer(sectionRef.current, savedTextRef.current) !== null };
-    openPane = entry;
-    return () => {
-      if (openPane === entry) openPane = null;
-    };
+    const holds = (row: FileCommentDraft | null) => row !== null && draftHasWords(row);
+    const unsaved = () => !readOnlyRef.current && unsavedComposer(sectionRef.current, savedTextRef.current) !== null;
+    return registerOpenFilePane({ unsaved, rowHolds: () => !readOnlyRef.current && [...rowReaders.current].some((read) => holds(read())) });
   }, []);
   const exitFullRef = useRef<() => void>(() => {});
   useImperativeHandle(ref, () => ({ leave: (to, go) => leaveRef.current(to, go), exitFull: () => exitFullRef.current() }), []);
@@ -804,38 +676,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   useEffect(() => {
     if (!full) {
       setChip(null);
-      setMoreOpen(false);
       // Leaving full screen forgets a tucked toolbar: the next entry draws it showing from its first frame (no tucked frame, no slide-in, focus never lands on something inert).
       setToolbar('pinned');
-      // The comments panel floats over full screen only: it closes as full screen ends.
-      setDrawer(false);
     }
   }, [full]);
   // An image's or a film's comment row (a phone's "Comment at" button for a film) stays at the file's foot in full screen: the chip and a phone's toolbar sit above it.
-  useEffect(() => {
-    const section = sectionRef.current;
-    if (!full || !section || (kind !== 'image' && kind !== 'video' && kind !== 'audio' && !(kind === 'html' && hasComposer))) return;
-    const place = () => {
-      const row = fileFootRow(section);
-      // The layout height (offsetHeight), not the box on screen: a card flying into the corner control is scaled down.
-      section.style.setProperty('--ib-fvfoot', `${row ? row.offsetHeight : 0}px`);
-    };
-    place();
-    const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place);
-    const mutations = new MutationObserver(() => {
-      place();
-      const row = fileFootRow(section);
-      if (row && observer) observer.observe(row);
-    });
-    mutations.observe(section, { childList: true, subtree: true });
-    const row = fileFootRow(section);
-    if (row && observer) observer.observe(row);
-    return () => {
-      observer?.disconnect();
-      mutations.disconnect();
-      section.style.removeProperty('--ib-fvfoot');
-    };
-  }, [full, attachment.id, kind, hasComposer]);
+  useFileFootVar(sectionRef, full && (kind === 'image' || kind === 'video' || kind === 'audio' || (kind === 'html' && hasComposer)), `${attachment.id}:${kind}`);
   const fullViewPeekId = `ib-fvpeek-${useId().replace(/:/g, '')}`;
   /** A phone's position in the Comments sheet's foot: its peek is the bottom sheet, drawn in the Inbox's root. */
   const phonePosRef = useRef<HTMLButtonElement>(null);
@@ -843,7 +689,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const peekOpener = useRef<'pill' | 'foot'>('pill');
   /** Focus back on what opened a phone's peek sheet (the toolbar's pill, or the position in the comments sheet), else the toolbar's handle. */
   const focusPeekOpener = () => {
-    const pill = sectionRef.current?.querySelector<HTMLElement>('[data-full-view-bar] [data-full-view-position]');
+    const pill = tabSlot?.querySelector<HTMLElement>('[data-full-view-more]') ?? sectionRef.current?.querySelector<HTMLElement>('[data-full-view-bar] [data-full-view-position]');
     const usable = (el: HTMLElement | null | undefined) => !!el && el.isConnected && !el.closest('[inert]');
     const opener = peekOpener.current === 'foot' && usable(phonePosRef.current) ? phonePosRef.current : usable(pill) ? pill : sectionRef.current?.querySelector<HTMLElement>('[data-full-view-handle]');
     opener?.focus({ preventScroll: true });
@@ -856,7 +702,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const toggleFull = (pick = true) => {
     toggledFull.current = true;
     setMenuOpen(false);
-    setSheet(false);
     setMoreOpen(false);
     props.onToggleFull(pick);
   };
@@ -873,13 +718,13 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       if (toggled) {
         // The header that held Full screen is gone: focus on the toolbar's first button.
         sectionRef.current?.querySelector<HTMLElement>('[data-full-view-bar] button')?.focus({ preventScroll: true });
-        announce('Full screen. Side by side is in the toolbar.');
+        announce('Full screen. Side by side is in More.');
       }
       // A one-file thread has no step to name the file: the chip names it once as full screen starts.
       if (stepsRef.current.length < 2) showChipRef.current(null);
     } else if (toggled) {
-      // The switch's pressed part, Side by side, which the person just chose (or Escape chose for them).
-      sectionRef.current?.querySelector<HTMLElement>('.ib-vhead [data-view-side]')?.focus({ preventScroll: true });
+      // Return to the same toolbar that opened full screen.
+      (tabSlot?.querySelector<HTMLElement>('[data-full-view-more]') ?? sectionRef.current?.querySelector<HTMLElement>('[data-full-screen-toggle]'))?.focus({ preventScroll: true });
       announce('Side by side: the file is beside the thread.');
     }
   }, [full, announce]);
@@ -915,20 +760,18 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const stepRef = useRef(step);
   stepRef.current = step;
 
-  // Each file opens armed (Annotate; on a phone, in Interact) and without the last file's note; a step is announced once.
+  // Each file opens in the thread's Annotate or Interact (another thread's file in Interact) and without the last
+  // file's note; a step is announced once.
   const stepsRef = useRef(steps);
   stepsRef.current = steps;
   const indexRef = useRef(index);
   indexRef.current = index;
   useEffect(() => {
-    setArmed(!phone);
+    setArmed(armedStartRef.current);
     setEndNote(null);
-    setSheet(false);
-    // The comments panel was about the file left: the next one opens without it, unless a pick in it opened this file.
     const kept = keepPanelFor.current;
     keepPanelFor.current = null;
-    if (kept === null) setDrawer(false);
-    else
+    if (kept !== null)
       requestAnimationFrame(() => {
         const card = sectionRef.current?.querySelector<HTMLElement>(`.ib-apanel [data-annotation-id="${CSS.escape(kept)}"]`);
         (card ?? sheetButtonRef.current)?.focus({ preventScroll: true });
@@ -976,7 +819,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   // peeks in beside it, and a drag down closes, even with one file.
   const imageEdges = useRef<ImageSwipeEdges | null>(null);
   const isImageFile = kind === 'image';
-  const swipeOn = full && phone && (multi || isImageFile) && swipeMode === 'follow' && !blocked && !sheet;
+  const swipeOn = (full && phone ? multi || isImageFile : touch.tablet && multi) && swipeMode === 'follow' && !blocked && !sheet;
   /** The neighbour that way is an image drawn whole beside this one (ImageSwipePeek), not the "Next · name" card. */
   const peeks = (dir: 1 | -1) => {
     const neighbour = steps[index + dir];
@@ -1008,7 +851,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // One image alone has nowhere to step: a sideways drag is the image's own.
     keeps: isImageFile ? (dir) => !multi || (imageEdges.current?.keeps(dir) ?? false) : undefined,
     peek: peeks,
-    dismiss: isImageFile
+    dismiss: isImageFile && phone
       ? {
           can: () => imageEdges.current?.canDismiss() ?? false,
           onDismiss: () => closeRef.current(),
@@ -1082,7 +925,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     return () => cancelAnimationFrame(id);
   }, [attachment.id, view, readsText]);
 
-  const annotationVersion = view?.version ?? (effectiveVersion === 'sent' ? attachment.sent_sha256 : 'current');
   const isHtml = kind === 'html';
   // The open file's keys (shortcuts/fileViewer.shortcuts.ts). `]` `[` `→` `←` step (stepping.ts has the rules for
   // when they stand down); ⌘⇧X tucks or shows the full-screen toolbar on an HTML file (the page forwards it from
@@ -1184,7 +1026,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       // Gathered with the tools, the panel is not on screen: Escape has nothing of it to close.
       panelOpen: panelOpen && !(drawerMode && toolbar === 'tucked'),
       linkedOpen: linkedTop !== null,
-      annotating: isHtml && armed && !props.readOnly,
+      annotating: isHtml && annotating,
     });
   }
 
@@ -1229,10 +1071,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         return;
       }
       case 'drawer':
-        if (fromPage) {
-          if (drawerMode) setDrawer(false);
-          else setSheet(false);
-        } else closeSheet();
+        if (fromPage) choosePanel(false);
+        else closeSheet();
         announce('Comments closed.');
         return;
       case 'linked':
@@ -1280,6 +1120,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [linkImage, setLinkImage] = useState<{ src: string; alt: string } | null>(null);
   /** The fragment a link named on an attached page it opened (`SHEET.html#pr1`): cleared once used. */
   const [linkFragment, setLinkFragment] = useState<{ id: string; hash: string } | null>(null);
+  const [pageStart, setPageStart] = usePageStart(props.pageStart, attachment.id);
   useEffect(() => {
     setLinkNote(null);
     setLinkImage(null);
@@ -1328,7 +1169,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       .linkedPage(attachment, relative)
       .then(async (page) => {
         // A linked Markdown page waits for its code and math as the file does.
-        if (page.html === null) await attachmentDrawReady('markdown', page.name, page.text);
+        if (page.html === null) await attachmentDrawReady('markdown', page.name, page);
         if (cancelled) return;
         setLinkedStack((stack) => [...stack.filter((p) => p.attachmentId === attachment.id), { ...page, relative, hash, attachmentId: attachment.id }]);
         announce(`${page.name}. It is not attached, so comments are off.`);
@@ -1389,7 +1230,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [props.attachments, props.steps]);
   /** The attached page's folder: links never leave it. */
   const pageFolder = folderOf(attachment.path);
-  const pageAssetRoute = isHtml ? htmlAssetRouteFromDocument(view?.html) : null;
+  const pageAssetRoute = useMemo(() => isHtml ? htmlAssetRouteFromDocument(view?.html) : null, [isHtml, view?.html]);
   /** One page back (Back, Escape): the browser's Back when the entry on screen was opened from there. */
   const linkedBack = () => {
     const stack = linkedStackRef.current;
@@ -1399,8 +1240,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     props.onLinked?.(before ? linkedValue(before.relative, before.hash) : null, { back: true });
     requestAnimationFrame(() => sectionRef.current?.focus({ preventScroll: true }));
   };
-  /** A link the page's bridge handed over (a plain click, armed or not; ⌘/Ctrl-click while armed pins it instead). `baseDir`: the folder of the page it is in. */
-  const followLink = (href: string, baseDir: string) => {
+  /** A link the page's bridge handed over (a plain click, armed or not; ⌘/Ctrl-click while armed pins it instead). `baseDir`: the folder of the page it is in; `page`: its path and frame, for a link to itself (a query). */
+  const followLink = (href: string, baseDir: string, page?: { path: string; frame?: HtmlViewerFrame }) => {
     // Ahead of the page's own rules, which read the window's own origin as the page's folder, not as 'external'. Only
     // a full address: `/#thread=…` and `./#thread=…` are the page's folder, as those rules say. And only after a
     // person's click: the page's own script can post this message too, and must not move the window
@@ -1421,9 +1262,13 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       assetRoute: pageAssetRoute,
       serverOrigin: window.location.origin,
       markdown: kind === 'markdown',
+      selfPath: page?.path,
     });
     switch (link.kind) {
       case 'ignored':
+        return;
+      case 'self': // The page again with that query, in its own frame (as a tab loads `?variant=2`).
+        page?.frame?.reload(link.search, link.hash);
         return;
       case 'external':
         window.open(link.url, '_blank', 'noopener,noreferrer');
@@ -1444,6 +1289,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         }
         leave(link.name, () => {
           if (link.hash) setLinkFragment({ id: link.id, hash: link.hash });
+          setPageStart(linkables.find((a) => a.id === link.id)?.kind === 'html' ? pageStartAt(link.id, link.search, link.hash) : null);
           pendingStep.current = 'key';
           if (props.onOpenLinked) props.onOpenLinked(link.id);
           else props.onStep?.(link.id, 'current');
@@ -1460,8 +1306,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   followLinkRef.current = followLink;
   // Stable across renders: ui's HtmlBlock redraws a raw HTML block whenever its link resolver changes.
   const resolveFileLink = useCallback<LocalLinkResolver>(
-    (href) => ({ kind: 'open', open: () => followLinkRef.current(href, pageFolder) }),
-    [pageFolder],
+    (href) => source.markdownLink?.(href) ?? { kind: 'open', open: () => followLinkRef.current(href, pageFolder) },
+    [pageFolder, source],
   );
   const linkedPath = linkedTop?.path ?? null;
   const openFromLinked = useCallback((href: string) => {
@@ -1474,8 +1320,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   /** A video or a recording: one player view, comments at moments (contract 4). */
   const isVideo = kind === 'video' || kind === 'audio';
   const videoRef = useRef<VideoAttachmentViewHandle>(null);
-  // A PDF, any other file, and a kind this window does not know: offered as a download.
-  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge;
   const fileRecords = useMemo(
     () => props.records.filter((r) => r.path === attachment.path && r.version === annotationVersion),
     [props.records, attachment.path, annotationVersion],
@@ -1483,7 +1327,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const annotations = useMemo(() => fileRecords.map(annotationOf), [fileRecords]);
   // The document's blocks keep their identity across saves (the Viewer re-renders on a new array);
   // only code comments, which carry their own lines, derive blocks from the annotations.
-  const documentBlocks = useMemo(() => (view && !isCode ? attachmentBlocks(kind, view.text, attachment.name) : []), [view, kind, isCode, attachment.name]);
+  const documentBlocks = useMemo(() => (view && !isCode ? (source.textBlocks ?? attachmentBlocks)(kind, view.text, attachment.name) : []), [view, kind, isCode, attachment.name, source]);
   const commentBlocks = useMemo(() => (isCode ? codeCommentBlocks(annotations) : []), [isCode, annotations]);
   const blocks = isCode ? commentBlocks : documentBlocks;
   // The file's question cards, answerable like the body's (issue #2828).
@@ -1523,14 +1367,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     // Once per ask (its seq), and again when the text it waits for is drawn.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [questionFocus?.seq, questionFocusKey, view, scrollViewport]);
-  // Side: the words, and where they came from (the file, its version, the line and heading; ask/sideSource.ts).
-  const sideButton = useSideButton();
-  const sideFrom = props.onSide
-    ? (text: string, context: SelectionActionContext) =>
-        props.onSide!(text, fileSideSource(attachment, props.version, { selected: text, blockId: context.blockId, blocks: isHtml ? [] : blocks, annotations }))
-    : undefined;
-  // A Markdown file with 4 or more headings has Contents (contents.ts). On a desktop, Side by side and Full screen
-  // alike: ui's contents rail in the page's right gutter. Where the rail yields (its own rule: a gutter under 68 px,
+  const { sideFrom, sideButton, diagramActions, diagramThreadId } = useFileQuestions(attachment, props.version, view, isHtml ? [] : blocks, annotations, props.onSide);
+  // A Markdown file with 2 or more headings has Contents (contents.ts). On a desktop, Side by side and Full screen
+  // alike: ui's contents rail in the page's right 30 px band. Where it yields (its own rule: a gutter under 30 px,
   // a pane under 480 px), when it is hidden, and on a phone: a Contents button over the file (ContentsPanel.tsx).
   const [contentsShown, setContentsShown] = useContentsShown();
   const hasContents = view !== null && kind === 'markdown' && showsContents(documentBlocks);
@@ -1539,7 +1378,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const [railFit, setRailFit] = useState<{ key: string; fits: boolean } | null>(null);
   const railFits = railFit?.key === docKey ? railFit.fits : null;
   // Side by side on a laptop (owner's pick, 2026-10-30): the page's column keeps its left edge and gives up just
-  // enough on its right for the rail's 68 px gutter (inbox.css `data-contents-gutter`), so the rail shows beside
+  // enough on its right for the rail's 30 px band (inbox.css `data-contents-gutter`), so the rail shows beside
   // it. Only for a file with a rail that is not hidden, and only where the rail can show at all (a page at least
   // 480 px wide, its own rule, measured on the same box: the scroll element's border box); elsewhere the column
   // is today's. So in Side by side the layout, not the rail's last measure, says whether the rail fits: a hidden
@@ -1555,35 +1394,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   }, [scrollViewport]);
   const sideFits = !full && !phone && docWidth >= RAIL_MIN_PAGE_WIDTH;
   const railGutter = hasContents && sideFits && contentsShown;
-  // The rail loads once the page is idle (2 s at most) and then measures. While it may still be on its way no
-  // stand-in shows (no button flashes before the rail); past that, a rail that never drew leaves the Contents
-  // button and sheet. The wait starts again for each file and each Hide or Show.
-  const railWaitKey = `${docKey}:${contentsShown}`;
-  const [railWaited, setRailWaited] = useState<string | null>(null);
-  useEffect(() => {
-    if (!hasContents || phone) return;
-    const timer = setTimeout(() => setRailWaited(railWaitKey), RAIL_WAIT_MS);
-    return () => clearTimeout(timer);
-  }, [hasContents, phone, railWaitKey]);
-  const waited = railWaited === railWaitKey;
-  // The Contents button over the file (ContentsPanel.tsx): on a phone, the sheet; hidden, Show wherever the rail
-  // would fit (Side by side by its layout, Full screen by the rail's measure), else the sheet; shown, nothing while
-  // the rail is there or on its way, and the sheet where it does not fit or never drew.
-  const contentsButton: ContentsButtonMode | null = !hasContents
-    ? null
-    : phone
-      ? 'sheet'
-      : !contentsShown
-        ? sideFits || railFits === true
-          ? 'show'
-          : railFits === false || waited
-            ? 'sheet'
-            : null
-        : railFits === true
-          ? null
-          : (railFits === false && !sideFits) || waited
-            ? 'sheet'
-            : null;
+  // The rail loads once the page is idle (2 s at most) and then measures (contents.ts, shared with a plan's page):
+  // the wait starts again for each file and each Hide or Show.
+  const waited = useContentsRailWaited(hasContents && !phone, `${docKey}:${contentsShown}`);
+  // The Contents button over the file (Side by side decides by its layout, Full screen by the rail's measure).
+  const contentsButton: ContentsButtonMode | null = contentsButtonMode({ hasContents, phone, shown: contentsShown, sideFits, railFits, waited });
   // Hide and Show remove the control that has focus: focus moves to the one that takes its place (the Show
   // button; the rail's current tick).
   const contentsFocusRef = useRef<'show' | 'rail' | null>(null);
@@ -1612,7 +1427,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     contentsFocusRef.current = null;
     target.focus({ preventScroll: true });
   }, [contentsShown, railFits, contentsButton]);
-  const refRepo = useRefRepo(props.repo);
+  const fileRefLinks = useFileRefLinks(props.repo); // refRepo, and the forge rule for a bare `@name` (mentionLinks.ts)
   const wrapCode = useMemo(() => view !== null && isCode && hasLineLongerThan(view.text, CODE_WRAP_LINE_CHARS), [view, isCode]);
   // Code comments drawn under their lines; one whose lines no longer read as they did is unanchored, and so is a text
   // comment left on a data or log file before it was drawn as code (inboxViewKind).
@@ -1650,30 +1465,30 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     for (const id of listedIds.current) if (!ids.has(id)) viewerRef.current?.removeHighlight(id);
     listedIds.current = ids;
   }, [annotations]);
-
   const save = useCallback(
-    (annotation: Annotation): Promise<boolean> => {
+    (annotation: Annotation, row?: RowSave): Promise<boolean> => {
       // The file is closing (or Escape set a comment aside): the composer's words become its draft, not a comment.
       const caught = capturing.current;
       if (caught) {
         caught.push(recordsRef.current.some((r) => r.id === annotation.id) ? { kind: 'edit', id: annotation.id, text: annotation.text ?? '' } : { kind: 'comment', annotation });
         return Promise.resolve(true);
       }
-      savedHere.current.push({ at: anchorKeyOf(annotation), id: annotation.id, text: (annotation.text ?? '').trim() });
-      // Written again on what a set-aside draft was on: that draft is spent.
-      if (waiting.current.length > 0 || reopening.current.length > 0) {
-        const at = anchorKeyOf(annotation);
-        const spent = (d: FileCommentDraft) => (d.kind === 'comment' && anchorKeyOf(d.annotation) === at) || (d.kind === 'edit' && d.id === annotation.id);
-        waiting.current = waiting.current.filter((d) => !spent(d));
-        reopening.current = reopening.current.filter((entry) => !spent(entry.draft));
-      }
+      // Saved here (fileSavedHere.ts); a native diagram pin only once its write lands (its editor stays open on a failure).
+      const nativePin = annotation.diagramAnchor?.family === 'plannotator-diagram';
+      const markSaved = () => markSavedHere(annotation, savedHere, waiting, reopening);
+      if (!nativePin) markSaved();
+      // A row's press comes with its write; a text, markdown or code file's (not a diagram part's) is made here (heldFileComment.ts).
+      const sent = row || !(isText || isCode) || annotation.diagramAnchor != null ? { annotation, save: row } : fileHeld.write(annotation);
       const answer = (async () => {
         try {
-          const record = await source.saveAnnotation(attachment, annotationVersion, annotation);
-          props.onSaved(record);
+          const record = await source.saveAnnotation(attachment, annotationVersion, sent.annotation, sent.save?.key, sent.save?.row.on === undefined);
+          if (nativePin) markSaved();
+          props.onSaved(fileHeld.saved(sent, record));
           return true;
         } catch (cause) {
-          setError(cause instanceof InboxApiError ? cause.message : 'The annotation was not saved.');
+          if (nativePin) throw cause; // Report inside its open editor.
+          // A comment held for another computer is remembered, back in its box (a file's), and listed once it lands.
+          held.say(cause, 'The annotation was not saved.', fileHeld.wrote(sent, cause, props.onSaved));
           return false;
         }
       })();
@@ -1685,8 +1500,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
 
   // ── An HTML page on a phone (approval "inbox-html-attachments-phone") ──────
   const phoneHtml = full && phone && isHtml;
-  /** A phone's HTML page: Pin / Unpin lives in full screen's ⋯, not in the bar (no room for it at 320 px). */
-  const pinInMenu = phoneHtml;
+  // A file the agent asked to approve: its verdict control in the header and in full screen's bar (AttachmentApproval.tsx).
+  const approval = approvalParts({ attachment, version: effectiveVersion, view, records: props.records, projectRoot: props.projectRoot, readOnly: props.readOnly }, phone);
   const threadId = props.composer?.threadId ?? null;
   // Part B, "Fit the page" (pageSize.ts): Desktop size lays the page out at a laptop's width and scales it to the
   // phone's. A press is remembered per file; until then a page wider than the phone opens on Desktop size by itself.
@@ -1772,6 +1587,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     setCommentWaits(full && shownToolbar === 'tucked' && !props.readOnly && unsavedComposer(sectionRef.current, savedTextRef.current) !== null);
   }, [full, shownToolbar, props.readOnly]);
   shownToolbarRef.current = shownToolbar;
+  usePageClear(sectionRef, full && kind === 'html' && phone);
   // Every way back to showing (the corner control, ⌘⇧X, leaving full screen, a pinch let go) forgets
   // what gathered the tools, once the corner control's press has put focus back: the next » brings focus back to ».
   useEffect(() => {
@@ -1805,11 +1621,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     () => (hasComposer && props.composer ? { ...props.composer, tucked: shownToolbar === 'tucked', covered: phone && sheet, onGather: gatherFromComposer, fileKey: composerFileKey } : null),
     [hasComposer, props.composer, shownToolbar, phone, sheet, gatherFromComposer, composerFileKey],
   );
-  /**
-   * A phone's composer folded to its pill shares the toolbar's row (an HTML page opens that way): the bar draws
-   * no reuse button until the card opens. Not drawn rather than hidden, so every button in the bar is a 44 px target.
-   */
-  const phonePillShown = useComposerFolded(threadId, phoneHtml) && phone && composerValue !== null;
   /** Back from the corner: focus where the person gathered from. The card's field, when it was the card's ⌄. */
   const restoreTarget = () => {
     const from = gatheredFrom.current;
@@ -1820,22 +1631,24 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   };
 
   const remove = async (id: string) => {
-    viewerRef.current?.removeHighlight(id);
     try {
       await source.removeAnnotation(id);
+      viewerRef.current?.removeHighlight(id);
       props.onRemoved(id);
+      return true;
     } catch (cause) {
-      setError(cause instanceof InboxApiError ? cause.message : 'The annotation was not removed.');
+      held.say(cause, 'The annotation was not removed.');
+      return false;
     }
   };
 
   const edit = (id: string, updates: Partial<Annotation>) => {
     const record = props.records.find((r) => r.id === id);
-    if (!record) return;
+    if (!record) return false;
     const annotation = annotationOf(record);
     // A drawing's words emptied again: the agent's stand-in comes back.
     const text = updates.text !== undefined && updates.text.trim() === '' && isWordlessMarkup(annotation) ? MARKUP_ONLY_TEXT : updates.text;
-    void save({ ...annotation, ...updates, ...(text !== undefined ? { text } : {}) });
+    return save({ ...annotation, ...updates, ...(text !== undefined ? { text } : {}) });
   };
 
   // ── A comment being written when the file closes (approval "inbox-file-close-keeps-comment-draft") ──
@@ -1860,12 +1673,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       const row = read();
       if (row && draftHasWords(row)) taken.push(row);
     }
-    // An HTML page's row words, its row off screen (out of full screen): kept as the row's draft, as if it were drawn.
-    const parked = pageParking.current;
-    if (parked?.key === draftKeyRef.current && parked.text.trim() !== '') taken.push({ kind: 'row', text: parked.text, markup: null });
+    const parked = pageParking.current; // An HTML page's row words and files, its row off screen (out of full screen): kept as its draft, as if drawn.
+    const parkedRow: RowDraft | null = parked?.key === draftKeyRef.current ? { kind: 'row', text: parked.text, markup: null, files: parked.files, late: parked.late } : null;
+    if (parkedRow && draftHasWords(parkedRow)) taken.push(parkedRow);
     pageParking.current = null;
-    const page = htmlComment.kept() ?? null;
-    if (page) taken.push({ kind: 'comment', annotation: page });
+    const page = htmlComment.kept(); // A phone page's pin card: its words and files.
+    if (page) taken.push(page);
     const caught: FileCommentDraft[] = [];
     capturing.current = caught;
     try {
@@ -1923,31 +1736,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     }
     return read;
   };
-  /**
-   * Drafts put back whose box has not been seen open yet (a comment the page or the code view is still placing, an
-   * edit whose card has not drawn its box): a close or Back before then keeps them as they were.
-   */
-  const reopening = useRef<{ draft: FileCommentDraft; seen: () => boolean }[]>([]);
-  const reopeningWatch = useRef<number | null>(null);
-  /** Track a draft put back until its box shows (or the pane forgets it), checking once a frame for a few seconds. */
-  const trackReopen = (draft: FileCommentDraft, seen: () => boolean) => {
-    reopening.current = [...reopening.current, { draft, seen }];
-    if (reopeningWatch.current !== null) return;
-    let frames = 0;
-    const tick = () => {
-      reopening.current = reopening.current.filter((entry) => !entry.seen());
-      if (reopening.current.length === 0 || ++frames > 300) {
-        reopeningWatch.current = null;
-        return;
-      }
-      reopeningWatch.current = requestAnimationFrame(tick);
-    };
-    reopeningWatch.current = requestAnimationFrame(tick);
-  };
-  const stopReopenWatch = () => {
-    if (reopeningWatch.current !== null) cancelAnimationFrame(reopeningWatch.current);
-    reopeningWatch.current = null;
-  };
+  // Drafts put back whose box has not been seen open yet: a close or Back before then keeps them as they were.
+  const { reopening, trackReopen, stopReopenWatch } = useReopenWatch();
   /**
    * Whether a put-back comment's box shows: a popover box with words that is the pane's own (it takes focus as it
    * opens, which reaches the section through React's tree: `claimBox`). Never another surface's popover.
@@ -1980,7 +1770,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const read = tearing && !taken.some((d) => d.kind !== 'row') ? readComposers().filter(unsaved) : [];
     // A kept comment not back in its box yet (the pane was still moving, or the text still loading) waits on, and so
     // does anything put back whose box has not shown yet.
-    const notShown: FileCommentDraft[] = reopenNext.current ? [{ kind: 'comment', annotation: reopenNext.current }] : [];
+    const notShown: FileCommentDraft[] = reopenNext.current ? [reopenNext.current] : [];
     reopenNext.current = null;
     for (const entry of reopening.current) if (!entry.seen()) notShown.push(entry.draft);
     reopening.current = [];
@@ -2013,7 +1803,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   /** A kept edit of a comment in the panel, put back in its card's edit box. */
   const [panelReopenEdit, setPanelReopenEdit] = useState<{ id: string; text: string } | null>(null);
   /** A kept comment waiting for the viewer to be drawn (the document loads after the pane mounts). */
-  const reopenNext = useRef<Annotation | null>(null);
+  const reopenNext = useRef<CommentDraft | null>(null);
   /** A comment box waiting for the pane to stop moving before it opens (`whenStill`): its way to stop waiting. */
   const settling = useRef<(() => void) | null>(null);
   /** Open a kept comment's box once the pane is still, so it opens where a click on the same words opens one. */
@@ -2050,8 +1840,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         if (isCode && codeRangeOf(annotationOf(record))) setCodeReopenEdit({ id: draft.id, text: draft.text });
         else {
           setPanelReopenEdit({ id: draft.id, text: draft.text });
-          if (drawerMode) setDrawer(true);
-          else if (sheetMode) setSheet(true);
+          showPanel(true);
         }
         trackReopen(draft, () => editShown(draft.id));
         continue;
@@ -2060,23 +1849,24 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         rest.push(draft);
         continue;
       }
-      reopenNext.current = draft.annotation;
+      reopenNext.current = draft;
     }
     waiting.current = [...waiting.current, ...rest];
     // Still on the file: its viewer is drawn. A file just opened waits for its text (the effect on `view` below).
     if (rowOnScreen && reopenNext.current) reopenInViewer();
   };
+  const fileHeld = useHeldFileComments({ file: draftKey, listed: annotations, viewer: viewerRef, section: sectionRef, capturing, ownsBox, claim: (area) => ownBoxes.current.add(area), putBack, waiting, reopenNext, reopening });
   /** The waiting comment, into the viewer once it is drawn and the pane is still (a phone page's card takes the words when the page hands it the pin). */
   const reopenInViewer = () => {
     if (!reopenNext.current) return;
     afterSettle(() => reopenNowRef.current());
   };
   const reopenNow = () => {
-    const annotation = reopenNext.current;
+    const draft = reopenNext.current;
     // The file's own text, not the last file's (the view is reset just after a step).
-    if (!annotation || !view || view.attachment.id !== attachment.id) return;
+    if (!draft || !view || view.attachment.id !== attachment.id) return;
     reopenNext.current = null;
-    const draft: FileCommentDraft = { kind: 'comment', annotation };
+    const { annotation } = draft;
     const key = draftKeyRef.current;
     let missed = false;
     const missing = () => {
@@ -2101,12 +1891,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     }
     const viewer = viewerRef.current;
     if (!viewer) {
-      reopenNext.current = annotation;
+      reopenNext.current = draft;
       return;
     }
     trackReopen(draft, () => popoverShown() || (annotation.diagramAnchor != null && sectionRef.current?.querySelector('[data-diagram-composer] textarea') != null) || htmlComment.open);
-    if (phoneHtml && hasComposer) htmlComment.expectWords(annotation.text ?? '');
-    if (!viewer.reopenComment?.(annotation, missing)) missing();
+    if (phoneHtml && hasComposer) htmlComment.expect(draft);
+    if (!viewer.reopenComment?.(annotation, missing, (full ? null : props.host?.globalAnchor?.()))) missing();
   };
   const reopenInViewerRef = useRef(reopenInViewer);
   reopenInViewerRef.current = reopenInViewer;
@@ -2152,10 +1942,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     document.addEventListener('input', onInput, true);
     return () => document.removeEventListener('input', onInput, true);
   }, []);
-  /** A comment popover box focused, typed in or pressed through the pane's own tree is the pane's. */
+  /** A comment popover box focused, typed in or pressed (its Save tapped too) through the pane's own tree is the pane's. */
   const claimBox = (event: React.SyntheticEvent) => {
-    const area = event.target;
-    if (area instanceof HTMLTextAreaElement && area.closest('[data-comment-popover], [data-diagram-composer]')) ownBoxes.current.add(area);
+    const area = claimedBox(event.target);
+    if (area) ownBoxes.current.add(area);
   };
   // Escape typed in a diagram part's box, or in a comment's edit box holding changed words, would throw the words
   // away: they wait as the file's draft instead, as every other box keeps them (its Cancel still discards).
@@ -2163,7 +1953,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const section = sectionRef.current;
     if (!section) return;
     const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.isComposing || event.defaultPrevented) return;
+      if (event.key !== 'Escape' || isComposingKey(event) || event.defaultPrevented) return;
       const area = event.composedPath()[0];
       if (!(area instanceof HTMLTextAreaElement) || area.value.trim() === '') return;
       const owner = area.closest('[data-annotation-id], [data-code-annotation-id]');
@@ -2202,7 +1992,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     setCodeReopen(null);
     setCodeReopenEdit(null);
     setPanelReopenEdit(null);
-    if (!readOnlyRef.current) putBack(takeFileDrafts(draftKey), false);
+    if (!readOnlyRef.current) putBack(fileHeld.withHeld(draftKey, takeFileDrafts(draftKey)), false);
     return () => {
       // Another file came in without `leave` (the route moved): what still waited is kept for this one.
       if (!kept.current && waiting.current.length > 0) keepFileDrafts(draftKey, [...peekFileDrafts(draftKey), ...waiting.current]);
@@ -2235,26 +2025,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     [],
   );
 
-  // The panel lists the thread's other files too, each under its own name (record 2.4).
-  const documents = useMemo(() => {
-    const byKey = new Map<string, { path: string; label: string; annotations: Annotation[] }>();
-    for (const record of props.records) {
-      const owner = props.attachments.find((a) => a.id === record.attachment_id) ?? attachment;
-      const key = recordKey(record.path, record.version);
-      const entry = byKey.get(key) ?? {
-        path: key,
-        label: `${attachmentLabel(owner, props.projectRoot)}${record.version === 'current' ? '' : ' (sent)'}`,
-        annotations: [],
-      };
-      entry.annotations.push(annotationOf(record));
-      byKey.set(key, entry);
-    }
-    return [...byKey.values()];
-  }, [props.records, props.attachments, props.projectRoot, attachment]);
-  const currentKey = recordKey(attachment.path, annotationVersion);
-  const otherFiles = documents.some((d) => d.path !== currentKey);
-  // A PDF or any other download takes no comments: no panel (nor a Comments button) unless other files have comments to list, or it has earlier ones.
-  const hasPanel = !isDownload || otherFiles || earlierCount > 0;
   const groups = useMemo(() => groupAnnotationsByDocument(documents, currentKey), [documents, currentKey]);
   const openInDocument = (_path: string, id: string) => {
     const record = props.records.find((r) => r.id === id);
@@ -2264,7 +2034,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       const owner = props.attachments.find((a) => a.id === record.attachment_id);
       leave(owner?.name ?? 'that file', () => {
         // Picked in the open floating panel: the person is using it, so it stays open on the file it opens.
-        if (drawerMode && drawer) keepPanelFor.current = id;
+        if (panelOpen) keepPanelFor.current = id;
         props.onOpenAt(record.attachment_id, record.version === 'current' ? 'current' : 'sent', id);
       });
     }
@@ -2279,6 +2049,15 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     leave(`the ${next} version`, go);
   };
   const close = () => leave(null, props.onClose);
+  // A page's own bars (paneHost.tsx), out of full screen: its menu reaches the Viewer's actions through `handle`.
+  const hosted = props.host && !full ? props.host : null;
+  const hostOr = (slot: HTMLElement | null | undefined, node: React.ReactNode) => (hosted ? inHostSlot(slot ?? null, node) : node);
+  useEffect(() => {
+    if (!hosted) return;
+    hosted.handle.current = { globalComment: (at) => viewerRef.current?.openGlobalComment?.(at) ?? false, copy: () => viewerRef.current?.copyDocument?.() ?? Promise.resolve(false) };
+    return () => void (hosted.handle.current = null);
+  });
+  const commentsButton = <PaneCommentsButton buttonRef={sheetButtonRef} open={panelOpen} count={annotations.length} earlier={earlierCount} controls={sheetId} onToggle={togglePanel} onEscape={closeSheet} />;
   closeRef.current = close;
   /** Where × and Escape's last rung go: the thread (the file closes), or back beside it. */
   const exitCloses = props.exitCloses ?? props.fullLocked === true;
@@ -2299,61 +2078,36 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const inline = attachment.ref !== undefined;
   /** Its copy was taken the first time the thread was read (a message sent before capture), not when it was sent. */
   const onOpen = attachment.captured === 'on_open';
-  /** Who sent the message the file is in: the agent, or the person themself. */
-  const sender = props.fromPerson ? 'you' : props.agent;
   const firstOpened = whenTime(attachment.captured_at ?? attachment.sent_at);
-  let line: React.ReactNode = null;
-  if (currentUnavailable) {
-    line = (
-      <>
-        {attachment.unavailable!.message} {onOpen ? `This is the copy taken when you first opened it, ${firstOpened}.` : `This is the version ${sender} sent at ${sentAt}.`}
-      </>
-    );
-  } else if (effectiveVersion === 'sent') {
-    line = (
-      <>
-        {onOpen ? `The copy taken when you first opened it, ${firstOpened}.` : `The version ${sender} sent at ${sentAt}.`}
-        <button type="button" className="ib-vlink" onClick={() => chooseVersion('current')}>
-          Open the file as it is now
+  const shown = view?.attachment ?? attachment;
+  /** The version line's words (versionLineWords.ts): the line beside the thread and full screen's chip say the same. */
+  const words = kind === 'plannotator-diagram' ? null : versionLineWords({
+    unavailable: currentUnavailable ? attachment.unavailable!.message : null,
+    version: effectiveVersion,
+    onOpen,
+    fromPerson: props.fromPerson === true,
+    agent: props.agent,
+    sentAt,
+    firstOpened,
+  });
+  const line: React.ReactNode = words && (
+    <span className="ib-changed-b">
+      <span className="ib-changed-t">{words.sentence}</span>
+      {words.link && (
+        <button type="button" className="ib-vlink" onClick={() => chooseVersion(words.link!.to)}>
+          {words.link.label}
         </button>
-      </>
-    );
-  } else if ((view?.attachment ?? attachment).changed_since_sent) {
-    const current = (view?.attachment ?? attachment).current;
-    line = (
-      <>
-        {onOpen ? 'Changed since you first opened it.' : `Changed since ${sender} sent it at ${sentAt}.`}
-        {current ? ` Edited ${whenTime(current.mtime)}.` : ''}
-        <button type="button" className="ib-vlink" onClick={() => chooseVersion('sent')}>
-          {onOpen ? 'Open the version you first saw' : props.fromPerson ? 'Open the version you sent' : 'Open the version it sent'}
-        </button>
-      </>
-    );
-  }
-  /**
-   * The changed line, compact, for full view (which drops the line): the same
-   * facts and actions as a persistent chip at the file's top left, so a file
-   * that opens in full view still says it changed, or which version is shown.
-   */
+      )}
+    </span>
+  );
+  const versionAction = kind === 'plannotator-diagram' || currentUnavailable ? null
+    : fileVersions(shown, effectiveVersion, props.fromPerson ? 'you' : props.agent, props.records, props.earlierRecords, chooseVersion);
   let versionChip: { text: string; action: { label: string; to: 'current' | 'sent' } | null; full: string } | null = null;
-  if (currentUnavailable) {
-    versionChip = {
-      text: attachment.unavailable!.code === 'attachment_missing' ? 'The file is gone; showing the sent copy' : 'The file is not that kind any more; showing the sent copy',
-      action: null,
-      full: `${attachment.unavailable!.message} ${onOpen ? `This is the copy taken when you first opened it, ${firstOpened}.` : `This is the version ${sender} sent at ${sentAt}.`}`,
-    };
-  } else if (effectiveVersion === 'sent') {
-    versionChip = {
-      text: onOpen ? 'Showing the copy from when you first opened it' : 'Showing the sent version',
-      action: { label: 'Open the file as it is now', to: 'current' },
-      full: onOpen ? `The copy taken when you first opened it, ${firstOpened}.` : `The version ${sender} sent at ${sentAt}.`,
-    };
-  } else if ((view?.attachment ?? attachment).changed_since_sent) {
-    versionChip = {
-      text: onOpen ? 'Changed since you first opened it' : 'Changed since sent',
-      action: { label: onOpen ? 'Open the version you first saw' : props.fromPerson ? 'Open the version you sent' : 'Open the version it sent', to: 'sent' },
-      full: onOpen ? 'Changed since you first opened it.' : `Changed since ${sender} sent it at ${sentAt}.`,
-    };
+  if (words) {
+    const text = currentUnavailable
+      ? attachment.unavailable!.code === 'attachment_missing' ? 'The file is gone; showing the sent copy' : 'The file is not that kind any more; showing the sent copy'
+      : onOpen ? 'Showing the copy from when you first opened it' : 'Showing the sent version';
+    versionChip = { text, action: words.link, full: words.sentence };
   }
 
   const annotationCounts = useMemo(() => {
@@ -2372,11 +2126,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const elsewhere = props.records.filter((r) => recordKey(r.path, r.version) !== currentKey).length;
   /** This file has earlier comments and no current ones: nothing may read as if they are gone ("Comments 0", "No annotations yet"). */
   const onlyEarlier = earlierCount > 0 && annotations.length === 0;
-  /** Full screen's ⋯ offers the other version, as the changed chip does. */
-  const versionAction = versionChip?.action ? { label: versionChip.action.label, onSelect: () => chooseVersion(versionChip!.action!.to) } : null;
-  /** The file changed since it was sent, or is gone: the tucked handle carries an amber dot. */
-  const changedSinceSent = currentUnavailable || (view?.attachment ?? attachment).changed_since_sent;
-
   /**
    * Full screen's changed note floats at the file's top left, where a code file's top row starts (Copy file, the hint):
    * the row grows under the note, measured, so the note never covers it. Null: nothing to clear.
@@ -2407,15 +2156,28 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     };
   }, [noteShown, isCode, view]);
 
+  const annotate = isHtml && !props.readOnly && !linkedTop ? { armed, onToggleArmed: () => setArmed((v) => !v) } : null;
+  const from = (isVideo && inboxVideoMeta(attachment)) || (inline
+    ? `${props.fromPerson ? 'You' : props.agent} · ${sentAt}` : `from ${props.agent} in ${props.projectName}`);
+  const stepper = multi ? {
+    steps, index, choices: optionSet?.choices, optionPick: props.optionPick,
+    peek: allSteps !== steps ? { steps: allSteps, index: allIndex, onGo: (target: number) => goTo(target, 'menu', allSteps) } : undefined,
+    menuOpen, onMenuOpenChange: setMenuOpen, onStep: step, onGo: (target: number) => goTo(target, 'menu'), endNote, annotationCounts,
+  } : null;
+  // A question's picture caption and Pick belong to the question. A touch tablet has its own swipe controls.
+  const bottom = !!optionSet || !!touch.bar;
   return (
     <section
       ref={sectionRef}
       tabIndex={-1}
-      className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${folded && !phone ? ' ib-fold' : ''}${hasPanel ? '' : ' ib-nopanel'}${sheetMode && sheet ? ' ib-panel-open' : ''}${drawerMode && drawer && hasPanel ? ' ib-drawer' : ''}`}
+      className={`ib-view${full ? ' ib-full ib-fullview ib-wlayer' : ''}${phone ? ' ib-phone' : ''}${folded && !phone ? ' ib-fold' : ''}${hasPanel ? '' : ' ib-nopanel'}${sheet ? ' ib-panel-open' : ''}${drawer ? ' ib-drawer' : ''}`}
       aria-label={multi ? `${attachment.name}, ${optionSet ? 'option' : 'file'} ${index + 1} of ${steps.length}` : attachment.name}
       data-attachment-pane={attachment.id}
+      data-tab-file={tabSlot !== undefined ? '' : undefined}
+      data-comments-open={panelOpen}
       data-version={effectiveVersion}
       data-full-view={full ? '' : undefined}
+      data-host-chrome={hosted ? '' : undefined}
       // Hide (») or the composer's ⌄ gathers what floats over the file into the corner control (inbox.css).
       data-tools={full ? shownToolbar : undefined}
       // A comment popover draws in a portal outside the section; its events still come through here (React's tree),
@@ -2430,15 +2192,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         <FullViewBar
           ref={barRef}
           phone={phone}
-          reuse={
-            <>
-              {/* Pin stays on a phone's page too: the bar is where a phone pins (its cards have no hover). A phone's HTML
-                  page has it in the ⋯ menu instead (`pinInMenu`): its bar, the widest, must fit at 320 px with the reply's
-                  pill on its row or its card open. */}
-              {props.pin && !pinInMenu && <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} surface="bar" big={phone} />}
-              {phonePillShown ? null : <ReuseButton file={attachment} surface="bar" version={effectiveVersion} big={phone} />}
-            </>
-          }
+          tabSlot={tabSlot}
+          name={attachment.name}
+          decision={approval.bar}
           state={shownToolbar}
           onState={(next) => {
             // Each control flies from where it rests: measured before the state changes.
@@ -2447,13 +2203,13 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             if (pinchTucks) setPinchShown(true);
             if (!pinchTucks || toolbar === 'tucked') setToolbar(next);
           }}
-          draft={hasComposer && !!props.composer && (props.composer.reply.value.trim() !== '' || props.composer.reply.files.length > 0)}
+          draft={hasComposer && !!props.composer && ((props.composer.reply.hasWords ?? props.composer.reply.value.trim() !== '') || props.composer.reply.files.length > 0)}
           commentDraft={commentWaits}
           restoreTarget={restoreTarget}
           announce={announce}
           armed={armed}
           // A linked page takes no comments: no pen while it is shown.
-          onToggleArmed={isHtml && !props.readOnly && !linkedTop ? () => setArmed((v) => !v) : undefined}
+          onToggleArmed={tinyTab ? undefined : annotate?.onToggleArmed}
           comments={
             hasPanel
               ? {
@@ -2466,8 +2222,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 }
               : null
           }
-          handleCount={annotations.length}
-          changed={changedSinceSent}
+          handleCount={annotations.length + earlierCount}
+          changed={!!versionChip}
           position={
             multi
               ? {
@@ -2479,7 +2235,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   peekId: fullViewPeekId,
                   onOpenChange: (open) => {
                     if (open) {
-                      setSheet(false);
+                      if (sheet) showPanel(false);
                       setMoreOpen(false);
                       peekOpener.current = 'pill';
                     }
@@ -2512,7 +2268,15 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 setMoreOpen(open);
               }}
               versionAction={versionAction}
-              pin={pinInMenu && props.pin ? { threadId: props.pin.threadId, key: props.pin.key, name: attachment.name } : null}
+              from={from} reuse pin={props.pin && { ...props.pin, name: attachment.name }}
+              onSide={props.fullLocked ? undefined : () => toggleFull()}
+              onHide={tabSlot ? () => barRef.current?.hide() : undefined}
+              annotate={tinyTab && annotate ? { armed, toggle: annotate.onToggleArmed } : null}
+              files={tabSlot && multi ? { index, total: steps.length, open: () => {
+                if (sheet) showPanel(false);
+                peekOpener.current = 'pill';
+                setMenuOpen(true);
+              } } : null}
             />
           }
           moreOpen={moreOpen}
@@ -2523,83 +2287,22 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           exitCloses={exitCloses}
           chord={isHtml ? TOOLS_CHORD : null}
         />
+      ) : hosted ? (
+        // The page names the file in its own bars (paneHost.tsx): the row is kept, closed (the grid's first row).
+        <div aria-hidden="true" data-host-head="">{hasPanel && inHostSlot(hosted.comments, commentsButton)}</div>
       ) : (
-        <div className="ib-vhead">
-          {/* With more than one file the bar under the file names it. */}
-          {!multi && (
-            <span className="ib-fn" data-header-name="">
-              <FileName name={attachment.name} />
-            </span>
-          )}
-          <span className="ib-from" data-header-from="">
-            {isVideo && inboxVideoMeta(attachment)
-              ? inboxVideoMeta(attachment)
-              : // An image the message's text shows: whose message, and when (approval "inbox-image-viewer").
-                inline
-                ? `${props.fromPerson ? 'You' : props.agent} · ${sentAt}`
-                : `from ${props.agent} in ${props.projectName}`}
-          </span>
-          <span className="ib-sp" />
-          {isHtml && !props.readOnly && !linkedTop && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
-          {props.pin && <ArtifactPinButton threadId={props.pin.threadId} artifactKey={props.pin.key} name={attachment.name} surface="bar" />}
-          <ReuseButton file={attachment} surface="pane" version={effectiveVersion} />
-          {props.openIn && <OpenInControl attachment={attachment} version={effectiveVersion} surface={props.openIn} label={!folded} big={phone} />}
-          {/* A source that writes nothing (the tour) offers no Download: nothing leaves the window. */}
-          {source.writes && (
-            // Icon only, as × is: the aria-label names it (Tip adds no name). The Download card, the video card and full screen's ⋯ keep the word.
-            <Tip content={downloadName}>
-              <a className="ib-iconbtn" href={source.downloadUrl(attachment, effectiveVersion)} download={attachment.name} aria-label={downloadName} data-attachment-download="">
-                <Icon name="download" size={16} />
-              </a>
-            </Tip>
-          )}
-          {folded && hasPanel && (
-            <button
-              type="button"
-              ref={sheetButtonRef}
-              className={`ib-btn ib-sm ib-vcomments${sheet ? ' ib-on' : ''}`}
-              onClick={togglePanel}
-              onKeyDown={(event) => {
-                if (event.key === 'Escape' && sheet && !event.defaultPrevented) {
-                  event.preventDefault();
-                  closeSheet();
-                }
-              }}
-              aria-expanded={sheet}
-              aria-controls={sheetId}
-              aria-label={commentsLabel(annotations.length, earlierCount)}
-              data-annotations-sheet=""
-            >
-              <Icon name="comment" size={15} />
-              <CommentCount count={annotations.length} earlier={earlierCount} />
-            </button>
-          )}
-          {!props.fullLocked && (
-            // The view's two parts (fileView.ts), the one shown pressed. This header shows only while the file is side by side.
-            <div className="ib-seg ib-viewseg" role="group" aria-label="View" data-view-switch="">
-              <Tip content="Side by side: files open beside the thread until you choose again">
-                <button type="button" className="ib-seg-o" aria-pressed="true" data-on="" onClick={() => props.onKeepView?.()} aria-label={folded ? 'Side by side' : undefined} data-view-side="">
-                  <Icon name="sideBySide" size={14} />
-                  {!folded && 'Side by side'}
-                </button>
-              </Tip>
-              {/* F names full screen here (approved hint placement); the key, unlike this button, saves nothing. */}
-              <Tip content={withShortcut('Full screen: files open this way until you choose again', { scope: inboxThreadShortcuts, action: 'fullScreen' })}>
-                <button type="button" className="ib-seg-o" aria-pressed="false" onClick={() => toggleFull()} aria-label={folded ? 'Full screen' : undefined} data-full-screen-toggle="">
-                  <Icon name="frame" size={14} />
-                  {!folded && 'Full screen'}
-                </button>
-              </Tip>
-            </div>
-          )}
-          <Tip content="Close">
-            <button type="button" className="ib-iconbtn" onClick={close} aria-label={`Close ${attachment.name}`}>
-              <Icon name="x" />
-            </button>
-          </Tip>
-        </div>
+        <ViewHead file={attachment} version={effectiveVersion} versions={versionAction} from={from}
+          stepper={bottom ? null : stepper} surface={props.openIn} pin={props.pin} annotate={annotate}
+          open={moreOpen} onOpenChange={setMoreOpen} onKeepView={() => props.onKeepView?.()}
+          onFull={() => toggleFull()} onClose={close} end={approval.head}>
+          {hasPanel && commentsButton}
+        </ViewHead>
       )}
-      {full ? (
+      {props.onOpenLatestDiagram ? (
+        <div className={full ? 'ib-fvver' : 'ib-changed'} role="status">
+          <button type="button" className="ib-vlink" onClick={props.onOpenLatestDiagram}>Open latest</button>
+        </div>
+      ) : full ? (
         versionChip && !linkedTop && (
           // A fact about the file: it stays when the toolbar tucks.
           <Tip content={versionChip.full}>
@@ -2626,15 +2329,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         <div
           ref={docAreaRef}
           className={`ib-docarea${isHtml ? ' ib-html' : ''}`}
-          data-file-swipe={full && phone && multi ? swipeMode : undefined}
+          data-file-swipe={((full && phone) || touch.tablet) && multi ? swipeMode : undefined}
           data-image-peek={swipeOn && isImage && multi ? '' : undefined}
         >
-          {error && (
-            <div className="ib-error ib-view-error" role="alert">
-              {error}
-            </div>
-          )}
-          {view && isHtml && view.html !== null && (
+          {held.view(error, (text) => <div className="ib-error ib-view-error" role="alert">{text}</div>, 'ib-view-held')}
+          {view && isHtml && view.html !== null && !tooLarge && (
             // Kept mounted under a linked page (inert, hidden), so Back finds it as it was left.
             <div
               ref={setFitBox}
@@ -2649,20 +2348,19 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               // A phone's comment goes in the composer's card (HtmlPageComment.tsx), and a selection made with a finger counts.
               onHostDraft={phoneHtml && hasComposer ? htmlComment.onHostDraft : undefined}
               touchSelection={phoneHtml && hasComposer}
-              // The Inbox's upload takes no image: the page's comment boxes draw no image button (the owner, 2026-11-07).
-              allowCommentImages={false}
+              allowCommentImages={pictures}
               // Desktop size scales the page down: what the page measures converts through it.
               frameScale={fitted ? fitScale : undefined}
               onContentWidth={phoneHtml ? onContentWidth : undefined}
               onPageScrollUp={phoneHtml ? sizeIcon.wake : undefined}
               onPageTap={phoneHtml ? onPageTap : undefined}
-              rawHtml={view.html}
+              rawHtml={view.html} {...pagePorts}
               // Its own document, served under its own policy: web pictures load in the page, never in the window.
-              frameUrl={source.pageFrameUrl}
+              frameUrl={pageFrameTooLarge(source.pageFrameUrl, () => setTooLarge(true))}
               title={attachment.name}
               annotations={annotations}
               onAddAnnotation={(annotation) => void save(annotation)}
-              onSelectAnnotation={setSelectedId}
+              onSelectAnnotation={selectMark}
               selectedAnnotationId={selectedId}
               // The floating comments panel covers the page's right side: a comment picked there scrolls its mark clear of it.
               scrollClear={panelOverFrame}
@@ -2671,7 +2369,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               sideButton={sideButton}
               mode="selection"
               inputMethod="pinpoint"
-              annotateModeActive={armed}
+              annotateModeActive={annotating}
               // Annotate's Escape (from the page, or the viewer's own rung with focus out here): in full screen it is a
               // rung of the ladder (the drawer closes first); beside the thread it goes to Interact, as before.
               onAnnotateModeExit={() => {
@@ -2679,13 +2377,16 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               }}
               // In Interact, an Escape the page did not use climbs the ladder (full screen only).
               onPageEscape={full ? () => void escapeFromPage() : undefined}
-              onAnnotateModeToggle={() => setArmed((v) => !v)}
+              onAnnotateModeToggle={props.readOnly ? undefined : () => setArmed((v) => !v)}
               // ⌘⇧X pressed inside the page: the bridge forwards it (Hide / Show the full-screen toolbar).
               onToolsToggle={full ? () => barRef.current?.toggle() : undefined}
-              // A plain ] or [ pressed in the page while armed (the bridge forwards nothing in Interact).
-              onStep={multi ? (dir) => !blockedRef.current && armed && stepRef.current(dir, 'key') : undefined}
+              // A plain ] or [ pressed in the page: in Annotate, and in Interact when the page did not use it.
+              onStep={multi ? (dir) => !blockedRef.current && stepRef.current(dir, 'key') : undefined}
+              stepInInteract
               // A link the page's bridge handed over: another file of the thread, a page or image beside it, another site (htmlLinks.ts).
-              onOpenLink={(href) => followLinkRef.current(href, pageFolder)}
+              onOpenLink={(href, frame) => followLinkRef.current(href, pageFolder, { path: attachment.path, frame })}
+              pageNavigation
+              frameStart={pageStart?.id === attachment.id ? pageStart.start : undefined}
               initialFragment={linkFragment?.id === attachment.id ? linkFragment.hash : undefined}
               onUnanchoredChange={(ids) => setUnanchored(new Set(ids))}
               fullViewport
@@ -2709,7 +2410,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 }}
                 // Keyboard focus holds it shown; a finger's press does not (a tapped button may keep focus), and
                 // leaving lets it fade again only after keyboard focus held it (hold(false) wakes only then).
-                onFocus={(e) => (focusVisible(e.currentTarget) ? sizeIcon.hold(true) : sizeIcon.wake())}
+                onFocus={(e) => (keyboardFocused(e.currentTarget) ? sizeIcon.hold(true) : sizeIcon.wake())}
                 onBlur={() => sizeIcon.hold(false)}
                 aria-label={pageSize === 'desktop' ? 'Phone size' : 'Desktop size'}
                 title={pageSize === 'desktop' ? 'Phone size' : 'Desktop size'}
@@ -2754,7 +2455,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   annotateModeActive={false}
                   // An Escape the page did not use: one page back (full screen: the ladder, whose next rung is that).
                   onPageEscape={() => void escapeFromPage()}
-                  onOpenLink={(href) => followLinkRef.current(href, folderOf(linkedTop.path))}
+                  onOpenLink={(href, frame) => followLinkRef.current(href, folderOf(linkedTop.path), { path: linkedTop.path, frame })}
+                  pageNavigation
                   initialFragment={linkedTop.hash || undefined}
                   fullViewport
                   hideControls
@@ -2771,17 +2473,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             </div>
           )}
           {view && isText && !linkedTop && !props.readOnly && (
-            <div className="ib-toolstrip">
-              <AnnotationToolstrip
-                inputMethod={inputMethod}
-                onInputMethodChange={setInputMethod}
-                mode={mode}
-                onModeChange={setMode}
-                showHelpLink={false}
-                hideQuickLabel
-                compact
-              />
-            </div>
+            hostOr(hosted?.tools, <PaneToolstrip inputMethod={inputMethod} onInputMethodChange={setInputMethod} mode={mode} onModeChange={setMode} phone={phone} contents={contentsButton !== null} marks={hosted ? hosted.marks === true : undefined} />)
           )}
           {view && contentsButton && !linkedTop && (
             <ContentsPanel
@@ -2792,6 +2484,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               scrollViewport={scrollViewport}
               onShow={showContents}
               phone={phone}
+              opener={hosted && phone && contentsButton === 'sheet' ? hosted.onContents : undefined}
             />
           )}
           {isImage && (
@@ -2808,14 +2501,14 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onError={setError}
               initialFit={memory.current.get(attachment.id)?.fit}
               onFitChange={(fit) => remember(attachment.id, { fit })}
-              // A phone in full screen: the pane's follow swipe (above); elsewhere a touch screen's swipe at Fit.
-              onSwipe={multi && !(full && phone) ? (dir) => step(dir, 'key') : undefined}
+              // A phone in full screen and a touch tablet: the pane's follow swipe (above); elsewhere a touch screen's swipe at Fit.
+              onSwipe={multi && !(full && phone) && !touch.tablet ? (dir) => step(dir, 'key') : undefined}
               edgesRef={imageEdges}
-              onShown={swipe.settle}
+              onShown={() => { swipe.settle(); stage.shown(); }}
               wheelHint={wheelHint}
               suggestion={suggestion?.comment}
               onSelect={setSelectedId}
-              onRemove={remove}
+              onRemove={async id => { await remove(id); }}
               onNotice={props.onToast}
             />
           )}
@@ -2825,7 +2518,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               steps={steps}
               index={index}
               area={docAreaRef}
-              urlOf={(file) => source.imageUrl(file, file.unavailable !== null ? 'sent' : (memory.current.get(file.id)?.version ?? 'current'))}
+              urlOf={(file) => viewerImageUrl(source.imageUrl(file, stepVersion(file)), file, stepVersion(file))}
             />
           )}
           {isVideo && (
@@ -2838,13 +2531,14 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               annotations={annotations}
               selectedId={selectedId}
               onSelect={setSelectedId}
+              onMark={selectMark}
               readOnly={props.readOnly}
               onSave={save}
               onError={setError}
               phone={phone}
               poster={source.posterUrl?.(attachment) ?? undefined}
               suggestion={suggestion ?? undefined}
-              onRemove={remove}
+              onRemove={async id => { await remove(id); }}
               onNotice={props.onToast}
             />
           )}
@@ -2881,23 +2575,27 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               <CodeFileView
                 key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`}
                 filepath={attachment.name}
+                lineScroll="vertical"
+                commentCard="plain"
+                commentMarkers="bubble"
                 contents={view.text}
                 annotations={codeAnnotations}
                 selectedAnnotationId={selectedId}
-                onSelectAnnotation={setSelectedId}
+                onSelectAnnotation={selectMark}
                 onAddAnnotation={
                   props.readOnly
                     ? undefined
                     : (input) =>
-                        void save(
-                          codeCommentAnnotation({
+                        void save({
+                          ...codeCommentAnnotation({
                             id: `ann-code-${typeof crypto.randomUUID === 'function' ? crypto.randomUUID() : Date.now().toString(36)}`,
                             lineStart: input.lineStart,
                             lineEnd: input.lineEnd,
                             text: input.text,
                             code: input.originalCode,
                           }),
-                        )
+                          ...(input.images?.length ? { images: input.images } : {}),
+                        })
                 }
                 onEditAnnotation={props.readOnly ? undefined : (id, updates) => edit(id, { text: updates.text })}
                 reopenComment={codeReopen}
@@ -2906,7 +2604,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   codeLines.current = lines;
                 }}
                 onDeleteAnnotation={props.readOnly ? undefined : (id) => void remove(id)}
-                allowImages={false}
+                allowImages={pictures}
                 lang={view.text.length > CODE_HIGHLIGHT_MAX_CHARS ? 'text' : undefined}
                 // A minified file's one line wraps (no toggle: a line this long is never read by scrolling sideways).
                 overflow={wrapCode ? 'wrap' : undefined}
@@ -2922,7 +2620,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               data-contents-gutter={railGutter ? '' : undefined}
               ref={setScrollViewport}
             >
-              <ScrollViewportProvider viewport={scrollViewport}>
+              <ScrollViewportProvider viewport={scrollViewport}>{kind === 'markdown' && <AttachmentRefCards key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`} root={scrollViewport} />}
               <ImageResolverContext.Provider value={resolveImage}>
               <Viewer
                 key={`${attachment.id}:${view.version}:${view.attachment.current?.sha256 ?? ''}`}
@@ -2931,12 +2629,18 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 markdown={view.text}
                 imageBaseDir={imageBaseDir}
                 resolveLocalLink={kind === 'markdown' ? resolveFileLink : undefined}
+                onOpenDiagramFile={props.onOpenDiagramFile} renderExpandedDiagramFile={diagramFileReader(diagramThreadId, attachment.message_id)}
+                expandedDiagramEdition={props.latestDiagram && <ExpandedDiagramEdition attachment={props.latestDiagram}
+                  records={props.records} onSaved={props.onSaved} onRemoved={props.onRemoved} readOnly={!!props.readOnly}
+                  onOpenFile={props.onOpenDiagramFile} onSide={props.onSide} />}
+                diagramPartActions={diagramActions}
+                onEditAnnotation={edit} onDeleteAnnotation={props.readOnly ? undefined : remove}
                 questionDecisionLines={false}
                 {...fileQuestionProps}
                 annotations={annotations}
                 mentionSource={props.mentionSource}
-                onAddAnnotation={(annotation) => void save(annotation)}
-                onSelectAnnotation={setSelectedId}
+                onAddAnnotation={save}
+                onSelectAnnotation={selectMark}
                 selectedAnnotationId={selectedId}
                 mode={isText ? mode : 'comment'}
                 inputMethod={isText ? inputMethod : 'drag'}
@@ -2947,13 +2651,13 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 stickyActions={false}
                 disableCodePathValidation
                 copyLabel="Copy file"
-                allowImages={false}
+                allowImages={pictures}
                 quickLabels={false}
                 onSide={sideFrom}
                 sideButton={sideButton}
-                refRepo={refRepo}
+                {...fileRefLinks}
                 readOnly={props.readOnly}
-                onRestoreReport={(report) => setUnanchored(new Set(report.unanchored))}
+                onRestoreReport={reportUnanchored}
                 suggestComment={suggestion?.phrase ? (selected) => suggestionFor(view.text, suggestion, selected) : undefined}
               />
               </ImageResolverContext.Provider>
@@ -2961,32 +2665,31 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             </div>
           )}
           {view && hasContents && !phone && (
-            // ui's contents rail (Workspaces' rail, approved 2026-10-03): ticks in the page's right gutter, the panel
-            // opening left over the page. Loaded once the page is interactive; it measures itself and yields where the
-            // gutter is short, then says so and the Contents button takes over. Hidden by choice, it still measures.
-            <DeferredMarkdownContentsRail
-              key={`rail:${docKey}`}
+            <FileContentsRail
+              key={`rail:${docKey}`} full={full}
               blocks={documentBlocks}
               scrollViewport={scrollViewport}
-              contentSelector="[data-doc-text-root]"
               // A linked document over the file hides the file's Contents with it.
               hidden={!contentsShown || linkedTop !== null}
               onAvailableChange={(fits) => setRailFit({ key: docKey, fits })}
-              panelAction={<ContentsHide onHide={hideContents} />}
+              onHide={hideContents}
+              annotations={annotations}
+              selectedAnnotationId={selectedId}
+              onSelectAnnotation={selectMark}
             />
           )}
         </div>
         <div
           className="ib-apanel"
           id={sheetId}
-          role={folded || full ? 'region' : undefined}
-          aria-label={folded || full ? 'Comments' : undefined}
+          role="region"
+          aria-label="Comments"
           data-comments-drawer={drawerMode ? (drawer ? 'open' : 'closed') : undefined}
           // The floating panel gathers into the corner control with the tools (inbox.css), and comes back with them.
-          inert={drawerMode && drawer && shownToolbar === 'tucked' ? true : undefined}
+          inert={drawer && shownToolbar === 'tucked' ? true : undefined}
           onKeyDown={(event) => {
             // Escape closes the open sheet or drawer, unless something inside (an edit box) already used it.
-            if (event.key === 'Escape' && panelOpen && (folded || full) && !event.defaultPrevented) {
+            if (event.key === 'Escape' && panelOpen && !event.defaultPrevented) {
               event.preventDefault();
               closeSheet();
             }
@@ -3009,8 +2712,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             presentation={folded || full ? 'embedded' : undefined}
             // An edit kept when the file closed, back in its card's edit box.
             reopenEdit={panelReopenEdit}
-            // A linked page takes no comments: the hint says where they can be written instead.
-            emptyHint={linkedTop ? `Comment on ${attachment.name}, not on this page` : isImage ? 'Comment below the image' : isVideo ? `Pause at a moment and comment below the ${kind === 'audio' ? 'player' : 'film'}` : isCode ? 'Click a line to comment' : undefined}
+            emptyHint={commentsEmptyHint(kind, attachment.name, !!linkedTop)}
             isOpen
             hideEmptyMessage={earlierCount > 0}
             timelineFooter={
@@ -3022,7 +2724,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                   count={earlierCount}
                   current={annotations.length}
                   // Closed, the column is hidden: a long list waits to be seen before it is drawn.
-                  shown={!(drawerMode || sheetMode) || panelOpen}
+                  shown={panelOpen}
                   inAllFiles={otherFiles && scope === 'all'}
                 />
               ) : undefined
@@ -3036,7 +2738,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 ? (annotation) => {
                     const time = readInboxVideoTime(annotation);
                     if (time === null) return null;
-                    const frame = annotation.images?.[0];
+                    const frame = markupOf(annotation);
                     return (
                       <span className="ib-vcardtop">
                         <Tip content={`Go to ${formatInboxVideoTime(time)}`}>
@@ -3077,7 +2779,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               if (isVideo && readInboxVideoTime(annotation) !== null) return wordless ? { quote: false, images: false, text: false } : { quote: false, images: false };
               return wordless ? { quote: false, images: false, text: false } : {};
             }}
-            renderCardBody={(annotation) => (isWordlessMarkup(annotation) ? <MarkupPicture image={annotation.images![0]!} /> : null)}
+            renderCardBody={(annotation) => fileCardBody(annotation, isVideo)}
             title="Comments"
             // A linked page takes no comments: the panel lists the attached page's, and says so.
             titleNote={isVideo ? 'By time' : linkedTop ? `Off on ${linkedTop.name}` : undefined}
@@ -3087,11 +2789,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               setSelectedId(id);
               if (isVideo) videoRef.current?.seekTo(id);
               // A sheet over the file steps aside to show the comment; the drawer sits beside the page and stays.
-              if (sheetMode) setSheet(false);
+              if (sheetMode) showPanel(false);
             }}
             onDelete={(id) => void remove(id)}
             onEdit={edit}
-            selectedId={selectedId}
+            selectedId={panelOpen ? selectedId : null}
             width="100%"
             readOnly={props.readOnly}
             unanchoredIds={unanchored}
@@ -3174,24 +2876,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         />
       )}
       {full ? null : <div />}
-      {!full && multi ? (
-        // Beside the thread: the stepper in the bar under the file.
-        <div className="ib-vfoot" data-view-foot="">
-          <AttachmentStepper
-            steps={steps}
-            index={index}
-            peek={optionSet ? { steps: allSteps, index: allIndex, onGo: (target) => goTo(target, 'menu', allSteps) } : undefined}
-            menuOpen={menuOpen}
-            onMenuOpenChange={setMenuOpen}
-            onStep={step}
-            onGo={(target) => goTo(target, 'menu')}
-            endNote={endNote}
-            annotationCounts={annotationCounts}
-          />
+      {stepper && bottom && (!full || touch.bar) ? (
+        <div className="ib-vfoot" data-view-foot="" data-touch-bar={touch.bar ?? undefined}>
+          <AttachmentStepper {...stepper} />
         </div>
-      ) : full ? null : (
-        <div />
-      )}
+      ) : full ? null : <div />}
       {full && optionSet && (
         // A question's picture choices: the caption names the choice on screen for as long as the set is open (in place of the chip).
         <OptionCaption set={optionSet} index={index} phone={phone} onStep={(dir) => {
@@ -3200,8 +2889,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         }}
         />
       )}
-      {full && !optionSet && (
-        // The step chip (full screen only): names the new file for a moment, the end note at the ends (a one-file thread: its name once, as full screen starts). The live region says it.
+      {full && !optionSet && !touch.bar && (
+        // The step chip (full screen without a touch bar): names the new file for a moment, the end note at the ends (a one-file thread: its name once, as full screen starts). The live region says it.
         <div className={`ib-fvchip${chip ? ' ib-on' : ''}`} aria-hidden="true" data-full-view-chip={chip ? 'shown' : 'hidden'}>
           {multi && (
             <span className="ib-stepn">
@@ -3220,7 +2909,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
           )}
         </div>
       )}
-      {full && phone && multi && <FileSwipeCard swipe={swipe} steps={steps} index={index} skip={peeks} />}
+      {((full && phone) || touch.tablet) && multi && <FileSwipeCard swipe={swipe} steps={steps} index={index} skip={peeks} />}
       {full && phone && menuOpen && phonePeekHost
         ? createPortal(
             <div className="pn-inbox-peek">
@@ -3228,7 +2917,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 id={fullViewPeekId}
                 steps={allSteps}
                 index={allIndex}
-                within={optionSet ? { steps, index, noun: 'option' } : undefined}
+                within={{ steps, index, noun: optionSet ? 'option' : 'file' }}
                 phone
                 annotationCounts={annotationCounts}
                 onClose={() => {

@@ -44,3 +44,29 @@ test("a clone pick keeps its URL and branch; a URL git can't take, or a branch t
     expect(() => saveInboxDraft(dir, "drf_01ARZ3NDEKTSV4RRFFQ69G5FT5", { body: "x", start: { ...start, clone } }, AT)).toThrow("start:");
   }
 });
+
+test("New message's Starts in for this message is kept with the draft; none is no field; a place it doesn't know is refused", () => {
+  const id = "drf_01ARZ3NDEKTSV4RRFFQ69G5FT7";
+  saveInboxDraft(dir, id, { body: "Tidy the harbor deploy notes.", start_in: "orca" }, AT);
+  expect(readInboxDraft(dir, id)?.start_in).toBe("orca");
+  saveInboxDraft(dir, id, { body: "Tidy the harbor deploy notes.", start_in: "inbox", base: readInboxDraft(dir, id)!.updated_at }, AT);
+  expect(readInboxDraft(dir, id)?.start_in).toBe("inbox");
+  saveInboxDraft(dir, id, { body: "x", start_in: null, base: readInboxDraft(dir, id)!.updated_at }, AT);
+  expect(readInboxDraft(dir, id)).not.toHaveProperty("start_in");
+  for (const start_in of ["herdr", "", true, { id: "rex" }]) {
+    expect(() => saveInboxDraft(dir, "drf_01ARZ3NDEKTSV4RRFFQ69G5FT8", { body: "x", start_in }, AT)).toThrow("start_in:");
+  }
+});
+
+test("a place picked in Starts in is kept with its draft, only for the draft's own runtime", () => {
+  const id = "drf_01ARZ3NDEKTSV4RRFFQ69G5FT9";
+  const start_place = { place: { rex_session: "session:22222222-2222-4222-8222-222222222222" }, name: "ledger-ops" };
+  saveInboxDraft(dir, id, { body: "Keep the Thursday window.", start_in: "rex", start_place }, AT);
+  expect(readInboxDraft(dir, id)?.start_place).toEqual(start_place);
+  // Another runtime's place, none chosen, or a bad form: refused, the draft as it was.
+  for (const [start_in, place] of [["orca", start_place.place], [null, start_place.place], ["t3", { t3_worktree: { base: "-x" } }], ["orca", { orca_workspace: "wt-fix", rex_new_session: true }]] as const) {
+    expect(() => saveInboxDraft(dir, id, { body: "x", start_in, start_place: { place, name: "x" }, base: readInboxDraft(dir, id)!.updated_at }, AT)).toThrow("start_place:");
+  }
+  saveInboxDraft(dir, id, { body: "x", start_in: "rex", base: readInboxDraft(dir, id)!.updated_at }, AT);
+  expect(readInboxDraft(dir, id)).not.toHaveProperty("start_place");
+});

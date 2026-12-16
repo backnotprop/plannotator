@@ -7,6 +7,8 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { resetLoneInboxQueryClientForTests } from './data/client';
+import { TYPED_ANSWER_SAVE_MS } from './typedAnswers';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
@@ -89,7 +91,7 @@ function thread(): InboxThread {
   };
 }
 
-const held = (key: string, state: OutboxView['state'] = 'queued'): OutboxView => ({
+const held = (key: string, state: OutboxView['state'] = 'queued', refusal: unknown = { error: 'The question changed.' }): OutboxView => ({
   key,
   machine: MAC,
   route: `messages/${M1}/picks`,
@@ -97,7 +99,7 @@ const held = (key: string, state: OutboxView['state'] = 'queued'): OutboxView =>
   queued_at: '2026-10-30T10:50:00.000Z',
   settled_at: state === 'queued' ? null : '2026-10-30T11:00:00.000Z',
   status: state === 'refused' ? 409 : null,
-  answer: state === 'refused' ? { error: 'The question changed.' } : null,
+  answer: state === 'refused' ? refusal : null,
   notice: state === 'refused' ? { kind: 'refused', at: '2026-10-30T11:00:00.000Z' } : null,
   dismissed: false,
 });
@@ -110,6 +112,9 @@ let toasts: Omit<InboxToastModel, 'id'>[] = [];
 /** Set: each pick waits here until the test releases it, the POST already seen. */
 let gate: (() => void)[] | null = null;
 let replies = 0;
+/** The key of the last reply's request: the Inbox holds a reply under it (inbox-machines.ts). */
+let replyKey = '';
+let changed: () => Promise<void> = async () => {};
 
 beforeEach(() => {
   if (!hasDom) return;
@@ -120,11 +125,13 @@ beforeEach(() => {
   toasts = [];
   gate = null;
   replies = 0;
+  changed = async () => {};
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     if (path.endsWith('/reply') && init?.method === 'POST') {
       replies += 1;
+      replyKey = (JSON.parse(String(init.body)) as { idempotency_key: string }).idempotency_key;
       return Response.json({ reply: { id: 'msg_reply', thread_id: M1, author: { kind: 'person' } }, questions: [], replayed: false });
     }
     if (path.endsWith('/picks') && init?.method === 'POST') {
@@ -148,6 +155,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  resetLoneInboxQueryClientForTests();
   resetMachineRoutes();
 });
 
@@ -175,7 +183,7 @@ function draw(outbox: OutboxView[]) {
       outbox={outbox}
       sent={null}
       onQuestions={() => {}}
-      onChanged={async () => {}}
+      onChanged={() => changed()}
       onClose={() => {}}
       file={null}
       onOpenFile={() => {}}
@@ -233,6 +241,20 @@ test.skipIf(!hasDom)('a held pick stays picked and says it waits; a refusal ther
   expect(toasts[1]!.lead.startsWith('Pick not saved.')).toBe(true);
 });
 
+test.skipIf(!hasDom)("a held pick refused there because its question changed: the owner's line, never the refusal's key or revision", async () => {
+  const el = await render();
+  await choose(el, 'Pin it');
+  await until(() => picks.length === 1 && toasts.length === 1, 'the held pick');
+  const key = picks[0]!.body.questions[0]!.key;
+  // MacBook's refusal, by its code (packages/shared/inbox/store.ts).
+  const refusal = { error: `Question ${key} changed since you read it (revision 4).`, code: 'question_revision_conflict', key, current_revision: 4 };
+  act(() => draw([held('k1', 'refused', refusal)]));
+  await until(() => toasts.length === 2, 'the refusal told');
+  // The owner's approved words (2026-11-28) for this refusal.
+  expect(toasts[1]!.lead).toBe('Not sent. This question changed after you opened it.');
+  expect(toasts[1]!.lead).not.toContain(key);
+});
+
 test.skipIf(!hasDom)('a second pick on the same question while the first waits goes with the next revision', async () => {
   const el = await render();
   await choose(el, 'Pin it');
@@ -280,15 +302,174 @@ test.skipIf(!hasDom)('an answer typed behind a held pick: only its newest words 
   const release = gate[0]!;
   gate = null;
   await act(async () => release());
-  await until(() => picks.length === 2, 'the newest words');
+  // The first letter changes the answer from a choice to words: it goes at once. The rest wait for the typing to
+  // pause (typedAnswers.ts), then only the newest words go.
+  await until(() => picks.length === 2, 'the first letter');
+  await new Promise((resolve) => setTimeout(resolve, TYPED_ANSWER_SAVE_MS + 50));
+  await until(() => picks.length === 3, 'the newest words');
   await settle();
-  expect(picks).toHaveLength(2);
-  // Held behind the first, it goes with the revision the first will make there.
+  expect(picks).toHaveLength(3);
+  expect(picks[1]!.body.questions[0]!.answer?.other).toBe('l');
+  // Held behind the ones before, each goes with the revision the one before will make there.
   expect(picks[1]!.body.questions[0]!.revision).toBe(4);
-  expect(picks[1]!.body.questions[0]!.answer?.other).toBe('loose');
+  expect(picks[2]!.body.questions[0]!.revision).toBe(5);
+  expect(picks[2]!.body.questions[0]!.answer?.other).toBe('loose');
   expect(field.value).toBe('loose');
 
-  act(() => draw([held('k1'), held('k2', 'refused')]));
+  act(() => draw([held('k1'), held('k2'), held('k3', 'refused')]));
   await until(() => field.value === '', 'the words undone');
   expect(toasts.at(-1)!.lead.startsWith('Pick not saved.')).toBe(true);
+});
+
+test.skipIf(!hasDom)('a Send held for a sleeping machine shows once: the held reply, not also the Send on its way', async () => {
+  let release = () => {};
+  changed = () => new Promise<void>((done) => (release = done));
+  const el = await render();
+  const reply = [...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement;
+  await act(async () => reply.click());
+  await settle();
+  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  const setter = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  act(() => {
+    setter.call(text, 'Ship the ledger fix.');
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+  const send = [...el.querySelectorAll('section.ib-pane button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement;
+  await act(async () => send.click());
+  await until(() => replies === 1, 'the reply');
+  act(() => draw([{ ...held(replyKey), route: `messages/${M1}/reply`, words: 'Ship the ledger fix.', thread: M1 }]));
+  await settle();
+  const mine = [...el.querySelectorAll('article[data-author="person"]')].filter((a) => a.textContent?.includes('Ship the ledger fix.'));
+  expect(mine).toHaveLength(1);
+  expect(mine[0]!.textContent).toContain('Will send when MacBook is back');
+  await act(async () => release());
+});
+
+/** A reply written and sent, its answer held back, as the Inbox holds it for MacBook: its key is `replyKey`. */
+async function replyHeld(words: string) {
+  const el = await render();
+  const reply = [...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement;
+  await act(async () => reply.click());
+  await settle();
+  const text = el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement;
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, words);
+    text.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await settle();
+  await act(async () => ([...el.querySelectorAll('section.ib-pane button')].find((b) => b.textContent?.trim() === 'Send') as HTMLButtonElement).click());
+  await until(() => replies === 1, 'the reply');
+  return el;
+}
+
+test.skipIf(!hasDom)('a held reply in "Only the questions" says what it waits for; gone from the held writes, it no longer says so', async () => {
+  changed = () => new Promise<void>(() => {});
+  const words = 'Ship the ledger fix.';
+  const el = await replyHeld(words);
+  const entry = { ...held(replyKey), route: `messages/${M1}/reply`, words, thread: M1 };
+  act(() => draw([entry]));
+  await settle();
+  const times = (what: string) => el.querySelector('section.ib-pane')!.textContent!.split(what).length - 1;
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-questions-only-switch]')!.click());
+  await settle();
+  expect([times('Will send when MacBook is back'), times('Sending…')]).toEqual([1, 0]);
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-questions-only-switch]')!.click());
+  await settle();
+  expect([times(words), times('Will send when MacBook is back')]).toEqual([1, 1]);
+  // Delivered, and the held writes read again before the thread is: the words stay, the old line does not.
+  act(() => draw([]));
+  await settle();
+  expect([times(words), times('Will send when MacBook is back')]).toEqual([1, 0]);
+});
+
+/** The thread closed, and opened again. */
+async function closeAndOpen(outbox: OutboxView[]) {
+  act(() => root?.unmount());
+  host?.remove();
+  return render(outbox);
+}
+
+test.skipIf(!hasDom)('a held reply refused and dismissed elsewhere while its thread was closed does not stay looking sent', async () => {
+  changed = () => new Promise<void>(() => {});
+  const words = 'Ship the ledger fix.';
+  await replyHeld(words);
+  act(() => draw([{ ...held(replyKey), route: `messages/${M1}/reply`, words, thread: M1 }]));
+  await settle();
+  const el = await closeAndOpen([]);
+  for (let i = 0; i < 70 && el.querySelector('article[data-sending]'); i += 1) await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+  expect(el.querySelectorAll('article[data-sending]').length).toBe(0);
+}, 10_000);
+
+test.skipIf(!hasDom)('a held reply this thread never saw in the held writes, refused and dismissed while it was closed, goes too', async () => {
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await inner(input, init);
+    if (!String(input).endsWith('/reply')) return response;
+    return Response.json({ outbox: { ...held(replyKey), route: `messages/${M1}/reply`, thread: M1 }, machine: MACBOOK }, { status: 202 });
+  }) as typeof fetch;
+  await replyHeld('Ship the ledger fix.');
+  await settle();
+  const el = await closeAndOpen([]);
+  for (let i = 0; i < 70 && el.querySelector('article[data-sending]'); i += 1) await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
+  expect(el.querySelectorAll('article[data-sending]').length).toBe(0);
+}, 10_000);
+
+test.skipIf(!hasDom)('a reply to a computer that sleeps says, as its held line, that it goes when the computer is back; a screen reader hears it', async () => {
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = await inner(input, init);
+    if (!String(input).endsWith('/reply')) return response;
+    return Response.json({ outbox: { ...held(replyKey), route: `messages/${M1}/reply`, thread: M1 }, machine: MACBOOK }, { status: 202 });
+  }) as typeof fetch;
+  await replyHeld('Ship the ledger fix.');
+  await settle();
+  const line = document.querySelector('article[data-sending] [data-outbox-line]');
+  expect([line?.textContent, line?.querySelector('svg') !== null]).toEqual(['Will send when MacBook is back', true]);
+  await act(async () => void (await new Promise((done) => setTimeout(done, 60))));
+  expect(document.querySelector('[data-fold-live]')?.textContent).toBe('Will send when MacBook is back');
+});
+
+test.skipIf(!hasDom)('a delivered reply stays visible when the linked thread takes longer than five seconds to arrive', async () => {
+  const inner = globalThis.fetch;
+  const words = 'Send the release notes.';
+  const entry = () => ({ ...held(replyKey), route: `messages/${M1}/reply`, thread: M1, words });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (replyKey && String(input).endsWith('/outbox/' + replyKey)) {
+      return Response.json({ entry: { ...entry(), state: 'delivered', answer: { reply: { id: 'msg_reply' } } } });
+    }
+    const response = await inner(input, init);
+    if (!String(input).endsWith('/reply')) return response;
+    return Response.json({ outbox: entry(), machine: MACBOOK }, { status: 202 });
+  }) as typeof fetch;
+  const el = await replyHeld(words);
+  act(() => draw([entry()]));
+  await settle();
+  // The stream's outbox frame arrived first. The whole list now has no waiting
+  // writes or notices. The read of the linked thread is still on the wire.
+  act(() => draw([]));
+  await act(async () => void (await new Promise(done => setTimeout(done, 5500))));
+  expect(el.querySelector('article[data-sending] .ib-body')?.textContent).toContain(words);
+}, 12_000);
+
+test.skipIf(!hasDom)('back in a linked computer\'s thread while it still answers the Send: the Send is on its way there too, so it cannot go twice', async () => {
+  const inner = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const response = inner(input, init);
+    if (String(input).endsWith('/reply')) await new Promise(() => {});
+    return response;
+  }) as typeof fetch;
+  const words = 'Ship the ledger fix.';
+  await replyHeld(words);
+  // The held writes list it as soon as it is asked for, before its answer.
+  const entry = { ...held(replyKey, 'sending'), route: `messages/${M1}/reply`, words, thread: M1 };
+  act(() => draw([entry]));
+  await settle();
+  const el = await closeAndOpen([entry]);
+  await act(async () => ([...el.querySelectorAll('section.ib-pane .ib-pfoot button')].find((b) => b.textContent?.trim() === 'Reply') as HTMLButtonElement | undefined)?.click());
+  await settle();
+  // The box is for the next reply (one can be written while another goes): never the words on their way, which show once above it.
+  expect(el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')?.value ?? '').toBe('');
+  expect([...el.querySelectorAll('article[data-sending]')].map((sent) => sent.textContent?.split(words).length)).toEqual([2]);
+  expect(replies).toBe(1);
 });

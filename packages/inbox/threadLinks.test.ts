@@ -73,6 +73,27 @@ describe('what the message draws as a link', () => {
     expect(hostOf()).toEqual(['github.com']);
     expect(hostOf('gitlab.example.com')).toEqual(['gitlab.example.com']);
   });
+  test("a GitLab project's !12 and group/sub/project!12 are its merge requests, on its own host; nowhere else", () => {
+    const gitlab = { display: 'harbor-group/harbor', host: 'gitlab.harbor.dev' };
+    const body = 'Merged !12 and harbor-group/infra/fern-api!6 (!13). Not wow!14, `!15`, !important, ![!16](a.png).';
+    expect(hrefs(body, gitlab)).toEqual([
+      'https://gitlab.harbor.dev/harbor-group/harbor/-/merge_requests/12',
+      'https://gitlab.harbor.dev/harbor-group/infra/fern-api/-/merge_requests/6',
+      'https://gitlab.harbor.dev/harbor-group/harbor/-/merge_requests/13',
+    ]);
+    expect(hrefs(body, repo)).toEqual([]);
+    expect(hrefs(body)).toEqual([]);
+    // No repo, even with most projects on a GitLab (defaultRefHost.ts): the `!` forms need a real GitLab project.
+    const noRepo = 'Merged !12 and harbor-group/harbor!45, see harbor-group/harbor#7.';
+    expect(linksOfBody(noRepo, null, 'gitlab.harbor.dev').map((l) => l.href)).toEqual(['https://gitlab.harbor.dev/harbor-group/harbor/-/issues/7']);
+    expect(threadLinks([{ id: 'nr', body: noRepo }], null, 'gitlab.harbor.dev').repos.map((r) => r.links.map((l) => l.text))).toEqual([['#7']]);
+    // The list names them as GitLab does, in their own projects.
+    const { repos } = threadLinks([{ id: 'mr', body }], gitlab);
+    expect(repos.map((r) => [r.host, r.path, r.links.map((l) => [l.kind, l.text])])).toEqual([
+      ['gitlab.harbor.dev', 'harbor-group/harbor', [['pull', '!12'], ['pull', '!13']]],
+      ['gitlab.harbor.dev', 'harbor-group/infra/fern-api', [['pull', '!6']]],
+    ]);
+  });
 });
 
 describe('the list', () => {
@@ -156,6 +177,27 @@ describe('the list', () => {
     expect(others.map((l) => l.tail)).toEqual(['github.com.evil.example', 'github.com-evil.example', 'git.acme.dev', 'github.com', 'gist.github.com']);
     expect(others[3]!.platform).toBe('github');
     expect(others[0]!.platform).toBeNull();
+  });
+
+  test('Bitbucket Cloud: a pull request and its diff are one row named #N; its own pages and a look-alike are plain sites', () => {
+    const { repos, others } = one(
+      [
+        '[Retry invoices](https://bitbucket.org/acme/billing/pull-requests/7)',
+        'https://bitbucket.org/acme/billing/pull-requests/7/diff',
+        'https://bitbucket.org/acme/billing/commits/3f2a1bc9d8e7f6a5b4c3d2e1f0a9b8c7d6e5f4a3',
+        'https://bitbucket.org/account/settings',
+        'https://bitbucket.org.evil.example/acme/billing/pull-requests/8',
+      ].join(' '),
+    );
+    expect(repos.map((r) => [r.host, r.path, r.platform])).toEqual([['bitbucket.org', 'acme/billing', 'bitbucket']]);
+    expect(repos[0]!.links.map((l) => [l.kind, l.lead, l.text])).toEqual([
+      ['pull', '#7', 'Retry invoices'],
+      ['commit', null, '3f2a1bc'],
+    ]);
+    expect(others.map((l) => [l.tail, l.platform])).toEqual([
+      ['bitbucket.org', 'bitbucket'],
+      ['bitbucket.org.evil.example', null],
+    ]);
   });
 
   test("a site's name is its real host, whatever the words say", () => {

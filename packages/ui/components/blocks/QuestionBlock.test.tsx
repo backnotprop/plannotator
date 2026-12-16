@@ -22,6 +22,7 @@ import { plainTextPasteInsertion } from '../../utils/pasteInsert';
 import { buildQuestionPanelRows, collectQuestionAnswers, upsertQuestionAnswerAnnotation } from '../../utils/questionAnswers';
 import { BlockRenderer } from '../BlockRenderer';
 import type { QuestionBlockProps } from './QuestionBlock';
+import { expectFocusOn } from '../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -283,8 +284,7 @@ describe('QuestionBlock', () => {
     await click(accept);
     const first = cards(el)[1].querySelector<HTMLInputElement>('input:checked')!;
     expect(first.closest('label')!.textContent).toContain('Dot');
-    // Compared as a boolean: printing a DOM node on failure crashes bun.
-    expect(document.activeElement === first).toBe(true);
+    expectFocusOn(first, 'the first checked choice');
     await act(async () => root!.unmount());
     host!.remove();
 
@@ -294,7 +294,7 @@ describe('QuestionBlock', () => {
     await click(use);
     // The agent's own answer is a row of the list: its control takes focus.
     const row = cards(suggested)[0].querySelector<HTMLInputElement>('label[data-question-suggested] input')!;
-    expect(document.activeElement === row).toBe(true);
+    expectFocusOn(row, "the agent's own answer");
     expect(row.checked).toBe(true);
   });
 

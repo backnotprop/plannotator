@@ -1,22 +1,26 @@
 import { afterEach, describe, expect, setDefaultTimeout, test } from 'bun:test'
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   inboxClaimArgv,
-  inboxProjectDirArgv,
   inboxReleaseArgv,
   TRANSCRIPT_CONTINUED_IN_SCRIPT,
   TRANSCRIPT_FORKED_FROM_SCRIPT,
+  TRANSCRIPT_HANDED_WATCH_SCRIPT,
   TRANSCRIPT_TITLE_SCRIPT,
+  transcriptFolderHandoversOf,
+  transcriptFolderPassOf,
   transcriptForkedFromOf,
-  transcriptHandoversOf,
+  transcriptScanInputOf,
   transcriptTitleOf,
 } from './inbox'
+import type { TranscriptScanFile } from './inbox'
 import {
   aliveArgv,
   CLAIM_EXIT,
   claimArgv,
+  cliArgvFor,
   cleanupArgv,
   DEBUG_LOG_MAX_BYTES,
   debugAppendArgv,
@@ -32,10 +36,35 @@ import {
   stopArgv,
   waitArgv,
 } from './launch'
+import { gitBashShell } from './git-bash'
 import { encodePowerShell, powerShellScript, powerShellShell } from './powershell'
 import { POSIX_SHELL, resolveShell, shellArgv, useShell, type ShellHost } from './shell'
 
 describe('the PowerShell shell, on any host', () => {
+  test("a typed Windows path with an apostrophe reaches the CLI whole, through PowerShell and through Git Bash", () => {
+    const path = "C:\\Users\\Administrator\\O'Brien [x]\\{a,b}\\plan.md"
+    const dir = 'C:\\Users\\Administrator\\.plannotator\\claude-code-mod\\s\\1'
+    for (const shell of [powerShellShell('C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe'), gitBashShell('C:\\Program Files\\Git\\bin\\bash.exe')]) {
+      useShell(shell)
+      try {
+        // Bare, the apostrophe opens nothing; quoted, the space and brackets stay too.
+        expect(cliArgvFor('annotate', "C:\\Users\\Administrator\\O'Brien\\plan.md --gate")).toEqual(['plannotator', 'annotate', "C:\\Users\\Administrator\\O'Brien\\plan.md", '--gate'])
+        const cli = cliArgvFor('annotate', `"${path}" --gate`)
+        expect(cli).toEqual(['plannotator', 'annotate', path, '--gate'])
+        const argv = launchArgv(dir, cli)
+        if (shell.name === 'sh') expect(argv.slice(-4)).toEqual(cli)
+        else {
+          // PowerShell reads each argument back from its own base64, so no quote in it is ever PowerShell syntax.
+          const script = Buffer.from(argv.at(-1)!, 'base64').toString('utf16le')
+          const encoded = [...script.matchAll(/\(Read-Argument '([^']*)'\)/g)].map((m) => Buffer.from(m[1]!, 'base64').toString('utf16le'))
+          expect(encoded).toEqual([dir, ...cli])
+        }
+      } finally {
+        useShell(POSIX_SHELL)
+      }
+    }
+  })
+
   test('-EncodedCommand is UTF-16LE base64, non-ASCII and surrogate pairs included', () => {
     for (const text of ['', 'a', 'ab', 'abc', "Write-Output 'é ✓ 😀'", 'C:\\Users\\Zoë\\repo']) {
       expect(encodePowerShell(text)).toBe(Buffer.from(text, 'utf16le').toString('base64'))
@@ -332,23 +361,58 @@ describe.skipIf(!POWERSHELL || !existsSync(POWERSHELL))('the PowerShell twins of
     mkdirSync(dir)
     const handover = (from: string, to: string) => `${JSON.stringify({ type: 'continued-in', sessionId: from, continuedInSessionId: to })}\n`
     writeFileSync(join(dir, 's1.jsonl'), `{"type":"user","sessionId":"s1"}\n${handover('s1', 's2')}{"type":"custom-title","customTitle":"T"}\n`)
-    // A real turn after the record does not undo it.
+    // A real turn after the record does not undo it; the read says it follows (the person went back there).
     writeFileSync(join(dir, 's3.jsonl'), `${handover('s3', 's5')}{"type":"assistant","sessionId":"s3"}\n`)
     writeFileSync(join(dir, 's2.jsonl'), '{"type":"user","sessionId":"s2"}\n')
     writeFileSync(join(dir, 'notes.txt'), handover('s4', 's2'))
-    const result = run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [dir, '4096', '50']))
-    expect(result.code).toBe(0)
-    expect(transcriptHandoversOf(result.out).sort((a, b) => a.from.localeCompare(b.from))).toEqual([{ from: 's1', to: 's2' }, { from: 's3', to: 's5' }])
-    expect(run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [join(scratch(), 'missing'), '4096', '50']))).toMatchObject({ code: 0, out: '' })
+    const look = (folder: string, known: Map<string, TranscriptScanFile>) => {
+      const result = run(shellArgv('transcript-continued-in', TRANSCRIPT_CONTINUED_IN_SCRIPT, 'sh', [folder, '4096', '50', String(1 << 30), '30']), transcriptScanInputOf(known))
+      expect(result.code).toBe(0)
+      const pass = transcriptFolderPassOf(result.out, known)
+      expect(pass.complete).toBe(true)
+      return { ...pass, found: transcriptFolderHandoversOf(pass.files, pass.order, 4096).sort((a, b) => a.from.localeCompare(b.from)) }
+    }
+    const first = look(dir, new Map())
+    expect(first.found).toEqual([{ from: 's1', to: 's2' }, { from: 's3', to: 's5', wentBack: true }])
+    // Nothing changed: nothing read. One file grew: only its new bytes, and a turn there marks its record.
+    expect(look(dir, first.files).spent).toBe(0)
+    appendFileSync(join(dir, 's1.jsonl'), '{"type":"assistant","sessionId":"s1"}\n')
+    const grown = look(dir, first.files)
+    expect(grown.spent).toBe('{"type":"assistant","sessionId":"s1"}\n'.length)
+    expect(grown.found).toEqual([{ from: 's1', to: 's2', wentBack: true }, { from: 's3', to: 's5', wentBack: true }])
+    // Cut and written again past its old size: read whole, and the old record is gone.
+    writeFileSync(join(dir, 's1.jsonl'), `{"type":"user","sessionId":"s1"}\n${handover('s1', 's9')}${'{"type":"system"}\n'.repeat(4)}`)
+    expect(look(dir, grown.files).found).toEqual([{ from: 's1', to: 's9' }, { from: 's3', to: 's5', wentBack: true }])
+    expect(look(join(scratch(), 'missing'), new Map())).toMatchObject({ order: [], found: [] })
+    // A byte order mark and CRLF lines: offsets stay byte offsets. A record on a last line with no newline counts, and
+    // the file read on from there after it grew finds the turn after it.
+    const crlf = join(scratch(), 'crlf')
+    mkdirSync(crlf)
+    const record = JSON.stringify({ type: 'continued-in', sessionId: 's6', continuedInSessionId: 's7' })
+    const text = `﻿{"type":"user","sessionId":"s6"}\r\n{"type":"system"}\r\n${record}`
+    writeFileSync(join(crlf, 's6.jsonl'), text)
+    const once = look(crlf, new Map())
+    expect(once.found).toEqual([{ from: 's6', to: 's7' }])
+    expect(once.files.get('s6.jsonl')?.records.map((r) => r.offset)).toEqual([Buffer.byteLength(text) - Buffer.byteLength(record)])
+    appendFileSync(join(crlf, 's6.jsonl'), '\r\n{"type":"assistant","sessionId":"s6"}\r\n')
+    expect(look(crlf, once.files).found).toEqual([{ from: 's6', to: 's7', wentBack: true }])
   })
 
-  test('the project folder: absolute, relative or missing, as a path Windows opens', () => {
+  test("transcript handed-watch: one old transcript's last bytes or its appended bytes, read as the POSIX script's", () => {
     ps()
-    const dir = scratch()
-    mkdirSync(join(dir, 'sub'))
-    expect(run(inboxProjectDirArgv(tmpdir(), dir))).toMatchObject({ code: 0, out: `${dir}\n` })
-    expect(run(inboxProjectDirArgv(dir, 'sub'))).toMatchObject({ code: 0, out: `${join(dir, 'sub')}\n` })
-    expect(run(inboxProjectDirArgv(dir, 'missing')).code).toBe(3)
+    const file = join(scratch(), 's1.jsonl')
+    const record = JSON.stringify({ type: 'continued-in', sessionId: 's1', continuedInSessionId: 's2' })
+    const head = `{"type":"user","sessionId":"s1"}\n${record}\n`
+    writeFileSync(file, `${head}{"type":"custom-title","customTitle":"T"}\n`)
+    const watch = (from: string) => run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [file, from]))
+    // The last bytes: the turn before the record is seen, but none follows it.
+    expect(watch('4096')).toMatchObject({ code: 0, out: `turn-seen\n${record}\n` })
+    // Only what comes after the record (1-based): bookkeeping, then a real turn.
+    expect(watch(`+${head.length + 1}`)).toMatchObject({ code: 0, out: '' })
+    writeFileSync(file, `${head}{"type":"custom-title","customTitle":"T"}\n{"type":"assistant","sessionId":"s1"}\n`)
+    expect(watch(`+${head.length + 1}`)).toMatchObject({ code: 0, out: 'turn-seen\n' })
+    expect(watch('4096')).toMatchObject({ code: 0, out: `turn-seen\nturn-after\n${record}\n` })
+    expect(run(shellArgv('transcript-handed-watch', TRANSCRIPT_HANDED_WATCH_SCRIPT, 'sh', [join(scratch(), 'missing.jsonl'), '4096']))).toMatchObject({ code: 0, out: '' })
   })
 
   // PowerShell reads ‘ ’ ‚ ‛ as single quotes too, so an argument holding one
@@ -357,12 +421,12 @@ describe.skipIf(!POWERSHELL || !existsSync(POWERSHELL))('the PowerShell twins of
     ps()
     const dir = scratch()
     for (const quote of ["'", '‘', '’', '‚', '‛']) {
-      const attack = `x${quote}) ; Write-Line PWNED ; $z = @(${quote}y`
-      expect(run(inboxProjectDirArgv(dir, attack))).toMatchObject({ code: 3, out: '' })
+      const attack = join(dir, `x${quote}) ; Write-Line PWNED ; $z = @(${quote}y`)
+      expect(run(privateDirArgv(attack)).out).not.toContain('PWNED')
+      expect(existsSync(attack)).toBe(true)
     }
     const named = join(dir, 'Max’s notes')
     expect(run(privateDirArgv(named)).code).toBe(0)
     expect(existsSync(named)).toBe(true)
-    expect(run(inboxProjectDirArgv(dir, 'Max’s notes'))).toMatchObject({ code: 0, out: `${named}\n` })
   })
 })

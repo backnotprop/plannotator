@@ -1,4 +1,5 @@
 import { generateId } from '../utils/generateId';
+import { countToolbarAction } from '../utils/usageCount';
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { collectDocumentImages, ImageLightbox, type LightboxImage, type LightboxRegionComments } from './ImageLightbox';
@@ -6,25 +7,31 @@ import { imageReferenceIndex, imageSourceLine, regionOf } from './ImageRegions';
 import { AnnotationType, type Block, type Annotation, type EditorMode, type InputMethod, type ImageAttachment, type ActionsLabelMode, type HostDraft } from '../types';
 import { applyHighlight, codeBlockClassName, onCodeHighlightSwap } from '../utils/codeHighlight';
 import { paintCodeBlockMark } from '../utils/codeBlockMark';
+import { documentOpenInLine } from '../utils/openInLine';
 import { useFenceTheme } from '../hooks/useFenceTheme';
-import { computeListIndices, groupBlocks, selectionSourceLines, type Frontmatter, type FrontmatterValue } from '../utils/parser';
+import { computeListIndices, extractFrontmatter, groupBlocks, selectionSourceLines, type Frontmatter, type FrontmatterValue } from '../utils/parser';
 import { buildHeadingSlugMap } from '../utils/slugify';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { getRichCopyEnabled } from '../utils/richCopyPolicy';
 import { BlockRenderer } from './BlockRenderer';
+import { FootnoteList, FootnoteProvider, useFootnotes } from './footnotes/Footnotes';
+import { sourceLineAttrs } from '../utils/sourceLineAttrs';
 import { BELOW_TITLE_SLOT_MARKER } from '../utils/belowTitleSlot';
-import { indexQuestionBlocks, type IndexedQuestion, type ParsedQuestion, type QuestionAnswer } from '@plannotator/core/question-block';
+import { indexQuestionBlocks, isQuestionDirectiveKind, type IndexedQuestion, type ParsedQuestion, type QuestionAnswer } from '@plannotator/core/question-block';
 import { diagramTargetText, type DiagramAnchor } from '@plannotator/core/diagram-anchor';
-import type { QuestionBlockProps } from './blocks/QuestionBlock';
+import type { QuestionAcceptBehavior, QuestionBlockProps } from './blocks/QuestionBlock';
 import { resolveQuestionAnswers } from '../utils/questionAnswers';
 import { CodeBlock } from './blocks/CodeBlock';
 import { TableBlock } from './blocks/TableBlock';
 import { TableToolbar } from './blocks/TableToolbar';
 import { TablePopout } from './blocks/TablePopout';
+import { useTablePopoutMarks } from './blocks/tablePopoutMarks';
 import { CodePathValidationContext } from './CodePathValidationContext';
 import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
+import { RefUserLinksContext } from './InlineMarkdown';
 import { useValidatedCodePaths } from '../hooks/useValidatedCodePaths';
 import { AnnotationToolbar } from './AnnotationToolbar';
+import { TouchSelectionToolbar } from './TouchSelectionToolbar';
 import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
 
 /**
@@ -40,6 +47,8 @@ import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
  */
 const MermaidBlock = lazy(async () => ({ default: (await import('./MermaidBlock')).MermaidBlock }));
 const GraphvizBlock = lazy(async () => ({ default: (await import('./GraphvizBlock')).GraphvizBlock }));
+/** A whole `.excalidraw` file, drawn only where a host registered its drawing (`utils/excalidraw`). */
+const ExcalidrawBlock = lazy(async () => ({ default: (await import('./ExcalidrawBlock')).ExcalidrawBlock }));
 /** ```html and ```svg fences drawn, for a host that opts in (`htmlEmbeds`); loaded only then. */
 const HtmlEmbedBlock = lazy(async () => ({ default: (await import('./html-embed/HtmlEmbedBlock')).HtmlEmbedBlock }));
 const SvgFenceBlock = lazy(async () => ({ default: (await import('./html-embed/SvgFenceBlock')).SvgFenceBlock }));
@@ -73,14 +82,19 @@ class ToolbarErrorBoundary extends React.Component<
 }
 
 import { CommentPopover, hasCommentDraft, type CommentAskAIHandler } from './CommentPopover';
-import { TaterSpriteSitting } from './TaterSpriteSitting';
+import { TaterSittingSlot } from './TaterSpriteSlots';
 import { AttachmentsButton } from './AttachmentsButton';
 import { MessagesIcon } from './icons/MessagesIcon';
 import { DiagramAnchorClaims, DiagramAnchorClaimsContext } from './diagram/anchorClaims';
 import { DiagramBlockPending } from './diagram/DiagramPending';
 import type { DiagramReopenRequest } from './diagram/reopen';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
-import { isGraphvizLanguage, isMermaidLanguage } from './diagramLanguages';
+import { NativeDiagramBlockContext } from './diagram/nativeDiagramEnabled';
+import type { NativeDiagramFileReference } from './diagram/nativeDiagramDrawing';
+import type { NativeDiagramBlockPartAction } from './diagram/NativeDiagramBlock';
+import { nativeDiagramSpecId, type NativeDiagramFence } from './diagram/nativeDiagramSpecId';
+import { isExcalidrawLanguage, isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
+import { excalidrawDrawingsOn } from '../utils/excalidraw';
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
 import type { HtmlEmbedHost } from './html-embed/HtmlEmbedBlock';
 import { getIdentity } from '../utils/identity';
@@ -93,7 +107,8 @@ import { PinpointOverlay } from './PinpointOverlay';
 import { usePinpoint } from '../hooks/usePinpoint';
 import { useClickWord } from '../hooks/useClickWord';
 import { getClickAWord } from '../utils/clickAWordPolicy';
-import { rangeInsideExcluded, useAnnotationHighlighter, type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/useAnnotationHighlighter';
+import { type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/useAnnotationHighlighter';
+import { pickAnnotationHighlighter } from '../hooks/pickAnnotationHighlighter';
 import { getVisibleCommentDrafts } from '../utils/commentCardPolicy';
 import { shelveCommentDraft, shelvedCommentDrafts } from '../utils/commentDraftShelf';
 import { CommentDraftBadges } from './CommentDraftBadges';
@@ -109,10 +124,13 @@ import {
 import { decodeAnchorHash } from '../utils/anchors';
 import { VimModeOverlay } from './VimModeOverlay';
 import { AnnotationToolstrip } from './AnnotationToolstrip';
+import { globalCommentLabel, hasGlobalCommentLabel } from '../utils/globalCommentLabels';
 import {
   resolveCompactHeaderGeometry,
   snapCompactHeaderWidth,
 } from './compactHeaderLayout';
+
+const asksQuestion = (block: Block): boolean => block.type === 'directive' && isQuestionDirectiveKind(block.directiveKind || 'note');
 
 /** Typed controls required for Viewer's opt-in, in-flow annotation header. */
 export interface ViewerAnnotationHeaderConfig {
@@ -146,7 +164,7 @@ export interface ViewerProps {
    * `sideButton`: an icon-only button with the host's glyph and tooltip).
    * Absent → the two bubbles and the word "Side": unchanged.
    */
-  sideButton?: { icon?: React.ReactNode; label: string };
+  sideButton?: { icon?: React.ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /**
    * Whether the package's quick labels are offered on the selection toolbars
    * (default true). `false` hides the Zap picker and the Alt+digit label
@@ -185,8 +203,16 @@ export interface ViewerProps {
    * badge `repoInfo` also draws (a host that renders many small documents,
    * such as the Inbox's messages). Wins over `repoInfo` for links only;
    * `null` and absent both fall back to `repoInfo`, as before.
+   * `users: false` leaves every `@name` unlinked (drawn as with no repo
+   * known) while `#123`, `!45` and `owner/repo#7` still link; absent or
+   * true, `@name` links to the host's user page as before.
    */
-  refRepo?: { display: string; host?: string } | null;
+  refRepo?: { display: string; host?: string; users?: boolean } | null;
+  /**
+   * How each bare `@name` links, decided by the host, repo or not: the link, or null for none (drawn as with no repo
+   * known). Wins over `refRepo.users`. Absent: as `refRepo.users` says. The Inbox's messages pass one per author.
+   */
+  refUserLink?: ((handle: string) => string | null) | null;
   stickyActions?: boolean;
   /**
    * Render compact annotation controls and the existing document actions in
@@ -208,6 +234,70 @@ export interface ViewerProps {
   fillHeight?: boolean;
   onOpenLinkedDoc?: (path: string) => void;
   onOpenCodeFile?: (path: string) => void;
+  /** A host with a diagram-specific question action, such as an Inbox thread's Side. */
+  onAskDiagramAI?: CommentAskAIHandler;
+  /**
+   * Opt-in: a host's own actions on a native diagram's part, in its card after Comment (an Inbox thread's Reply that
+   * quotes the part). With them the document's Ask AI is not offered on the diagram; `onAskDiagramAI` still is.
+   */
+  diagramPartActions?: readonly NativeDiagramBlockPartAction[];
+  /**
+   * Opt-in: a native diagram on the page is a poster, one clean picture that opens the drawing large on a press,
+   * where all of its work happens (`NativeDiagramBlock`'s `poster`). Absent: the interactive frame, as before.
+   */
+  nativeDiagramPoster?: boolean;
+  /** Opt-in: a native diagram part's card is a small popover (`NativeDiagramBlock`'s `compactCard`). Absent: as before. */
+  nativeDiagramCompactCard?: boolean;
+  /** Opt-out: `false` keeps the page still when a Mermaid or Graphviz diagram's comment is selected (`DiagramBlock`'s `scrollOnSelect`). Absent: it scrolls into view, as before. */
+  diagramScrollOnSelect?: boolean;
+  /** Opens a diagram's repository-relative source reference in this document's host. */
+  expandedDiagramEdition?: React.ReactNode;
+  renderExpandedDiagramFile?: (ref: NativeDiagramFileReference, close: () => void) => React.ReactNode;
+  onOpenDiagramFile?: (ref: NativeDiagramFileReference) => void;
+  /**
+   * Opt-in, native diagram review (`NativeDiagramProvider`): who shows comments on a `plannotator-diagram` fence.
+   * `'frame'` (absent): a saved comment's note, with Edit, and the comment editor open inside the drawing.
+   * `'host'`: no note and no comment editor ever opens in the drawing. A pin press selects the comment
+   * (`onSelectAnnotation(id)`), and a `selectedAnnotationId` lights its pin and part and pans to it. A new
+   * comment goes to `onHostDraft`, else `onNativeDiagramHostDraft` (a part's Comment; without either there is no
+   * Comment); the part stays
+   * lit until the host calls the draft's `cancel` or the drafted annotation arrives in `annotations`.
+   */
+  nativeDiagramNotes?: 'frame' | 'host';
+  /**
+   * Opt-in, native diagram review: called at most once an animation frame after a fence's comment pins move
+   * (pan, zoom, a fit, the drawing laid out again, a resize, a pin added or gone), with the fence's block id and
+   * which drawing: `'inline'` on the page, `'popout'` opened large. Also `'inline'` when the pop-out closes.
+   * Find a comment's pin with `nativeDiagramPinInContainer`.
+   */
+  onNativeDiagramPinsMove?: (blockId: string, view: 'inline' | 'popout') => void;
+  /**
+   * Opt-in, native diagram review: which fence a native diagram comment belongs to. Called once per comment whose
+   * `diagramAnchor.family` is `'plannotator-diagram'`, with the comment, its stored anchor and `blockId`, and the
+   * page's native fences in document order (`specId`: the JSON's `id`, undefined when it does not parse). Return
+   * a `blockId` from that list, or undefined for none: such a comment is drawn nowhere and reported unanchored
+   * through `onRestoreReport`. One answer per comment, so a comment is never on two fences. Absent: the fence
+   * whose id is the comment's `blockId`.
+   */
+  nativeDiagramMatch?: (
+    comment: { annotation: Annotation; anchor: DiagramAnchor; blockId: string },
+    blocks: readonly NativeDiagramFence[],
+  ) => string | undefined;
+  /** Opt-in, native diagram review: where a fence's pop-out portals (a host theme scoped to an ancestor). Absent: `document.body`. */
+  nativeDiagramPopoutContainer?: HTMLElement | null;
+  /**
+   * Opt-in, native diagram review: the host's own column beside the drawing in a fence's pop-out (right of the
+   * canvas, under it in a narrow window, with its own scroll), for example its comment cards with
+   * `nativeDiagramNotes: 'host'`. `close` closes the pop-out. Absent, or null returned: the pop-out as before.
+   */
+  renderNativeDiagramAside?: (ctx: { blockId: string; specId?: string; close: () => void }) => React.ReactNode;
+  /**
+   * Opt-in, native diagram review with `nativeDiagramNotes: 'host'`: host drafts for native diagram parts only.
+   * A part offers Comment and hands its draft here (the draft `onHostDraft` would get), while the Viewer's own
+   * comment box and every other path stay as with no `onHostDraft`. Ignored when `onHostDraft` is set (that one
+   * gets every draft, as before), with `'frame'` notes, and when authoring is off (`commentsReadOnly` included).
+   */
+  onNativeDiagramHostDraft?: (draft: HostDraft | null) => void;
   /**
    * Opt-in host capability: decide what a link to a local path does
    * (`[the mock](mock.html)`, markdown and raw-HTML `<a href>` alike; never
@@ -238,9 +328,16 @@ export interface ViewerProps {
    * its box. Absent or false: the lightbox is unchanged.
    */
   imageRegionComments?: boolean;
+  /** With `imageRegionComments`: false turns off making picture comments
+   *  alone (no Move | Region switch, a drag on the picture draws nothing);
+   *  the boxes and the drawer's list still show and can be picked, and the
+   *  rest of the page (marks on words, the selection toolbar, Copy, the
+   *  header) is unchanged. It never turns creating on under `readOnly` or
+   *  `answerOnly`. Absent or true: as before (`!readOnly && !answerOnly`). */
+  imageRegionCreate?: boolean;
   /** Delete and edit from the lightbox's drawer of region comments (with
    *  `imageRegionComments`). Absent: the drawer's cards are read-only. */
-  onDeleteAnnotation?: (id: string) => void;
+  onDeleteAnnotation?: (id: string) => void | boolean | Promise<void | boolean>;
   onEditAnnotation?: (id: string, updates: Partial<Annotation>) => void;
   /** Directory the active document lives in — used by the code-path validator
    *  so out-of-tree relative references (e.g. `../foo.ts` in a linked doc)
@@ -271,6 +368,10 @@ export interface ViewerProps {
    * callers that don't measure plan-area width.
    */
   actionsLabelMode?: ActionsLabelMode;
+  /** Opt-in: leave out the Global comment and Copy buttons, for a host that
+   *  offers its own (`ViewerHandle.openGlobalComment` / `copyDocument` still
+   *  work). Nothing else changes. Absent → unchanged. */
+  hideDocumentActions?: boolean;
   archiveInfo?: { status: 'approved' | 'denied' | 'unknown'; timestamp: string; title: string } | null;
   /** Source attribution for HTML/URL annotations (e.g. URL or filename) */
   sourceInfo?: string;
@@ -299,6 +400,9 @@ export interface ViewerProps {
    *  `parseQuestionAnswer` are ignored. Absent: answers come from the
    *  annotations carrying `questionAnswer` (Plannotator's own path). */
   questionAnswers?: ReadonlyMap<string, QuestionAnswer> | Readonly<Record<string, QuestionAnswer>>;
+  /** Draw only the question card with this key (the Inbox's decision mode): its key and number are still read from
+   *  the whole document, every other block is left out. Absent: the whole document. */
+  onlyQuestionKey?: string;
   /** Explicit save mode for question cards: edits stay a draft in the card,
    *  which shows Save answer and Cancel (and no Skip); Save calls this with
    *  the question's key and the answer, or null when the draft is empty. Return
@@ -348,6 +452,14 @@ export interface ViewerProps {
    *  `QuestionBlock`). Default false: each line shows as text, as before
    *  (today's card). The Plannotator Inbox passes true. */
   questionOptionLines?: boolean;
+  /** Whether `:::question` cards read change lines (core
+   *  `ParseQuestionBlockOptions.changeLines`): `Where:`, `Before:`, `After:`
+   *  and `Source:` at the block's indent, and `Before:` / `After:` under a
+   *  `- [ ]` choice. The card then draws the Where with a pin, each place's
+   *  Now / After, and each choice's own version (see `QuestionChange`).
+   *  Default false: each line shows as text, as before (today's card). The
+   *  Plannotator Inbox passes true. */
+  questionChangeLines?: boolean;
   /** Host content right after a question's choices (the Plannotator Inbox's
    *  "Try prototype" tab; see `QuestionBlock` `renderAfterChoices`). Absent:
    *  today's card. */
@@ -367,6 +479,14 @@ export interface ViewerProps {
    *  when the host knows it before the picture loads (see `QuestionBlock`
    *  `pictureSize`). Absent: unknown, and nothing changes. */
   questionPictureSize?: (url: string) => { width: number; height: number } | null;
+  /** Accept recommended, gentler: steps aside while a card field has focus, keeps
+   *  Other… words, tells the host so it can offer Undo (see `QuestionBlock`
+   *  `acceptBehavior`). Absent: today's button. */
+  questionAcceptBehavior?: QuestionAcceptBehavior;
+  /** The Inbox's flat fact rows and recommendation under the choice. */
+  questionLayout?: QuestionBlockProps['layout'];
+  /** The one-tap question card (see `QuestionBlock` `compact`). Absent: today's card. */
+  questionCompact?: QuestionBlockProps['compact'];
   /** Makes a question's "Records a decision" tag a toggle button
    *  (`aria-pressed`); a click calls this with the question's key and the
    *  next state, which the host stores and returns from
@@ -414,6 +534,10 @@ export interface ViewerProps {
    *  block's `data-block-id`; `undefined` keeps the callout. Absent: every
    *  such block draws as today. */
   renderDirectiveBlock?: (block: Block) => React.ReactNode | undefined;
+  /** With `textComments`: a host's directive card whose words take comments like any other words (the Inbox's plan
+   *  card, whose steps the person comments on). True keeps its wrapper out of `annotation-exclude`; the card marks its
+   *  own chrome `annotation-exclude`. Absent: every host card is excluded, as before. */
+  directiveBlockTextComments?: (block: Block) => boolean;
   onAskAI?: CommentAskAIHandler;
   /** Whether comment popovers offer image attachments. Hosts without an
    *  uploadTransport pass false so the attach affordance never dead-ends.
@@ -434,6 +558,19 @@ export interface ViewerProps {
    * blocks and no comments on its text. Absent → unchanged.
    */
   answerOnly?: boolean;
+  /**
+   * Opt-in host capability: the reader may read the document and its
+   * comments but may not comment. Every way to start a comment is off (the
+   * selection toolbar's Comment, Delete and labels, click-a-word, pinpoint,
+   * code-block toolbars, the global comment and attachments, picture
+   * regions, diagram parts, an html block's pen, Vim, the annotation header),
+   * and the package's own cards (the picture drawer's, a native diagram's
+   * note) offer no Edit or Delete. Kept: the marks of existing comments and
+   * their click-to-select, text selection with a Copy-only toolbar, Copy,
+   * question cards and checkboxes (they follow `readOnly` only), links and
+   * the large picture view. `readOnly` still wins. Absent → unchanged.
+   */
+  commentsReadOnly?: boolean;
   /**
    * Opt-in host capability (approval "inbox-inline-html"): a host that serves
    * embed documents (see `HtmlEmbedHost`, @plannotator/core/html-embed) draws
@@ -462,6 +599,19 @@ export interface ViewerProps {
    * The label picker stays off. Absent → unchanged.
    */
   textDeletions?: boolean;
+  /**
+   * Opt-in, with `textComments`: question cards take comments too, as they do
+   * in plan review: the prompt, its context, and each choice's label and
+   * description are ordinary text for the selection toolbar and the
+   * highlights; the card's own controls (the radios and checkboxes,
+   * "Other…", the footer, a picture choice's picture) stay out. A click on a
+   * choice still picks it at once; a drag across its words, or a double-click
+   * on one, selects them and never picks (the card's own guard). For a host
+   * whose reader comments on a whole message, questions included (the
+   * Plannotator Inbox). A host's own card (`renderQuestionCard`) stays out.
+   * Absent → unchanged (cards are left out of selection).
+   */
+  questionTextComments?: boolean;
   /**
    * Opt-in: words a text-selection comment box opens with, for the selected
    * text (a host's suggested comment, kept with one press or written over).
@@ -508,6 +658,12 @@ export interface ViewerProps {
    * absent: no wrapper is drawn and the DOM is exactly as without the prop.
    */
   belowTitle?: React.ReactNode;
+  /**
+   * Opt-in: the box both comment composers stay inside (a host's pane):
+   * `CommentPopover` `within`, placed and clamped by its edges rather than the
+   * window's. Absent → the window, as always.
+   */
+  commentWithin?: HTMLElement | null;
 }
 
 export interface ViewerHandle {
@@ -546,9 +702,11 @@ export interface ViewerHandle {
    * the host can keep the words some other way. Markdown `Viewer`: a text
    * selection, a global comment, a diagram part. `HtmlViewer`: a pin or a
    * text selection (with `onHostDraft`, the draft is handed to the host,
-   * which keeps the words itself).
+   * which keeps the words itself). `globalAnchor`: where a global comment's
+   * box opens, for a host that hides the Viewer's own Global comment button
+   * and offers its own (absent: that button, as before).
    */
-  reopenComment?: (annotation: Annotation, onMissing?: () => void) => boolean;
+  reopenComment?: (annotation: Annotation, onMissing?: () => void, globalAnchor?: HTMLElement | null) => boolean;
   /**
    * The comment being written in the viewer's own composer, as the comment
    * its submit would add, with empty words (the host reads them from the
@@ -560,6 +718,15 @@ export interface ViewerHandle {
    * selection's comment.
    */
   peekComment?: () => Annotation | null;
+  /**
+   * Markdown `Viewer` only, for a host that offers the document actions from
+   * its own controls (a menu) and hides the Viewer's own: open the global
+   * comment box at `anchor`, as the Global comment button does. Returns false
+   * when authoring is off. The DOM is unchanged.
+   */
+  openGlobalComment?: (anchor: HTMLElement) => boolean;
+  /** Markdown `Viewer` only: copy the document's Markdown, as Copy does. Resolves false when the clipboard refused. */
+  copyDocument?: () => Promise<boolean>;
 }
 
 interface CodeBlockToolbarTarget {
@@ -641,12 +808,14 @@ const FrontmatterRow: React.FC<{ field: string; value: FrontmatterValue }> = ({ 
 /**
  * Renders YAML frontmatter as a styled metadata card.
  */
-const FrontmatterCard: React.FC<{ frontmatter: Frontmatter }> = ({ frontmatter }) => {
+const FrontmatterCard: React.FC<{ frontmatter: Frontmatter; markdown: string }> = ({ frontmatter, markdown }) => {
   const entries = Object.entries(frontmatter);
   if (entries.length === 0) return null;
+  const { contentStartLine } = extractFrontmatter(markdown);
+  const end = Math.max(1, contentStartLine - 1);
 
   return (
-    <div className="mt-4 mb-6 p-4 bg-muted/30 border border-border/50 rounded-lg" data-doc-text="">
+    <div className="relative mt-4 mb-6 p-4 bg-muted/30 border border-border/50 rounded-lg" data-doc-text="" {...sourceLineAttrs(undefined, { startLine: 1, endLine: end })}>
       <div className="grid gap-2 text-sm">
         {entries.map(([key, value]) => (
           <FrontmatterRow key={key} field={key} value={value} />
@@ -879,6 +1048,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onRemoveGlobalAttachment,
   repoInfo,
   refRepo,
+  refUserLink,
   stickyActions = true,
   annotationHeader,
   gridEnabled = false,
@@ -893,12 +1063,16 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   maxWidth,
   onOpenLinkedDoc,
   onOpenCodeFile,
+  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramPartActions, nativeDiagramPoster, nativeDiagramCompactCard, diagramScrollOnSelect,
+  nativeDiagramNotes, onNativeDiagramPinsMove, nativeDiagramMatch, nativeDiagramPopoutContainer, renderNativeDiagramAside,
+  onNativeDiagramHostDraft,
   resolveLocalLink,
   linkedDocInfo,
   imageBaseDir,
   onImageClick: hostImageClick,
   imageLightboxStepping = false,
   imageRegionComments = false,
+  imageRegionCreate = true,
   onDeleteAnnotation,
   onEditAnnotation,
   codePathBaseDir,
@@ -906,6 +1080,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onRestoreReport,
   copyLabel,
   actionsLabelMode = 'full',
+  hideDocumentActions = false,
   archiveInfo,
   sourceInfo,
   openInAppPath,
@@ -914,6 +1089,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   checkboxOverrides,
   onAnswerQuestion,
   questionAnswers: hostQuestionAnswers,
+  onlyQuestionKey,
   onSaveQuestionAnswer,
   saveQuestionAnswerLabel,
   renderQuestionFooter,
@@ -922,11 +1098,15 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionDecisionLines = true,
   questionContractLines = false,
   questionOptionLines = false,
+  questionChangeLines = false,
   renderQuestionAfterChoices,
   questionPictureChoices = true,
   questionPictureBadge,
   onQuestionPictureZoom,
   questionPictureSize,
+  questionAcceptBehavior,
+  questionLayout,
+  questionCompact,
   onToggleQuestionDecisionRecording,
   onOpenQuestionDecision,
   questionDecisionLocked,
@@ -935,14 +1115,17 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionStatusLabel,
   renderQuestionCard,
   renderDirectiveBlock,
+  directiveBlockTextComments,
   renderQuestionBelowPrompt,
   onAskAI,
   allowImages = true,
   readOnly = false,
   answerOnly = false,
+  commentsReadOnly = false,
   htmlEmbeds,
   textComments = false,
   textDeletions = false,
+  questionTextComments = false,
   suggestComment,
   vimModeEnabled = false,
   vimHudEnabled = false,
@@ -950,16 +1133,28 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onVimHudKeyPanelChange,
   onHostDraft,
   belowTitle,
+  commentWithin,
 }, ref) => {
   // Annotation authoring is off when read-only, and when the host only wants
   // answers (`answerOnly`); question cards and checkboxes follow `readOnly`.
-  const authoringOff = readOnly || answerOnly;
+  // `commentsReadOnly` turns authoring off as well (nothing new, nothing
+  // changed), but keeps the highlighter: `commentsLocked` below.
+  const authoringOff = readOnly || answerOnly || commentsReadOnly;
   // `textComments`: an answer-only document whose words still take comments
   // (the selection toolbar, comment-only, and its composer); everything else
   // of authoring stays off. Without it this is exactly `!authoringOff`.
   const textCommentsOnly = answerOnly && textComments && !readOnly;
-  const selectionCommentsOn = !authoringOff || textCommentsOnly;
+  const NativeDiagramBlock = React.useContext(NativeDiagramBlockContext);
+  const selectionCommentsOn = (!authoringOff || textCommentsOnly) && !commentsReadOnly;
+  // `commentsReadOnly`: the marks of existing comments, their click-to-select
+  // and a Copy-only selection toolbar stay; `readOnly` still wins. Without the
+  // prop this is false and `selectionMarksOn` is exactly `selectionCommentsOn`.
+  const commentsLocked = commentsReadOnly && !readOnly;
+  const selectionMarksOn = selectionCommentsOn || commentsLocked;
   const hostComposes = onHostDraft !== undefined && !authoringOff;
+  // A native diagram part's draft: the page's host composer, else the host's native-diagram-only one.
+  const nativeHostDraft = hostComposes ? onHostDraft
+    : !authoringOff && nativeDiagramNotes === 'host' ? onNativeDiagramHostDraft : undefined;
   const viewerAnnotationHeader = authoringOff ? undefined : annotationHeader;
   const hasViewerAnnotationHeader = viewerAnnotationHeader !== undefined;
   // Where `#123` / `@user` link: `refRepo` when the host gave one, else `repoInfo`.
@@ -983,6 +1178,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     }
     setLightboxState(imageLightboxStepping || imageRegionComments ? { ...image, images: documentImages() } : image);
   };
+  const setLightboxRef = useRef(setLightbox);
+  setLightboxRef.current = setLightbox;
+  const onBlockImageClick = useCallback((src: string, alt: string) => setLightboxRef.current({ src, alt }), []);
   // Region comments made in the lightbox are selected by the host as they are
   // added; that selection must not reopen or refocus the lightbox.
   const regionCreatedHere = useRef(new Set<string>());
@@ -994,15 +1192,30 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const fenceThemeRef = useRef(fenceTheme);
   fenceThemeRef.current = fenceTheme;
 
-  const handleCopyPlan = async () => {
+  const handleCopyPlan = async (): Promise<boolean> => {
     if (await copyTextToClipboard(markdown)) {
       setCopied(true);
       setTimeout(() => setCopied(false), 2000);
-    } else {
-      console.error('Failed to copy');
+      return true;
     }
+    console.error('Failed to copy');
+    return false;
   };
+  // The handle's Copy reads the text on screen now, so a new text does not make the handle again.
+  const copyPlanRef = useRef(handleCopyPlan);
+  copyPlanRef.current = handleCopyPlan;
   const containerRef = useRef<HTMLDivElement>(null);
+  // "Open in" opens the document's file at the picked comment's line, else the
+  // selected text's, read at the click (documentOpenInLine). A plan diff view's
+  // blocks are not the file's lines, so it sends none.
+  const openInLineRef = useRef({ blocks, annotations, selectedAnnotationId, isPlanDiffActive });
+  openInLineRef.current = { blocks, annotations, selectedAnnotationId, isPlanDiffActive };
+  const openInAppLine = useCallback((): number | undefined => {
+    const now = openInLineRef.current;
+    if (now.isPlanDiffActive) return undefined;
+    const selection = typeof window === 'undefined' ? null : window.getSelection();
+    return documentOpenInLine(containerRef.current, now.blocks, now.annotations, now.selectedAnnotationId, selection);
+  }, []);
   // The element that actually scrolls; shared by the Vim scroll math, the
   // sticky-header observer, and the reticle geometry.
   const scrollViewport = useScrollViewport();
@@ -1050,13 +1263,20 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   // anchor ids stay stable across re-renders and duplicate heading texts get
   // `-1`/`-2`/... suffixes rather than colliding on the same id.
   const headingSlugMap = useMemo(() => buildHeadingSlugMap(blocks), [blocks]);
+  // GFM footnotes: null for a document that defines none (then nothing below changes).
+  const footnotes = useFootnotes(blocks);
   // `:::question` blocks: numbered in document order, answers drawn from the
   // annotations that carry `questionAnswer` (matched by question key, so an
   // answer follows its question across re-parses).
   const questionIndex = useMemo(() => {
-    const list = indexQuestionBlocks(blocks, { decisionLines: questionDecisionLines, contractLines: questionContractLines, ...(questionOptionLines ? { optionLines: true } : {}) });
+    const list = indexQuestionBlocks(blocks, {
+      decisionLines: questionDecisionLines,
+      contractLines: questionContractLines,
+      ...(questionOptionLines ? { optionLines: true } : {}),
+      ...(questionChangeLines ? { changeLines: true } : {}),
+    });
     return { byBlock: new Map(list.map((q) => [q.blockId, q])), total: list.length };
-  }, [blocks, questionDecisionLines, questionContractLines, questionOptionLines]);
+  }, [blocks, questionDecisionLines, questionContractLines, questionOptionLines, questionChangeLines]);
   // A host that keeps answers itself (`questionAnswers`) replaces the
   // annotation-derived map; each entry is validated like any other reader.
   const answersByKey = useMemo(
@@ -1071,6 +1291,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const [isTableToolbarExiting, setIsTableToolbarExiting] = useState(false);
   const tableHoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [popoutTable, setPopoutTable] = useState<Block | null>(null);
+  // The opened table and the inline one show the same highlights: one made in either shows in both.
+  useTablePopoutMarks(containerRef, popoutTable?.id ?? null, onSelectAnnotation);
   // Viewer-specific comment popover state (global comments + code blocks)
   const [viewerCommentPopover, setViewerCommentPopover] = useState<{
     anchorEl: HTMLElement;
@@ -1124,7 +1346,10 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     };
   }, []);
 
-  // Shared annotation infrastructure via hook
+  // Shared annotation infrastructure via hook. Today's `useAnnotationHighlighter`
+  // unless the hidden touch-select switch picked the second way for this page
+  // (hooks/pickAnnotationHighlighter: decided once, never changes between renders).
+  const useHighlighter = pickAnnotationHighlighter();
   const {
     toolbarState,
     commentPopover: hookCommentPopover,
@@ -1148,14 +1373,17 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     reopenCommentDraft,
     reopenComment: hookReopenComment,
     peekComment: peekSelectionComment,
-  } = useAnnotationHighlighter({
+    touchSelectionOffer,
+  } = useHighlighter({
     containerRef,
     annotations,
-    onAddAnnotation,
+    // `commentsReadOnly`: a selection only ever opens the Copy-only toolbar
+    // (Select's path), never a Redline deletion, a composer or a label picker.
+    onAddAnnotation: commentsLocked ? undefined : onAddAnnotation,
     onSelectAnnotation,
     selectedAnnotationId,
-    mode,
-    enabled: selectionCommentsOn,
+    mode: commentsLocked ? 'selection' : mode,
+    enabled: selectionMarksOn,
     // Markdown documents drift between the moment a draft/share is written and
     // the moment it is restored (a plan revision, a re-rendered block, a
     // renderer change that adds or drops elements — #1509 hoisted an alert's
@@ -1168,7 +1396,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     onRestoreMismatch: handleRestoreMismatch,
     onRestoreReport,
     onHostDraft: hostComposes ? onHostDraft : undefined,
-    commentDraftShelf: visibleDrafts && !hostComposes ? commentDraftShelf : undefined,
+    commentDraftShelf: visibleDrafts && !hostComposes && !commentsLocked ? commentDraftShelf : undefined,
   });
 
   // Refs for code block annotation path
@@ -1518,28 +1746,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     return () => window.clearTimeout(timer);
   }, [blocks, locationHash, scrollToAnchor, scrollViewport]);
 
-  // Use the native copy event so clipboard writes are synchronous (Safari
-  // rejects the async navigator.clipboard API outside the user-gesture window).
-  // web-highlighter clears the DOM selection on mouseup, so the browser has
-  // nothing to copy by the time Cmd+C fires — we inject the captured text here.
-  useEffect(() => {
-    const handleCopy = (e: ClipboardEvent) => {
-      const tag = (e.target as HTMLElement)?.tagName;
-      if (tag === 'INPUT' || tag === 'TEXTAREA') return;
-      // A live selection where nothing is annotated (an Inbox action item's text) is
-      // the person's own: the browser copies it, never an older toolbar's text.
-      const live = window.getSelection();
-      if (live && !live.isCollapsed && live.rangeCount > 0 && containerRef.current && rangeInsideExcluded(containerRef.current, live.getRangeAt(0))) return;
-
-      if (toolbarState?.selectionText) {
-        e.preventDefault();
-        e.clipboardData?.setData('text/plain', toolbarState.selectionText);
-      }
-    };
-
-    document.addEventListener('copy', handleCopy);
-    return () => document.removeEventListener('copy', handleCopy);
-  }, [toolbarState]);
+  // Ctrl+C / Cmd+C with the toolbar up or the selection's composer open is
+  // `useAnnotationHighlighter`'s (`utils/highlightCopy`): the native copy
+  // event, so the clipboard write stays synchronous inside the key press.
 
   // `ViewerHandle.reopenComment`: a comment being written that the host kept
   // when its file closed, back in its composer. A global comment opens the
@@ -1547,7 +1756,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   // that block, a diagram part's in its diagram (once drawn), a text
   // selection's through the highlighter. Kinds with no composer here say no.
   const [diagramReopen, setDiagramReopen] = useState<{ blockId: string; request: DiagramReopenRequest } | null>(null);
-  const reopenComment = useCallback((annotation: Annotation, onMissing?: () => void): boolean => {
+  const reopenComment = useCallback((annotation: Annotation, onMissing?: () => void, globalAnchor?: HTMLElement | null): boolean => {
     const words = annotation.text ?? '';
     if (annotation.imageRegion != null || annotation.questionAnswer || annotation.mathTargets?.length) return false;
     if (annotation.type !== AnnotationType.COMMENT && annotation.type !== AnnotationType.GLOBAL_COMMENT) return false;
@@ -1559,7 +1768,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     };
     if (annotation.type === AnnotationType.GLOBAL_COMMENT) {
       if (readOnlyRef.current) return false;
-      const anchorEl = globalCommentButtonRef.current;
+      const anchorEl = globalAnchor ?? globalCommentButtonRef.current;
       if (!anchorEl) return false;
       setViewerCommentPopover({ anchorEl, contextText: '', isGlobal: true, initialText: words });
       return true;
@@ -1594,6 +1803,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       return true;
     }
     if (!annotation.originalText) return false;
+    // The highlighter also runs under `commentsReadOnly`, which reopens nothing.
+    if (!selectionCommentsOn) return false;
     return hookReopenComment(annotation, missing);
   }, [blocks, hookReopenComment, selectionCommentsOn]);
 
@@ -1645,7 +1856,13 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     takeSelection,
     reopenComment,
     peekComment,
-  }), [hookRemoveHighlight, clearAllHighlights, applyAnnotations, blocks, takeSelection, scrollToAnchor, reopenComment, peekComment]);
+    openGlobalComment: (anchorEl: HTMLElement) => {
+      if (authoringOff) return false;
+      setViewerCommentPopover({ anchorEl, contextText: '', isGlobal: true });
+      return true;
+    },
+    copyDocument: () => copyPlanRef.current(),
+  }), [hookRemoveHighlight, clearAllHighlights, applyAnnotations, blocks, takeSelection, scrollToAnchor, reopenComment, peekComment, authoringOff]);
 
   // --- Viewer-specific: code block annotation ---
 
@@ -1694,6 +1911,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     mentions?: readonly string[],
   ) => {
     if (readOnlyRef.current || !viewerCommentPopover) return;
+    countToolbarAction(viewerCommentPopover.isGlobal ? 'global_comment' : 'comment');
 
     if (viewerCommentPopover.isGlobal) {
       const newAnnotation: Annotation = {
@@ -1769,7 +1987,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         />
       )}
 
-      {!authoringOff && (
+      {!authoringOff && !hideDocumentActions && (
         <button
           ref={globalCommentButtonRef}
           onClick={() => {
@@ -1782,17 +2000,19 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             });
           }}
           className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground bg-muted/50 hover:bg-muted rounded-md transition-colors"
-          title="Add global comment"
+          title={globalCommentLabel('addTitle', 'Add global comment')}
+          // print.css hides this button by today's title; a host's title keeps it hidden through this mark.
+          data-print-hide={hasGlobalCommentLabel('addTitle') ? '' : undefined}
         >
           <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
             <path strokeLinecap="round" strokeLinejoin="round" d="M12 21a9.004 9.004 0 008.716-6.747M12 21a9.004 9.004 0 01-8.716-6.747M12 21c2.485 0 4.5-4.03 4.5-9S14.485 3 12 3m0 18c-2.485 0-4.5-4.03-4.5-9S9.515 3 12 3m0 0a8.997 8.997 0 017.843 4.582M12 3a8.997 8.997 0 00-7.843 4.582m15.686 0A11.953 11.953 0 0112 10.5c-2.998 0-5.74-1.1-7.843-2.918m15.686 0A8.959 8.959 0 0121 12c0 .778-.099 1.533-.284 2.253m0 0A17.919 17.919 0 0112 16.5c-3.162 0-6.133-.815-8.716-2.247m0 0A9.015 9.015 0 013 12c0-1.605.42-3.113 1.157-4.418" />
           </svg>
-          {actionsLabelMode === 'full' && <span>Global comment</span>}
+          {actionsLabelMode === 'full' && <span>{globalCommentLabel('label', 'Global comment')}</span>}
           {actionsLabelMode === 'short' && <span>Comment</span>}
         </button>
       )}
 
-      <button
+      {!hideDocumentActions && <button
         onClick={handleCopyPlan}
         className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground bg-muted/50 hover:bg-muted rounded-md transition-colors"
         title={copied ? 'Copied!' : copyLabel || (linkedDocInfo ? 'Copy file' : 'Copy plan')}
@@ -1813,16 +2033,18 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             {actionsLabelMode === 'short' && <span>Copy</span>}
           </>
         )}
-      </button>
+      </button>}
     </>
   );
+  // With the two buttons hidden, an empty actions lane is not drawn at all.
+  const actionsLaneEmpty = hideDocumentActions && !messagePickerInfo && (authoringOff || !onAddGlobalAttachment || !onRemoveGlobalAttachment);
 
   // --- Comments on part of an image (#2100) ---------------------------------
   const regionHost = useMemo<LightboxRegionComments | undefined>(() => {
     if (!imageRegionComments) return undefined;
     return {
       annotations,
-      canCreate: !authoringOff,
+      canCreate: !authoringOff && imageRegionCreate,
       onAdd: (annotation) => {
         regionCreatedHere.current.add(annotation.id);
         onAddAnnotation(annotation);
@@ -1833,7 +2055,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       onAskAI: authoringOff ? undefined : onAskAI,
       mentionSource,
     };
-  }, [annotations, authoringOff, imageRegionComments, lightbox?.focusId, mentionSource, onAddAnnotation, onAskAI, onDeleteAnnotation, onEditAnnotation]);
+  }, [annotations, authoringOff, imageRegionComments, imageRegionCreate, lightbox?.focusId, mentionSource, onAddAnnotation, onAskAI, onDeleteAnnotation, onEditAnnotation]);
 
   const closeLightbox = () => {
     // Closing the viewer lets go of the region comment selected while it was
@@ -1867,7 +2089,14 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
 
   // The highlighter skips region comments; one whose image is no longer in
   // the document (or whose region is malformed) is unanchored, and says so.
+  // The host's callback is read through a ref (as the highlighter and the
+  // diagram blocks read it): a host passing a new function each render that
+  // stores the report as state would otherwise re-run this without end.
+  const onRestoreReportRef = useRef(onRestoreReport);
+  onRestoreReportRef.current = onRestoreReport;
+  const reportsRestore = onRestoreReport !== undefined;
   useEffect(() => {
+    const onRestoreReport = onRestoreReportRef.current;
     if (onRestoreReport === undefined) return;
     const rows = annotations.filter((ann) => ann.imageRegion != null);
     if (rows.length === 0) return;
@@ -1879,7 +2108,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
       })
       .map((ann) => ann.id);
     onRestoreReport({ attempted: rows.map((ann) => ann.id), unanchored });
-  }, [annotations, blocks, onRestoreReport]);
+  }, [annotations, blocks, reportsRestore]);
 
   // The document's diagram blocks, in order: a diagram comment that names
   // none of them (an external POST, a deleted fence) is resolved by anchor
@@ -1892,16 +2121,58 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     () => new DiagramAnchorClaims(diagramBlockKey === '' ? [] : diagramBlockKey.split('\n')),
     [diagramBlockKey],
   );
+  // `nativeDiagramMatch` (opt-in): each native diagram comment's one fence,
+  // as the host's function names it. Absent → null, and a comment belongs to
+  // the fence whose id is its `blockId`, as before. The fence list (each spec
+  // parsed once) is made only when the blocks change.
+  const matchesNativeFences = nativeDiagramMatch !== undefined && NativeDiagramBlock !== null;
+  const nativeFences = useMemo((): readonly NativeDiagramFence[] | null => {
+    if (!matchesNativeFences) return null;
+    return blocks
+      .filter((b) => b.type === 'code' && isNativeDiagramLanguage(b.language))
+      .map((b) => ({ blockId: b.id, specId: nativeDiagramSpecId(b.content) }));
+  }, [blocks, matchesNativeFences]);
+  // The last answer, kept while the answers stay the same: a host that writes
+  // its function inline hands a new one every render, and a new map each time
+  // would re-run the restore report below, and anything the host does there.
+  const lastNativeFenceOf = useRef<Map<string, string> | null>(null);
+  const nativeFenceOf = useMemo(() => {
+    if (!nativeDiagramMatch || !nativeFences) return null;
+    const ids = new Set(nativeFences.map((f) => f.blockId));
+    const owner = new Map<string, string>();
+    for (const ann of annotations) {
+      const anchor = ann.diagramAnchor;
+      if (anchor?.family !== 'plannotator-diagram') continue;
+      const blockId = nativeDiagramMatch({ annotation: ann, anchor, blockId: ann.blockId }, nativeFences);
+      if (blockId !== undefined && ids.has(blockId)) owner.set(ann.id, blockId);
+    }
+    const last = lastNativeFenceOf.current;
+    if (last && last.size === owner.size && [...owner].every(([id, blockId]) => last.get(id) === blockId)) return last;
+    lastNativeFenceOf.current = owner;
+    return owner;
+  }, [annotations, nativeFences, nativeDiagramMatch]);
+  const nativeFenceMatch = useMemo(
+    () => nativeFenceOf && ((ann: Annotation, block: Block) => nativeFenceOf.get(ann.id) === block.id),
+    [nativeFenceOf],
+  );
+
   // With no diagram in the document nobody can resolve a diagram comment:
   // it is unanchored, and the highlighter (which skips it) will not say so.
+  // The host's callback through the ref above, for the same reason.
   useEffect(() => {
-    if (diagramBlockKey !== '' || onRestoreReport === undefined) return;
+    const onRestoreReport = onRestoreReportRef.current;
+    if (onRestoreReport === undefined) return;
     // `!= null`, not `!== undefined`: a nullish anchor is no anchor at all —
     // the highlighter restores such a row by text, so it must not be counted
     // here as a diagram comment nothing could resolve.
-    const ids = annotations.filter((ann) => ann.diagramAnchor != null).map((ann) => ann.id);
+    const nativeBlocks = new Set(blocks.filter((b) => NativeDiagramBlock && b.type === 'code' && isNativeDiagramLanguage(b.language)).map((b) => b.id));
+    const ids = annotations.filter((ann) => ann.diagramAnchor != null && (
+      ann.diagramAnchor.family === 'plannotator-diagram'
+        ? nativeFenceOf ? !nativeFenceOf.has(ann.id) : !nativeBlocks.has(ann.blockId)
+        : diagramBlockKey === ''
+    )).map((ann) => ann.id);
     if (ids.length > 0) onRestoreReport({ attempted: ids, unanchored: ids });
-  }, [annotations, diagramBlockKey, onRestoreReport]);
+  }, [annotations, blocks, diagramBlockKey, NativeDiagramBlock, reportsRestore, nativeFenceOf]);
 
   // The host's `belowTitle` slot (see the prop). Absent → the block list is
   // returned as is, so the DOM is the one without the prop. The wrapper's
@@ -1932,16 +2203,19 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     <LocalLinkContext.Provider value={resolveLocalLink ?? null}>
     <DiagramAnchorClaimsContext.Provider value={diagramClaims}>
     <CommentDraftScopeContext.Provider value={commentDraftScope}>
+    <RefUserLinksContext.Provider value={refUserLink ?? refRepo?.users !== false}>
+    <FootnoteProvider index={footnotes}>
     <div
       className={`relative z-50 w-full${fillHeight ? ' flex flex-col print:block' : ''}`}
       data-viewer-fill-height={fillHeight ? '' : undefined}
       style={maxWidth === null ? undefined : { maxWidth: maxWidth ?? 832 }}
     >
-      {taterMode && <TaterSpriteSitting />}
+      {taterMode && <TaterSittingSlot />}
       <article
         ref={containerRef}
         data-print-region="article"
         data-doc-text-root=""
+        data-doc-source-root={gridEnabled ? 'grid' : 'clean'}
         data-vim-mode={vimModeActive ? 'enabled' : undefined}
         data-vim-phase={vimModeActive ? vim.state.phase : undefined}
         data-vim-focused={vimModeActive ? String(vim.focused) : undefined}
@@ -1978,6 +2252,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               linkedDocInfo={linkedDocInfo}
               sourceInfo={sourceInfo}
               openInAppPath={openInAppPath}
+              openInAppLine={openInAppLine}
             />
           </div>
         )}
@@ -2004,6 +2279,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               linkedDocInfo,
               sourceInfo,
               openInAppPath,
+              openInAppLine,
             }}
             actions={documentActions}
           />
@@ -2011,7 +2287,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           <>
             {badgeClearance > 0 && <div data-print-hide style={{ height: badgeClearance }} aria-hidden="true" />}
             {stickyActions && <div ref={stickySentinelRef} className="h-0 w-0 float-right" aria-hidden="true" />}
-            {answerOnly || hostComposes ? null : stickyActions ? (
+            {answerOnly || hostComposes || actionsLaneEmpty ? null : stickyActions ? (
               <StickyActionsLane className={`flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${isStuck ? 'bg-card/95 backdrop-blur-sm shadow-sm' : ''} ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
                 {documentActions}
               </StickyActionsLane>
@@ -2022,9 +2298,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             )}
           </>
         )}
-        {frontmatter && <><div className="clear-right md:hidden" /><FrontmatterCard frontmatter={frontmatter} /></>}
+        {frontmatter && <><div className="clear-right md:hidden" /><FrontmatterCard frontmatter={frontmatter} markdown={markdown} /></>}
         {!frontmatter && blocks.length > 0 && blocks[0].type !== 'heading' && <div className="mt-4" />}
-        {withBelowTitle(groupBlocks(blocks).map(group =>
+        {withBelowTitle(groupBlocks(footnotes ? footnotes.bodyBlocks : blocks).filter((group) => onlyQuestionKey === undefined || (group.type !== 'list-group' && questionIndex.byBlock.get(group.block.id)?.question.key === onlyQuestionKey)).map(group =>
           group.type === 'list-group' ? (
             (() => {
               const indices = computeListIndices(group.blocks);
@@ -2033,7 +2309,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   {group.blocks.map((block, i) => (
                     <BlockRenderer
                       imageBaseDir={imageBaseDir}
-                      onImageClick={(src, alt) => setLightbox({ src, alt })}
+                      onImageClick={onBlockImageClick}
                       key={block.id}
                       block={block}
                       orderedIndex={indices[i]}
@@ -2053,13 +2329,33 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           ) : htmlEmbeds && group.block.type === 'code' && isHtmlEmbedLanguage(group.block.language) ? (
             <LazyBlockBoundary key={group.block.id} fallback={embedFallback(group.block)}>
               <Suspense fallback={<CodeBlock block={group.block} isHovered={false} />}>
-                <HtmlEmbedBlock block={group.block} host={htmlEmbeds} />
+                <HtmlEmbedBlock block={group.block} host={htmlEmbeds} commentsReadOnly={commentsReadOnly || undefined} />
               </Suspense>
             </LazyBlockBoundary>
           ) : htmlEmbeds && group.block.type === 'code' && isSvgFenceLanguage(group.block.language) ? (
             <LazyBlockBoundary key={group.block.id} fallback={embedFallback(group.block)}>
               <Suspense fallback={<CodeBlock block={group.block} isHovered={false} />}>
                 <SvgFenceBlock block={group.block} />
+              </Suspense>
+            </LazyBlockBoundary>
+          ) : group.block.type === 'code' && NativeDiagramBlock && isNativeDiagramLanguage(group.block.language) ? (
+            <LazyBlockBoundary key={group.block.id} fallback={embedFallback(group.block)}>
+              <Suspense fallback={<CodeBlock block={group.block} isHovered={false} />}>
+                <NativeDiagramBlock block={group.block} annotations={annotations}
+                  selectedAnnotationId={selectedAnnotationId} onSelectAnnotation={onSelectAnnotation}
+                  onAddAnnotation={selectionCommentsOn ? onAddAnnotation : undefined}
+                  onEditAnnotation={selectionCommentsOn ? onEditAnnotation : undefined}
+                  onDeleteAnnotation={selectionCommentsOn ? onDeleteAnnotation : undefined}
+                  onRestoreReport={onRestoreReport} onOpenFile={onOpenDiagramFile} renderExpandedFile={renderExpandedDiagramFile} latestEdition={expandedDiagramEdition}
+                  onHostDraft={nativeHostDraft}
+                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn && !diagramPartActions ? onAskAI : undefined)} partActions={diagramPartActions}
+                  poster={nativeDiagramPoster} compactCard={nativeDiagramCompactCard}
+                  sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                  match={nativeFenceMatch ?? undefined} notes={nativeDiagramNotes} popoutContainer={nativeDiagramPopoutContainer}
+                  onPinsMove={onNativeDiagramPinsMove && ((view) => onNativeDiagramPinsMove(group.block.id, view))}
+                  renderExpandedAside={renderNativeDiagramAside && ((close) => renderNativeDiagramAside({
+                    blockId: group.block.id, specId: nativeDiagramSpecId(group.block.content), close,
+                  }))} />
               </Suspense>
             </LazyBlockBoundary>
           ) : group.block.type === 'code' && isMermaidLanguage(group.block.language) ? (
@@ -2070,6 +2366,26 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   annotations={annotations}
                   reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}
                   onComposerAnchor={onDiagramComposer}
+                  scrollOnSelect={diagramScrollOnSelect}
+                  selectedAnnotationId={selectedAnnotationId}
+                  onSelectAnnotation={onSelectAnnotation}
+                  onAddAnnotation={selectionCommentsOn ? onAddAnnotation : undefined}
+                  readOnly={!selectionCommentsOn}
+                  onRestoreReport={onRestoreReport}
+                  onAskAI={selectionCommentsOn ? onAskAI : undefined}
+                  askAISourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                />
+              </Suspense>
+            </LazyBlockBoundary>
+          ) : group.block.type === 'code' && isExcalidrawLanguage(group.block.language) && group.block.diagramSourceLineOffset === 0 && excalidrawDrawingsOn() ? (
+            <LazyBlockBoundary key={group.block.id} fallback={(notice) => <DiagramBlockPending block={group.block} kind="excalidraw" notice={notice} />}>
+              <Suspense fallback={<DiagramBlockPending block={group.block} kind="excalidraw" />}>
+                <ExcalidrawBlock
+                  block={group.block}
+                  annotations={annotations}
+                  reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}
+                  onComposerAnchor={onDiagramComposer}
+                  scrollOnSelect={diagramScrollOnSelect}
                   selectedAnnotationId={selectedAnnotationId}
                   onSelectAnnotation={onSelectAnnotation}
                   onAddAnnotation={selectionCommentsOn ? onAddAnnotation : undefined}
@@ -2088,6 +2404,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   annotations={annotations}
                   reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}
                   onComposerAnchor={onDiagramComposer}
+                  scrollOnSelect={diagramScrollOnSelect}
                   selectedAnnotationId={selectedAnnotationId}
                   onSelectAnnotation={onSelectAnnotation}
                   onAddAnnotation={selectionCommentsOn ? onAddAnnotation : undefined}
@@ -2103,12 +2420,13 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               key={group.block.id}
               block={group.block}
               imageBaseDir={imageBaseDir}
-              onImageClick={(src, alt) => setLightbox({ src, alt })}
+              onImageClick={onBlockImageClick}
               onOpenLinkedDoc={onOpenLinkedDoc}
               onOpenCodeFile={onOpenCodeFile}
               githubRepo={linkRepo?.display}
               repoHost={linkRepo?.host}
               onNavigateAnchor={scrollToAnchor}
+              onExpand={() => setPopoutTable(group.block)}
               onHover={(element) => {
                 if (tableHoverTimeoutRef.current) {
                   clearTimeout(tableHoverTimeoutRef.current);
@@ -2183,7 +2501,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   : undefined;
               if (hostCard !== undefined) {
                 return (
-                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly ? 'annotation-exclude' : undefined}>
+                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly && !directiveBlockTextComments?.(group.block) ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
                     {hostCard}
                   </div>
                 );
@@ -2191,7 +2509,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               const rendered = (
                 <BlockRenderer
                   imageBaseDir={imageBaseDir}
-                  onImageClick={(src, alt) => setLightbox({ src, alt })}
+                  onImageClick={onBlockImageClick}
                   key={group.block.id}
                   block={group.block}
                   onOpenLinkedDoc={onOpenLinkedDoc}
@@ -2208,7 +2526,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onAnswerQuestion={readOnly || (question && questionReadOnly?.(question)) ? undefined : onAnswerQuestion}
                   onSaveQuestionAnswer={readOnly || (question && questionReadOnly?.(question)) ? undefined : onSaveQuestionAnswer}
                   saveQuestionAnswerLabel={saveQuestionAnswerLabel}
-                  renderQuestionFooter={renderQuestionFooter}
+                  renderQuestionFooter={asksQuestion(group.block) ? renderQuestionFooter : undefined}
                   questionDecisionRecording={question ? questionDecisionRecording?.(question) : undefined}
                   questionDecisionScope={questionDecisionScope}
                   onToggleQuestionDecisionRecording={readOnly || (question && (questionDecisionLocked?.(question) || questionReadOnly?.(question))) ? undefined : onToggleQuestionDecisionRecording}
@@ -2222,12 +2540,16 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   questionPictureBadge={questionPictureBadge}
                   onQuestionPictureZoom={onQuestionPictureZoom}
                   questionPictureSize={questionPictureSize}
+                  questionAcceptBehavior={questionAcceptBehavior}
+                  questionLayout={questionLayout}
+                  questionCompact={questionCompact}
                 />
               );
               // `textComments`: a question card's words are not commented on
-              // (its own controls already are excluded); a box-less wrapper
-              // keeps its layout.
-              if (question && textCommentsOnly) {
+              // (its own controls already are excluded) unless the host asks
+              // for them (`questionTextComments`); a box-less wrapper keeps
+              // its layout.
+              if (question && textCommentsOnly && !questionTextComments) {
                 return (
                   <div key={group.block.id} className="annotation-exclude" style={{ display: 'contents' }}>
                     {rendered}
@@ -2239,12 +2561,26 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           )
         ))}
 
+        {footnotes && (
+          <FootnoteList
+            index={footnotes}
+            imageBaseDir={imageBaseDir}
+            onImageClick={onBlockImageClick}
+            onOpenLinkedDoc={onOpenLinkedDoc}
+            onOpenCodeFile={onOpenCodeFile}
+            githubRepo={linkRepo?.display}
+            repoHost={linkRepo?.host}
+            onNavigateAnchor={scrollToAnchor}
+          />
+        )}
+
         {/* Text selection toolbar */}
-        {selectionCommentsOn && !hostComposes && toolbarState && (
+        {selectionMarksOn && !hostComposes && toolbarState && (
           <ToolbarErrorBoundary>
             <AnnotationToolbar
               element={toolbarState.element}
               positionMode="center-above"
+              commentsReadOnly={commentsLocked || undefined}
               commentOnly={textCommentsOnly || undefined}
               showDelete={textCommentsOnly && textDeletions ? true : undefined}
               onAnnotate={handleAnnotate}
@@ -2259,8 +2595,27 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               copyText={toolbarState.selectionText}
               getRichCopy={getRichCopyEnabled() ? toolbarState.getRichCopy : undefined}
               touchAnchorRect={toolbarState.getAnchorRect}
-              hideCopyButton={!isTouchDevice}
+              touchSide={toolbarState.touchSide}
+              // Copy-only (`commentsReadOnly`): the Copy button is the toolbar.
+              hideCopyButton={!isTouchDevice && !commentsLocked}
               closeOnScrollOut
+            />
+          </ToolbarErrorBoundary>
+        )}
+
+        {/* The second way to select with a finger (off by default): the same toolbar, above the selection while it is still the system's */}
+        {selectionMarksOn && !hostComposes && touchSelectionOffer && (
+          <ToolbarErrorBoundary>
+            <TouchSelectionToolbar
+              offer={touchSelectionOffer}
+              commentsReadOnly={commentsLocked || undefined}
+              commentOnly={textCommentsOnly || undefined}
+              showDelete={textCommentsOnly && textDeletions ? true : undefined}
+              selectionActions={selectionActions}
+              selectionActionsIcon={selectionActionsIcon}
+              onSide={onSide}
+              sideButton={sideButton}
+              quickLabels={quickLabels}
             />
           </ToolbarErrorBoundary>
         )}
@@ -2347,7 +2702,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             onClose={() => setPopoutTable(null)}
             container={containerRef.current}
             imageBaseDir={imageBaseDir}
-            onImageClick={(src, alt) => setLightbox({ src, alt })}
+            onImageClick={onBlockImageClick}
             onOpenLinkedDoc={onOpenLinkedDoc}
             onOpenCodeFile={onOpenCodeFile}
             githubRepo={linkRepo?.display}
@@ -2394,6 +2749,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               draftKey={`plan:${commentDraftScope}:${hookCommentPopover.draftKey}`}
               onSubmit={hookCommentSubmit}
               onClose={hookCommentClose}
+              within={commentWithin}
               mentionSource={mentionSource}
               allowImages={allowImages}
               skillReferences
@@ -2425,6 +2781,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             }`}
             onSubmit={handleViewerCommentSubmit}
             onClose={handleViewerCommentClose}
+            within={commentWithin}
             mentionSource={mentionSource}
             allowImages={allowImages}
             skillReferences
@@ -2488,6 +2845,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         document.body
       )}
     </div>
+    </FootnoteProvider>
+    </RefUserLinksContext.Provider>
     </CommentDraftScopeContext.Provider>
     </DiagramAnchorClaimsContext.Provider>
     </LocalLinkContext.Provider>

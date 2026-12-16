@@ -20,7 +20,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { loadConfig, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled } from "@plannotator/shared/config";
+import { inboxConfigWatch, inboxReminderRulesWatch, loadConfig, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled } from "@plannotator/shared/config";
 import { readImprovementHook } from "@plannotator/shared/improvement-hooks";
 import { composeImproveContext } from "@plannotator/shared/pfm-reminder";
 import { isAskAiChild } from "@plannotator/shared/child-env";
@@ -52,7 +52,9 @@ import { executeSubmitPlan } from "./submit-plan-executor";
 import { getPlanningPrompt } from "./planning-prompt";
 import { announceSessionUrl } from "./session-url";
 import { addInboxReminderOpenCode1, findInboxConnection, inboxToolArgs, openCode1AgentHasInbox } from "./inbox";
-import { inboxAgentTool } from "@plannotator/shared/inbox/connection";
+import { inboxAgentTool, inboxAgentWords, inboxOffRefuses, INBOX_OFF_TOOL_TEXT } from "@plannotator/shared/inbox/connection";
+import { openCode1ReminderLine, openCodeRootInboxOff } from "./inbox-off";
+import { readInboxStartOff } from "@plannotator/shared/inbox/session-start-off";
 import {
   appendCommandFeedback,
   CommandMessageAgents,
@@ -607,7 +609,7 @@ Do NOT proceed with implementation until your plan is approved.`;
   ): Promise<void> {
     // The Inbox is the CLI's own server: the embedded runtime cannot host it.
     if (cmd === "plannotator-inbox") {
-      await handleCliCommand({ command: cmd, client, sessionId: input.sessionID, rawArgs: "", commandTurn: true });
+      await handleCliCommand({ command: cmd, client, sessionId: input.sessionID, rawArgs: input.arguments ?? "", commandTurn: true });
       return;
     }
     // input.arguments is the raw tail string from OpenCode's command dispatcher —
@@ -740,16 +742,19 @@ Do NOT proceed with implementation until your plan is approved.`;
   // OpenCode 1 gets the tool only: it has no way to wake an idle session, so
   // replies are read with read_thread, and the description
   // says nothing about them arriving by themselves.
+  readInboxStartOff(process.env);
   try {
     const inbox = await findInboxConnection();
-    const spec = inbox ? inboxAgentTool(inbox.tools, { wakes: false }) : null;
+    const spec = inbox ? inboxAgentTool(inbox.tools, { wakes: false, words: inboxAgentWords(loadConfig()) }) : null;
     if (inbox && spec) {
+      const inboxParentOf = async (id: string) => (await (ctx.client as any).session.get({ path: { id }, query: { directory: ctx.directory } }))?.data?.parentID;
       plugin.tool = {
         ...(plugin.tool ?? {}),
         [spec.name]: tool({
           description: spec.description,
           args: inboxToolArgs(spec.inputSchema, tool.schema),
           async execute(args, context) {
+            if (inboxOffRefuses(args) && (await openCodeRootInboxOff(context.sessionID, inboxParentOf))) throw new Error(INBOX_OFF_TOOL_TEXT);
             const result = await inbox.callTool(args, { sessionId: context.sessionID, cwd: context.directory });
             if (result.isError) throw new Error(result.text);
             return result.text;
@@ -767,7 +772,11 @@ Do NOT proceed with implementation until your plan is approved.`;
       const inboxConfig = loadConfig();
       if (resolveInboxReminder(inboxConfig, process.env, "opencode")) {
         // The person's own line (config.json prompts.inbox) or the no-wake default, decided once here.
-        const reminderText = resolveInboxReminderText(inboxConfig, "opencode", { wakes: false });
+        // The person's rules ride along unless OpenCode's AGENTS.md already holds them (the Inbox's note):
+        // asked on each request, as OpenCode 1 reads that file again for each (a stat; read when it changed),
+        // against the rules config.json holds now (a stat too): a save in Settings rewrites the note.
+        const rulesNow = inboxReminderRulesWatch(inboxConfigWatch(inboxConfig), "opencode");
+        const reminderText = () => resolveInboxReminderText(inboxConfig, "opencode", { wakes: false, rules: rulesNow() });
         const planTransform = plugin["experimental.chat.system.transform"];
         const lastAnswer = new Map<string, boolean>();
         plugin["experimental.chat.system.transform"] = async (input, output) => {
@@ -789,7 +798,8 @@ Do NOT proceed with implementation until your plan is approved.`;
           }
           if (lastAnswer.size > 500 && !lastAnswer.has(input.sessionID)) lastAnswer.clear();
           lastAnswer.set(input.sessionID, hasInbox);
-          if (hasInbox) addInboxReminderOpenCode1(output.system, reminderText);
+          const line = hasInbox ? await openCode1ReminderLine(input.sessionID, inboxParentOf, reminderText) : null;
+          if (line) addInboxReminderOpenCode1(output.system, line);
         };
       }
     }

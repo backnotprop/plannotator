@@ -11,6 +11,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { ProjectFolder } from './api';
 import type { LabeledProject } from './projectLabels';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ProjectRow } = (hasDom ? await import('./components/ProjectRow') : {}) as typeof import('./components/ProjectRow');
@@ -138,7 +139,7 @@ test.skipIf(!hasDom)('the Combine button combines; a refused combine leaves the 
   });
   expect(combined).toEqual([DOCS.id]);
   expect(field()!.value).toBe('docs');
-  expect(document.activeElement).toBe(field());
+  expectFocusOn(field(), 'the name field');
 });
 
 test.skipIf(!hasDom)('Cancel closes the field, changes nothing, and gives focus back to ⋯', async () => {
@@ -148,7 +149,7 @@ test.skipIf(!hasDom)('Cancel closes the field, changes nothing, and gives focus 
     cancel()!.click();
   });
   expect(field()).toBeNull();
-  expect(document.activeElement).toBe(document.querySelector('.ib-pmore'));
+  expectFocusOn(document.querySelector('[data-pmore]'), 'the project ⋯ button');
   expect([saved, combined]).toEqual([[], []]);
 });
 
@@ -157,7 +158,7 @@ test.skipIf(!hasDom)('Escape in the field cancels, changes nothing, and gives fo
   await type('docs');
   await key(field()!, 'Escape');
   expect(field()).toBeNull();
-  expect(document.activeElement).toBe(document.querySelector('.ib-pmore'));
+  expectFocusOn(document.querySelector('[data-pmore]'), 'the project ⋯ button');
   expect([saved, combined]).toEqual([[], []]);
 });
 
@@ -186,7 +187,7 @@ test.skipIf(!hasDom)('leaving for somewhere else closes the field and leaves foc
     outside.focus();
   });
   expect(field()).toBeNull();
-  expect(document.activeElement).toBe(outside);
+  expectFocusOn(outside, 'the button outside');
   expect([saved, combined]).toEqual([[], []]);
 });
 

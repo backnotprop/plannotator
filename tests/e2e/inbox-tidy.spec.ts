@@ -24,7 +24,7 @@
  * PLANNOTATOR_E2E_PROOF_DIR/tidy).
  */
 
-import { devices, expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { devices, expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -219,7 +219,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
       inboxAgentNotes: { offered: true },
     }),
   );
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   rememberInboxOf(dataDir);
@@ -262,8 +262,11 @@ test('the list: ⋮ holds Tidy 3 and Refresh; the popover asks the live agents, 
   const pop = page.locator('[data-tidy-popover]');
   await expect(pop).toBeVisible();
   await expect(pop.locator('.ib-tidy-top')).toHaveText(/Tidy\s*3 threads/);
-  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"]`)).toContainText('Claude Code1');
-  await expect(pop.locator(`[data-tidy-agent="${PI.session}"]`)).toContainText('Pi2');
+  // Each row: its host and what names its session (no title here, so its first thread's project), then its count.
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] .ib-tidy-nm`)).toHaveText('Claude Code · billing');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] em`)).toHaveText('1');
+  await expect(pop.locator(`[data-tidy-agent="${PI.session}"] .ib-tidy-nm`)).toHaveText('Pi · billing');
+  await expect(pop.locator(`[data-tidy-agent="${PI.session}"] em`)).toHaveText('2');
   await expect(pop.locator(`[data-tidy-agent="${ENDED.session}"]`)).toHaveCount(0);
   // Nothing else in it: the agents, their counts, one Tidy button.
   await expect(pop.getByRole('button')).toHaveCount(1);
@@ -285,8 +288,11 @@ test('the Board: its ⋮ asks only the agents whose cards have not moved, and fo
   await shot(page, 'board-menu-open-1440');
   await page.locator('[data-tidy-item]').click();
   const pop = page.locator('[data-tidy-popover]');
-  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"]`)).toContainText('Claude Code1');
-  await expect(pop.locator(`[data-tidy-agent="${PI.session}"]`)).toContainText('Pi1');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] .ib-tidy-nm`)).toHaveText('Claude Code · billing');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] em`)).toHaveText('1');
+  // Pi's only item here is its docs card.
+  await expect(pop.locator(`[data-tidy-agent="${PI.session}"] .ib-tidy-nm`)).toHaveText('Pi · docs');
+  await expect(pop.locator(`[data-tidy-agent="${PI.session}"] em`)).toHaveText('1');
   await shot(page, 'board-popover-1440');
   await page.keyboard.press('Escape');
 
@@ -296,7 +302,8 @@ test('the Board: its ⋮ asks only the agents whose cards have not moved, and fo
   await trigger.click();
   await expect(page.locator('[data-tidy-item]')).toHaveText(/^Tidy\s*1$/);
   await page.locator('[data-tidy-item]').click();
-  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"]`)).toContainText('Claude Code1');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] .ib-tidy-nm`)).toHaveText('Claude Code · billing');
+  await expect(pop.locator(`[data-tidy-agent="${CLAUDE.session}"] em`)).toHaveText('1');
   await expect(pop.locator(`[data-tidy-agent="${PI.session}"]`)).toHaveCount(0);
   await page.keyboard.press('Escape');
 });
@@ -314,6 +321,8 @@ test('a phone: the ⋮ and the popover as a bottom sheet, on the list and the Bo
     await shot(page, 'list-menu-closed-390');
     await trigger.click();
     await expect(page.locator('[data-tidy-item]')).toBeVisible();
+    // The sheet rises from the bottom: however many items it holds, its first (Tidy) stays on a 390×664 screen.
+    await expect(page.locator('[data-tidy-item]')).toBeInViewport({ ratio: 1 });
     await shot(page, 'list-menu-open-390');
     await page.locator('[data-tidy-item]').click();
     const pop = page.locator('[data-tidy-popover]');
@@ -329,10 +338,25 @@ test('a phone: the ⋮ and the popover as a bottom sheet, on the list and the Bo
     await shot(page, 'board-menu-closed-390');
     await boardTrigger.click();
     await expect(page.locator('[data-tidy-item]')).toBeVisible();
+    await expect(page.locator('[data-tidy-item]')).toBeInViewport({ ratio: 1 });
     await shot(page, 'board-menu-open-390');
     await page.locator('[data-tidy-item]').click();
     await expect(page.locator('[data-tidy-popover]')).toBeVisible();
     await shot(page, 'board-popover-390');
+    await page.keyboard.press('Escape');
+
+    // Every bottom sheet shares the rule, the thread's ⋮ too: taller than a 320×568 screen, it starts below the top
+    // edge and scrolls inside to its last item.
+    await page.setViewportSize({ width: 320, height: 568 });
+    await page.goto(`${world.url}#thread=${world.t.hover.thread}`);
+    await page.locator('section.ib-pane [data-thread-more]').click();
+    const threadSheet = page.locator('[data-thread-menu]');
+    const threadItems = threadSheet.getByRole('menuitem');
+    await expect(threadItems.first()).toBeInViewport({ ratio: 1 });
+    expect(await threadSheet.evaluate((el) => el.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0);
+    await threadItems.last().scrollIntoViewIfNeeded();
+    await expect(threadItems.last()).toBeInViewport({ ratio: 1 });
+    await shot(page, 'thread-menu-320');
   } finally {
     await context.close();
   }

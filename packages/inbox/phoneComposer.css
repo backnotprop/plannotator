@@ -88,6 +88,13 @@
 .ib-sheet-cap { padding: 8px 10px 4px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-sheet-cap b { color: var(--foreground); font-weight: 500; }
 .ib-sheet-none { padding: 14px 10px; color: var(--muted-foreground); }
+/* To's machine switch on a phone: chips that wrap, two to a line at most, the chosen one filled. */
+.ib-cp-mchips { display: flex; flex-wrap: wrap; gap: 6px; flex: none; padding: 2px 8px 6px; }
+.ib-cp-mchip { display: inline-flex; align-items: center; gap: 6px; flex: none; max-width: calc(50% - 3px); height: 36px; padding: 0 12px; border: 0; border-radius: 999px; background: var(--muted); color: var(--foreground); font: inherit; font-size: var(--ib-fs-15, 15px); cursor: pointer; -webkit-tap-highlight-color: transparent; }
+.ib-cp-mchip[data-on] { background: var(--ib-sel); font-weight: 600; }
+.ib-cp-mchip:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-cp-mchip > svg.ib-ic { flex: none; color: var(--muted-foreground); }
+.ib-sheet-cap.ib-cp-mhd { display: flex; align-items: center; gap: 6px; padding-top: 12px; font-weight: 600; color: var(--foreground); }
 .ib-sheet-row { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; column-gap: 12px; flex: none; min-height: 56px; padding: 8px 10px; border-radius: 12px; cursor: pointer; -webkit-tap-highlight-color: transparent; }
 .ib-sheet-row[aria-disabled] { opacity: 0.5; cursor: default; }
 /* The chosen row is a fill, never a border. */
@@ -110,16 +117,48 @@
 .ib-sheet-tick[aria-checked="true"] { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
 .ib-sheet-tick:disabled { opacity: 0.4; cursor: default; }
 .ib-sheet-tick .ib-ic { stroke-width: 2.6; }
+/* An agent row's ⋯ before the circle (Rename…, RecipientRowMenu.tsx): always shown, as a sidebar row's on a phone, 44 px
+   to the touch, its target clear of the circle's. Rename… puts the agent name field in the title's place. */
+.pn-inbox .ib-sheet-dots { position: relative; display: grid; place-items: center; width: 32px; height: 32px; margin-inline-end: 16px; padding: 0; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer; }
+.ib-sheet-dots::after { content: ''; position: absolute; inset: -6px; }
+.ib-sheet-dots .ib-ic { width: 20px; height: 20px; stroke-width: 2.2; }
+.pn-inbox .ib-sheet-dots:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-sheet-row[data-recipient-rename] { cursor: default; }
+.ib-sheet-row[data-recipient-rename] > div { grid-column: 2 / 4; min-width: 0; }
 
 /* ---------- New message's own parts (drawn only on a phone) ---------- */
 /* Where a new session starts, on a line over the row: "New Claude Code session in [acme-web ⌄]". */
 .ib-cp-startline { display: flex; align-items: center; gap: 6px; flex: none; min-width: 0; min-height: 30px; padding: 0 18px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); white-space: nowrap; }
 .ib-cp-startline > span { flex: none; }
+/* Its first words are the field that names the session (compose/StartName.tsx). Focused or named, a pill as the folder
+   is. Empty and not focused, the line reads as it always did: the plain muted words are the box's ::before, under the
+   field, which still takes the tap. The field's own text is 16px either way, so iOS does not zoom. */
+.ib-cp-startline > .ib-cp-namebox { flex: 0 1 auto; max-width: 68%; }
+.ib-cp-startline > .ib-cp-namebox::after { padding: 0 9px; font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
+.pn-inbox .ib-cp-startline .ib-cp-namein { height: 30px; padding: 0 9px; border-radius: 999px; background: var(--ib-fill); font-size: var(--ib-fs-16-in, 16px); font-weight: 500; }
+.ib-cp-startline > .ib-cp-namebox[data-empty]:not(:focus-within) { position: relative; margin-right: -2px; }
+.ib-cp-startline > .ib-cp-namebox[data-empty]:not(:focus-within)::before { content: attr(data-value); grid-area: 1 / 1; align-self: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: pre; }
+.ib-cp-startline > .ib-cp-namebox[data-empty]:not(:focus-within)::after { padding: 0; font-size: inherit; font-weight: inherit; }
+/* Over the words, out of the line's flow: the words are as tall as today's, the tap still 30px. */
+.pn-inbox .ib-cp-startline .ib-cp-namebox[data-empty]:not(:focus-within) .ib-cp-namein { position: absolute; top: 50%; left: 0; margin-top: -15px; padding: 0; background: transparent; }
+.pn-inbox .ib-cp-startline .ib-cp-namebox[data-empty]:not(:focus-within) .ib-cp-namein::placeholder { color: transparent; }
 .ib-cp-startlineb { position: relative; display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 0; height: 30px; padding: 0 8px; border: 0; border-radius: 999px; background: var(--ib-fill); color: var(--foreground); font: inherit; font-weight: 500; cursor: pointer; }
 .ib-cp-startlineb::after { content: ''; position: absolute; inset: -7px 0; }
 .ib-cp-startlineb > :is(bdi, s, .ib-cp-on) { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-cp-startlineb > svg { flex: none; }
 .ib-cp-startlineb:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+/* Wraps whole onto the next line rather than shrink to its chevron. */
+.ib-cp-startline:has(> .ib-cp-lchbtn) { flex-wrap: wrap; row-gap: 0; }
+.ib-cp-startlineb.ib-cp-lchbtn { flex: none; max-width: 100%; background: transparent; color: var(--muted-foreground); font-weight: 400; }
+.ib-cp-picker[data-phone].ib-cp-lch { right: 0; }
+.ib-cp-picker[data-phone] .ib-cp-lchcols { grid-auto-flow: row; overflow-y: auto; }
+.ib-cp-picker[data-phone] .ib-cp-lchcols > .ib-cp-lchcol + .ib-cp-lchcol { border-left: 0; border-top: 1px solid var(--ib-line); }
+.ib-cp-picker[data-phone] .ib-cp-lchcol { display: grid; }
+.ib-cp-picker[data-phone] .ib-cp-lchcol[data-filterable] { max-height: calc(var(--ib-vvh, 100dvh) * 0.55); overflow-y: auto; }
+.ib-cp-picker[data-phone] .ib-cp-lchfilter { background: var(--card); }
+.ib-cp-picker[data-phone] .ib-cp-lchcol[data-filterable][data-typing] { max-height: calc(var(--ib-vvh, 100dvh) - 52px - env(safe-area-inset-top)); }
+.ib-cp-picker[data-phone] .ib-cp-lchcols:has([data-typing]) > .ib-cp-lchcol:not([data-filterable]) { display: none; }
+.ib-cp-picker[data-phone] .ib-cp-opt.ib-cp-lchopt { display: flex; justify-content: space-between; padding: 0 10px; }
 .ib-cp-hint { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 /* The Launch tip over the row, its arrow pointing down at To. */
 .ib-ctip-arrow[data-side="down"] { top: auto; bottom: -5px; box-shadow: 1px 1px 0 0 var(--ib-ctip-ring); }
@@ -133,8 +172,8 @@
   /* No flat strip and no hairline under the thread: the foot keeps the pane's ground (the card colour, which is
      also the page canvas iOS paints under the visual viewport: inbox.css) with no line or shadow of its own, and the
      box floats on it, 8 px from the edges and from the keyboard (or the home bar). */
-  .pn-inbox .ib-pane .ib-pfoot:has(.ib-rbox) { padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px)); border-top-color: transparent; box-shadow: none; }
-  :root[data-ib-keyboard] .pn-inbox .ib-pane .ib-pfoot:has(.ib-rbox) { padding-bottom: 8px; }
+  .pn-inbox .ib-pane .ib-pfoot:has(.ib-rbox:not([hidden])) { padding: 0 8px calc(8px + env(safe-area-inset-bottom, 0px)); border-top-color: transparent; box-shadow: none; }
+  :root[data-ib-keyboard] .pn-inbox .ib-pane .ib-pfoot:has(.ib-rbox:not([hidden])) { padding-bottom: 8px; }
   :root .pn-inbox .ib-pane .ib-pfoot .ib-rbox { margin: 0; border-radius: 28px; }
   :root[data-ib-keyboard-pin] .pn-inbox .ib-pane .ib-pfoot .ib-rbox > .ib-rrow { border-radius: 0 0 27px 27px; }
   /* The typing area: a line taller than it was at rest (64 px), 16 px text. It grows with the words, and scrolls
@@ -144,6 +183,9 @@
   .pn-inbox .ib-pfoot .ib-rbox .ib-rscroll, :root[data-ib-keyboard-pin] .pn-inbox .ib-pfoot .ib-rbox .ib-rscroll { max-height: calc(var(--ib-vvh, 100dvh) * 0.4); }
   :root .pn-inbox .ib-pfoot .ib-rclose { top: 10px; right: calc(10px + var(--ib-rsb, 0px)); width: 36px; height: 36px; background: transparent; }
   .pn-inbox .ib-pfoot .ib-rclose::after { content: ''; position: absolute; inset: -4px; }
+  /* The quote line (approval "inbox-reply-quote"): one line, clear of the close chevron. */
+  .pn-inbox .ib-pfoot .ib-rquote { padding: 14px 52px 0 18px; }
+  .pn-inbox .ib-pfoot .ib-rbox:has(> .ib-rquote) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-top: 8px; }
   .pn-inbox .ib-pfoot .ib-rline { padding: 0 10px 0 8px; }
   /* The row: every control 36 px and round, 44 px to the touch. */
   .pn-inbox .ib-rrow[data-phone] { gap: 8px; padding: 8px 10px 10px; }
@@ -154,14 +196,13 @@
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic)::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
   .pn-inbox .ib-rrow[data-phone] :is(.ib-rclip, .ib-ricon, .ib-vmic):active { transform: scale(0.96); }
-  /* Send: the round arrow. The word stays as its name; while it sends, the spinner takes the arrow's place. No border
+  /* Send: the round arrow. The word stays as its name; while it sends the arrow stays, dimmed, and the message says "Sending…". No border
      (it was the fill's own colour), so the 44 px press area is measured from the 36 px the eye sees. */
   .pn-inbox .ib-pfoot .ib-rrow[data-phone] .ib-rsend { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 36px; height: 36px; padding: 0; margin: 0; border: 0; border-radius: 999px; transition: background-color 120ms ease-out, opacity 120ms ease-out, transform 120ms ease-out; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend::after { content: ''; position: absolute; inset: -4px; border-radius: 999px; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend:active:not(:disabled) { transform: scale(0.96); }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend .ib-rsend-w { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
   .pn-inbox .ib-rrow[data-phone] .ib-rsend-i { flex: none; stroke-width: 2.2; }
-  .pn-inbox .ib-rrow[data-phone] .ib-rsend:has(> .ib-spin) > .ib-rsend-i { visibility: hidden; }
 
   /* ---------- New message: the same card ---------- */
   /* The sheet covers the whole layout viewport and its own padding ends it at the keyboard's top (`--ib-kbd-inset`,
@@ -186,7 +227,8 @@
   :root.dark dialog.ib-cp[data-phone] .ib-cp-pcard, .dark dialog.ib-cp[data-phone] .ib-cp-pcard { background: color-mix(in oklch, var(--card) 94%, var(--foreground)); box-shadow: 0 10px 28px -14px rgb(0 0 0 / 0.6); }
   dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body, :root[data-ib-keyboard] dialog.ib-cp[data-phone] .ib-cp-pcard .ib-cp-body { padding: 16px 18px 6px; border-radius: 27px 27px 0 0; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot { position: relative; flex-wrap: nowrap; gap: 8px; min-height: 0; padding: 8px 10px 10px; border-top: 0; }
-  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; }
+  /* When the spacer shrinks away, leave one 8px gap between To and the next control. */
+  .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot > .ib-sp { flex: 1 1 0; min-width: 0; margin-inline-start: -8px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot .ib-dtfoot { display: flex; align-items: center; gap: 8px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic) { position: relative; width: 36px; height: 36px; border-radius: 999px; }
   .pn-inbox dialog.ib-cp[data-phone] .ib-cp-foot :is(.ib-cp-clip, .ib-vmic:not([data-state="live"])) { background: var(--ib-fill); }
@@ -211,3 +253,6 @@
   /* The Launch tip stands over the row, edge to edge in the card. */
   .ib-tour-coach.ib-ctip[data-side="above"] { top: auto; }
 }
+.ib-cp-picker[data-phone] .ib-cp-lchopt .ib-cp-op { color: var(--foreground); font-size: inherit; }
+/* The reply's start row: New message's "+" before the agent's mark. */
+.ib-sheet-lead:has(> .ib-cp-plus) { display: flex; align-items: center; gap: 8px; width: auto; }

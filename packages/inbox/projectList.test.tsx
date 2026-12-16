@@ -15,6 +15,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { WIDE_ROW_WAIT_WORDS } from './components/RowBadge';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList, ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH, WIDE_ROWS_MIN_LIST_WIDTH } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -231,19 +232,18 @@ describe.if(hasDom)('the wide list', () => {
       const el = render(false);
       const wide = el.querySelector<HTMLElement>('.ib-row[data-thread-id="msg_hold"]')!;
       wide.focus();
-      expect(document.activeElement).toBe(wide);
       act(() => resize(800));
       const narrow = el.querySelector<HTMLElement>('.ib-nrow[data-thread-id="msg_hold"]');
       expect(narrow).not.toBeNull();
-      expect(document.activeElement).toBe(narrow);
+      expectFocusOn(narrow, 'the narrow row');
       act(() => resize(1000));
-      expect(document.activeElement).toBe(el.querySelector('.ib-row[data-thread-id="msg_hold"]'));
+      expectFocusOn(el.querySelector('.ib-row[data-thread-id="msg_hold"]'), 'the wide row');
       // Focus outside the list is left alone.
       const outside = document.createElement('button');
       document.body.append(outside);
       outside.focus();
       act(() => resize(800));
-      expect(document.activeElement).toBe(outside);
+      expectFocusOn(outside, 'the button outside the list');
       outside.remove();
     } finally {
       globalThis.ResizeObserver = saved;

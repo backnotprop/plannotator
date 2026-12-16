@@ -41,8 +41,9 @@ describe("config and data files in the annotatable seam", () => {
 		expect(documentRenderKindForPath("flow.mmd")).toBe("mermaid");
 		expect(documentRenderKindForPath("guide.adoc")).toBe("asciidoc");
 		expect(documentRenderKindForPath("config.yaml.bak")).toBeNull();
-		// `.env` is refused outright, never rendered.
-		expect(documentRenderKindForPath(".env")).toBeNull();
+		// A `.env` the person names renders as a code document, like `.env.example`.
+		expect(documentRenderKindForPath(".env")).toBe("code");
+		expect(documentRenderKindForPath("app/.env.local")).toBe("code");
 	});
 
 	test("isDocumentRenderKind accepts code", () => {
@@ -72,6 +73,22 @@ describe("config and data files in the annotatable seam", () => {
 		expect(codeDocumentLanguage("setup.cfg")).toBeUndefined();
 		expect(codeDocumentLanguage("nginx.conf")).toBeUndefined();
 		expect(codeDocumentLanguage(null)).toBeUndefined();
+	});
+
+	test("LaTeX sources open as code in the LaTeX or BibTeX grammar; .cls is not taken", () => {
+		for (const path of ["paper/main.tex", "macros.STY", "refs.bib"]) {
+			expect(isAnnotatableTextPath(path)).toBe(true);
+			expect(documentRenderKindForPath(path)).toBe("code");
+			expect(annotateDocumentRenderKind({ filePath: `/repo/${path}` })).toBe("code");
+		}
+		expect(codeDocumentLanguage("paper/main.tex")).toBe("latex");
+		expect(codeDocumentLanguage("macros.STY")).toBe("latex");
+		expect(codeDocumentLanguage("refs.bib")).toBe("bibtex");
+		// A leading --- in a .tex is content, never frontmatter.
+		expect(shouldStripFrontmatter("paper/main.tex")).toBe(false);
+		// Apex and VBA class files share .cls: not annotatable, never guessed as LaTeX.
+		expect(isAnnotatableTextPath("Account.cls")).toBe(false);
+		expect(documentRenderKindForPath("Account.cls")).toBeNull();
 	});
 
 	test("a multi-document YAML keeps its leading --- block", () => {

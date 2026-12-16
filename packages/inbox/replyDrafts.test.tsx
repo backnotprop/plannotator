@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { unsentReply } from './unsent';
 import { configStore } from '@plannotator/ui/config';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -42,6 +43,7 @@ let root: Root | null = null;
 let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedEventSource: unknown;
+let gets: string[] = [];
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 /** How long the reply route's answer is held back (the delayed-reply probe), in ms. */
 let replyDelay = 0;
@@ -69,7 +71,7 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
   });
 }
 
-const TESTS = 39;
+const TESTS = 47;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -130,6 +132,7 @@ beforeEach(() => {
       const path = String(input);
       const method = init?.method ?? 'GET';
       const body = init?.body ? String(init.body) : undefined;
+      if (method === 'GET') gets.push(path.split('?')[0]!);
       if (method === 'POST') posted.push({ path, body: body ? JSON.parse(body) : {} });
       const answer = await loopback(path, method, body);
       // Only the reply's answer is held back: the request itself has reached the server.
@@ -152,6 +155,7 @@ beforeEach(() => {
     close() {}
   };
   replyDelay = 0;
+  gets = [];
   posted = [];
   window.location.hash = '';
 });
@@ -248,6 +252,13 @@ test.skipIf(!hasDom)('typed words are saved while typing, and come back in the b
   await settle();
   type(el, 'Pagefind, but index the changelog too');
   await until(async () => (await serverDraft(world.waiting))?.body === 'Pagefind, but index the changelog too', 'the draft saved');
+  await requestsSettled();
+  const row = JSON.parse((await loopback('/api/inbox/drafts')).text).replies.find((r: { thread_id: string }) => r.thread_id === world.waiting);
+  gets = [];
+  await act(async () => emit('drafts', { thread_id: world.waiting, row }));
+  await settle();
+  expect(posted.filter((p) => p.path.endsWith('/draft'))).toHaveLength(1);
+  expect(gets.filter((p) => /\/(threads|drafts?)$/.test(p))).toEqual([]);
   // A computer saves silently (approval "inbox-reply-box", T6): no Draft pill or Saved time in the box, and Discard is
   // the bin in the box's row.
   expect(el.querySelector('[data-draft-head]')).toBeNull();
@@ -256,7 +267,7 @@ test.skipIf(!hasDom)('typed words are saved while typing, and come back in the b
 
   const again = await renderApp(`#thread=${world.waiting}`);
   await until(() => (again.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement | null)?.value === 'Pagefind, but index the changelog too', 'the words back');
-  expect(document.activeElement).not.toBe(again.querySelector('textarea:not([data-question-other])'));
+  expectFocusNotOn(again.querySelector('textarea:not([data-question-other])'), 'the reply box');
 });
 
 test.skipIf(!hasDom)('the reply box is a message, not a comment: "Enter saves a comment" leaves its Enter a new line (#1934)', async () => {
@@ -446,8 +457,8 @@ test.skipIf(!hasDom)('typing during a slow Send never brings back a draft holdin
   await until(() => posted.some((p) => p.path.endsWith('/reply')), 'the reply posted');
   expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).readOnly).toBe(true);
   type(el, 'First words. And more.');
-  // The box keeps the words the Send carries.
-  expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).value).toBe('First words.');
+  expect((el.querySelector('textarea:not([data-question-other])') as HTMLTextAreaElement).value).toBe('');
+  expect(el.querySelector('[data-sending]')?.textContent).toContain('First words.');
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   await settle(200);
   expect(await serverDraft(world.waiting)).toBeNull();
@@ -568,10 +579,26 @@ test.skipIf(!hasDom)('event: drafts, sent elsewhere while this box has edits: th
   expect(unloadAsks()).toBe(true);
 });
 
-test.skipIf(!hasDom)('event: drafts, the other window typed: a box with no edits takes its words', async () => {
+test.skipIf(!hasDom)('a stream gap brings back the missing draft without replacing this window’s words', async () => {
+  const { el, saved } = await openWithSaved('Keep my wording.');
+  await act(async () => emit('hello', {}));
+  await requestsSettled();
+  await loopback(`/api/inbox/threads/${world.waiting}/draft`, 'POST', JSON.stringify({ body: 'Phone wording.', base: saved.updated_at }));
+  // No draft event was delivered. The reconnect is the only signal.
+  await act(async () => emit('hello', {}));
+  await until(() => el.querySelector('[data-draft-restore]') !== null, 'the missed edit offered');
+  expect(box(el)!.value).toBe('Keep my wording.');
+  act(() => (el.querySelector('[data-draft-restore]') as HTMLButtonElement).click());
+  await until(() => box(el)?.value === 'Phone wording.', 'the phone edit');
+});
+
+test.skipIf(!hasDom)('event: drafts, the other window typed: a box this person opened keeps its words, and Restore draft takes theirs', async () => {
   const { el, saved } = await openWithSaved('Mine.');
   await loopback(`/api/inbox/threads/${world.waiting}/draft`, 'POST', JSON.stringify({ body: 'Theirs.', base: saved.updated_at }));
   await act(async () => emit('drafts', { thread_id: world.waiting }));
+  await until(() => el.querySelector('[data-draft-restore]') !== null, 'the offer');
+  expect(box(el)!.value).toBe('Mine.');
+  act(() => (el.querySelector('[data-draft-restore]') as HTMLButtonElement).click());
   await until(() => box(el)?.value === 'Theirs.', 'their words in the box');
   expect(el.querySelector('[data-draft-conflict]')).toBeNull();
   // Typing on from there saves over it, as an edit of the newest words.
@@ -583,7 +610,8 @@ test.skipIf(!hasDom)('event: drafts, the other window typed while this box has e
   const { el, saved } = await openWithSaved('Mine.');
   type(el, 'Mine, and more.');
   await loopback(`/api/inbox/threads/${world.waiting}/draft`, 'POST', JSON.stringify({ body: 'Theirs.', base: saved.updated_at }));
-  await act(async () => emit('drafts', { thread_id: world.waiting }));
+  const row = JSON.parse((await loopback('/api/inbox/drafts')).text).replies.find((r: { thread_id: string }) => r.thread_id === world.waiting);
+  await act(async () => emit('drafts', { thread_id: world.waiting, row }));
   await until(() => el.querySelector('[data-draft-conflict]') !== null, 'the conflict');
   expect(el.querySelector('[data-draft-conflict] .ib-draft-saved')?.textContent).toBe('Not saved: this reply changed in another window.');
   await settle(200);
@@ -595,7 +623,7 @@ test.skipIf(!hasDom)('event: drafts, the other window typed while this box has e
   act(() => (el.querySelector('[data-draft-conflict] [data-draft-discard]') as HTMLButtonElement).click());
   await settle();
   expect(box(el)!.value).toBe('Theirs.');
-  expect(document.activeElement).toBe(box(el));
+  expectFocusOn(box(el), 'the reply box');
   expect((await serverDraft(world.waiting))?.body).toBe('Theirs.');
   expect(el.querySelector('[data-draft-conflict]')).toBeNull();
 });
@@ -660,10 +688,47 @@ test.skipIf(!hasDom)('a Send whose answer is lost after it went is read back: th
   await until(() => box(el) === null, 'the box closed');
   globalThis.fetch = real;
   expect(el.textContent).not.toContain('Failed to fetch');
-  expect(liveText(el)).toContain('Your reply went.');
+  await until(() => liveText(el).includes('Your reply went.'), 'the went line');
   await settle(200);
   expect(await serverDraft(world.waiting)).toBeNull();
   expect(await personReplies('Went, answer lost.')).toHaveLength(1);
+}, 30_000);
+
+test.skipIf(!hasDom)('a Send whose answer is lost keeps its "Sending…" reply while the thread is read for it', async () => {
+  const { el } = await openWithSaved('Lost, still drawn.');
+  const real = globalThis.fetch;
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let lost = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if (lost && /\/api\/inbox\/threads\/[^/?]+(\?|$)/.test(path)) await held;
+    const answer = await real(input, init);
+    if ((init?.method ?? 'GET') === 'POST' && path.endsWith('/reply')) {
+      lost = true;
+      throw new TypeError('Failed to fetch');
+    }
+    return answer;
+  }) as typeof fetch;
+  act(() => button(el, 'Send').click());
+  await until(() => lost, 'the answer lost');
+  await settle();
+  expect(el.querySelectorAll('[data-sending]').length).toBe(1);
+  expect(el.querySelector('[data-sending]')?.textContent).toContain('Lost, still drawn.');
+  release();
+  await until(() => box(el) === null, 'the box closed');
+  // The bubble stays until the thread is read with the reply in it: its words are drawn once, before and after.
+  const drawn = () => [...el.querySelectorAll('article.ib-message')].filter((article) => article.textContent?.includes('Lost, still drawn.')).length;
+  const counts = [drawn()];
+  await until(() => {
+    counts.push(drawn());
+    return el.querySelectorAll('[data-sending]').length === 0;
+  }, 'the reply itself drawn');
+  counts.push(drawn());
+  globalThis.fetch = real;
+  expect([...new Set(counts)]).toEqual([1]);
+  expect(box(el)).toBeNull();
+  expect(await personReplies('Lost, still drawn.')).toHaveLength(1);
 }, 30_000);
 
 test.skipIf(!hasDom)('a Send carrying a comment whose answer is lost after it went: the box closes; the reply and its comment went once', async () => {
@@ -840,6 +905,183 @@ test.skipIf(!hasDom)('an unconfirmed Send is forgotten when the person leaves: t
   expect(second).not.toBe(first);
   expect(second.path).toContain(asked);
   expect(await personReplies('Yes.')).toHaveLength(2);
+}, 30_000);
+
+test.skipIf(!hasDom)('Send with only a comment on an earlier agent’s message sends one reply to that agent', async () => {
+  await agentSend('I checked the links.', world.waiting);
+  const comment = 'Which pages should the search index cover?';
+  const made = await loopback(
+    `/api/inbox/messages/${world.waiting}/annotations`,
+    'POST',
+    JSON.stringify({ annotation: { id: 'ann-earlier-agent', blockId: 'block-1', startOffset: 0, endOffset: 13, type: 'COMMENT', text: comment, originalText: 'The docs site', createdA: 1 } }),
+  );
+  expect(made.status).toBe(200);
+
+  const el = await renderApp(`#thread=${world.waiting}`);
+  await until(() => el.querySelector('[data-draft-foot]') !== null, 'the comment in the draft');
+  act(() => button(el, 'Edit draft').click());
+  await until(() => box(el)?.value === '', 'the empty reply box');
+  act(() => button(el, 'Send').click());
+  await until(() => box(el) === null, 'the box closed after Send');
+
+  const posts = posted.filter((p) => p.path.endsWith('/reply'));
+  expect(posts.map((p) => p.path)).toEqual([`/api/inbox/messages/${world.waiting}/reply`]);
+  expect(posts[0]!.body.annotation_ids).toEqual(['ann-earlier-agent']);
+  const replies = await personReplies('');
+  expect(replies).toHaveLength(1);
+  expect(replies[0]!.reply_to).toBe(world.waiting);
+  expect(replies[0]!.body).toContain(comment);
+});
+
+test.skipIf(!hasDom)('a Send that goes as two replies keeps its "Sending…" reply until the one with the words lands', async () => {
+  const made = await loopback(
+    `/api/inbox/messages/${world.waiting}/annotations`,
+    'POST',
+    JSON.stringify({ annotation: { id: 'ann-two-replies', blockId: 'block-1', startOffset: 0, endOffset: 13, type: 'COMMENT', text: 'On the first.', originalText: 'The docs site', createdA: 1 } }),
+  );
+  expect(made.status).toBe(200);
+  await agentSend('A word from another agent.', world.waiting);
+  const { el } = await openWithSaved('Two replies.');
+  const real = globalThis.fetch;
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let replies = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? 'GET') === 'POST' && String(input).endsWith('/reply') && ++replies === 2) await held;
+    return real(input, init);
+  }) as typeof fetch;
+  act(() => button(el, 'Send').click());
+  await until(() => replies === 2, 'the second reply on its way');
+  await act(async () => emit('record', { seq: 1_000_000 + ++emitted }));
+  await until(() => el.querySelectorAll('article[data-author="person"]:not([data-sending])').length === 1, 'the first reply drawn');
+  expect(el.querySelectorAll('[data-sending]').length).toBe(1);
+  release();
+  await until(() => box(el) === null, 'the box closed');
+  globalThis.fetch = real;
+  expect(el.querySelectorAll('[data-sending]').length).toBe(0);
+  expect(await personReplies('Two replies.')).toHaveLength(1);
+}, 30_000);
+
+/** The next reply POST waits for `release`, then answers with `answer` (or as the Inbox does). */
+function holdReply(real: typeof fetch, answer?: () => Response) {
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  let posting = false;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if ((init?.method ?? 'GET') === 'POST' && String(input).endsWith('/reply')) {
+      posting = true;
+      await held;
+      if (answer) return answer();
+    }
+    return real(input, init);
+  }) as typeof fetch;
+  return { release, posting: () => posting };
+}
+
+test.skipIf(!hasDom)('while a reply sends its words show once, in the thread; a refused Send puts them back in the box with the reason', async () => {
+  const { el } = await openWithSaved('Shown once.');
+  const real = globalThis.fetch;
+  const hold = holdReply(real, () => Response.json({ error: 'The agent is not taking replies.' }, { status: 409 }));
+  act(() => button(el, 'Send').click());
+  await until(hold.posting, 'the reply on its way');
+  await settle();
+  expect(el.querySelector('[data-sending]')?.textContent).toContain('Shown once.');
+  expect(box(el)!.value).toBe('');
+  expect(box(el)!.readOnly).toBe(true);
+  expect(liveText(el)).toContain('Sending your reply to');
+  hold.release();
+  await until(() => el.querySelectorAll('[data-sending]').length === 0, 'the drawing gone');
+  await settle();
+  globalThis.fetch = real;
+  expect(box(el)!.value).toBe('Shown once.');
+  expect(box(el)!.readOnly).toBe(false);
+  expect(el.textContent).toContain('The agent is not taking replies.');
+  expect(await personReplies('Shown once.')).toHaveLength(0);
+  expect((await serverDraft(world.waiting))?.body).toBe('Shown once.');
+}, 30_000);
+
+test.skipIf(!hasDom)('a reply from another device while a Send is on its way never hides its "Sending…" words', async () => {
+  const { el } = await openWithSaved('Mine, still going.');
+  const real = globalThis.fetch;
+  const hold = holdReply(real);
+  act(() => button(el, 'Send').click());
+  await until(hold.posting, 'the reply on its way');
+  await loopback(`/api/inbox/messages/${world.waiting}/reply`, 'POST', JSON.stringify({ idempotency_key: 'phone-1', words: 'From the phone.' }));
+  await act(async () => emit('record', { seq: 1_000_000 + ++emitted }));
+  await until(() => el.textContent!.includes('From the phone.'), 'the other reply drawn');
+  expect(el.querySelector('[data-sending]')?.textContent).toContain('Mine, still going.');
+  hold.release();
+  await until(() => el.querySelectorAll('[data-sending]').length === 0, 'the drawing gone once its own reply landed');
+  globalThis.fetch = real;
+  expect(await personReplies('Mine, still going.')).toHaveLength(1);
+}, 30_000);
+
+test.skipIf(!hasDom)('a Send pressed while scrolled up goes to the reply at the press, before the Inbox answers', async () => {
+  const { el } = await openWithSaved('Take me down.');
+  const pane = el.querySelector<HTMLElement>('.ib-pbody')!;
+  const real = globalThis.fetch;
+  const hold = holdReply(real);
+  Object.defineProperty(pane, 'clientHeight', { configurable: true, get: () => 400 });
+  Object.defineProperty(pane, 'scrollHeight', { configurable: true, get: () => 5000 });
+  pane.scrollTop = 0;
+  act(() => button(el, 'Send').click());
+  await until(hold.posting, 'the reply on its way');
+  await settle();
+  await until(() => Math.abs(pane.scrollTop - 4600) <= 0.5, 'at the end while still sending');
+  hold.release();
+  await until(() => box(el) === null, 'the box closed');
+  globalThis.fetch = real;
+  expect(await personReplies('Take me down.')).toHaveLength(1);
+}, 30_000);
+
+test.skipIf(!hasDom)('a Send that lands after the person moved to another thread finishes on its own thread: the other draft is untouched, and words typed later in the first are saved', async () => {
+  await loopback(`/api/inbox/threads/${world.picked}/draft`, 'POST', JSON.stringify({ body: 'B words kept.', base: null }));
+  const el = await renderApp(`#thread=${world.picked}`);
+  await until(() => el.querySelector(`section.ib-pane[data-thread-id="${world.picked}"]`) !== null, 'thread B read first');
+  await settle(200);
+  await act(async () => {
+    window.location.hash = `#thread=${world.waiting}`;
+  });
+  const footA = () => [...el.querySelectorAll('.ib-pfoot button')].find((b) => ['Reply', 'Edit draft'].includes(b.textContent?.replace(/\s+/g, ' ').trim() ?? '')) as HTMLButtonElement | undefined;
+  await until(() => el.querySelector(`section.ib-pane[data-thread-id="${world.waiting}"]`) !== null && footA() !== undefined, 'thread A');
+  act(() => footA()!.click());
+  await until(() => box(el) !== null, 'the box in A');
+  type(el, 'A goes.');
+  await until(async () => (await serverDraft(world.waiting))?.body === 'A goes.', 'the words saved');
+  await settle();
+  const real = globalThis.fetch;
+  const hold = holdReply(real);
+  act(() => button(el, 'Send').click());
+  await until(hold.posting, 'the reply on its way');
+  await act(async () => {
+    window.location.hash = `#thread=${world.picked}`;
+  });
+  await until(() => el.querySelector(`section.ib-pane[data-thread-id="${world.picked}"]`) !== null, 'thread B open');
+  await settle(200);
+  const editB = () => [...el.querySelectorAll('.ib-pfoot button')].find((b) => ['Reply', 'Edit draft'].includes(b.textContent?.replace(/\s+/g, ' ').trim() ?? '')) as HTMLButtonElement | undefined;
+  if (!box(el)) {
+    await until(() => editB() !== undefined, 'thread B foot');
+    act(() => editB()!.click());
+  }
+  await until(() => box(el) !== null, 'thread B box');
+  await settle(100);
+  expect(box(el)!.value).toBe('B words kept.');
+  expect(box(el)!.readOnly).toBe(false);
+  hold.release();
+  await until(async () => (await personReplies('A goes.')).length === 1, 'the reply landed');
+  await settle(200);
+  globalThis.fetch = real;
+  expect((await serverDraft(world.picked))?.body).toBe('B words kept.');
+  await act(async () => {
+    window.location.hash = `#thread=${world.waiting}`;
+  });
+  const opener = () => [...el.querySelectorAll('.ib-pfoot button')].find((b) => ['Reply', 'Edit draft'].includes(b.textContent?.replace(/\s+/g, ' ').trim() ?? '')) as HTMLButtonElement | undefined;
+  await until(() => el.querySelector(`section.ib-pane[data-thread-id="${world.waiting}"]`) !== null && (opener() !== undefined || box(el) !== null), 'thread A again');
+  if (!box(el)) act(() => opener()!.click());
+  await until(() => box(el) !== null, 'the box in thread A');
+  type(el, 'Typed after.');
+  await until(async () => (await serverDraft(world.waiting))?.body === 'Typed after.', 'the later words saved');
+  expect(await personReplies('A goes.')).toHaveLength(1);
 }, 30_000);
 
 test.skipIf(!hasDom)('an unconfirmed Send that a thread read shows landed is finished while the box still holds its words', async () => {

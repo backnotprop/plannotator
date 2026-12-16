@@ -18,7 +18,7 @@ Plannotator is configured through environment variables, hook/plugin configurati
 | `PLANNOTATOR_URL_HOST` | unset (`localhost`) | Hostname for advertised session URLs. Local sessions accept `localhost` and `*.localhost`, e.g. `plannotator.localhost` to isolate preference cookies. Other hosts (e.g. a Tailscale MagicDNS name) require remote mode, and remote mode ignores `*.localhost` names. Used when `PLANNOTATOR_PUBLIC_URL` is unset or does not apply. The runtime-chosen port is always appended; binding is unaffected. Can also be set via `~/.plannotator/config.json` (`{ "urlHost": "host" }`). |
 | `PLANNOTATOR_TAILSCALE` | unset (off) | Set to `1` / `true` to publish every `review`, `annotate` and `last` session started through the `plannotator` CLI (including the ones your agent starts) over your tailnet, as if `--tailscale` were passed, so your agent does not need the flag. `0` / `false` runs one session locally. Can also be set via `~/.plannotator/config.json` (`{ "tailscale": true }`); the env var wins. |
 | `PLANNOTATOR_BROWSER` | system default | Custom browser or script to open the UI. `none` opens no browser. |
-| `PLANNOTATOR_AI` | enabled | Set to `disabled` to disable Ask AI, Review Agents, and Guided Review. External agents can still open reviews and submit annotations; the annotate agent terminal is separate. |
+| `PLANNOTATOR_AI` | enabled | Set to `disabled` to disable Ask AI, Review Agents, and Guided Review. External agents can still open reviews and submit annotations. |
 | `PLANNOTATOR_SHARE` | enabled | Set to `disabled` to turn off URL sharing entirely. Can also be set via `~/.plannotator/config.json` (`{ "share": "disabled" }`). |
 | `PLANNOTATOR_SHARE_URL` | `https://share.plannotator.ai` | Point share links at a self-hosted portal. |
 | `PLANNOTATOR_CLAUDE_MOD` | on | Set to `0` to turn off the [Plannotator mod](/docs/guides/claude-code/#the-plannotator-mod) for Claude Code and use the classic hook, where Claude waits for your decision. Can also be set via `~/.plannotator/config.json` (`{ "claudeCodeMod": false }`). |
@@ -155,7 +155,7 @@ Approved and denied plans are saved to `~/.plannotator/plans/` by default. You c
 
 ## Config file
 
-Plannotator reads `~/.plannotator/config.json` for persistent settings. This includes display name, diff options, conventional comment labels, and feedback message customization.
+Plannotator reads `~/.plannotator/config.json` for persistent settings. This includes display name, diff options, display options (`displayOptions`: plan review's text size, font, Grid background, diagram shadow, sidebar, sticky actions, plan width, Tater mode, and the Select / Pinpoint selection mode), conventional comment labels, and feedback message customization.
 
 The review open-state flags (`plannotator review --base <ref>` / `--diff-type <type>`) seed a single session and never change the saved defaults — Settings → Review remains the only writer. Git reviews open on `diffOptions.defaultDiffType`; Jujutsu reviews open on `reviewDefaults.jj.defaultDiffType` (`jj-current`, `jj-last`, `jj-line`, `jj-evolog` or `jj-all`; unset or invalid means `jj-current`).
 
@@ -163,6 +163,12 @@ To turn off the Claude Code mod (non-blocking plan review, code review and annot
 
 ```json
 { "claudeCodeMod": false }
+```
+
+To open every annotate session in the same view, set `annotateView` to `"focus"`, `"wide"` or `"edit"` (the document toolbar's Focus, Wide and Edit). Clicking the toolbar still changes the view for that session, and that click is not saved back to the file. When a document cannot use the view (an HTML page has no view switch, and a diagram cannot be edited), the session opens as it does without the key.
+
+```json
+{ "annotateView": "focus" }
 ```
 
 You can customize the messages Plannotator sends to the agent when you approve, deny, or annotate plans and documents. See the [custom feedback guide](/docs/guides/custom-feedback/) for the full config shape, template variables, and runtime-specific overrides.
@@ -190,6 +196,16 @@ export PLANNOTATOR_BROWSER=none
 ```
 
 `none` (also `false`, `0`, `off`, `no`, `true`, `1` or `:`, any case) opens no browser at all, in local and remote sessions: no VS Code tab, no Glimpse window, no `BROWSER`, no system opener. Every session prints its URL, so you open it when you want. `BROWSER` is different: hosts set it for their own reasons (Claude Code's agent view sets `BROWSER=true`), so those values on `BROWSER` are ignored and the default browser still opens.
+
+## External presenter
+
+A terminal with its own browser surface (for example [Herdr](https://github.com/plannotator/herdr-plannotator)) can show Plannotator there instead of in your default browser. Its plugin installs a small presenter program; Plannotator sends it the session URL when a review opens and asks it to close that view when the session ends. Register it in `~/.plannotator/config.json`:
+
+```json
+{ "presenter": { "command": "/path/to/presenter", "when": "herdr" } }
+```
+
+`"when": "herdr"` (the default) uses it only inside a Herdr pane; `"always"` uses it everywhere. `PLANNOTATOR_PRESENTER=/path/to/presenter` does the same for one shell and wins over the config; set it empty to turn the config presenter off. If the presenter fails or does not answer, the default browser opens as usual. With no presenter, nothing changes.
 
 For one-off overrides without changing your shell profile, use the `--browser` flag:
 
@@ -219,4 +235,4 @@ To self-host the share portal instead, see the [self-hosting guide](/docs/guides
 
 ## Disabling AI
 
-Set `PLANNOTATOR_AI=disabled` to disable Ask AI and the Review Agents / Guided Review execution surfaces, including provider and agent-job endpoints. Persisted guide data is retained and its server APIs remain available, but the in-app history browser is hidden while AI is disabled. External agents can still open reviews and submit annotations. The explicit annotate-mode agent terminal is a separate feature and remains controlled by its own settings.
+Set `PLANNOTATOR_AI=disabled` to disable Ask AI and the Review Agents / Guided Review execution surfaces, including provider and agent-job endpoints. Saved guides stay: with AI off, the Guide page lists them under "Saved guides" and opens them; only starting a new guide is off. External agents can still open reviews and submit annotations.

@@ -1,7 +1,9 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import type { InboxAgentId, InboxAgentsModel } from '@plannotator/core/inbox-types';
+import { CLAUDE_CODE_MOD_MIN_VERSION, type InboxAgentId, type InboxAgentsModel } from '@plannotator/core/inbox-types';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { inboxApi, type ComposeSessionsModel } from '../api';
-import { CLINE_APPLIES, DSH_APPLIES, OTHER_HARNESSES, harnessPanel, hostMcpSnippet, type ConnectContext } from '../harnesses';
+import { HERMES_APPLIES } from '@plannotator/core/inbox-hermes';
+import { CLINE_APPLIES, DSH_APPLIES, OPENCLAW_APPLIES, OTHER_HARNESSES, harnessPanel, hostMcpSnippet, type ConnectContext } from '../harnesses';
 import { HostMark, Icon } from '../icons';
 import {
   CLAUDE_PLUGIN_INSTALL,
@@ -53,9 +55,9 @@ function Fold({ label, sub, children, id }: { label: string; sub?: string; child
     <div className="ib-cn-foldw">
       {/* The examples sit beside the button, not in it: its name stays the label. */}
       <div className="ib-cn-foldh">
-        <button type="button" className="ib-byhand ib-cn-fold" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)}>
-          <Icon name="chevR" />
+        <button type="button" className="ib-byhand ib-cn-fold" aria-expanded={open} aria-controls={id} onClick={() => setOpen((v) => !v)} data-fold-row="">
           {label}
+          <FoldChev open={open} />
         </button>{' '}
         {sub && <span className="ib-mut">{sub}</span>}
       </div>
@@ -95,7 +97,7 @@ function InstallBlock({ host, generation }: { host: PluginHost; generation?: '1'
     return (
       <div className="ib-cn-blk" data-install="claude-code">
         <CodeBox text={CLAUDE_PLUGIN_INSTALL} />
-        <p className="ib-cn-hint">Run it in a terminal, then restart Claude Code. Needs Claude Code 2.1.287 or newer.</p>
+        <p className="ib-cn-hint">Run it in a terminal, then restart Claude Code. Needs Claude Code {CLAUDE_CODE_MOD_MIN_VERSION} or newer.</p>
       </div>
     );
   }
@@ -178,15 +180,14 @@ const APPLIES: Record<PluginHost, string> = {
 export interface EmptyStateProps {
   /** The CLI's command and address, for the MCP lines and the picker. */
   context: ConnectContext | null;
-  /** GET /api/inbox/agents; null while it loads or where it is refused (a tailnet guest's page). */
+  /** GET /api/inbox/agents; null while it loads or when the read failed. */
   agents: InboxAgentsModel | null;
   /**
-   * The agents could not be read: `tailnet`, a tailnet guest's page
-   * (the agents route refuses it); `failed`, a read on this computer that
+   * The agents could not be read: `failed`, a read on this computer that
    * did not answer. The screen then offers the commands without this
    * computer's state.
    */
-  agentsUnavailable: 'tailnet' | 'failed' | null;
+  agentsUnavailable: 'failed' | null;
   /** Read the agents again (after `failed`). */
   onRetry?: () => void;
   /** The live sessions (GET /api/inbox/sessions), for "running now" and "Message <host>". */
@@ -256,7 +257,8 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
     setBusy(row.id);
     setError(null);
     try {
-      const next = await inboxApi.saveAgent(row.id, { reach: true });
+      // Connect adds the agent's note with its entry, as the step says: never later by itself (handbook decision 0036).
+      const next = await inboxApi.saveAgent(row.id, row.writes?.note ? { reach: true, note: true } : { reach: true });
       onAgents(next);
       if (next.error) {
         setError({ id: row.id, text: next.error });
@@ -271,6 +273,12 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
       } else if (row.id === 'cline') {
         setTurnedOn((current) => new Set([...current, row.id]));
         setSaid(`${row.label}'s Inbox tool is on. ${CLINE_APPLIES}`);
+      } else if (row.id === 'openclaw') {
+        setTurnedOn((current) => new Set([...current, row.id]));
+        setSaid(`${row.label}'s Inbox tool is on. ${OPENCLAW_APPLIES}`);
+      } else if (row.id === 'hermes') {
+        setTurnedOn((current) => new Set([...current, row.id]));
+        setSaid(`${row.label}'s Inbox tool is on. ${HERMES_APPLIES}`);
       } else {
         setSaid(`${row.label} is connected. Its next session reaches the Inbox.`);
       }
@@ -304,7 +312,6 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
         <div className="ib-cn-blk ib-cn-body">
           <InstallBlock key={firstPick} host={firstPick} />
           {context && <McpFold key={`mcp-${firstPick}`} host={firstPick} context={context} />}
-          {agentsUnavailable === 'tailnet' && <p className="ib-cn-hint">Open the Inbox on the computer to connect agents with one click.</p>}
           {agentsUnavailable === 'failed' && (
             <p className="ib-cn-hint" data-agents-failed="">
               The Inbox could not read the agents on this computer.{' '}
@@ -353,6 +360,18 @@ export function EmptyState({ context, agents, agentsUnavailable, onRetry, sessio
             </>
           )}
         </p>
+        {next.writes && (
+          <p className="ib-cn-writes">
+            Writes <code>{next.writes.entry}</code>
+            {next.writes.note && (
+              <>
+                {' '}
+                and a note in <code>{next.writes.note}</code>
+              </>
+            )}
+            .
+          </p>
+        )}
         {failed && (
           <p className="ib-cn-err" role="alert">
             {failed}

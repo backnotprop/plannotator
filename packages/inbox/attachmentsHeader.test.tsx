@@ -10,13 +10,14 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -52,6 +53,13 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 }
 
 const TESTS = 6;
+
+/** How long one `until` waits for the real Inbox before it fails, naming what it waited for. */
+const UNTIL_MS = 8_000;
+// Every read goes to the Inbox in another process: one thread load takes 1-2 s on a CI runner, and a test here
+// waits on up to six conditions. Bun's 5 s default timed out a passing test on a loaded runner; this budget
+// sits above six full `until` waits, so a timeout is never the failure, a named `until` is.
+setDefaultTimeout(60_000);
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -121,10 +129,12 @@ async function settle(ms = 40) {
   }
 }
 
-/** Act until `check` holds (the window's reads go to another process), or fail after 5 s. */
+/** Act until `check` holds (the window's reads go to another process), or fail after UNTIL_MS. */
 async function until(check: () => boolean, what: string) {
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + UNTIL_MS;
+  for (;;) {
     if (check()) return;
+    if (Date.now() > deadline) break;
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50));
     });
@@ -221,12 +231,17 @@ test.skipIf(!hasDom)('the count opens the same tiles in a band under the sender;
   expect(words(band.querySelector('[data-attachment-name="plan.html"]'))).toContain('Changed since it was sent');
   expect(band.querySelector('.ib-attach-h')).toBeNull();
   expect(words(band)).toContain('Also at the end of the message.');
-  // Detail ids stay unique with both sets on the page.
-  const described = [...el.querySelectorAll('[aria-describedby]')].map((t) => t.getAttribute('aria-describedby'));
+  // Detail ids stay unique with both sets on the page: each tile of the band and the foot names its own detail, and
+  // that id is one element. (Only tiles: the list's rows all point at one shared drag help, `ib-thread-drag-help`,
+  // which ARIA allows, an IDREF any number of elements may name, and which is the same words for every row.)
+  const described = [...el.querySelectorAll('[data-attachment-id][aria-describedby]')].map((t) => t.getAttribute('aria-describedby')!);
+  expect(described.length).toBeGreaterThanOrEqual(6); // this message's three, in the band and in the foot
   expect(new Set(described).size).toBe(described.length);
+  for (const id of described) expect(document.querySelectorAll(`[id="${id}"]`).length).toBe(1);
   // The band sits above the message body, under the sender row.
+  // Node identity as a boolean: a failing toBe on happy-dom nodes prints the whole page and ran the CI job out of time.
   const msg = article(el, ids.files.first).querySelector('.ib-msg')!;
-  expect(msg.firstElementChild).toBe(band);
+  expect(msg.firstElementChild === band).toBe(true);
 
   // Escape from a tile in the band closes it and puts focus on the count.
   const tile = band.querySelector<HTMLButtonElement>('[data-attachment-name="spec.md"]')!;
@@ -234,7 +249,7 @@ test.skipIf(!hasDom)('the count opens the same tiles in a band under the sender;
   press('Escape', tile);
   expect(count.getAttribute('aria-expanded')).toBe('false');
   expect(band.hidden).toBe(true);
-  expect(document.activeElement).toBe(count);
+  expectFocusOn(count, 'the files count');
   await settle();
   expect(window.location.hash).toContain(`thread=${ids.files.thread}`);
 

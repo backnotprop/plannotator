@@ -165,7 +165,8 @@ Agent receives structured feedback, acts on it
 | `packages/server/annotate.ts` | Annotate server implementation |
 | `packages/editor/App.tsx` | Frontend — detects `annotateMode`, adjusts UI |
 | `packages/ui/components/Viewer.tsx` | Markdown renderer + web-highlighter annotation |
-| `packages/ui/utils/parser.ts` | `parseMarkdownToBlocks()` and `exportAnnotations()` |
+| `packages/core/markdown-blocks.ts` | `parseMarkdownToBlocks()` (re-exported by `packages/ui/utils/parser.ts`) |
+| `packages/ui/utils/parser.ts` | `exportAnnotations()` |
 | `apps/hook/commands/plannotator-annotate.md` | Claude Code slash command definition |
 | `apps/opencode-plugin/commands/plannotator-annotate.md` | OpenCode slash command definition |
 

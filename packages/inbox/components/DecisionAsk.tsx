@@ -5,13 +5,14 @@
  * ask: it says so, and Copy keeps the question for later.
  */
 import { useRef, useState } from 'react';
-import { INBOX_HOST_NAMES } from '@plannotator/core/inbox-types';
+import { INBOX_HOST_NAMES, inboxAgentRuntimeOf } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { sendThreadName, suggestThreadName } from '../compose/model';
 import { useComposeSessions } from '../compose/useComposeSessions';
 import { HostMark, Icon } from '../icons';
 import { newUuid } from '../uuid';
+import { writeRoute } from '../app/writeRoute';
 
 export function DecisionAsk() {
   const { model, load } = useComposeSessions(true);
@@ -28,7 +29,7 @@ export function DecisionAsk() {
         group.sessions.map((session) => ({
           host: session.host,
           session: session.session,
-          name: INBOX_HOST_NAMES[session.host] ?? 'An agent',
+          name: INBOX_HOST_NAMES[inboxAgentRuntimeOf(session.host, session.runtime) ?? session.host] ?? 'An agent',
           project: group.project.name,
           label: session.label ?? null,
         })),
@@ -58,7 +59,7 @@ export function DecisionAsk() {
         ...('error' in named ? {} : named),
         decision_ask: true,
       });
-      window.location.hash = `thread=${sent.thread_id}`;
+      writeRoute({ page: 'inbox', project: null, thread: sent.thread_id });
     } catch (cause) {
       // The agent went while this was open: nothing was sent, and the box reads the sessions there are now.
       if (cause instanceof InboxApiError && cause.code === 'session_not_live') await load();

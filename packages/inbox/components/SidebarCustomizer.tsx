@@ -2,9 +2,8 @@
  * Customize sidebar (approval "inbox-sidebar-customize", 2026-11-08, take B "the panel"): a small panel beside the
  * sidebar (a bottom sheet on a phone) that lists the sidebar's items in two groups, Top and Bottom, as they stand.
  * Each row: a grip, the item's icon and name, and a switch (a lock for Inbox and Settings, which never hide). The
- * logo heads Top and the keyboard and light/dark buttons sit under Settings: they hide, they do not move. Between
- * the groups, a fixed band says where Starred and Projects scroll, and under it Agents, which scrolls with them:
- * it hides, it does not move.
+ * logo heads Top and the Help ("?") and light/dark buttons sit under Settings: they hide, they do not move. Between
+ * the groups, the sections that scroll there (Starred, Agents, Tags, Projects): they hide, they do not move.
  *
  * Moving: drag a grip (within a group or across), or press it (a click, Enter, Space) for Move up, Move down and
  * Move to top / bottom; no arrow keys, no new shortcut. "Start from" applies Default, All at top or Minimal ("Custom"
@@ -25,9 +24,7 @@ import {
   inboxSidebarMove,
   inboxSidebarPreset,
   inboxSidebarSame,
-  inboxSidebarSetShown,
   inboxSidebarShown,
-  inboxSidebarSpec,
   inboxSidebarStackOf,
   inboxSidebarStep,
   inboxSidebarToStack,
@@ -36,11 +33,15 @@ import {
   type InboxSidebarStack,
 } from '@plannotator/core/inbox-sidebar';
 import { GogglesMark } from '../agents/AgentsSection';
+import { TagIcon } from './InitiativePeek';
 import { useInboxAgents } from '../agentsList';
 import { Icon } from '../icons';
 import { usePhone } from '../phone';
-import { SIDEBAR_ITEM_ICON } from '../sidebarItems';
+import { useSuperOn } from '../super/superOn';
+import { sidebarItemIcon } from '../sidebarItems';
 import { closeSidebarCustomizer, readSidebarLayout, useSidebarCustomizerOpen, useSidebarLayout, writeSidebarLayout } from '../sidebarLayout';
+import { useSidebarItemLabel } from '../coordinator/foldersLabel';
+import { setSidebarItemShown, sidebarItemLocked, sidebarItemOn, sidebarListedItems } from '../sidebarShow';
 
 function Grip() {
   return (
@@ -55,9 +56,9 @@ function Grip() {
   );
 }
 
-/** An item's icon; Agents draws the section's own goggles. */
+/** An item's icon; Agents draws the section's own goggles, Tags the tag's `#`. */
 function ItemIcon({ item }: { item: InboxSidebarItem }) {
-  return item === 'agents' ? <GogglesMark /> : <Icon name={SIDEBAR_ITEM_ICON[item]} />;
+  return item === 'agents' ? <GogglesMark /> : item === 'tags' ? <TagIcon className="ib-ic" /> : <Icon name={sidebarItemIcon(item)} />;
 }
 
 type Drop = { stack: InboxSidebarStack; index: number };
@@ -83,15 +84,20 @@ function dropAt(root: HTMLElement | null, layout: InboxSidebarLayout, item: Inbo
 export function SidebarCustomizer({
   drawn,
   machines,
+  reviewOnly,
   onOpen,
 }: {
   drawn: ReadonlySet<InboxSidebarItem>;
   /** A machine is linked: the sidebar draws Agents even on an Inbox whose list names none. */
   machines?: boolean;
+  /** The Inbox for code review only (reviewOnly.ts): Code review is held on, so Reviews is locked (sidebarShow.ts). */
+  reviewOnly?: boolean;
   onOpen?: () => void;
 }) {
   const open = useSidebarCustomizerOpen();
   const phone = usePhone();
+  useSuperOn(); // the Routines slot's icon follows the switch (sidebarItemIcon)
+  const labelOf = useSidebarItemLabel();
   const layout = useSidebarLayout();
   const panel = useRef<HTMLDivElement>(null);
   const title = useRef<HTMLHeadingElement>(null);
@@ -126,7 +132,9 @@ export function SidebarCustomizer({
   if (!open) return null;
 
   const preset = inboxSidebarPreset(layout);
-  const drawnIn = (stack: InboxSidebarStack) => (stack === 'top' ? layout.top : layout.bottom).filter((item) => drawn.has(item));
+  // Drawn rows, and Reviews with Code review off (its switch off: sidebarShow.ts), each in its saved place.
+  const listed = sidebarListedItems(drawn, reviewOnly === true);
+  const drawnIn = (stack: InboxSidebarStack) => (stack === 'top' ? layout.top : layout.bottom).filter((item) => listed.has(item));
   const startDrag = (item: InboxSidebarItem, event: ReactPointerEvent<HTMLElement>, onPress: () => void) => {
     // A touch never drags (the sheet scrolls under it): a tap is a click, which opens the grip's menu.
     if (event.button !== 0 || event.pointerType === 'touch') return;
@@ -155,7 +163,7 @@ export function SidebarCustomizer({
   };
   const group = (stack: InboxSidebarStack) => {
     const items = drawnIn(stack);
-    const rows: ReactNode[] = items.map((item) => <ItemRow key={item} item={item} layout={layout} drawn={drawn} lifted={drag?.item === item} onGrip={startDrag} />);
+    const rows: ReactNode[] = items.map((item) => <ItemRow key={item} item={item} layout={layout} drawn={drawn} listed={listed} reviewOnly={reviewOnly === true} lifted={drag?.item === item} onGrip={startDrag} />);
     if (drag?.drop?.stack === stack) {
       const rest = (stack === 'top' ? layout.top : layout.bottom).filter((item) => item !== drag.item);
       const before = rest[drag.drop.index];
@@ -220,12 +228,10 @@ export function SidebarCustomizer({
         </div>
         <div className="ib-sbc-body">
           {group('top')}
-          <div className="ib-sbc-middle" aria-hidden="true">
-            <Icon name="star" />
-            <Icon name="folder" />
-            Starred and Projects
-          </div>
+          <FixedRow item="starred" layout={layout} />
           {drawn.has('agents') && <AgentsRow layout={layout} machines={machines === true} />}
+          {drawn.has('tags') && <FixedRow item="tags" layout={layout} />}
+          <FixedRow item="projects" layout={layout} />
           {group('bottom')}
         </div>
         <div className="ib-sbc-foot">
@@ -245,15 +251,27 @@ export function SidebarCustomizer({
         >
           <Grip />
           <ItemIcon item={drag.item} />
-          {inboxSidebarSpec(drag.item).label}
+          {labelOf(drag.item)}
         </div>
       )}
     </>
   );
 }
 
-function ShowSwitch({ item, layout }: { item: InboxSidebarItem; layout: InboxSidebarLayout }) {
-  if (!inboxSidebarHideable(item)) {
+/** `locked`: never hides here (sidebarShow.ts: Inbox and Settings, and Reviews in the Inbox for code review only). */
+/** `on`: the layout's, or a capability's row's capability (sidebarShow.ts `sidebarItemOn`). The switch stays put when flipped. */
+function ShowSwitch({
+  item,
+  layout,
+  locked = !inboxSidebarHideable(item),
+  on = inboxSidebarShown(layout, item),
+}: {
+  item: InboxSidebarItem;
+  layout: InboxSidebarLayout;
+  locked?: boolean;
+  on?: boolean;
+}) {
+  if (locked) {
     return (
       <span className="ib-sbc-lock" data-sbc-locked="">
         <Icon name="lock" />
@@ -261,7 +279,6 @@ function ShowSwitch({ item, layout }: { item: InboxSidebarItem; layout: InboxSid
       </span>
     );
   }
-  const on = inboxSidebarShown(layout, item);
   return (
     <button
       type="button"
@@ -270,7 +287,8 @@ function ShowSwitch({ item, layout }: { item: InboxSidebarItem; layout: InboxSid
       aria-checked={on}
       aria-labelledby={`ib-sbc-l-${item}`}
       data-sidebar-switch={item}
-      onClick={() => void writeSidebarLayout(inboxSidebarSetShown(readSidebarLayout(), item, !on))}
+      // Reviews: off or on turns Code review off or on, as its Settings switch does (sidebarShow.ts).
+      onClick={() => setSidebarItemShown(item, !on)}
     />
   );
 }
@@ -281,13 +299,14 @@ function AgentsRow({ layout, machines }: { layout: InboxSidebarLayout; machines:
   return agents !== null || machines ? <FixedRow item="agents" layout={layout} /> : null;
 }
 
-/** The logo (heads Top), Agents (between the groups) and the Settings row's buttons: they hide, they do not move. */
+/** The logo (heads Top), the sections between the groups and the Settings row's buttons: they hide, they do not move. */
 function FixedRow({ item, layout, sub }: { item: InboxSidebarItem; layout: InboxSidebarLayout; sub?: boolean }) {
+  const labelOf = useSidebarItemLabel();
   return (
     <div className={`ib-sbc-row${sub ? ' ib-sbc-sub' : ' ib-sbc-fixed'}`} data-off={inboxSidebarShown(layout, item) ? undefined : ''} data-sbc-fixed={item}>
       <ItemIcon item={item} />
       <span className="ib-sbc-l" id={`ib-sbc-l-${item}`}>
-        {inboxSidebarSpec(item).label}
+        {labelOf(item)}
       </span>
       <ShowSwitch item={item} layout={layout} />
     </div>
@@ -298,12 +317,17 @@ function ItemRow({
   item,
   layout,
   drawn,
+  listed,
+  reviewOnly,
   lifted,
   onGrip,
 }: {
   item: InboxSidebarItem;
   layout: InboxSidebarLayout;
   drawn: ReadonlySet<InboxSidebarItem>;
+  /** The rows the panel lists (sidebarShow.ts `sidebarListedItems`): a move steps past these. */
+  listed: ReadonlySet<InboxSidebarItem>;
+  reviewOnly: boolean;
   lifted: boolean;
   onGrip: (item: InboxSidebarItem, event: ReactPointerEvent<HTMLElement>, onPress: () => void) => void;
 }) {
@@ -311,15 +335,16 @@ function ItemRow({
   const grip = useRef<HTMLButtonElement>(null);
   // A mouse or pen press is handled on its own (a drag, or the menu once it lets go): the click that follows is not.
   const pointerPress = useRef(false);
-  const shown = (other: InboxSidebarItem) => drawn.has(other);
+  const shown = (other: InboxSidebarItem) => listed.has(other);
+  const on = sidebarItemOn(item, layout, drawn);
   const stack = inboxSidebarStackOf(layout, item);
-  const name = inboxSidebarSpec(item).label;
+  const name = useSidebarItemLabel()(item);
   const act = (next: InboxSidebarLayout) => {
     void writeSidebarLayout(next);
   };
   return (
     <>
-      <div className="ib-sbc-row" data-sbc-row={item} data-off={inboxSidebarShown(layout, item) ? undefined : ''} data-lifted={lifted ? '' : undefined}>
+      <div className="ib-sbc-row" data-sbc-row={item} data-off={on ? undefined : ''} data-lifted={lifted ? '' : undefined}>
         <button
           ref={grip}
           type="button"
@@ -372,9 +397,9 @@ function ItemRow({
         <span className="ib-sbc-l" id={`ib-sbc-l-${item}`}>
           {name}
         </span>
-        <ShowSwitch item={item} layout={layout} />
+        <ShowSwitch item={item} layout={layout} locked={sidebarItemLocked(item, reviewOnly)} on={on} />
       </div>
-      {item === 'settings' && (['shortcuts', 'theme'] as const).filter(shown).map((sub) => <FixedRow key={sub} item={sub} layout={layout} sub />)}
+      {item === 'settings' && (['help', 'theme'] as const).filter(shown).map((sub) => <FixedRow key={sub} item={sub} layout={layout} sub />)}
     </>
   );
 }

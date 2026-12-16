@@ -19,7 +19,8 @@
  *  - Mark read moves a thread to Quiet ("Read"), and an agent's new message
  *    brings it back to the top;
  *  - Mark read on a thread an agent is stopped on warns, and Z undoes it;
- *  - the row's hover action, and its Undo;
+ *  - the row's hover action, and its Undo; on a touch tablet (no hover) no
+ *    action shows and one tap opens the thread;
  *  - the toast's × and a swipe close it early, its Undo with it (Z no longer
  *    undoes), a short drag springs back, and the longest one-line toasts stay
  *    one line with the ×.
@@ -28,7 +29,7 @@
  * PNGs at 1440 by 900 land in .local/proof/mark-read/.
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -129,11 +130,13 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-markread-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  // Show keys on buttons on (off by default): the toast's Z hint and how it gives way are part of what this checks.
+  await context.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -175,6 +178,27 @@ test.afterAll(async () => {
     await removeInboxScratch();
   }
 });
+
+
+/**
+ * The thread header's ⋯ More, its first read action: Mark read, or on a thread marked read Mark unread, the way back
+ * to the top (the owner, 2026-12-01: no Move back item).
+ */
+async function readAction(page: Page): Promise<string> {
+  await page.locator('section.ib-pane [data-thread-more]').click();
+  await expect(page.locator('[data-thread-menu]')).not.toContainText('Move back');
+  const item = page.locator('[data-thread-menu] :is([data-thread-read-item], [data-thread-unread-item])').first();
+  const label = ((await item.textContent()) ?? '').trim();
+  await page.locator('[data-thread-menu]').press('Escape');
+  await expect(page.locator('[data-thread-menu]')).toHaveCount(0);
+  return label;
+}
+
+/** Choose the ⋯ menu's Mark read (or Mark unread). */
+async function chooseRead(page: Page, which: 'read' | 'unread' = 'read'): Promise<void> {
+  await page.locator('section.ib-pane [data-thread-more]').click();
+  await page.locator(which === 'read' ? '[data-thread-menu] [data-thread-read-item]' : '[data-thread-menu] [data-thread-unread-item]').click();
+}
 
 test('the list before: Stopped, Waiting, then New', async () => {
   const { page, threads } = world;
@@ -268,7 +292,7 @@ test('a words-only reply left as it is: the questions stay open, and the agent g
   await expect(pane.getByText(/^Skipped · \d{1,2}:\d{2} [AP]M$/)).toHaveCount(0);
   await shot('04c-words-only-keeps-open');
   expect((await agents.codex.nextReply(threadId, 5)).body).toBe(
-    "Received, I'll answer these after lunch.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox.",
+    "Received, I'll answer these after lunch.\n\nNo questions answered yet; all 3 are still open. Don't re-ask them; the person will answer in the Inbox. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.",
   );
   type Model = { thread: { messages: { questions?: { state: string }[] }[] } };
   const model = (await (await fetch(new URL(`/api/inbox/threads/${threadId}`, world.url))).json()) as Model;
@@ -277,7 +301,7 @@ test('a words-only reply left as it is: the questions stay open, and the agent g
   await expect(pane).toHaveCount(0);
 });
 
-test('the foot after a pick: the buttons on the left, the draft status at the row\'s right end; on a phone no status, the draft\'s count on Edit draft', async () => {
+test('the foot after a pick: the buttons on the left, the draft status right after them; on a phone no status, the draft\'s count on Edit draft', async () => {
   const { page, agents, project } = world;
   const asked = await agents.pi.send({ project_path: project, subject: 'Refunds page: a few calls', thread: 'refunds', body: INVOICES.replace('invoice list', 'refunds page') });
   await page.goto(`${world.url}#thread=${asked.thread_id as string}`);
@@ -293,14 +317,17 @@ test('the foot after a pick: the buttons on the left, the draft status at the ro
   const box = async (sel: string) => (await page.locator(sel).first().boundingBox())!;
   const send = async () => box('.ib-pfoot [data-foot-buttons] .ib-btn.ib-pri');
   const reask = async () => box('.ib-pfoot [data-foot-buttons] [data-open-questions]');
-  // Wide: one line. Send first, the status after the last button ("N open questions", which holds Re-ask), ending at the row's end,
-  // in full words at this width (narrower, the row shortens before it wraps: inbox-thread-foot.spec.ts).
+  // Wide: one line. Send first, the status after the last button ("N open questions", which holds Re-ask), packed
+  // left a group's space after them (no line between), in full words at this width (narrower, the row shortens before
+  // it wraps: inbox-thread-foot.spec.ts).
   await page.setViewportSize({ width: 1920, height: 1000 });
   await expect.poll(async () => Math.round((await box('.ib-pfoot [data-foot-status]')).y - (await send()).y)).toBeLessThan(10);
-  const wide = { row: await box('.ib-pfoot [data-foot-row]'), status: await box('.ib-pfoot [data-foot-status]'), send: await send(), reask: await reask() };
+  const wide = { row: await box('.ib-pfoot [data-foot-row]'), status: await box('.ib-pfoot [data-foot-status]'), words: await box('.ib-pfoot [data-foot-status] [data-draft-foot]'), send: await send(), reask: await reask() };
   expect(Math.abs(wide.status.y + wide.status.height / 2 - (wide.send.y + wide.send.height / 2))).toBeLessThan(2);
-  expect(wide.status.x).toBeGreaterThan(wide.reask.x + wide.reask.width);
-  expect(Math.abs(wide.status.x + wide.status.width - (wide.row.x + wide.row.width))).toBeLessThan(2);
+  // What the eye reads: the note's words begin a group's space after the button ends (12 px, then the note's 11 px).
+  expect(wide.words.x - (wide.reask.x + wide.reask.width)).toBeGreaterThan(20);
+  expect(wide.words.x - (wide.reask.x + wide.reask.width)).toBeLessThan(32);
+  expect(wide.status.x + wide.status.width).toBeLessThan(wide.row.x + wide.row.width + 1);
   await shot('04d-foot-status-right');
   // A phone: no status; Send, then Edit draft carrying the draft's count ("Draft 1"), then the open questions, on one line.
   await page.setViewportSize({ width: 390, height: 844 });
@@ -323,12 +350,11 @@ test('the foot after a pick: the buttons on the left, the draft status at the ro
 test('Mark read moves the thread to Quiet ("Read"); a new agent message brings it back to the top', async () => {
   const { page, threads } = world;
   await page.locator(`.ib-lbody [data-thread-id="${threads.search}"]`).click();
-  const head = page.locator('[data-mark-read]');
-  await expect(head).toHaveAttribute('aria-pressed', 'false');
-  await head.click();
-  await expect(head).toHaveAttribute('aria-pressed', 'true');
-  await expect(head).toHaveAccessibleName('Read');
-  await expect(page.locator('[data-read-line]')).toContainText('It stays out of the top until Codex writes again.');
+  expect(await readAction(page)).toBe('Mark read');
+  await chooseRead(page);
+  await expect.poll(() => readAction(page)).toBe('Mark unread');
+  // No bar in the thread (the owner, 2026-12-01): ⋯'s Mark unread is the way back.
+  await expect(page.locator('section.ib-pane')).not.toContainText('It stays out of the top');
   await expect(page.locator('[data-inbox-toast]')).toContainText('Moves to Quiet');
   await shot('05-thread-read');
   await page.keyboard.press('Escape');
@@ -337,9 +363,9 @@ test('Mark read moves the thread to Quiet ("Read"); a new agent message brings i
   await expect(page.locator(`.ib-lbody [data-row="${threads.search}"] .ib-c .ib-cs`)).toHaveText('Read');
   await shot('06-list-read-in-quiet', ['light', 'dark']);
 
-  // The agent writes again: the thread waits behind "1 new", then is back on top.
+  // The agent writes again: the thread waits behind the line ("Codex asked in …"), then is back on top.
   await world.agents.codex.send({ project_path: world.project, reply_to: world.searchMessage, body: ['One more:', '', ':::question', 'Index the API reference too?', '', '- [ ] Yes', '- [ ] No', ':::'].join('\n') });
-  await expect(page.locator('[data-inbox-notice]')).toContainText('1 new in billing');
+  await expect(page.locator('[data-inbox-notice]')).toContainText(/^Codex (asked|replied) in “/);
   await page.locator('[data-inbox-notice]').click();
   await expect.poll(() => sectionOf(page, threads.search)).toBe('waiting');
 });
@@ -347,7 +373,7 @@ test('Mark read moves the thread to Quiet ("Read"); a new agent message brings i
 test('Mark read on a thread an agent is stopped on warns with Reply; Z undoes it', async () => {
   const { page, threads } = world;
   await page.locator(`.ib-lbody [data-thread-id="${threads.worker}"]`).click();
-  await expect(page.locator('[data-mark-read]')).toHaveAttribute('aria-pressed', 'false');
+  expect(await readAction(page)).toBe('Mark read');
   await page.locator('body').press('e');
   const toast = page.locator('[data-inbox-toast]');
   await expect(toast).toContainText('Claude Code was stopped');
@@ -365,11 +391,10 @@ test('Mark read on a thread an agent is stopped on warns with Reply; Z undoes it
   // The list sits beside the thread, so the window's center is not the pane's.
   expect(Math.abs(paneBox!.x + paneBox!.width / 2 - viewport.width / 2)).toBeGreaterThan(40);
   expect(Math.abs(viewport.height - (toastBox!.y + toastBox!.height) - 16)).toBeLessThanOrEqual(1);
-  await expect(page.locator('[data-mark-read]')).toHaveAttribute('aria-pressed', 'true');
   await shot('07-stopped-warning', ['light', 'dark']);
   await page.locator('body').press('z');
-  await expect(page.locator('[data-mark-read]')).toHaveAttribute('aria-pressed', 'false');
   await expect(toast).toHaveCount(0);
+  expect(await readAction(page)).toBe('Mark read');
   await page.keyboard.press('Escape');
   await expect.poll(() => sectionOf(page, threads.worker)).toBe('stopped');
 });
@@ -377,11 +402,16 @@ test('Mark read on a thread an agent is stopped on warns with Reply; Z undoes it
 test('the toast closes early: the × (focus back, Z no longer undoes), a mouse swipe past 40%; a short drag springs back; long one-line toasts keep one line', async () => {
   const { page, threads } = world;
   await page.locator(`.ib-lbody [data-thread-id="${threads.worker}"]`).click();
-  const head = page.locator('[data-mark-read]');
-  await expect(head).toHaveAttribute('aria-pressed', 'false');
+  // Mark read from the ⋯ menu by keyboard: Enter opens it on its first item, Mark read; Enter chooses it, and focus
+  // goes back to ⋯.
+  const head = page.locator('section.ib-pane [data-thread-more]');
+  expect(await readAction(page)).toBe('Mark read');
   await head.focus();
   await page.keyboard.press('Enter');
-  await expect(head).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-thread-menu] [data-thread-read-item]')).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(page.locator('[data-inbox-toast]')).toContainText('Marked read');
+  await expect(head).toBeFocused();
   const toast = page.locator('[data-inbox-toast]');
   await toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
   const close = toast.locator('[data-toast-dismiss]');
@@ -510,8 +540,8 @@ test('the toast closes early: the × (focus back, Z no longer undoes), a mouse s
   });
   expect(tight).toEqual({ wrapped: true, tight: true, height: 40, kbd: 'none', keys: 'Z', back: false });
 
-  // Focus moves from Mark read onto the × (the toast sits at the end of the page, past the thread, so this
-  // stands in for the Tabs); Enter on it: the toast goes, focus is back on Mark read, and Z has nothing to undo.
+  // Focus moves from ⋯ onto the × (the toast sits at the end of the page, past the thread, so this
+  // stands in for the Tabs); Enter on it: the toast goes, focus is back on ⋯, and Z has nothing to undo.
   await close.focus();
   await expect(close).toBeFocused();
   await shot('09-toast-close-focused', ['light', 'dark']);
@@ -520,13 +550,13 @@ test('the toast closes early: the × (focus back, Z no longer undoes), a mouse s
   await expect(head).toBeFocused();
   await page.locator('body').press('z');
   await page.waitForTimeout(400);
-  await expect(head).toHaveAttribute('aria-pressed', 'true');
+  expect(await readAction(page)).toBe('Mark unread');
 
-  // Move it back (Undo), then swipe that toast away with the mouse: a short drag springs back first.
-  await head.click();
-  await expect(head).toHaveAttribute('aria-pressed', 'false');
-  await head.click();
-  await expect(head).toHaveAttribute('aria-pressed', 'true');
+  // Move it back with E (a toggle: E again on a thread marked read), mark it read again, then swipe that toast away
+  // with the mouse: a short drag springs back first.
+  await page.locator('body').press('e');
+  await expect.poll(() => readAction(page)).toBe('Mark read');
+  await chooseRead(page);
   await expect(toast).toContainText('Claude Code was stopped');
   await toast.evaluate((el) => Promise.all(el.getAnimations().map((a) => a.finished)).then(() => undefined));
   const box = (await toast.boundingBox())!;
@@ -558,12 +588,11 @@ test('the toast closes early: the × (focus back, Z no longer undoes), a mouse s
   await expect(page.locator('[data-toast-ghost]')).toHaveCount(0);
   await page.locator('body').press('z');
   await page.waitForTimeout(400);
-  await expect(head).toHaveAttribute('aria-pressed', 'true');
+  expect(await readAction(page)).toBe('Mark unread');
 
-  // Put it back for the tests after this one.
-  await head.click();
-  await expect(head).toHaveAttribute('aria-pressed', 'false');
-  await page.keyboard.press('Escape');
+  // Put it back for the tests after this one: ⋯ Mark unread ends the read (its questions reopen) and closes the thread.
+  await chooseRead(page, 'unread');
+  await expect(page.locator('section.ib-pane')).toHaveCount(0);
   await expect.poll(() => sectionOf(page, threads.worker)).toBe('stopped');
 });
 
@@ -593,4 +622,31 @@ test('the row hover action marks read without opening the thread, in place; its 
   await expect(button).toHaveClass(/\bib-u\b/);
   expect(await sectionOf(page, threads.news)).toBe('new');
   expect(world.errors).toEqual([]);
+});
+
+test('on a touch tablet (820 by 1180, no hover) a row shows no hover action and one tap opens its thread', async ({ browser }: { browser: Browser }) => {
+  // iPadOS Safari takes the first tap on a row as a hover when that hover shows a button, and drops the click, so
+  // "Mark read" showing on the tap meant two taps to open. Chromium never drops the click, so this checks the cause:
+  // a pointer resting on the row (`:hover`) shows no action where the screen cannot hover.
+  const { threads } = world;
+  const context = await browser.newContext({ viewport: { width: 820, height: 1180 }, hasTouch: true, isMobile: true, colorScheme: 'light' });
+  try {
+    const page = await context.newPage();
+    await page.goto(world.url);
+    expect(await page.evaluate(() => matchMedia('(hover: none)').matches)).toBe(true);
+    const row = page.locator(`.ib-lbody [data-row="${threads.news}"]`);
+    const button = row.locator('[data-thread-id]');
+    await expect(button).toHaveClass(/\bib-u\b/);
+    // The row offers Mark read, but its actions are drawn only for a pointer that hovers: none before, none on a hover.
+    await expect(row.locator('[data-row-mark-read]')).toHaveCount(0);
+    await row.hover();
+    expect(await row.evaluate((el) => el.matches(':hover'))).toBe(true);
+    await expect(row.locator('[data-row-mark-read]')).toBeHidden();
+    await expect(row.locator('.ib-t').first()).toBeVisible();
+    await button.tap();
+    await expect(page.locator('section.ib-pane')).toBeVisible();
+    await expect(row.locator('[data-row-mark-read]')).toBeHidden();
+  } finally {
+    await context.close();
+  }
 });

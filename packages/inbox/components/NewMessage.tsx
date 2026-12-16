@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { INBOX_HOST_NAMES, type InboxThread } from '@plannotator/core/inbox-types';
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { inboxHostName, type InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type LiveSession, type LiveSessionsModel } from '../api';
+import { useAgentNames, withGivenLabels } from '../agents/agentNames';
 import { whenTime, tildePath } from '../format';
 import { HostMark, Icon } from '../icons';
 import { INBOX_MESSAGE_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
@@ -9,6 +10,8 @@ import { VoiceFootRow } from './VoiceMic';
 import { usePhone } from '../phone';
 import { useVoiceSession } from '../voice';
 import { newUuid } from '../uuid';
+import { useKeptState } from '../data/keptState';
+import { pollWhileShown } from '../data/shownPoll';
 
 /**
  * New message (record 5.x, PLAN step 8; owner Q4: "just another button next
@@ -25,12 +28,13 @@ const CONNECTED_HOSTS = new Set(['claude-code', 'claude', 'pi', 'opencode']);
 const REFRESH_MS = 10_000;
 const COUNT_WORDS = ['No', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
-export const hostName = (host: string): string => INBOX_HOST_NAMES[host] ?? host;
+/** A session's agent by name: its host's, or the app's it runs in (`runtime`: "Oh My Pi" on a `pi` session). */
+export const hostName = (host: string, runtime?: unknown): string => inboxHostName(host, runtime);
 
 /** "Two Pi sessions are live in ledger", or "Three sessions are live in ledger" when the hosts differ. */
 function pickerHeading(sessions: readonly LiveSession[], project: string): string {
   const count = COUNT_WORDS[sessions.length] ?? String(sessions.length);
-  const hosts = new Set(sessions.map((s) => hostName(s.host)));
+  const hosts = new Set(sessions.map((s) => hostName(s.host, s.runtime)));
   const which = hosts.size === 1 ? `${[...hosts][0]} sessions` : 'sessions';
   return `${count} ${which} are live in ${project}`;
 }
@@ -47,7 +51,7 @@ export function sessionWords(session: LiveSession): string {
 
 /** What type-ahead in the session picker matches: the host's name, then "started" and the time ("pi started 10:05 am"). */
 function typeaheadLabel(session: LiveSession): string {
-  return `${hostName(session.host)} started ${whenTime(session.started_at)}`.toLowerCase();
+  return `${hostName(session.host, session.runtime)} started ${whenTime(session.started_at)}`.toLowerCase();
 }
 
 export type NewMessageMode = { kind: 'pick' } | { kind: 'none' } | { kind: 'compose'; target: LiveSession } | null;
@@ -56,13 +60,15 @@ export type NewMessageMode = { kind: 'pick' } | { kind: 'none' } | { kind: 'comp
  * The project's live sessions, read when the thread opens, every few seconds
  * while it stays open, and on demand. With `asker` (the session that asked,
  * for a host whose sessions poll), also whether that session is still there.
+ * Not while the tab is hidden or the pane `parked` (data/shownPoll.ts): read once
+ * the moment it shows again. An answer the same as the held one draws nothing.
  */
-export function useLiveSessions(threadId: string, asker: string | null = null, enabled = true, refreshMs = REFRESH_MS) {
-  const [model, setModel] = useState<LiveSessionsModel | null>(null);
+export function useLiveSessions(threadId: string, asker: string | null = null, enabled = true, refreshMs = REFRESH_MS, parked = false) {
+  const [model, keepModel, setModel] = useKeptState<LiveSessionsModel | null>(null);
   const load = useCallback(async (): Promise<LiveSessionsModel | null> => {
     try {
       const next = await inboxApi.sessions(threadId, asker);
-      setModel(next);
+      keepModel(next);
       return next;
     } catch {
       return null;
@@ -70,13 +76,20 @@ export function useLiveSessions(threadId: string, asker: string | null = null, e
   }, [threadId, asker]);
   useEffect(() => {
     setModel(null);
-    // `enabled` false: nothing to watch (compose's "Not delivered" asks only while a message waits).
-    if (!enabled) return;
-    void load();
-    const timer = setInterval(() => void load(), refreshMs);
-    return () => clearInterval(timer);
   }, [load, enabled, refreshMs]);
-  return { model, load };
+  useEffect(() => {
+    // `enabled` false: nothing to watch (compose's "Not delivered" asks only while a message waits).
+    if (!enabled || parked) return;
+    return pollWhileShown(() => void load(), refreshMs);
+  }, [load, enabled, refreshMs, parked]);
+  // A session the person named (Rename… in the sidebar) reads by that name; only its id is ever sent.
+  const names = useAgentNames();
+  const named = useMemo(() => {
+    if (!model) return model;
+    const sessions = withGivenLabels(model.sessions, names);
+    return sessions === model.sessions ? model : { ...model, sessions: [...sessions] };
+  }, [model, names]);
+  return { model: named, load };
 }
 
 export function NewMessageButton({ live, mode, onClick }: { live: LiveSessionsModel | null; mode: NewMessageMode; onClick: () => void }) {
@@ -265,21 +278,26 @@ export function NewMessageComposer({
   thread,
   target,
   onCancel,
+  onSending,
   onSent,
 }: {
   thread: InboxThread;
   target: LiveSession;
   onCancel: () => void;
+  /** Send was pressed and the message is on its way. */
+  onSending?: () => void;
   onSent: () => Promise<void>;
 }) {
   const [text, setText] = useState('');
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const key = useRef(newUuid());
+  /** The words the key went with: Send again of the same words replays it, edited words are a new message (never dropped by a replay). */
+  const keyWords = useRef<string | null>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
-  const name = hostName(target.host);
+  const name = hostName(target.host, target.runtime);
   const phone = usePhone();
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, `message:${thread.thread_id}:${target.session}`);
   useEffect(() => textRef.current?.focus(), []);
 
   const send = async () => {
@@ -289,7 +307,10 @@ export function NewMessageComposer({
       setError('Write a message first.');
       return;
     }
+    if (keyWords.current !== null && keyWords.current !== body) key.current = newUuid();
+    keyWords.current = body;
     setSending(true);
+    onSending?.();
     setError(null);
     try {
       // The skills the words reference ride at the end, as one block (skills.ts).
@@ -307,7 +328,8 @@ export function NewMessageComposer({
     <>
       <div className="ib-reply-l" data-new-message-to={target.session}>
         New message to {name} in {thread.project.name}{' '}
-        <span className="ib-mut">(live session, {target.busy ? 'working' : 'idle'})</span>
+        {/* A host that reports nothing about its turns (busy null) is never called idle. */}
+        <span className="ib-mut">(live session{target.busy === true ? ', working' : target.busy === false ? ', idle' : ''})</span>
       </div>
       <div className="ib-rbox">
         <InboxComposerField

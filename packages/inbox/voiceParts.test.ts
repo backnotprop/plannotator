@@ -1,8 +1,9 @@
 /**
  * Voice dictation's small parts: the WAV the Inbox receives, the gate, the spacing at the cursor, the announcement's
- * gate, and the transcribe call's address. What regresses: a clip the endpoint can't read (wrong rate or a truncated
- * header), speech missed or silence taken for speech, words glued to their neighbours, the announcement sharing a load
- * with another dialog, audio sent to a linked machine.
+ * gate, the transcribe call's address, and where "Transcribing…" goes. What regresses: a clip the endpoint can't read
+ * (wrong rate or a truncated header), speech missed or silence taken for speech, words glued to their neighbours, the
+ * announcement sharing a load with another dialog, audio sent to a linked machine, the marker run past the field's
+ * padding under the box's buttons or over the words.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { inboxApi } from './api';
@@ -11,8 +12,9 @@ import { voiceBlock } from './voice';
 import { createVoiceGate, encodeWav, voiceClock } from './voiceAudio';
 import { spaced } from './voiceField';
 import { voiceIntroMayAsk, voiceIntroWanted, type VoiceIntroLoad } from './voiceIntro';
-import { voiceLine } from './voiceLine';
-import { VOICE_BARS, VOICE_COUNTDOWN_MS, type VoiceMeter, type VoiceView } from './voiceSession';
+import { voiceLine, voiceWarning } from './voiceLine';
+import { placeMarker, type MarkerRoom } from './voiceMarker';
+import { VOICE_BARS, type VoiceMeter, type VoiceView } from './voiceSession';
 
 describe('encodeWav', () => {
   test('48 kHz in, 24 kHz mono 16-bit out, with a header that matches the data', async () => {
@@ -117,14 +119,29 @@ describe('the status line', () => {
     expect(voiceLine(view({}), meter({ elapsedMs: 9000, voice: false, voiceSeen: true }), false)?.state).toBe('hold');
   });
 
-  test('warns of the silence stop in tap mode only', () => {
-    expect(voiceLine(view({ mode: 'tap' }), meter({ voice: false, quietMs: 11_000 }), false)?.state).toBe('silencestop');
-    expect(voiceLine(view({ mode: 'hold' }), meter({ voice: false, quietMs: 11_000 }), false)?.state).toBe('hold');
+  test.each([false, true])('a long pause leaves the clocks running and a tap gets a mic reminder (phone %p)', (phone) => {
+    const paused = meter({ voice: false, quietMs: 180_000, elapsedMs: 2_700_000, transcribedMs: 2_504_000 });
+    expect(voiceLine(view({ mode: 'tap' }), paused, phone)).toMatchObject({ state: 'still-on', time: '45:00', transcribed: '41:44' });
+    expect(voiceLine(view({ mode: 'hold' }), paused, phone)?.state).toBe('hold');
+    expect(voiceLine(view({ mode: 'tap' }), { ...paused, quietMs: 0, voice: true }, phone)?.state).toBe('tap');
   });
 
-  test('counts down from 1:45', () => {
-    expect(voiceLine(view({ mode: 'tap' }), meter({ elapsedMs: VOICE_COUNTDOWN_MS - 1000 }), false)?.time).toBe('1:44');
-    expect(voiceLine(view({ mode: 'tap' }), meter({ elapsedMs: VOICE_COUNTDOWN_MS + 3000 }), false)).toMatchObject({ state: 'nearcap', time: '0:12 left' });
+  test.each([false, true])('the clock passes two minutes and shows progress through Stop (phone %p)', (phone) => {
+    const listening = view({ mode: 'tap' });
+    expect(voiceLine(listening, meter({ elapsedMs: 108_000 }), phone)?.time).toBe('1:48');
+    expect(voiceLine(listening, meter({ elapsedMs: 121_000, transcribedMs: 0 }), phone)).toMatchObject({ time: '2:01', transcribed: '0:00' });
+    const sending = view({ phase: 'sending', clipMs: 3_600_000 });
+    expect(voiceLine(sending, meter({ transcribedMs: 3_588_000 }), phone)).toMatchObject({ time: '60:00', transcribed: '59:48' });
+  });
+
+  test('a failed part warns while the mic runs, and a tab-only warning stays through Retry and clears on Cancel', () => {
+    const issue = meter({ stalled: true });
+    expect(voiceWarning(view({}), issue)).toBeTruthy();
+    expect(voiceWarning(view({ phase: 'sending' }), issue)).toBeFalsy();
+    const temporary = meter({ storageFull: true });
+    expect(voiceWarning(view({ phase: 'sending' }), temporary)).toBeTruthy();
+    expect(voiceWarning(view({ phase: 'idle', kept: true }), temporary)).toBeTruthy();
+    expect(voiceWarning(view({ phase: 'idle' }), temporary)).toBeFalsy();
   });
 
   test('says nothing in the moment the mic opens, then a stuck mic gets a line', () => {
@@ -136,7 +153,7 @@ describe('the status line', () => {
 });
 
 describe('when the announcement may ask', () => {
-  const load: VoiceIntroLoad = { due: true, local: true, listLoaded: true, firstRun: false, listIntroDue: false, tourThisLoad: false, otherDialogThisLoad: false, othersSettled: true, updating: false };
+  const load: VoiceIntroLoad = { due: true, listLoaded: true, firstRun: false, listIntroDue: false, tourThisLoad: false, otherDialogThisLoad: false, othersSettled: true, updating: false };
 
   test('due, on this computer, nothing else on this load, settled', () => {
     expect(voiceIntroMayAsk(load, true)).toBe(true);
@@ -145,7 +162,6 @@ describe('when the announcement may ask', () => {
 
   test.each([
     ['not due', { due: false }],
-    ['over the tailnet', { local: false }],
     ['before the list', { listLoaded: false }],
     ['first run', { firstRun: true }],
     ['the list options dialog is due', { listIntroDue: true }],
@@ -188,5 +204,33 @@ describe('the clip goes to the Inbox serving this window', () => {
   test('anything else answered, a session mismatch among them, has no voice code', async () => {
     globalThis.fetch = (async () => Response.json({ error: 'stale', code: 'server_session_mismatch' }, { status: 409 })) as unknown as typeof fetch;
     expect(await inboxApi.transcribeVoice(new Blob(['x']), new AbortController().signal)).toMatchObject({ code: null });
+  });
+});
+
+describe('where "Transcribing…" goes', () => {
+  // A phone's reply box: text from 27 to 333 px (its right padding keeps words off the ⌄), two rows of 24.8 px.
+  const room = (change: Partial<MarkerRoom>): MarkerRoom => ({ x: 120, mid: 719, word: 108, line: 24.8, left: 27, right: 333, bottom: 783, rtl: false, nextFree: true, ...change });
+
+  test('with room, on the caret’s line', () => {
+    expect(placeMarker(room({}))).toEqual({ kind: 'line', left: 3, top: 0 });
+    expect(placeMarker(room({ x: 333 - 3 - 108 }))).toMatchObject({ kind: 'line' });
+  });
+
+  test('at the line’s end, it goes to the start of the next line, inside the padding', () => {
+    for (const x of [285, 333]) {
+      const place = placeMarker(room({ x }));
+      expect(place).toEqual({ kind: 'next', left: 27 - x, top: 24.8 });
+    }
+  });
+
+  test('with no free line below, or none left in the field, the still caret stands in', () => {
+    expect(placeMarker(room({ x: 285, nextFree: false }))).toEqual({ kind: 'none' });
+    expect(placeMarker(room({ x: 285, mid: 769 }))).toEqual({ kind: 'none' });
+    expect(placeMarker(room({ x: 30, word: 400 }))).toEqual({ kind: 'none' });
+  });
+
+  test('a right-to-left line: at the caret’s left, and its next line starts at the right', () => {
+    expect(placeMarker(room({ rtl: true, x: 300 }))).toEqual({ kind: 'line', left: -111, top: 0 });
+    expect(placeMarker(room({ rtl: true, x: 104 }))).toEqual({ kind: 'next', left: 333 - 108 - 104, top: 24.8 });
   });
 });

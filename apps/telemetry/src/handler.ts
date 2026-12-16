@@ -13,55 +13,63 @@
  *                   else: 400 / 413 / 405.
  *                   A body over MAX_BODY_BYTES is refused before it is read
  *                   (its Content-Length) and never read past that size.
- *  - GET  /totals   read-only JSON of the last TOTALS_DAYS days' sums, for a
- *                   public page. Served from the Cache API for 5 minutes, so
- *                   repeated GETs do not read D1.
+ *  - POST /usage    one anonymous usage report about one past UTC day
+ *                   (packages/core/usage-metrics.ts is the contract and the
+ *                   validator). Strict: a known `v` (every version a
+ *                   release has sent: each is checked against its own fact
+ *                   list), a `day` up to 7 days back, complete groups, only
+ *                   listed facts, only allowed values;
+ *                   content-type application/json (else 415, unread); at
+ *                   most USAGE_MAX_BODY_BYTES. It adds 1 to that day's
+ *                   counter per group carried (daily_usage_reports) and per
+ *                   (fact, value) that is not "0" (daily_usage), in one
+ *                   batch; a fact added after version 1 writes its "0" too
+ *                   (older reports lack it, so its zero cannot be derived).
+ *                   No row holds two facts. 204.
+ *
+ * Nothing reads any table back over HTTP; any other path is 404. The owner
+ * reads the totals from D1 (README).
  *
  * It stores no IP, no header, no `request.cf` field, no time finer than the
- * UTC day, and no row per request. The only header it reads is
- * Content-Length (to refuse a large body unread), and it never logs. The
+ * UTC day, and no row per request. The only headers it reads are
+ * Content-Length (to refuse a large body unread) and, on /usage,
+ * Content-Type (only application/json); it never logs. The
  * client is packages/shared/daily-ping.ts.
  *
  * No per-isolate rate limit: isolates are many and short-lived, so a counter
  * in one would not bound anything. If counts are ever inflated on purpose, add
- * a Cloudflare rate-limiting rule on /ping at the zone (it stores nothing here).
+ * a Cloudflare rate-limiting rule on /ping and /usage at the zone (it stores
+ * nothing here). What bounds /usage meanwhile: README "Abuse".
  */
+import { parseUsageReport, USAGE_ZERO, usageZeroStored } from "../../../packages/core/usage-metrics";
+
+/** A bound statement (D1PreparedStatement fits). */
+export interface PingStatement {
+  run(): Promise<unknown>;
+}
 
 /** The part of D1 this Worker uses (D1Database fits; tests pass a fake). */
 export interface PingDb {
   prepare(query: string): {
-    bind(...values: unknown[]): {
-      run(): Promise<unknown>;
-      all<T = Record<string, unknown>>(): Promise<{ results: T[] }>;
-    };
+    bind(...values: unknown[]): PingStatement;
   };
+  /** Run the statements as one transaction (D1's batch): all of them or none. */
+  batch(statements: PingStatement[]): Promise<unknown>;
 }
 
 export interface Env {
   DB: PingDb;
 }
 
-/** The part of the Cache API GET /totals uses (`caches.default` fits; tests pass a fake). */
-export interface TotalsCache {
-  match(key: Request): Promise<Response | undefined>;
-  put(key: Request, res: Response): Promise<void>;
-}
-
-/** How long a /totals answer is served from the cache. */
-export const TOTALS_CACHE_SECONDS = 300;
-/** The one cache key every /totals request shares (no query string can split it). */
-const TOTALS_CACHE_KEY = "https://ping.plannotator.ai/totals";
-
 export const MAX_BODY_BYTES = 160;
+/** The usage report's cap: the longest report a client can build is well under it (test/usage.test.ts). */
+export const USAGE_MAX_BODY_BYTES = 8192;
 export const AGE_WEEKS = [1, 2, 3, 4] as const;
 export const TOOLS = ["inbox", "plan", "review", "annotate", "last"] as const;
 /** The favicon set in Settings (packages/shared/daily-ping.ts), or none when never picked. */
 export const FAVICONS = ["glass", "yellow", "face", "none"] as const;
-/** How many days GET /totals answers, newest last. */
-export const TOTALS_DAYS = 90;
 
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
-const DAY_MS = 86_400_000;
 
 export const TOOL_UPSERT_SQL =
   "INSERT INTO daily (day, version, age_week, tool, n) VALUES (?1, ?2, ?3, ?4, 1) ON CONFLICT (day, version, age_week, tool) DO UPDATE SET n = n + 1";
@@ -69,9 +77,12 @@ export const TOTAL_UPSERT_SQL =
   "INSERT INTO daily_total (day, version, age_week, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (day, version, age_week) DO UPDATE SET n = n + 1";
 export const FAVICON_UPSERT_SQL =
   "INSERT INTO daily_favicon (day, favicon, n) VALUES (?1, ?2, 1) ON CONFLICT (day, favicon) DO UPDATE SET n = n + 1";
-export const TOOL_TOTALS_SQL = "SELECT day, version, age_week, tool, n FROM daily WHERE day >= ?1";
-export const USER_TOTALS_SQL = "SELECT day, version, age_week, n FROM daily_total WHERE day >= ?1";
-export const FAVICON_TOTALS_SQL = "SELECT day, favicon, n FROM daily_favicon WHERE day >= ?1";
+/** One (day, fact, value) counter of the usage reports: n = n + 1. */
+export const USAGE_UPSERT_SQL =
+  "INSERT INTO daily_usage (day, fact, value, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (day, fact, value) DO UPDATE SET n = n + 1";
+/** How many reports carried a group that day: n = n + 1 per group a report carries. */
+export const USAGE_REPORTS_UPSERT_SQL =
+  "INSERT INTO daily_usage_reports (day, grp, n) VALUES (?1, ?2, 1) ON CONFLICT (day, grp) DO UPDATE SET n = n + 1";
 
 export interface Ping {
   version: string;
@@ -116,47 +127,21 @@ function empty(status: number): Response {
   return new Response(null, { status, headers: { "cache-control": "no-store" } });
 }
 
-export interface DayTotals {
-  day: string;
-  /** Computers that sent any ping that day (the pings with `first: 1`). */
-  users: number;
-  /** Users per install-age bucket. */
-  age_week: Record<string, number>;
-  /** Users per version. */
-  versions: Record<string, number>;
-  /** Computers that used each tool that day. */
-  tools: Record<string, number>;
-  /** Computers per favicon that day (from releases that send it; older ones count in `users` only). */
-  favicon: Record<string, number>;
+// ── Usage reports ──
+
+/** `application/json`, with or without parameters (`; charset=utf-8`). */
+function isJson(contentType: string | null): boolean {
+  return contentType?.split(";")[0]?.trim().toLowerCase() === "application/json";
 }
 
-type ToolRow = { day: string; version: string; age_week: number; tool: string; n: number };
-type UserRow = { day: string; version: string; age_week: number; n: number };
-type FaviconRow = { day: string; favicon: string; n: number };
-
-/** The rows, summed per day. */
-export function sumDays(users: UserRow[], tools: ToolRow[], favicons: FaviconRow[]): DayTotals[] {
-  const days = new Map<string, DayTotals>();
-  const day = (d: string) => {
-    let t = days.get(d);
-    if (!t) days.set(d, (t = { day: d, users: 0, age_week: {}, versions: {}, tools: {}, favicon: {} }));
-    return t;
-  };
-  for (const row of users) {
-    const t = day(row.day);
-    t.users += row.n;
-    t.age_week[String(row.age_week)] = (t.age_week[String(row.age_week)] ?? 0) + row.n;
-    t.versions[row.version] = (t.versions[row.version] ?? 0) + row.n;
-  }
-  for (const row of tools) {
-    const t = day(row.day);
-    t.tools[row.tool] = (t.tools[row.tool] ?? 0) + row.n;
-  }
-  for (const row of favicons) {
-    const t = day(row.day);
-    t.favicon[row.favicon] = (t.favicon[row.favicon] ?? 0) + row.n;
-  }
-  return [...days.values()].sort((a, b) => (a.day < b.day ? -1 : a.day > b.day ? 1 : 0));
+/** Read a capped JSON body for a POST route; a Response when it is refused. */
+async function readPost(req: Request, max: number): Promise<string | Response> {
+  if (req.method !== "POST") return empty(405);
+  const declared = Number(req.headers.get("content-length") ?? "0");
+  if (!(declared <= max)) return empty(413);
+  const bytes = await readCapped(req, max);
+  if (!bytes) return empty(413);
+  return new TextDecoder().decode(bytes);
 }
 
 /** The body, read up to `max` bytes; null when it is larger (the rest is never read). */
@@ -184,15 +169,12 @@ async function readCapped(req: Request, max: number): Promise<Uint8Array | null>
   return out;
 }
 
-export async function handleRequest(req: Request, env: Env, now: number = Date.now(), cache?: TotalsCache): Promise<Response> {
+export async function handleRequest(req: Request, env: Env, now: number = Date.now()): Promise<Response> {
   const path = new URL(req.url).pathname;
   if (path === "/ping") {
-    if (req.method !== "POST") return empty(405);
-    const declared = Number(req.headers.get("content-length") ?? "0");
-    if (!(declared <= MAX_BODY_BYTES)) return empty(413);
-    const bytes = await readCapped(req, MAX_BODY_BYTES);
-    if (!bytes) return empty(413);
-    const ping = parsePing(new TextDecoder().decode(bytes));
+    const text = await readPost(req, MAX_BODY_BYTES);
+    if (typeof text !== "string") return text;
+    const ping = parsePing(text);
     if (!ping) return empty(400);
     const day = utcDay(now);
     await env.DB.prepare(TOOL_UPSERT_SQL).bind(day, ping.version, ping.age_week, ping.tool).run();
@@ -202,25 +184,25 @@ export async function handleRequest(req: Request, env: Env, now: number = Date.n
     }
     return empty(204);
   }
-  if (path === "/totals") {
-    if (req.method !== "GET") return empty(405);
-    const key = new Request(TOTALS_CACHE_KEY);
-    const hit = await cache?.match(key);
-    if (hit) return hit;
-    const from = utcDay(now - (TOTALS_DAYS - 1) * DAY_MS);
-    const users = await env.DB.prepare(USER_TOTALS_SQL).bind(from).all<UserRow>();
-    const tools = await env.DB.prepare(TOOL_TOTALS_SQL).bind(from).all<ToolRow>();
-    const favicons = await env.DB.prepare(FAVICON_TOTALS_SQL).bind(from).all<FaviconRow>();
-    const res = new Response(JSON.stringify({ days: sumDays(users.results, tools.results, favicons.results) }), {
-      status: 200,
-      headers: {
-        "content-type": "application/json",
-        "cache-control": `public, max-age=${TOTALS_CACHE_SECONDS}`,
-        "access-control-allow-origin": "*",
-      },
-    });
-    await cache?.put(key, res.clone());
-    return res;
+  if (path === "/usage") {
+    // POST only (OPTIONS too gets 405, with no CORS header: no page may send a preflighted report), and only
+    // application/json, refused before the body is read: a web page can post text/plain from a visitor's
+    // browser without a preflight, never application/json.
+    if (req.method !== "POST") return empty(405);
+    if (!isJson(req.headers.get("content-type"))) return empty(415);
+    const text = await readPost(req, USAGE_MAX_BODY_BYTES);
+    if (typeof text !== "string") return text;
+    const report = parseUsageReport(text, utcDay(now));
+    if (!report) return empty(400);
+    // One transaction, and one counter per (day, fact, value): nothing written
+    // ties two facts of this report together, and "0" writes nothing except for
+    // a fact older releases do not send (its rows must add up to its reports).
+    const statements = [
+      ...report.groups.map((g) => env.DB.prepare(USAGE_REPORTS_UPSERT_SQL).bind(report.day, g)),
+      ...report.facts.filter(([fact, value]) => value !== USAGE_ZERO || usageZeroStored(fact)).map(([fact, value]) => env.DB.prepare(USAGE_UPSERT_SQL).bind(report.day, fact, value)),
+    ];
+    await env.DB.batch(statements);
+    return empty(204);
   }
   return empty(404);
 }

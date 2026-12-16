@@ -4,7 +4,7 @@
  *
  * The Inbox runs from source as this repo's release (tests/e2e/stale-page-inbox.ts), serving the built window. The
  * first page load is served as an older release served it: the build's one release literal (stalePage.ts
- * `pageBuild`, in the entry script) is rewritten to the release before. What is proved:
+ * `pageBuild`, in the document) is rewritten to the release before. What is proved:
  * - a phone (390 x 844) shows "Inbox updated to X · Reload" at the list's top, and at the thread's top once a thread
  *   covers the list;
  * - Reload pressed inside the reply box's 500 ms pause saves the reply draft before the page goes (the save answered
@@ -17,7 +17,7 @@
  * it names a folder. Runs in the playwright config's `webkit` project; needs the built apps (`bun run build:hook`).
  */
 
-import { expect, test, devices, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, devices, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -51,6 +51,7 @@ test.beforeAll(async () => {
       TMPDIR: process.env.TMPDIR ?? '/tmp',
       HOME: join(root, 'home'),
       CLAUDE_CONFIG_DIR: join(root, 'claude'),
+      PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
       PLANNOTATOR_DATA_DIR: dataDir,
       PLANNOTATOR_BROWSER: NO_BROWSER,
       PLANNOTATOR_INBOX_CONNECT: '0',
@@ -94,32 +95,43 @@ async function open(browser: Browser, phone: boolean, colorScheme: 'light' | 'da
   return context.newPage();
 }
 
-/**
- * The next page load is served as the release before served it: the build's one release literal says `older`. The
- * literal is in the window's entry script, which the page names (`/assets/<name>`, build/pack-inbox.ts), not in the page.
- */
-async function serveOlderPageOnce(page: Page) {
-  let entry: string | null = null;
-  let served = false;
+/** Give just this document the previous release's version and, optionally, its retired page file. */
+async function serveOlderPageOnce(page: Page, retired?: string) {
   await page.route('**/*', async (route) => {
-    const request = route.request();
-    if (served) return route.fallback();
-    if (request.resourceType() === 'document') {
-      const response = await route.fetch();
-      const html = await response.text();
-      entry = /<script[^>]*\bsrc="(\/assets\/[^"]+\.js)"/.exec(html)?.[1] ?? null;
-      expect(entry, 'the page names its entry script').not.toBeNull();
-      return route.fulfill({ response, body: html });
-    }
-    if (new URL(request.url()).pathname !== entry) return route.fallback();
+    if (route.request().resourceType() !== 'document') return route.fallback();
     const response = await route.fetch();
-    served = true;
-    const script = await response.text();
-    const literal = JSON.stringify(version);
-    expect(script.split(literal).length - 1, 'the build names its release once (stalePage.ts pageBuild)').toBe(1);
-    await route.fulfill({ response, body: script.replace(literal, JSON.stringify(older)) });
-  });
+    const html = await response.text();
+    const original = /globalThis\.__inboxBuild=(.*?)<\/script>/.exec(html)![1]!;
+    const build = JSON.parse(original) as { version: string; files: string[] };
+    expect(build.version).toBe(version);
+    build.version = older;
+    if (retired) build.files = build.files.map((file) => file.includes('secondaryPages-') ? retired : file);
+    await route.fulfill({ response, body: html.replace(original, () => JSON.stringify(build)) });
+  }, { times: 1 });
 }
+
+test('a restored tab with a retired page file only loads the replacement after reload', async ({ browser }) => {
+  const page = await open(browser, true);
+  const retired = '/assets/secondaryPages-retired.js';
+  await serveOlderPageOnce(page, retired);
+  const files: string[] = [];
+  page.on('response', (response) => {
+    const path = new URL(response.url()).pathname;
+    if (path.includes('secondaryPages-')) files.push(path + ' ' + response.status());
+  });
+  await page.goto(url);
+  await expect(page.locator('.ib-lbody [data-stale-page]')).toBeVisible();
+  await page.evaluate(() => {
+    window.dispatchEvent(new PageTransitionEvent('pageshow', { persisted: true }));
+    location.hash = 'settings';
+  });
+  await expect(page.locator('.ib-gerror')).toBeVisible();
+  expect([...new Set(files)]).toEqual([retired + ' 404']);
+  await page.reload();
+  await expect(page.locator('[data-settings-link="general"]')).toBeVisible();
+  expect(files.at(-1)).toMatch(/ 200$/);
+  await expect(page.locator('[data-stale-page]')).toHaveCount(0);
+});
 
 /** A shot of the page as it is: each colour scheme is its own page load (WebKit does not restyle inherited text when the scheme is switched on an open page). */
 async function shot(page: Page, name: string, scheme: 'light' | 'dark') {
@@ -146,18 +158,24 @@ test('a phone tab from an older release: the notice, and Reload saves the reply 
 
   await pane(page).locator('.ib-pfoot [data-reply-button]').first().tap();
   await pane(page).locator('textarea').fill(WORDS);
-  // Inside the reply box's 500 ms pause: no save has gone yet. Reload must save the words before the page goes.
+  // Reload must save the words before the page goes. Pressed inside the reply box's 500 ms pause, or (a slow runner)
+  // just after it, with the pause's own save on its way: either way every save is answered before the reload's request.
   const order: string[] = [];
+  const isDraftSave = (request: { method(): string; url(): string }) => request.method() === 'POST' && new URL(request.url()).pathname === `/api/inbox/threads/${thread}/draft`;
   page.on('requestfinished', (request) => {
-    if (request.method() === 'POST' && new URL(request.url()).pathname === `/api/inbox/threads/${thread}/draft`) order.push('draft saved');
+    if (isDraftSave(request)) order.push('draft saved');
   });
   page.on('request', (request) => {
+    if (isDraftSave(request)) order.push('draft sent');
     if (request.resourceType() === 'document') order.push('reload');
   });
   const reloaded = page.waitForEvent('load');
   await inThread.locator('.ib-stale-go').tap();
   await reloaded;
-  expect(order.slice(0, 2)).toEqual(['draft saved', 'reload']);
+  expect(order).toContain('reload');
+  const beforeReload = order.slice(0, order.indexOf('reload'));
+  expect(beforeReload).toContain('draft saved');
+  expect(beforeReload.filter((step) => step === 'draft saved').length, `every save sent was answered before the reload (${order.join(', ')})`).toBe(beforeReload.filter((step) => step === 'draft sent').length);
 
   // The Inbox's own page: the thread with the words back in its box, and no notice.
   await expect(pane(page).locator('textarea')).toHaveValue(WORDS);

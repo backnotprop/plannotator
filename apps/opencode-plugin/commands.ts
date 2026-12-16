@@ -57,10 +57,10 @@ import { scheduleOpenCodeDailyPing } from "./daily-ping";
 import { decideListed } from "./session-registry";
 import {
   readLastUserAgent,
-  readMessageAgent,
   resolveAddressableAgent,
   resolveAnnotatedMessageAgent,
 } from "./message-agent";
+import { pickRecentAssistantMessages } from "./recent-messages";
 
 /** Shared dependencies injected by the plugin */
 export interface CommandDeps {
@@ -296,6 +296,7 @@ export async function handleReviewCommand(
     // `--no-git-remote-check` (#1553): session-only, and only ever a disable —
     // undefined leaves PLANNOTATOR_GIT_REMOTE_CHECK / config.gitRemoteCheck deciding.
     gitRemoteCheck: reviewArgs.gitRemoteCheck,
+    guide: reviewArgs.guide,
     initialFingerprint,
     initialFileIdentities,
     prMetadata,
@@ -306,14 +307,20 @@ export async function handleReviewCommand(
     // Approve-time notes are delivered below only when there is a session to
     // prompt into — same per-session gating as the annotate command's advert.
     approvalNotesSupported: Boolean(sessionId),
+    // The decision is delivered below into the command's session, and this
+    // server runs inside OpenCode, so it never outlives it. With no session
+    // nothing could receive it: Send says so and keeps the draft.
+    agentPresence: sessionId ? undefined : () => "no-session" as const,
     htmlContent: reviewHtmlContent,
     diagramEngine: deps.reviewDiagramEngineDir ? diagramEngineSourcesFromDir(deps.reviewDiagramEngineDir) : undefined,
     opencodeClient: client,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleReviewServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleReviewServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "code review", url);
+      await ready;
     },
   });
 
@@ -446,7 +453,6 @@ export async function handleAnnotateCommand(
   let isFolder = false;
   let sourceInfo: string | undefined;
   let sourceConverted = false;
-  const agentCwd = directory || process.cwd();
 
   // --- URL annotation ---
   const isUrl = !bundleFiles && /^https?:\/\//i.test(filePath);
@@ -472,7 +478,7 @@ export async function handleAnnotateCommand(
     absolutePath = filePath;
     sourceInfo = filePath;
   } else {
-    const projectRoot = agentCwd;
+    const projectRoot = directory || process.cwd();
     const resolvedArg = resolveUserPath(filePath, projectRoot);
 
     try {
@@ -563,13 +569,14 @@ export async function handleAnnotateCommand(
     pasteApiUrl: getPasteApiUrl(),
     gate,
     approvalNotesSupported: Boolean(sessionId),
-    agentCwd,
     htmlContent,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleAnnotateServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleAnnotateServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "annotation UI", url);
+      await ready;
     },
   });
 
@@ -659,28 +666,11 @@ export async function handleAnnotateLastCommand(
   });
   const messages = messagesResponse.data;
 
-  const RECENT_LIMIT = 25;
-  const recentMessages: { messageId: string; text: string; timestamp?: string }[] = [];
+  const picked = pickRecentAssistantMessages(messages);
+  const recentMessages = picked.map(({ agent: _agent, ...message }) => message);
   // Who wrote each candidate message (#1612), kept beside the payload rather
   // than in it: the annotate server has no use for it.
-  const messageAgents: { messageId: string; agent?: string }[] = [];
-  if (messages) {
-    for (let i = messages.length - 1; i >= 0 && recentMessages.length < RECENT_LIMIT; i--) {
-      const msg = messages[i];
-      if (msg.info.role !== "assistant") continue;
-      const textParts = msg.parts
-        .filter((p: any) => p.type === "text" && p.text?.trim())
-        .map((p: any) => p.text);
-      if (textParts.length === 0) continue;
-      const messageId = msg.info.id ?? `opencode-${i}`;
-      recentMessages.push({
-        messageId,
-        text: textParts.join("\n"),
-        timestamp: msg.info.time?.created ? new Date(msg.info.time.created).toISOString() : undefined,
-      });
-      messageAgents.push({ messageId, agent: readMessageAgent(msg.info) });
-    }
-  }
+  const messageAgents = picked.map(({ messageId, agent }) => ({ messageId, agent }));
 
   const lastText = recentMessages[0]?.text ?? null;
   if (!lastText) {
@@ -706,11 +696,13 @@ export async function handleAnnotateLastCommand(
     gate,
     approvalNotesSupported: true,
     htmlContent,
-    onReady: (url, isRemote, port) => {
+    onReady: async (url, isRemote, port) => {
       // announce: false. The embedded runtime shares stderr with OpenCode's
-      // TUI renderer; announceSessionUrl is its visible channel for the URL.
-      handleAnnotateServerReady(url, isRemote, port, { announce: false });
+      // TUI renderer; announceSessionUrl is its visible channel for the URL,
+      // shown at once, before the wait for an external presenter (if any).
+      const ready = handleAnnotateServerReady(url, isRemote, port, { announce: false });
       announceSessionUrl(client, "annotation UI", url);
+      await ready;
     },
   });
 

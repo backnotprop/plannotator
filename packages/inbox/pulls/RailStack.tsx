@@ -3,12 +3,13 @@
  * the title, so the row you are on says where you are instead of repeating it.
  */
 import { useEffect, useRef, useState } from 'react';
-import { inboxPullLabel, type InboxPull } from '@plannotator/core/inbox-types';
+import { inboxPullLabel, inboxPullSizeKnown, type InboxPull } from '@plannotator/core/inbox-types';
 import { RefMarkIcon } from '../board/RefMark';
 import { Tip } from '../components/Tip';
 import { Icon } from '../icons';
 import { chainTo } from './model';
 import { isOpen } from './topology';
+import type { PullViewScope } from './viewScope';
 
 /** Layers this many or more fold what is far from you. */
 const FOLD_FROM = 8;
@@ -31,12 +32,12 @@ const foldWords = (n: number, side: string, hidden: readonly InboxPull[]) => {
 export function RailStack({ layers, here, scope, wholeTip, wholeCounts, onLayer }: {
   layers: InboxPull[];
   here: InboxPull;
-  scope: 'layer' | 'stack';
+  scope: PullViewScope;
   /** What the whole stack compares: its row's tip. */
   wholeTip: string;
   /** The whole stack's own numbers, once its diff is on screen; layers' sums count a line changed twice twice. */
   wholeCounts?: { add: number; del: number };
-  onLayer: (key: string, scope: 'layer' | 'stack') => void;
+  onLayer: (key: string, scope: PullViewScope) => void;
 }) {
   const [showEarlier, setShowEarlier] = useState(false);
   const [showLater, setShowLater] = useState(false);
@@ -66,7 +67,7 @@ export function RailStack({ layers, here, scope, wholeTip, wholeCounts, onLayer 
           <RefMarkIcon kind="pr" state={l.state} size={14} />
           <span className="ib-prp-num">{inboxPullLabel(l)}</span>
           {on ? <span className="ib-prp-rowtitle ib-prp-here">This layer</span> : <bdi className="ib-prp-rowtitle">{l.title}</bdi>}
-          {on && <Counts add={l.additions} del={l.deletions} />}
+          {on && inboxPullSizeKnown(l) && <Counts add={l.additions} del={l.deletions} />}
         </button>
       </Tip>
     );

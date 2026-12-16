@@ -129,6 +129,9 @@ export function isRemoteImageSource(src: string): boolean {
 /** The title of a remote image a PR review holds back until the reviewer loads it. */
 export const REMOTE_IMAGE_HELD_TITLE = 'Remote image, not loaded: loading it tells that server your IP address';
 
+/** The title of a remote image on a page that never loads one (`MarkdownFilePreview`'s `neverLoadRemoteImages`). */
+export const REMOTE_IMAGE_NOT_LOADED_TITLE = 'Remote image, not loaded';
+
 /** True for an image source the page may load as written (remote or inline). */
 export function isExternalImageSource(src: string): boolean {
   return /^(https?:|data:|blob:)/i.test(src.trim());
@@ -204,7 +207,8 @@ export function patchAgreesWithContent(patch: string, content: string, side: 'ol
     let newLeft = header[4] != null ? Number(header[4]) : 1;
     while (i < patchLines.length && (oldLeft > 0 || newLeft > 0)) {
       const line = patchLines[i];
-      const tag = line === '' ? ' ' : line[0];
+      // A blank context row may have lost its leading space ("\r" in a CRLF patch).
+      const tag = line === '' || line === '\r' ? ' ' : line[0];
       const text = stripCarriageReturn(line.slice(1));
       if (tag === '\\') {
         i += 1;

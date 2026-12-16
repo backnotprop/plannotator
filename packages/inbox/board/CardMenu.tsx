@@ -1,11 +1,15 @@
 import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { StatusMark } from './StatusMark';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { Menu } from '@base-ui/react/menu';
-import type { InboxCardColumn, InboxCardWire, InboxInitiative, InboxListRow } from '@plannotator/core/inbox-types';
+import { inboxCardPriorityOf, type InboxCardWire, type InboxInitiative, type InboxListRow } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { useContextMenuTrigger, type MenuSlot } from '../components/useContextMenuTrigger';
 import { cardMenuItems, youThread, type CardMenuItem } from './model';
+import { useBoardLayout } from './boardColumns';
 import { CardInitiativeItems } from './BoardFilter';
+import { PriorityGlyph, PriorityItems } from './PriorityMark';
+import type { PriorityControl } from './cardPriority';
 
 export interface CardMenuProps {
   className: string;
@@ -14,8 +18,8 @@ export interface CardMenuProps {
   rowOf: (threadId: string) => InboxListRow | null;
   /** The card whose menu is open (its hover look and a muted fill), or null when it closes. */
   onTarget: (id: string | null) => void;
-  /** A lane or Done picked (never the card's own column). */
-  onColumn: (card: InboxCardWire, column: InboxCardColumn) => void;
+  /** One of the person's columns picked (never the card's own): its id. */
+  onColumn: (card: InboxCardWire, lane: string) => void;
   onRestore: (card: InboxCardWire) => void;
   /** Drop…: the card opens with its reason field open and focused. */
   onDrop: (card: InboxCardWire) => void;
@@ -23,6 +27,7 @@ export interface CardMenuProps {
   /** The live initiatives (approval "board-initiatives"): an Initiative submenu above Cancel… once one exists. */
   initiatives?: readonly InboxInitiative[];
   onInitiative?: (card: InboxCardWire, initiative: string | null) => void;
+  priority?: PriorityControl;
   children: ReactNode;
 }
 
@@ -33,8 +38,8 @@ function cardButtonOf(target: EventTarget | null): HTMLElement | null {
 }
 
 /** The list a card sits in (a lane, the Done or Cancelled list, a phone's group) and its heading. */
-const LIST = '[data-lane], .ib-blist';
-const LIST_HEADING = '.ib-lane-h, .ib-blist-h, .ib-bgroup-h button';
+const LIST = '[data-lane], .ib-blist, [data-board-list]';
+const LIST_HEADING = '.ib-lane-h, .ib-blist-h, .ib-bgroup-h button, .ib-blgroup-h button';
 
 /**
  * A Board card's right-click menu (approval "inbox-board-card-menu", layout
@@ -50,6 +55,7 @@ const LIST_HEADING = '.ib-lane-h, .ib-blist-h, .ib-bgroup-h button';
  * that list's heading. The look is the project menu's (`.ib-pm`).
  */
 export function CardMenu(props: CardMenuProps) {
+  const layout = useBoardLayout();
   const body = useRef<HTMLDivElement>(null);
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => setPortal(body.current?.closest<HTMLElement>('.pn-inbox') ?? null), []);
@@ -67,15 +73,23 @@ export function CardMenu(props: CardMenuProps) {
       const card = props.cardOf(id);
       return card !== null && cardMenuItems(card, null).length > 0;
     },
-    buttonFor: (id) => cardEl(id)?.querySelector<HTMLElement>('[data-card-open]') ?? null,
+    buttonFor: (id) => {
+      const el = cardEl(id);
+      if (el?.closest('[hidden]')) return el.closest('[data-list-group], .ib-bgroup')?.querySelector<HTMLElement>('h2 button') ?? null;
+      return el?.querySelector<HTMLElement>('[data-card-open]') ?? null;
+    },
     slotOf,
-    stateOf: (id) => props.cardOf(id)?.column ?? '',
+    stateOf: (id) => {
+      const of = props.cardOf(id);
+      return of ? (layout.laneOf(of)?.id ?? of.column) : '';
+    },
     // A card moved to another lane is drawn again there: focus goes with it.
     followMoves: true,
     onTarget: props.onTarget,
   });
   const card = menu.targetId ? props.cardOf(menu.targetId) : null;
-  const groups = card ? cardMenuItems(card, youThread(card, props.rowOf)) : [];
+  const groups = card ? cardMenuItems(card, youThread(card, props.rowOf), layout) : [];
+  const ownLane = card ? (layout.laneOf(card)?.id ?? card.column) : '';
   const pick = (item: CardMenuItem) => {
     if (!card) return;
     switch (item.kind) {
@@ -86,7 +100,7 @@ export function CardMenu(props: CardMenuProps) {
         return;
       case 'column':
         menu.follow(card.id);
-        props.onColumn(card, item.column);
+        props.onColumn(card, item.lane);
         return;
       case 'restore':
         menu.follow(card.id);
@@ -106,12 +120,8 @@ export function CardMenu(props: CardMenuProps) {
     </Menu.Item>
   );
   const column = (item: Extract<CardMenuItem, { kind: 'column' }>) => (
-    <Menu.RadioItem key={item.column} value={item.column} closeOnClick className="ib-pmi" label={item.label} data-card-menu-to={item.column}>
-      {item.column === 'done' ? (
-        <Icon name="checkCircle" size={15} />
-      ) : (
-        <span className="ib-lane-dot" data-col={item.column} aria-hidden="true" />
-      )}
+    <Menu.RadioItem key={item.lane} value={item.lane} closeOnClick className="ib-pmi" label={item.label} data-card-menu-to={item.lane}>
+      <StatusMark column={item.column} tone={item.color} size={15} />
       {item.label}
       {item.current && <Icon name="check" size={15} className="ib-pmi-check" />}
     </Menu.RadioItem>
@@ -131,18 +141,20 @@ export function CardMenu(props: CardMenuProps) {
               groups.map((group, index) => {
                 if (group[0]?.kind === 'column' && index !== firstColumns) return null;
                 // The Initiative submenu: its own group, just above Cancel….
-                const initiativeGroup = group[0]?.kind === 'drop' && props.onInitiative && (props.initiatives?.length ?? 0) > 0 && (
+                const tags = group[0]?.kind === 'drop' && props.onInitiative && (props.initiatives?.length ?? 0) > 0;
+                const prioritized = group[0]?.kind === 'drop' && props.priority?.takes(card);
+                const initiativeGroup = (tags || prioritized) && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />
-                    <Menu.SubmenuRoot>
-                      <Menu.SubmenuTrigger className="ib-pmi" label="Initiative" data-card-menu-action="initiative">
+                    {tags && <Menu.SubmenuRoot>
+                      <Menu.SubmenuTrigger className="ib-pmi" label="Tag" data-card-menu-action="initiative">
                         <Icon name="hash" size={15} />
-                        <span className="ib-pmi-l">Initiative</span>
+                        <span className="ib-pmi-l">Tag</span>
                         <Icon name="chevR" size={14} className="ib-pmi-check" />
                       </Menu.SubmenuTrigger>
                       <Menu.Portal container={portal ?? undefined}>
                         <Menu.Positioner className="ib-pm-pos" side="right" align="start" sideOffset={2}>
-                          <Menu.Popup className="ib-pm ib-bflt-menu" aria-label="Initiative" data-card-initiative-menu="">
+                          <Menu.Popup className="ib-pm ib-bflt-menu" aria-label="Tag" data-card-initiative-menu="">
                             <CardInitiativeItems initiatives={props.initiatives ?? []} value={card.initiative ?? null} onPick={(next) => {
                               menu.follow(card.id);
                               props.onInitiative?.(card, next);
@@ -150,7 +162,28 @@ export function CardMenu(props: CardMenuProps) {
                           </Menu.Popup>
                         </Menu.Positioner>
                       </Menu.Portal>
-                    </Menu.SubmenuRoot>
+                    </Menu.SubmenuRoot>}
+                    {prioritized && (
+                      <Menu.SubmenuRoot>
+                        <Menu.SubmenuTrigger className="ib-pmi" label="Priority" data-card-menu-action="priority">
+                          <span className="ib-prio" data-priority={inboxCardPriorityOf(card) ?? 'none'} aria-hidden="true">
+                            <PriorityGlyph priority={inboxCardPriorityOf(card)} size={15} />
+                          </span>
+                          <span className="ib-pmi-l">Priority</span>
+                          <Icon name="chevR" size={14} className="ib-pmi-check" />
+                        </Menu.SubmenuTrigger>
+                        <Menu.Portal container={portal ?? undefined}>
+                          <Menu.Positioner className="ib-pm-pos" side="right" align="start" sideOffset={2}>
+                            <Menu.Popup className="ib-pm ib-bflt-menu" aria-label="Priority" data-card-priority-menu="">
+                              <PriorityItems card={card} onPick={(next) => {
+                                menu.follow(card.id);
+                                props.priority?.set(card, next);
+                              }} />
+                            </Menu.Popup>
+                          </Menu.Positioner>
+                        </Menu.Portal>
+                      </Menu.SubmenuRoot>
+                    )}
                   </>
                 );
                 return (
@@ -159,11 +192,11 @@ export function CardMenu(props: CardMenuProps) {
                     {index > 0 && <Menu.Separator className="ib-pm-sep" />}
                     {index === firstColumns ? (
                       <Menu.RadioGroup
-                        value={card.column}
-                        onValueChange={(value: InboxCardColumn) => {
+                        value={ownLane}
+                        onValueChange={(value: string) => {
                           // The card's own column does nothing (as the Move menu).
-                          if (value === card.column) return;
-                          const item = columnGroups.flat().find((choice) => choice.kind === 'column' && choice.column === value);
+                          if (value === ownLane) return;
+                          const item = columnGroups.flat().find((choice) => choice.kind === 'column' && choice.lane === value);
                           if (item) pick(item);
                         }}
                         aria-label="Column"

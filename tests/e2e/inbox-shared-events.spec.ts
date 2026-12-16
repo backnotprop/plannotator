@@ -35,7 +35,7 @@
  * .local/proof/shared-events/results.json.
  */
 
-import { expect, test, type Browser, type CDPSession, type Page } from '@playwright/test';
+import { expect, test, type Browser, type CDPSession, type Page } from './inbox-test';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { removeInboxScratch, stopScratchInbox } from './inbox-scratch';
@@ -215,10 +215,14 @@ async function handover(browser: Browser, how: 'close' | 'reload' | 'crash' | 'f
   }
   // Streams on the server, sampled until the leader runs again (never more than two: the stalled one and the new).
   const streamSamples: number[] = [];
+  /** When (ms after the leader went) the server last counted more than one stream. */
+  let lastTwoMs = 0;
   let sampling = true;
   const sampler = (async () => {
     while (sampling) {
-      streamSamples.push(await streams(w));
+      const n = await streams(w);
+      streamSamples.push(n);
+      if (n > 1) lastTwoMs = Date.now() - at;
       await new Promise((done) => setTimeout(done, 100));
     }
   })();
@@ -265,6 +269,8 @@ async function handover(browser: Browser, how: 'close' | 'reload' | 'crash' | 'f
     // It is a follower now: what is written next reaches it too.
     await sendSome(w, 3);
   }
+  // Sampled to 2.5 s past the takeover, so a second stream still open 2 s after it is seen (and fails below).
+  if (how === 'close' || how === 'reload') while (Date.now() - at < takeover.value! + 2500) await new Promise((done) => setTimeout(done, 100));
   sampling = false;
   await sampler;
   // The tab in front never waited long for a record: its longest gap from the stall on.
@@ -275,6 +281,12 @@ async function handover(browser: Browser, how: 'close' | 'reload' | 'crash' | 'f
   const checked = await expectEveryRecordOnce(w, w.pages, { exact: false });
   await expect.poll(() => streams(w)).toBe(1);
   expect(await leaders(w.pages)).toHaveLength(1);
+  if (how === 'close' || how === 'reload') {
+    // By the tabs' own logs: one tab took the stream and none gave it up since (two leading at once ends in a step-down).
+    const since = (await Promise.all(w.pages.map(async (page) => (await logOf(page)).filter((e) => e.at >= at)))).flat();
+    expect(since.filter((e) => e.type === 'lead')).toHaveLength(1);
+    expect(since.filter((e) => e.type === 'step-down' || e.type === 'stolen')).toEqual([]);
+  }
   // A leader that closes or reloads frees its lock at once: the next tab leads within a second. A frozen one steps
   // down at its freeze event (2 s on a slow machine). A crashed one frees its lock when the browser notices the
   // renderer died: at once on macOS (2 ms), about 3 s on GitHub's Linux runners; were it longer, the tab in front
@@ -282,8 +294,12 @@ async function handover(browser: Browser, how: 'close' | 'reload' | 'crash' | 'f
   const bound = how === 'stall' || how === 'crash' ? 7000 : how === 'freeze' ? 2000 : 1000;
   expect(takeover.value!).toBeLessThan(bound);
   expect(frontLongestGapMs).toBeLessThan(bound + 500);
-  // A crashed tab's connection can outlive its lock for a moment (the tab in front may lead first): two then.
-  expect(Math.max(...streamSamples)).toBeLessThanOrEqual(how === 'stall' || how === 'crash' ? 2 : 1);
+  // The server counts a stream until it hears the socket close. A closed or reloaded tab's lock goes at pagehide, so
+  // the next tab's stream can reach the server first; a crashed tab's connection can outlive its lock for longer.
+  // Two then, never three.
+  expect(Math.max(...streamSamples)).toBeLessThanOrEqual(how === 'freeze' ? 1 : 2);
+  // And only for that moment: a second stream still open 2 s after the new leader led is a second leader, not a socket the server has yet to see close.
+  if (how === 'close' || how === 'reload') expect(lastTwoMs).toBeLessThan(takeover.value! + 2000);
   // A crashed target answers nothing more: never wait on it.
   if (cdp && how !== 'crash') await cdp.detach().catch(() => {});
   if (how === 'crash') void leader!.close().catch(() => {});
@@ -330,7 +346,11 @@ test('notifications once and the sound once across the tabs; a follower in front
     await setFront(page, true, true);
     await setFront(page, false, false);
   }
-  const notices = async () => (await Promise.all(w.pages.map((p) => p.evaluate(() => window.__notified.length)))).reduce((a, b) => a + b, 0);
+  const calls = async () => (await Promise.all(w.pages.map((p) => p.evaluate(() => window.__noticeCalls)))).flat();
+  // The first banner is silent when the Inbox bell rings. Only a silent, same-tag
+  // replacement without renotify is a count update on that existing banner.
+  const queueTag = 'plannotator-inbox-decisions';
+  const alerts = async () => (await calls()).filter((n) => n.tag !== queueTag || n.renotify || !n.silent).length;
   const rings = async () => (await Promise.all(w.pages.map((p) => p.evaluate(() => window.__sound.oscillators / 4)))).reduce((a, b) => a + b, 0);
   const sim = w.agents[0]!;
   const pi = await agent(w, 'Pi', 'pi');
@@ -339,43 +359,49 @@ test('notifications once and the sound once across the tabs; a follower in front
 
   // (a) Every tab in the background: one notice and one ring between them.
   await new Promise((done) => setTimeout(done, 400));
-  const n0 = await notices();
+  const n0 = (await calls()).length;
   const r0 = await rings();
   const first = await pi.send({ project_path: w.project, body: question('Pause the nightly import?') });
   await expectEveryRecordOnce(w);
-  await expect.poll(notices).toBe(n0 + 1);
+  await expect.poll(async () => (await calls()).length).toBe(n0 + 1);
   await expect.poll(rings).toBe(r0 + 1);
   await new Promise((done) => setTimeout(done, 1500));
-  expect(await notices()).toBe(n0 + 1);
+  const initial = await calls();
+  expect(initial).toHaveLength(n0 + 1);
+  expect(initial.at(-1)).toMatchObject({ tag: queueTag, renotify: true, silent: true });
   expect(await rings()).toBe(r0 + 1);
 
   // (b) A follower in front (the leader in the background): it raises the notice itself; nothing rings.
   await setFront(follower, true, true);
   await new Promise((done) => setTimeout(done, 600));
-  const n1 = await notices();
+  const n1 = await alerts();
   const r1 = await rings();
-  const frontBefore = await follower.evaluate(() => window.__notified.length);
+  const frontBefore = await follower.evaluate(() => window.__noticeCalls.length);
   const second = await sim.send({ project_path: w.project, body: question('Ship it behind a flag?'), thread: 'flag rollout' });
   await expectEveryRecordOnce(w);
-  await expect.poll(notices).toBe(n1 + 1);
+  await expect.poll(alerts).toBe(n1 + 1);
   await new Promise((done) => setTimeout(done, 1500));
-  expect(await notices()).toBe(n1 + 1);
-  expect(await follower.evaluate(() => window.__notified.length)).toBe(frontBefore + 1);
+  expect(await alerts()).toBe(n1 + 1);
+  const inFront = await follower.evaluate((from) => window.__noticeCalls.slice(from), frontBefore);
+  expect(inFront).toEqual([expect.objectContaining({ tag: queueTag, renotify: true, silent: false })]);
   expect(await rings()).toBe(r1);
 
-  // (c) The front tab has that thread open: a question in it raises nothing anywhere.
+  // (c) A question in the open thread updates the existing count without alerting or ringing.
   // (Its row may wait behind "N new · Show": the thread's own link opens it, as an agent's link does.)
   await follower.evaluate((id) => {
     location.hash = `thread=${id}`;
   }, second.thread_id as string);
   await expect(follower.locator('.ib-pbody').first()).toBeVisible();
   await new Promise((done) => setTimeout(done, 600));
-  const n2 = await notices();
+  const n2 = await alerts();
   const r2 = await rings();
   await sim.send({ project_path: w.project, body: question('And the EU region too?'), reply_to: second.message_id });
   await expectEveryRecordOnce(w);
   await new Promise((done) => setTimeout(done, 2000));
-  expect(await notices()).toBe(n2);
+  expect(await alerts()).toBe(n2);
+  expect(await follower.evaluate(() => window.__noticeCalls.at(-1))).toMatchObject({
+    title: expect.stringMatching(/^3 /), tag: queueTag, silent: true, renotify: false,
+  });
   expect(await rings()).toBe(r2);
   results.notifications = { background: { notices: 1, rings: 1 }, followerInFront: { notices: 1, raisedByFront: true, rings: 0 }, openThread: { notices: 0, rings: 0 }, firstThread: first.thread_id };
 });

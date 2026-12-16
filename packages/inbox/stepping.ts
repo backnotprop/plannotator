@@ -5,7 +5,7 @@
  * the words are pure; the key rule reads the DOM the event came from.
  */
 
-import { inboxAttachmentKindLabel, type InboxAttachmentState, type InboxMessageWire } from '@plannotator/core/inbox-types';
+import { inboxAttachmentKindLabel, readInboxAttachmentKind, type InboxAttachmentState, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { threadArtifacts, type Artifact } from './artifacts';
 import { ANNOTATOR_STAGE, hasCommandModifier, inOverlay, isComposingKey, isEditableTarget, isRepeatKey, singleKeysLive } from './shortcuts/guards';
 
@@ -44,7 +44,8 @@ export function stepsOf(artifacts: readonly Artifact[]): AttachmentStep[] {
   const steps: AttachmentStep[] = [];
   for (const artifact of artifacts) {
     if (artifact.type !== 'file') continue;
-    steps.push({ attachment: artifact.attachment, sender: artifact.sender, sentAt: artifact.sentAt, messageId: artifact.messageId, inline: artifact.inline, ...(artifact.alsoIds.length > 0 ? { alsoIds: artifact.alsoIds } : {}) });
+    const alsoIds = artifact.previousEditions ? [...artifact.alsoIds, ...artifact.previousEditions] : artifact.alsoIds;
+    steps.push({ attachment: artifact.attachment, sender: artifact.sender, sentAt: artifact.sentAt, messageId: artifact.messageId, inline: artifact.inline, ...(alsoIds.length > 0 ? { alsoIds } : {}) });
   }
   return steps;
 }
@@ -52,6 +53,13 @@ export function stepsOf(artifacts: readonly Artifact[]): AttachmentStep[] {
 /** A file's place in the steps, by its own id or the twin record it was folded into; -1 when it is not there. */
 export function stepIndexOf(steps: readonly AttachmentStep[], attachmentId: string): number {
   return steps.findIndex((s) => s.attachment.id === attachmentId || (s.alsoIds?.includes(attachmentId) ?? false));
+}
+
+// A coordinator's picture tab stays inside the message. Its file menu still lists the whole thread.
+export function messagePictures(steps: AttachmentStep[], id: string): AttachmentStep[] {
+  const current = steps[stepIndexOf(steps, id)];
+  if (!current || readInboxAttachmentKind(current.attachment.kind) !== 'image') return steps;
+  return steps.filter((step) => step.messageId === current.messageId && readInboxAttachmentKind(step.attachment.kind) === 'image');
 }
 
 export const LAST_NOTE = 'Last file in this thread';
@@ -77,9 +85,13 @@ export function stepAnnouncement(steps: readonly AttachmentStep[], index: number
 /** Where focus is a place to type: the shared rule (shortcuts/guards.ts), kept here for the files that import it from stepping. */
 export { isEditableTarget };
 
-/** Elements that use the arrow keys themselves (the diagram canvas pans, a focused video seeks, menus move). */
+/**
+ * Elements that use the arrow keys themselves (the diagram canvas pans, a focused video seeks, menus move). A native
+ * radio moves its set with the arrows wherever it sits (a question card whose Why sits among its choices has a plain
+ * group, not a radiogroup).
+ */
 const ARROW_OWNERS =
-  '[data-claims-arrows="true"], [data-diagram-canvas], [role="menu"], [role="menubar"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="tree"], [role="grid"]';
+  '[data-claims-arrows="true"], [data-diagram-canvas], [role="menu"], [role="menubar"], [role="listbox"], [role="tablist"], [role="radiogroup"], [role="slider"], [role="tree"], [role="grid"], input[type="radio"]';
 
 /** Whether the key's path (through shadow roots) passes an element that scrolls horizontally. */
 function scrollsSideways(event: KeyboardEvent): boolean {

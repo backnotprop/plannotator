@@ -22,7 +22,7 @@
  * the binary first (see inbox.spec.ts).
  */
 
-import { chromium, devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { chromium, devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -145,6 +145,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const env: Record<string, string> = {
     PATH: process.env.PATH ?? '',
     HOME: root,
+    PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_BROWSER: NO_BROWSER,
     NO_BROWSER,
@@ -508,7 +509,11 @@ test('no snooze: "New since you looked" still opens at the top of the message ab
     await page.goto(`${world.url}/#thread=${t.id}`);
     const divider = page.locator('[data-new-divider]');
     await expect(divider).toHaveText('New since you looked');
-    const { scrollTop, wanted } = await divider.evaluate((el) => ({ scrollTop: el.closest('.ib-pbody')!.scrollTop, wanted: (el.previousElementSibling as HTMLElement).offsetTop - 6 }));
+    // Just past the top line of the message above (threadPlace.ts landingTop): that line stays out of view under the bar.
+    const { scrollTop, wanted } = await divider.evaluate((el) => {
+      const above = el.previousElementSibling as HTMLElement;
+      return { scrollTop: el.closest('.ib-pbody')!.scrollTop, wanted: above.offsetTop + above.clientTop };
+    });
     expect(Math.abs(scrollTop - wanted)).toBeLessThanOrEqual(1);
     await close(page);
   }

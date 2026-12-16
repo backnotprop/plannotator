@@ -20,7 +20,7 @@
  * PNGs land in PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/attachment-hover).
  */
 
-import { expect, test, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -94,6 +94,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const env = {
     PATH: process.env.PATH ?? '',
     HOME: root,
+    PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -116,6 +117,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await new Promise((r) => setTimeout(r, 15));
   const beside = await claude.send({ project_path: project, subject: 'A plan beside images', thread: 'plan-beside', body: 'The plan, and its images.', attachments: ['docs/retry-plan.md', `shots/${NAMES[0]}`, `shots/${WORST}`] });
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
+  // Show keys on buttons on (off by default): the O keycap's place on the tile is part of what this checks.
+  await context.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
   const page = await context.newPage();
   world = { url, context, page, claude, three: three.thread_id as string, worst: worst.thread_id as string, beside: beside.thread_id as string };
 });
@@ -284,7 +287,8 @@ for (const [label, width, columns] of [
 
 test('one column: hovering moves nothing', async () => {
   const { page } = world;
-  await openThread(page, world.three, 1150);
+  // A 1280px window used to squeeze two 281px tiles into the thread and cut even ordinary names.
+  await openThread(page, world.three, 1280);
   const rest = await snapshot(page);
   expect(rest.columns).toBe(1);
   for (let i = 0; i < rest.tiles.length; i++) await proveStill(page, i, `one column (${NAMES[i]})`);
@@ -336,6 +340,7 @@ test('beside an open file (the side-by-side pane): hovering another tile moves n
 test('a screen without hover shows Open with no hover at all', async ({ browser }) => {
   const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, deviceScaleFactor: 2 });
   try {
+    await phone.addInitScript(() => (document.cookie = 'plannotator-inbox-key-hints=on; path=/'));
     const page = await phone.newPage();
     await page.goto(`${world.url}#thread=${world.three}`);
     await expect(page.locator('.ib-atts.ib-tiles .ib-att-t').first()).toBeVisible();
@@ -346,6 +351,24 @@ test('a screen without hover shows Open with no hover at all', async ({ browser 
       expect(t.open!.box.x + t.open!.box.w).toBeLessThanOrEqual(t.tile.x + t.tile.w + 0.5);
     }
     await page.screenshot({ path: join(shotsDir, 'phone.png') });
+    await page.setViewportSize({ width: 320, height: 680 });
+    const narrow = await snapshot(page);
+    for (const t of narrow.tiles) {
+      const name = t.name!;
+      const open = t.open!.box;
+      expect(name.x + name.w, 'the name uses the room above Open').toBeGreaterThan(open.x);
+      expect(name.y + name.h, 'the name clears Open').toBeLessThanOrEqual(open.y + 0.5);
+      expect(name.x + name.w, 'the menu stays clear').toBeLessThanOrEqual(t.more!.box.x + 0.5);
+      expect(t.kind!.x + t.kind!.w, 'the size clears Open').toBeLessThanOrEqual(open.x);
+    }
+    // A touch tablet also has a shortcut keycap. It must stay beside the text, clear of Open.
+    await page.setViewportSize({ width: 1024, height: 768 });
+    await expect(page.locator('.ib-pane .ib-tiles .ib-att-kbd').last()).toBeVisible();
+    const tablet = await snapshot(page);
+    const newest = tablet.tiles.find((t) => t.chip)!;
+    const key = newest.chip!;
+    expect(key.y + key.h).toBeLessThanOrEqual(newest.kind!.y + newest.kind!.h + 0.5);
+    expect(key.x + key.w).toBeLessThanOrEqual(newest.open!.box.x + 0.5);
   } finally {
     await phone.close();
   }

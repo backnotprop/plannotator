@@ -20,6 +20,7 @@ import { afterEach, expect, test } from 'bun:test';
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { AnnotationType, type Annotation } from '../types';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const viewerModule = hasDom ? await import('./Viewer') : null;
@@ -267,7 +268,7 @@ test.skipIf(!hasDom)('the count opens the drawer; a card zooms to its box; delet
   card.focus();
   await act(async () => { press('Escape'); });
   expect(viewer.querySelector('[data-region-drawer]')).toBeNull();
-  expect(document.activeElement).toBe(count);
+  expectFocusOn(count, 'the region count');
 
   await act(async () => count.click());
   const remove = viewer.querySelector<HTMLButtonElement>('[data-region-drawer] [data-annotation-id="r1"] button[aria-label="Delete annotation"], [data-region-drawer] [data-annotation-id="r1"] button[title="Delete annotation"]')

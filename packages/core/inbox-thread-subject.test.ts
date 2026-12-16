@@ -62,7 +62,7 @@ describe("derivePersonThreadSubject: a thread the person starts gets a short nam
       "Can you check github.com/…/1934 and tell me what you think",
     );
     expect(derivePersonThreadSubject("https://example.com is down")).toBe("example.com is down");
-    const path = derivePersonThreadSubject("/Users/ramos/src/plannotator/packages/inbox/compose/ComposeDialog.tsx throws when I paste an image")!;
+    const path = derivePersonThreadSubject("/Users/sam/src/plannotator/packages/inbox/compose/ComposeDialog.tsx throws when I paste an image")!;
     expect(path.startsWith("…/compose/ComposeDialog.tsx throws")).toBe(true);
     expect(columns(path)).toBeLessThanOrEqual(PERSON_THREAD_SUBJECT_COLUMNS);
   });
@@ -147,5 +147,22 @@ describe("derivePersonThreadSubject: a thread the person starts gets a short nam
       expect(columns(subject)).toBeLessThanOrEqual(PERSON_THREAD_SUBJECT_COLUMNS);
       expect(subject.length).toBeGreaterThan(0);
     }
+  });
+});
+
+describe("deriveInboxSubject: a cloud agent's pictures never name the thread by their path", () => {
+  const body = "![The chart](/tmp/fern-api/chart.png)\n\nThe chart after the fix.";
+
+  test("a picture reads as its alt text", () => {
+    expect(deriveInboxSubject(body, [], { picturesAsWords: true })).toBe("The chart");
+    expect(deriveInboxSubject('Before <img src="/tmp/a.png" alt="the table"> and after', [], { picturesAsWords: true })).toBe("Before the table and after");
+  });
+
+  test("a line of pictures without words is passed over", () => {
+    expect(deriveInboxSubject("![](/tmp/fern-api/chart.png)\n\nThe chart after the fix.", [], { picturesAsWords: true })).toBe("The chart after the fix.");
+  });
+
+  test("any other message keeps its subject as before", () => {
+    expect(deriveInboxSubject(body, [])).toBe("![The chart](/tmp/fern-api/chart.png)");
   });
 });

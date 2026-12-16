@@ -4,7 +4,7 @@ Claude keeps using ordinary Plannotator commands. An optional installer-managed 
 
 This is a Plannotator-only integration. It uses T3's existing external MCP API as a client. Ask this session requires no T3 code change, provider-side Plannotator MCP server, or change to the Plannotator skill.
 
-The Plannotator Inbox uses the same sign-in: after `plannotator t3 login`, a reply the person sends to an agent in a T3 Claude thread arrives in that thread as a new turn. Its setup is in `plannotator t3 --help`: the login, then `claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3` (that entry lists its tools only inside a T3 thread). See "T3 Code" in `docs/agent-guides/inbox-notifications-and-agents.md`.
+The Plannotator Inbox uses the same sign-in: after `plannotator t3 login`, a reply the person sends to an agent in a T3 Claude thread arrives in that thread as a new turn. A Codex thread T3 runs on the same computer needs no sign-in: the Inbox sends with T3's own `t3` command. Its setup is in `plannotator t3 --help`: the login, then `claude mcp add -s user plannotator-inbox -- plannotator inbox mcp --t3` (that entry lists its tools only inside a T3 thread). See "T3 Code" in `docs/agent-guides/inbox-notifications-and-agents.md`.
 
 ## Setup
 
@@ -16,7 +16,7 @@ bash scripts/install.sh --with-t3
 
 The flag installs one `PreToolUse` Bash hook into `${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json`. The hook command starts with a shell gate: only a Claude started through the Agent SDK (T3 starts it with `CLAUDE_CODE_ENTRYPOINT=t3-code`; other SDK apps report `sdk-…`) runs Plannotator. An interactive `claude` that loads the same profile is answered by the shell in a few milliseconds and is never routed. The gate opens for every Agent SDK session, not only T3's: `claude -p` (`sdk-cli`), other SDK apps, and Plannotator's own Claude review-agent jobs. There each Bash call pays the binary's start (about 320 ms) before the hook finds no T3 conversation and leaves the command alone. If a step of the hook installation fails, the installer prints why and the command to retry, and the rest of the install continues. It preserves other hooks and settings, backs up existing settings before the first change, and pins the installed binary and selected Plannotator data directory in the hook command. Automatic updates replay the installation flag. An install without either T3 flag leaves any existing T3 hook alone. `--minimal` remains binary-only and skips both T3 flags.
 
-The currently released installer does not include this experimental integration. To test this source checkout without downloading an older release, build the binary:
+Released installers include this experimental integration since v0.28.19. To test this source checkout instead, build the binary:
 
 ```sh
 bun install --frozen-lockfile

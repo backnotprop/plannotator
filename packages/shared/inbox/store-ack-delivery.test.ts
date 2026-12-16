@@ -197,17 +197,17 @@ describe("a reaction from the 👍's tray (approval \"inbox-reaction-tray\")", (
     store.ackMessage(sent.id, true, { emoji: "🦄" });
     clock.now += 4_000;
     // Changed inside the Undo window: the one it ends on is the one that goes.
-    store.ackMessage(sent.id, true, { emoji: "🚀", label: "Ship it" });
+    store.ackMessage(sent.id, true, { emoji: "🚀", label: "Well done" });
     clock.now += WINDOW;
     const [settled] = store.settleAcks(WINDOW);
     const note = store.message(settled!.ack!.note_id!)!;
-    expect(note.body).toBe(`The person reacted 🚀 Ship it to your message (${sent.id}).`);
-    expect(note.ack_reaction).toEqual({ emoji: "🚀", label: "Ship it" });
+    expect(note.body).toBe(`The person reacted 🚀 Well done to your message (${sent.id}).`);
+    expect(note.ack_reaction).toEqual({ emoji: "🚀", label: "Well done" });
     expect(store.pendingReplies("ses_a").map((m) => m.id)).toEqual([note.id]);
-    expect(store.agentThread(sent.id)!.messages[0]!.ack).toEqual({ label: "Looks good", at: settled!.ack!.at, reaction: { emoji: "🚀", label: "Ship it" } });
+    expect(store.agentThread(sent.id)!.messages[0]!.ack).toEqual({ label: "Looks good", at: settled!.ack!.at, reaction: { emoji: "🚀", label: "Well done" } });
     const reopened = InboxStore.open(dir, { now: () => new Date(clock.now) });
-    expect(reopened.agentThread(sent.id)!.messages[0]!.ack).toMatchObject({ reaction: { emoji: "🚀", label: "Ship it" } });
-    expect(reopened.message(note.id)!.ack_reaction).toEqual({ emoji: "🚀", label: "Ship it" });
+    expect(reopened.agentThread(sent.id)!.messages[0]!.ack).toMatchObject({ reaction: { emoji: "🚀", label: "Well done" } });
+    expect(reopened.message(note.id)!.ack_reaction).toEqual({ emoji: "🚀", label: "Well done" });
   });
 
   test("an emoji with no name: the note says the emoji alone; 👍 Looks good reads as the same quick label", () => {
@@ -224,7 +224,7 @@ describe("a reaction from the 👍's tray (approval \"inbox-reaction-tray\")", (
     plain.clock.now += WINDOW;
     const [thumbs] = plain.store.settleAcks(WINDOW);
     const thumbsNote = plain.store.message(thumbs!.ack!.note_id!)!;
-    expect(thumbsNote.body).toBe(`The person reacted 👍 Looks good to your message (${plain.sent.id}).`);
+    expect(thumbsNote.body).toBe(`The person reacted 👍 Looks good to your message (${plain.sent.id}). Take it as a go.`);
     expect(thumbsNote.ack_reaction).toBeUndefined();
     // An ack always carries a reaction as an agent reads it, 👍 included (addendum 2026-11-07T12:20Z).
     expect(plain.store.agentThread(plain.sent.id)!.messages[0]!.ack).toEqual({ label: "Looks good", at: thumbs!.ack!.at, reaction: { emoji: "👍", label: "Looks good" } });

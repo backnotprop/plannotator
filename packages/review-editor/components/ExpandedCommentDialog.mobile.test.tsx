@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import React from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusNotOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const dialogModule = hasDom ? await import('./ExpandedCommentDialog') : null;
@@ -59,7 +60,7 @@ describe('ExpandedCommentDialog mobile composition', () => {
     expect(dialog?.classList.contains('pn-review-composer-dialog')).toBe(true);
     expect(textarea).not.toBeNull();
     expect(document.querySelector('button[aria-label="Collapse expanded comment"]')).toBeNull();
-    expect(document.activeElement).not.toBe(textarea);
+    expectFocusNotOn(textarea, 'the comment box');
     const suggestButton = Array.from(document.querySelectorAll('button'))
       .find(button => button.textContent?.trim() === 'Suggest code');
     expect(suggestButton).not.toBeNull();

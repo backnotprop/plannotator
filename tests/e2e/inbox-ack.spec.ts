@@ -21,7 +21,7 @@
  * PNGs land in <PLANNOTATOR_E2E_PROOF_DIR or .local/proof>/ack/.
  */
 
-import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from '@playwright/test';
+import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -69,7 +69,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   mkdirSync(proofDir, { recursive: true });
   const root = inboxScratch('plannotator-inbox-ack-e2e-');
   const dataDir = join(root, 'data');
-  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER };
+  const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
   const url = started.stdout.trim();
@@ -121,18 +121,33 @@ test.afterAll(async () => {
   }
 });
 
-test('the foot is Reply and Looks good side by side; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
+test('the foot is Reply and Looks good side by side, with no Ship it button; no New message button; a question shows Reply and its open-questions button, no Looks good', async () => {
   const { page, threads } = world;
   await page.goto(`${world.url}#thread=${threads.merged}`);
   const ack = page.locator('section.ib-pane [data-ack]');
   await expect(ack).toBeVisible();
   expect(await footButtons(page)).toEqual(['Reply', '👍Looksgood']);
   await expect(page.locator('[data-new-message]')).toHaveCount(0);
-  // Side by side, a normal gap, both the foot's height.
-  const [reply, thumbs] = await Promise.all([page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).boundingBox(), ack.boundingBox()]);
+  // The two halves of one capsule (the owner's pick "D · Ghost capsule"): they touch, both the foot's height. The 👍
+  // shows no words; its name stays "Looks good" and its tip says it to the keyboard.
+  const replyButton = page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' });
+  const [reply, thumbs] = await Promise.all([replyButton.boundingBox(), ack.boundingBox()]);
   expect(Math.abs(reply!.y - thumbs!.y)).toBeLessThanOrEqual(1);
-  expect(thumbs!.x - (reply!.x + reply!.width)).toBeGreaterThan(0);
-  expect(thumbs!.x - (reply!.x + reply!.width)).toBeLessThanOrEqual(16);
+  expect(Math.abs(thumbs!.x - (reply!.x + reply!.width))).toBeLessThanOrEqual(1);
+  expect(thumbs!.height).toBe(reply!.height);
+  await expect(ack).toHaveAccessibleName('Looks good');
+  expect((await ack.locator('.ib-ack-l').boundingBox())!.width).toBeLessThanOrEqual(1);
+  // Reached (the pointer on Reply, then the keyboard on 👍), nothing moves or resizes; the focused half has its ring.
+  await replyButton.hover();
+  expect([await replyButton.boundingBox(), await ack.boundingBox()]).toEqual([reply, thumbs]);
+  await replyButton.focus();
+  await page.keyboard.press('Tab');
+  await expect(ack).toBeFocused();
+  expect(await ack.evaluate((el) => getComputedStyle(el).outlineStyle)).toBe('solid');
+  await expect(page.locator('[data-pn-tooltip]')).toContainText('Looks good');
+  expect([await replyButton.boundingBox(), await ack.boundingBox()]).toEqual([reply, thumbs]);
+  await ack.blur();
+  await page.mouse.move(0, 0);
   await shot(page, '01-before');
 
   await page.goto(`${world.url}#thread=${threads.question}`);
@@ -211,7 +226,7 @@ test('a waking connection: Queued, then one wake naming the message, then Delive
   expect(polled.commands).toHaveLength(1);
   const command = polled.commands[0]!;
   expect(command.ack_of).toBe(threads.wakeMessage);
-  expect(inboxWakeText(command).split('\n')[1]).toBe(`The person reacted 👍 Looks good to your message (${threads.wakeMessage}).`);
+  expect(inboxWakeText(command).split('\n')[1]).toBe(`The person reacted 👍 Looks good to your message (${threads.wakeMessage}). Take it as a go.`);
   expect((await bridge('/api/inbox/bridge/event', { session, host: 'claude-code', type: 'delivered', id: command.id })).status).toBe(200);
   expect(((await (await bridge('/api/inbox/bridge/poll', { session, host: 'claude-code', waitMs: 0 })).json()) as { commands: unknown[] }).commands).toEqual([]);
   await page.goto(`${world.url}#thread=${threads.wake}`);
@@ -253,6 +268,9 @@ test('phone (WebKit, iPhone 15): Reply and Looks good side by side, 44 px; after
     expect(reply!.height).toBe(44);
     expect(thumbs!.height).toBe(44);
     expect(Math.abs(reply!.y - thumbs!.y)).toBeLessThanOrEqual(1);
+    // The thumb alone, as on a computer ("Uniform A"); its words stay its name.
+    await expect(ack).toHaveAccessibleName('Looks good');
+    expect((await ack.locator('.ib-ack-l').boundingBox())!.width).toBeLessThanOrEqual(1);
     await shot(page, '08-phone-before');
     await ack.tap();
     await expect(ack).toHaveAttribute('aria-pressed', 'true');

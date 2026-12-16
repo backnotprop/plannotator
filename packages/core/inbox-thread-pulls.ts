@@ -15,8 +15,9 @@
  * Pure: no runtime APIs, so the window, the server and the tools share it.
  */
 
-import { forgePullRefText, forgePullUrl, forgeRefKey, forgeRefLabel, parseForgePullRef, type ForgeRef } from "./forge-ref-card";
+import { forgePullRefText, forgePullUrl, forgeRefKey, forgeRefLabel, ownPathOffGithub, parseForgePullRef, parseForgeRefUrl, type ForgeProjectRemote, type ForgeRef } from "./forge-ref-card";
 import { inboxPullStacks, type InboxPull } from "./inbox-pulls";
+import type { Problem } from "./problem";
 
 /** The most PRs a thread holds at once (removed ones do not count). */
 export const INBOX_THREAD_PULLS_MAX = 20;
@@ -59,6 +60,8 @@ export interface InboxThreadPull {
 
 /** A PR as the window and the tools show it: the record plus its parts and what the reader knows now. */
 export interface InboxThreadPullWire extends InboxThreadPull {
+  /** First stable Plannotator tag containing the merge, or "next" for a merge after the latest tag. */
+  release?: string;
   platform: ForgeRef["platform"];
   host: string;
   /** `owner/repo` (GitLab: the project's full path). */
@@ -70,6 +73,11 @@ export interface InboxThreadPullWire extends InboxThreadPull {
   ref: string;
   checks: InboxThreadPullChecks | null;
   review: InboxThreadPullReview | null;
+  /**
+   * Why its last read failed (newer servers; the card shows it under what is known): gh or glab missing, not signed
+   * in, timed out, refused, rate limited or failed, in the one table's words. Absent when its last read answered.
+   */
+  problem?: Problem;
 }
 
 /** The stack and related groups, in the order they show: each stack base first, then related PRs in the order they were added. */
@@ -91,6 +99,26 @@ export interface InboxThreadPullsAnswer {
 export interface InboxThreadPullsSummary {
   count: number;
   headline: { key: string; state: InboxThreadPullState };
+  /**
+   * Every PR of the thread, in the order they were put on (additive; absent from an older Inbox): when it was put on,
+   * when its state was last seen to change (a merged or closed PR's end), and its checks and review as last read.
+   * Grid (approval "inbox-agent-grid") draws a thread's bar from these, with no read of its own.
+   */
+  items?: InboxThreadPullsSummaryItem[];
+}
+
+export interface InboxThreadPullsSummaryItem {
+  key: string;
+  state: InboxThreadPullState;
+  added_at: string;
+  read_at: string | null;
+  checks: InboxThreadPullChecks | null;
+  /**
+   * When this Inbox saw the checks change (a run started or ended), to within minutes (additive; Grid round 4's
+   * movement). Absent when it did not see the change happen: no read close enough before it.
+   */
+  checks_at?: string;
+  review: InboxThreadPullReview | null;
 }
 
 /** A PR named for a thread, read into its parts; `key` is the store's. */
@@ -106,37 +134,51 @@ export function inboxThreadPullRefError(text: string): string {
   return `'${shown}' is not a full PR ref. Write owner/repo#123, group/project!45 or the PR's URL; nothing was changed.`;
 }
 
-/** One ref as an agent or the person writes it, or its refusal. */
-export function parseInboxThreadPullRef(value: unknown): InboxThreadPullRef | { error: string } {
+/** One ref as an agent or the person writes it, or its refusal. `projectHost`: the thread's project's remote host, or host and path (`parseForgePullRef`). */
+export function parseInboxThreadPullRef(value: unknown, projectHost?: ForgeProjectRemote | null): InboxThreadPullRef | { error: string } {
   if (typeof value !== "string" || value.trim() === "") return { error: inboxThreadPullRefError(typeof value === "string" ? value : String(value)) };
-  const ref = value.length > 600 ? null : parseForgePullRef(value);
+  const ref = value.length > 600 ? null : parseForgePullRef(value, projectHost);
   if (!ref) return { error: inboxThreadPullRefError(value.trim()) };
   return { key: forgeRefKey(ref), url: forgePullUrl(ref), ref };
 }
 
+/**
+ * Whether a stored github.com row is its project's own path while the project's remote is on another forge (#4700):
+ * a row an older Inbox stored from a short `owner/repo#123` that is refused now. It is never read from or posted to
+ * github.com (inbox-thread-pulls.ts, inbox-decision-post.ts), and is never rewritten. A record keeps no text it was
+ * added by, so only the project's own path is told apart: a row for another repository, from a short ref or a URL,
+ * is read as before.
+ */
+export function ownGithubRowOffGithub(pull: Pick<InboxThreadPull, "project_id" | "url">, remoteOf: ((projectId: string) => ForgeProjectRemote | null) | undefined): boolean {
+  if (!remoteOf) return false;
+  const ref = parseForgeRefUrl(pull.url);
+  return ref?.platform === "github" && ref.host === "github.com" && ownPathOffGithub(ref.owner, ref.repo, remoteOf(pull.project_id));
+}
+
 /** Every ref of a list read, each once, or the first refusal (then nothing is changed). */
-export function parseInboxThreadPullRefs(values: unknown, field: string): { refs: InboxThreadPullRef[] } | { error: string; field: string } {
+export function parseInboxThreadPullRefs(values: unknown, field: string, projectHost?: ForgeProjectRemote | null):{ refs: InboxThreadPullRef[] } | { error: string; field: string } {
   if (!Array.isArray(values)) return { error: `${field}: a list of PRs, e.g. ["owner/repo#123"].`, field };
   const refs: InboxThreadPullRef[] = [];
   for (const [index, value] of values.entries()) {
-    const parsed = parseInboxThreadPullRef(value);
+    const parsed = parseInboxThreadPullRef(value, projectHost);
     if ("error" in parsed) return { error: parsed.error, field: `${field}[${index}]` };
     if (!refs.some((ref) => ref.key === parsed.key)) refs.push(parsed);
   }
   return { refs };
 }
 
-/** A stored key's parts (`host/owner/repo#n`, GitLab with `:pull`), or null. */
+/** A stored key's parts (`host/owner/repo#n`, GitLab and Bitbucket with `:pull`), or null. */
 export function inboxThreadPullRefOfKey(key: string, url: string): ForgeRef | null {
-  const match = /^([a-z0-9.-]+)\/(.+)#(\d+)(:pull)?$/.exec(key);
+  const match = /^([a-z0-9.-]+(?::\d+)?)\/(.+)#(\d+)(:pull)?$/.exec(key);
   if (!match) return null;
   // The key is lowercased; the URL keeps the forge's own spelling, so the parts come from it when they agree.
-  const fromUrl = parseForgePullRef(url);
-  if (fromUrl && forgeRefKey(fromUrl) === key) return fromUrl;
+  const fromUrl = parseForgeRefUrl(url);
+  if (fromUrl?.kind === "pull" && forgeRefKey(fromUrl) === key) return fromUrl;
   const path = match[2]!;
   const at = path.lastIndexOf("/");
   if (at <= 0) return null;
-  return { platform: match[4] ? "gitlab" : "github", host: match[1]!, owner: path.slice(0, at), repo: path.slice(at + 1), number: Number(match[3]), kind: "pull" };
+  const platform = match[1] === "bitbucket.org" ? "bitbucket" : match[4] ? "gitlab" : "github";
+  return { platform, host: match[1]!, owner: path.slice(0, at), repo: path.slice(at + 1), number: Number(match[3]), kind: "pull" };
 }
 
 /** How an agent writes a stored PR back (`owner/repo#12`, `group/project!12`, or the URL). */
@@ -148,7 +190,7 @@ export function inboxThreadPullText(pull: Pick<InboxThreadPull, "pull" | "url">)
 /** A record as the window and the tools show it, with what the reader knows now. */
 export function inboxThreadPullWire(
   pull: InboxThreadPull,
-  live: { checks?: InboxThreadPullChecks | null; review?: InboxThreadPullReview | null } = {},
+  live: { checks?: InboxThreadPullChecks | null; review?: InboxThreadPullReview | null; problem?: Problem } = {},
 ): InboxThreadPullWire {
   const ref = inboxThreadPullRefOfKey(pull.pull, pull.url);
   return {
@@ -161,6 +203,7 @@ export function inboxThreadPullWire(
     ref: ref ? forgePullRefText(ref) : pull.url,
     checks: live.checks ?? null,
     review: live.review ?? null,
+    ...(live.problem ? { problem: live.problem } : {}),
   };
 }
 
@@ -184,7 +227,9 @@ export function inboxThreadPullGroups(pulls: readonly InboxThreadPull[]): InboxT
     if (!ref || !pull.base || !pull.head || (pull.state !== "open" && pull.state !== "draft" && pull.state !== "merged")) continue;
     shaped.push({
       key: pull.pull,
-      platform: ref.platform,
+      // The PR page's pull type knows GitHub and GitLab only. Grouping reads the key, host, repository, base, head
+      // and state, never the platform, and only the keys come back out.
+      platform: ref.platform === "gitlab" ? "gitlab" : "github",
       host: ref.host,
       repo: `${ref.owner}/${ref.repo}`,
       number: ref.number,
@@ -233,9 +278,19 @@ export function inboxThreadPullHeadline<T extends Pick<InboxThreadPull, "pull" |
 }
 
 /** A row's summary of its thread's live PRs, or undefined when it has none. */
-export function inboxThreadPullsSummary(pulls: readonly InboxThreadPull[]): InboxThreadPullsSummary | undefined {
+export function inboxThreadPullsSummary(
+  pulls: readonly InboxThreadPull[],
+  live?: (key: string) => { checks?: InboxThreadPullChecks | null; review?: InboxThreadPullReview | null; checks_at?: string } | undefined,
+): InboxThreadPullsSummary | undefined {
   const headline = inboxThreadPullHeadline(pulls, inboxThreadPullGroups(pulls));
-  return headline ? { count: pulls.length, headline: { key: headline.pull, state: headline.state } } : undefined;
+  if (!headline) return undefined;
+  const summary: InboxThreadPullsSummary = { count: pulls.length, headline: { key: headline.pull, state: headline.state } };
+  if (!live) return summary;
+  const items = pulls.map((pull) => {
+    const now = live(pull.pull);
+    return { key: pull.pull, state: pull.state, added_at: pull.added_at, read_at: pull.read_at, checks: now?.checks ?? null, ...(now?.checks_at ? { checks_at: now.checks_at } : {}), review: now?.review ?? null };
+  });
+  return { ...summary, items };
 }
 
 /** Whether a stored record reads as one (a line an older or broken writer left is skipped). */

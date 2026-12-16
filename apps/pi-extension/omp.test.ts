@@ -91,6 +91,7 @@ describe.skipIf(!ompBin || process.platform === "win32")("Oh My Pi: Ask this ses
 			PATH: process.env.PATH ?? "/usr/bin:/bin",
 			HOME: home,
 			PI_CODING_AGENT_DIR: agentDir,
+			PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9",
 			PLANNOTATOR_DATA_DIR: join(home, ".plannotator"),
 			XDG_CONFIG_HOME: join(home, ".config"),
 			XDG_CACHE_HOME: join(home, ".cache"),
@@ -139,7 +140,9 @@ describe.skipIf(!ompBin || process.platform === "win32")("Oh My Pi: Ask this ses
 
 			const capabilities = await (await fetch(`${url}/api/ai/capabilities`)).json();
 			expect(capabilities.defaultProvider).toBe("session-bridge");
-			expect(capabilities.providers.map((provider: { id: string }) => provider.id)).toEqual(["session-bridge"]);
+			// The session first; the separate providers after it depend on the agent CLIs this machine has.
+			const ids = capabilities.providers.map((provider: { id: string }) => provider.id);
+			expect([ids[0], ids.slice(1).includes("session-bridge")]).toEqual(["session-bridge", false]);
 			expect(capabilities.providers[0].sessionBridge).toMatchObject({ host: "pi", status: "ready" });
 
 			const session = await (

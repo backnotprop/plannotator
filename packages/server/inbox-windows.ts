@@ -68,7 +68,38 @@ interface WindowRecord {
   permission: InboxWindowPermission;
   origin: string | null;
   via: "local" | "tailnet";
+  /** When the window last reported `used` (it had focus); 0 before that. */
+  usedAt: number;
+  /** The thread this tab was opened to show alone ("Open in its own tab"), or null for an Inbox tab. */
+  threadTab: string | null;
+  /** The page has reported (POST) at least once: until then its kind (`threadTab`) is unknown. */
+  reported: boolean;
+  /** When the tab last said something, by its own clock (`at`): a `gone` from before that is an old one. */
+  said: number;
   drop: ReturnType<typeof setTimeout> | null;
+}
+
+/** A thread id a tab reported as its own (`thread_tab`), or null. */
+export function parseThreadTab(value: unknown): string | null {
+  return typeof value === "string" && value.length > 0 && value.length <= 200 ? value : null;
+}
+
+/**
+ * Where `plannotator inbox --open <thread>` shows a thread (null: a page, Plans or Reviews): always the window the
+ * person used last (a tie goes to the one opened later), the one in front, so the open is seen. It shows there when
+ * that window is an Inbox tab or the thread's own tab. When it is another thread's own tab, nothing moves (null)
+ * and the caller opens a tab at the thread: moving a tab behind it would show nothing, and that tab is never
+ * moved. A thread's own tab in the background is left as it is.
+ */
+export function pickShowWindow(
+  windows: Iterable<readonly [string, { usedAt: number; threadTab: string | null }]>,
+  threadId: string | null,
+): string | null {
+  let last: readonly [string, { usedAt: number; threadTab: string | null }] | null = null;
+  for (const entry of windows) if (!last || entry[1].usedAt >= last[1].usedAt) last = entry;
+  if (!last) return null;
+  const tab = last[1].threadTab;
+  return tab === null || (threadId !== null && tab === threadId) ? last[0] : null;
 }
 
 export interface InboxWindows {
@@ -79,9 +110,17 @@ export interface InboxWindows {
    * leader whose stream this follower tab listens to (absent or null for a
    * tab with its own stream). A report also takes back an earlier `gone`.
    */
-  report(id: string, report: { permission: InboxWindowPermission; origin: string | null; via: "local" | "tailnet"; servedBy?: string | null }): void;
-  /** The tab closed (its pagehide beacon, or the leader saw its lock released): it stops counting now. */
-  leave(id: string): void;
+  report(id: string, report: { permission: InboxWindowPermission; origin: string | null; via: "local" | "tailnet"; servedBy?: string | null; used?: boolean; threadTab?: string | null; at?: number }): void;
+  /** The tab said something else (what it shows), stamped `at`. */
+  said(id: string, at: number): void;
+  isOpen(id: string): boolean;
+  /** The open window on this computer that shows `threadId` (`plannotator inbox --open`; null: a page): `pickShowWindow`. */
+  showTarget(threadId: string | null): string | null;
+  /**
+   * The tab closed (its pagehide beacon, or the leader saw its lock released): it stops counting now. `at`: when it was
+   * said; a tab that came back from the browser's history and has spoken since stays.
+   */
+  leave(id: string, at?: number): void;
   /** What Settings shows: open windows and how many can notify. */
   reach(enabled: boolean): InboxNotifyReach;
   /** Called when `reach` may have changed. */
@@ -142,7 +181,7 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
   const recordOf = (id: string, via: "local" | "tailnet"): WindowRecord => {
     let record = windows.get(id);
     if (!record) {
-      record = { streams: 0, streamEndedAt: null, servedBy: null, gone: false, permission: "unknown", origin: null, via, drop: null };
+      record = { streams: 0, streamEndedAt: null, servedBy: null, gone: false, permission: "unknown", origin: null, via, usedAt: 0, threadTab: null, reported: false, said: 0, drop: null };
       windows.set(id, record);
     }
     return record;
@@ -190,14 +229,29 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
       record.via = report.via;
       record.gone = false;
       record.servedBy = report.servedBy && report.servedBy !== id ? report.servedBy : null;
+      if (report.used) record.usedAt = now();
+      // Every report says it (absent: an older page, an Inbox tab).
+      record.threadTab = report.threadTab ?? null;
+      record.reported = true;
+      record.said = Math.max(record.said, report.at ?? 0);
       // A report before the stream (or after it closed) is kept for the grace only
       // (a follower's, for as long as its leader is known: see scheduleDrop).
       if (record.streams === 0) scheduleDrop(id, record);
       changed();
     },
-    leave(id) {
+    said(id, at) {
+      const record = recordOf(id, "local");
+      record.said = Math.max(record.said, at);
+      // Said before its stream opened: kept for the grace, as a report is.
+      if (record.streams === 0 && !record.drop) scheduleDrop(id, record);
+    },
+    isOpen(id) {
       const record = windows.get(id);
-      if (!record || record.gone) return;
+      return record !== undefined && isOpen(record);
+    },
+    leave(id, at) {
+      const record = windows.get(id);
+      if (!record || record.gone || (at !== undefined && at < record.said)) return;
       record.gone = true;
       // Kept for the grace, so followers it served still count until they report their new leader.
       if (record.streams === 0) scheduleDrop(id, record);
@@ -205,6 +259,15 @@ export function createInboxWindows(options: { graceMs?: number; now?: () => numb
     },
     reach(enabled) {
       return { enabled, ...summary() };
+    },
+    showTarget(threadId) {
+      // Only this computer's windows: a window opened over the tailnet is another device's, never moved from here.
+      // A window that has not reported yet (a new tab's stream connects before its first report) may be a thread's
+      // own tab: not a candidate until it says.
+      return pickShowWindow(
+        [...windows].filter(([, w]) => w.via === "local" && w.reported && isOpen(w)),
+        threadId,
+      );
     },
     subscribe(listener) {
       listeners.add(listener);

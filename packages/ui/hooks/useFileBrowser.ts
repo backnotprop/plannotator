@@ -9,6 +9,7 @@
 
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import type { VaultNode } from "../types";
+import { SharedEventSource } from "../utils/sharedEventSource";
 import { basenameFromPath } from "@plannotator/core/source-save";
 import type { WorkspaceStatusPayload } from "@plannotator/core/workspace-status-types";
 
@@ -123,7 +124,7 @@ const defaultFileTreeBackend: FileTreeBackend = {
     const readyPaths = new Set<string>();
     const params = new URLSearchParams();
     for (const path of paths) params.append("dirPath", path);
-    const source = new EventSource(`/api/reference/files/stream?${params.toString()}`);
+    const source = new SharedEventSource(`/api/reference/files/stream?${params.toString()}`);
     const scheduleFetch = (path: string) => {
       const existing = timers.get(path);
       if (existing) clearTimeout(existing);

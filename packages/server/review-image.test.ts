@@ -14,6 +14,7 @@
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -93,7 +94,8 @@ function buildRepo(): Fixture {
     "dots-before": png(6, 6, 10),
     "dots-after": png(6, 6, 11),
   };
-  writeFileSync(join(repo, ".gitattributes"), "*.svg binary\n");
+  writeFileSync(join(repo, ".gitattributes"), "*.svg binary\nplain.svg diff\n");
+  writeFileSync(join(repo, "plain.svg"), SVG_OLD);
   writeFileSync(join(repo, "mod.png"), files["mod-before"]);
   writeFileSync(join(repo, "gone.png"), files.gone);
   writeFileSync(join(repo, "ren-old.png"), files.renamed);
@@ -111,6 +113,7 @@ function buildRepo(): Fixture {
   git(repo, ["mv", "ren-old.png", "ren-new.png"]);
   writeFileSync(join(repo, "added.png"), files.added);
   writeFileSync(join(repo, "logo.svg"), SVG_NEW);
+  writeFileSync(join(repo, "plain.svg"), SVG_NEW);
   writeFileSync(join(repo, "fake.png"), new Uint8Array([0x50, 0x4b, 0x03, 0x04, 9, 9, 9]));
   writeFileSync(join(repo, "notes.txt"), "two\n");
   writeFileSync(join(repo, "logo..v2.png"), files["dots-after"]);
@@ -155,6 +158,7 @@ for (const [runtime, startServer] of [
       const payload = (await fetch(`${server.url}/api/diff`).then((r) => r.json())) as {
         snapshotId: string;
         imagePreviewSupported?: boolean;
+        lfsImagePreviewSupported?: boolean;
       };
       const image = (path: string, side: "old" | "new", init?: RequestInit) =>
         fetch(
@@ -166,6 +170,46 @@ for (const [runtime, startServer] of [
 
     const bodyBytes = async (response: Response) => new Uint8Array(await response.arrayBuffer());
     const reason = async (response: Response) => ((await response.json()) as { reason: string }).reason;
+
+    test("LFS pointers preview only verified local objects, including added/deleted/renamed sides", async () => {
+      const repo = makeTempDir("plannotator-review-lfs-route-");
+      git(repo, ["init", "-q"]);
+      git(repo, ["config", "user.email", "test@example.com"]);
+      git(repo, ["config", "user.name", "Test"]);
+      const before = png(4, 3, 1);
+      const after = png(8, 6, 2);
+      const cache = (bytes: Uint8Array) => {
+        const oid = createHash("sha256").update(bytes).digest("hex");
+        const dir = join(repo, ".git", "lfs", "objects", oid.slice(0, 2), oid.slice(2, 4));
+        mkdirSync(dir, { recursive: true }); writeFileSync(join(dir, oid), bytes);
+        return { pointer: `version https://git-lfs.github.com/spec/v1\noid sha256:${oid}\nsize ${bytes.length}\n`, object: join(dir, oid) };
+      };
+      const old = cache(before); const next = cache(after);
+      for (const name of ["mod.png", "gone.png", "ren-old.png"]) writeFileSync(join(repo, name), old.pointer);
+      git(repo, ["add", "-A"]); git(repo, ["commit", "-qm", "initial"]);
+      writeFileSync(join(repo, "mod.png"), next.pointer);
+      writeFileSync(join(repo, "added.png"), next.pointer);
+      rmSync(join(repo, "gone.png"));
+      git(repo, ["mv", "ren-old.png", "ren-new.png"]);
+      writeFileSync(join(repo, "ren-new.png"), next.pointer);
+      const { server, payload, image } = await start({ repo, outside: repo, files: {} });
+      try {
+        expect(payload.lfsImagePreviewSupported).toBe(true);
+        for (const [path, side, bytes] of [["mod.png", "old", before], ["mod.png", "new", after], ["added.png", "new", after], ["gone.png", "old", before], ["ren-new.png", "new", after]] as const) {
+          const response = await image(path, side);
+          expect(response.status).toBe(200);
+          expect(await bodyBytes(response)).toEqual(bytes);
+        }
+        expect(await reason(await image("added.png", "old"))).toBe("absent");
+        expect(await reason(await image("gone.png", "new"))).toBe("absent");
+        writeFileSync(next.object, new Uint8Array(after.length));
+        const mismatch = await image("mod.png", "new");
+        expect(mismatch.status).toBe(502); expect(await reason(mismatch)).toBe("lfs-mismatch");
+        rmSync(next.object);
+        const missing = await image("mod.png", "new");
+        expect(missing.status).toBe(415); expect(await reason(missing)).toBe("lfs-pointer");
+      } finally { server.stop(); }
+    }, 20_000);
 
     test("serves both sides byte-for-byte, resolved from the chunk", async () => {
       const fixture = buildRepo();
@@ -209,7 +253,36 @@ for (const [runtime, startServer] of [
         }
         const svg = await image("logo.svg", "new");
         expect(svg.headers.get("content-type")).toBe("image/svg+xml");
+        expect([svg.headers.get("x-image-width"), svg.headers.get("x-image-height")]).toEqual(["4", "4"]);
         expect(await svg.text()).toBe(SVG_NEW);
+        const textSvg = await image("plain.svg", "old");
+        expect(textSvg.status).toBe(200);
+        expect(await textSvg.text()).toBe(SVG_OLD);
+      } finally {
+        server.stop();
+      }
+    }, 20_000);
+
+    test("image sizes ride the diff answer itself, and the sizes route gives the same, with an over-cap side's size", async () => {
+      const fixture = buildRepo();
+      const { server, payload } = await start(fixture);
+      try {
+        const response = await fetch(`${server.url}/api/review-image-sizes?snapshot=${encodeURIComponent(payload.snapshotId)}`);
+        expect(response.status).toBe(200);
+        const { sizes } = (await response.json()) as { sizes: Record<string, { old?: { bytes: number; width?: number; height?: number }; new?: { bytes: number; width?: number; height?: number } }> };
+        expect(sizes["mod.png"]).toEqual({
+          old: { bytes: fixture.files["mod-before"].byteLength, width: 4, height: 3 },
+          new: { bytes: fixture.files["mod-after"].byteLength, width: 8, height: 6 },
+        });
+        expect(sizes["added.png"]?.old).toBeUndefined();
+        // A pure rename is one picture on the card ("contents unchanged"); its height is known up front.
+        expect(sizes["ren-new.png"]?.new).toEqual({ bytes: fixture.files.renamed.byteLength, width: 5, height: 5, same: true });
+        expect(sizes["big.png"]?.new?.bytes).toBeGreaterThan(10 * 1024 * 1024);
+        const diff = (await fetch(`${server.url}/api/diff`).then((r) => r.json())) as { imageSizes?: typeof sizes };
+        expect(diff.imageSizes?.["mod.png"]).toEqual(sizes["mod.png"]);
+        expect(diff.imageSizes?.["plain.svg"]?.new).toEqual({ bytes: SVG_NEW.length, width: 4, height: 4 });
+        const stale = await fetch(`${server.url}/api/review-image-sizes?snapshot=nope`);
+        expect(stale.status).toBe(409);
       } finally {
         server.stop();
       }

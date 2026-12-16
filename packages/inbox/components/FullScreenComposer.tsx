@@ -16,7 +16,7 @@
  *   thread's words, every keystroke goes through the reply box's own change
  *   (Thread.tsx `changeReply`), and Send is the thread's Send, with its rules
  *   and refusals, kept in full screen.
- * - Minimize (the double chevron at the card's top right) is the toolbar's »:
+ * - Minimize (the chevron at the card's top right) is the toolbar's »:
  *   the card, the toolbar and everything else that floats gather into one
  *   corner control (`onGather`; `tucked`: inert, flown into the corner in
  *   inbox.css). The corner control says "Draft" while a draft waits; one press
@@ -29,7 +29,9 @@
  * - No dots, no "Draft saved" line: the words say what waits.
  * - Files: the Reply tab's toolbar starts with the reply box's paperclip, and a
  *   paste or a drop on the card attaches as in the box. They are the box's
- *   files (one reply), shown here with the box's tiles.
+ *   files (one reply), shown here with the box's tiles. On the Comment tab the
+ *   file's row has the same paperclip and tiles for the comment's own files, and
+ *   a drop on the card goes to them (commentFiles.tsx).
  *
  * - On a phone the toolbar is one row: what yields when it runs short is `cardFootFitCandidates` (footFit.ts).
  * - "N comments" opens the thread's list of comments (AnnotationsChip.tsx). The list is the card's sibling, never
@@ -39,6 +41,7 @@
  * the toolbar on a phone, the chip and the notes sit above it. A phone's pill
  * shares the toolbar's row instead (left of it), so it is no foot.
  */
+import { inOpenCodeFence, isSendEnter } from '@plannotator/ui/utils/commentSubmitKey';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ClipboardEvent, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { AnnotationsList, type AnnotationsListProps, type CommentsListAt } from './AnnotationsChip';
@@ -49,18 +52,28 @@ import type { VoiceLate } from '../voiceSession';
 import { AttachFilesButton, ComposeFileTiles, useFileDrop, type ComposeFile } from '../compose/ComposeFiles';
 import { Icon } from '../icons';
 import { Tip } from './Tip';
+import { ReplyQuoteLine } from './ReplyQuote';
+import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { useComposerState, type ComposerMode } from '../fullScreenComposer';
 import { CORNERS, useComposerDrag } from '../composerDrag';
 import { openItemsLabel } from '../openQuestions';
-import { markFullScreenComposer } from '../pageMarks';
+import { CommentDropContext, useCommentDropSlot } from '../commentFiles';
 import { cardFootFitCandidates, drawOpenQuestionsForm, fitFootRow, footFitCandidates, openQuestionsFormText, type CardFootFit, type FootFit, type OpenQuestionsLabelForm } from '../footFit';
+import { useReplyTextOr, type ReplyText } from '../replyText';
 
 /** The thread's reply, as the composer's Reply tab shows and sends it (Thread.tsx builds it). */
 export interface FullScreenReply {
   /** Who the reply goes to ("Claude Code", or the agent the thread was handed to). */
   to: string;
-  /** The thread's reply words: the open reply box's, else the kept draft's. */
+  /** The thread's reply words while the reply box is closed: the kept draft's. Read through `words` when that is given. */
   value: string;
+  /**
+   * The open reply box's words (replyText.ts), which the card reads itself: a key re-renders the card and not the
+   * thread pane that builds this. Absent: `value`.
+   */
+  words?: ReplyText;
+  /** Whether the reply holds more than spaces (the toolbar's draft dot), kept by the pane as the words change. Absent: from `value`. */
+  hasWords?: boolean;
   /** The reply box's own change: the box takes the words and the draft saves them. */
   onChange: (text: string) => void;
   /** What can be done about `error`, drawn after its words. */
@@ -72,6 +85,8 @@ export interface FullScreenReply {
   sending: boolean;
   /** Something would go with a Send (words, picks, comments, files, action items): Send is not dimmed. */
   canSend: boolean;
+  /** A plain Enter sends, as in the reply box of the same chat (a coordinator's, on a computer). Absent: it adds a line. */
+  enterSends?: boolean;
   /** What rides the Send besides the words. */
   picks: number;
   annotations: number;
@@ -102,6 +117,8 @@ export interface FullScreenReply {
   conflict: boolean;
   /** The thread's error after a refused Send (the thread's own line announces it). */
   error: string | null;
+  /** In `error`'s place, a write held for the thread's linked computer: a status (FootLine.tsx HeldLine), never red. */
+  held?: ReactNode;
   /** When a Send from here last went (the card says so for a moment). */
   sentAt: number | null;
   /** The thread's reply box, on the device's own route back to the thread. */
@@ -109,6 +126,8 @@ export interface FullScreenReply {
   tags?: InboxComposerTags;
   /** The thread's skill rule (skills.ts `inboxSkillFilter`), as the reply box's. */
   skillFilter?: (entry: SkillCatalogEntry) => boolean;
+  /** The message the reply quotes (approval "inbox-reply-quote"), drawn over the words as in the reply box; × drops it. Absent: none. */
+  quote?: { message: InboxMessageWire; words?: string; onRemove: () => void } | null;
 }
 
 export interface FullScreenComposerValue {
@@ -286,21 +305,20 @@ export function FullScreenComposer({
 }) {
   const { reply, phone, threadId } = value;
   const takesComments = comment !== null;
-  const hasDraft = reply.value.trim() !== '';
+  const replyWords = useReplyTextOr(reply.words, reply.value);
+  const hasDraft = replyWords.trim() !== '';
   const state = useComposerState(threadId, hasDraft, takesComments, foldedByDefault);
   const mode = state.mode;
   const cardRef = useRef<HTMLDivElement | null>(null);
   // The card moves out of the way by its tray, for this file only (composerDrag.ts). A phone's card is docked: no move.
   const { attach: attachDrag, handle: dragHandle, resizable, narrow, corner } = useComposerDrag(!phone, value.fileKey);
-  // `.ib-fcomp` in the page: each `.pn-inbox` above it carries `data-ib-fcomp` (pageMarks.ts).
+  // (A phone's toast measures the card to stay above it: Toast.tsx `PHONE_FLOOR`; no page mark.)
   const cardRefMarked = useCallback((el: HTMLDivElement | null) => {
     cardRef.current = el;
     attachDrag(el);
-    const release = markFullScreenComposer(el);
     return () => {
       cardRef.current = null;
       attachDrag(null);
-      release?.();
     };
   }, [attachDrag]);
   const pillRef = useRef<HTMLButtonElement | null>(null);
@@ -308,14 +326,15 @@ export function FullScreenComposer({
   const commentsRef = useRef<HTMLButtonElement | null>(null);
   /** The card's height when the list opened: the list sits just above the card. */
   const [cardHeight, setCardHeight] = useState(0);
-  const voice = useVoiceSession(!value.covered && mode === 'reply' && !state.minimized, reply.onLateVoice);
-  // The sheet hides the status and Stop, so no microphone stays open behind it. What was said still lands in the reply.
-  const covered = value.covered === true;
+  const voice = useVoiceSession(!value.covered && !value.tucked && mode === 'reply' && !state.minimized, reply.onLateVoice, undefined, `reply:${threadId}`);
+  // The sheet, or the tools gathered into the corner, hide the status and Stop, so no microphone stays open behind
+  // them. What was said still lands in the reply.
+  const hidden = value.covered === true || value.tucked === true;
   useEffect(() => {
-    if (!covered) return;
+    if (!hidden) return;
     voice.session.stop();
     if (voice.session.view().phase !== 'sending') voice.session.covered();
-  }, [covered, voice.session]);
+  }, [hidden, voice.session]);
   const tabsRef = useRef<HTMLDivElement | null>(null);
   /** Where focus goes once the next state is drawn: the card's field (restored, a tab picked) or the pill (minimized). */
   const focusNext = useRef<'field' | 'pill' | null>(null);
@@ -349,8 +368,12 @@ export function FullScreenComposer({
       view.removeEventListener('transitionend', check);
     };
   });
-  // Files dropped on the card attach to the reply, as on the reply box (a comment takes no files: Reply only).
-  const drop = useFileDrop((list) => reply.onDropFiles(list), !state.minimized && mode === 'reply' && !value.tucked);
+  // Files dropped on the card attach to the reply, as on the reply box; on the Comment tab, to the comment (its row says where).
+  const commentDrop = useCommentDropSlot();
+  const drop = useFileDrop(
+    (list) => (mode === 'reply' ? reply.onDropFiles(list) : commentDrop.drop(list)),
+    !state.minimized && !value.tucked && (mode === 'reply' || commentDrop.takes),
+  );
   const errorId = `ib-fcomp-err-${threadId}`;
   // Whether the file's comment field holds words: its bin, and the dot on the Comment tab while Reply is picked.
   const [commentWords, setCommentWords] = useState(false);
@@ -398,7 +421,9 @@ export function FullScreenComposer({
   const keptComment = (shown: boolean, bin: ReactNode = null) =>
     takesComments ? (
       <div className="ib-fcomp-slot" hidden={!shown || undefined} data-fcomp-comment-slot="">
-        <CommentBinContext.Provider value={bin}>{comment}</CommentBinContext.Provider>
+        <CommentDropContext.Provider value={commentDrop.slot}>
+          <CommentBinContext.Provider value={bin}>{comment}</CommentBinContext.Provider>
+        </CommentDropContext.Provider>
       </div>
     ) : null;
 
@@ -425,13 +450,19 @@ export function FullScreenComposer({
           <Icon name={waiting || mode === 'reply' ? 'reply' : 'comment'} size={phone ? 18 : 13} />
           {/* A phone names only a waiting draft: the toolbar takes the rest of the row. */}
           {(!phone || waiting) && <span className="ib-fcomp-pilll">{phone ? 'Draft' : pillText}</span>}
-          {!phone && <Icon name="chevsU" size={12} />}
+          {!phone && <Icon name="chevU" size={12} />}
         </button>
       </div>
       </>
     );
   }
 
+  // A draft opened in the thread can select Reply without an explicit tab pick.
+  // Keep that tab when Send clears the words, so the receipt or refusal stays in view.
+  const sendReply = () => {
+    state.setMode('reply');
+    reply.onSend();
+  };
   const pick = (next: ComposerMode) => {
     if (next !== mode) state.setMode(next);
     focusNext.current = 'field';
@@ -478,7 +509,8 @@ export function FullScreenComposer({
     );
   };
 
-  const showSent = sent && mode === 'reply' && !hasDraft;
+  // Never while a Send is out: its words left the box at the press, and the line would be the last Send's.
+  const showSent = sent && mode === 'reply' && !hasDraft && !reply.sending;
   // The comment's bin clears the file's comment field (its own words; a drawing stays until removed on its chip).
   const clearComment = () => {
     const field = cardRef.current?.querySelector<HTMLTextAreaElement>('[data-fcomp-comment-slot] textarea');
@@ -494,7 +526,7 @@ export function FullScreenComposer({
     <button
       type="button"
       className="ib-btn ib-pri ib-fcomp-send"
-      onClick={reply.onSend}
+      onClick={sendReply}
       disabled={reply.sending || !reply.canSend || voice.busy}
       aria-busy={reply.sending || undefined}
       aria-label={phone ? `Send to ${reply.to}` : undefined}
@@ -593,7 +625,7 @@ export function FullScreenComposer({
         if (!reply.canSend || reply.sending || voice.busy) return;
         event.preventDefault();
         event.stopPropagation();
-        reply.onSend();
+        sendReply();
       }}
     >
       <div className="ib-fcomp-top" {...dragHandle}>
@@ -613,6 +645,8 @@ export function FullScreenComposer({
             type="button"
             className="ib-fvb ib-fcomp-min"
             onClick={() => {
+              // Before the card goes: a take still recording is transcribed into the reply, never dropped with its field.
+              voice.session.stop();
               onMinimized?.();
               // The same gather as the toolbar's »: everything goes into the corner control, and comes back with it.
               if (value.onGather) return value.onGather();
@@ -638,6 +672,11 @@ export function FullScreenComposer({
             }}
             onPutBack={(key) => reply.onPutBack(key, replyRef.current)}
           />
+        </div>
+      )}
+      {mode === 'reply' && !reply.sending && reply.quote && (
+        <div className="ib-fcomp-quote" data-fcomp-quote="">
+          <ReplyQuoteLine message={reply.quote.message} words={reply.quote.words} phone={phone} onRemove={reply.quote.onRemove} />
         </div>
       )}
       <div className="ib-fcomp-body" data-fcomp-body="">
@@ -668,7 +707,10 @@ export function FullScreenComposer({
               destination="your reply"
               tags={reply.tags}
               skillFilter={reply.skillFilter}
-              value={reply.value}
+              mentionThread={threadId}
+              enterPicks={reply.enterSends}
+              value={replyWords}
+              wordsAway={reply.sending}
               onChange={(text) => {
                 // Writing here keeps the card on Reply for the thread (a draft emptied never flips it back).
                 state.setMode('reply');
@@ -676,10 +718,12 @@ export function FullScreenComposer({
               }}
               onKeyDown={(event) => {
                 // The reply box's own Send key. Escape is left to full screen's ladder: focus leaves the field, the words stay.
-                if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                const enter = reply.enterSends && isSendEnter(event) && !inOpenCodeFence(event.currentTarget.value, event.currentTarget.selectionStart);
+                if (enter || (event.key === 'Enter' && (event.metaKey || event.ctrlKey))) {
                   event.preventDefault();
                   event.stopPropagation();
-                  if (!voice.busy) reply.onSend();
+                  if (enter && (event.repeat || !reply.canSend || reply.sending)) return;
+                  if (!voice.busy) sendReply();
                 }
               }}
             />
@@ -694,6 +738,7 @@ export function FullScreenComposer({
           {reply.errorActions}
         </p>
       )}
+      {mode === 'reply' && !reply.error && reply.held}
       {/* Off its home, the card's corners resize it (composerDrag.ts). No mark at rest: the cursor, and a faint arc under the pointer. Pointer only. */}
       {resizable && CORNERS.map((which) => <span key={which} className="ib-fcomp-corner" aria-hidden="true" {...corner(which)} />)}
       {drop.over && (

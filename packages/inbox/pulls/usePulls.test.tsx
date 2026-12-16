@@ -5,7 +5,9 @@
  *  - leaving the page dropping a read already on its way, so the count stays stale until the next focus;
  *  - a read kept going (and the forges asked on focus) once Code review is off;
  *  - Others asked as often as the list while its view is closed, or not read at once when the Others view opens;
- *  - Others' answer (read in the background, never waited for) not asked for again shortly, or asked forever.
+ *  - Others' answer (read in the background, never waited for) not asked for again shortly, or asked forever;
+ *  - a slow Others asked every 2 s for as long as it takes, or a first answer asked for later than before;
+ *  - focus back on the open page reading nothing for a minute, or asking the forges while Others is on its way.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -15,7 +17,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxPullsAnswer } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
-const { usePulls, PULLS_FOCUS_MS, PULLS_PENDING_MS } = (hasDom ? await import('./usePulls') : {}) as typeof import('./usePulls');
+const { usePulls, PULLS_FOCUS_MS, PULLS_FOCUS_REFRESH_MS, PULLS_PENDING_MS } = (hasDom ? await import('./usePulls') : {}) as typeof import('./usePulls');
 
 const ANSWER: InboxPullsAnswer = { fetched_at: '2026-11-04T09:00:00.000Z', hosts: [], pulls: [], links: {}, projects: {}, cards: {} };
 
@@ -162,6 +164,76 @@ test.skipIf(!hasDom)("Others on its way: asked again shortly, until it has answe
     expect(timers).toHaveLength(0);
   } finally {
     globalThis.setTimeout = realSetTimeout;
+  }
+});
+
+test.skipIf(!hasDom)('the page open: Others on its way is asked as soon as before, then later and later, from the first again when the page opens; focus reads the cache, the forges at most once a minute and never while Others is on its way', async () => {
+  const realSetTimeout = globalThis.setTimeout;
+  const realClearTimeout = globalThis.clearTimeout;
+  // The pending re-read's timers are held (each with a real handle, as the browser's) for the test to fire; the clock
+  // moves on by the wait when one fires. Every other timer runs as asked.
+  const held = new Map<number, { fn: () => void; ms: number }>();
+  const waits: number[] = [];
+  let handle = 1_000_000_000;
+  globalThis.setTimeout = ((fn: () => void, ms?: number) => {
+    if ((ms ?? 0) < PULLS_PENDING_MS) return realSetTimeout(fn, ms);
+    handle += 1;
+    held.set(handle, { fn, ms: ms! });
+    waits.push(ms!);
+    return handle;
+  }) as unknown as typeof setTimeout;
+  globalThis.clearTimeout = ((id?: number) => {
+    if (!held.delete(id as number)) realClearTimeout(id);
+  }) as unknown as typeof clearTimeout;
+  const fire = () => {
+    const [id, timer] = [...held][0]!;
+    held.delete(id);
+    now += timer.ms;
+    act(() => timer.fn());
+  };
+  const pending: Partial<InboxPullsAnswer> = { hosts: [{ cli: 'gh', host: 'github.com', login: 'dana', others_pending: true }] };
+  const forced = () => reads.filter((r) => r.url.searchParams.get('refresh') === '1').length;
+  try {
+    render(true, true);
+    for (let i = 0; i < 7; i += 1) {
+      reads.at(-1)!.answer(pending);
+      await settle();
+      if (i < 6) fire();
+    }
+    // The first asks as often as before (a first answer from Others is no later), then twice as long each time.
+    expect(waits).toEqual([PULLS_PENDING_MS, PULLS_PENDING_MS, PULLS_PENDING_MS, PULLS_PENDING_MS, PULLS_PENDING_MS, PULLS_PENDING_MS * 2, PULLS_PENDING_MS * 4]);
+    // Left and opened again while Others is still on its way: the quick asks again.
+    render(false, true);
+    render(true, true);
+    reads.at(-1)!.answer(pending);
+    await settle();
+    expect(waits.at(-1)).toBe(PULLS_PENDING_MS);
+    expect(held.size).toBe(1);
+    // Focus back a minute later while Others is still on its way: the server's cache, the read on its way not cut short.
+    const before = reads.length;
+    now += PULLS_FOCUS_REFRESH_MS;
+    focus();
+    expect(reads).toHaveLength(before + 1);
+    expect(forced()).toBe(0);
+    reads.at(-1)!.answer();
+    await settle();
+    expect(held.size).toBe(0);
+    // Again within 20 s: nothing. Past it, Others answered and a minute since the forges were asked: the forges.
+    focus();
+    expect(reads).toHaveLength(before + 1);
+    now += PULLS_FOCUS_MS;
+    focus();
+    expect(forced()).toBe(1);
+    reads.at(-1)!.answer();
+    await settle();
+    // Back within the minute: the server's cache (it may have read the forge meanwhile), never nothing.
+    now += PULLS_FOCUS_MS;
+    focus();
+    expect(reads).toHaveLength(before + 3);
+    expect(forced()).toBe(1);
+  } finally {
+    globalThis.setTimeout = realSetTimeout;
+    globalThis.clearTimeout = realClearTimeout;
   }
 });
 

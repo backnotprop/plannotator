@@ -16,7 +16,10 @@ import {
   getGitDiffFingerprint,
   getGitSnapshotMaterializationPatch,
   gitAddFile,
+  isP4DiffType,
   parseJjCommitDiffType,
+  parseCommitRangeDiffType,
+  parseJjCommitRangeDiffType,
   gitResetFile,
   parseWorktreeDiffType,
   runGitDiff,
@@ -25,6 +28,7 @@ import { mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { isAbsolute, join, relative, resolve } from "node:path";
 import { rmSync } from "node:fs";
+import { hasPatchLine, splitPatchFiles } from "@plannotator/core/diff-paths";
 import {
   type ReviewJjRuntime,
   detectJjWorkspace,
@@ -265,7 +269,8 @@ export function createGitProvider(runtime: ReviewGitRuntime): VcsProvider {
       return (
         GIT_DIFF_TYPES.has(diffType) ||
         diffType.startsWith("worktree:") ||
-        diffType.startsWith("commit:")
+        diffType.startsWith("commit:") ||
+        diffType.startsWith("commits:")
       );
     },
 
@@ -341,7 +346,9 @@ export function createJjProvider(runtime: ReviewJjRuntime, gitRuntime: ReviewGit
     },
 
     ownsDiffType(diffType: string): boolean {
-      return JJ_DIFF_TYPES.has(diffType) || parseJjCommitDiffType(diffType) !== null;
+      return JJ_DIFF_TYPES.has(diffType)
+        || parseJjCommitDiffType(diffType) !== null
+        || parseJjCommitRangeDiffType(diffType) !== null;
     },
 
     getContext(cwd?: string): Promise<GitContext> {
@@ -741,7 +748,10 @@ export function resolveInitialDiffType(
   configuredDiffType: DiffType,
 ): DiffType {
   if (gitContext.vcsType === "p4") {
-    return "p4-default";
+    const { diffOptions } = gitContext;
+    if (diffOptions.some((option) => option.id === "p4-default")) return "p4-default";
+    const firstChangelist = diffOptions.find((option) => isP4DiffType(option.id));
+    return (firstChangelist?.id ?? "p4-default") as DiffType;
   }
   // jj: a saved jj mode the change offers wins; anything else (a Git mode,
   // or Evolution diff with no history) falls to the first option, Current change.
@@ -849,6 +859,7 @@ function supportsGitSnapshot(diffType: string): boolean {
     || effective === "merge-base"
     || effective === "last-commit"
     || effective.startsWith("commit:")
+    || parseCommitRangeDiffType(effective) !== null
   );
 }
 
@@ -872,6 +883,12 @@ async function materializeGitSnapshot(
   if (commit) {
     const to = await resolveCommit(runtime, cwd, commit);
     return { cwd, from: await firstParent(runtime, cwd, to), to, cleanup: () => {} };
+  }
+  const range = parseCommitRangeDiffType(diffType);
+  if (range) {
+    const oldest = await resolveCommit(runtime, cwd, range.oldest);
+    const to = await resolveCommit(runtime, cwd, range.newest);
+    return { cwd, from: await firstParent(runtime, cwd, oldest), to, cleanup: () => {} };
   }
   if (diffType === "last-commit") {
     const to = await resolveCommit(runtime, cwd, "HEAD");
@@ -949,10 +966,18 @@ async function jjSnapshotPatch(
   if (result.exitCode !== 0) {
     throw new Error((result.stderr.trim() || "Jujutsu diff failed.").slice(0, 2_000));
   }
-  return result.stdout
-    .split(/(?=^diff --git )/m)
-    .filter((chunk) => !/^Binary files /m.test(chunk))
-    .join("");
+  return dropBinaryPatchFiles(result.stdout);
+}
+
+/**
+ * The patch without its binary files (`git apply` cannot replay jj's binary
+ * entries). Files start, and `Binary files ` lines are read, only after a
+ * `\n`: a changed line holding a lone CR, U+2028 or U+2029 before either text
+ * would otherwise split its file in two or drop it from the snapshot.
+ */
+export function dropBinaryPatchFiles(patch: string): string {
+  const { prefix, files } = splitPatchFiles(patch);
+  return [prefix, ...files].filter((chunk) => !hasPatchLine(chunk, "Binary files ")).join("");
 }
 
 async function materializeJjSnapshot(
