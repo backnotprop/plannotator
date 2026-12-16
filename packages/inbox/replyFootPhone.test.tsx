@@ -337,9 +337,19 @@ for (const phone of [false, true]) {
     const catalog = await import('@plannotator/ui/utils/skillCatalog');
     catalog.resetSkillCatalogCache();
     catalog.setSkillCatalogTransport(async () => []);
+    // happy-dom has no editing commands: the browser's insertText, as a field takes it.
+    const saved = document.execCommand;
+    document.execCommand = ((command: string, _ui?: boolean, value?: string) => {
+      const field = document.activeElement as HTMLTextAreaElement;
+      if (command !== 'insertText' || !(field instanceof HTMLTextAreaElement)) return false;
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, field.value + (value ?? ''));
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+      return true;
+    }) as typeof document.execCommand;
     try {
       const el = await open({ questions: false, phone });
       const field = el.querySelector('.ib-rbox textarea') as HTMLTextAreaElement;
+      act(() => field.setSelectionRange(field.value.length, field.value.length));
       act(() => (document.activeElement as HTMLElement | null)?.blur());
       await press(el.querySelector<HTMLButtonElement>('.ib-rbox [data-reply-skills]'));
       await settle(4, 100);
@@ -347,6 +357,7 @@ for (const phone of [false, true]) {
       expect([...document.querySelectorAll('[data-skill-item]')].map((r) => r.getAttribute('data-skill-item'))).toEqual(['ship']);
       expect(!!el.querySelector('[data-reply-hint]')).toBe(false);
     } finally {
+      document.execCommand = saved;
       catalog.resetSkillCatalogTransport();
       catalog.resetSkillCatalogCache();
     }
