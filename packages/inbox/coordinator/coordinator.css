@@ -936,6 +936,7 @@
 .ib-co-person > summary::-webkit-details-marker { display: none; }
 .ib-co-person[open] > summary,
 .ib-co-person:not([data-long]) > .ib-co-less { display: none; }
+.ib-co-person[open] + .ib-co-answers { display: none; }
 .ib-co-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
 .ib-co-excerpt::before { content: attr(data-words); }
 .ib-co-disclose, .ib-co-less { font: 500 var(--ib-fs-13, 13px)/24px var(--font-sans); }

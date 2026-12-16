@@ -826,6 +826,80 @@ for (const phone of [false, true]) {
   });
 }
 
+for (const phone of [false, true]) {
+  test('answers in a coordinator chat are always rows, one per question, never one text ' + (phone ? 'on a phone' : 'on a computer'), async ({ browser }) => {
+    const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+    const project = scratchProject(join(owner.root, 'src'), 'pier-answers');
+    const ask = (body: string, to?: string) => say('ses-pier-' + owner.name, 'Pier plan', body, to, owner, project);
+    const question = (prompt: string) => `:::question-text\n${prompt}\n:::`;
+    const thread = await ask(['Two things before I start.', question('When does the pier open?'), question('Who has the keys?')].join('\n\n'));
+    const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Pier plan' }, owner);
+    const messages = async () => (await read<{ thread: { messages: { id: string; questions?: { key: string; revision: number; kind: string; prompt: string; state: string }[] }[] } }>(owner, `/api/inbox/threads/${thread}`)).thread.messages;
+    const pick = async (texts: string[]) => {
+      const message = (await messages()).findLast(m => m.questions?.some(q => q.state === 'open'))!;
+      await pressOn(`/api/inbox/messages/${message.id}/picks`, { questions: message.questions!.map((q, i) => (
+        { key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: q.kind, prompt: q.prompt, selected: [], text: texts[i] } })) }, owner);
+    };
+    const long = ['The pier opens on Monday at seven, once the harbor master has walked it with the crew and signed the sheet.',
+      'The night guard has them. Ask at the gate before six, and leave a name, because the list changes every evening.'];
+    const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
+    const view = await browser.newPage({ viewport: size, isMobile: phone, hasTouch: phone, reducedMotion: 'reduce', colorScheme: 'dark' });
+    let release = () => {};
+    try {
+      await pick(long);
+      if (!phone) {
+        await view.goto(reader.url);
+        await view.locator('.ib-lhead .ib-sb-trigger').click();
+      }
+      await view.goto(`${reader.url}#thread=${thread}`);
+      const pane = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
+      const sent = pane.locator('article[data-author="person"]').last();
+      const rows = sent.locator('[data-sent-row]:visible');
+      const asRows = async () => {
+        await expect(rows).toHaveCount(2);
+        await expect(rows.nth(0)).toContainText('When does the pier open? The pier opens on Monday');
+        await expect(rows.nth(1)).toContainText('Who has the keys? The night guard has them');
+      };
+      const held = new Promise<void>(done => (release = done));
+      await view.route(/\/reply(\?|$)/, async route => { await held; await route.continue(); });
+      await pane.locator('[data-reply-send]').first().click();
+      await expect(sent).toBeVisible();
+      await asRows();
+      release();
+      await expect(pane.locator('[data-sending]')).toHaveCount(0);
+      await asRows();
+      await view.reload();
+      await expect(sent).toBeVisible();
+      if (process.env.PN_SHOTS) await view.screenshot({ path: join(process.env.PN_SHOTS, `answers-${phone ? 'phone' : 'computer'}.png`) });
+      await asRows();
+      await expect(sent.locator('summary')).toBeHidden();
+
+      // Long words of the person's own fold. The answers under them do not.
+      await ask([question('When does the pier open now?'), question('Who has the keys now?')].join('\n\n'), thread);
+      await pick(long.map(text => text.replace('pier', 'new pier')));
+      await view.reload();
+      const words = Array.from({ length: 12 }, (_, i) => `Note ${i + 1} for the crew.`).join('\n\n');
+      await pane.locator('.ib-rbox textarea').first().fill(words);
+      await pane.locator('[data-reply-send]').first().click();
+      await expect(sent).toContainText('Note 12');
+      await expect(pane.locator('[data-sending]')).toHaveCount(0);
+      await view.reload();
+      await expect(sent.locator('summary')).toBeVisible();
+      if (process.env.PN_SHOTS) await view.screenshot({ path: join(process.env.PN_SHOTS, `answers-words-${phone ? 'phone' : 'computer'}.png`) });
+      await expect(sent.locator('summary')).not.toContainText('answer');
+      await expect(sent.locator('.ib-co-excerpt')).not.toHaveAttribute('data-words', /night guard/);
+      await expect(rows).toHaveCount(2);
+      await expect(rows.nth(1)).toContainText('Who has the keys now? The night guard');
+      await sent.locator('summary').click();
+      await expect(rows).toHaveCount(2);
+    } finally {
+      release();
+      await view.close();
+      await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
+    }
+  });
+}
+
 test('a linked coordinator shows the comments on a message together and opens the original from the reply arrow', async ({ browser }) => {
   const project = scratchProject(join(laptop.root, 'src'), 'berth-notes');
   const write = (body: string, to?: string) => say('ses-berth', 'Berth notes', body, to, laptop, project);
