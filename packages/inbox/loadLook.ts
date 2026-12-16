@@ -33,12 +33,13 @@ interface Held {
   timer: ReturnType<typeof setTimeout> | null;
 }
 
-export function createLoadLook(options: { shownMs?: number; doc?: Document; win?: Window } = {}) {
+export function createLoadLook(options: { shownMs?: number; doc?: Document; win?: Window; route?: () => string | null } = {}) {
   const shownMs = options.shownMs ?? SHOWN_MS;
+  const route = options.route ?? routeThread;
   const doc = options.doc ?? (typeof document === 'undefined' ? undefined : document);
   const win = options.win ?? (typeof window === 'undefined' ? undefined : window);
   // The thread in the address when the page loaded; null once the route moved to another.
-  let atLoad: string | null = routeThread();
+  let atLoad: string | null = route();
   let held: Held | null = null;
 
   const shown = () => !doc || doc.visibilityState !== 'hidden';
@@ -79,11 +80,11 @@ export function createLoadLook(options: { shownMs?: number; doc?: Document; win?
     const threadId = held.threadId;
     // Read after the input's own handlers: an Escape, a close or a link that moved the route leaves the thread new.
     setTimeout(() => {
-      if (held?.threadId === threadId && routeThread() === threadId) release();
+      if (held?.threadId === threadId && route() === threadId) release();
     }, event.type === 'pointerdown' ? PRESS_SETTLES_MS : 0);
   }
   const onRoute = () => {
-    const now = routeThread();
+    const now = route();
     if (now === atLoad) return;
     atLoad = null;
     if (held && held.threadId !== now) stop();

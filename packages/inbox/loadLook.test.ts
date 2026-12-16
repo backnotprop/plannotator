@@ -14,10 +14,12 @@ const SHOWN = 300;
 const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 const made: ReturnType<typeof createLoadLook>[] = [];
 const panes: HTMLElement[] = [];
+/** The thread in the address, as the window reads it. */
+let address: string | null = null;
 
 function world(thread = 'thr_a') {
-  window.location.hash = `#thread=${thread}`;
-  const loads = createLoadLook({ shownMs: SHOWN });
+  address = thread;
+  const loads = createLoadLook({ shownMs: SHOWN, route: () => address });
   made.push(loads);
   const looks: string[] = [];
   const sights: number[] = [];
@@ -41,7 +43,7 @@ function visibility(state: 'hidden' | 'visible') {
 }
 
 async function moveTo(thread: string) {
-  window.location.hash = `#thread=${thread}`;
+  address = thread;
   window.dispatchEvent(new Event('hashchange'));
   await wait(0);
 }
@@ -50,7 +52,7 @@ afterEach(() => {
   for (const one of made.splice(0)) one.dispose();
   for (const el of panes.splice(0)) el.remove();
   visibility('visible');
-  window.location.hash = '';
+  address = null;
 });
 
 describe.skipIf(!hasDom)('the thread the page loaded with', () => {
@@ -77,7 +79,7 @@ describe.skipIf(!hasDom)('the thread the page loaded with', () => {
     const el = pane('thr_a');
     w.open('thr_a');
     el.dispatchEvent(new Event('keydown', { bubbles: true }));
-    window.location.hash = '';
+    address = null;
     window.dispatchEvent(new Event('hashchange'));
     await wait(300);
     expect(w.looks).toEqual([]);

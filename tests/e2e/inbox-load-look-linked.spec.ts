@@ -197,7 +197,8 @@ test('3. Last sent and Recent activity hold the linked thread the person wrote i
     for (const pick of ['sent', 'recent'] as const) {
       const p = await page(browser, view);
       await p.goto(desk.url);
-      await expect(p.locator('.ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 30_000 });
+      await expect(p.locator('[data-list-filter]').first()).toBeVisible({ timeout: 30_000 });
+      await p.screenshot({ path: join(shots, `3-${view}-before-${pick}.png`) });
       await p.locator('[data-list-filter]').first().click();
       await p.locator(`[data-list-filter-${pick}]`).click();
       await expect(listRow(p, ids.linked)).toBeVisible();
