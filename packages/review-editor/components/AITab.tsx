@@ -182,16 +182,35 @@ export const AITab: React.FC<AITabProps> = ({
     }
   }, [scrollToQuestionId]);
 
-  // Auto-scroll when new messages arrive or the latest response streams in.
+  // Follow the latest answer as it streams: released by scrolling away from its
+  // end, re-armed back at its end or by a new question. The follow is instant,
+  // as in ChatTranscript: a smooth one's own scroll events would read as the
+  // reader scrolling away.
   const latestMessage = messages[messages.length - 1];
   const latestResponseText = latestMessage?.response.text ?? '';
+  const latestId = latestMessage?.question.id;
+  const followingRef = useRef(true);
+  const followedIdRef = useRef(latestId);
+  const latestBlock = () =>
+    latestId === undefined ? null : scrollRef.current?.querySelector(`[data-question-id="${CSS.escape(latestId)}"]`) ?? null;
+  const handleTranscriptScroll = (event: React.UIEvent<HTMLElement>) => {
+    const pane = event.currentTarget;
+    const block = latestBlock();
+    if (!block) return;
+    // Where following would put the pane: the latest block's end at its bottom.
+    const target = Math.min(
+      pane.scrollHeight - pane.clientHeight,
+      Math.max(0, pane.scrollTop + block.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom),
+    );
+    followingRef.current = Math.abs(target - pane.scrollTop) < 24;
+  };
   useEffect(() => {
-    if (!scrollRef.current) return;
-    if (latestMessage) {
-      const latestQA = scrollRef.current.querySelector(`[data-question-id="${CSS.escape(latestMessage.question.id)}"]`);
-      latestQA?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    if (latestId !== followedIdRef.current) {
+      followedIdRef.current = latestId;
+      followingRef.current = true;
     }
-  }, [latestMessage?.question.id, latestResponseText, messages.length]);
+    if (followingRef.current) latestBlock()?.scrollIntoView({ block: 'end' });
+  }, [latestId, latestResponseText, messages.length]);
 
   const toggleFile = (filePath: string) => {
     setCollapsedFiles(prev => {
@@ -252,7 +271,7 @@ export const AITab: React.FC<AITabProps> = ({
           sessionBridge={isSessionBridgeProvider(aiProviders.find(p => p.id === aiConfig?.providerId) ?? findSessionBridge(aiProviders))}
         />
       )}
-      <OverlayScrollArea className="flex-1 min-h-0">
+      <OverlayScrollArea onScroll={handleTranscriptScroll} className="flex-1 min-h-0">
       <div ref={scrollRef} className="p-2">
         {isCreatingSession && messages.length === 0 && (
           <div className="text-xs text-muted-foreground text-center py-4">
