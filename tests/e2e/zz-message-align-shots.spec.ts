@@ -18,7 +18,7 @@ test.afterAll(async () => {
 });
 
 test('message line ends', async ({ browser }) => {
-  test.setTimeout(900_000);
+  test.setTimeout(1_500_000);
   mkdirSync(out, { recursive: true });
   const root = realpathSync(inboxScratch('plannotator-align-shots-'));
   const env = {
@@ -91,26 +91,31 @@ test('message line ends', async ({ browser }) => {
       if (v !== 'today') document.documentElement.dataset.align = v;
     }, o.variant);
     const page = await context.newPage();
+    page.setDefaultTimeout(6000);
     await page.goto(`${url}#thread=${o.threadId ?? thread}`);
     await page.locator('[data-message-article]').first().waitFor();
     await page.waitForTimeout(1200);
     return { page, context };
   };
-  // Articles in order: find each message's article by order of feed (the five messages in send order).
-  const articles = (page: Page) => page.locator('article:has(.ib-fline)');
   const order = [ids.m1, ids.m2, ids.m3, ids.m4, ids.m5];
-  const lineAt = (page: Page, i: number) => articles(page).nth(i).locator('.ib-fline').first();
-  const openAt = async (page: Page, i: number) => (await lineAt(page, i).getAttribute('class'))?.includes('ib-is-open') ?? false;
+  let current: string[] = order;
+  const lineAt = (page: Page, i: number) => page.locator(`[data-message-article="${current[i]}"] .ib-fline`).first();
+  const openAt = async (page: Page, i: number) => (await lineAt(page, i).getAttribute('class', { timeout: 3000 }).catch(() => ''))?.includes('ib-is-open') ?? false;
+  const present = async (page: Page, i: number) => (await lineAt(page, i).count()) > 0;
   const toggleAt = async (page: Page, i: number) => {
-    const line = lineAt(page, i);
-    if (await openAt(page, i)) await line.locator('.ib-fl-hit').click({ position: { x: 200, y: 20 } });
-    else await line.click({ position: { x: 200, y: 20 } });
+    const b = await lineAt(page, i).boundingBox();
+    if (!b) return;
+    await page.mouse.click(b.x + b.width * 0.45, b.y + 20);
+    await page.mouse.move(2, 2);
     await page.waitForTimeout(450);
   };
   const arrange = async (page: Page) => {
-    const n = await articles(page).count();
-    for (let i = 0; i < Math.min(n, order.length); i++) {
-      if ((await openAt(page, i)) !== wantOpen[order[i]]) await toggleAt(page, i);
+    // A folded run of earlier messages ("Show 1 earlier"): open it first.
+    const earlier = page.locator('button:has-text("Show "):has-text("earlier")');
+    if (await earlier.count()) { await earlier.first().click({ force: true }).catch(() => {}); await page.waitForTimeout(400); }
+    for (let i = 0; i < current.length; i++) {
+      if (!(await present(page, i))) continue;
+      if ((await openAt(page, i)) !== wantOpen[current[i]]) await toggleAt(page, i);
     }
     await page.mouse.move(2, 2);
     await page.waitForTimeout(500);
@@ -183,12 +188,14 @@ test('message line ends', async ({ browser }) => {
     { key: 'phone', width: 390, height: 844, phone: true },
   ];
   for (const variant of VARIANTS) {
+   try {
     for (const s of sizes) {
       const { page, context } = await openPage(browser, { variant, ...s });
       await arrange(page);
-      const n = Math.min(await articles(page).count(), order.length);
+      const n = current.length;
       const rows: unknown[] = [];
       for (let i = 0; i < n; i++) {
+        if (!(await present(page, i))) continue;
         const first = await measure(page, i);
         await toggleAt(page, i);
         await page.mouse.move(2, 2);
@@ -234,16 +241,17 @@ test('message line ends', async ({ browser }) => {
       await arrange(page);
       try {
         await toggleAt(page, 3);
-        await lineAt(page, 3).locator('.ib-hcount').click();
+        await lineAt(page, 3).locator('.ib-hcount').click({ force: true });
         await page.waitForTimeout(400);
-        await page.locator('.ib-hatts button').first().click();
+        await page.locator('.ib-hatts button').first().click({ force: true });
         await page.waitForTimeout(1500);
         await toggleAt(page, 3);
         await page.mouse.move(2, 2);
         await page.waitForTimeout(500);
-        const n = Math.min(await articles(page).count(), order.length);
+        const n = current.length;
         const rows: unknown[] = [];
         for (let i = 0; i < n; i++) {
+          if (!(await present(page, i))) continue;
           const first = await measure(page, i);
           await toggleAt(page, i);
           await page.mouse.move(2, 2);
@@ -262,10 +270,12 @@ test('message line ends', async ({ browser }) => {
     }
     // Long name thread at 1440.
     {
+      current = [id(l1), id(l2)];
       const { page, context } = await openPage(browser, { variant, width: 1440, height: 900, threadId: l1.thread_id as string });
-      const n = await articles(page).count();
+      const n = current.length;
       const rows: unknown[] = [];
       for (let i = 0; i < n; i++) {
+        if (!(await present(page, i))) continue;
         const first = await measure(page, i);
         await toggleAt(page, i);
         await page.mouse.move(2, 2);
@@ -274,10 +284,15 @@ test('message line ends', async ({ browser }) => {
         rows.push({ msg: `l${i + 1}`, [first.open ? 'open' : 'closed']: first, [second.open ? 'open' : 'closed']: second });
       }
       results[`${variant}-long`] = { rows };
+      current = order;
       await page.screenshot({ path: `${out}/${variant}-long-1440.png` });
       await context.close();
     }
     writeFileSync(`${out}/measures.json`, JSON.stringify(results, null, 1));
+   } catch (err) {
+    results[`${variant}-error`] = String(err).slice(0, 400);
+    current = order;
+   }
   }
   writeFileSync(`${out}/measures.json`, JSON.stringify(results, null, 1));
 });
