@@ -1,6 +1,6 @@
 /**
- * An agent row's ⋯ in "Who gets this reply" (the owner's pick, "Rename in the thread", 2026-11-30): one item, Rename…,
- * which turns the row's name into the host's field (`RecipientRename`). The sidebar agent row's menu (the Inbox's
+ * An agent row's ⋯ in "Who gets this reply" (the owner's pick, "Rename in the thread", 2026-11-30): Rename…, which
+ * turns the row's name into the host's field (`RecipientRename`), and on a phone "Hand off this thread" (`RecipientHandOff`). The sidebar agent row's menu (the Inbox's
  * AgentsSection.tsx): the same ⋯, popup, title and item, on Base UI Menu. A computer's list shows the ⋯ as it shows
  * Remove (on hover and on focus); a phone's sheet shows it always, and its menu rises from the foot (`phone`).
  *
@@ -26,19 +26,17 @@ export function RecipientRowMenu({
   phone = false,
   className = 'ib-rpick-dots',
   onHandOff,
-  handOffWord,
 }: {
-  /** The look's alternative B: "Hand off this thread" under Rename…. Absent: Rename… alone. */
+  /** "Hand off this thread" (a phone's sheet, which has no hover to show the row's Hand off): under Rename…. Absent: none. */
   onHandOff?: () => void;
-  handOffWord?: string;
   session: string;
   /** The row's name: the ⋯'s accessible name ("Harbor rollback notes options") and the menu's. */
   name: string;
-  words: Pick<RecipientWords, 'recipientOptions' | 'recipientRename'>;
+  words: Pick<RecipientWords, 'recipientOptions' | 'recipientRename' | 'recipientHandOffThread'>;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  /** Rename… picked: the row shows the field. The closing menu leaves focus to it. */
-  onRename: () => void;
+  /** Rename… picked: the row shows the field. The closing menu leaves focus to it. Absent: no Rename… (a row not in the thread). */
+  onRename?: () => void;
   container: HTMLElement | null;
   triggerRef?: RefObject<HTMLButtonElement | null>;
   phone?: boolean;
@@ -65,22 +63,24 @@ export function RecipientRowMenu({
             <div className="ib-pm-title" dir="auto" aria-hidden="true">
               {name}
             </div>
-            <Menu.Item
-              className="ib-pmi"
-              label={words.recipientRename}
-              onClick={() => {
-                toField.current = true;
-                onRename();
-              }}
-              data-recipient-action="rename"
-            >
-              <Icon name="pen" size={15} />
-              {words.recipientRename}
-            </Menu.Item>
+            {onRename && (
+              <Menu.Item
+                className="ib-pmi"
+                label={words.recipientRename}
+                onClick={() => {
+                  toField.current = true;
+                  onRename();
+                }}
+                data-recipient-action="rename"
+              >
+                <Icon name="pen" size={15} />
+                {words.recipientRename}
+              </Menu.Item>
+            )}
             {onHandOff && (
-              <Menu.Item className="ib-pmi" label={handOffWord} onClick={onHandOff} data-recipient-action="handoff">
+              <Menu.Item className="ib-pmi" label={words.recipientHandOffThread} onClick={onHandOff} data-recipient-action="handoff">
                 <Icon name="forward" size={15} />
-                {handOffWord}
+                {words.recipientHandOffThread}
               </Menu.Item>
             )}
           </Menu.Popup>

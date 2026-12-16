@@ -154,20 +154,8 @@ import { ReuseContext, sourceOf, type ReuseApi } from '../reuse';
 import { attachedAnnouncement, pastedSignature, useFileDrop } from '../compose/ComposeFiles';
 import { useReplyComposer } from './reply/useReplyComposer';
 import type { ReplyComposerWiringView } from './reply/replyComposerWiring';
-import {
-  AskerEndedNote,
-  CLOSED_ROUTE,
-  LEAVE,
-  RouteChoice,
-  askerCanEnd,
-  askerHasEnded,
-  isRedirected,
-  mergeRouteRows,
-  othersLive,
-  redirectedName,
-  raceWhat, routeRace,
-  useEndedSessions, type RouteState
-} from './ReplyRoute';
+import { AskerEndedNote, CLOSED_ROUTE, LEAVE, RouteChoice, askerCanEnd, askerHasEnded, isRedirected, mergeRouteRows, othersLive, redirectedName, raceWhat, routeRace, useEndedSessions, type RouteState } from './ReplyRoute';
+import { handOffOf, useHandOffPick } from '../thread/handOffPick';
 import { ReaskNote } from './ReaskNote';
 import { CombineLeftNote } from './Tidy';
 import { reaskedIn, reaskNoteAgent, reaskOffered, reaskTargets, reaskTooltip } from '../reask';
@@ -533,11 +521,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   takeMergedFiles.current = (threadId, draft, wanted) => takeMergedFilesInto(draftTakes(), threadId, draft, wanted);
   // The sessions the reply box's text tags with `@` (approval "inbox-tag-agents"), as the field reports them.
   const [typedTags, setTaggedIds] = useState<readonly string[]>([]);
-  const [handPick, setHandPick] = useState<string | null>(null); // "Hand off" on a row of the "to" list: the next Send hands the thread over
-  const taggedIds = handPick ? [handPick] : typedTags;
   // What Send does with the agents tagged in the words (approval "inbox-tag-handoff", A2): an Ask until a link says otherwise.
   const [typedMode, setTagMode] = useState<TagMode>('ask');
-  const tagMode: TagMode = handPick ? 'handoff' : typedMode;
+  const handPick = useHandOffPick(typedTags, typedMode); const { taggedIds, tagMode } = handPick; // "Hand off" in the "to" list (thread/handOffPick.ts)
   const onTagsChange = useCallback((ids: readonly string[]) => {
     setTaggedIds(tagSeam ? [] : ids); // a coordinator's chat: a tag is the agent's name in the words, never a recipient
     if (ids.length === 0) setTagMode('ask');
@@ -552,8 +538,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     replyDraft.flush();
     ownedFor.current = null;
     setBox({ open: false, text: '' });
-    setTaggedIds([]);
-    setHandPick(null);
+    setTaggedIds([]); handPick.set(null);
     if (!discarded && keepsReplyDraft(thread.thread_id)) landLater(thread.thread_id, replyFiles.detach());
     replyFiles.reset();
   };
@@ -1069,7 +1054,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const withoutWords = askingSessionOf(thread, { skip: skipIds, carries: false });
   useReplyHasWords(replyText, coordinatorChat || !!file || withWords?.message !== withoutWords?.message);
   const hasWords = boxWords() !== '';
-  const carriesOther = records.length > 0 || replyUploads.length > 0 || draftPastes > 0 || handPick !== null;
+  const carriesOther = records.length > 0 || replyUploads.length > 0 || draftPastes > 0 || handPick.to !== null;
   const sendCarries = hasWords || carriesOther;
   const wordsAsking = sendCarries ? withWords : withoutWords;
   const askerToWatch = wordsAsking && askerCanEnd(wordsAsking) ? wordsAsking.session : null;
@@ -2885,8 +2870,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     if (wanted) focusSent.current = false;
     if (carriedWords && quoteRef.current === quote) forgetQuote();
     setTaggedIds([]);
-    setTagMode('ask');
-    setHandPick(null);
+    setTagMode('ask'); handPick.set(null);
     // The pill's choice resets after Send: the next reply follows the last writer until the box holds something or the person aims it.
     rcptAim.forget();
     rcptAsked.current = false;
@@ -2955,7 +2939,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const planEnded = planThread.endedOf(planMark, options.endedChecked); // unaimed, its Send asks where it goes, though a later agent wrote last
     /** This Send's sessions that ended, with what the read it waited for found (its state may not show it yet). */
     const sendEnded = new Set([...endedSends, ...(planEnded ? [planEnded.session] : []), ...(options.endedChecked && !resolved ? otherSessions.filter((s) => options.endedChecked!.has(s.session)).map((s) => s.session) : [])]);
-    const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping;
+    const empty = !planMark && picked.length === 0 && records.length === 0 && boxWords() === '' && replyUploads.length === 0 && draftPastes === 0 && !skipping && !handingTo;
     if (pillActive && !options.routed) {
       const gone = (rcptChosen.length > 0 && rcptChosen.every((r) => r.state === 'ended')) || (!!planEnded && !rcptPicked);
       const carriesNow = carriesOther || boxWords() !== '';
@@ -3145,7 +3129,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       }
       const pendingAnnotations = withCommentWrites(records, writes, current.thread_id);
       const uploads = box.open ? replyUploads : draftUploads;
-      const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0;
+      const carries = words !== '' || pendingAnnotations.length > 0 || uploads.length > 0 || !!handingTo; // a hand-off goes with no words too
       // One reply per session, its picks, skips and action items in the draft. The latest agent message rides
       // last only to carry the words, the annotations and the pasted files; with none, a target with nothing to
       // send is left out.
@@ -3159,7 +3143,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       // that asked them, with no words, and the words go only to the aimed one. Each half keeps its own key.
       const wordsTo = aimed && !aimedAt && carries ? aimedAway : undefined;
       // A comment on another session's message rides a reply to that message (routeSendAnnotations).
-      const { targets, carried } = routeReplyContents(current, plain, pendingAnnotations, words !== '' || uploads.length > 0, planMessageOf(planMark, current.messages));
+      const { targets, carried } = routeReplyContents(current, plain, pendingAnnotations, words !== '' || uploads.length > 0 || !!handingTo, planMessageOf(planMark, current.messages));
       if (targets.length === 0) {
         setError('Write a reply or pick an answer first.');
         return;
@@ -4000,8 +3984,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     open: rcptOpen,
     onOpen: setRcptOpen,
     onChange: (to) => {
-      setHandPick(null);
-      aimReply(to);
+      handPick.set(null); aimReply(to);
       announce(`This reply goes to ${namesList(to.map((id) => rcptAgents.find((r) => r.session === id)?.label ?? id))}.`);
     },
     // The agents typed with `@` count toward the most one reply goes to.
@@ -4010,14 +3993,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     section: sectionRef.current,
     labels: authors.labels,
     folderOf: rcptFolderOf,
-    handOff: {
-      can: (row) => row.state === 'live' && tagOpts.some((o) => o.id === row.session && !o.owner && o.wakes && o.taggable),
-      on: (row) => {
-        setHandPick(row.session);
-        announce(`This thread goes to ${row.label} with your next Send.`);
-      },
-      to: handPick,
-    },
+    handOff: handOffOf(handPick, tagOpts, handingTo, announce),
   });
   const routeChoice = asking ? (
     <RouteChoice

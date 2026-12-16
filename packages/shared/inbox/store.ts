@@ -5093,9 +5093,11 @@ export class InboxStore {
     const before = asked?.author.kind === "person" && asked.to ? asked.to : null;
     const owner = before?.session ?? (asked?.author.kind === "agent" ? (asked.author.session ?? null) : null);
     const handedTo = message.to!;
+    // A hand-off picked from the "to" list with nothing typed carries nothing else: its Undo takes the whole reply back.
+    const bare = (message.own_words ?? message.body).trim() === "" && !message.attachments?.length && ![...this.questions.values()].some((record) => record.sent_reply_id === message.id);
     const kept = (message.tags ?? []).filter((t) => !t.handed_away && t.session !== handedTo.session);
     const tags: InboxTag[] =
-      handedTo.session === owner
+      handedTo.session === owner || bare
         ? kept
         : [{ host: handedTo.host, session: handedTo.session, ...(message.handoff.label ? { label: message.handoff.label } : {}), wakes: true }, ...kept];
     const { to: _to, tags: _tags, ...rest } = message;
@@ -5105,6 +5107,7 @@ export class InboxStore {
       ...(before ? { to: { host: before.host, session: before.session } } : {}),
       ...(tags.length > 0 ? { tags } : {}),
       handoff: { ...message.handoff, undone_at: at },
+      ...(bare ? { taken_back_at: at } : {}),
     };
     this.appendMessage(undone, at);
     return undone;
@@ -6794,7 +6797,8 @@ export class InboxStore {
     // Start / Send back on the agent's plan card (shared/inbox/plan-reply.ts): checked before anything is written. The
     // plan is the message `plan.message_id` names: the reply may answer a later message of the plan's session.
     const planReply = planPlanReply({ raw: input.plan, message, thread: this.threadMessages(message.thread_id), carried, carriesWords: words.trim() !== "" || feedback !== "", stepsOf: (session) => this.stepsOf(message.thread_id, session), to: input.handoff?.to ?? input.to });
-    if (!planReply && plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
+    // A hand-off carries itself: picked from the "to" list, it goes with no words (the new agent reads the thread).
+    if (!planReply && !input.handoff && plan.length === 0 && skips.length === 0 && stagedActions.length === 0 && words.trim() === "" && feedback === "" && attachments.length === 0) {
       // A Send meant only to skip, whose questions closed meanwhile
       // (answered, replaced, a Mark read), or only to carry action items that left the draft meanwhile
       // (taken back, sent from another window, the agent saw it done with no note): nothing to write, not a refusal.
@@ -6916,7 +6920,7 @@ export class InboxStore {
     // line, so only that session is handed it and only its delivery settles it.
     const handoff = input.handoff ?? null;
     const addressed = input.to ?? (message.author.kind === "person" && message.to ? message.to : undefined);
-    const to = handoff ? handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? addressed);
+    const to = handoff ? handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? this.handedAgentFor(message, addressed) ?? addressed);
     const recipient = to?.session ?? (message.author.kind === "agent" ? (message.author.session ?? null) : null);
     const typed = normalizeInboxTags(input.tags, recipient);
     // The former owner of a handed-off thread is told (a notice), when its connection wakes it.
@@ -6999,6 +7003,17 @@ export class InboxStore {
   }
 
   /**
+   * After a hand-off, a reply to what the session that handed the thread away wrote (an answer to its open question)
+   * goes to the session that has the thread now. Null: no hand-off holds the thread, or not the former owner's message.
+   */
+  private handedAgentFor(message: InboxMessage, addressed: InboxAddressee | undefined): InboxAddressee | null {
+    if (addressed || message.author.kind !== "agent" || !message.author.session) return null;
+    const held = inboxActiveHandoff(this.threadMessages(message.thread_id));
+    const now = held && held.coordinator_note?.kind !== "switch" && held.handoff?.from?.session === message.author.session ? inboxHandoffOwner(held) : null;
+    return now && held!.to ? { host: now.host ?? held!.to.host, session: now.session } : null;
+  }
+
+  /**
    * A reply in a coordinator's chat to what its former agent wrote or was sent (an open question of it, a window that
    * read the thread before the switch) goes to the agent the chat is with now. Null: no switch, or not a former agent's.
    */
@@ -7031,7 +7046,7 @@ export class InboxStore {
     }
     if (words.trim() === "") return null;
     const addressed = input.to ?? (message.author.kind === "person" && message.to ? message.to : undefined);
-    const to = input.handoff ? input.handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? addressed);
+    const to = input.handoff ? input.handoff.to : input.to ? addressed : (this.switchedAgentFor(message, addressed?.session ?? null) ?? this.handedAgentFor(message, addressed) ?? addressed);
     const session = to?.session ?? (message.author.kind === "agent" ? (message.author.session ?? null) : null);
     const whose: InboxReplyQuoteWhose =
       target.author.kind === "person"

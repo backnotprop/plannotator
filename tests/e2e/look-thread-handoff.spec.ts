@@ -215,67 +215,49 @@ test('today: the "to" list as main draws it', async ({ browser }: { browser: Bro
   await context.close();
 });
 
-test('new: the list, the hand-off, the thread after, dark, alternative B', async ({ browser }: { browser: Browser }) => {
-  test.skip(mode !== 'new');
-  for (const scheme of ['dark', 'light'] as const) {
-    const context = await browser.newContext({ viewport: W, colorScheme: scheme, reducedMotion: 'reduce' });
-    const page = await context.newPage();
-    await openThread(page);
-    await chip(page).click();
-    await expect(list(page)).toBeVisible();
-    const fern = list(page).locator('[data-recipient-row="cc-fern-a1"]');
-    await fern.hover();
-    await expect(page.locator('[data-recipient-hand="cc-fern-a1"]')).toBeVisible();
-    await shot(page, scheme === 'light' ? '02-new-list' : '05-dark-new-list');
-    if (scheme === 'dark') {
-      await context.close();
-      continue;
-    }
-    // The ended ones, opened.
-    await list(page).locator('[data-recipient-fold]').click();
-    await page.mouse.move(W.width / 2, 200);
-    await shot(page, '02b-new-list-ended-open');
-    await list(page).locator('[data-recipient-fold]').click();
-    await fern.hover();
-    await page.locator('[data-recipient-hand="cc-fern-a1"]').click();
-    await expect(list(page)).toHaveCount(0);
-    await expect(chip(page)).toHaveAttribute('data-handing', '');
-    await page.mouse.move(W.width / 2, 200);
-    await shot(page, '03-moment-hand-off');
-    // Send with no words typed; if that sends nothing, with a few words.
-    const sendButton = page.locator('section.ib-pane').getByRole('button', { name: /^Send/ }).first();
-    await sendButton.click({ timeout: 3_000 }).catch(() => {});
-    const move = page.locator('[data-thread-move="handoff"]');
-    const empty = await move.waitFor({ timeout: 8_000 }).then(() => true, () => false);
-    if (!empty) {
-      console.log('LOOK: an empty Send did not hand off; sending with words');
-      await page.locator('section.ib-pane').getByRole('textbox', { name: /^Reply to/ }).fill('Take the gateway work from here.');
-      await sendButton.click();
-    }
-    await expect(move).toBeVisible({ timeout: 15_000 });
-    await page.waitForTimeout(500);
-    await shot(page, '04-thread-after');
-    await move.locator('[data-handoff-undo]').click().catch(() => {});
-    await page.waitForTimeout(1500);
-    await context.close();
-  }
-});
-
-test('alternative B: Hand off this thread in the row\'s ⋯ menu', async ({ browser }: { browser: Browser }) => {
-  test.skip(mode !== 'new');
+test('final: Hand off under "Add an agent", the chip whole, the hand-off with nothing typed', async ({ browser }: { browser: Browser }) => {
+  test.skip(mode !== 'final');
   const context = await browser.newContext({ viewport: W, colorScheme: 'light', reducedMotion: 'reduce' });
-  await context.addInitScript(() => {
-    (globalThis as { __lookHandoff?: string }).__lookHandoff = 'menu';
-  });
   const page = await context.newPage();
   await openThread(page);
   await chip(page).click();
   await expect(list(page)).toBeVisible();
-  await list(page).locator('[data-recipient-row="cc-fern-a1"]').hover();
-  await page.locator('[data-recipient-more="cc-fern-a1"]').click();
+  const quill = list(page).locator('[data-recipient-row="oc-quill-3"]');
+  await quill.hover();
+  await expect(page.locator('[data-recipient-hand="oc-quill-3"]')).toBeVisible();
+  await shot(page, '8-add-agent-hand-off');
+  const fern = list(page).locator('[data-recipient-row="cc-fern-a1"]');
+  await fern.hover();
+  await page.locator('[data-recipient-hand="cc-fern-a1"]').click();
+  await expect(chip(page)).toHaveAttribute('data-handing', '');
+  await page.mouse.move(W.width / 2, 200);
+  console.log('LOOK chip name cut:', await chip(page).locator('.ib-rto-n').evaluate((el) => el.scrollWidth > el.clientWidth), 'chip text:', await chip(page).innerText());
+  await shot(page, '9-chip-full-name');
+  // Send with nothing typed.
+  await page.locator('section.ib-pane').getByRole('button', { name: /^Send/ }).first().click();
+  const move = page.locator('[data-thread-move="handoff"]');
+  await expect(move).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(500);
+  await shot(page, '9b-thread-after-empty-send');
+  await move.locator('[data-handoff-undo]').click();
+  await expect(move).toHaveCount(0, { timeout: 10_000 });
+  await page.waitForTimeout(800);
+  await shot(page, '9c-after-undo');
+  await context.close();
+});
+
+test('final: phone, Hand off this thread in the row\'s ⋯', async ({ browser }: { browser: Browser }) => {
+  test.skip(mode !== 'final');
+  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
+  const page = await context.newPage();
+  await openThread(page);
+  await page.locator('[data-reply-row] [data-recipient]').first().click();
+  await expect(page.locator('[data-recipient-list]')).toBeVisible();
+  await page.waitForTimeout(600);
+  await page.locator('[data-recipient-list] [data-recipient-more="cc-fern-a1"]').click();
   await expect(page.locator('[data-recipient-action="handoff"]')).toBeVisible();
-  await page.locator('[data-recipient-action="handoff"]').hover();
-  await shot(page, '06-alt-b-menu');
+  await page.waitForTimeout(400);
+  await shot(page, '10-phone-menu');
   await context.close();
 });
 

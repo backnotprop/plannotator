@@ -51,8 +51,6 @@ import { quietWord, recipientWords, type RecipientWords } from './words';
 
 /** The longest title the pill (and the chip) shows; a longer one leaves it its fallback name, and the title goes to its hover. */
 const PILL_TITLE_MAX = 26;
-/** The look's alternative B (pictures only): "Hand off this thread" in a row's ⋯ menu instead of the word on hover. */
-const handOffInMenu = () => (globalThis as { __lookHandoff?: string }).__lookHandoff === 'menu';
 const NO_LABELS: SessionLabels = {};
 const NO_FOLDER = () => '';
 
@@ -495,7 +493,7 @@ export function ReplyRecipient({
   const listId =useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
   const pillRef = useRef<HTMLButtonElement | null>(null);
   // A row offering Hand off beside its ⋯ and Remove takes 400, so its name still reads whole.
-  const spot = useListSpot(pillRef, listOpen, handOff && !handOffInMenu() && rows.some((row) => handOff.can(row)) ? 400 : rows.some((row) => row.start) ? 360 : 300, chip);
+  const spot = useListSpot(pillRef, listOpen, handOff && rows.some((row) => handOff.can(row)) ? 400 : rows.some((row) => row.start) ? 360 : 300, chip);
   const host = pillRef.current ? skillMenuHost(pillRef.current) : null;
   const chosenIds = chosen.map((r) => r.session);
   const { one, named, nameOf, pillOf, names, ended, tile, words: faceWords, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
@@ -597,6 +595,7 @@ export function ReplyRecipient({
                   </span>
                 </span>
               </button>
+              {handButton(row)}
               <button type="button" role="checkbox" aria-checked={on} aria-label={w.recipientAlso(nameOf(row))} className="ib-rpick-tick" data-recipient-tick={row.session} disabled={!canAddRecipient(row, chosenIds, rows, max)} onClick={() => onToggle(row)}>
                 <span>
                   <Icon name="check" size={12} />
@@ -616,6 +615,24 @@ export function ReplyRecipient({
     </div>
   ) : null;
   return listAndFace(list);
+
+  /** Hand off (RecipientHandOff): shown on hover and on focus, as Remove is; the thread goes to that agent with the next Send. */
+  function handButton(row: RecipientRow) {
+    if (!handOff?.can(row) || (handing && handOff.to === row.session)) return null;
+    return (
+      <button
+        type="button"
+        className="ib-rpick-rm ib-rpick-hand"
+        data-recipient-hand={row.session}
+        onClick={() => {
+          handOff.on(row);
+          onOpen(false);
+        }}
+      >
+        {w.recipientHandOff}
+      </button>
+    );
+  }
 
   function recipientRow(row: RecipientRow) {
         const on = chosenIds.includes(row.session);
@@ -644,11 +661,6 @@ export function ReplyRecipient({
               onOpenChange={(next) => renames.onMenu(row.session, next)}
               onRename={() => renames.start(row.session)}
               container={host}
-              onHandOff={handOffInMenu() && handOff?.can(row) ? () => {
-                handOff.on(row);
-                onOpen(false);
-              } : undefined}
-              handOffWord="Hand off this thread"
             />
           ) : null;
         if (row.start || !onToggle) {
@@ -717,20 +729,7 @@ export function ReplyRecipient({
               </button>
             )}
             {dots}
-            {/* Hand off (RecipientHandOff): shown on hover and on focus, as Remove is; the thread goes to that agent with the next Send. */}
-            {!handOffInMenu() && handOff?.can(row) && !renaming && !(handing && handOff.to === row.session) && (
-              <button
-                type="button"
-                className="ib-rpick-rm ib-rpick-hand"
-                data-recipient-hand={row.session}
-                onClick={() => {
-                  handOff.on(row);
-                  onOpen(false);
-                }}
-              >
-                {w.recipientHandOff}
-              </button>
-            )}
+            {!renaming && handButton(row)}
             {/* Remove (approval "inbox-remove-agent-from-thread"): shown on hover and on focus, between the name and the
                 circle, which never moves; one press, no dialog. Not while the row's name is the rename field. */}
             {row.removable && onRemove && !renaming && (

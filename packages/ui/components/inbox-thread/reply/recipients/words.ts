@@ -25,6 +25,7 @@ export type RecipientWords = Pick<
   | 'recipientAddHead'
   | 'recipientHandTo'
   | 'recipientHandOff'
+  | 'recipientHandOffThread'
   | 'recipientEndedFold'
   | 'recipientOptions'
   | 'recipientRename'

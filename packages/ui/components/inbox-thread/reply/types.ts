@@ -183,13 +183,13 @@ export interface ReplyBoxRecipients {
   handOff?: RecipientHandOff;
 }
 
-/** Handing the whole thread to one live agent from the "to" list (the reply's own pick stays "this reply"). */
+/** Handing the whole thread to one live agent from the "to" list: the next Send hands it over, with words or none. */
 export interface RecipientHandOff {
-  /** Whether the row offers "Hand off" (a live, woken agent that does not own the thread). */
+  /** Whether the row offers "Hand off" (a live, woken agent that does not own the thread, here or on a linked computer). */
   can: (row: RecipientRow) => boolean;
   /** "Hand off" pressed on a row. */
   on: (row: RecipientRow) => void;
-  /** The session the next Send hands the thread to, or null. */
+  /** The session the next Send hands the thread to, or null. The chip then leads with "hand off to". */
   to: string | null;
 }
 
@@ -852,6 +852,8 @@ export interface ReplyBoxWords {
   recipientHandTo: string;
   /** A live row's word, on hover and focus: hand the thread to that agent. */
   recipientHandOff: string;
+  /** The same in a row's ⋯ menu (a phone's sheet, which has no hover). */
+  recipientHandOffThread: string;
   /** The one quiet line the ended rows fold behind ("12 ended"). */
   recipientEndedFold: (count: number) => string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
