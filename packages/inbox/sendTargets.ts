@@ -228,3 +228,12 @@ export function replyKeysToRenew(before: ReadonlyMap<string, SentContents> | nul
   }
   return renew;
 }
+
+/** The targets with only the answers and action items that were in the draft at the press (`<message id>/<key>`): a Send that waited for its files leaves those made since. Null: all of them. */
+export function targetsAtPress(targets: SendTarget[], pressed: readonly string[] | null): SendTarget[] {
+  if (!pressed) return targets;
+  return targets.map((t) => {
+    const ours = (one: { message_id?: string; key: string }) => pressed.includes(`${one.message_id ?? t.message.id}/${one.key}`);
+    return { ...t, questions: t.questions.filter(ours), actions: t.actions.filter(ours) };
+  });
+}

@@ -45,7 +45,34 @@ let launchMs = LAUNCH_IDLE_MS;
 export const sendReadMs = (): number => readMs;
 
 /** How long an upload may stand still, while its bytes leave and once they have. */
-export const uploadIdleMs = (sent: boolean): number => (sent ? UPLOAD_ANSWER_MS : UPLOAD_IDLE_MS) * uploadScale;
+const uploadIdleMs = (sent: boolean): number => (sent ? UPLOAD_ANSWER_MS : UPLOAD_IDLE_MS) * uploadScale;
+/** When any of this page's uploads last moved. */
+let uploadMoved = 0;
+
+/** Hands an upload's progress on, and gives it up once it stands still. */
+export function watchUpload(xhr: XMLHttpRequest, onProgress: (event: ProgressEvent) => void, stopped: () => void): void {
+  let idle: ReturnType<typeof setTimeout>;
+  const watch = (sent: boolean, ms: number) => {
+    clearTimeout(idle);
+    idle = setTimeout(() => {
+      // The browser sends a few at a time: one that waits its turn stands still while another moves.
+      const still = Date.now() - uploadMoved;
+      if (still < uploadIdleMs(sent)) return watch(sent, uploadIdleMs(sent) - still);
+      stopped();
+      xhr.abort();
+    }, ms);
+  };
+  const moved = (sent: boolean) => {
+    uploadMoved = Date.now();
+    watch(sent, uploadIdleMs(sent));
+  };
+  moved(false);
+  xhr.upload.onprogress = (event) => {
+    moved(event.lengthComputable && event.loaded >= event.total);
+    onProgress(event);
+  };
+  xhr.onloadend = () => clearTimeout(idle);
+}
 
 /** Tests only: shorter waits, so a test sees the limits (a launch's in the same proportion); `null` puts the real ones back. */
 export function setWriteIdleForTests(ms: number | null): void {
