@@ -2983,14 +2983,17 @@ ${result.text}`);
   /**
    * A start on boat this computer's last Inbox quit during: copying a project there can take minutes, and an update
    * restarts the Inbox. Nothing ran there yet, so it starts again by itself, on the machine it has. One that is a day
-   * old, or whose thread was archived, waits for Try again: nobody expects it any more.
+   * old, or whose thread was archived or given to another agent, is left as it is: nobody expects it any more. So is a
+   * routine's later run (`launchedRoots` has none): its next one comes.
    */
   const resumeCutOnBoat = (): void => {
     if (!options.boat || options.boatLinked?.() !== true) return;
     for (const root of store.launchedRoots()) {
       const launch = root.launch!;
       const began = Date.parse(launch.started_at);
-      if (!launch.boat || launch.session_ref || launch.error || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || root.resolved_at) continue;
+      if (!launch.boat || launch.session_ref || launch.error || launch.deleted_at || launch.stopped_by_person_at || launch.stopped_by_coordinator_at || deleting.has(launch.id)) continue;
+      // A reply, or a coordinator's switch, may have started it: its thread was archived, or has another agent by now.
+      if (store.message(root.thread_id)?.resolved_at || threadLaunch(root.thread_id)?.id !== root.id) continue;
       if (began >= bootAt || now() - began > BOAT_CUT_RESUMES_MS || (launch.clone && launch.clone.state !== "done") || starting.has(launch.id)) continue;
       const host = hostOf(launch);
       if (!host) continue;
