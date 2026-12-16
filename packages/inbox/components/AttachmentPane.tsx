@@ -364,7 +364,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const viewerRef = useRef<ViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
   const source = useInboxFileSource();
-  const stage = useFileStage(source); // the files stepped through, kept, and the next and previous made ready (fileStage.ts)
+  const stage = useFileStage(usePageInput(source, attachment.kind === 'html' && !props.full)); // the files stepped through, kept, and the next and previous made ready (fileStage.ts)
   const pictures = useCommentPictures(), pagePorts = useAttachmentPagePorts(attachment, props.attachments, props.fromPerson); // `views`: an agent's page acts, and draws its message's pictures
   const suggestion = source.suggestion?.(attachment) ?? null;
 
@@ -424,7 +424,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   /** Full screen (approval "inbox-one-fullscreen"): the file fills the window under one floating toolbar. */
   const full = props.full;
   const tabSlot = useFileTools(full, !!props.fullLocked);
-  const pageFrame = usePageInput(source.pageFrameUrl, tabSlot !== undefined && attachment.kind === 'html');
   const tinyTab = useSmallTab(phone ? tabSlot : null);
   const touch = useTouchStepBar(phone, multi && !(full && optionSet));
   /** Full screen's composer: an image, a film, a recording and an HTML page draw it (the comment row of the first three goes inside it). */
@@ -2390,7 +2389,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onPageTap={phoneHtml ? onPageTap : undefined}
               rawHtml={view.html} {...pagePorts}
               // Its own document, served under its own policy: web pictures load in the page, never in the window.
-              frameUrl={pageFrameTooLarge(pageFrame, () => setTooLarge(true))}
+              frameUrl={pageFrameTooLarge(source.pageFrameUrl, () => setTooLarge(true))}
               title={attachment.name}
               annotations={annotations}
               onAddAnnotation={(annotation) => void save(annotation)}
@@ -2477,7 +2476,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
                 ) : <HtmlViewer
                   key={`${linkedStack.length}:${linkedTop.path}`}
                   rawHtml={linkedTop.html}
-                  frameUrl={pageFrame}
+                  frameUrl={source.pageFrameUrl}
                   title={linkedTop.name}
                   annotations={NO_ANNOTATIONS}
                   onAddAnnotation={noop}
