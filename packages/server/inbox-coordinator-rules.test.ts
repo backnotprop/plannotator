@@ -34,8 +34,8 @@ const post = async (path: string, body: Json, headers: Record<string, string> = 
 };
 const bridge = async (path: string, session: string, body: Json) => (await post(path, { session, host: "claude-code", ...body }, { Authorization: `Bearer ${server.token}` })).json;
 /** One poll of a session whose wakes carry the rules paragraph; every wake it got, as JSON text, and settled. */
-const wakes = async (session: string, since?: string): Promise<string> => {
-  const { commands } = await bridge(INBOX_BRIDGE_POLL_PATH, session, { project_path: folder, waitMs: 0, tags: true, busy: false, rules_changed: true, ...(since ? { context_since: since } : {}) });
+const wakes = async (session: string, since?: string, carries = true): Promise<string> => {
+  const { commands } = await bridge(INBOX_BRIDGE_POLL_PATH, session, { project_path: folder, waitMs: 0, tags: true, busy: false, rules_changed: carries, ...(since ? { context_since: since } : {}) });
   for (const { id } of commands as { id: string }[]) await bridge(INBOX_BRIDGE_EVENT_PATH, session, { type: "delivered", id });
   return JSON.stringify(commands);
 };
@@ -136,6 +136,24 @@ test("only a coordinator saves one, and it must say who a rule is for; nothing o
   // Reworded, it stays what it was.
   await tool(COORD, "add_rule", { rule: "Three agents at most.", replaces: "Only for coordinators: Two agents at most." });
   expect(rulesKept().split("\n")).toEqual([...RULES.split("\n"), "Only for coordinators: Use boat by default.", "Ship on Fridays.", "Name the file.", "Only for coordinators: Three agents at most."]);
+});
+
+test("an older connection, whose wakes never show the rules paragraph, still reads them under each wake it gets as the coordinator", async () => {
+  const OLD = "ses-old-rules";
+  await wakes(OLD, undefined, false);
+  const oldChat = server.store.startPersonThread({ project_id: project, body: "Look after the site.", to: { host: "claude-code", session: OLD }, idempotency_key: "old-rules-chat" }).message.id;
+  expect((await post("/api/inbox/coordinators", { serverSession: server.serverSession, thread_id: oldChat, name: "Site week" }, window_())).status).toBe(200);
+  await wakes(OLD, undefined, false);
+  for (const words of ["Status?", "And the footer?", "Done yet?"]) {
+    say(oldChat, words);
+    const got = await wakes(OLD, undefined, false);
+    expect(got).toContain(words);
+    expect(got.split("A coordinator never codes").length - 1).toBe(1);
+    expect(got).not.toContain("Only for coordinators");
+  }
+  // A connection whose wakes show the paragraph is not given them again under each wake.
+  say(chat, "Next?");
+  expect(await wakes(COORD)).not.toContain("A coordinator never codes");
 });
 
 test("stopped, it is told they no longer apply, and a note that waited for the coordinator goes to nobody", async () => {

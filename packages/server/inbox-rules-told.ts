@@ -234,6 +234,10 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
       if (typeof since === "string" && Number.isFinite(Date.parse(since))) sinceBy.set(session, since);
       met(session, host);
     },
+    /** Whether `session`'s wakes never show the rules paragraph (an older connection said so): its coordinator rules then go under each wake (inbox.ts). */
+    wakesHide(session: string): boolean {
+      return carriesBy.get(session) === false;
+    },
     /**
      * A cloud wake's rules, after their lead ("" when none): every wake carries them, as each cloud run starts fresh.
      * Its tool results in that run then carry only a change made after the wake.
