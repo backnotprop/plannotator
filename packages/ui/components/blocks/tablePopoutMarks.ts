@@ -17,6 +17,19 @@ const MARK = 'mark[data-highlight-id], mark.annotation-highlight[data-bind-id]';
 
 const idOf = (mark: Element): string | null => mark.getAttribute('data-highlight-id') ?? mark.getAttribute('data-bind-id');
 
+export function tableRowLineRangeForMarks(marks: readonly HTMLElement[], blockId: string) {
+  if (!blockId || marks.length === 0) return undefined;
+  let first = Infinity;
+  let last = -Infinity;
+  for (const mark of marks) {
+    const offset = mark.closest<HTMLElement>('tr[data-table-line-offset]')?.dataset.tableLineOffset;
+    if (offset === undefined || mark.closest<HTMLElement>('[data-block-id]')?.dataset.blockId !== blockId) return undefined;
+    first = Math.min(first, Number(offset));
+    last = Math.max(last, Number(offset));
+  }
+  return { first, last };
+}
+
 /**
  * Where a cell sits: the header's column, or a body row's source row and column. The opened table's rows carry
  * their source row (`data-row`) because a sort or a filter reorders them; the inline table's rows are in source
