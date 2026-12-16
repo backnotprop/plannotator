@@ -1,5 +1,5 @@
 import { rexMarkWaits, type RexMarkKey } from './rexMarkArt';
-import { watchMarkMotion } from './motion';
+import { agentMotionStill, watchMarkMotion } from './motion';
 
 // The approved jelly curves, sampled at the original percentages. Each track is shared
 // by all copies. A browser Animation owns the clock, including negative start delays.
