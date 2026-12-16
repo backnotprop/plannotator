@@ -2836,9 +2836,9 @@ export const buildQuestionAnswerAnnotation = (
  */
 export const QUESTION_AUTHORING_GUIDE = `## Asking the reviewer questions
 
-Ask only what the reviewer can decide. Feedback starts with "Answers to your questions", then "Unanswered".
+Ask only what the reviewer must decide. Feedback starts with "Answers to your questions", then "Unanswered".
 
-In the Inbox, asking about a screen or what happens on it? Put screenshots or mocks inside \`:::question\`. Add \`Shows: ![Today](path)\` before the choices. Nothing there yet? Leave Today out. Show each visible option on its line, \`- [ ] Label — ![Result](path) what changes\`. The card may appear alone.
+Asking about a screen or interaction in the Inbox? Put screenshots or mocks inside \`:::question\`. Replacing what's there? For each place repeat \`Where: location\`, \`Before: ![Old](path)\` and \`After: ![New](path)\` on separate lines. For picture choices use \`Shows: ![Today](path)\`, then \`- [ ] Label — ![Result](path) what changes\`. Nothing there yet? Leave Today out.
 
 \`\`\`markdown
 :::question
@@ -2855,9 +2855,9 @@ Recommended: Local only, purged after 30 days
 \`\`\`
 
 - \`:::question\` picks one choice, \`:::question-multi\` any number, \`:::question-text\` free text (so does a block with no choices).
-- Ask on the first line. Give context below it so the reviewer can decide on the card alone.
+- Ask on the first line. Give enough context to decide on the card alone.
   - Say what changes, what you tried and why you recommend it.
-  - Be terse: one to three short sentences, plain words, no jargon or internal names.
+  - Use one to three short sentences, plain words and no internal names.
   - Outside the Inbox, add a screenshot (\`![alt](path)\`) for anything visual.
   - Link a file if helpful, \`[the mock](mock.html)\`. In the Inbox, attach it too; the link opens it beside the thread.
 - Choices: \`- [ ] label\`, optionally \`- [ ] label — why\`, in natural order. The reviewer can also answer "Other", add a note, or skip.

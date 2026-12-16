@@ -792,10 +792,10 @@ export const INBOX_DETAILS_RULE =
 export const INBOX_SCENARIO_TABLE_RULE =
   'When the best choice depends on the situation, add a table after `Why:`: a row per situation the person would recognise (not per cost), a column per choice headed with its label word for word, each cell `<verdict> — <detail>`. Leave out a row where every choice does the same; skip the table when one choice wins in every case.'
 
-export const INBOX_SCREEN_RULE = "Asking about a screen or what happens on it? Put screenshots or mocks inside `:::question`. Add `Shows: ![Today](path)` before the choices. Nothing there yet? Leave Today out. Show each visible option on its line, `- [ ] Label \u2014 ![Result](path) what changes`. The card may appear alone."
+export const INBOX_SCREEN_RULE = "A screen or interaction? Put screenshots or mocks inside `:::question`. Replacing what's there? For each place repeat `Where: location`, `Before: ![Old](path)` and `After: ![New](path)` on separate lines. For picture choices use `Shows: ![Today](path)`, then `- [ ] Label — ![Result](path) what changes`. Nothing there yet? Leave Today out."
 
 export const INBOX_PICTURES_RULE =
-  'Put `![alt](/abs/path.png)` where discussed in the body. Leave it out of `attachments`. Audio and video play inline too. When the person picks between looks (designs, variants, today\'s screen against a redesign), write about the options inside the question, not above it: each option is a picture choice, `- [ ] A · Label — ![alt](path) what it means`, its own picture inside it and what you would say about it as its description; a choice with nothing to show (both, none yet) stays plain text. Above the question, one or two sentences at most; the label comes back. A mock that ends on a screen the product already has shows a real screenshot of that screen.'
+  'Put `![alt](/abs/path.png)` where discussed in the body. Leave it out of `attachments`. Audio and video play inline too. When the person picks between looks, put each picture in its choice, `- [ ] A · Label — ![alt](path) what it means`. Keep choices with nothing to show (both, none yet) plain. Above the question, one or two sentences at most; the label comes back. A mock that ends on a screen the product already has shows a real screenshot of that screen.'
 
 /**
  * A question that proposes a change (approval "before-after", the Versions card; words approved by the owner,
@@ -1043,14 +1043,14 @@ export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name', 'subjec
  * the send, before anything about the chat, so it reads as about the Inbox.
  */
 export const INBOX_REMINDER_TEXT =
-  `plannotator_inbox send_message: finished long work or a decision (\`:::question\` block). UI? Include screenshots or mocks of today and each choice. Nothing there yet? Leave Today out. Send and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). \`plannotator inbox --help\`.`
+  `plannotator_inbox send_message: finished long work or a decision (\`:::question\` block). UI? Picture each change (Where/Before/After per place) or today, if any, and each choice in the block. Send and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). \`plannotator inbox --help\`.`
 
 /**
  * The same line for a host without the wake (OpenCode 1): the reply does not
  * come back by itself there, so it says to read the thread.
  */
 export const INBOX_REMINDER_TEXT_NO_WAKE =
-  `plannotator_inbox send_message: finished long work or a decision (\`:::question\` block). UI? Include screenshots or mocks of today and each choice. Nothing there yet? Leave Today out. Send and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). \`plannotator inbox --help\`.`
+  `plannotator_inbox send_message: finished long work or a decision (\`:::question\` block). UI? Picture each change (Where/Before/After per place) or today, if any, and each choice in the block. Send and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). \`plannotator inbox --help\`.`
 
 /**
  * The reminder naming the tool as the host registered it. Claude Code defers

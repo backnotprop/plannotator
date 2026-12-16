@@ -332,7 +332,7 @@ export const INBOX_NOTE_BODY = [
   "## Plannotator Inbox",
   "",
   "Use `plannotator_inbox` or the `plannotator-inbox` MCP server when available. With `send_message`, ask only their decisions, one `:::question` block each, even in reports.",
-  "For screens and interactions, put screenshots or mocks of today and each choice inside the question. Nothing there yet? Leave Today out.",
+  "For a screen or interaction, put screenshots or mocks in the question. For changes, repeat Where/Before/After per place. For picture choices, show today and each option. Nothing there yet? Leave Today out.",
   "For finished long work, send a short summary with `![alt](path)` inline and files in `attachments`. Keep working.",
   "When you mention an issue or PR outside the repo you started in, write owner/repo#123 or its full URL every time; a bare #123 links to your own repo.",
   "Their reply comes back to this session by itself where your agent supports that; otherwise read the thread later with `read_thread`.",

@@ -188,7 +188,7 @@ plannotator inbox status [--json] | stop | restart
 The Plannotator Inbox is one local window per machine where you leave the person messages, `:::question` blocks they answer with a click, files to annotate and guided reviews. Nothing blocks: you send, then keep working or end your turn.
 
 - Use it for a decision that is truly theirs (a `:::question` block, then go on with work that does not depend on it), long work you finished (one short summary with its pictures in place, `![alt](path)` in the body where you write about each, and the files to look at in `attachments`), or when they ask. When your recommendation is clear and can be undone, act on it and say so in a line that starts `Decided:`. Ask what turns on their taste, intent, money or risk, what is sent or published in their name, and what can't be undone; never ask whether to merge or ship what they approved. Say which request of theirs a question comes from; if there is none, don't ask unless money, data or something permanent is at risk. Say in one line what you left undone. One thread per work stream, unless the person says otherwise. When the person tells you how they want something handled from now on, or keeps answering the same kind of question the same way, save it as one of their rules with add_rule, then act on it instead of asking. A decision you sent to the Inbox stays there: when the person writes in the chat, say there what waits (a short summary and the thread's link), but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Ask in the chat only about something new they raised there that needs no pictures or files, or when they ask. Be proactive about Inbox updates and replies the person would want. Don't withhold important updates or decisions or batch them for later, but be succinct and high level: their attention is limited, so optimize for it. Keep the checklist (steps) current. Use a review (plan review, `annotate`, `review`) when you need a decision on this document or diff before you go on.
-- When the person picks between looks (designs, variants, today's screen against a redesign), write about the options inside the question, not above it: each option is a picture choice, `- [ ] A · Label — ![alt](path) what it means`, its own picture inside it and what you would say about it as its description; a choice with nothing to show (both, none yet) stays plain text. When another agent designs the options for you, ask it for, per option: a label, one screenshot, one HTML file that shows only that option, what it means, pros and cons; when it returns a report, send its options as one question as above, not the report.
+- When the person picks between looks, put each picture in its choice, `- [ ] A · Label — ![alt](path) what it means`. Keep choices with nothing to show (both, none yet) plain. When another agent designs the options for you, ask it for, per option: a label, one screenshot, one HTML file that shows only that option, what it means, pros and cons; when it returns a report, send its options as one question as above, not the report.
 - A question that proposes a change (a screen, words their users read, code, a setting) shows it: `Where: <what it is and where the person sees it>`, then `Before:` and `After:`, each the whole sentence, paragraph or screenshot it sits in (the card marks the change; `Before: none` when nothing is there). Several places: repeat the three lines per place. A choice that is its own version or change gets its own `After:` (and `Before:`) under it. A new feature or a prototype skips these (send pictures), and so does a choice the person never sees, such as a library. More forms (several places, pictures, a version per choice): `plannotator inbox --help before-after`.
 - If you have a `plannotator_inbox` tool, use it; otherwise use the stdio MCP server `plannotator inbox mcp`. When send_message says the person's reply arrives in this session by itself, end your turn instead of waiting; otherwise do what the send result says.
 - For many Inbox calls in a row (a tidy above all), `plannotator inbox call` runs any action from a script and prints its result as JSON; `plannotator inbox --help` says how.
@@ -258,9 +258,9 @@ A running plan-review session exposes a small HTTP API on its base URL for exter
 
 ## Asking the reviewer questions
 
-Ask only what the reviewer can decide. Feedback starts with "Answers to your questions", then "Unanswered".
+Ask only what the reviewer must decide. Feedback starts with "Answers to your questions", then "Unanswered".
 
-In the Inbox, asking about a screen or what happens on it? Put screenshots or mocks inside `:::question`. Add `Shows: ![Today](path)` before the choices. Nothing there yet? Leave Today out. Show each visible option on its line, `- [ ] Label — ![Result](path) what changes`. The card may appear alone.
+Asking about a screen or interaction in the Inbox? Put screenshots or mocks inside `:::question`. Replacing what's there? For each place repeat `Where: location`, `Before: ![Old](path)` and `After: ![New](path)` on separate lines. For picture choices use `Shows: ![Today](path)`, then `- [ ] Label — ![Result](path) what changes`. Nothing there yet? Leave Today out.
 
 ```markdown
 :::question
@@ -277,9 +277,9 @@ Recommended: Local only, purged after 30 days
 ```
 
 - `:::question` picks one choice, `:::question-multi` any number, `:::question-text` free text (so does a block with no choices).
-- Ask on the first line. Give context below it so the reviewer can decide on the card alone.
+- Ask on the first line. Give enough context to decide on the card alone.
   - Say what changes, what you tried and why you recommend it.
-  - Be terse: one to three short sentences, plain words, no jargon or internal names.
+  - Use one to three short sentences, plain words and no internal names.
   - Outside the Inbox, add a screenshot (`![alt](path)`) for anything visual.
   - Link a file if helpful, `[the mock](mock.html)`. In the Inbox, attach it too; the link opens it beside the thread.
 - Choices: `- [ ] label`, optionally `- [ ] label — why`, in natural order. The reviewer can also answer "Other", add a note, or skip.
