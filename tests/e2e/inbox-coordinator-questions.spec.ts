@@ -659,7 +659,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     const phone = from === 'phone';
     const film = join(shots, `film-${from}`);
     const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
-    const context = await browser.newContext({ ...(phone ? { ...devices['iPhone 13'], defaultBrowserType: undefined } : {}), viewport: size, colorScheme: 'light', recordVideo: { dir: film, size } } as never);
+    const context = await browser.newContext({ viewport: size, colorScheme: 'light', recordVideo: { dir: film, size } } as never);
     const page = await context.newPage();
     page.on('pageerror', (error) => errors.push(error.message));
     const home = from === 'studio' ? studio : laptop;
@@ -678,7 +678,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await commentOnCard(page, a, 'hides the first product', 'How many phones is this?');
       const chip = one.locator('[data-annotations-chip]');
       await expect(chip).toHaveText('1 comment');
-      await expect(one.locator('[data-bind-id]')).not.toHaveCount(0);
+      await expect(one.locator('mark.annotation-highlight')).not.toHaveCount(0);
       await page.waitForTimeout(600);
 
       // A picture pasted into the answer.
