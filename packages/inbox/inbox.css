@@ -607,11 +607,11 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
    for its stuck bar: .ib-lbody). A heading's own controls take it back, so a stuck heading taking focus never scrolls. */
 .pn-inbox .ib-sidescroll { --ib-sec-stuck: 31px; scroll-padding-top: var(--ib-sec-stuck); }
 .pn-inbox .ib-sidescroll .ib-secrow, .pn-inbox .ib-sidescroll .ib-secrow * { scroll-margin-top: calc(-1 * var(--ib-sec-stuck)); }
-/* Safari's engine keeps the padding and not that margin when a heading takes focus (Tab, or the page's own focus), so it
-   scrolled the sidebar to the heading's unstuck place: a stuck heading then folded 12 px (96 px on a phone's sheet)
-   below the top. While a heading's row holds focus there is neither; nothing moves, in every engine. */
-.pn-inbox .ib-sidescroll:has(.ib-secrow:focus-within) { scroll-padding-top: 0; }
-.pn-inbox .ib-sidescroll:has(.ib-secrow:focus-within) :is(.ib-secrow, .ib-secrow *) { scroll-margin-top: 0; }
+/* Safari's engine keeps the padding and not that margin when Tab brings focus to a heading, so it scrolled the sidebar
+   to the heading's unstuck place: a stuck heading then folded 12 px (96 px on a phone's sheet) below the top. While a
+   heading's control has keyboard focus there is neither; a press by pointer or finger changes nothing. */
+.pn-inbox .ib-sidescroll:has(.ib-secrow :focus-visible) { scroll-padding-top: 0; }
+.pn-inbox .ib-sidescroll:has(.ib-secrow :focus-visible) :is(.ib-secrow, .ib-secrow *) { scroll-margin-top: 0; }
 /* The fixed places above the scroll: the same line under them while rows are under them and no heading is stuck
    (data-edge, set from the same picture as data-stuck, so the two lines never show at once). Takes no room. */
 .ib-side:not(.ib-sb-sheet-in > .ib-side) .ib-sidescroll::before { content: ""; position: sticky; top: 0; z-index: 3; flex: none; height: 1px; margin: 0 -3px -1px; }
