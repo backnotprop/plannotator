@@ -7,7 +7,7 @@ after=$(git rev-parse --verify "${2:-origin/main}^{commit}")
 work=$(mktemp -d "$HOME/.inbox-bench.XXXXXXXX")
 trap 'rm -rf "$work"' EXIT
 git init -q "$work"
-cp scripts/inbox-bench/{run,window}.ts "$work"
+cp scripts/inbox-bench/{run,window,history,history-window}.ts "$work"
 printf '%s\n' "$before" "$after" > "$work/revisions"
 git diff --binary --no-ext-diff "$before" "$after" > "$work/changes.patch"
 workers=1000
@@ -18,12 +18,13 @@ for option in "${@:3}"; do
     --navigation-only) mode=navigation ;;
     --ordinary) fixture=ordinary ;;
     --workers=20) workers=20 ;;
-    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20 | --ordinary]" >&2; exit 2 ;;
+    --history) fixture=history ;;
+    *) echo "Usage: $0 [base] [candidate] [--navigation-only] [--workers=20 | --ordinary | --history]" >&2; exit 2 ;;
   esac
 done
 if [ "$fixture" = ordinary ] && [ "$workers" != 1000 ]; then echo "Use --ordinary without --workers=20" >&2; exit 2; fi
 printf '%s %s %s\n' "$workers" "$mode" "$fixture" > "$work/mode"
-git -C "$work" add revisions changes.patch run.ts window.ts mode
+git -C "$work" add revisions changes.patch run.ts window.ts history.ts history-window.ts mode
 
 cat > "$work/boat.sh" <<'BOAT'
 set -euo pipefail
@@ -38,7 +39,7 @@ cp -R "$before" "$after"
 (export GIT_CEILING_DIRECTORIES="$PWD" && cd "$after" && git apply --binary ../changes.patch)
 for rev in "$before" "$after"; do
   mkdir -p "$rev/scripts/inbox-bench"
-  cp run.ts window.ts "$rev/scripts/inbox-bench/"
+  cp run.ts window.ts history.ts history-window.ts "$rev/scripts/inbox-bench/"
   (
     cd "$rev"
     bun install --frozen-lockfile >/tmp/install.log
@@ -49,16 +50,18 @@ read -r workers kind scenario < mode
 args=()
 if [ "$kind" = navigation ]; then args+=(--navigation-only); fi
 if [ "$scenario" = ordinary ]; then args+=(--ordinary); fi
+if [ "$scenario" = history ]; then echo "history: $(nproc) CPUs"; fi
 if [ "$workers" = 20 ]; then args+=(--workers=20); fi
 for round in 1 2 3; do
   set -- "$before" "$after"
   if ((round % 2 == 0)); then set -- "$after" "$before"; fi
   for rev; do
     echo "BEGIN $round $rev"
-    (cd "$rev" && timeout 10m bun scripts/inbox-bench/run.ts "${args[@]}")
+    if [ "$scenario" = history ]; then (cd "$rev" && timeout 20m bun scripts/inbox-bench/history.ts)
+    else (cd "$rev" && timeout 10m bun scripts/inbox-bench/run.ts "${args[@]}"); fi
   done
 done
 BOAT
 
 offload run --session "${OFFLOAD_SESSION:?set OFFLOAD_SESSION}" --team plannotator \
-  --dir "$work" --why "Measure both production Inbox revisions with $workers threads ($fixture), desktop and phone" --script "$work/boat.sh"
+  --dir "$work" --hours 2 --why "Measure both production Inbox revisions ($fixture fixture)" --script "$work/boat.sh"
