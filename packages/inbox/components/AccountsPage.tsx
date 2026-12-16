@@ -186,10 +186,13 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
             <span>{busy ? 'Refreshing…' : 'Refresh'}</span>
           </button>
           <div className="ib-u-tools">
-            <a className="ib-u-tool" href="#settings/accounts" aria-label="Account settings" title="Account settings" data-ov-settings-link="">
-              <Icon name="settings" size={16} />
-              <span>Account settings</span>
-            </a>
+            {/* Only while that page lists accounts: without them it is the Linear key and the Plannotator account. */}
+            {(adding || machines.some((machine) => machine.read?.state === 'accounts')) && (
+              <a className="ib-u-tool" href="#settings/accounts" aria-label="Account settings" title="Account settings" data-ov-settings-link="">
+                <Icon name="settings" size={16} />
+                <span>Account settings</span>
+              </a>
+            )}
             {adding && (
               <button type="button" className="ib-u-tool ib-u-add" data-ov-add-open="" disabled={addOpen} onClick={() => setAddOpen(true)}>
                 <Icon name="plus" size={16} />
