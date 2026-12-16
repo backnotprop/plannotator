@@ -170,7 +170,7 @@ import { agentWhenTime } from "@plannotator/core/inbox-format";
 import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/question-block";
 import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerFiles, withAnswerFiles } from "./answer-files";
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
-import type { InboxT3WaitReason } from "@plannotator/core/inbox-types";
+import type { InboxLineBy, InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
@@ -2254,7 +2254,7 @@ export class InboxStore {
    * is what is stored. Refuses a project already inside this one (the two would
    * loop), and a project already in another (`already_combined`: undo it first).
    */
-  combineProject(projectId: string, intoId: string | null): InboxProject {
+  combineProject(projectId: string, intoId: string | null, by?: InboxLineBy): InboxProject {
     const project = this.projectsById.get(projectId);
     if (!project) throw new InboxError("project_not_found", `No project ${projectId}.`);
     const { merged_into: previous, separated_from: _separated, ...rest } = project;
@@ -2283,6 +2283,7 @@ export class InboxStore {
       kind: "project",
       id: project.id,
       record,
+      ...(by ? { by } : {}),
     });
     return this.labeled(record);
   }
@@ -5565,7 +5566,7 @@ export class InboxStore {
    * to the current one writes nothing. Refuses an empty or too long name
    * (`checkInboxProjectName`) and an unknown project.
    */
-  renameProject(projectId: string, name: string | null): InboxProject {
+  renameProject(projectId: string, name: string | null, by?: InboxLineBy): InboxProject {
     const project = this.projectsById.get(projectId);
     if (!project) throw new InboxError("project_not_found", `No project ${projectId}.`);
     let displayName: string | null = null;
@@ -5584,6 +5585,7 @@ export class InboxStore {
       kind: "project",
       id: project.id,
       record,
+      ...(by ? { by } : {}),
     });
     return this.labeled(record);
   }
