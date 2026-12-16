@@ -401,7 +401,7 @@ function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColum
       <span className="ib-subj">
         <TitleCell row={row} pill={pill} noPreview={noPreview} />
       </span>
-      {/* The words (a draft, Undelivered, Read …) follow the title cell, a tag's name first. */}
+      {/* The words (a draft, Undelivered, Working …) follow the title cell, a tag's name first. */}
       <span className="ib-cw">
         {tagName}
         <EndedMark row={row} />
