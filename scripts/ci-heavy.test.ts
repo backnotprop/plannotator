@@ -75,7 +75,7 @@ describe('the heavy run summary', () => {
     const needs = Object.fromEntries(order.map((id) => [id, { result: 'success' }]));
     expect(failedSuites({ ...needs, head: { result: 'skipped' } }, order)).toEqual([]);
     expect(failedSuites({ ...needs, dast: { result: 'failure' }, windows: { result: 'cancelled' } }, order)).toEqual(['windows', 'dast']);
-    expect(failedSuites({ ...needs, relay: { result: 'skipped' } }, order), 'a suite that did not run is not green').toEqual(['relay']);
+    expect(failedSuites({ ...needs, 'inbox-pi': { result: 'skipped' } }, order), 'a suite that did not run is not green').toEqual(['inbox-pi']);
     const { windows: _left, ...withoutWindows } = needs;
     expect(failedSuites(withoutWindows, order), 'a suite heavy-ci does not need is not green').toEqual(['windows']);
     expect(resultOf(withoutWindows, 'windows')).toBe('missing');

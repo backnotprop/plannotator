@@ -2,8 +2,8 @@
  * Plannotator Inbox: the relay, the Inbox's side (adr/implementation/inbox-mobile.md,
  * section 4; mobile plan step R1).
  *
- * The relay (`apps/relay`, a Cloudflare Worker with one Durable Object per
- * mailbox) holds only what it cannot read. This module:
+ * The relay (a Cloudflare Worker with one Durable Object per mailbox, run by
+ * Plannotator; its code is private) holds only what it cannot read. This module:
  *
  *  - makes the Inbox's mailbox at the first pairing and keeps it in
  *    `inbox/relay.json` (0600): `{ v: 1, url, mailbox_id, secret }`, the
@@ -38,7 +38,7 @@
  * (exchange 7.29); the Inbox never sees it.
  *
  * The relay is `https://relay.plannotator.ai` unless `PLANNOTATOR_RELAY_URL`
- * names another (a `wrangler dev` relay in a proof). A mailbox, once made,
+ * names another (a local relay in a proof). A mailbox, once made,
  * stays at the URL relay.json names.
  */
 
