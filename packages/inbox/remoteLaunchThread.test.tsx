@@ -306,7 +306,7 @@ test.skipIf(!hasDom)('where the linked host cannot open the window, the button s
 
 for (const destination of ['Terminal', 'Rex']) {
   for (const step of ['picks', 'reply']) {
-    test.skipIf(!hasDom)(`a handoff to ${destination} whose ${step} was held opens nothing when it arrives: its line offers the window, and one press opens it`, async () => {
+    test.skipIf(!hasDom)(`a handoff to ${destination} whose ${step} was held opens nothing when it arrives`, async () => {
       const { publishWindowOutbox } = await import('./windowOutbox');
       const rex = destination === 'Rex';
       const prompt = terminalOnlyCard();
@@ -333,12 +333,8 @@ for (const destination of ['Terminal', 'Rex']) {
         const answered = { ...prompt, questions: [{ ...asked, state: 'sent', sent_reply_id: 'msg_R1', answer: { v: 1, key: asked.key, kind: 'single', prompt: asked.prompt, selected: [INBOX_PERMISSION_TERMINAL] } }] } as unknown as InboxMessageWire;
         act(() => root!.render(pane({ ...thread, messages: [thread.messages[0]!, answered] }, MINI_VIEW, run)));
         await settle();
+        expect(host!.querySelector('[data-perm-record="terminal"]')).not.toBeNull();
         expect(opens()).toEqual([]);
-        const open = host!.querySelector<HTMLButtonElement>('[data-perm-open]')!;
-        expect(open.textContent).toBe(`Open in ${destination}`);
-        await act(async () => open.click());
-        await settle();
-        expect(opens()).toEqual([`/api/inbox/m/${MINI}/${rex ? 'rex/show' : 'launch/lch_a/open'}`]);
       } finally {
         act(() => publishWindowOutbox(undefined));
         globalThis.fetch = fetchNow;

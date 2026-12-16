@@ -331,7 +331,7 @@ function AskerMark({ author }: { author: InboxMessageWire['author'] }) {
   return <AuthorMark author={author} place={useAgentPlace(session?.startsWith(INBOX_PERMISSION_SESSION_PREFIX) ? session.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : session)} />;
 }
 
-function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal, openFailed, openLater }: { openFailed: boolean; openLater: (() => void) | null; message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {
+function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal, openFailed }: { openFailed: boolean; message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {
   const [open, setOpen] = useState(false);
   const labels = q.choices.map((c) => c.label);
   const who = q.picked_by?.name || 'You';
@@ -364,11 +364,6 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
         <Icon name={open ? 'chevD' : 'chevR'} size={14} />
       </button>
       {outcome === 'terminal' && rex && showError && <p className="pc-rec-reason" role="status">{showError} Check the Claude Code tab in Rex.</p>}
-      {openLater && (
-        <p className="pc-rec-reason pc-term">
-          <button type="button" className="pc-link" onClick={openLater} data-perm-open="">Open in {rex ? 'Rex' : 'Terminal'}</button>
-        </p>
-      )}
       {notOpened && (
         <p className="pc-rec-reason pc-term">
           <span role="status">Terminal did not open.</span>
@@ -444,7 +439,6 @@ export function PermissionCard({
   const [mode, setMode] = useState<'answers' | 'reason' | 'confirmFull'>('answers');
   const [stopping, setStopping] = useState(false);
   const [openFailed, setOpenFailed] = useState(false);
-  const [arrivedLate, setArrivedLate] = useState(false);
   const onceRef = useRef<HTMLButtonElement>(null);
   const live = waiting && run?.state === 'waiting_answer';
   const now = useMinuteClock(waiting);
@@ -491,7 +485,7 @@ export function PermissionCard({
 
   if (!q) return null;
   const outcome = outcomeOf(q, labels);
-  // A window opens for the press itself. An answer that was held and arrives later opens nothing: its line then offers it.
+  // A window opens for the press itself. An answer that was held and arrives later opens nothing.
   const rex = terminal?.rex || inboxRunInRex(run);
   const place = rex ? 'Rex' : 'Terminal';
   const on = machine ? ` on ${machine.name}` : '';
@@ -503,7 +497,7 @@ export function PermissionCard({
       if (session) showInRex(session, undefined, machine?.id ?? null, true);
     } else void inboxApi.launchOpen(terminal.launch, machine?.id ?? null).then(() => onChanged(), () => setOpenFailed(true));
   };
-  if (outcome) return <Record message={message} q={q} outcome={outcome} read={read} title={title} time={time} kind={kind} followUp={followUp} run={run} terminal={terminal} openFailed={openFailed} openLater={arrivedLate && terminal?.opens ? () => { setArrivedLate(false); showDialog(); } : null} />;
+  if (outcome) return <Record message={message} q={q} outcome={outcome} read={read} title={title} time={time} kind={kind} followUp={followUp} run={run} terminal={terminal} openFailed={openFailed} />;
 
   /** One answer: the question's own label (or a Deny with words), picked and sent. Unsent-only: a stale window never reopens it. */
   const answer = async (label: string | null, reason?: string, confirmFull = false): Promise<boolean> => {
@@ -517,7 +511,7 @@ export function PermissionCard({
     const reply = async (revision: number, late = false) => {
       const result = await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
       if (result.held) throw new InboxHeldError(result.held, null);
-      if (label === INBOX_PERMISSION_TERMINAL) late ? setArrivedLate(true) : showDialog();
+      if (label === INBOX_PERMISSION_TERMINAL && !late) showDialog();
       await onChanged();
     };
     // Held for the linked computer: the card stays busy, a status, and goes on once that computer took it (the pick:
@@ -525,10 +519,7 @@ export function PermissionCard({
     const failed = (cause: unknown, then: (answer: unknown) => void) => {
       if (!held.say(cause, 'Your answer was not sent. Try again.', { delivered: then, lost: () => setBusy(false) })) setBusy(false);
     };
-    const replied = () => {
-      if (label === INBOX_PERMISSION_TERMINAL) setArrivedLate(true);
-      void onChanged();
-    };
+    const replied = () => void onChanged();
     try {
       const saved = await inboxApi.pick(message.id, q.key, q.revision, picked, { unsentOnly: true, confirmFull });
       try {
