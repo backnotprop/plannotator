@@ -1,4 +1,4 @@
-/** What regresses if one fails: the Goals list's order the person asked for (in progress, not started, paused, shipped; each most recent first). */
+/** What regresses if one fails: the Goals list's order the person asked for (not started, paused, in progress, shipped; each newest first). */
 import { describe, expect, test } from "bun:test";
 import type { InboxCoordinatorAsk } from "../../shared/inbox/coordinator-types";
 import { goalKind, goalOrder } from "./goalOrder";
@@ -7,7 +7,7 @@ const goal = (key: string, msg: string, over: Partial<InboxCoordinatorAsk> = {})
 const at = (h: number) => new Date(Date.UTC(2026, 11, 16, h)).toISOString();
 
 describe("goalOrder", () => {
-  test("in progress, not started, paused, shipped; each most recent first", () => {
+  test("not started, paused, in progress, shipped at the bottom; each newest first (the person: paused or not started at the top)", () => {
     const goals = [
       goal("shipped-old", "msg_01A", { state: "complete", completed_at: at(1) }),
       goal("paused-old", "msg_01B", { paused: { why: "later", at: at(2) } }),
@@ -21,7 +21,7 @@ describe("goalOrder", () => {
     ];
     const active: Record<string, number> = { "doing-busy": Date.parse(at(5)), "doing-quiet": Date.parse(at(3)) };
     expect(goalOrder(goals, (g) => active[g.key] ?? null).map((g) => g.key)).toEqual([
-      "doing-busy", "doing-quiet", "todo-new", "todo-old", "paused-new", "paused-old", "shipped-new", "shipped-old", "shipped-unknown",
+      "todo-new", "todo-old", "paused-new", "paused-old", "doing-busy", "doing-quiet", "shipped-new", "shipped-old", "shipped-unknown",
     ]);
   });
 
