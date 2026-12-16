@@ -163,6 +163,19 @@ describe("inboxPullStacks", () => {
     expect(inboxPullParent(stack, child.key)?.key).toBe(next.key);
   });
 
+  test("a PR from the default branch (a back-merge) is never a layer: the PRs into the default branch stay their own stacks", () => {
+    const backMerge = pr({ number: 1, head: "release", base: "testing-env", default_branch: "release" });
+    const x = pr({ number: 2, head: "feat/x", base: "release", default_branch: "release" });
+    const y = pr({ number: 3, head: "fix/y", base: "release", default_branch: "release" });
+    const z = pr({ number: 4, head: "chore/z", base: "release", default_branch: "release" });
+    const stacks = inboxPullStacks([backMerge, x, y, z]);
+    expect(stacks.map((s) => keys(s.layers)).sort()).toEqual([[1], [2], [3], [4]]);
+    expect(stacks.filter((s) => s.layers.some((l) => l.number !== 1)).map((s) => s.base)).toEqual(["release", "release", "release"]);
+    // Nor a layer on top: a back-merge into an open PR's branch stays on its own.
+    const env = pr({ number: 5, head: "testing-env", base: "staging", default_branch: "release" });
+    expect(inboxPullStacks([backMerge, env]).map((s) => keys(s.layers)).sort()).toEqual([[1], [5]]);
+  });
+
   test("two layers on one branch stay in one stack, by depth then number", () => {
     const low = pr({ number: 10, head: "base-work", base: "main" });
     const b = pr({ number: 12, head: "b", base: "base-work" });
