@@ -20,6 +20,12 @@ export interface ShownReadsDeps {
   split: () => boolean;
   /** The address's thread (App's `routeRef`): the one open thread without the switch, as main reads it. */
   open: () => string | null;
+  /**
+   * Whether the held read of this thread has an own start's run line (`run.own`, inbox-own-start.ts). Its messages
+   * carry no `launch`, and its agent connecting or its start command ending writes no record: only the live sessions
+   * moving says so. Absent: none is.
+   */
+  ownStart?: (threadId: string) => boolean;
 }
 
 /**
@@ -33,9 +39,9 @@ export interface ShownReadsDeps {
  * A pane kept off the page (ThreadPanes.tsx) is not on screen: its thread is not read, only owed the read (paneReads.ts
  * `owe`), which it gets once when it is back.
  */
-export function createShownReads({ reads, latest, filesSignals, split, open }: ShownReadsDeps) {
+export function createShownReads({ reads, latest, filesSignals, split, open, ownStart }: ShownReadsDeps) {
   const machineTimers = new Map<string, ReturnType<typeof setTimeout>>();
-  let oneTimer: ReturnType<typeof setTimeout> | null = null;
+  let single: { timer: ReturnType<typeof setTimeout>; thread: string } | null = null;
   const shown = (): readonly string[] => {
     if (split()) return reads.shown();
     const thread = open();
@@ -46,8 +52,9 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
     if (split()) for (const threadId of reads.parkedThreads()) if (which(threadId)) reads.owe(threadId);
   };
   // Started from the Inbox by its root, or by a reply (a new session, or a resumed one): either has a run line. A
-  // swarm's members' states (swarm/) come from the live sessions with the read too.
-  const isLaunched = (id: string) => reads.readOf(id).loaded?.thread_id === id && (!!reads.readOf(id).loaded?.messages.some((m) => m.launch) || !!reads.readOf(id).loaded?.swarm);
+  // swarm's members' states (swarm/) come from the live sessions with the read too, as does an own start's run line.
+  const isLaunched = (id: string) =>
+    reads.readOf(id).loaded?.thread_id === id && (!!reads.readOf(id).loaded?.messages.some((m) => m.launch) || !!reads.readOf(id).loaded?.swarm || !!ownStart?.(id));
   const onMachine = (machines: ReadonlySet<string>) => (id: string) => {
     const owner = machineOf(id);
     return owner !== null && machines.has(owner);
@@ -110,7 +117,7 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
       return readAll(owed) ?? Promise.resolve(null);
     },
     /**
-     * A record from a linked machine: its threads on screen read again once its frames pause, by the rule this Inbox's
+     * A record from a linked machine: its threads on screen read again in batches as its frames arrive, by the rule this Inbox's
      * own records follow for its own threads (openThreadReads.ts `openThreadRead`, which the server test
      * inbox-open-thread-reads.test.ts holds to every kind of write): the thread the record names; every one of that
      * machine's threads for a record that names none (a project, a card, a kind this build does not know); and one whose
@@ -130,15 +137,22 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
         // Main's: the open thread of that machine, on one timer whichever thread set it.
         const thread = open();
         if (!thread || !concerns(thread)) return;
-        if (oneTimer) clearTimeout(oneTimer);
-        oneTimer = setTimeout(() => void reads.refreshThread(thread), MACHINE_THREAD_WAIT_MS);
+        if (single) {
+          single.thread = thread;
+          return;
+        }
+        const timer = setTimeout(() => {
+          const latest = single?.thread;
+          single = null;
+          if (latest) void reads.refreshThread(latest);
+        }, MACHINE_THREAD_WAIT_MS);
+        single = { thread, timer };
         return;
       }
       owe((threadId) => decide(threadId) !== 'none');
       for (const threadId of shown()) {
         if (!concerns(threadId)) continue;
-        const timer = machineTimers.get(threadId);
-        if (timer) clearTimeout(timer);
+        if (machineTimers.has(threadId)) continue;
         machineTimers.set(
           threadId,
           setTimeout(() => {
@@ -161,8 +175,8 @@ export function createShownReads({ reads, latest, filesSignals, split, open }: S
     stop: () => {
       for (const timer of machineTimers.values()) clearTimeout(timer);
       machineTimers.clear();
-      if (oneTimer) clearTimeout(oneTimer);
-      oneTimer = null;
+      if (single) clearTimeout(single.timer);
+      single = null;
     },
   };
 }

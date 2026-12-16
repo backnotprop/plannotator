@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import type { InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
+import type { InboxThreadGhost, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
+import { agentsGhostApi, ghostAsSwarm } from './ghostApi';
 import { FILE_MIN_WIDTH, THREAD_BESIDE_FILE_WIDTH, mainWidthOf, paneGutters } from '../stack';
 import { useSwarmSwitch } from './swarmOn';
 import { shareThreadSwarm } from './swarmThreadShare';
@@ -15,6 +16,8 @@ import { swarmReplyPicks } from './swarmReplyPicks';
 import { MakeSwarmFoot } from './MakeSwarm';
 
 export { useSwarmAddLink } from './MakeSwarm';
+/** A super thread's top line takes this slot when the thread has no swarm (super/SuperTopLine.tsx); Thread.tsx imports it from here. */
+export { useSuperLine } from '../super/SuperTopLine';
 
 /**
  * Whether the ghost pane covers its thread instead of opening beside it: on the rule an open file follows (stack.ts),
@@ -44,10 +47,12 @@ function useGhostCovers(active: boolean): boolean {
  * A swarm thread's pieces in its pane (docs/agent-guides/inbox-swarm.md; approval "inbox-swarm-thread-ui"), only while
  * Swarm is on (swarmOn.ts) and the thread is a swarm (its read's `swarm`): the Ghost button for the top bar, the
  * summary row for the line under the title, and the ghost pane beside the thread. Off, or not a swarm: all null, and
- * the thread is drawn as before. ThreadPane only places them.
+ * the thread is drawn as before. ThreadPane only places them. Any other thread with two or more agents (its read's
+ * `ghost`, behind no switch) gets the Ghost button and the ghost pane alone, over its own route (ghostApi.ts).
  */
 export function useThreadSwarm(input: {
-  thread: { thread_id: string; swarm?: InboxThreadSwarm };
+  /** `ghost`: a thread with two or more agents that is no swarm (behind no switch): the Ghost button and pane alone. */
+  thread: { thread_id: string; swarm?: InboxThreadSwarm; ghost?: InboxThreadGhost };
   /** The thread's title, as its bar shows it. */
   title: string;
   phone: boolean;
@@ -61,13 +66,15 @@ export function useThreadSwarm(input: {
 }): { open: boolean; beside: boolean; button: ReactNode; row: ReactNode; pane: ReactNode; make: ReactNode; close: () => void } {
   const switchOn = useSwarmSwitch();
   const swarm = switchOn ? (input.thread.swarm ?? null) : null;
+  // Not a swarm (or Swarm off) with two or more agents: the agents' ghost thread, drawn as a swarm's by the same pane.
+  const agentsGhost = useMemo(() => (!swarm && input.thread.ghost ? ghostAsSwarm(input.thread.ghost) : null), [swarm, input.thread.ghost]);
   const threadId = input.thread.thread_id;
   const [open, setOpen] = useState(false);
   useEffect(() => setOpen(false), [threadId]);
   useEffect(() => {
     if (input.fileOpen) setOpen(false);
   }, [input.fileOpen]);
-  const shown = !!swarm && open;
+  const shown = !!(swarm ?? agentsGhost) && open;
   const covers = useGhostCovers(shown && !input.phone);
   const close = useCallback(() => setOpen(false), []);
   const show = () => {
@@ -84,6 +91,17 @@ export function useThreadSwarm(input: {
   useLayoutEffect(() => () => shareThreadSwarm(threadId, null), [threadId]);
   // Not a swarm: with Swarm on, the "N sessions" list's foot offers Make this a swarm (MakeSwarm.tsx).
   const make = switchOn && !input.thread.swarm ? <MakeSwarmFoot threadId={threadId} changed={input.changed} /> : null;
+  if (!swarm && agentsGhost) {
+    return {
+      close,
+      make,
+      open: shown,
+      beside: shown && !input.phone && !covers,
+      button: <GhostButton unread={agentsGhost.ghost_unread ?? 0} open={shown} onToggle={() => (shown ? close() : show())} />,
+      row: null,
+      pane: shown ? <GhostPane threadId={threadId} title={input.title} swarm={agentsGhost} phone={input.phone} full={input.phone || covers} onClose={close} api={agentsGhostApi} /> : null,
+    };
+  }
   if (!swarm) return { open: false, beside: false, button: null, row: null, pane: null, make, close };
   return {
     close,

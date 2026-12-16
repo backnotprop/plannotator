@@ -104,6 +104,92 @@ function guide(i: number): GuideArtifact {
   };
 }
 
+test.skipIf(!hasDom)('3,000 artifacts mount a window and keep focus through scroll, End and Home', () => {
+  const el = mount(<div className="ib-artbody" />);
+  const body = el.firstElementChild as HTMLElement;
+  Object.defineProperty(body, 'clientHeight', { value: 500 });
+  const rect = Element.prototype.getBoundingClientRect;
+  restores.push(() => { Element.prototype.getBoundingClientRect = rect; });
+  Element.prototype.getBoundingClientRect = function () {
+    if (this.matches('li[aria-hidden]')) return new DOMRect(0, 0, 200, 190);
+    if (this.matches('.ib-art-grid')) return new DOMRect(0, -body.scrollTop, 620, 0);
+    return rect.call(this);
+  };
+  const artifacts = Array.from({ length: 3000 }, (_, i) => ({ ...guide(i), at: '2026-11-07T11:05:00.000Z' }));
+  act(() => root!.render(
+    <div className="ib-artbody">
+      <style>{'.ib-art-grid { grid-template-columns: 200px 200px 200px; row-gap: 10px }'}</style>
+      <ArtifactsView artifacts={artifacts} annotationCounts={new Map()} openId={null} onOpen={() => {}} onOpenGuide={() => {}} />
+    </div>,
+  ));
+  const tile = (n: number) => el.querySelector<HTMLElement>(`[aria-posinset="${n}"] [data-artifact-tile]`);
+  const mounted = () => el.querySelectorAll('[data-artifact-tile]').length;
+  expect(mounted()).toBeLessThan(30);
+  expect(tile(1)?.closest('li')?.getAttribute('aria-setsize')).toBe('3000');
+  act(() => tile(1)!.focus());
+  act(() => {
+    body.scrollTop = 100_000;
+    body.dispatchEvent(new Event('scroll'));
+  });
+  expectFocusOn(tile(1), 'wheel scrolling keeps keyboard focus');
+  expect(tile(1501)).toBeTruthy();
+  expect(mounted()).toBeLessThan(30);
+  press(tile(1)!, 'End');
+  expectFocusOn(tile(3000), 'last artifact');
+  press(tile(3000)!, 'Home');
+  expectFocusOn(tile(1), 'first artifact');
+  expect(mounted()).toBeLessThan(30);
+});
+
+test.skipIf(!hasDom)('changing size keeps the visible file and shares the choice with a reopened grid', async () => {
+  const { ArtifactSizes, ArtifactSizeContext, useArtifactSize } = await import('./components/ArtifactSize');
+  const store = 'plannotator-inbox-artifact-size';
+  const saved = localStorage.getItem(store);
+  restores.push(() => { if (saved === null) localStorage.removeItem(store); else localStorage.setItem(store, saved); });
+  localStorage.removeItem(store);
+  const artifacts = Array.from({ length: 300 }, (_, i) => ({ ...guide(i), at: '2026-11-07T11:05:00.000Z' }));
+  const el = mount(<div className="ib-artbody" />);
+  const body = el.firstElementChild as HTMLElement;
+  Object.defineProperty(body, 'clientHeight', { value: 500 });
+  const rect = Element.prototype.getBoundingClientRect;
+  restores.push(() => { Element.prototype.getBoundingClientRect = rect; });
+  Element.prototype.getBoundingClientRect = function () {
+    if (this.matches('li[aria-hidden]')) return new DOMRect(0, 0, 200, body.dataset.size === 'large' ? 290 : 190);
+    if (this.matches('.ib-art-grid')) return new DOMRect(0, -body.scrollTop, 620, 0);
+    return rect.call(this);
+  };
+  function View({ wall = false }) {
+    const choice = useArtifactSize(wall);
+    const columns = choice.size === 'large' ? 2 : 3;
+    return (
+      <ArtifactSizeContext.Provider value={choice.size}>
+        <ArtifactSizes {...choice} />
+        <style>{`.ib-art-grid { grid-template-columns: ${Array(columns).fill('100px').join(' ')}; row-gap: 10px }`}</style>
+        <ArtifactsView artifacts={artifacts} annotationCounts={new Map()} openId={null} onOpen={() => {}} onOpenGuide={() => {}} />
+      </ArtifactSizeContext.Provider>
+    );
+  }
+  act(() => root!.render(<div className="ib-artbody"><View /></div>));
+  const selected = () => body.querySelector<HTMLElement>('[data-artifact-size][aria-pressed=true]')?.dataset.artifactSize;
+  expect(selected()).toBe('standard');
+  act(() => {
+    body.scrollTop = 4000;
+    body.dispatchEvent(new Event('scroll'));
+  });
+  const target = () => body.querySelector<HTMLElement>('[aria-posinset="61"] [data-artifact-tile]');
+  const before = target();
+  expect(before).toBeTruthy();
+  act(() => {
+    body.dataset.size = 'large';
+    body.querySelector<HTMLButtonElement>('[data-artifact-size=large]')!.click();
+  });
+  expect(selected()).toBe('large');
+  expect(body.scrollTop).toBe(9000);
+  expect(target() === before).toBe(true);
+  act(() => root!.render(<div className="ib-artbody"><View key="wall" wall /></div>));
+  expect(selected()).toBe('large');
+});
+
 test.skipIf(!hasDom)('arrow keys move focus between the Artifacts tiles, and only from a tile', () => {
   const el = mount(<ArtifactsView artifacts={[0, 1, 2, 3, 4].map(guide)} annotationCounts={new Map()} openId={null} onOpen={() => {}} onOpenGuide={() => {}} />);
   const tiles = [...el.querySelectorAll<HTMLElement>('[data-artifact-tile]')];
@@ -505,7 +591,7 @@ test.skipIf(!hasDom)('Shift+R runs the page’s refresh from the list and from a
   expect(refreshes).toBe(3);
 });
 
-test.skipIf(!hasDom)('the list’s ↻: its tooltip reads Refresh with the two keys ⇧ R, just Refresh with single keys or keycaps off; the button keeps its words and key name', () => {
+test.skipIf(!hasDom)('the list’s ↻: its tooltip reads Refresh with the two keys ⇧ R, keycaps on buttons off too; just Refresh with single keys off; the button keeps its words and key name', () => {
   let refreshed = 0;
   const el = mount(
     <SidebarProvider>
@@ -544,18 +630,15 @@ test.skipIf(!hasDom)('the list’s ↻: its tooltip reads Refresh with the two k
   drawTip();
   expect(tipHost.textContent?.replace(/\s+/g, ' ').trim()).toMatch(/^Refresh ?(⇧|Shift) ?R$/);
   expect(tipHost.querySelectorAll('kbd').length).toBe(2);
-  for (const off of [() => prefs.setSingleKeys(false), () => prefs.setKeyHints(false)]) {
-    act(off);
-    try {
-      drawTip();
-      expect(tipHost.querySelectorAll('kbd').length).toBe(0);
-      expect(tipHost.textContent?.trim()).toBe('Refresh');
-    } finally {
-      act(() => {
-        prefs.setSingleKeys(true);
-        prefs.setKeyHints(true);
-      });
-    }
+  // Show keys on buttons is off by default: the tooltip still names the key. Single keys off: just Refresh.
+  expect(prefs.shortcutPrefs().hints).toBe(false);
+  act(() => prefs.setSingleKeys(false));
+  try {
+    drawTip();
+    expect(tipHost.querySelectorAll('kbd').length).toBe(0);
+    expect(tipHost.textContent?.trim()).toBe('Refresh');
+  } finally {
+    act(() => prefs.setSingleKeys(true));
   }
   // Single keys off: the button's key name goes too.
   act(() => prefs.setSingleKeys(false));

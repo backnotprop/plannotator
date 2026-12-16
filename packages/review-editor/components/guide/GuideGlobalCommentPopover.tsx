@@ -1,7 +1,8 @@
 import React from 'react';
 import { CommentPopover, restoreCommentDraft } from '@plannotator/ui/components/CommentPopover';
+import type { ImageAttachment } from '@plannotator/ui/types';
 
-/** The guide's global comment composer. A refused add (`false`) puts the words back as the draft, so the next open shows them. */
+/** The guide's global comment composer. A refused add (`false`) puts the words and pictures back as the draft, so the next open shows them. */
 export function GuideGlobalCommentPopover({
   anchorEl,
   jobId,
@@ -10,7 +11,7 @@ export function GuideGlobalCommentPopover({
 }: {
   anchorEl: HTMLElement;
   jobId: string;
-  onAdd: (text: string) => boolean | void;
+  onAdd: (text: string, images?: ImageAttachment[]) => boolean | void;
   onClose: () => void;
 }) {
   const draftKey = `review-guide-global:${jobId}`;
@@ -19,14 +20,12 @@ export function GuideGlobalCommentPopover({
       anchorEl={anchorEl}
       contextText=""
       isGlobal
-      // The export prints a global comment's words only.
-      allowImages={false}
       // The words typed survive a close (Escape, a click outside) until they are saved.
       draftKey={draftKey}
-      onSubmit={(text) => {
+      onSubmit={(text, images) => {
         onClose();
         const trimmed = text.trim();
-        if (trimmed && onAdd(trimmed) === false) restoreCommentDraft(draftKey, text);
+        if ((trimmed || images?.length) && onAdd(trimmed, images) === false) restoreCommentDraft(draftKey, text, images);
       }}
       onClose={onClose}
     />

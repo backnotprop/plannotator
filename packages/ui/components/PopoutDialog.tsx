@@ -108,7 +108,7 @@ export const PopoutDialog: React.FC<PopoutDialogProps> = ({
 
   return (
     <Dialog.Root open={open} onOpenChange={handleOpenChange} modal={false}>
-      <Dialog.Portal container={container ?? undefined}>
+      <Dialog.Portal container={container ?? undefined} data-pn-portal="">
         {/* Non-modal dialogs render no library backdrop, so we use a plain
             div for the dark scrim + blur while keeping annotation toolbars
             (which portal outside the dialog) interactive. */}

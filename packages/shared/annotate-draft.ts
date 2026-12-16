@@ -137,7 +137,7 @@ export interface AnnotateDraftSessionOptions {
 }
 
 export type DocumentDraftResult =
-  | { status: 200; body: { found: true; annotations: unknown[]; globalAttachments: unknown[] } }
+  | { status: 200; body: { found: boolean; annotations: unknown[]; globalAttachments: unknown[] } }
   | { status: 200; body: { ok: true; written: number; rejected?: string[] } }
   | { status: 400 | 403 | 404 | 409; body: { found?: false; ok?: false; error: string } };
 
@@ -337,7 +337,9 @@ export function createDocumentDraftStore(options: DocumentDraftStoreOptions) {
       const resolved = resolveDocumentPath(rawPath, anyPath);
       if ("error" in resolved) return { status: resolved.status, body: { error: resolved.error } };
       const content = storedContent(resolved.path);
-      if (!content) return { status: 404, body: { found: false, error: "No draft" } };
+      // No copy is a normal answer, not an error: a 404 here made the browser
+      // log a red failed request for every file a folder session opened.
+      if (!content) return { status: 200, body: { found: false, annotations: [], globalAttachments: [] } };
       if (!settled) {
         cover(resolved.path, clientId);
         if (indexKey) {

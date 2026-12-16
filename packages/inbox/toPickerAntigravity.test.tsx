@@ -1,9 +1,9 @@
 /**
  * New message's To picker offers "New Antigravity session" only when this Inbox's launch engine says it can start it:
  * the real engine (packages/server/inbox-launch.ts with its own hosts) against the fake `agy`
- * (tests/helpers/fake-agy-launch.ts), its compose block given to the real picker. `agy` on PATH is not enough: until
- * a start is checked against a real install, the server's testing switch (PLANNOTATOR_ANTIGRAVITY_LAUNCH=1) must be
- * set too. No Inbox server starts; nothing is spawned (availability never runs agy).
+ * (tests/helpers/fake-agy-launch.ts), its compose block given to the real picker. `agy` on PATH is enough, unless the
+ * server's off switch (PLANNOTATOR_ANTIGRAVITY_LAUNCH=0) is set. No Inbox server starts; nothing is spawned
+ * (availability never runs agy).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -33,8 +33,8 @@ afterEach(() => {
   for (const undo of cleanup.splice(0).reverse()) undo();
 });
 
-/** The compose block the server sends with `agy` on PATH, the testing switch on or not. */
-async function serverBlock(switchOn: boolean) {
+/** The compose block the server sends with `agy` on PATH, the off switch set to `off` or unset. */
+async function serverBlock(off?: string) {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), 'plannotator-topicker-agy-')));
   cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
   const home = join(dir, 'home');
@@ -44,7 +44,7 @@ async function serverBlock(switchOn: boolean) {
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true } }));
   const saved = { PLANNOTATOR_DATA_DIR: process.env.PLANNOTATOR_DATA_DIR, PLANNOTATOR_ANTIGRAVITY_LAUNCH: process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH };
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
-  if (switchOn) process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH = '1';
+  if (off !== undefined) process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH = off;
   else delete process.env.PLANNOTATOR_ANTIGRAVITY_LAUNCH;
   cleanup.push(() => {
     for (const [name, value] of Object.entries(saved)) {
@@ -102,17 +102,17 @@ function render(start: Awaited<ReturnType<typeof serverBlock>>) {
 
 const antigravityRow = (el: HTMLElement) => el.querySelector('[data-compose-start="antigravity"]');
 
-test.skipIf(!hasDom)('With agy on PATH but the testing switch unset, To has no Antigravity row and the block names it nowhere', async () => {
-  const start = await serverBlock(false);
-  // As on main, where it has no host: no row, no not_ready entry (a linked machine's window never gets the new kind).
+test.skipIf(!hasDom)('With agy on PATH and the off switch set, To has no Antigravity row and the block names it nowhere', async () => {
+  const start = await serverBlock('off');
+  // As with no host: no row, no not_ready entry (a linked machine's window never gets the kind).
   expect(JSON.stringify(start.block)).not.toContain('antigravity');
   const el = render(start);
   expect(antigravityRow(el)).toBeNull();
   expect(el.textContent).not.toContain('Antigravity');
 });
 
-test.skipIf(!hasDom)('With the switch set, To offers New Antigravity session, with its mark', async () => {
-  const el = render(await serverBlock(true));
+test.skipIf(!hasDom)('With agy on PATH and no switch set, To offers New Antigravity session by default, with its mark', async () => {
+  const el = render(await serverBlock());
   expect(antigravityRow(el)?.getAttribute('aria-label')).toStartWith('New Antigravity session in harbor');
   expect(el.querySelector('[data-compose-start="antigravity"] img[src^="data:image"]')).not.toBeNull();
 });

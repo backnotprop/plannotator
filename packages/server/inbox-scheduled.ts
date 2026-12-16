@@ -268,7 +268,7 @@ export function createInboxScheduled(deps: {
     }
     if (creating || input.folder !== undefined) out.folder = await folderOf(input.folder);
     if (creating || input.agent !== undefined) {
-      // Never a kind not verified yet (COORDINATOR_WHEN_OFFERED: Antigravity), even while To offers it.
+      // Never a kind routines are not wired for (COORDINATOR_WHEN_OFFERED: Antigravity), even while To offers it.
       const notYet = (COORDINATOR_WHEN_OFFERED as readonly string[]).includes(input.agent as string);
       if (typeof input.agent !== "string" || notYet || !launch.availableFor(input.agent)) throw new InboxError("validation_error", "agent: claude-code, codex, opencode, pi, oh-my-pi or mistral-vibe.", { field: "agent" });
       out.agent = input.agent;

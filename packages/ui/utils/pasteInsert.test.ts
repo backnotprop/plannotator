@@ -176,7 +176,6 @@ test('contenteditable, code editors, email, number and opted-out fields stay nat
   expect(paste(editable, { text: 'x' }).taken).toBe(false);
   for (const html of [
     '<div class="cm-editor"><textarea></textarea></div>',
-    '<div class="xterm"><textarea class="xterm-helper-textarea"></textarea></div>',
     '<div data-native-paste><textarea></textarea></div>',
   ]) {
     document.body.innerHTML = html;

@@ -1,7 +1,7 @@
 import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { usePhoneHeadFit } from '../headFit';
 import { useInboxTypeKey } from '../inboxFont';
-import type { InboxPull, InboxPullLink, InboxPullStack } from '@plannotator/core/inbox-types';
+import { inboxPullSizeKnown, type InboxPull, type InboxPullLink, type InboxPullStack } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { RefMarkIcon } from '../board/RefMark';
@@ -179,10 +179,14 @@ export function PullLaunchpad({
                 <code className="ib-lp-base">{pr.base}</code>
               </Tip>
             </span>
-            <span className="ib-lp-size">
-              <span className="ib-add">+{formatCount(pr.additions)}</span> <span className="ib-del">−{formatCount(pr.deletions)}</span>
-            </span>
-            <span>{plural(pr.files, 'file')}</span>
+            {inboxPullSizeKnown(pr) && (
+              <>
+                <span className="ib-lp-size">
+                  <span className="ib-add">+{formatCount(pr.additions)}</span> <span className="ib-del">−{formatCount(pr.deletions)}</span>
+                </span>
+                <span>{plural(pr.files, 'file')}</span>
+              </>
+            )}
             {checks && (
               <span className="ib-lp-checks" data-checks={pr.checks}>
                 {checks}

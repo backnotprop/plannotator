@@ -1,0 +1,56 @@
+/* Settings → Prompts. Keep the link in the heading's line, apart from the editable list. */
+.ib-rules-heading, .ib-ad-meta, .ib-ad-actions, .ib-ad-find {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: var(--ib-fs-13);
+}
+.ib-rules-heading { justify-content: space-between; flex-wrap: wrap; row-gap: 0; margin-bottom: 3px; }
+.ib-rules-heading h2 { font-size: var(--ib-fs-13-5); font-weight: 600; }
+.ib-rules-heading a, .ib-ad-actions a, .ib-ad-actions button, .ib-ad-meta span {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ib-rules-heading a, .ib-ad-actions a { color: var(--primary); font-weight: 500; text-decoration: none; }
+.ib-rules-heading a { margin-block: -6px; min-height: 32px; }
+.ib-ad-empty { margin: 80px auto; text-align: center; color: var(--muted-foreground); }
+.ib-ad .ib-sgroup > h2::first-letter { text-transform: uppercase; }
+.ib-ad .ib-card { list-style: none; padding: 0 16px; }
+.ib-ad-row { padding: 14px 0 8px; }
+.ib-ad-row:not([hidden]) ~ .ib-ad-row { border-top: 1px solid var(--ib-hair); }
+.ib-ad-meta { overflow-wrap: anywhere; flex-wrap: wrap; row-gap: 4px; color: var(--muted-foreground); line-height: 20px; }
+.ib-ad-who { font-weight: 550; color: var(--foreground); }
+.ib-ad-meta time { margin-left: auto; font-size: var(--ib-fs-12); font-variant-numeric: tabular-nums; }
+.ib-ad-row p { font-size: var(--ib-fs-15); font-weight: 450; line-height: 1.45; margin: 5px 0 0; overflow-wrap: anywhere; }
+.ib-ad-actions a, .ib-ad-actions button { min-height: 32px; }
+.ib-ad-actions a { gap: 2px; }
+.ib-ad-actions button { flex: none; margin-left: auto; font-weight: 500; }
+.ib-ad-actions svg, .ib-ad-meta svg { flex: none; }
+.ib-ad-row[data-removed] p, .ib-ad-row small { color: var(--muted-foreground); }
+.ib-ad-row small { display: block; padding-bottom: 5px; font-size: var(--ib-fs-12); overflow-wrap: anywhere; }
+.ib-ad-row small[role="alert"] { color: var(--destructive); }
+.ib-ad-row[data-removed] button { color: var(--primary); }
+.ib-ad-find, .ib-ad-compose { background: var(--card); border: 1px solid var(--ib-line); border-radius: 10px; padding: 0 12px; }
+.ib-ad-find { margin-top: 18px; color: var(--muted-foreground); gap: 8px; }
+.ib-ad-find input, .ib-ad-find select, .ib-ad-compose textarea { min-width: 0; color: var(--foreground); background: transparent; font-size: var(--ib-fs-14); }
+.ib-ad-find input { flex: 1; min-height: 38px; }
+.ib-ad-find select { max-width: 45%; padding-left: 8px; border-left: 1px solid var(--ib-line); font-size: var(--ib-fs-13); }
+.ib-ad-compose { display: grid; gap: 8px; padding: 12px; margin: 4px 0 8px; }
+.ib-ad-compose textarea { resize: vertical; width: 100%; }
+.ib-ad-compose:has(textarea:focus) { border-color: var(--ring); box-shadow: 0 0 0 1px var(--ring); }
+.pn-inbox .ib-ad-compose textarea:focus-visible { outline: none; }
+.ib-ad-compose .ib-btn { justify-self: end; max-width: 100%; white-space: normal; overflow-wrap: anywhere; height: auto; }
+@media (hover: hover) {
+  .ib-rules-heading a:hover, .ib-ad-actions a:hover, .ib-ad-actions button:hover { text-decoration: underline; }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-rules-heading a, .ib-ad-actions a, .ib-ad-actions button, .ib-ad-find input, .ib-ad-find select, .ib-ad-compose .ib-btn { min-height: 44px; }
+  .ib-rules-heading a { margin-block: -8px 0; }
+  .ib-ad .ib-card { padding: 0 13px; }
+  .ib-ad-row { padding: 16px 0 3px; }
+  .ib-ad-actions { font-size: var(--ib-fs-14); }
+  .ib-ad-row p, .ib-ad-find input, .ib-ad-compose textarea { font-size: max(16px, var(--ib-fs-15)); }
+}

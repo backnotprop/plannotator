@@ -193,7 +193,7 @@ function commentRow(record: InboxSentCommentShown, file: Pick<InboxAttachment, '
  * the words they quote in it (those not found in its stored text after, as they were made); a file's, as made.
  * A message or file no longer in the thread still draws, named as its record stores it.
  */
-export function commentGroups(records: readonly InboxAnnotationRecord[], messages: readonly InboxMessageWire[], files: readonly Pick<InboxAttachment, 'id' | 'name' | 'kind'>[]): SentGroup[] {
+export function commentGroups(records: readonly InboxAnnotationRecord[], messages: readonly InboxMessageWire[], files: readonly Pick<InboxAttachment, 'id' | 'name' | 'kind'>[], nameOf: (message: InboxMessageWire) => string = (m) => messageAuthorName(m as never)): SentGroup[] {
   const order = new Map(messages.map((m, i) => [m.id, i] as const));
   const byId = new Map(messages.map((m) => [m.id, m] as const));
   const groups = new Map<string, { group: SentGroup; rank: number; records: InboxAnnotationRecord[] }>();
@@ -207,7 +207,7 @@ export function commentGroups(records: readonly InboxAnnotationRecord[], message
       const own = target?.author.kind === 'person';
       const when = whenTime(target?.created_at ?? record.message.at);
       key = `m:${record.message_id}`;
-      title = own ? `On your message, ${when}` : `On ${target ? messageAuthorName(target as never) : 'the agent'}'s message, ${when}`;
+      title = own ? `On your message, ${when}` : `On ${target ? nameOf(target) : 'the agent'}'s message, ${when}`;
       rank = (own ? 1 : 0) * 1e6 + at;
     } else {
       const file = files.find((f) => f.id === record.attachment_id);

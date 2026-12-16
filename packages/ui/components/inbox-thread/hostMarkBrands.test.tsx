@@ -33,6 +33,17 @@ describe('vendor marks in the Inbox', () => {
     expect(renderToStaticMarkup(<AuthorMark author={{ kind: 'agent', host: 'pi', session: 'pi-1', name: null }} />)).toBe(pi);
   });
 
+  // The owner pasted ChatGPT's own Dot icon (a line-drawn blob with a face) in place of the plain black dot first drawn:
+  // a line mark in the theme's colour like the other drawn marks, never a filled shape that reads as a black blot.
+  test("a ChatGPT dot shows the Dot's face as a line mark, not a filled dot", () => {
+    const html = renderToStaticMarkup(<HostMark host="cloud-dot" />);
+    expect(html).toContain('data-mark="cloud-dot"');
+    expect(html).not.toContain('<circle');
+    expect(html).not.toMatch(/fill="(?!none)/);
+    expect(html).toContain('stroke="currentColor"');
+    expect(html).not.toBe(renderToStaticMarkup(<HostMark host="cloud" />));
+  });
+
   test('a Cline agent shows the Cline bot', () => {
     const html = renderToStaticMarkup(<HostMark host="cline" />);
     for (const d of CLINE_BOT_PATHS) expect(html).toContain(`d="${d}"`);

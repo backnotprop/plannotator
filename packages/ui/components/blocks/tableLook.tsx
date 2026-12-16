@@ -36,7 +36,7 @@ const GRID: TableLook = {
   table: { className: 'min-w-full border-collapse text-sm [overflow-wrap:normal]' },
   thead: {},
   headRow: { className: 'border-b border-border' },
-  th: () => ({ className: 'px-3 py-2 text-left font-semibold text-foreground/90 bg-muted/30' }),
+  th: () => ({ className: 'px-3 py-2 text-start font-semibold text-foreground/90 bg-muted/30' }),
   tbody: {},
   row: { className: 'border-b border-border/50 hover:bg-muted/20' },
   td: () => ({ className: 'px-3 py-2 text-foreground/80' }),
@@ -110,7 +110,10 @@ function scrollLook(headers: string[], shape: TableShape, long: boolean, edges: 
       ? // A long token (a path in inline code) breaks inside the pinned cell rather than running under the next one.
         { className: '[overflow-wrap:anywhere]', style: { minWidth: '8em', maxWidth: '10em' } }
       : { className: 'whitespace-nowrap', style: { minWidth: 0 } };
-  const align = (j: number) => (numeric.has(j) ? 'text-right tabular-nums' : 'text-left');
+  // A cell aligns to its own starting side (`dir="auto"` per cell: the right for Hebrew or Arabic). The columns keep
+  // their order, so the pinned first column stays on the left (`left-0`, not `start-0`, which an RTL cell would
+  // pin to the right).
+  const align = (j: number) => (numeric.has(j) ? 'text-right tabular-nums' : 'text-start');
   const pinned = `sticky left-0 ${edges.start ? 'shadow-[8px_0_8px_-8px_rgba(0,0,0,0.28)]' : ''}`;
   const cls = (...parts: (string | false | undefined)[]) => parts.filter(Boolean).join(' ');
   // The fades sit on the frame (not in the scroller, where they would scroll away), clear of "Open table" below it.

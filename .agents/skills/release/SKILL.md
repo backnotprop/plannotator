@@ -220,21 +220,34 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    ```
    Stage only the 12 version-bumped files and `packages/inbox/feedbackSearch.data.json`. Do not stage the release notes file (it's untracked by design).
 
-2. **Push the bump, then run the heavy suites on main and wait for them.** A push to main runs only the fast tier (Test, Security), plus the Mobile contract workflow, which no release waits on. The full browser tests (Inbox window e2e) run on main only every two hours, and the Windows, Inbox Pi, Inbox Claude Code and relay suites only nightly, so start them on the bump commit by hand:
+2. **Push the bump, then run the heavy run on main and wait for it.** A push to main runs only the light tier (Test's plan, Checks, the tree-wide lane and the tests the change affects; Security). Every heavy suite (Test in full, Inbox window e2e, Browser smoke, Windows, Inbox Pi, Inbox Claude Code, Inbox login session, DAST) runs in one workflow, `heavy.yml`, on main every 3 hours, so start it on the bump commit by hand. Find the run by its commit and event, never with `--limit 1`: a new run takes a few seconds to appear, and the newest one listed may be an older run. Run this block as ONE shell command: shell variables do not carry over between separate shell calls. It prints `TAG_SHA=<sha>` only when the run passed; write that SHA down for step 3.
    ```bash
    git push origin main
-   for wf in inbox-e2e.yml windows.yml inbox-pi.yml inbox-claude-code.yml relay.yml; do gh workflow run "$wf" --ref main; done
-   # one dispatched run per workflow; check headSha is the bump commit
-   for wf in inbox-e2e.yml windows.yml inbox-pi.yml inbox-claude-code.yml relay.yml; do
-     gh run list --workflow "$wf" --branch main --event workflow_dispatch --limit 1 --json databaseId,headSha,status
+   BUMP=$(git rev-parse HEAD)   # the bump commit you just pushed
+   gh workflow run heavy.yml --ref main
+   RUN=
+   for i in $(seq 1 18); do
+     sleep 10
+     # a run of this dispatch is not finished yet; an older finished run on the same commit is not it
+     RUN=$(gh run list --workflow heavy.yml --event workflow_dispatch --commit "$BUMP" --json databaseId,status --jq '[.[] | select(.status != "completed")][0].databaseId // empty')
+     [ -n "$RUN" ] && break
    done
-   gh run watch <run-id> --exit-status   # once per run
+   if [ -z "$RUN" ]; then echo "no heavy run on $BUMP after 3 minutes: see the next point"; exit 1; fi
+   echo "heavy run $RUN on $BUMP"
+   gh run watch "$RUN" --exit-status && echo "GREEN: TAG_SHA=$BUMP" || echo "RED: heavy run $RUN failed; do not tag"
    ```
-   Do not tag until all five runs succeeded on the bump commit. If one fails, fix it on main and run them again.
+   - **No run on `$BUMP` after 3 minutes:** someone merged to main between your push and the dispatch, so the run is on a newer commit. List the latest ones with `gh run list --workflow heavy.yml --event workflow_dispatch --limit 5 --json databaseId,headSha,createdAt`, take the one created after your dispatch, and watch it (`gh run watch <id> --exit-status`). That commit contains the bump: when the run has passed, its `headSha` is `TAG_SHA`. Tag that `headSha`, never main's newer head. After a partial run (below), also check that everything from the red run to that `headSha` is still test files; if not, run the full heavy run.
+   - **Do not tag** until the run's `Heavy CI (all green)` check has passed, or the partial re-run described below has passed. Tag exactly `TAG_SHA`, the commit that run passed on, even if main has moved on since.
+   - **It failed, and the failure is flaky** (the job's log shows a known flaky spec, a runner or network error): rerun only the failed jobs with `gh run rerun <id> --failed`, then `gh run watch <id> --exit-status` again. A rerun that passes makes the run green on the same commit: `gh run view <id> --json headSha --jq .headSha` is `TAG_SHA`.
+   - **It failed for real:** its summary names the first failing job. Merge the fix to main, dispatch `heavy.yml` on main again, find that run by the new head commit (the loop above, with `BUMP=$(git rev-parse origin/main)` after `git fetch origin main`), and when it has passed, the commit it ran on is `TAG_SHA`. It contains the bump, so the release's version checks still pass.
+   - **It failed for real in one lane (exactly one failed job), and the fix changes only test files** (the owner, asked on 2026-12-14 "When a full run fails in one lane and the fix touches only test files, may I re-run just that lane and release?", answered "Yes"): re-run only that lane's suite, not the whole run. Merge the fix to main, check that nothing else landed since the red run (`git diff --name-only --no-renames <red run's headSha> origin/main` lists only `*.test.ts`, `*.test.tsx` or `*.spec.ts` files; nothing under `scripts/` or `.github/`, no manifest or lockfile; a file under `tests/` also needs the full heavy run today, because some code may load files there at run time), then run the loop above with `BUMP=$(git rev-parse origin/main)` and the dispatch line `gh workflow run heavy.yml --ref main -f lanes="<the failed job, as the run names it, e.g. Test / Unit tests (unit-4)>"`. That partial run runs the whole suite of the named job; its check is `Heavy CI (partial run)`. When it has passed, its commit is `TAG_SHA`. The `heavy-gate` job accepts it only when all of these hold. The nearest earlier commit with a finished full heavy run on main is the base commit, and the newest such run on it failed in exactly that one job (no other job failed, was cancelled or skipped). Every heavy run on any commit from the base commit to `TAG_SHA` counts, on any branch or tag, full or partial, however old. None of those runs was cancelled. None has a failed job other than that one job, and none on `TAG_SHA` has a failed job at all. If one of them is still going, the gate waits for it. Every change since the base commit is a test file that no product code imports. A heavy run on `TAG_SHA`, on main or on the tag, passed every job of that suite. Two or more failed jobs, even in one suite, need the full heavy run. A typo in `lanes` leaves a failed pick job on that commit, and then only a full heavy run helps. A scheduled full run may start on that commit meanwhile: the gate waits for it, and any failure in it refuses. An old cancelled or red run on one of those commits also refuses. If the gate refuses, its log says why: run the full heavy run on the tag.
+   - The release workflow enforces this: its `heavy-gate` job refuses to attest, release or publish unless a heavy run passed on the tagged commit, or the test-only re-run above passed on it. It waits up to an hour for a heavy run on that commit that is still going (for the test-only re-run, on any commit from the base commit to it). If the tag is on a commit with no green heavy run and main has moved on, run the heavy run on the tag itself: `gh workflow run heavy.yml --ref vX.Y.Z`. When its `Heavy CI (all green)` check has passed, choose "Re-run failed jobs" on the release run.
 
-3. **Create and push the tag:**
+   - **Have the relay proof run on `TAG_SHA`.** It checks the Apple push body byte for byte, the phone path end to end, the Muse page's steps and the Android push. It runs outside this repository, daily against main, so its daily run may not have seen `TAG_SHA`. The lead starts it by hand on `TAG_SHA`, and the tag waits until it is green.
+
+3. **Create and push the tag** on the commit the green heavy run ran on:
    ```bash
-   git tag vX.Y.Z
+   git tag vX.Y.Z <TAG_SHA>   # the SHA step 2 printed after GREEN
    git push origin vX.Y.Z
    ```
    The `v*` tag push triggers the release pipeline (`.github/workflows/release.yml`).
@@ -251,7 +264,7 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    - Generates SLSA build provenance attestations for all 12 binaries via `actions/attest-build-provenance` (signed through Sigstore, recorded in Rekor)
    - Uses the separate official `actions/attest` SBOM path to bind the CycloneDX predicate to all 12 binaries and the `@plannotator/opencode`, `@plannotator/pi-extension`, `@plannotator/dsh`, `@plannotator/cline` and `@plannotator/openclaw` tarballs through the same GitHub OIDC/Sigstore service. This is an inventory attestation, not a replacement for SLSA or npm provenance
    - Creates the GitHub Release with all binaries, SHA256 sidecars, the versioned CycloneDX SBOM, and its SHA256 sidecar attached
-   - Publishes `@plannotator/opencode` and `@plannotator/pi-extension` to npm with provenance, then the gated `@plannotator/dsh` and `@plannotator/cline` tarballs, and `@plannotator/openclaw` last; the `@plannotator/dsh` and `@plannotator/openclaw` steps are allowed to fail until their trusted publishing is set up (a failure there shows as a warning; check it with `npm view`)
+   - Publishes `@plannotator/opencode` and `@plannotator/pi-extension` to npm with provenance, then the gated `@plannotator/dsh` and `@plannotator/cline` tarballs, and `@plannotator/openclaw` last; the `@plannotator/dsh` and `@plannotator/openclaw` steps are allowed to fail until their trusted publishing is set up (a failure there shows as a warning; check it with `npm view`). Each step goes through `scripts/npm-publish-once.sh`: it skips a version npm already has and retries a Sigstore transparency log error (`TLOG_CREATE_ENTRY_ERROR`) once, after checking the version did not land anyway. So when `npm-publish` fails halfway, "Re-run failed jobs" finishes it: it skips what went out and publishes the rest with provenance
 
    **SBOM scope:** the public document is a release-wide Syft inventory of the monorepo's locked build inputs and dependencies. It is deliberately not described as exact binary runtime contents. Coverage testing found that Bun standalone executables hide bundled JavaScript dependency metadata from Syft. The OpenCode tarball is similarly opaque; the Pi tarball exposes only a partial view through nested package-lock files. The scope and limitations are also embedded in the CycloneDX metadata.
 
@@ -266,10 +279,10 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    gh run view <run-id> --log
    ```
    Verify:
-   - All jobs pass, including `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish`
+   - All jobs pass, including `heavy-gate`, `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish`
    - `release-security-evidence` records the Syft/Grype versions, active database schema/build/checksum/update status, all Grype matches, and an `ACCEPT` policy decision
    - The GitHub Release was created with all binary artifacts, SHA256 sidecars, the versioned `plannotator-X.Y.Z-release-sbom.cdx.json`, and its `.sha256` sidecar
-   - npm packages published successfully (check with `npm view @plannotator/opencode version`, `npm view @plannotator/dsh version`, `npm view @plannotator/cline version`, `npm view @plannotator/openclaw version` and `npm view @plannotator/pi-extension version`)
+   - npm packages published successfully (check with `npm view @plannotator/opencode version`, `npm view @plannotator/dsh version`, `npm view @plannotator/cline version`, `npm view @plannotator/openclaw version` and `npm view @plannotator/pi-extension version`). If `npm-publish` failed, "Re-run failed jobs" before publishing anything by hand
 
    A pull request proves generation, schema/sentinel validation, database policy, Grype evaluation, least-privilege job wiring, and all report artifacts. GitHub OIDC issuance, publication to the artifact-attestation service, and final release-asset publication only run for a real eligible `v*` tag. For the first release after this control lands, complete this bounded tag-only verification before calling the rollout complete:
 
@@ -305,6 +318,18 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
    gh release edit vX.Y.Z --notes-file RELEASE_NOTES_v<VERSION>.md
    ```
 
+### Publishing by hand
+
+The tag pipeline publishes only `@plannotator/opencode` and `@plannotator/pi-extension` (and `@plannotator/dsh`, `@plannotator/cline`, `@plannotator/openclaw` once their npm trusted publisher is set up; until then their publish step fails with E404). `@plannotator/core`, `@plannotator/diagrams`, `@plannotator/ui` and `@plannotator/references` are never published by CI.
+
+The owner publishes all of these with one command, in their own terminal, from inside any clone on any branch, even one that does not contain the script:
+
+```bash
+git fetch origin && bash <(git show origin/main:scripts/publish-by-hand.sh)
+```
+
+Never type `npm publish` in a package folder: a folder can be at an old version. The script refuses unless the remote is github.com/backnotprop/plannotator (`--remote <name>` names another remote with that URL). It fetches it and builds in a fresh temporary checkout of origin's newest release tag `vX.Y.Z` (guides.show is deployed at release tags only, so the viewer that core pins there is live; `--ref` names another tag, branch or commit that origin has, such as `origin/main` once guides.show is deployed for it; dsh, cline and openclaw always come from origin's tag of their version, and go out without the pipeline's provenance and security gate until their trusted publisher is set up), skips what npm has, refuses a version lower than npm's, checks exact sibling pins, the guides.show viewer pin before core and `check:sibling-deps`, then publishes in order (core, diagrams, ui, references, dsh, cline, openclaw). npm asks for one browser check per package. The packages go out one right after the other, with no wait for npm to serve each; a failed publish does not stop the rest, except the packages that pin it exactly, which it skips; at the end it lists what did and did not go out and exits non-zero. It is safe to run again. `--dry-run` builds and checks everything and publishes nothing; agents run only `--dry-run`.
+
 ---
 
 ## Checklist
@@ -313,7 +338,7 @@ Before tagging, verify:
 - [ ] All 12 version files bumped consistently, `.github/plugin/marketplace.json` included (`bun run check:release-version` passes)
 - [ ] `bun scripts/feedback-search-index.ts` run, and `packages/inbox/feedbackSearch.data.json` in the release commit
 - [ ] The published-package floor guard is green (`bun test tests/published-package-floors.test.ts`), and no `engines.node`/`npm`/`opencode`/`vscode`/`bun`, `os`, `cpu`, `libc` or host peer was added or changed on a published package without an `ALLOWED` entry the owner signed off (`engines.vscode` is pinned at `^1.85.0`: a raise stops updates for Cursor, Windsurf and older VS Code). npm silently installs an older version for anyone whose runtime misses such a field: 0.28.32's Pi Node floor kept older-Node users on 0.28.31
-- [ ] Sibling dependencies resolve: `bun run check:sibling-deps @plannotator/opencode @plannotator/pi-extension` passes (it reads npm). When `@plannotator/core` and `@plannotator/ui` ship, publish core before ui, and run it with every package going out (`bun run check:sibling-deps @plannotator/core @plannotator/ui`): ui pins an exact core, and a ui published first fails to install with ETARGET
+- [ ] Sibling dependencies resolve: `bun run check:sibling-deps @plannotator/opencode @plannotator/pi-extension` passes (it reads npm). When `@plannotator/core` and `@plannotator/ui` ship, the owner runs `scripts/publish-by-hand.sh` (see "Publishing by hand"): it publishes core before ui and runs this check with every package going out; ui pins an exact core, and a ui published first fails to install with ETARGET
 - [ ] Never `npm deprecate` the current `latest`: npm then picks the newest non-deprecated version for bare and range installs, so everyone silently stays behind. Ship a new version instead
 - [ ] Never reuse a version number once its bump commit is on `main`, even if the tag or publish failed: Claude Code caches plugins by version string, so a second build under the same number never reaches users who fetched the first. Bump again
 - [ ] Release notes drafted and reviewed
@@ -326,17 +351,18 @@ Before tagging, verify:
 - [ ] `bun run build:openclaw` succeeded
 - [ ] `bun run build:pi` succeeded (or pi-specific build step)
 - [ ] Version bump committed
-- [ ] Inbox window e2e, Windows, Inbox Pi, Inbox Claude Code and relay dispatched on main (`gh workflow run`) and green on the bump commit
+- [ ] `heavy.yml` dispatched on main (`gh workflow run heavy.yml --ref main`), its run found by commit (step 2), its `Heavy CI (all green)` check green (or, after a fix that changes only test files, the partial re-run of the one failed lane's suite green, step 2), and the tag on exactly the commit that run passed on (the release's `heavy-gate` job checks it again)
 - [ ] Pi parity gate passed (imports, vendor.sh, dry-run pack)
 - [ ] No stale build artifacts (clean builds, no cache issues — run `bun install` first if dependencies changed)
 - [ ] The PR-safe `release-security` job generated a schema-valid, sentinel-complete SBOM and accepted the Grype policy with a fresh database
 - [ ] No scanner binary, database, generated SBOM/report, credential, or `DO_NOT_COMMIT` content is staged
 - [ ] For the first SBOM-enabled release, the canonical Mintlify install/verification page contains the README's SBOM scope, policy, checksum, SLSA, and CycloneDX commands (do not edit the deprecated Astro docs instead)
 - [ ] If `scripts/install.sh` (or `install.ps1` / `install.cmd`) changed since the last release, the owner syncs it to S3 by hand so `https://plannotator.ai/install.sh` serves the new copy. Safe updates (from 0.28.33) depend on it: an update checks the binary against the checksums Plannotator fetched only when plannotator.ai serves an `install.sh` that reads `PLANNOTATOR_EXPECTED_SHA256`. Until it does, updates still work exactly as before (an older script ignores the variable), but without that check. Confirm with `curl -fsSL https://plannotator.ai/install.sh | grep -c PLANNOTATOR_EXPECTED_SHA256` (non-zero).
+- [ ] If `USAGE_SCHEMA_VERSIONS` in `packages/core/usage-metrics.ts` changed since the last release, the telemetry Worker is deployed from main before the tag is pushed (owner only: `apps/telemetry/README.md`, "Report versions" and "To deploy"). A Worker that does not know the new version answers `400`, and the Inbox's usage reports wait (at most 7 days) until it is deployed.
 - [ ] The release publishes `plannotator-darwin-arm64.sha256`, `plannotator-darwin-x64.sha256`, `plannotator-linux-arm64.sha256` and `plannotator-linux-x64.sha256` under exactly these names, with the binaries. Never rename, merge (for example into one `checksums.txt`), drop or delay them: every binary from 0.28.33 on downloads these names before it updates, and fails to update without its own (`packages/server/update-prepare.ts` `candidateAssets`; guarded by `update-prepare.test.ts`).
 
 After tagging, verify:
-- [ ] Release workflow completed with `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish` green (if `viewer-pin-live` failed: deploy guides.show on the tag, then "Re-run failed jobs")
+- [ ] Release workflow completed with `heavy-gate`, `release-security`, `viewer-pin-live`, `attest`, `release`, and `npm-publish` green (if `viewer-pin-live` failed: deploy guides.show on the tag, then "Re-run failed jobs")
 - [ ] GitHub Release created with all binaries, sidecars, SBOM, and SBOM sidecar
 - [ ] One native binary passes both the explicit SLSA and CycloneDX predicate checks pinned to the tag and signer workflow
 - [ ] Downloaded SBOM checksum passes and canonical JSON matches the attested predicate

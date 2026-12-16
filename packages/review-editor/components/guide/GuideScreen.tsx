@@ -17,7 +17,7 @@ import { ReviewGuideHost } from './ReviewGuideHost';
 import { GuideGlobalCommentPopover } from './GuideGlobalCommentPopover';
 import { useGuideProseRenderer } from './GuideProseComments';
 import type { GuideGlobalComment, GuideGlobalComments } from '@plannotator/guide-viewer/host';
-import type { CodeAnnotation } from '@plannotator/ui/types';
+import type { CodeAnnotation, ImageAttachment } from '@plannotator/ui/types';
 import type { GuideProseComment } from '../../reviewDecision';
 import { GuideExportButton } from './GuideExportButton';
 import { GuideDiffControls, nextGuideCollapseAll, type GuideCollapseAll } from './GuideDiffControls';
@@ -50,9 +50,10 @@ interface GuideScreenProps {
   viewedReady: boolean;
   /** Commit a global comment (the review's `scope: 'general'` comment, the
    *  sidebar's "+ Global comment" handler); `prose`: one made on words of the
-   *  guide's prose. Absent: the guide shows its global comments without the
-   *  button, and its prose takes no new comment (a decision is in flight or went). */
-  onAddGlobalComment?: (text: string, prose?: GuideProseComment) => boolean | void;
+   *  guide's prose; `images`: the pictures attached. Absent: the guide shows its
+   *  global comments without the button, and its prose takes no new comment (a
+   *  decision is in flight or went). */
+  onAddGlobalComment?: (text: string, prose?: GuideProseComment, images?: ImageAttachment[]) => boolean | void;
   /** A global comment chosen in the guide's list: the sidebar shows it. */
   onShowGlobalComment?: (id: string) => void;
   /** Where the top bar holds the guide's diff controls (GuideDiffControls).
@@ -66,9 +67,10 @@ interface GuideScreenProps {
   away?: boolean;
 }
 
-/** A `scope: 'general'` comment as the guide's Global comments list shows it, with the quote of one made on its prose. */
+/** A `scope: 'general'` comment as the guide's Global comments list shows it, with the quote of one made on its prose;
+ *  a comment of pictures only shows their names. */
 function toGuideGlobalComment(a: CodeAnnotation): GuideGlobalComment {
-  return { id: a.id, text: a.text ?? '', ...(a.guideProse ? { quote: a.guideProse.originalText } : {}) };
+  return { id: a.id, text: a.text || (a.images ?? []).map((image) => image.name).join(', '), ...(a.guideProse ? { quote: a.guideProse.originalText } : {}) };
 }
 
 /**
@@ -512,7 +514,7 @@ function ActiveGuide({
         <GuideGlobalCommentPopover
           anchorEl={globalAnchor}
           jobId={jobId}
-          onAdd={onAddGlobalComment}
+          onAdd={(text, images) => onAddGlobalComment(text, undefined, images)}
           onClose={() => setGlobalAnchor(null)}
         />
       )}

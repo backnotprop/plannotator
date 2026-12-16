@@ -51,6 +51,7 @@ import {
 	inboxRegistryFileOf,
 	InboxWake,
 } from "./generated/inbox/agent-link.ts";
+import { runPiInboxAsk } from "./inbox-ask.ts";
 import { inboxAgentTool, inboxAgentWords, inboxOffCarriesAcrossClear, INBOX_OFF_AGENT_TEXT, INBOX_ON_AGENT_TEXT, type InboxAgentWords, type InboxReplyCommand } from "./generated/inbox/connection.ts";
 import { isInboxSessionOff, setInboxSessionOff } from "./generated/inbox/session-off.ts";
 import { inboxStartedOff, onInboxStartOffChange, readInboxStartOff } from "./generated/inbox/session-start-off.ts";
@@ -72,6 +73,7 @@ function readOnDiskVersion(): string | null {
 	return value;
 }
 import { PI_INBOX_BRIEFING_CUSTOM_TYPE, PI_INBOX_REMINDER_CUSTOM_TYPE } from "./pi-session-bridge.ts";
+import type { SessionBridge } from "./generated/ai/session-bridge.ts";
 
 /**
  * The Inbox reminder's custom message (INBOX_REMINDER_TEXT, `display: false`),
@@ -103,6 +105,8 @@ function onInboxSessionChange(pi: InboxPi, update: (event: unknown, ctx: Extensi
 export interface PiInboxOptions {
 	/** An "Ask this session" question is running (the session bridge hub). */
 	isAskActive: () => boolean;
+	/** The session's "Ask this session" bridge (the hub's), which answers the Inbox's side questions too. */
+	askBridge?: (ctx: ExtensionContext) => SessionBridge;
 	/**
 	 * Whether the "Plannotator was updated" note may be shown for `version` now
 	 * (auto-reload.ts: once per version, and never while Pi will reload by itself).
@@ -511,6 +515,8 @@ export function registerPiInbox(
 	connection: InboxAgentConnection,
 	options: PiInboxOptions & { reminder: string | null; reminderNow?: () => string | null; words?: InboxAgentWords },
 ): void {
+	/** When this session's context last started fresh: this process's start, then each compaction (INBOX_CONTEXT_SINCE_POLL_FIELD). */
+	let contextSince = new Date().toISOString();
 	const spec = inboxAgentTool(connection.tools, { words: options.words ?? inboxAgentWords(null) });
 	const ohMyPi = detectPiHost(pi) === "oh-my-pi";
 	if (!spec) return;
@@ -574,8 +580,13 @@ export function registerPiInbox(
 	/** How many times Oh My Pi dropped each reply's message before a turn (`dropped` in `send`). */
 	const laterTries = new Map<string, number>();
 	const prompts = new PiTerminalPrompts();
+	/** How a wake's first line ends, from its id on: the reply's own, or, for several that go in as one turn, the newest one's. */
+	const wakeEnds = (text: string): string => {
+		const firstLine = text.split("\n", 1)[0]!;
+		return firstLine.slice(Math.max(firstLine.lastIndexOf("("), 0));
+	};
 	/** The wake waiting to show up as a user message in the session. */
-	let waiting: { id: string; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
+	let waiting: { id: string; ends: string; resolve: () => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> } | null = null;
 
 	const endWaiting = (error?: Error) => {
 		const entry = waiting;
@@ -611,7 +622,7 @@ export function registerPiInbox(
 				if (deliverAs === "steer" && current && isCtxAlive(current)) takeOutOfEditor(current, text);
 				endWaiting(new Error("the message did not reach the session"));
 			};
-			waiting = { id: command.id, resolve, reject, timer: setTimeout(watchdog, DELIVERY_WATCHDOG_MS) };
+			waiting = { id: command.id, ends: wakeEnds(text), resolve, reject, timer: setTimeout(watchdog, DELIVERY_WATCHDOG_MS) };
 			const failed = (error: unknown) => {
 				if (waiting?.id === command.id) endWaiting(error instanceof Error ? error : new Error(String(error)));
 			};
@@ -646,8 +657,20 @@ export function registerPiInbox(
 			return settleEvents && runOpen;
 		},
 		deliver: (text: string, command: InboxReplyCommand) => send(text, command, "followUp"),
+		contextSince: () => contextSince,
 		// Send now while a run is going: a steer, which Pi puts into the run after its current tool calls.
 		steer: (text: string, command: InboxReplyCommand) => send(text, command, "steer"),
+		// The Inbox's side questions (inbox-ask.ts): this session's "Ask this session" bridge, which holds a
+		// question while a run goes (the Inbox shows it waiting for the turn) and never steers it in.
+		...(options.askBridge
+			? {
+					ask: async (bridge: { baseUrl: string; token: string; signal: AbortSignal }) => {
+						const current = ctx;
+						if (!current || !isCtxAlive(current)) return;
+						await runPiInboxAsk(options.askBridge!(current), options.isAskActive, bridge);
+					},
+				}
+			: {}),
 		notify: (message: string) => {
 			try {
 				ctx?.ui.notify(message, "warning");
@@ -686,6 +709,18 @@ export function registerPiInbox(
 				return null;
 			}
 		},
+		// Whose limit the session uses up, for the Usage page: Pi's provider, and signed in or a key (never the key).
+		// Oh My Pi's registry is its own, so it says nothing.
+		...(ohMyPi
+			? {}
+			: {
+					runsOn: () => {
+						const current = ctx;
+						const model = current && isCtxAlive(current) ? current.model : undefined;
+						if (!current || !model) return null;
+						return { provider: model.provider, name: current.modelRegistry.getProviderDisplayName(model.provider), signed_in: current.modelRegistry.isUsingOAuth(model) };
+					},
+				}),
 		// The session's name, only if someone named it. Asked on every poll, so a later name replaces it.
 		// "" says it has none; null says Pi cannot tell now (a stale ctx, a throw), and the last word stands.
 		label: () => {
@@ -811,6 +846,7 @@ export function registerPiInbox(
 	};
 	pi.on("session_compact", () => {
 		toldOff = false;
+		contextSince = new Date().toISOString();
 	});
 	const reminderOf = piReminderFollower(pi, ohMyPi ? "oh-my-pi" : "pi", options.reminder, options.reminderNow);
 	if (!(options.reminder || ohMyPi)) pi.on("before_agent_start", async (_event, agentCtx: ExtensionContext) => offMessage(agentCtx));
@@ -872,7 +908,7 @@ export function registerPiInbox(
 		const message = event?.message as { role?: string; content?: unknown } | undefined;
 		if (message?.role !== "user" || !waiting) return;
 		const firstLine = userText(message).split("\n", 1)[0] ?? "";
-		if (firstLine.startsWith("Plannotator Inbox: ") && firstLine.endsWith(`(${waiting.id})`)) {
+		if (firstLine.startsWith("Plannotator Inbox: ") && firstLine.endsWith(waiting.ends)) {
 			laterTries.delete(waiting.id);
 			endWaiting();
 		}

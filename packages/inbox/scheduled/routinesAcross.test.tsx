@@ -114,7 +114,7 @@ test.skipIf(!hasDom)("Routines turned on and off in a window with no linked comp
   const host = document.createElement('div');
   document.body.appendChild(host);
   root = createRoot(host);
-  // As the window does: a hook of its own right after (App.tsx's next is usePlansOn's effect).
+  // As the window does: a hook of its own right after (App.tsx's next is useGridOn's effect).
   function Window({ on }: { on: boolean }) {
     const offered = useScheduledOn({ scheduled_threads: { on } });
     useEffect(() => {}, [offered]);

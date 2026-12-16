@@ -65,7 +65,7 @@ import { basename, join } from "node:path";
 import { INBOX_ANTIGRAVITY_HOST, isAntigravityConversationId } from "@plannotator/core/inbox-types";
 import { childEnv } from "@plannotator/shared/child-env";
 import { agyHandoverFields } from "@plannotator/shared/inbox/debug-log";
-import type { InboxPlace } from "@plannotator/shared/inbox/connection";
+import type { InboxSessionPlace } from "@plannotator/shared/inbox/connection";
 import { checkAntigravityLinkFile, readAntigravityLinkFile, type AntigravityHandover, type AntigravityLinkFileOptions, type AntigravityLinkFileRefusal } from "./inbox-antigravity-link-file";
 
 export type { AntigravityHandover };
@@ -598,7 +598,7 @@ export function antigravityHandoverAdmit(parts: {
     wakes(host: unknown, session: unknown, meta: unknown): Promise<boolean>;
     whyNotFound?(session: string): "no_client" | "absent" | "refused" | "unreachable" | null;
   };
-  live: { seenWakeOnly(session: string, host: string, projectPath: unknown, said?: { place?: InboxPlace | null }): Promise<void> };
+  live: { seenWakeOnly(session: string, host: string, projectPath: unknown, said?: { place?: InboxSessionPlace | null }): Promise<void> };
   names?: { refresh(session: string): Promise<void> };
 }): (handover: AntigravityHandover) => Promise<boolean | AntigravityHandoverWhy> {
   return async (handover) => {

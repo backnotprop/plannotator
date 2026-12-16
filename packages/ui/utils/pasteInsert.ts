@@ -31,15 +31,15 @@
  * attach), one that carries files (paste-to-attach keeps working; the
  * browser inserts the text beside them), an empty one, a field that is
  * read-only or disabled, one that is not focused, one mid IME composition,
- * contenteditable and code editors (CodeMirror, Pierre's editor, the agent
- * terminal's helper textarea), and a field marked `data-native-paste`.
+ * contenteditable and code editors (CodeMirror, Pierre's editor),
+ * and a field marked `data-native-paste`.
  */
 
 /** Input types the page can insert into with a caret (email and number have no selection API). */
 const TEXT_INPUT_TYPES = new Set(['text', 'search', 'url', 'tel', 'password']);
 
 /** Editors that read the paste themselves through a hidden textarea or own their own model. */
-const NATIVE_PASTE = '[data-native-paste], .xterm, .cm-editor, .monaco-editor';
+const NATIVE_PASTE = '[data-native-paste], .cm-editor, .monaco-editor';
 
 export type PlainTextField = HTMLTextAreaElement | HTMLInputElement;
 

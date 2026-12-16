@@ -5,7 +5,7 @@
  */
 
 import type React from 'react';
-import { ClaudeIcon, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
+import { CHATGPT_DOT_FACE_PATH, ClaudeIcon, DEVIN_D_PATH, ClineIcon, CodexIcon, CursorIcon, GrokBotIcon, HermesAgentIcon, MuseIcon, OpenCodeIcon, PiIcon, T3Icon, VibeIcon } from '../icons/AgentIcons';
 import { ANTIGRAVITY_MARK_DATA_URI } from '../icons/antigravityMark';
 import { OPENCLAW_MARK_DATA_URI } from '../icons/openclawMark';
 import { OH_MY_PI_MARK_DATA_URI } from '../icons/ohMyPiMark';
@@ -15,6 +15,11 @@ import { inboxMarkHost } from '@plannotator/core/agents';
 const PATHS = {
   inbox:
     'M2.25 13.5h3.86a2.25 2.25 0 0 1 2.012 1.244l.256.512a2.25 2.25 0 0 0 2.013 1.244h3.218a2.25 2.25 0 0 0 2.013-1.244l.256-.512a2.25 2.25 0 0 1 2.013-1.244h3.859m-19.5.338V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18v-4.162c0-.224-.034-.447-.1-.661L19.24 5.338a2.25 2.25 0 0 0-2.15-1.588H6.911a2.25 2.25 0 0 0-2.15 1.588L2.35 13.177a2.25 2.25 0 0 0-.1.661Z',
+  // Super threads (the sidebar group; the owner's pick, 2026-12-08): the Inbox tray with its top off and a small bolt
+  // above it, an event landing in the Inbox. The tray is `inbox`'s own lip, walls and floor, so the two read as a family.
+  superThreads:
+    'M14.1 1.6 9.2 5.75h5.6L9.9 9.9M2.25 10.5V18a2.25 2.25 0 0 0 2.25 2.25h15A2.25 2.25 0 0 0 21.75 18V10.5M2.25 13.5h3.86a2.25 2.25 0 0 1 2.012 1.244l.256.512a2.25 2.25 0 0 0 2.013 1.244h3.218a2.25 2.25 0 0 0 2.013-1.244l.256-.512a2.25 2.25 0 0 1 2.013-1.244h3.859',
+  gauge: 'M4 18a10 10 0 1 1 16 0 M12 14l5-6 M4 18h16',
   settings:
     'M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75',
   // Light and dark (Heroicons outline): sun, moon, and computer-desktop for "Match system".
@@ -98,11 +103,7 @@ const PATHS = {
   pen: 'm16.862 4.487 1.687-1.688a1.875 1.875 0 1 1 2.652 2.652L6.832 19.82a4.5 4.5 0 0 1-1.897 1.13l-2.685.8.8-2.685a4.5 4.5 0 0 1 1.13-1.897L16.863 4.487Zm0 0L19.5 7.125',
   cube: 'm21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9',
   chevL: 'M15.75 19.5 8.25 12l7.5-7.5',
-  // Full screen's toolbar (approval "inbox-one-fullscreen"): » Hide tools (Heroicons chevron-double-right) and the pin that keeps it out (Lucide's pin, as the record draws it).
-  chevsR: 'm5.25 4.5 7.5 7.5-7.5 7.5m6-15 7.5 7.5-7.5 7.5',
-  // The full-screen composer (approval "inbox-fullscreen-composer"): its minimize, the same double chevron turned toward the foot, and its pill's way back.
-  chevsD: 'm4.5 5.25 7.5 7.5 7.5-7.5m-15 6 7.5 7.5 7.5-7.5',
-  chevsU: 'm4.5 18.75 7.5-7.5 7.5 7.5m-15-6 7.5-7.5 7.5 7.5',
+  // Full screen's toolbar (approval "inbox-one-fullscreen"): the pin that keeps it out (Lucide's pin, as the record draws it).
   pin: 'M12 17v5M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z',
   // Replaced questions (Heroicons outline): arrow-turn-down-right, warning, arrow-down.
   turnDown: 'm16.49 12 3.75 3.75m0 0-3.75 3.75m3.75-3.75H3.74V4.499',
@@ -246,6 +247,18 @@ export function Icon({ name, size, className }: { name: IconName; size?: number;
   );
 }
 
+/**
+ * IconBook, outline 16 px, of Pierre's icons 2.0 beta (Apache-2.0, https://github.com/pierrecomputer/pierre), colours
+ * through currentColor: a plan card's mark (plan-card/PlanCardView.tsx), on its band and its full plan's tile.
+ */
+export function PlanBookGlyph({ size = 16 }: { size?: number }) {
+  return (
+    <svg viewBox="0 0 16 16" width={size} height={size} fill="none" aria-hidden="true" focusable="false" data-plan-book="">
+      <path fill="currentColor" d="M12.5 0.375C13.3975 0.375 14.125 1.10254 14.125 2V11C14.125 11.6621 13.7283 12.2302 13.1602 12.4834C13.0631 12.5675 12.9688 12.6453 12.8818 12.7139C12.6484 12.8978 12.5 13.1814 12.5 13.5C12.5 13.8768 12.7087 14.2045 13.0166 14.375H13.5C13.8452 14.375 14.125 14.6548 14.125 15C14.125 15.3452 13.8452 15.625 13.5 15.625H4C2.82639 15.625 1.875 14.6736 1.875 13.5V3C1.875 1.55025 3.05025 0.375 4.5 0.375H12.5ZM4 12.625C3.51675 12.625 3.125 13.0168 3.125 13.5C3.125 13.9832 3.51675 14.375 4 14.375H11.7041C11.5749 14.1104 11.5 13.8143 11.5 13.5C11.5 13.1862 11.5724 12.8892 11.7012 12.625H4ZM4.5 1.625C3.74061 1.625 3.125 2.24061 3.125 3V11.5645C3.39199 11.4436 3.68785 11.375 4 11.375H4.5V1.625ZM5.5 11.375H12.5C12.7071 11.375 12.875 11.2071 12.875 11V2C12.875 1.79289 12.7071 1.625 12.5 1.625H5.5V11.375Z" />
+    </svg>
+  );
+}
+
 /** Monochrome tab glyphs for the harness picker (the record's, in the muted colour). */
 const TAB_GLYPHS: Partial<Record<string, string>> = {
   cursor: 'M12 2.5 20.5 7.25v9.5L12 21.5 3.5 16.75v-9.5Z M12 12l8.5-4.75 M12 12v9.5 M12 12 3.5 7.25',
@@ -254,6 +267,8 @@ const TAB_GLYPHS: Partial<Record<string, string>> = {
   // Qwen Code: its hexagon around a turned triangle, three bands as one pinwheel.
   qwen: 'M12 2.5 20.23 7.25v9.5L12 21.5 3.77 16.75v-9.5Z M8.97 10.25h6.06L12 15.5Z M8.97 10.25 12 2.5 M15.03 10.25l5.2 6.5 M12 15.5l-8.23 1.25',
   zed: 'M4 4h16v16H4Z M8 8.5h8l-8 7h8',
+  // Grok Build: the plain letter G its host mark draws (ownMark `grok`).
+  grok: 'M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6',
   // DeepSeek Harness: a plain letter D over a wave, drawn here (no brand asset in the repo).
   dsh: 'M6 4h5a7 7 0 0 1 0 14H6Z M3 21c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0',
   // Cline: its bot head (the rounded head with a bump on top, pointed sides, two upright eyes), traced from Cline's
@@ -277,6 +292,10 @@ export function TabGlyph({ harness }: { harness: string }) {
     </svg>
   );
 }
+
+/** Conductor's own mark (conductor.build), for an agent the Inbox started in Conductor's cloud and for its account. */
+export const CONDUCTOR_MARK_DATA_URI =
+  'data:image/png;base64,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';
 
 /** A host's own mark (a brand mark ui carries, or the glyph drawn here for it), or null when it has none. */
 function ownMark(host: string | null | undefined): React.ReactNode | null {
@@ -313,6 +332,9 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return <CursorIcon />;
     case 't3':
       return <T3Icon />;
+    case 'conductor':
+      // An agent in Conductor's cloud: Conductor's mark, in its own colours in every theme.
+      return <img src={CONDUCTOR_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} data-mark="conductor" />;
     case 'antigravity':
       // Its own colours in every theme, an image like Codex's (the artwork's mask and filters keep their ids to itself).
       return <img src={ANTIGRAVITY_MARK_DATA_URI} alt="" aria-hidden="true" draggable={false} />;
@@ -320,6 +342,14 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M2.25 15a4.5 4.5 0 0 0 4.5 4.5H18a3.75 3.75 0 0 0 1.332-7.257 3 3 0 0 0-3.758-3.848 5.25 5.25 0 0 0-10.233 2.33A4.502 4.502 0 0 0 2.25 15Z" />
+        </svg>
+      );
+    case 'cloud-dot':
+      // A ChatGPT dot: its face (a soft scalloped blob with two closed, smiling eyes), drawn here as a line mark from the
+      // icon ChatGPT shows beside a Dot (no brand asset in the repo). The attributes are the fallback outside `.ib-mk`.
+      return (
+        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-dot" fill="none" stroke="currentColor" strokeWidth={1.6} strokeLinecap="round" strokeLinejoin="round">
+          <path d={CHATGPT_DOT_FACE_PATH} />
         </svg>
       );
     case 'cloud-hermes':
@@ -340,6 +370,13 @@ function ownMark(host: string | null | undefined): React.ReactNode | null {
       return (
         <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false">
           <path d="M17.6 8.4A6.6 6.6 0 1 0 18.6 12H12.6" />
+        </svg>
+      );
+    case 'cloud-devin':
+      // Devin in the cloud: a plain letter D, drawn here (no brand asset in the repo).
+      return (
+        <svg className="ib-glyph" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-mark="cloud-devin">
+          <path d={DEVIN_D_PATH} />
         </svg>
       );
     default:

@@ -1,13 +1,13 @@
+@import "./chatBox.css";
 /*
  * The `coordinator` switch's screen (packages/inbox/coordinator/; docs/agent-guides/inbox-coordinator.md): the list of
  * its threads beside its chat, its pieces in the chat, its page, its sidebar entry. Existing tokens only, so light and
  * dark follow the theme. A linked or hovered line steps its background (never an outline); a pointed line takes the
  * list's own fading fill (`ib-rws-flash-a/b`, inbox.css); reduced motion: a plain brief background step.
  */
-/* Beside the coordinator's list the Inbox list steps aside, drawn and hidden as full screen keeps it (inbox.css
-   `data-thread-full`): J/K still read its order; the sidebar stays. */
-.pn-inbox .ib-main:has(> :is(.ib-co-side, .ib-co-page)) { position: relative; }
-.pn-inbox .ib-main:has(> :is(.ib-co-side, .ib-co-page)) > .ib-listcol { position: absolute; inset: 0; visibility: hidden; }
+/* Park just the chat in its original DOM position. No layout or paint of the offscreen
+   transcript, and no detach/reinsert of all its articles when the route comes back. */
+.pn-inbox .ib-main > [data-co-chat][inert] { display: none; }
 .ib-co-side {
   --co-step: color-mix(in oklch, var(--muted) 75%, transparent);
   --co-amber: var(--ib-st-amber, var(--warning));
@@ -15,59 +15,104 @@
   flex: none; width: 452px; min-width: 0; min-height: 0; display: flex; flex-direction: column;
   background: var(--card); color: var(--foreground); font-size: var(--ib-fs-13, 13px);
 }
-/* A pane like the others (inbox.css `.ib-main > .ib-pane`): the same card, and a header the chat's own height
-   (`.ib-phead`, 46 px with its hairline), so both headers share one row. */
-.ib-main > .ib-co-side { border-radius: var(--ib-pane-r); box-shadow: var(--ib-pane-shadow); overflow: hidden; }
-/* The Inbox's rightmost pane runs to the window's edge with square right corners (inbox.css): the list does the same. */
-.ib-main > .ib-co-side:last-child { border-top-right-radius: 0; border-bottom-right-radius: 0; }
-.ib-co-sidehead { flex: none; display: flex; align-items: center; gap: 8px; height: 46px; padding: 0 16px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+/* The standalone list keeps its own header. The dock uses the tab strip instead. */
+.ib-main > .ib-co-side { overflow: hidden; }
+.ib-co-sidehead { flex: none; display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 16px; }
 .ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ib-co-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; }
-.ib-co-group + .ib-co-group { margin-top: 10px; }
+/* Changing a group's own margin disables scroll anchoring for its rows when a group appears above it. */
+.ib-co-group + .ib-co-group > .ib-co-gh { margin-top: 10px; }
 /* Holding no thread: one quiet line, in the group headings' place (the Board lane's `ib-lane-empty`). */
 .ib-co-empty { margin: 0; padding: 8px 8px 4px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
-.ib-co-group ul { list-style: none; margin: 0; padding: 0; }
+:is(.ib-co-group, .ib-co-asks) ul { list-style: none; margin: 0; padding: 0; }
+/* The rows a long list leaves out (VisibleRows.tsx): never what the browser holds the scroll to. */
+.ib-co-gap { overflow-anchor: none; }
 
-.ib-co-row {
-  display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; min-height: 32px; padding: 0 8px;
-  border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit;
+.ib-co-snoozed { display: inline-flex; color: var(--muted-foreground); flex: none; }
+.ib-co-group[data-co-fold] { border-top: 1px solid var(--ib-hair); padding-top: 3px; }
+.ib-co-group[data-co-fold] .ib-co-gh { padding: 0; }
+.ib-co-group[data-co-fold] + .ib-co-group[data-co-fold] > .ib-co-gh,
+.ib-co-group[data-co-fold] + .ib-co-asks { margin-top: 0; }
+.ib-co-fold {
+  display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 6px;
+  font: inherit; color: var(--foreground); background: none; width: 100%; min-height: 38px; cursor: pointer;
 }
-.ib-co-row:has(.ib-co-l2) { padding-block: 5px; }
-.ib-co-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
-.ib-co-l1 > .ib-co-mark { margin-right: 2px; }
-/* Only when a line must give way: the status line goes first, cut after a whole word (one clamped line breaks only
-   where text may wrap); the name keeps its room up to 70% of the line. */
-.ib-co-name { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.ib-co-status {
-  flex: 0 1 auto; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px);
-  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; line-clamp: 1; overflow: hidden; overflow-wrap: normal; line-height: 22px; max-height: 22px;
-}
-.ib-co-row[data-co-group="needs_you"] .ib-co-status { color: var(--co-amber); }
-.ib-co-row[data-co-group="stuck"] .ib-co-status { color: var(--co-red); }
-/* The row's end: the agent mark and the step count, two fixed columns on the row's right edge. */
-.ib-co-agent { margin-left: auto; flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; }
-.ib-co-agent .ib-mk { transform: scale(0.82); }
-.ib-co-steps { flex: none; width: 22px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
-.ib-co-l2 { padding-left: 24px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-co-fold:hover, .ib-co-fold:focus-visible { background: var(--ib-sel); }
+.ib-co-fold svg { color: var(--muted-foreground); }
+.ib-co-group[data-co-fold] ul { padding-bottom: 7px; }
+/* In the Threads panel a folding group (Done, Quiet) sits with Working and In review (the person, 2026-12-14): no line
+   above it, its heading their size, weight, color and left edge, no chevron before it. It starts folded; a press on the
+   heading opens it, and a small chevron after the count shows while pointed at or focused (on a touch screen, while open). */
+.ib-co-side .ib-co-group[data-co-fold] { border-top: 0; padding-top: 0; }
+.ib-co-side .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
+.ib-co-side .ib-co-fold:hover { background: none; }
+.ib-co-fold-ic { display: inline-flex; vertical-align: -1px; margin-inline-start: 4px; opacity: 0; color: var(--muted-foreground); }
+.ib-co-fold:is(:hover, :focus-visible) .ib-co-fold-ic { opacity: 1; }
+@media (hover: none) { .ib-co-fold[aria-expanded="true"] .ib-co-fold-ic { opacity: 1; } }
+@media (prefers-reduced-motion: no-preference) { .ib-co-fold-ic { transition: opacity 120ms ease-out; } }
 
-/* The state marks: 16 px, one column. */
-.ib-co-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--muted-foreground); }
-.ib-co-mark[data-co-mark="stuck"] { color: var(--co-red, var(--destructive)); }
-.ib-co-mark[data-co-mark="shipped"] { color: var(--success); }
-.ib-co-mark[data-co-mark="working"], .ib-co-mark[data-co-mark="idle"] { color: var(--primary); }
-.ib-co-ring { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid color-mix(in oklch, currentColor 30%, transparent); border-top-color: currentColor; }
-.ib-co-mark[data-co-mark="idle"] .ib-co-ring { border-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
-@media (prefers-reduced-motion: no-preference) {
-  .ib-co-mark[data-co-mark="working"] .ib-co-ring { animation: ib-run-spin 1.4s linear infinite; }
+/* Asks read as the worker rows above (the person, 2026-12-14): the heading as Working's (a fold button, as Done's), each
+   row one line at a worker row's height, indent and size, cut with an ellipsis, its icon saying its state. */
+.ib-co-asks { margin-top: 10px; border-top: 1px solid var(--ib-hair); padding-top: 3px; }
+.ib-co-asks .ib-co-gh { padding: 0; display: flex; align-items: center; }
+.ib-co-asks .ib-co-fold { display: block; min-height: 0; padding: 8px 8px 4px; color: inherit; text-align: start; }
+.ib-co-asks .ib-co-fold:hover { background: none; }
+.ib-co-askrow {
+  display: flex; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 8px; text-align: left;
+  font: inherit; border: 0; border-radius: 6px; color: var(--foreground); background: none; cursor: pointer;
 }
-/* The Inbox's question bubble alone in the state column: centred in it, not on an icon's corner. */
-.ib-co-ask { position: relative; width: 16px; height: 16px; isolation: isolate; }
-.ib-co-ask > .ib-rxm { right: auto !important; bottom: auto !important; left: 50%; top: 50%; translate: -50% -50%; }
+.ib-co-askrow:is(:hover, [data-selected]) { background: var(--co-step, var(--ib-sel)); }
+.ib-co-askrow:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-askrow > .pn-space-icon { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
+.ib-co-askrow[data-state="in-progress"] > .pn-space-icon { color: var(--primary); }
+.ib-co-askrow[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
+.ib-co-askrow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-askrow { min-height: 44px; }
+  .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
+}
 
-/* Linked both ways (coordinatorFocus.ts): a background step. Pointed at: the list's fading fill. */
-:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):is(:hover, [data-co-hover]) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+/* An ask's tooltip: its whole name, then the coordinator's details as they were written, scrolling once they are long. */
+.ib-co-asktip { width: max-content; max-width: min(420px, calc(100vw - 2rem)); max-height: min(60vh, 520px, calc(var(--available-height, 100vh) - 16px)); overflow-y: auto; overscroll-behavior: contain; white-space: normal; overflow-wrap: anywhere; line-height: 1.45; padding: 2px 0; }
+.ib-co-asktip-name { font-weight: 600; }
+.ib-co-asktip-text { margin-top: 4px; white-space: pre-wrap; }
+
+/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks. Pointing at a
+   row changes that row alone, here in CSS (the person, 2026-12-15). */
+.ib-co-askn {
+  flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
+  font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
+}
+/* Align with the workers' agent column. The last activity fits in their steps column. */
+.ib-co-askrow > .ib-co-agent:last-child { margin-inline-end: 42px; }
+.ib-co-askrow [data-co-moved] {
+  flex: none; min-width: 34px; white-space: nowrap; color: var(--muted-foreground); text-align: end;
+  font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums;
+}
+.ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
+.ib-co-ask-stuck + .ib-co-agent { margin-inline-start: 0; }
+.pn-inbox .ib-co-asks [data-co-stuck-asks] { flex: none; white-space: nowrap; padding: 0 8px; }
+.pn-inbox .ib-co-asks .ib-co-btn[data-co-stuck-asks] { color: var(--co-amber); }
+.pn-inbox .ib-co-asks [data-co-stuck-asks][aria-pressed="true"] { background: var(--ib-sel); color: var(--foreground); }
+@media (max-width: 767px), (pointer: coarse) {
+  .pn-inbox .ib-co-asks [data-co-stuck-asks] { height: 44px; }
+}
+
+/* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
+.pn-inbox [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) [data-message-article].ib-q-target {
+  box-shadow: none; outline: 0;
+}
+[data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) .ib-q-target .ib-body {
+  --co-ask-fill: color-mix(in oklch, var(--primary) 14%, transparent);
+  background: var(--co-ask-fill); box-shadow: 0 0 0 6px var(--co-ask-fill); border-radius: 3px;
+}
+
+/* A row's own look (`.ib-co-row`, its marks, its drop-down) is in inbox.css, "Worker rows": threads draw it too. */
+
+/* Under the mouse: a background step. Pointed at by the coordinator (coordinatorFocus.ts): the list's fading fill. */
+:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):hover { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 :is(.ib-co-row, .ib-co-tline, .ib-co-since-l):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 @media (prefers-reduced-motion: no-preference) {
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="a"] { animation: ib-rws-flash-a 1.6s ease-out; }
@@ -77,100 +122,51 @@
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point] { background: color-mix(in oklch, var(--primary) 16%, transparent); }
 }
 
-/* Its face (CoordinatorPresence.tsx): its agent's face, no tile, at 48, 30 or 20 px; the working arc round it while a
+/* Its face (CoordinatorPresence.tsx): no tile, at 30 or 20 px; the working arc round it while a
    pass runs (the Inbox's own arc motion, rexMark.css `rex-working`; still under reduced motion). */
 .ib-co-face { --f: 20px; position: relative; flex: none; display: inline-grid; place-items: center; width: var(--f); height: var(--f); }
 /* Its agent's status mark (z-index 6) stays inside the face's own stacking, under the pane's sticky bars. */
 .ib-co-face:has(> .ib-rxm) { isolation: isolate; }
-.ib-co-face[data-size="48"] { --f: 48px; }
-.ib-co-face[data-size="30"] { --f: 30px; }
+.ib-co-face[data-size="30"] { --f: 32px; }
+.ib-co-face[data-size="20"] { --f: 22px; }
+.ib-co-totman { width: 100%; height: 100%; }
+.ib-sb-sheet-in .ib-co-face[data-size="20"] { --f: 26px; }
 .ib-co-face > .ib-mk { width: var(--f); height: var(--f); background: none; }
 .ib-co-face > .ib-mk > :is(svg, img) { width: 100%; height: 100%; object-fit: contain; }
 .ib-co-face > .ib-mk:not(.ib-face) > svg { width: 70%; height: 70%; }
 .pn-inbox .ib-co-face > .am { --am: var(--f); }
 .pn-inbox .ib-co-face > .am :is(.am-plain, .am-tile) > :is(.ib-mk, .ib-mk > svg, .ib-mk > img) { width: 34px; height: 34px; }
-.ib-co-arc { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 72 300; transform: rotate(-60deg); pointer-events: none; }
+.ib-co-arc { position: absolute; inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); fill: none; stroke: var(--primary); stroke-width: 3; stroke-linecap: round; stroke-dasharray: 72 300; rotate: -60deg; pointer-events: none; }
 .ib-co-face[data-size="30"] .ib-co-arc { inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); stroke-width: 4; }
 .ib-co-face[data-size="20"] .ib-co-arc { inset: -3px; width: calc(100% + 6px); height: calc(100% + 6px); stroke-width: 5; }
+/* Its agent works: a bolder ring on a quiet track, clear of the face, readable at a glance and while still. */
+.ib-co-face .ib-co-arc[data-co-working] { inset: -5px; width: calc(100% + 10px); height: calc(100% + 10px); overflow: visible; stroke-width: 7; stroke-dasharray: 100 300; }
+.ib-co-arc-track { stroke: var(--ib-st-track); stroke-dasharray: none; }
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-arc { animation: rex-working 1900ms linear infinite; }
 }
 
-/* Its state: an icon and a few words, quiet. */
-.ib-co-state { display: inline-flex; align-items: baseline; gap: 6px; flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-weight: 400; white-space: nowrap; }
-/* The icon centred on the words; the words keep the line's baseline (the name's, beside it). */
-.ib-co-state > :is(svg, .ib-co-ring) { align-self: center; }
-.ib-co-state .ib-co-ring { color: var(--primary); }
-@media (prefers-reduced-motion: no-preference) {
-  .ib-co-state[data-co-state="checking"] .ib-co-ring { animation: ib-run-spin 1.4s linear infinite; }
-}
-
-/* In the chat: its presence above the messages. The face in its own column; the name, the greeting and the "since you
-   were last here" lines share the text column's left edge. */
-.ib-co-pres { --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 16px; margin: 4px 0 14px; padding-bottom: 14px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); font-size: var(--ib-fs-13, 13px); }
-.ib-co-pres > .ib-co-face { grid-column: 1; grid-row: 1 / span 3; align-self: start; margin-top: 1px; }
-.ib-co-pres > :not(.ib-co-face) { grid-column: 2; }
-.ib-co-pres-l1 { display: flex; align-items: baseline; gap: 10px; min-width: 0; height: 24px; }
-.pn-inbox .ib-co-pres-name { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-17, 17px); line-height: 24px; font-weight: 650; letter-spacing: -0.012em; }
-.ib-co-pres-l1 .ib-co-state { margin-left: auto; }
-.pn-inbox .ib-co-greet { margin: 0; font-size: var(--ib-fs-14, 14px); line-height: 22px; color: var(--muted-foreground); }
-.ib-co-greet b { color: var(--foreground); font-weight: 550; }
-.ib-co-pres-lines { margin-top: 7px; }
-
-/* In the header once the presence has gone up: face, name, a rule, the state, in the title's place. */
-/* Centred in the bar, as the title is; the name and the state in equal 20 px line boxes, so their baselines sit level. */
-.ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 0 8px; }
+/* Persistent identity in the chat header. */
+.ib-co-head { order: -1; flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0 8px; }
 .ib-co-head-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-14-5, 14.5px); line-height: 20px; font-weight: 600; letter-spacing: -0.006em; }
-.ib-co-head .ib-co-state { align-items: center; padding-left: 12px; border-left: 1px solid var(--ib-hair); height: 20px; line-height: 20px; }
+/* Off a phone the name is in the title's type (`.ib-phead h2.ib-phsubj`): the name and the state on one baseline, the face centred. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .ib-co-head { align-items: baseline; }
+  .ib-co-head > .ib-co-face { align-self: center; }
+  .ib-co-head-name { font-size: var(--ib-fs-20, 20px); line-height: 26px; font-weight: 650; letter-spacing: -0.01em; }
+}
 /* The title stays in the page, hidden to the eye only (the .ib-sr technique): it is the pane's h2 and the focus target
    (and stays visible to a screen reader when a phone's tight header would hide its subject: this is the subject then).
    While it is being renamed (its field, `data-renaming`) the header does not swap at all: the title shows, not this. */
 .ib-phead:has(> .ib-co-head):not(:has(> .ib-phsubj[data-renaming])) > .ib-phsubj { position: absolute; width: 1px; height: 1px; padding: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; visibility: visible; }
 .ib-phead:has(> .ib-phsubj[data-renaming]) > .ib-co-head { display: none; }
 
-.ib-co-since-l { margin: 0 -6px; padding: 2px 6px; display: flex; align-items: center; gap: 8px; border-radius: 6px; line-height: 1.45; }
-.ib-co-since-t { flex: 1; min-width: 0; }
-/* The person's ×: always in the line's box at its end (so the text never moves or wraps when it shows), shown while the
-   line is pointed at or focused; a touch screen or a phone always shows it, its target 44 px wide by its own line's
-   whole height: there a line keeps 5 px above and below its text (one line about 29 px; a wrapped one grows by its
-   lines), so the lines stay compact and one line's target meets the next's without covering it, and the × sits 10 px
-   further in, a gutter the text wraps before (8 gap + 10 + 20 + the line's 6 px end padding = 44), so a tap on the
-   words never clears. "Clear" there stands 8 px below the last line, 28 px tall, its target reaching 8 px above and
-   below (44 px) without touching that line's. */
-.pn-inbox .ib-co-x {
-  flex: none; align-self: flex-start; display: inline-flex; align-items: center; justify-content: center;
-  width: 20px; height: 1.45em; margin-inline-start: 4px; padding: 0; border: 0; border-radius: 4px; background: none;
-  color: var(--muted-foreground); cursor: pointer; opacity: 0;
-}
-.ib-co-pres-lines[data-co-touch] .ib-co-since-l { position: relative; padding-block: 5px; }
-.pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-x { margin-inline-start: 10px; }
-.pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-x::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 44px; }
-.pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-clearall { position: relative; height: 28px; margin-top: 8px; }
-.pn-inbox .ib-co-pres-lines[data-co-touch] .ib-co-clearall::after { content: ""; position: absolute; inset: -8px 0; }
+.ib-co-since-l { margin: 0 -6px; padding: 1px 6px; display: flex; align-items: flex-start; gap: 8px; border-radius: 6px; line-height: 1.45; }
+.pn-inbox .ib-co-since-t { flex: 1; min-width: 0; margin: 0; line-height: inherit; color: inherit; }
+.pn-inbox .ib-co-since-t [data-rich-list-level] { margin-block: 0; }
 @media (pointer: coarse) {
   .ib-co-since-l { position: relative; padding-block: 5px; }
-  .pn-inbox .ib-co-x { margin-inline-start: 10px; }
-  .pn-inbox .ib-co-x::after { content: ""; position: absolute; top: 0; bottom: 0; inset-inline-end: 0; width: 44px; }
-  .pn-inbox .ib-co-pres-lines .ib-co-clearall { position: relative; height: 28px; margin-top: 8px; }
-  .pn-inbox .ib-co-pres-lines .ib-co-clearall::after { content: ""; position: absolute; inset: -8px 0; }
 }
-.pn-inbox .ib-co-x:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
-.pn-inbox .ib-co-x:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
-/* Keyboard focus only: after a pointer's press, focus moves on to the next line's × without showing it. */
-.ib-co-since-l:is(:hover, :has(:focus-visible)) > .ib-co-x, .ib-co-pres-lines[data-co-touch] .ib-co-x { opacity: 1; }
-@media (hover: none) { .pn-inbox .ib-co-x { opacity: 1; } }
-@media (prefers-reduced-motion: no-preference) { .pn-inbox .ib-co-x { transition: opacity 120ms ease-out; } }
-/* "Clear" after the last line, its text on the lines' left edge. */
-.pn-inbox .ib-co-clearall {
-  display: inline-flex; align-items: center; height: 22px; margin: 4px -6px 0; padding: 0 6px; border: 0; border-radius: 6px; background: none;
-  color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px); cursor: pointer;
-}
-.pn-inbox .ib-co-clearall:hover { color: var(--foreground); background: var(--muted); }
-.pn-inbox .ib-co-clearall:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.ib-co-pres:focus { outline: none; }
-.ib-co-pres:focus-visible { outline: 2px solid var(--ring); outline-offset: 4px; border-radius: 8px; }
-.ib-co-dot { flex: none; width: 16px; height: 16px; display: inline-flex; align-items: center; justify-content: center; }
-.ib-co-dot::before { content: ""; width: 4px; height: 4px; border-radius: 50%; background: var(--muted-foreground); }
 .pn-inbox .ib-co-link { display: inline; padding: 0; border: 0; background: none; color: var(--primary); font: inherit; font-weight: 550; cursor: pointer; }
 .pn-inbox .ib-co-link:hover { text-decoration: underline; }
 
@@ -185,29 +181,37 @@
 .ib-co-elbow { flex: none; width: 12px; height: 15px; margin: -9px 2px 0 6px; border-left: 1.5px solid var(--border); border-bottom: 1.5px solid var(--border); border-bottom-left-radius: 5px; }
 .ib-co-tline .ib-mk { transform: scale(0.82); }
 .ib-co-tname { color: var(--primary); font-weight: 550; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-tstate { font-weight: 550; }
+.ib-co-tstate { flex: none; white-space: nowrap; font-weight: 550; }
 .ib-co-tstate[data-co-group="needs_you"] { color: var(--co-amber); }
 .ib-co-tstate[data-co-group="stuck"] { color: var(--co-red); }
-.ib-co-tstatus { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-tstatus::before { content: "· "; }
-.ib-co-tsteps { margin-left: auto; flex: none; display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
 .ib-co-card { padding-left: 28px; max-width: 560px; }
 
-/* A flagged question: the question and the person's two answers on the first line, the reason muted beneath the
-   question on its left edge (at most two lines). Both are cut after a whole word when short of room. */
-.ib-co-flag {
-  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; grid-template-areas: "ic q acts" ". why ."; align-items: center;
-  column-gap: 10px; row-gap: 2px; padding: 5px 4px 5px 2px; font-size: var(--ib-fs-13, 13px);
-}
 .ib-co-loose { margin: -6px 0 12px; }
-.ib-co-flagic { grid-area: ic; color: var(--muted-foreground); }
-.ib-co-flagq { display: contents; }
-.ib-co-flagt, .ib-co-flagwhy { min-width: 0; display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; white-space: normal; overflow-wrap: normal; }
-.ib-co-flagt { grid-area: q; -webkit-line-clamp: 1; line-clamp: 1; }
-.ib-co-flagwhy { grid-area: why; color: var(--muted-foreground); -webkit-line-clamp: 2; line-clamp: 2; }
-.ib-co-flagwhy:empty { display: none; }
-.ib-co-flagacts { grid-area: acts; display: inline-flex; gap: 4px; }
-.ib-co-flagdone { grid-area: acts; color: var(--muted-foreground); }
+
+/* No second frame around the worker's own card. */
+.ib-co-pu { min-width: 0; margin: 8px 0 4px; }
+.ib-co-pu-who { display: flex; align-items: center; gap: 7px; margin: 0 0 6px 2px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-pu-who .ib-mk { transform: scale(0.82); }
+.ib-co-pu-card { min-width: 0; max-width: 640px; }
+.ib-co-pu-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding-left: 2px; }
+.ib-co-pu-to { min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); overflow-wrap: anywhere; }
+.ib-co-pu-fold {
+  display: flex; align-items: center; gap: 8px; width: 100%; max-width: 640px; min-height: 40px; padding: 6px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
+}
+.ib-co-pu-skipped { display: flex; align-items: center; gap: 10px; max-width: 640px; }
+.ib-co-pu-skipped .ib-co-pu-fold { flex: 1 1 auto; min-width: 0; }
+.ib-co-pu-skipped .ib-co-link { flex: none; font-size: var(--ib-fs-13, 13px); }
+.ib-co-pu-fold:hover { background: var(--muted); }
+.ib-co-pu-fold .ib-mk { flex: none; transform: scale(0.82); }
+.ib-co-pu-q { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-pu-a { min-width: 0; flex: 0 1 auto; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-pu-at { flex: none; margin-left: auto; color: var(--muted-foreground); white-space: nowrap; }
+.ib-co-pu-chev { flex: none; color: var(--muted-foreground); }
+@media (max-width: 640px) {
+  .ib-co-pu-fold, .ib-co-pu-skipped .ib-co-link { min-height: 44px; }
+  .pn-inbox .ib-co-pu-foot .ib-btn { min-height: 44px; }
+}
 
 /* Buttons: the Inbox's quiet ones. */
 .pn-inbox .ib-co-btn {
@@ -220,60 +224,164 @@
 .pn-inbox .ib-co-btn.ib-co-primary { border-color: var(--foreground); background: var(--foreground); color: var(--background); }
 .pn-inbox .ib-co-btn:disabled { opacity: 0.6; cursor: default; }
 
-/* The sidebar entry: its face in the icon's place; two or more under a quiet "Coordinators" heading (not a fold). */
+/* The coordinator portrait occupies the row icon’s place. */
 .ib-co-navname { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-co-nav .ib-co-navn { margin-left: auto; }
 .ib-co-nav > .ib-co-face { margin: 0 -2px; }
 /* Its own session not running while something needs it: the warning icon before its count ("Not running" its Tip). */
 .ib-co-navdown { margin-left: auto; display: inline-flex; align-items: center; flex: none; }
 /* Above `.ib-nav .ib-ic` and `.ib-nav.ib-on .ib-ic` (inbox.css): the warning colour in the plain and the selected row. */
 .ib-co-nav .ib-co-navdown > svg.ib-ic { color: var(--warning); }
-.ib-co-nav .ib-co-navdown + .ib-co-navn { margin-left: 0; }
-/* The same at the top of its chat, in the run line's look, above its presence. */
+/* The restart action stays visible at the top of the chat. */
 .ib-co-down { margin: 2px 0 14px; color: var(--foreground); }
-.pn-inbox h3.ib-co-sec { margin-bottom: 0; line-height: inherit; letter-spacing: normal; }
-.pn-inbox .ib-co-sec:hover { background: none; color: var(--muted-foreground); }
-/* New coordinator's "+" (NewCoordinatorPlus) at the end of the "Coordinators" heading, or of the one coordinator's
-   entry: a project row's "+" (inbox.css `.ib-pplus`), shown while the row is pointed at or focused, always where
-   nothing can hover. The heading and the entry are drawn as they are. With a mouse, as a project row's ⋯ (inbox.css
-   `.ib-projrow`), the "+" shows in the count's place and the count gives way for the eye only (it stays in the
-   entry's accessible name); here the count keeps its width while hidden, so the name never moves or re-truncates.
-   With no count the row makes room as a project row does. Where nothing can hover, and on a phone, the "+" is always
-   shown after the count, its place kept.
-   Each entry's "…" (CoordinatorNavMore.tsx) is a project row's ⋯ (inbox.css `.ib-pmore`) on the same rules, in the
-   count's place; the one entry that also carries the "+" (`data-plus`) has it before the "…", as a project row's "+"
-   sits before its ⋯. There the name keeps clear of that second place at rest too (`margin-right` on the name), so
-   with a count it never moves or re-truncates when both show; the warning icon gives way with the count. While its
-   menu is open (`data-menu`) the row stays as when pointed at, with a project row's open-menu fill. */
-.ib-co-plusrow { position: relative; }
-.pn-inbox .ib-pplus.ib-co-plus, .pn-inbox .ib-pmore.ib-co-more { right: 4px; }
-.pn-inbox .ib-co-navrow[data-plus] .ib-pplus.ib-co-plus { right: 29px; }
-.ib-co-plusrow:is(:hover, :has(:focus-visible), [data-menu]) :is(.ib-co-plus, .ib-co-more) { opacity: 1; }
+/* A row's menu takes the count's place on hover. On touch it has its own space. */
+.ib-co-navrow { position: relative; }
+.pn-inbox .ib-pmore.ib-co-more { right: 4px; }
+.ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) .ib-co-more { opacity: 1; }
 .ib-co-navrow[data-menu] > .ib-co-nav:not(.ib-on) { background: var(--ib-side-menu); }
 .ib-co-navrow[data-menu] .ib-co-more { color: var(--foreground); }
 @media (hover: hover) and (min-width: 768px) {
-  .ib-co-navrow[data-plus] .ib-co-navname { margin-right: 25px; }
-  .ib-co-plusrow:is(:hover, :has(:focus-visible), [data-menu]) .ib-co-navn, .ib-co-navrow[data-plus]:is(:hover, :has(:focus-visible), [data-menu]) .ib-co-navdown { opacity: 0; }
-  .ib-co-plusrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 32px; }
-  .ib-co-navrow[data-plus]:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav:not(:has(.ib-co-navn)) { padding-right: 33px; }
+  .ib-co-navrow:is(:hover, :has(:focus-visible), [data-menu]) > .ib-co-nav { padding-right: 32px; }
 }
 @media (hover: none) {
-  .pn-inbox .ib-co-plusrow :is(.ib-co-plus, .ib-co-more) { opacity: 1; }
-  .ib-co-plusrow > .ib-co-nav { padding-right: 32px; }
-  .ib-co-navrow[data-plus] > .ib-co-nav { padding-right: 58px; }
+  .pn-inbox .ib-co-navrow .ib-co-more { opacity: 1; }
+  .ib-co-navrow > .ib-co-nav { padding-right: 32px; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .ib-pplus.ib-co-plus, .pn-inbox .ib-pmore.ib-co-more { right: 0; opacity: 1; }
-  .pn-inbox .ib-co-navrow[data-plus] .ib-pplus.ib-co-plus { right: 44px; }
-  .ib-co-plusrow > .ib-co-nav { padding-right: 48px; }
-  .ib-co-navrow[data-plus] > .ib-co-nav { padding-right: 92px; }
+  .pn-inbox .ib-pmore.ib-co-more { right: 0; opacity: 1; }
+  .ib-co-navrow > .ib-co-nav { padding-right: 48px; }
 }
 
-/* A phone: the list behind a toggle above the messages. */
-.ib-co-phone { margin: 0 0 12px; display: grid; gap: 8px; }
-.ib-co-phone .ib-co-side { width: auto; background: none; }
-.ib-co-phone .ib-co-sidehead { display: none; }
-.ib-co-phone .ib-co-scroll { padding: 0; overflow: visible; }
+/* A narrow dock replaces only its own chat. Keep the chat mounted with its draft and reading position. */
+.ib-co-dock {
+  flex: none; display: flex; flex-direction: column; position: relative; width: min(var(--co-dock-user-w, 480px), calc(100% - 480px));
+  min-width: 0; min-height: 0; overflow: hidden; background: var(--card);
+  border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
+}
+.ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
+/* Threads and an open file each keep their own width (CoordinatorDockEdge.tsx): the panel eases between them. */
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-dock[data-co-ease] { transition: width 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+}
+/* Beside the chat the panel has the Inbox sidebar's resize edge (CoordinatorDockEdge.tsx): the dragged width, never
+   leaving the chat less than its 480 px. The edge sits on the panel's left border, its grab area inside the panel. */
+.ib-co-dockedge { position: absolute; top: 0; bottom: 0; left: 0; z-index: 12; display: flex; }
+.ib-co-dockedge .ib-handle-hit { left: 0; right: -10px; }
+.ib-co-dockedge .ib-handle-track { left: 0; right: -3px; pointer-events: none; }
+.ib-co-dock[hidden], .ib-co-panel[hidden] { display: none; }
+.pn-inbox [data-co-chat][inert] { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.ib-co-panel { display: flex; flex: 1; min-width: 0; min-height: 0; overflow: hidden; }
+.ib-co-panel > .ib-co-side { flex: 1; width: auto; }
+.ib-co-panel .ib-co-sidehead { display: none; }
+.ib-co-navtoggle { order: -2; }
+[data-co-chat] .ib-phead > .ib-pback { order: -3; }
+[data-co-chat] .ib-phead > .ib-pback + .ib-vsep { order: -3; }
+[data-co-chat] .ib-phead > [data-phone-back] { width: 44px; padding: 0; justify-content: center; }
+[data-co-chat] [data-phone-back] .ib-pback-l, .ib-co-worker [data-phone-back] { display: none; }
+.pn-inbox .ib-phead .ib-co-show > .ib-artbtn-n.ib-co-needed { color: var(--ib-st-amber, var(--warning)); font-weight: 700; }
+/* A phone's bar is one row of 44 px icon buttons (the person, 2026-12-14): each count rides its icon's corner, inside the
+   button, as off a phone (inbox.css "Number on the corner"), so every button is as wide as the next, and hiding a count
+   (headFit.ts `count`) would free no room: it stays. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  [data-co-chat] .ib-phead { --ib-cnt-ground: var(--card); }
+  .pn-inbox [data-co-chat] .ib-phead > .ib-iconbtn { margin-left: 0; }
+  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn { --ib-cnt-ring: var(--ib-cnt-ground); width: auto; min-width: 44px; padding: 0 3px 0 13.5px; gap: 0; justify-content: flex-start; }
+  .pn-inbox [data-co-chat] .ib-phead .ib-iconbtn.ib-artbtn[aria-pressed="true"] { --ib-cnt-ring: color-mix(in srgb, var(--primary) 12%, var(--ib-cnt-ground)); }
+  .pn-inbox [data-co-chat] .ib-phead .ib-artbtn > .ib-artbtn-n { display: block; flex: none; align-self: flex-start; margin: 9px 0 0 -3.5px; font-size: var(--ib-fs-11, 11px); line-height: 12px; font-weight: 700; white-space: nowrap; paint-order: stroke fill; -webkit-text-stroke: 3px var(--ib-cnt-ring); pointer-events: none; }
+}
+.pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: 52px; border-bottom: 1px solid var(--ib-hair); }
+@container style(--pn-window-controls-height) {
+  .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: var(--ib-host-head-h, 46px); }
+}
+.ib-co-tabs { flex: none; display: flex; align-items: center; gap: 4px; min-width: 0; padding: 0 8px; }
+.ib-co-tabs > .ib-co-btn { flex: none; }
+.ib-co-tabs .ib-co-n { color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
+.pn-inbox .ib-co-tabs .ib-co-wide {
+  flex: none; display: inline-flex; align-items: center; justify-content: center; width: 30px; height: 30px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); cursor: pointer;
+}
+.pn-inbox .ib-co-tabs .ib-co-wide:hover { background: var(--muted); color: var(--foreground); }
+
+.ib-co-tools-slot:empty { display: none; }
+.ib-co-tools-slot { flex: none; }
+.pn-inbox .ib-phead[data-worker-tools] {
+  position: static; flex: none; height: auto; min-height: 32px; padding: 0; gap: 2px;
+  border: 0; background: transparent;
+}
+.ib-co-location { display: inline-flex; align-items: center; color: var(--muted-foreground); }
+.ib-co-location .ib-co-agent { margin: 0; }
+
+/* The picker replaces sideways scrolling. Reserve the close target before fitting each name. */
+.ib-co-tabs .pn-space-tabs { overflow: clip; mask-image: none; }
+.ib-co-tabs .pn-space-tab:has(.pn-space-tab-open > [hidden]) { display: none; }
+/* Share spare width evenly. A long neighbour must never push another name
+   or its close target past the edge of the strip. */
+.ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; max-width: 100%; }
+.ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:has([data-tab-detail]) { flex-shrink: 0; max-width: min(160px, 100%); }
+.ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
+.ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
+.ib-co-tabs .pn-space-tab-name:has(> span + span) { display: flex; }
+.ib-co-tabs .pn-space-tab-name > span:first-child:not(:last-child) { overflow: hidden; text-overflow: ellipsis; }
+.ib-co-tabs .pn-space-tab-name > span + span { flex: none; max-width: 100%; white-space: pre; overflow: hidden; text-overflow: ellipsis; }
+.pn-inbox .ib-co-tabs .ib-co-pick { flex: none; justify-content: center; gap: 2px; margin: 0; height: 30px; font-variant-numeric: tabular-nums; }
+.ib-pm[data-summary] { max-height: min(65dvh, var(--available-height, 65dvh)); overflow-y: auto; overscroll-behavior: contain; }
+.ib-pm-pos:not([data-phone]) .ib-pm[data-summary] { width: min(360px, 100vw - 32px); }
+.pn-inbox .ib-pm[data-summary] .ib-pmi { height: auto; min-height: 34px; padding-block: 7px; white-space: normal; overflow-wrap: anywhere; }
+.ib-pm[data-summary] .ib-pmi > :not(.ib-co-pickl) { flex: none; }
+@container (max-width: 450px) {
+  .ib-co-tabs .pn-space-tab .ib-co-n { display: none; }
+}
+
+.ib-co-dock[data-co-wide] { flex: 1; width: auto; border-inline-start: 0; }
+
+/* Both owners render the viewer in a tab panel. Only an explicit desktop full screen leaves it. */
+.ib-co-worker[data-co-file] { position: relative; }
+.pn-inbox .ib-co-worker[data-co-file] section.ib-pane { position: absolute; inset: 0; visibility: hidden; pointer-events: none; }
+.pn-inbox .ib-co-dock[data-compact] .ib-co-panel > .ib-view.ib-full { position: relative; inset: auto; }
+/* One column grid for the whole panel (the person, 2026-12-14: "Asks may have the best width, and it's the others that need
+   to conform"): every row's mark starts under its heading's words, as an ask's does (`.ib-co-askrow`), and a row's
+   drop-down keeps the same two columns. */
+.ib-co-panel .ib-co-peek { padding-inline-start: 10px; }
+.ib-co-panel .ib-co-l1 { width: 100%; }
+/* A goal count or snooze can take more room than a fixed allowance on a narrow row. */
+.ib-co-panel .ib-co-name { flex-shrink: 1; min-width: 0; max-width: 70%; }
+/* As wide as "10/12" on every row, a count or none, so the agent marks stand in one column (the person, 2026-12-15). */
+.ib-co-panel .ib-co-steps { width: auto; min-width: 36px; }
+/* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
+.ib-co-reason { color: var(--muted-foreground); overflow-wrap: anywhere; margin-bottom: 6px; }
+.ib-co-peek:has(.ib-co-question[data-repeats-reason], button.ib-co-reason) > div.ib-co-reason { display: none; }
+/* A waiting action item's words, pressed to decide it: the text stays where the plain line had it. */
+button.ib-co-reason { display: block; max-width: 100%; margin: -3px -6px 3px; padding: 3px 6px; border: 0; border-radius: 5px; background: none; font: inherit; line-height: inherit; text-align: start; cursor: pointer; }
+button.ib-co-reason:hover { background: var(--co-step); }
+.ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
+.ib-co-question:hover { background: var(--co-step); }
+.ib-co-question > span + span { color: var(--muted-foreground); }
+.ib-co-question > span[data-pending] { color: var(--co-amber); }
+.ib-co-retry { padding: 6px 8px; color: var(--muted-foreground); }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox [data-co-chat] .ib-phead, .ib-co-tabs { height: calc(52px + env(safe-area-inset-top)); padding-top: env(safe-area-inset-top); }
+  .ib-co-tabs > .ib-co-btn, .ib-co-tabs .pn-space-tab, .ib-co-tabs .pn-space-tab-open { height: 44px; }
+  .pn-inbox .ib-phead[data-worker-tools] .ib-iconbtn { min-width: 44px; min-height: 44px; margin: 0; }
+  .pn-inbox .ib-co-tabs .ib-co-pick { min-width: 44px; height: 44px; padding-inline: 3px; }
+  .pn-inbox .ib-pm[data-summary] .ib-pmi { min-height: 48px; }
+  .ib-co-tabs .pn-space-tab-open .ib-co-location { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:not(:first-child) { min-width: min(88px, 100%); }
+  .ib-co-tabs .pn-space-tab[data-icon] { padding: 0; }
+  .ib-co-tabs .pn-space-tab[data-icon] .pn-space-tab-open { padding-inline: 4px; }
+  .pn-inbox .ib-co-tabs > .ib-co-btn { padding-inline: 6px; }
+  .ib-co-tabs { padding-inline: 4px; gap: 2px; }
+  .ib-co-tabs .pn-space-tab-open { min-width: 44px; }
+  .ib-co-tabs .pn-space-tab-close { width: 44px; height: 44px; margin-left: 0; }
+  .ib-co-tabs .pn-space-tab-close:focus-visible { outline-offset: -2px; }
+  .ib-co-tabs .pn-space-tab-close::before { inset: 0; }
+}
+@media (max-width: 767px) {
+  .ib-co-head { gap: 11px; padding-inline: 0; } /* Clear of the working ring, 5 px outside the face. */
+  .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
+}
+
+.ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
+.ib-co-receipt summary { cursor: pointer; width: fit-content; }
+.ib-co-receipt[open] > span { display: block; }
 
 /* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). Only that chat's pane
    hides: the page draws the rule for its own chat (CoordinatorPage.tsx), so another pane in a split view stays. */
@@ -281,11 +389,12 @@
 /* Title and meta share one baseline (the header's items align by baseline from a fixed top inset); Back to chat is
    centred in the header's height. */
 .ib-co-pagehead { flex: none; display: flex; align-items: baseline; gap: 12px; box-sizing: border-box; height: 46px; padding: 13px 16px 0 20px; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); min-width: 0; }
-.ib-co-pagehead h2 { margin: 0; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-15, 15px); font-weight: 600; white-space: nowrap; }
-.ib-co-pagehead h2 > :last-child { color: var(--muted-foreground); font-weight: 550; }
+.ib-co-pagehead h2 { margin: 0; min-width: 0; display: inline-flex; align-items: center; gap: 8px; font-size: var(--ib-fs-15, 15px); font-weight: 600; white-space: nowrap; }
+.ib-co-pagehead h2 > :first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-co-pagehead h2 > :last-child { flex: none; color: var(--muted-foreground); font-weight: 550; }
 .ib-co-pagehead h2 .ib-ic { color: var(--muted-foreground); }
-/* Mark, agent, a middle dot, the date: one line, its text on the title's baseline. */
-.ib-co-meta { display: inline-flex; align-items: baseline; gap: 5px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1; white-space: nowrap; overflow: hidden; min-width: 0; }
+/* Mark, agent, a middle dot, the date: one line, its text on the title's baseline. It gives way before the name does. */
+.ib-co-meta { flex-shrink: 1000; display: inline-flex; align-items: baseline; gap: 5px; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1; white-space: nowrap; overflow: hidden; min-width: 0; }
 .ib-co-meta .ib-mk { transform: scale(0.82); align-self: center; }
 .pn-inbox .ib-co-back { margin-left: auto; flex: none; align-self: center; margin-top: -13px; }
 .ib-co-pagebody { flex: 1; min-height: 0; display: flex; overflow: hidden; }
@@ -306,13 +415,23 @@
 .ib-co-fail { color: var(--co-red); font-size: var(--ib-fs-12-5, 12.5px); }
 /* "How it runs": a hairline above each row (as the chat's header line), labels on the heading's left edge, values on
    one right edge (each choice's chevron ends there). */
+.ib-co-set > span:first-child { flex: none; }
 .ib-co-set { display: flex; align-items: center; justify-content: space-between; gap: 16px; min-height: 38px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); white-space: nowrap; }
 .pn-inbox .ib-co-pick {
-  display: inline-flex; align-items: center; gap: 6px; height: 26px; margin-right: -6px; padding: 0 6px; border: 0; border-radius: var(--ib-r8-s, 6px);
+  display: inline-flex; align-items: center; gap: 6px; min-width: 0; height: 26px; margin-right: -6px; padding: 0 6px; border: 0; border-radius: var(--ib-r8-s, 6px);
   background: none; color: var(--foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px); cursor: pointer;
 }
+/* What it has learned (CoordinatorRules.tsx): a rule's words wrap, its date, Edit and Delete beside them (under them on a phone). */
+.ib-co-rule { display: flex; align-items: baseline; gap: 16px; padding: 9px 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
+.ib-co-rulet { flex: 1; min-width: 0; line-height: 1.5; overflow-wrap: anywhere; }
+.ib-co-rulea { flex: none; display: inline-flex; align-items: baseline; gap: 14px; }
+.ib-co-rulea time { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+.ib-co-rule.ib-co-rule-edit { display: block; }
+.ib-co-rule-edit .ib-co-area { min-height: 0; margin: 0; }
+.ib-co-rule-edit .ib-co-editbar { margin: 8px 0 0; }
 .pn-inbox .ib-co-pick:hover, .pn-inbox .ib-co-pick[data-popup-open] { background: var(--muted); }
 .pn-inbox .ib-co-pick:focus-visible { outline: 2px solid var(--ring); outline-offset: 0; }
+.ib-co-pickl { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-co-pick > .ib-ic { flex: none; color: var(--muted-foreground); }
 .ib-co-pick > .ib-mk { transform: scale(0.82); }
 .ib-co-stop { margin-top: auto; display: flex; align-items: baseline; gap: 10px; padding: 14px 0 18px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); white-space: nowrap; }
@@ -322,42 +441,459 @@
 .ib-co-act ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .ib-co-act li { display: flex; align-items: center; gap: 10px; min-height: 30px; }
 .ib-co-act li > .ib-ic { flex: none; color: var(--muted-foreground); }
-.ib-co-act li > span { flex: 1; min-width: 0; }
+.ib-co-act li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .ib-co-act time { flex: none; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
-@media (max-width: 767px) {
-  .ib-co-pagebody { flex-direction: column; overflow-y: auto; }
+/* A phone (phone.ts's query): one column under a thread's own phone header (inbox.css `.ib-phead`, its height and safe
+   area), and every control takes a 44 px touch: the boxed buttons are drawn 36 px, the rest of it around them (from inside their 1 px border). */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  /* The list under it is hidden, so the page is the column at the window's own buttons (inbox.css "Window controls"). */
+  .ib-main > .ib-co-page { --ib-controls-left: inherit; }
+  .ib-co-pagehead { align-items: center; gap: 4px; height: calc(48px + env(safe-area-inset-top)); padding: env(safe-area-inset-top) 12px 0 max(0px, var(--ib-controls-left, 0px)); }
+  .ib-co-pagehead h2 { flex: 1; }
+  .ib-co-pagehead h2 > :last-child { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--foreground); font-weight: 600; }
+  .ib-co-pagehead :is(h2 > :not(:last-child), .ib-co-meta) { display: none; }
+  .ib-co-pagebody { flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
   .ib-co-pagemain { padding: 16px 16px 0; overflow: visible; }
-  .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); padding: 16px; overflow: visible; }
-  .ib-co-pagehead .ib-co-meta { display: none; }
+  .ib-co-act { width: auto; border-left: 0; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); padding: 16px 16px calc(16px + env(safe-area-inset-bottom)); overflow: visible; }
+  .pn-inbox .ib-co-page .ib-co-btn { position: relative; height: 36px; padding-inline: 14px; }
+  .pn-inbox .ib-co-page .ib-co-btn::after { content: ''; position: absolute; inset: -5px -1px; }
+  .ib-co-page .ib-co-editbar { margin-block: 12px; }
+  .ib-co-set { min-height: 48px; }
+  .pn-inbox .ib-co-page .ib-co-pick { height: 44px; }
+  .pn-inbox .ib-co-set > .ib-co-link { min-width: 0; white-space: normal; text-align: right; }
+  .ib-co-rule { flex-direction: column; align-items: stretch; gap: 0; padding: 12px 0 0; }
+  .ib-co-rule.ib-co-rule-edit { padding-bottom: 12px; }
+  .ib-co-rulea { align-items: center; gap: 4px; }
+  .ib-co-rulea time { flex: 1; }
+  .pn-inbox .ib-co-rulea .ib-co-link { min-width: 44px; min-height: 44px; padding: 0 8px; }
+  .pn-inbox .ib-co-rulea .ib-co-link:last-child { margin-right: -8px; }
+  .ib-co-stop { flex-wrap: wrap; align-items: center; gap: 0 10px; padding: 6px 0 10px; }
+  .pn-inbox .ib-co-stopbtn { min-height: 44px; }
+  .ib-co-act li { min-height: 44px; }
+  .pn-inbox .ib-co-switching :is(.ib-co-link, .ib-run-btn) { position: relative; }
+  .pn-inbox .ib-co-switching .ib-co-link::after { content: ''; position: absolute; inset: -14px -10px; }
+  .pn-inbox .ib-co-switching .ib-run-btn::after { content: ''; position: absolute; inset: -11px -2px; }
+  /* Cancel's touch, 14 px up from its words, stays off the run line's own buttons. */
+  .pn-inbox .ib-co-switching > .ib-co-hint { margin-top: 14px; }
 }
 
 /* A Threads row's peek (CoordinatorPeek.tsx; the owner's pick "One quiet fill": "fill is fine only when open"). Only
    an open row and its peek take a fill, the selected row's (`--ib-sel`), one shape with the row's corners; a closed
    row has none. One left edge per level: the row's mark at 16 and its name at 40 (inside the pane); the peek's marks
    at 40 and its words at 62. Every peek line 20 px; the hairline only between two parts that are both there. */
-.ib-co-li { position: relative; border-radius: 6px; }
-.ib-co-li[data-co-open] { background: var(--ib-sel); }
-.ib-co-li[data-co-open] > .ib-co-row:is(:hover, [data-co-hover]) { background: none; }
-/* The count drawn as its own button on the count's column: its text ends on the same right edge. */
-.pn-inbox .ib-co-count {
-  position: absolute; top: 5px; right: 4px; height: 22px; min-width: 30px; padding: 0 4px; display: inline-flex; align-items: center; justify-content: flex-end;
-  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; cursor: pointer;
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-row, .ib-co-question { min-height: 44px; }
+  /* The plain words too, so the row holds still when they become a button. */
+  .ib-co-row[data-co-group="needs_you"] + .ib-co-peek .ib-co-reason { display: grid; align-content: center; min-height: 44px; }
 }
-.pn-inbox .ib-co-count[aria-expanded="true"] { color: var(--foreground); font-weight: 600; }
-.pn-inbox .ib-co-count:hover { color: var(--foreground); background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
-.pn-inbox .ib-co-count:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.ib-co-peek { padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
-.ib-co-peek ul { list-style: none; margin: 0; padding: 0; }
-.ib-co-pk { display: flex; align-items: center; gap: 8px; height: 20px; min-width: 0; line-height: 20px; }
+.ib-co-peek .ib-co-pk-steps { list-style: none; margin: 0; padding: 0; padding-inline-start: var(--co-open-pad); }
+.ib-co-pk { display: flex; align-items: center; gap: 6px; height: 20px; min-width: 0; line-height: 20px; }
 .ib-co-pk-gl { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
-.ib-co-pk-gl .ib-mk { transform: scale(0.8); }
 .ib-co-pk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-pk-n { flex: none; margin-left: -2px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; }
-.ib-co-pk-ev { font-size: var(--ib-fs-12, 12px); }
-.ib-co-pk-ev .ib-co-pk-t { color: var(--muted-foreground); }
-.ib-co-pk-ev time { flex: none; color: var(--muted-foreground); opacity: 0.86; font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ib-co-pk-steps + .ib-co-pk-evs { margin-top: 5px; padding-top: 5px; border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
 /* Opening: the reveal a message uses when it opens (inbox.css `ib-reveal`); closing is instant, and so is all of it under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+}
+/* "Looks after": New coordinator's folder menu, under its button on the setup page. */
+.ib-co-ticks { position: relative; display: flex; min-width: 0; }
+.ib-co-ticks > .ib-cp-picker { white-space: normal; }
+.ib-co-ticks > .ib-cp-picker.ib-cp-folders:not([data-phone]) { top: calc(100% + 4px); left: auto; right: 0; width: min(440px, calc(100vw - 48px)); }
+
+/* Which agent runs it (CoordinatorAgent.tsx): the menu's rows name the agent, then its project muted; the new agent's
+   choice and the start under way sit under the row, inside "How it runs". */
+.ib-co-agm { width: 320px; max-width: calc(100vw - 16px); max-height: min(440px, var(--available-height, 62vh)); overflow-y: auto; overscroll-behavior: contain; }
+.ib-co-agm .ib-co-agn { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-co-agm .ib-co-aga { flex: 1 1000 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--muted-foreground); text-align: right; }
+.ib-co-agnone { margin: 0; padding: 8px 10px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-agnew { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; padding: 2px 0 12px; font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-co-agnewl { display: inline-flex; align-items: center; gap: 6px; }
+.ib-co-agnewl > .ib-mk { transform: scale(0.82); }
+.ib-co-agnewb { display: inline-flex; gap: 6px; margin-left: auto; }
+.ib-co-agnew > .ib-cp-picker.ib-cp-lch:where(:not([data-phone])) { top: 34px; right: 0; width: min(400px, 100%); }
+.ib-co-agerr { margin: 0 0 10px; }
+.ib-co-switching { margin: 2px 0 14px; }
+.ib-co-set ~ .ib-co-switching { margin: 0 0 12px; }
+.ib-co-switching > .ib-run { margin-top: 0; }
+.ib-co-switching > .ib-co-hint { margin-top: 4px; padding-left: 21px; }
+.ib-pm-pos[data-phone] .ib-co-agm { width: auto; max-width: none; }
+.ib-co-switching .ib-run-spin { margin: 3px 1.5px 0; }
+
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-fold { min-height: 44px; }
+  .ib-co-side .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
+}
+
+@font-face {
+  font-family: "Geist";
+  src: url("../../../apps/marketing/public/fonts/geist/Geist-Variable.woff2") format("woff2");
+  font-weight: 100 900;
+  font-display: swap;
+}
+.ib-co-question:has(+ .ib-co-actions .ib-co-decide) {
+  margin: 0 0 9px; padding: 4px 0 0; font-size: var(--ib-fs-14, 14px); font-family: "Geist", var(--font-sans); font-weight: 600; color: var(--foreground);
+}
+.ib-co-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 4px; margin-bottom: 9px; }
+.ib-co-runs { flex: 1 0 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); }
+.ib-co-open-thread, .ib-co-decide {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 30px; max-width: 100%;
+  font: 500 var(--ib-fs-12-5, 12.5px)/16px "Geist", var(--font-sans); cursor: pointer;
+  border: 0; border-radius: 8px; padding: 0 8px; background: none; color: var(--muted-foreground);
+}
+:is(.ib-co-open-thread, .ib-co-decide) svg { flex: none; width: 14px; height: 14px; }
+.ib-co-open-thread { padding-inline: var(--co-open-pad); }
+.ib-co-open-thread:hover { background: var(--co-step); color: var(--foreground); }
+.ib-co-decide {
+  --co-outline: var(--primary);
+  padding-inline: 11px; color: var(--ib-raise-primary-on-tint, var(--foreground)); border: 1px solid var(--co-outline);
+  background: color-mix(in srgb, var(--co-outline) 8%, transparent);
+}
+/* Reserve the button’s space while the decision queue catches up with the thread. */
+.ib-co-decide:disabled { visibility: hidden; }
+.ib-co-peek .ib-co-decide:hover { background: color-mix(in srgb, var(--co-outline) 16%, transparent); color: var(--foreground); }
+:is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-decide { --co-outline: #8f80ff; color: #b2a8ff; }
+:is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-open-thread { color: #b8b8b8; }
+:is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-decide { --co-outline: #5c49ee; color: #4725ce; }
+:is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-open-thread { color: #505050; }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-decide, .ib-co-open-thread { position: relative; }
+  .ib-co-question:has(+ .ib-co-actions .ib-co-decide) { align-content: center; margin-bottom: 0; padding-block: 7px; }
+  .ib-co-actions { margin-top: 7px; }
+  .ib-co-decide::after, .ib-co-open-thread::after { content: ''; position: absolute; inset: -7px 0; }
+  .ib-co-decide::after { inset: -8px -1px; }
+}
+@media (max-width: 344px) {
+  .ib-co-actions .ib-co-decide { padding-inline: 6px; }
+  .ib-co-peek { --co-open-pad: 2px; }
+}
+
+/* On a phone, what the coordinator opened waits under the bar: "<name> is open · View". */
+.ib-co-opened { flex: none; display: flex; align-items: baseline; gap: 4px; margin: 0; padding: 8px 16px; border-bottom: 1px solid var(--border); color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-opened > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--foreground); }
+.pn-inbox .ib-co-opened-view { flex: none; padding: 12px 8px; margin: -12px -8px; border: 0; background: none; color: var(--foreground); font: inherit; text-decoration: underline; text-decoration-color: var(--border); text-underline-offset: 3px; cursor: pointer; }
+.pn-inbox .ib-co-opened-view:hover { text-decoration-color: currentColor; }
+
+/* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
+.pn-inbox [data-co-chat] { --co-feed: 1080px; --co-prose: 800px; }
+.pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
+.pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
+/* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
+   above"; this chat only). The feed runs under the foot by the foot's height (`--co-foot`, measured by floatingFoot.ts), with
+   as much room at its end, so the last message scrolls clear of the box. The foot draws no band, line or shadow, and a
+   press between its parts reaches the message under it; Reply's row and the open box are each a rounded box of their own. */
+/* It stops a corner's radius above the box's bottom edge, so no word shows in the box's rounded bottom corners. */
+.pn-inbox [data-co-chat] > .ib-pbody { margin-bottom: min(0px, calc(18px - var(--co-foot, 0px))); scroll-padding-bottom: var(--co-foot, 0px); }
+/* Room for the box whatever else sets the thread's padding: a short screen's keyboard takes it all, and decision mode's
+   pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
+:root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
+}
+/* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
+.pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
+/* A chat can take over a scrolling thread during navigation. Drop its shadow immediately, without the thread's fade. */
+.pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; transition: none; pointer-events: none; }
+.pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
+/* Match the one-line editor (52 px, 54 px on touch) so accepting a
+   message does not shift the feed before its progress arrives. */
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; border-radius: 18px; }
+.pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow), [data-foot-error], [data-foot-held], .ib-error) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
+
+/* No line over any message, whatever it follows. A reply on its way ("Sending…") follows the working block, not a
+   message, so `+` alone left it the thread's line until it landed (the owner, 2026-12-14: "a flash of a weird line
+   border above the message"). */
+.pn-inbox [data-co-chat] .ib-pbody .ib-message { border-top: 0; }
+/* One left edge. Limit the length of a line of prose, leaving pictures, cards and tables the full column. */
+.pn-inbox [data-co-chat] .ib-message { padding: 0; }
+.pn-inbox [data-co-chat] .ib-message[data-sending], .pn-inbox [data-co-chat] .ib-message + .ib-message { padding: 0; margin-top: 20px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message { margin-top: 22px; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] + .ib-message[data-author="person"] { margin-top: 12px; }
+.pn-inbox [data-co-chat] .ib-message > .ib-msg { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 0; }
+.pn-inbox [data-co-chat] .ib-message > .ib-msg > * { min-width: 0; max-width: 100%; }
+.pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :is(p, ol, ul, blockquote, h1, h2, h3, h4, h5, h6):not(:has(img, video, iframe)),
+.pn-inbox [data-co-chat] .ib-message :is(.ib-co-excerpt, .ib-held-words) { max-width: var(--co-prose); }
+/* (A message that starts with no heading has an empty spacer first, ui's Viewer.) */
+.pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :is(:first-child, .mt-4:empty:first-child + *) { margin-top: 0; }
+.pn-inbox [data-co-chat] .ib-message .ib-body [data-print-region="article"] > :last-child { margin-bottom: 0; }
+/* In this chat the gallery owns the tile menu. Reserve its space beside the caption, clear of Add to reply. */
+.pn-inbox [data-co-chat] .ib-gallery:last-child { margin-bottom: 0; }
+.pn-inbox [data-co-chat] .ib-gal-cap { padding-inline-end: 44px; min-height: 38px; justify-content: center; }
+.pn-inbox [data-co-chat] .ib-gal-w .ib-att-more { opacity: 1; top: auto; bottom: 0; right: 0; translate: none; width: 38px; height: 38px; }
+@media (pointer: coarse) {
+  .pn-inbox [data-co-chat] .ib-gal-w .ib-att-more { width: 44px; height: 44px; }
+}
+.pn-inbox [data-co-chat] .ib-message .ib-attach-h { margin: 2px 0 8px; }
+/* Older messages folded away through “Show 6 earlier”. */
+.pn-inbox [data-co-chat] .ib-mfold { margin-block: 8px; border-top: 0; }
+/* Grey on grey would hide inline code. */
+.pn-inbox [data-co-chat] .ib-message .ib-body :not(pre) > code { background: color-mix(in oklch, var(--foreground) 9%, transparent); }
+
+/* Keep the arrow inside the hit target. Only the excerpt shrinks beside “and N more”. */
+.ib-co-context {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  margin-bottom: -4px; color: color-mix(in srgb, var(--foreground) 68%, var(--card));
+}
+.ib-co-original { display: flex; align-items: center; max-width: 100%; min-width: 0; }
+.ib-co-original button {
+  display: flex; align-items: center; gap: 6px; white-space: nowrap; border: 0; border-radius: 8px; padding: 4px 6px;
+  color: inherit; background: none; cursor: pointer; font: 450 var(--ib-fs-13, 13px)/18px "Geist", var(--font-sans);
+}
+.ib-co-original button:first-child { min-width: 0; padding-left: 0; }
+.ib-co-original button:first-child::after { content: "↩\FE0E"; font: 17px/1 system-ui; color: var(--muted-foreground); }
+.ib-co-original button span { overflow: hidden; text-overflow: ellipsis; }
+.ib-co-original button + button { flex: none; font-weight: 600; }
+.ib-co-original button:is(:hover, :focus-visible) { color: var(--foreground); background: color-mix(in srgb, currentColor 6%, transparent); }
+.ib-co-original button:has(img) { padding-block: 0; }
+.ib-co-original img { width: 42px; height: 32px; border-radius: 8px; object-fit: cover; }
+@media (pointer: coarse) {
+  .ib-co-original button { padding-block: 9px; }
+}
+
+/* The person's name and time stay above their words, including a folded dictation.
+   Reveal actions on the same line without changing its height. */
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline {
+  display: flex; gap: 9px; width: 100%; height: 25px; min-height: 0; margin: 0; padding: 0; background: none;
+}
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline > :not(.ib-fl-nm, .ib-fl-tm) { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline > .ib-fl-nm { color: var(--primary); font-size: var(--ib-fs-13, 13px); }
+@media (hover: hover) {
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:not(:hover, :focus-within, :has(.ib-mmore[data-open])) > .ib-fline .ib-fl-tm > button { opacity: 0; pointer-events: none; }
+}
+
+/* Coordinator actions sit below the answer, above any threads it started. The row
+   doubles as the gap between messages so hover never moves the text. */
+.ib-co-under:empty { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] { display: grid; grid-template-columns: minmax(0, 1fr); }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-msg { grid-row: 1; }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-co-byline ~ .ib-msg { grid-row: 2; }
+.ib-co-byline {
+  grid-row: 1; display: flex; align-items: center; gap: 9px; height: 25px; min-width: 0;
+  color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.ib-co-byline > bdi { min-width: 0; overflow: hidden; text-overflow: ellipsis; font-size: var(--ib-fs-13, 13px); font-weight: 600; }
+.pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline {
+  display: flex; justify-self: end; width: auto; min-width: 0; height: 26px; min-height: 0; margin: 0; padding: 0 5px;
+  opacity: 0; transition: opacity 120ms;
+}
+.pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:hover, :has(> .ib-fline :focus-visible, > .ib-fline [data-open])) > .ib-fline { opacity: 1; }
+@media (hover: hover) {
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message { margin-top: 12px; }
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message[data-co-reply] { margin-top: 4px; }
+}
+
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
+/* The pending line and its receipt share the same gap from the first frame. */
+.pn-inbox [data-co-chat] .ib-message:not([data-send-tail]) .ib-send-status { margin: 0; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; margin: 0; padding: 0; border: 0; background: none; box-shadow: none; text-align: left; line-height: 1.5; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-dl-main, .ib-dl-text, .ib-tipwrap) { display: inline; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-dl-acts { display: inline-flex; gap: 10px; margin-left: 10px; white-space: nowrap; vertical-align: baseline; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered svg { display: inline-block; vertical-align: -2px; margin: 0 4px 0 0; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered :is(.ib-sendnow, .ib-takeback) {
+  display: inline; min-width: 0; min-height: 0; height: auto; padding: 0; border: 0; background: none; font: inherit; font-weight: 550; color: var(--foreground);
+  text-decoration: underline; text-decoration-color: color-mix(in oklch, var(--foreground) 30%, transparent); text-underline-offset: 3px; cursor: pointer;
+}
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered .ib-m-why { display: none; }
+
+/* Another agent's message, or one of an agent that ran the coordinator before a switch: keep the name above the text. */
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline { display: flex; align-items: center; gap: 10px; width: 100%; height: 30px; margin: 0 0 4px; padding: 0; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > :is(.ib-fl-meta, .ib-fl-chips) { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-nm { flex: 0 1 auto; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm { flex: 1; justify-content: flex-start; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 0; transition: opacity 120ms; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]):is(:hover, :focus-within) > .ib-fline > .ib-fl-tm > * { opacity: 1; }
+@media (hover: none) {
+  /* Show the last answer’s actions and reveal the others on tap. Not while its delivery line's buttons (Try again, Send
+     now) have focus: the actions would come in under the finger and the press would end on nothing (#5582). */
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:is(:not(:focus-within), :has(.ib-delivered :focus)) > .ib-fline .ib-fl-tm > button { display: none; }
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-fline { display: none; height: 36px; opacity: 1; }
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:focus, :has(> .ib-fline :focus)) > .ib-fline,
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply]:not(:has(+ .ib-message[data-co-reply])) > .ib-fline { display: flex; }
+  .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 1; }
+  /* The time row is part of the gap to the person's next message. */
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message[data-author="person"] { margin-top: 8px; }
+}
+@media (max-width: 767px) {
+  .pn-inbox [data-co-chat] > .ib-pbody { padding-inline: 14px; }
+  .pn-inbox [data-co-chat] > .ib-pfoot { padding-inline: 12px; }
+}
+/* Passed-up cards already occupy their own row below the speaker's words. */
+.pn-inbox [data-co-chat] :is(.ib-co-pu-card, .ib-co-pu-fold, .ib-co-pu-skipped) { max-width: none; }
+
+.ib-co-runfoot { margin-top: 22px; }
+.ib-co-runfoot > .ib-run { margin-top: 0; min-height: 26px; }
+/* While working, progress lives above Reply. An empty run line takes no room.
+   Right under a message the person sent it keeps its room (the rules for `data-send-tail` below): taking it away as the agent starts would move that message. */
+.ib-co-runfoot .ib-run-main:has(> .ib-run-text:empty), .ib-co-runfoot .ib-run-acts:empty { display: none; }
+.ib-pbody:not(:has([data-send-tail])) .ib-co-runfoot:has(.ib-run-text:empty):not(:has(.ib-run > :not(.ib-run-main, .ib-run-acts:empty))) { display: none; }
+
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip {
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 18px 18px 0 0;
+  padding: 9px 14px 7px;
+}
+.pn-inbox [data-co-chat] > .ib-pfoot > .ib-work-strip + .ib-rbox {
+  border-top-left-radius: 0;
+  border-top-right-radius: 0;
+  margin-top: -1px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .pn-inbox [data-co-chat] .ib-message > .ib-fline, .pn-inbox [data-co-chat] .ib-message > .ib-fline > .ib-fl-tm > * { transition: none; }
+}
+
+/* Where it starts agents (CoordinatorWhere.tsx): a service's mark before its name. */
+.ib-co-setl { display: inline-flex; align-items: center; gap: 8px; }
+.ib-co-cmark { display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.ib-co-cmark > svg, .ib-co-cmark > img { width: 100%; height: 100%; border-radius: 3px; }
+:root:not(.light) .ib-co-cmark:has(> svg) { border-radius: 3px; background: #ededed; }
+
+/* The Tot picker (TotPicker.tsx): the crew on a plate over the face (the menus' popover colour), six to a row; the one shown has a dot under
+   it, as the agents' face picker marks the face shown. A finger's targets are 52 px. */
+.ib-totpick-pos { z-index: 60; }
+.ib-totpick { --tot-columns: 6; --tot-cell: 44px; max-height: var(--available-height); overflow-y: auto; overscroll-behavior: contain; padding: 8px; border-radius: 16px; border: 1px solid color-mix(in oklch, var(--border) 80%, transparent); background: var(--popover, var(--card)); box-shadow: 0 12px 32px -10px color-mix(in oklch, var(--ib-shadow-ink, black) 30%, transparent); outline: none; transform-origin: var(--transform-origin); transition: opacity 140ms ease-out, scale 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { opacity: 0; scale: 0.96; }
+@media (prefers-reduced-motion: reduce) { .ib-totpick { transition: opacity 140ms ease-out; } .ib-totpick[data-starting-style], .ib-totpick[data-ending-style] { scale: 1; } }
+.ib-totpick[data-touch] { --tot-cell: 52px; }
+@media (max-width: 369px) { .ib-totpick { --tot-columns: 5; } }
+.ib-totpick-label { padding: 4px 7px; color: var(--muted-foreground); font-size: 12px; font-weight: 600; line-height: 16px; }
+.ib-totpick [role="group"] + [role="group"] { border-top: 1px solid var(--border); margin-top: 6px; padding-top: 6px; }
+.ib-totpick-grid { display: grid; grid-template-columns: repeat(var(--tot-columns), var(--tot-cell)); gap: 4px; }
+.pn-inbox .ib-totpick-one { position: relative; display: grid; place-items: center; width: var(--tot-cell); height: var(--tot-cell); padding: 0; border: 0; border-radius: 12px; background: none; cursor: pointer; -webkit-tap-highlight-color: transparent; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; transition: background-color 120ms ease-out, translate 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.pn-inbox .ib-totpick-one > :is(img, .ib-tot) { pointer-events: none; width: 32px; height: 32px; }
+.pn-inbox .ib-totpick[data-touch] .ib-totpick-one > :is(img, .ib-tot) { width: 36px; height: 36px; }
+@media (hover: hover) { .pn-inbox .ib-totpick-one:hover { background: color-mix(in oklch, var(--foreground) 7%, transparent); translate: 0 -1px; } }
+.pn-inbox .ib-totpick-one:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-totpick-one[aria-checked="true"]::after { content: ""; position: absolute; bottom: 2px; left: 50%; width: 4px; height: 4px; margin-left: -2px; border-radius: 50%; background: var(--primary); }
+/* A finger held on a coordinator's entry or header opens the picker: no text selection or the system's own menu. */
+.pn-inbox [data-tot-hold] { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+
+/* Reserve the working line from the press, including the interval between a thread read and its run: its 22px and 26px
+   (`.ib-co-runfoot`), less the 8px `gap` of the message's own column, which the line at the foot does not have. */
+.pn-inbox [data-co-chat] .ib-message[data-send-tail] .ib-msg > :is(.ib-send-status, .ib-delivered) { margin-top: 14px; min-height: 26px; }
+/* "Queued · Claude Code is working; it gets this when its turn ends." shows between the reply and its run, often for a moment
+   only: wrapped, its second line hangs into the room under it, so the message above never moves. Lines with more to do or
+   read (a command, a restart, an undelivered band), or with more under them than a screen reader's line, keep their height. */
+.pn-inbox [data-co-chat] .ib-message[data-send-tail] .ib-msg > .ib-delivered[data-delivery="queued"]:not(.ib-undl, [data-t3-wait], [data-link-command], :has(> .ib-rw-note), :has(~ :not(.ib-sr))) { height: 26px; }
+.pn-inbox [data-co-chat] .ib-pbody:has(.ib-co-runfoot) [data-send-tail] .ib-send-status { display: none; }
+.pn-inbox [data-co-chat] .ib-pbody:not(:has(.ib-co-runfoot)) [data-send-tail] .ib-msg:not(:has(.ib-send-status, .ib-delivered))::after { content: ''; height: 40px; }
+
+.pn-inbox .ib-co-tabs .ib-co-wide:is([aria-expanded="true"], [data-on]) { background: var(--muted); color: var(--foreground); }
+/* A place is chosen: the button alone says so. */
+.pn-inbox .ib-co-tabs .ib-co-wide[data-on] { color: var(--primary); }
+@media (max-width: 767px) {
+  .pn-inbox .ib-co-tabs .ib-co-wide[aria-expanded] { width: 44px; height: 44px; }
+}
+
+/* The v8 tiny rig. HTML layers keep the SVG ink still. 128 units, pupil centre y = 15 + 43 × 1.28. */
+.ib-tot { position: relative; display: block; width: 100%; height: 100%; pointer-events: none; }
+.ib-tot :is(span, svg, img) { position: absolute; inset: 0; width: 100%; height: 100%; }
+.ib-tot-head, .ib-tot-lids { transform-origin: 50% 54.72%; }
+.ib-tot-lip { transform-origin: 50% 75%; }
+.ib-tot-wink, .ib-tot-nap { opacity: 0; }
+.ib-tot[data-mood="idle"] .ib-tot-nap { opacity: 1; }
+.ib-tot[data-mood="idle"] .ib-tot-open:has(+ .ib-tot-nap) { opacity: 0; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-tot[data-mood="done"] .ib-tot-head { animation: ib-pride 1550ms ease-in-out; }
+  .ib-tot[data-mood="done"] .ib-tot-open { opacity: 0; }
+  .ib-tot[data-preview] .ib-tot-head { animation: ib-peek 560ms ease-out; }
+  .ib-tot[data-off] *, .ib-tot[data-off] ~ .ib-rxm *, .ib-tot[data-off] + .ib-co-arc { animation-play-state: paused !important; }
+}
+@media (prefers-reduced-motion: reduce) { .ib-tot-head > :not(img) { display: none; } }
+
+@keyframes ib-pride {
+  0%,16%,37%,75%,100% { transform: none; }
+  20% { transform: translateY(1.1%) rotate(-2deg); }
+  25% { transform: translateY(-2.34%) rotate(3.5deg); }
+  31% { transform: translateY(.63%) rotate(1deg); }
+  65% { transform: rotate(-3deg); }
+}
+@keyframes ib-peek { 0%,100% { transform: none; } 36% { transform: translateY(-5%) rotate(6deg); } 68% { transform: rotate(-3deg); } }
+
+/* Only a person's message in the chat. Delivery and recovery controls stay outside the disclosure. */
+.ib-co-person { min-width: 0; max-width: 100%; font-size: var(--ib-fs-15, 15px); line-height: 1.65; }
+.ib-co-full { display: flex; flex-direction: column; gap: 8px; }
+.ib-co-full > * { min-width: 0; max-width: 100%; }
+.ib-co-person > summary {
+  display: block; list-style: none; padding: 0; cursor: pointer; overflow-wrap: anywhere;
+}
+.ib-co-person > summary::-webkit-details-marker { display: none; }
+.ib-co-person[open] > summary,
+.ib-co-person:not([data-long]) > .ib-co-less { display: none; }
+/* Folded, the words and the answers under them are one bubble. */
+.ib-co-sent { display: flex; flex-direction: column; min-width: 0; max-width: 100%; }
+.ib-co-person:not([open]):has(+ .ib-co-answers) > summary { border-end-start-radius: 0; border-end-end-radius: 0; padding-block-end: 0; }
+.ib-co-answers { min-width: 0; padding: 8px 16px 10px; border-radius: 0 0 20px 20px; background: var(--co-mine); }
+.ib-co-person[open] + .ib-co-answers { display: none; }
+.ib-co-excerpt { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 4; overflow: hidden; }
+.ib-co-excerpt::before { content: attr(data-words); }
+.ib-co-disclose, .ib-co-less { font: 500 var(--ib-fs-13, 13px)/24px var(--font-sans); }
+.ib-co-disclose { display: flex; flex-wrap: wrap; column-gap: 10px; color: color-mix(in srgb, var(--foreground) 76%, var(--card)); }
+.ib-co-excerpt + .ib-co-disclose { margin-top: 4px; }
+.ib-co-disclose strong, .ib-co-less { font-weight: 600; color: color-mix(in srgb, var(--primary) 55%, var(--foreground)); }
+.ib-co-less { display: block; margin-left: auto; background: none; border: none; border-radius: 8px; padding: 2px 12px; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) {
+  .ib-co-person > summary:hover strong, .ib-co-less:hover { text-decoration: underline; text-underline-offset: 3px; }
+}
+@media (pointer: coarse) {
+  .ib-co-less, .ib-co-person > summary { min-height: 44px; }
+}
+
+/* A goal opens in the same dock as a worker. */
+.ib-goal { flex: 1; min-width: 0; overflow: auto; container-type: inline-size; }
+.ib-goal-page { max-width: 840px; margin: 0 auto; padding: 20px clamp(16px,4cqw,36px) 40px; font-size: var(--ib-fs-14,14px); line-height: 1.55; overflow-wrap: anywhere; }
+.ib-goal-page h2 { font-size: 1.45em; font-weight: 640; line-height: 1.25; letter-spacing: -.025em; margin: 0; }
+.ib-goal-page h3, .ib-goal-work { border-top: 1px solid var(--ib-hair); padding-top: 14px; margin: 16px 0 10px; font-weight: 600; }
+.ib-goal-page p { white-space: pre-wrap; margin: 4px 0; font-weight: 400; }
+.ib-goal-page summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; padding: 5px 0; }
+.ib-goal-page summary::-webkit-details-marker { display: none; }
+.ib-goal-page summary .ib-ic { color: var(--muted-foreground); }
+.ib-goal-page details[open] > summary .ib-ic { transform: rotate(90deg); }
+.ib-goal-page small, .ib-goal-options { color: var(--muted-foreground); font-size: .9em; font-weight: 400; }
+.ib-goal-state { margin: 8px 0; color: var(--primary); }
+.ib-goal-state[data-state="complete"], .ib-goal-options [data-picked] { color: var(--success, #238457); }
+.ib-goal-turn { padding: 6px 0 9px; }
+.ib-goal-turn > div { display: flex; align-items: center; gap: 8px; font-size: .94em; }
+.ib-goal-turn[data-person] strong { color: var(--primary); }
+.pn-inbox .ib-goal-link { display: block; text-align: start; color: var(--primary); font-weight: 500; white-space: normal; padding: 5px 0; }
+.pn-inbox .ib-goal-link:hover { text-decoration: underline; }
+.pn-inbox .ib-goal-turn .ib-goal-link { margin-inline-start: auto; color: var(--muted-foreground); }
+.ib-goal-decisions:not(:has(.ib-goal-choice)) { display: none; }
+.ib-goal-worker, .ib-goal-choice { margin-block: 10px; font-weight: 400; }
+.ib-goal-options { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,175px),1fr)); }
+.ib-goal-options img { width: 100%; border-radius: 8px; margin-top: 5px; }
+.ib-goal-photo { color: var(--muted-foreground); flex: none; }
+.ib-goal-result > p { font-size: 1.06em; margin-block: 8px 12px; }
+.ib-goal-compare, .ib-goal-pictures { display: flex; gap: 10px; align-items: start; }
+.ib-goal-compare > div { flex: 1; min-width: 0; }
+.ib-goal-compare img, .ib-goal-compare video, .ib-goal-pictures img { display: block; width: 100%; height: auto; border-radius: 8px; margin-top: 5px; }
+.ib-goal-pictures { flex-wrap: wrap; }
+.ib-goal-pictures a { width: min(180px, 45%); }
+.ib-goal-switch { display: none; }
+@container (max-width: 420px) {
+  .ib-goal-switch { display: flex; gap: 4px; }
+  .ib-goal-switch [aria-pressed=true] { background: var(--co-step); color: var(--primary); }
+  .ib-goal-compare [data-hide], .ib-goal-compare > div > small:first-child:not(:only-child) { display: none; }
+}
+.ib-goal-release { color: var(--muted-foreground); font-size: .95em; margin: 6px 0; }
+.ib-goal-release a { color: var(--primary); }
+.ib-goal-shell { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.ib-goal-reply { padding: 12px 16px max(12px, env(safe-area-inset-bottom)); border-top: 1px solid var(--ib-hair); }
+.ib-goal-reply textarea { display: block; resize: none; background: transparent; width: 100%; max-height: 30dvh; font: inherit; font-size: var(--ib-fs-14,14px); color: inherit; padding: 6px; }
+.ib-goal-reply > div { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ib-goal-reply small { color: var(--muted-foreground); overflow-wrap: anywhere; }
+.pn-inbox .ib-goal-reply button { flex: none; padding: 7px 12px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font-weight: 550; }
+.ib-goal-reply button:disabled { opacity: .5; }
+@media (pointer: coarse) { .ib-goal-reply textarea { font-size: 16px; } .ib-goal-reply button { min-height: 44px; } }
+
+/* A worker keeps Questions in reach. At the smallest phone width its pull requests join More. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-co-tools-slot .ib-file-actions :is(.ib-fvb, .ib-vcomments, [data-html-annotate-toggle]) {
+    height: 44px; min-width: 44px; padding-inline: 4px; justify-content: center;
+  }
+  .pn-inbox .ib-co-tools-slot .ib-file-actions { gap: 0; }
+  .pn-inbox .ib-phead[data-worker-tools] .ib-qo-switch { padding-inline: 4px; gap: 2px; }
+}
+@media (max-width: 369px) {
+  .pn-inbox .ib-phead[data-worker-tools] [data-pr-button] { display: none; }
 }

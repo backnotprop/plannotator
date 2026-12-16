@@ -5411,13 +5411,13 @@ const ReviewApp: React.FC = () => {
   // withPRContext-stamped, so it survives an in-place PR switch (see the
   // factory's doc in reviewDecision.ts). `prose`: words selected in the
   // guide's overview or a chapter's text, kept on the comment as its quote.
-  const handleAddGeneralComment = useCallback((text: string, prose?: GuideProseComment): boolean => {
+  const handleAddGeneralComment = useCallback((text: string, prose?: GuideProseComment, images?: ImageAttachment[]): boolean => {
     // Mirrors the 'note' route's guard: a commit during an in-flight decision
     // POST would append an annotation the captured body never carries — the
     // server then deletes the draft and the comment vanishes from wire and
     // archive alike.
     if (submitted || busyWithDecision) return false;
-    const note = createGeneralReviewComment(text, identity, prose);
+    const note = createGeneralReviewComment(text, identity, prose, images);
     if (!note) return false;
     if (localDraftTarget) note.localReviewTarget = localDraftTarget;
     addCodeAnnotationsWithHistory([note]);

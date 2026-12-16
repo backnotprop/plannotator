@@ -5,8 +5,9 @@
  * of the view instead: a Send from the view's foot shows as it does in the thread, and what the thread says is heard.
  */
 import type { MachineView, OutboxView } from '../api';
-import { HeldWrites } from '../components/HeldWrites';
+import { HeldWrites, OutboxStateLine } from '../components/HeldWrites';
 import type { SendDrawn } from '../data/actions/sendDraw';
+import { outboxLine } from '../machines';
 import { SendingReply } from '../parts/SendingReply';
 
 export interface SendStripProps {
@@ -16,6 +17,19 @@ export interface SendStripProps {
   sends: readonly SendDrawn[];
   /** What the thread says to a screen reader (its fold, its keys). */
   announced: string;
+}
+
+/**
+ * The line under a reply drawn before the thread has it. One held for a computer that is away says so as every held
+ * write does, with its clock, and stays whatever else the thread shows; the passing "Sending…" words give way to the
+ * agent's own line (inbox.css `.ib-send-status`). `listed`: it has left the held writes, and its message is close behind.
+ */
+export function SendStatus({ held, machine, listed, earlier }: { earlier: boolean; held?: OutboxView; machine: Pick<MachineView, 'name' | 'state'> | null; listed: boolean }) {
+  const line = held && outboxLine(held, machine);
+  if (line && machine && machine.state !== 'online' && machine.state !== 'connecting') return <OutboxStateLine line={line} machine={machine} />;
+  // One status under the batch. An offline computer still names every held write above.
+  if (earlier) return null;
+  return <span className="ib-send-status" data-outbox-line={line ? '' : undefined}>{held ? line?.text : listed ? null : 'Sending…'}</span>;
 }
 
 export function SendStrip({ outbox, machine, onDismiss, sends, announced }: SendStripProps) {
