@@ -18,7 +18,6 @@ import { expect, test, type Browser, type Locator, type Page } from './inbox-tes
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? resolve(__dirname, '../../.local/plannotator'));
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
 const SKILLS = [{ name: 'readback', root: 'claude', description: 'Read it back', humanOnly: false }];
-const ASKER = 'ses-enter-asker';
 const HELPER = 'ses-enter-helper';
 
 let url = '';
@@ -71,7 +70,6 @@ test.beforeAll(async () => {
   rememberInboxOf(dataDir);
   url = started.stdout.trim();
   ({ port, token } = JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number; token: string });
-  holdSession(ASKER, 'claude-code', 'Release desk');
   holdSession(HELPER, 'pi', 'Docs helper');
 });
 
@@ -88,11 +86,15 @@ const messages = async (chat: string) => ((await (await fetch(`http://127.0.0.1:
 /** What the person sent: not the note that made the chat a coordinator's. */
 const sent = async (chat: string) => (await messages(chat)).filter((m) => m.author.kind === 'person' && !m.coordinator_note).map((m) => m.body);
 
+let askers = 0;
+/** A thread of its own running session: a session runs one coordinator's chat. */
 async function newThread(subject: string, body: string): Promise<string> {
+  const asker = `ses-enter-asker-${(askers += 1)}`;
+  holdSession(asker, 'claude-code', `Release desk ${askers}`);
   const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: ASKER, subject, body, attachments: [join(folder, 'shot.png')] } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: asker, subject, body, attachments: [join(folder, 'shot.png')] } } }),
   });
   const text = await res.text();
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
@@ -118,10 +120,11 @@ async function open(browser: Browser, name: string, { phone = false, ordinary = 
   if (ordinary) {
     await pane.locator('[data-reply-button]').first().click();
   } else {
-    await page.evaluate(async (thread) => {
+    const made = await page.evaluate(async (thread) => {
       const { serverSession } = (await (await fetch('/api/inbox/coordinators')).json()) as { serverSession: string };
-      await fetch('/api/inbox/coordinators', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ thread_id: thread, serverSession }) });
+      return (await fetch('/api/inbox/coordinators', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ thread_id: thread, serverSession }) })).status;
     }, chat);
+    expect(made, 'the chat is a coordinator’s').toBeLessThan(300);
     await page.reload();
     await expect(pane.locator('[data-co-head]')).toBeVisible({ timeout: 30_000 });
   }
