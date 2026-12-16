@@ -21,7 +21,7 @@ export interface ProjectsCommandDeps {
   /** This program as a shell line, for the commands the answers print. Default `plannotator`. */
   self?: string;
   /** Who runs it, from `--session` or the shell (inbox-call-command.ts `inboxCallerOf`). Default: no one named. */
-  caller?: (session: string | null) => { ok: true; by: Record<string, string> | null } | { ok: false; code: string; message: string; usage?: boolean };
+  caller?: (session: string | null) => { ok: true; by: Record<string, string | true> | null } | { ok: false; code: string; message: string; usage?: boolean };
   out?: (text: string) => void | Promise<void>;
   err?: (text: string) => void;
   /** Tests: how long one request, and a list's wait for the repositories, may take. */
@@ -33,7 +33,20 @@ export interface ProjectsCommandDeps {
 
 /** Run `plannotator inbox projects …`; resolves to the exit code. */
 export function runInboxProjectsCommand(argv: readonly string[], deps: ProjectsCommandDeps): Promise<number> {
-  return runInboxCommand("projects", argv, {
+  return runInboxTableCommand("projects", argv, deps);
+}
+
+/**
+ * Run `plannotator inbox <noun> …` for a noun of the command table (projects, threads). Through a pairing only the
+ * routes the agent door carries answer (inbox-agent-routes.ts): threads carries none, so a paired cloud agent is told so.
+ */
+export function runInboxTableCommand(noun: string, argv: readonly string[], deps: ProjectsCommandDeps): Promise<number> {
+  if (noun === "threads" && deps.fetchRoute && !argv.some((arg) => arg === "--help" || arg === "-h")) {
+    const message = "plannotator inbox threads runs on the person's own computers, not through a pairing.";
+    (deps.err ?? ((text: string) => void process.stderr.write(text)))(deps.json ? `${JSON.stringify({ error: { code: "not_paired", message } })}\n` : `not_paired: ${message}\n`);
+    return Promise.resolve(1);
+  }
+  return runInboxCommand(noun, argv, {
     json: deps.json,
     self: deps.self ?? "plannotator",
     out: deps.out ?? writeWholeToStdout,

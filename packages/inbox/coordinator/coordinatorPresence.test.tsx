@@ -12,9 +12,6 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxListRow, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { coordinatorPlaceOf, type CoordinatorGroupIn } from '../../shared/inbox/coordinator-groups';
-import type { GridThreadIn } from '../../shared/inbox/grid';
-import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -72,19 +69,6 @@ const coordinator = (n: string, name: string, over: Partial<InboxCoordinator> = 
 const chatThread = (c: InboxCoordinator) =>
   ({ thread_id: c.thread_id, thread_name: 'Coordinator', subject: 'Keep the release week moving', messages: [{ id: c.thread_id, author: { kind: 'user' }, launch: { agent: 'claude-code' } }] }) as unknown as InboxThread;
 
-function line(id: string, over: Partial<GridThreadIn>, stuck?: CoordinatorGroupIn['stuck']): CoordinatorLine {
-  const thread: GridThreadIn = {
-    id, name: id, machine: null, agent: { key: `a_${id}`, name: 'Codex', host: 'codex' }, agentState: 'working', agentHere: true, agentEndedAt: null,
-    terminal: null, running: false, created_at: iso(60 * MIN), last_agent_at: iso(2 * MIN), section: 'quiet', waiting_since: null, prompt: null,
-    open: 0, actions: 0, sent: null, session_ended: false, pulls: [], rowPull: null, steps: null, seen: null, nudge: null, hidden: false, ...over,
-  };
-  const row = { thread_id: id, thread_name: id, subject: id, last_at: iso(MIN), project: { id: 'prj_ledger', name: 'ledger' }, project_id: 'prj_ledger', questions: { open: 0 } } as unknown as InboxListRow;
-  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW, { stuck }), entry: { thread_id: id, how: 'started', from_message_id: null, added_at: iso(60 * MIN) } };
-}
-function linesOf(lines: CoordinatorLine[]): CoordinatorLines {
-  const order = ['needs_you', 'stuck', 'working', 'in_review', 'merged'] as const;
-  return { lines, byId: new Map(lines.map((l) => [l.id, l])), groups: order.map((group) => ({ group, lines: lines.filter((l) => l.place.group === group) })).filter((g) => g.lines.length > 0) };
-}
 
 test.skipIf(!hasDom)("one Totman per chat in the header and sidebar until a face is picked", async () => {
   const { CoordinatorFace } = await import('./CoordinatorPresence');
@@ -203,77 +187,9 @@ test.skipIf(!hasDom)("agents past the list's cap: its face and its worker's stat
   expect(host.querySelector('.ib-co-face [data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
-test.skipIf(!hasDom)('Recap opens the exact local or linked worker and puts new decisions and failures first between visits', async () => {
-  const { CoordinatorPresence } = await import('./CoordinatorPresence');
-  const c = coordinator('B7', 'Harbor desk');
-  const opened: string[] = [];
-  const view = (lines: CoordinatorLines) => (
-    <CoordinatorPresence coordinator={c} thread={chatThread(c)} lines={lines} onOpen={id => opened.push(id)} />
-  );
-  const decision = (id: string) => ({ id, kind: 'question' as const, prompt: 'Private question', at: iso(MIN), now: { state: 'waiting' as const } });
-  const local = line('msg_a', { open: 2 });
-  local.entry.passed_up = [decision('q1'), decision('q2')];
-  const linked = { ...line('msg_b', { open: 1 }), machine: 'Laptop' };
-  linked.entry.passed_up = [decision('before')];
-  linked.row.thread_name = local.row.thread_name;
-  const working = line('msg_c', { running: true });
-  const host = await render(view(linesOf([local, linked, working])));
-  const visit = async (lines: CoordinatorLines) => {
-    await act(async () => root!.render(null));
-    await act(async () => root!.render(view({ ...linesOf([]), pending: true })));
-    await act(async () => root!.render(view(lines)));
-  };
-  expect(host.querySelector('[data-co-recap-new]')).toBeNull();
-  expect(host.querySelector('[data-co-recap-group="working"]')).toBeNull();
-  expect(host.querySelector('[data-co-recap-thread]')).toBeNull();
-
-  // One answer leaves an existing decision. The other thread gets a replacement with no count change.
-  local.entry.passed_up!.shift();
-  linked.entry.passed_up = [decision('after')];
-  const failed = line('msg_c', {}, { why: 'Failed' });
-  await visit(linesOf([local, linked, failed]));
-  expect(host.querySelector('[data-co-recap-new]')?.getAttribute('data-co-recap-new')).toBe('2');
-  for (const group of ['needs_you', 'stuck']) {
-    const details = host.querySelector<HTMLDetailsElement>(`[data-co-recap-group="${group}"]`)!;
-    await act(async () => {
-      details.open = true;
-      details.dispatchEvent(new Event('toggle'));
-    });
-  }
-  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[data-co-recap-thread]')];
-  expect(buttons.map(b => b.dataset.coRecapThread)).toEqual(['msg_b', 'msg_a', 'msg_c']);
-  expect(buttons[0]!.textContent).toContain('Laptop');
-  for (const button of buttons) button.click();
-  expect(opened).toEqual(['msg_b', 'msg_a', 'msg_c']);
-
-  linked.place.at = NOW;
-  linked.row.last_at = iso(0);
-  await visit(linesOf([linked, local, failed]));
-  expect(host.querySelector('[data-co-recap-new]')).toBeNull();
-});
-
-test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while a pass runs, its messages under its name', async () => {
-  const { CoordinatorPresence } = await import('./CoordinatorPresence');
+test.skipIf(!hasDom)("its own messages carry its name in the chat, now and before", async () => {
   const { withCoordinator } = await import('./CoordinatorScreen');
-  const lines = linesOf([line('msg_a', { open: 1 }), line('msg_b', { open: 2 }), line('msg_c', {}, { why: 'Failed' }), line('msg_d', { running: true })]);
-  const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: '**msg_a** waits on you.', at: iso(60 * MIN) } });
-  const host = await render(<CoordinatorPresence coordinator={resting} thread={chatThread(resting)} lines={lines} onOpen={() => {}} />);
-  expect(host.querySelector('[data-co-greeting] b')?.textContent).toBe('2 things need you, and 1 is stuck.');
-  expect(host.querySelector('.ib-co-since-t strong .ib-co-link')?.textContent).toBe('msg_a');
-  expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Release week');
-  expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checked');
-  expect(host.querySelector('.ib-co-arc')).toBeNull();
-
-  const checking = { ...resting, pass: { started_at: iso(MIN), threads: 4, ended_at: null } };
-  await act(async () => root!.render(<CoordinatorPresence coordinator={checking} thread={chatThread(checking)} lines={lines} onOpen={() => {}} />));
-  expect(host.querySelector('[data-co-state]')?.getAttribute('data-co-state')).toBe('checking');
-  expect(host.querySelector('[data-co-state] .ib-co-ring')).not.toBeNull();
-  // A pass that began long ago and never ended is not running: no arc, no state.
-  const died = { ...resting, pass: { started_at: iso(60 * MIN), threads: 4, ended_at: null } };
-  await act(async () => root!.render(<CoordinatorPresence coordinator={died} thread={chatThread(died)} lines={lines} onOpen={() => {}} />));
-  expect(host.querySelector('.ib-co-arc, [data-co-state]')).toBeNull();
-  act(() => root?.unmount());
-
+  const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) } });
   // Its own messages: its agent's sessions (now and before) carry its name in the chat.
   setInboxAgents([{ agents: [chatAgent(resting.thread_id, 'a2')], total: 1, ended_today: 0 }]);
   store.setCoordinatorsForTest(true, [resting]);
@@ -371,38 +287,12 @@ test.skipIf(!hasDom)('several coordinators: one group, each with its face and co
 /** The Inbox list as a read leaves it, with these rows. */
 const listWith = (rows: unknown[]) => ({ sections: [{ id: 'quiet', threads: rows }] }) as unknown as import('../api').ListModel;
 
-test.skipIf(!hasDom)('no greeting before its threads are counted: never "Nothing needs you" while the list is unread', async () => {
-  const { QueryClient } = await import('@tanstack/react-query');
-  const { putList } = await import('../data/queries/list');
-  const { CoordinatorHead } = await import('./CoordinatorParts');
-  const held = { thread_id: 'msg_a', how: 'started' as const, from_message_id: null, added_at: iso(60 * MIN) };
-  const c = coordinator('C1', 'Release week', { managed: [held], summary: { text: 'harbor is waiting on you.', at: iso(60 * MIN) } });
-  const client = new QueryClient();
-  const { CoordinatorNotice } = await import('./CoordinatorParts');
-  const { CoordinatorRecap } = await import('./CoordinatorScreen');
-  const host = await render(<CoordinatorRecap owner={c.id}>
-    <CoordinatorHead coordinator={c} thread={chatThread(c)} />
-    <CoordinatorNotice coordinator={c} thread={chatThread(c)} phone={false} open={() => {}} />
-  </CoordinatorRecap>, client);
-  expect(host.querySelector('[data-co-presence]')).toBeNull();
-  await act(async () => host.querySelector<HTMLButtonElement>('.ib-co-recap')!.click());
-  // It holds a thread and the list is not read: its summary's lead-in, no sentence about the counts.
-  expect(document.querySelector('[data-co-presence]')).not.toBeNull();
-  expect(document.querySelector('[data-co-greeting] b')).toBeNull();
-  expect(document.querySelector('[data-co-greeting]')?.textContent?.startsWith('Since you were last here, ')).toBe(true);
-  // The list read: the greeting comes, from the counts.
-  await act(async () => putList(client, listWith([{ ...line('msg_a', {}).row, section: 'quiet', author: { kind: 'user' } }])));
-  expect(document.querySelector('[data-co-greeting] b')?.textContent).toBeTruthy();
-});
-
-test.skipIf(!hasDom)("its name is one in the sidebar and in its presence: the chat's subject when its thread name is blank", async () => {
+test.skipIf(!hasDom)("its name in the sidebar is the chat's subject when its thread name is blank", async () => {
   const { QueryClient } = await import('@tanstack/react-query');
   const { putList } = await import('../data/queries/list');
   const { Sidebar } = await import('../components/Sidebar');
   const { SidebarProvider } = await import('../shell/sidebar');
-  const { CoordinatorPresence } = await import('./CoordinatorPresence');
   const c = coordinator('E1', '', { name: null });
-  const chat = { ...chatThread(c), thread_name: '  ', subject: 'Keep harbor moving' } as InboxThread;
   const client = new QueryClient();
   putList(client, listWith([{ thread_id: c.thread_id, thread_name: '  ', subject: 'Keep harbor moving', section: 'quiet', last_at: iso(MIN), project: { id: 'prj_harbor', name: 'harbor' }, project_id: 'prj_harbor', questions: { open: 0 } }]));
   store.setCoordinatorsForTest(true, [c]);
@@ -412,13 +302,11 @@ test.skipIf(!hasDom)("its name is one in the sidebar and in its presence: the ch
       <SidebarProvider>
         <Sidebar page="inbox" projectId={null} openThreadId={null} inboxCount={0} projects={[]} projectCounts={new Map()} update={null} restarting={false} updated={null} onInbox={noop} onProject={noop} onSettings={noop} onUpdate={noop} onWhatsNew={noop} />
       </SidebarProvider>
-      <CoordinatorPresence coordinator={c} thread={chat} lines={linesOf([])} onOpen={noop} />
     </>,
     client,
   );
   await until(host, '[data-coordinator-nav]');
   expect(host.querySelector('[data-coordinator-nav] .ib-co-navname')?.textContent).toBe('Keep harbor moving');
-  expect(host.querySelector('[data-co-presence]')?.getAttribute('aria-label')).toBe('Keep harbor moving');
 });
 
 test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves the title accessible and editable", async () => {
@@ -429,7 +317,6 @@ test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves t
   document.head.appendChild(sheet);
   try {
     const { CoordinatorHead } = await import('./CoordinatorParts');
-    const { CoordinatorPresence } = await import('./CoordinatorPresence');
     const { ThreadBarTitle } = await import('../thread/ThreadBarTitle');
     const { startThreadRename, endThreadRename } = await import('../thread/threadRename');
     // No pass: nothing writes one yet.
@@ -441,16 +328,16 @@ test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves t
           <ThreadBarTitle thread={chat} name="Coordinator" heading="Keep the release week moving" />
           <CoordinatorHead coordinator={c} thread={chat} />
         </div>
-        <CoordinatorPresence coordinator={c} thread={chat} lines={linesOf([])} onOpen={() => {}} />
       </>
     );
     let host = await render(screen());
+    // No Recap (the person, 2026-12-16: "I want to remove the recap panel from coordinator."): no button, no panel.
+    expect(host.querySelector('.ib-co-recap, [aria-label="Recap"], [data-co-presence]')).toBeNull();
     const head = host.querySelector('[data-co-head]')!;
     expect(head).not.toBeNull();
     // No state, and nothing after the name (no rule, no gap) in the block or in the header.
     expect(host.querySelector('[data-co-state]')).toBeNull();
     expect([...head.children].map((e) => e.className)).toEqual(['ib-co-face', 'ib-co-head-name']);
-    expect(host.querySelector('[data-co-presence] .ib-co-face, .ib-co-pres-name')).toBeNull();
     // The title is hidden to the eye only: still the pane's h2, focusable, read by a screen reader.
     const title = host.querySelector<HTMLElement>('h2.ib-phsubj')!;
     expect(getComputedStyle(title).display).not.toBe('none');
@@ -482,18 +369,13 @@ test.skipIf(!hasDom)("the compact identity appears before scrolling and leaves t
     expect(host.querySelector('[data-co-presence]')).toBeNull();
     expect(host.querySelector('.ib-co-dock')?.hasAttribute('hidden')).toBe(true);
     expect(host.querySelector('[data-co-head]')!.textContent).toContain(c.name!);
-    // Recap and Threads are icon buttons with names, no words and no bare arrow beside the name.
-    const [recapButton, threadsButton] = [host.querySelector<HTMLButtonElement>('button.ib-co-recap')!, host.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!];
+    // Threads is an icon button with its name, no words and no bare arrow beside the name; there is no Recap.
+    const threadsButton = host.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!;
     expect(host.querySelector('[data-co-head] .ib-ic')).toBeNull();
-    for (const [button, name] of [[recapButton, 'Recap'], [threadsButton, 'Threads']] as const) {
-      expect(button.getAttribute('aria-label')!.startsWith(name)).toBe(true);
-      expect(button.querySelector('svg')).not.toBeNull();
-      expect(button.textContent).toMatch(/^\d*$/);
-    }
-    await act(async () => recapButton.click());
-    expect(document.querySelector('[data-co-presence]')).not.toBeNull();
-    await act(async () => document.querySelector<HTMLButtonElement>('.ib-co-summary-top button')!.click());
-    expect(document.querySelector('[data-co-presence]')).toBeNull();
+    expect(host.querySelector('.ib-co-recap, [aria-label="Recap"]')).toBeNull();
+    expect(threadsButton.getAttribute('aria-label')!.startsWith('Threads')).toBe(true);
+    expect(threadsButton.querySelector('svg')).not.toBeNull();
+    expect(threadsButton.textContent).toMatch(/^\d*$/);
     await act(async () => host.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
     expect(host.querySelector('.ib-co-dock')?.hasAttribute('hidden')).toBe(false);
     await act(async () => host.querySelector<HTMLButtonElement>('.ib-co-tabs button')!.click());

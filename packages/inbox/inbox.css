@@ -10487,6 +10487,8 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 /* Settings → Voice. */
 .ib-vpage-note { margin: 10px 0 0; font-size: var(--ib-fs-13, 13px); line-height: 1.5; color: var(--muted-foreground); }
 .ib-vkeyctl { flex: 0 1 300px; min-width: 0; }
+/* An own server: a home address with its port (http://192.168.1.20:8000) reads in full; its key field keeps the same edge. */
+[data-voice-address] .ib-vkeyctl, [data-voice-address] ~ .ib-vkeyrow .ib-vkeyctl { flex-basis: 340px; }
 .pn-inbox .ib-vkey { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--ib-line); border-radius: 7px; background: var(--background); color: var(--foreground); font-family: var(--font-mono); font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-vkey:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
@@ -14348,3 +14350,5 @@ dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14p
 .pn-inbox .ib-uo :is(button,a) {min-height:44px;}
 .pn-inbox .ib-uo-row :is(button,a) {grid-column:2;justify-self:start;}
 }
+.ib-vaddrctl { flex-wrap: wrap; }
+.ib-vaddr-err { flex-basis: 100%; contain: inline-size; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--destructive); }
