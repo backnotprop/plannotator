@@ -416,7 +416,8 @@ function RecipientChip({
         data-recipient-chosen={chosen.map((r) => r.session).join(' ')}
         data-ended={ended ? '' : undefined}
         data-narrow={narrow ? '' : undefined}
-        data-tight={tight ? '' : undefined}
+        // Handing off, the words "hand off to" stay and the name gives way with "…": they are what says it is the whole thread.
+        data-tight={tight && !handing ? '' : undefined}
         aria-label={handing ? `${w.recipientHandTo} ${spoken}. Change` : w.recipientChange(spoken, ended, noun)}
         aria-expanded={open}
         data-handing={handing ? '' : undefined}
