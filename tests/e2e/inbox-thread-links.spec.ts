@@ -669,7 +669,8 @@ test('the row in a full-screen thread and beside a file', async ({ browser }: { 
 
   await side(page, 'Artifacts').click();
   await page.locator('[data-artifact-tile]', { hasText: 'checkout-spec.md' }).click();
-  await page.getByRole('button', { name: 'Side by side' }).click();
+  await page.locator('[data-attachment-pane] [data-full-view-more]').click();
+  await page.getByRole('menuitem', { name: 'Always open side by side' }).click();
   await expect(page.locator('section.ib-pane.ib-withfile')).toBeVisible();
   await expect(page.locator('[data-artifacts-bar]')).toBeVisible();
   await page.mouse.move(900, 700);

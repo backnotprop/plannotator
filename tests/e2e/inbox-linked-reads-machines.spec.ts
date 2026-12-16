@@ -163,7 +163,7 @@ const steps = (agent: SimAgent, thread: string, list: { step: string; status: st
 
 const CHECKLIST = (second: 'doing' | 'done') => [
   { step: 'Read the berth schedule', status: 'done' },
-  { step: 'Retry the tide sync', status: second },
+  { step: 'Retry the tide sync with the harbor disconnected and verify the cached readings', status: second },
   { step: 'Write the release note for Charlie Dunn', status: 'todo' },
 ];
 
@@ -257,6 +257,7 @@ async function openFromList(on: Page, thread: string, hash: string): Promise<voi
 }
 
 let far: Far;
+let own: SimAgent;
 let ownThread = '';
 
 test.describe.configure({ mode: 'serial' });
@@ -274,7 +275,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   link(studio, laptop);
   far = await threadsOn(laptop);
   // Studio's own thread, for the window's own reads while Laptop is stopped.
-  const own = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
+  own = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
   agents.push(own);
   ownThread = String((await own.send({ project_path: scratchProject(join(studio.root, 'code'), 'fern-api'), subject: 'Fern API rate limits on Studio', body: 'Rate limits are set for the fern-api gateway.' })).thread_id);
   await expect
@@ -304,22 +305,47 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   await openFromList(page, far.harbor.thread, `thread=${far.harbor.thread}`);
   const button = page.locator('[data-steps-button]');
   await expect(button).toBeVisible({ timeout: 20_000 });
-  // A step in progress: the button's spinner and its count (the pie shows only when none is worked on).
-  await expect(button).toContainText('1/3');
-  await expect(button.locator('[data-step-mark="doing"]')).toHaveCount(1);
+  // A step in progress: the edge line names it.
+  await expect(button).toContainText('Step 2 of 3');
+  await expect(button).toContainText('Retry the tide sync');
+  // The live line keeps its place in the sweep while the window is away or the step is out of view.
+  const name = button.locator('[data-steps-live]');
+  const motion = () => name.evaluate((el) => el.getAnimations()[0]?.playState);
+  await expect.poll(motion).toBe('running');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect.poll(motion).toBe('paused');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(motion).toBe('running');
+  await name.evaluate((el) => { el.style.translate = '0 200vh'; });
+  await expect.poll(motion).toBe('paused');
+  await name.evaluate((el) => { el.style.translate = ''; });
+  await expect.poll(motion).toBe('running');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  try {
+    await expect.poll(motion).toBeUndefined();
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
   // Read on Laptop, through the forward: Studio's own Steps switch is off.
   expect(requests).toContain(`GET /api/inbox/m/${laptop.id}/threads/${far.harbor.thread}/steps`);
   await button.click();
   const panel = page.locator('[data-steps-panel]');
   await expect(panel.locator('[data-step-status]')).toHaveCount(3);
-  await expect(panel.locator('[data-step-status="doing"]')).toContainText('Retry the tide sync');
+  const active = panel.locator('[data-step-status="doing"] .ib-st-t');
+  await expect(active).toContainText('Retry the tide sync');
+  // The foot is a preview. Opening it must reveal even the end of a long step.
+  const layout = await active.evaluate((el) => ({
+    wraps: el.clientHeight > parseFloat(getComputedStyle(el).lineHeight),
+    fits: el.scrollWidth <= el.clientWidth && el.scrollHeight <= el.clientHeight,
+  }));
+  expect(layout).toEqual({ wraps: true, fits: true });
   await shoot(page, '01-steps');
   await page.keyboard.press('Escape');
 
   // Laptop's agent moves a step: the open thread's checklist follows with no reload.
   await steps(far.agent, far.harbor.thread, CHECKLIST('done'));
-  await expect(button).toContainText('2/3', { timeout: 20_000 });
-  await expect(button.locator('[data-steps-pie="2/3"]')).toHaveCount(1);
+  await expect(button).toContainText('Step 3 of 3', { timeout: 20_000 });
+  await expect(button).toContainText('Write the release note for Charlie Dunn');
   await button.click();
   await expect(panel.locator('[data-step-status="done"]')).toHaveCount(2);
   await page.keyboard.press('Escape');
@@ -475,7 +501,7 @@ test("6. A phone at 390: Laptop's checklist and its review, the same way", async
     const on = await phone.newPage();
     watch(on);
     await openFromList(on, far.harbor.thread, `thread=${far.harbor.thread}`);
-    await expect(on.locator('[data-steps-button] [data-steps-pie="2/3"]')).toBeVisible({ timeout: 20_000 });
+    await expect(on.locator('[data-steps-button]')).toContainText('Write the release note for Charlie Dunn', { timeout: 20_000 });
     await shoot(on, '07-phone-steps');
     await on.goto(`${studio.url}#thread=${far.review.thread}&guide=${far.review.message}`);
     await expect(pane(on)).toBeVisible({ timeout: 20_000 });
@@ -487,6 +513,40 @@ test("6. A phone at 390: Laptop's checklist and its review, the same way", async
     await shoot(on, '08-phone-review');
     expect(errors).toEqual([]);
   } finally {
+    await phone.close();
+  }
+});
+
+test('a phone receives local and linked arrivals between the list snapshot and the entry script', async ({ browser }) => {
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  let release!: () => void;
+  const hold = new Promise<void>((done) => (release = done));
+  try {
+    const tab = await phone.newPage();
+    const pictures: string[] = [];
+    tab.on('request', (r) => {
+      if (r.url().includes('tater-sidebar-')) pictures.push(r.url());
+    });
+    await tab.route('**/assets/index-*.js', async (route) => {
+      await hold;
+      await route.continue();
+    });
+    const snapshot = tab.waitForResponse((r) => new URL(r.url()).pathname === '/api/inbox/threads', { timeout: 10_000 });
+    await tab.goto(studio.url, { waitUntil: 'commit' });
+    // The server has already selected the snapshot when it sends headers. Chromium may
+    // wait for the reader in the blocked entry to consume the body before reporting finished.
+    expect((await snapshot).ok()).toBe(true);
+    const [here, there] = await Promise.all([
+      own.send({ project_path: studio.root, subject: 'Studio during load', body: 'Local arrival' }),
+      far.agent.send({ project_path: far.harbor.project, subject: 'Laptop during load', body: 'Linked arrival' }),
+    ]);
+    release();
+    for (const message of [here, there]) {
+      await expect(tab.locator(`.ib-lbody [data-thread-id="${message.thread_id}"]`)).toBeVisible({ timeout: 20_000 });
+    }
+    expect(pictures).toEqual([]);
+  } finally {
+    release();
     await phone.close();
   }
 });

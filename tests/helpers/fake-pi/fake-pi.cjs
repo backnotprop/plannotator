@@ -51,7 +51,8 @@
  *
  * State in $FAKE_PI_STATE: config.json (read on each use), calls.jsonl (argv,
  * cwd, env names, the data dir and Inbox-tool values it got), pids.log,
- * delivered.log, dialogs.jsonl (each dialog and the answer it got), exits.jsonl.
+ * delivered.log, dialogs.jsonl (each dialog and the answer it got), exits.jsonl. As `omp`, `--help` and
+ * `models --json` answer at once (the model and thinking menus' lists; config `helpNoThinking`, `models`).
  */
 const fs = require("node:fs");
 const path = require("node:path");
@@ -91,6 +92,31 @@ append("calls.jsonl", {
 
 if (args[0] === "--version") {
   process.stdout.write(OMP ? `omp/${config().version || "19.2.1"}\n` : `${config().version || "0.85.1"}\n`);
+  process.exit(0);
+}
+
+// Oh My Pi's lists for the model and thinking menus, answered at once (no session): its help's `--thinking=<value>`
+// line, as Oh My Pi 19.5.1 prints it (pi-utils cli.ts), and `omp models --json` (models-cli.ts `toModelJson`, fewer
+// fields). Config `helpNoThinking` leaves the line out; `models: null` makes the list fail; `modelsMs` delays it.
+if (OMP && args[0] === "--help") {
+  const thinking = config().helpNoThinking ? "" : "      --thinking=<value>      Set thinking level: off, minimal, low, medium, high, xhigh, max, auto\n";
+  process.stdout.write(`FLAGS\n      --tools=<value>         Comma-separated built-in or extension tool names to enable\n${thinking}      --service-tier=<value>  OpenAI service tier for this session (none omits service_tier)\n`);
+  process.exit(0);
+}
+if (OMP && args[0] === "models" && args.includes("--json")) {
+  // Config `modelsMs`: a slow list (a cold cache loading extensions and asking providers).
+  if (config().modelsMs) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, config().modelsMs);
+  const models = config().models === undefined
+    ? [
+        { provider: "openai-codex", id: "gpt-5.5", selector: "openai-codex/gpt-5.5", thinking: ["low", "medium", "high", "xhigh"] },
+        { provider: "openrouter", id: "meta/llama-4", selector: "openrouter/meta/llama-4", thinking: null },
+      ]
+    : config().models;
+  if (models === null) {
+    process.stderr.write("Error: no models\n");
+    process.exit(1);
+  }
+  process.stdout.write(`${JSON.stringify({ models })}\n`);
   process.exit(0);
 }
 
@@ -537,6 +563,15 @@ async function extension() {
     writeLine({ type: "message", role: "user", text: command.body.split("\n")[0] });
     const generation = turnGeneration;
     const asked = terminal ? null : await askDialog();
+    // Config `steps`: the run's own RPC events, as Pi streams them while it works (the rolling lines), each
+    // `{ event, waitMs }`: wait, then write the event.
+    // `{ gate }`: wait there until config `open` names it (a spec looks at the lines midway).
+    for (const step of terminal ? [] : (config().steps ?? [])) {
+      if (stopped || generation !== turnGeneration) break;
+      while (step.gate && !(config().open ?? []).includes(step.gate) && !stopped) await sleep(100);
+      await sleep(step.waitMs ?? 0);
+      if (step.event) out(step.event);
+    }
     const until = Date.now() + (config().workMs ?? 600);
     while (!stopped && generation === turnGeneration && (Date.now() < until || config().hold)) await sleep(100);
     if (stopped) return;

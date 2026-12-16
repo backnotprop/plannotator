@@ -2,7 +2,7 @@
  * Removing an agent from a thread (approval "inbox-remove-agent-from-thread", the owner 2026-11-23: "Build it this
  * way? Yes"). Who is in a thread is worked out from its messages (`InboxStore.participantsOf`, the window's
  * `threadParticipants`); a removal is the one stored mark that takes an agent out: `removed` on the thread's root, one
- * entry per press of Remove, written by the person only.
+ * entry per press of Remove, by the person or, by command, an agent (its `by`).
  *
  * The rule, the same on the server and in the window: a session is out of the thread while its latest removal stands,
  * and a removal stands until the person writes to that session again after it. Writing to it is a message of the
@@ -12,6 +12,7 @@
  * agent's own posts never bring it back. The past stays: its messages, and what was sent to it before, are unchanged.
  */
 import { isInboxPermissionSession } from "./inbox-permission";
+import type { InboxLineBy } from "./inbox-types";
 
 /** One press of Remove on a thread's agent, kept on the thread's root (`InboxMessage.removed`). */
 export interface InboxRemoval {
@@ -19,8 +20,10 @@ export interface InboxRemoval {
   session: string;
   /** The agent's own name when it gave one (`author.name`), for a reader that names it. */
   name?: string | null;
-  /** When the person removed it. */
+  /** When it was removed. */
   at: string;
+  /** An agent removed it by command (`plannotator inbox threads remove-agent`): who. Absent when the person did. */
+  by?: InboxLineBy;
   /**
    * The thread's last message when it was removed: what the person writes after it can bring the agent back, and the
    * window draws "You removed … from this thread" after it.
@@ -48,6 +51,9 @@ export interface RemovalMessage {
   scheduled_run?: { run?: number } | null;
   scheduled_change?: unknown;
   ship_note?: unknown;
+  coordinator_guest?: boolean;
+  coordinator_note?: { kind: string } | null;
+  handoff?: { undone_at?: string | null; as?: { session: string } } | null;
 }
 
 /** One of the Inbox's own notes (core `isInboxNote`'s rule, read here without importing the types module). */
@@ -116,15 +122,18 @@ export function inboxRemovedFrom(messages: readonly RemovalMessage[], session: s
 
 /**
  * The session a message can give the thread to (`InboxStore.threadOwner`'s candidates, one rule with
- * `inboxCanRemove`): an agent's own words (never a permission prompt, never a routine's change line), or the session a
+ * `inboxCanRemove`): an agent's own words (never a permission prompt, never a routine's change line, never another
+ * agent's in a coordinator's chat, `coordinator_guest`), or the session a
  * message of the person's is addressed to (a thread the person started, a hand-off, a takeover). Null for any other.
  */
 export function inboxHolderOf(message: RemovalMessage): string | null {
   if (message.author.kind === "agent") {
     const session = message.author.session ?? null;
-    return session && !isInboxPermissionSession(session) && !message.scheduled_change ? session : null;
+    return session && !isInboxPermissionSession(session) && !message.scheduled_change && !message.coordinator_guest ? session : null;
   }
-  const to = message.to?.session ?? null;
+  // A coordinator given to another agent that has not taken it (its start waits, failed or was cancelled) gives nothing.
+  if (message.coordinator_note?.kind === "switch" && (!message.handoff || message.handoff.undone_at)) return null;
+  const to = message.handoff?.as?.session ?? message.to?.session ?? null;
   return to && !isInboxPermissionSession(to) ? to : null;
 }
 

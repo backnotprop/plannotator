@@ -238,7 +238,7 @@ const TablePopoutImpl: React.FC<TablePopoutProps> = ({
         <table className={phone ? PHONE_TABLE : 'min-w-full border-collapse text-sm'}>
           <thead>
             {table.getHeaderGroups().map((headerGroup) => (
-              <tr key={headerGroup.id} className="border-b border-border">
+              <tr key={headerGroup.id} data-table-line-offset={block.tableRowLineOffsets?.[0]} className="border-b border-border">
                 {headerGroup.headers.map((header) => {
                   const sort = header.column.getIsSorted();
                   return (
@@ -266,7 +266,7 @@ const TablePopoutImpl: React.FC<TablePopoutProps> = ({
               </tr>
             ) : (
               visibleRows.map((row) => (
-                <tr key={row.id} data-row={row.index} className="border-b border-border/50 hover:bg-muted/20">
+                <tr key={row.id} data-row={row.index} data-table-line-offset={block.tableRowLineOffsets?.[row.index + 1]} className="border-b border-border/50 hover:bg-muted/20">
                   {row.getVisibleCells().map((cell) => (
                     <td key={cell.id} className="px-3 py-2 text-foreground/80">
                       {flexRender(cell.column.columnDef.cell, cell.getContext())}

@@ -56,6 +56,8 @@ export function useSwarmPicks(input: {
   nameOf: (target: ComposeTarget) => string | null;
   /** Swarm is on (swarmOn.ts); off, nothing is drawn and Send adds nothing. */
   on: boolean;
+  /** New message's Coordinator is ticked: drawn and sent as off, the other agents kept for when it is unticked. */
+  held?: boolean;
   /** The first pick in To, if it is a running session (and the linked computer's name it is on, if it is). */
   first: { session: string; machineKey: string; target: ComposeTarget; machineName: string | null } | null;
   /** A new session To starts at Send, on that computer: its agent's name, and the agent (its mark). */
@@ -78,16 +80,17 @@ export function useSwarmPicks(input: {
   const [picks, setPicks] = useState<SwarmPick[]>([]);
   const [open, setOpen] = useState(false);
   const firstSession = input.first?.session ?? null;
-  const anchor = input.on && (!!input.first || !!input.starting);
+  const keeps = input.on && (!!input.first || !!input.starting);
+  const anchor = keeps && !input.held;
   const on = carriesSwarm(input.words);
 
   // To emptied, or its pick is one of the others now: that one leaves the others.
   useEffect(() => {
     setPicks((had) => {
-      const kept = anchor ? had.filter((p) => p.target.session !== firstSession) : [];
+      const kept = keeps ? had.filter((p) => p.target.session !== firstSession) : [];
       return kept.length === had.length ? had : kept;
     });
-  }, [firstSession, anchor]);
+  }, [firstSession, keeps]);
 
   // The Gather once for a second agent added, and once for a new agent being started; then the badge rests. A phone's
   // To list changes its one agent too (a new session among them): only a second agent plays it there.

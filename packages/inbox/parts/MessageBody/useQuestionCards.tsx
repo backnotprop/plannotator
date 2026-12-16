@@ -25,6 +25,7 @@ export function useQuestionCards({
   readOnly,
   movedThread,
   footerFor,
+  onReopenSkip,
   answers,
   renderReplacedCard,
   renderReplacesLine,
@@ -36,7 +37,7 @@ export function useQuestionCards({
   noteAtLine,
   notesRef,
   refRepo,
-}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
+}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'onReopenSkip' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
   blocks: Block[];
   noteAtLine: ReadonlyMap<number, InboxNoteBlock>;
   notesRef: { readonly current: MessageBodyProps['contextNotes'] };
@@ -46,7 +47,7 @@ export function useQuestionCards({
   // memoized callback, a listener) holds this render's scope, so none names them directly: they are read through
   // refs. Else each message drawn after a re-read pinned that read's whole thread view (#2948, a window left open
   // on a busy thread grew without end).
-  const { renderFooter: statusFooter, acceptBehavior } = useAcceptedUndo(message, readOnly, answers, footerFor);
+  const { renderFooter: statusFooter, acceptBehavior, notePick } = useAcceptedUndo(message, readOnly, answers, footerFor, onReopenSkip);
   // "Don't ask again" (components/DontAsk.tsx, around this body): its Cancel and Add rule take the status's place
   // while its field is open.
   const footerEnd = useContext(DontAskFooterEnd);
@@ -160,11 +161,11 @@ export function useQuestionCards({
   const statusLabel = useCallback(
     (question: IndexedQuestion, status: QuestionStatus) => {
       const wire = message.questions?.find((q) => q.key === question.question.key);
-      if (movedThread && closedByArchive(wire)) return ARCHIVE_CLOSED_STATUS;
+      if ((movedThread || wire?.stand_in?.settled) && closedByArchive(wire)) return ARCHIVE_CLOSED_STATUS;
       if (status !== 'answered' && status !== 'skipped') return undefined;
       return wire && (wire.state === 'open' || wire.state === 'picked') ? NOT_SENT_STATUS : undefined;
     },
     [message.questions, movedThread],
   );
-  return { renderFooter, acceptBehavior, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel };
+  return { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel };
 }

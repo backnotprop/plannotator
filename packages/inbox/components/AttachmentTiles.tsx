@@ -1,16 +1,22 @@
-import { useState } from 'react';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
+import { useMemo, useReducer, useState } from 'react';
+import { inboxHtmlBlocksOf } from '@plannotator/core/inbox-artifact-pins';
+import { pageDrawnIds } from '../data/actions/pageFiles';
+import { useViewsOn } from '../views/viewsOn';
 import { ShortcutHint, useShortcutAria } from '../shortcuts/hint';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { inboxAttachmentKindLabel, inboxVideoMeta, isInboxAnnotatableKind, isInboxTimedKind, readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { imageFitsWithin, inboxViewKind, readableVersion, WIDE_IMAGE_RATIO } from '../attachments';
+import { useCodeFilesWarm } from '../fileStage';
 import { useInboxFileSource } from '../fileSource';
-import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH } from '../images';
+import { drawnImageUrl, GALLERY_IMAGE_WIDTH, TILE_IMAGE_WIDTH, WIDE_GALLERY_IMAGE_WIDTH } from '../images';
 import { formatBytes, plural, shortTime, whenTime } from '../format';
 import { Icon, type IconName } from '../icons';
 import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
+import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
 export function iconOf(attachment: InboxAttachmentState): IconName {
@@ -96,10 +102,11 @@ export function opensInWindow(attachment: Pick<InboxAttachmentState, 'kind'>): b
  * are one button that opens the image beside the thread. Images load only
  * from the attachment's own route (`<img src>`, so an SVG never runs). A
  * right-click on one opens its tile's menu (TileMenu: Download, Copy image,
- * the rest of the tile's list); it has no ⋯ of its own.
+ * the rest of the tile's list). In coordinator chat the picture replaces the tile and carries its ⋯ too.
  */
 export function ImageGallery({
   images,
+  replacesTile = false,
   annotationCounts,
   onOpen,
   openIn,
@@ -107,6 +114,7 @@ export function ImageGallery({
   pinOf,
 }: {
   images: readonly InboxAttachmentState[];
+  replacesTile?: boolean;
   annotationCounts: ReadonlyMap<string, number>;
   onOpen: (attachment: InboxAttachmentState) => void;
   /** Where the window is, for the menu's Open in list (as the tiles'). */
@@ -117,8 +125,9 @@ export function ImageGallery({
   if (images.length === 0) return null;
   return (
     <div className="ib-gallery" data-image-gallery="">
-      {images.map((image) => (
-        <GalleryImage key={image.id} image={image} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
+      {images.map((image, index) => (
+        // A picture sent from this window keeps its `<img>` when the Inbox's message takes the drawn one's place (its id changes).
+        <GalleryImage key={localPictureOf(image) ? `sent-${index}` : image.id} replacesTile={replacesTile} image={image} count={annotationCounts.get(image.path) ?? 0} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pin={pinOf?.(image)} />
       ))}
     </div>
   );
@@ -144,6 +153,7 @@ export function approvalShown(attachment: InboxAttachmentState): NonNullable<Inb
 
 function GalleryImage({
   image,
+  replacesTile,
   count,
   onOpen,
   openIn,
@@ -151,6 +161,7 @@ function GalleryImage({
   pin,
 }: {
   image: InboxAttachmentState;
+  replacesTile: boolean;
   count: number;
   onOpen: (attachment: InboxAttachmentState) => void;
   openIn?: OpenInSurface;
@@ -159,23 +170,29 @@ function GalleryImage({
 }) {
   const [natural, setNatural] = useState<{ width: number; height: number } | null>(null);
   const [failed, setFailed] = useState(false);
-  const width = natural?.width ?? image.width ?? 4;
-  const height = natural?.height ?? image.height ?? 3;
+  const [, redraw] = useReducer((n: number) => n + 1, 0);
+  const local = localPictureOf(image);
+  const width = natural?.width ?? image.width ?? local?.width ?? 4;
+  const height = natural?.height ?? image.height ?? local?.height ?? 3;
   const ratio = width / height;
-  const shown = Math.min(Math.max(ratio, TALL_RATIO), WIDE_IMAGE_RATIO);
+  const shown = Math.max(ratio, TALL_RATIO);
   const tall = ratio < TALL_RATIO;
   const wide = ratio > WIDE_IMAGE_RATIO;
   const source = useInboxFileSource();
   const src = source.imageUrl(image, readableVersion(image));
-  // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts).
-  const shownSrc = drawnImageUrl(src, image.width, GALLERY_IMAGE_WIDTH);
+  // A frame is at most a few hundred pixels wide: a big screenshot loads as a smaller copy (images.ts). A very wide
+  // one takes the message's whole width, so its copy is wider.
+  const shownSrc = local?.url ?? drawnImageUrl(src, image.width, wide ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH);
   const changed = changedLine(image, true);
   // A changed image keeps its comment count beside the changed line.
   const detail = `${changed ?? sizeLine(image)}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
   // A gated image says where it stands under its picture, as its tile does.
   const standing = approvalShown(image);
   const label = `View ${image.name}, ${inboxAttachmentKindLabel(image.kind, image.name, image.media_type)}${standing ? `, ${APPROVAL_LINE[standing]}` : ''}${changed ? `, ${changed.toLowerCase()}` : ''}${count > 0 ? `, ${plural(count, 'comment')}` : ''}`;
-  const frame = { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
+  // A very wide picture shows whole, as wide as the message and never past its own size; its height follows.
+  const frame = wide
+    ? { flex: `1 1 ${Math.max(width, 240)}px`, maxWidth: `min(100%, ${Math.max(width, 240)}px)` }
+    : { flex: `${shown} 1 ${Math.round(shown * 160)}px`, maxWidth: `min(100%, ${Math.round(shown * 230)}px)` };
   const item = (
     <button
       type="button"
@@ -183,6 +200,7 @@ function GalleryImage({
       onClick={() => onOpen(image)}
       aria-label={label}
       data-gallery-image={image.id}
+      data-attachment-id={replacesTile ? image.id : undefined}
       data-attachment-name={image.name}
     >
       <span className={`ib-gal-frame${tall ? ' ib-tall' : ''}${wide ? ' ib-wide' : ''}`} style={{ aspectRatio: String(shown) }} data-src={shownSrc}>
@@ -195,14 +213,20 @@ function GalleryImage({
           <img
             src={shownSrc}
             alt=""
-            loading="lazy"
-            decoding="async"
+            // Already here: drawn with the words, not some frames after them.
+            loading={local ? 'eager' : 'lazy'}
+            decoding={local ? 'sync' : 'async'}
             draggable={false}
             onLoad={(event) => {
               const img = event.currentTarget;
               if (img.naturalWidth > 0 && img.naturalHeight > 0) setNatural({ width: img.naturalWidth, height: img.naturalHeight });
             }}
-            onError={() => setFailed(true)}
+            onError={() => {
+              if (!local) return setFailed(true);
+              forgetLocalPicture(image);
+              setNatural(null);
+              redraw();
+            }}
           />
         )}
         {count > 0 && <span className="ib-gal-count">{count}</span>}
@@ -223,12 +247,14 @@ function GalleryImage({
   return (
     <TileMenu
       attachment={image}
+      fileTile={replacesTile}
       surface={openIn}
       onOpenAs={onOpenAs ? (view) => onOpenAs(image, view) : undefined}
       pin={pin}
-      render={(_more, status) => (
+      render={(more, status) => (
         <div className={`ib-gal-w${count > 0 ? ' ib-gal-w-count' : ''}`} style={frame}>
           {item}
+          {replacesTile && more}
           <ReuseButton file={image} surface="gallery" />
           {status}
         </div>
@@ -259,14 +285,15 @@ export function AttachmentTiles({
   newestId = null,
   newestKeycap = true,
   pinOf,
+  pageOf,
 }: {
   attachments: readonly InboxAttachmentState[];
   annotationCounts: ReadonlyMap<string, number>;
   onOpen: (attachment: InboxAttachmentState) => void;
   /** The file open beside the thread: its tile is marked (`aria-current`, the highlight) and keeps its words; the thread does not scroll to it. */
   openId?: string | null;
-  /** Where the tiles sit: at the foot of the message (with their heading and the image gallery), or in the header's band. */
-  placement?: 'foot' | 'header';
+  /** Where the tiles sit: at the foot of the message (with their heading and the image gallery), in the header's band, or in coordinator chat (the gallery replaces image tiles). */
+  placement?: 'foot' | 'header' | 'coordinator';
   /** Where the window is: `apps` (this computer) puts the apps in each tile's ⋯; `tab` (the tailnet, a phone) a new tab and Copy path. */
   openIn?: OpenInSurface;
   /** The tile ⋯'s "Open side by side" / "Open full screen": this file in that view, the remembered choice unchanged. Absent on a phone or a stacked window. */
@@ -276,23 +303,52 @@ export function AttachmentTiles({
   /** Whether that tile draws the O keycap. Off while a file is open: from the file O does nothing, and the tile still names the key. */
   newestKeycap?: boolean;
   pinOf?: TilePinOf;
+  /**
+   * The message whose own html blocks may draw these pictures by name (experimental `views`). The pictures its
+   * blocks name in their text are drawn there, so at the foot they wait behind the attachments line, closed, and one
+   * press lays them out; the rest stay as they are. Read from the text, so nothing moves once the page loads; a name
+   * a page builds in script is not seen and its picture stays laid out.
+   */
+  pageOf?: { body?: string | null; author?: { kind: string } | null };
 }) {
+  const viewsOn = useViewsOn();
+  const body = pageOf?.body, author = pageOf?.author?.kind;
+  const drawn = useMemo(
+    () => (viewsOn && placement === 'foot' && pageOf ? pageDrawnIds(inboxHtmlBlocksOf({ body, author: author ? { kind: author } : null }), attachments) : null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the message's text and author are what is read
+    [viewsOn, placement, body, author, attachments],
+  );
+  const [drawnOpen, setDrawnOpen] = useState(false);
   const newestKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'openNewest' });
   const source = useInboxFileSource();
+  useCodeFilesWarm(attachments);
   if (attachments.length === 0) return null;
   const header = placement === 'header';
-  const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image');
+  const coordinator = placement === 'coordinator';
+  const allTiles = coordinator ? attachments.filter((a) => readInboxAttachmentKind(a.kind) !== 'image') : attachments;
+  // Pictures the message's page draws: behind the line until it is opened.
+  const folds = drawn !== null && drawn.size > 0;
+  const shown = (a: InboxAttachmentState) => !folds || drawnOpen || !drawn.has(a.id);
+  const tiles = allTiles.filter(shown);
+  const images = header ? [] : attachments.filter((a) => readInboxAttachmentKind(a.kind) === 'image' && shown(a));
   return (
     <div className={header ? 'ib-attachments ib-hatts-tiles' : 'ib-attachments'}>
-      {!header && (
+      {!header && allTiles.length > 0 && (folds ? (
+        <button type="button" className="ib-attach-h ib-attach-fold" data-fold-row="" data-page-drawn-fold="" aria-expanded={drawnOpen}
+          aria-label={`${plural(attachments.length, 'attachment')}, ${drawn.size} shown in the page`} onClick={() => setDrawnOpen((was) => !was)}>
+          <Icon name="clip" size={13} />
+          {plural(attachments.length, 'attachment')}
+          <FoldChev open={drawnOpen} />
+        </button>
+      ) : (
         <div className="ib-attach-h">
           <Icon name="clip" size={13} />
           {plural(attachments.length, 'attachment')}
         </div>
-      )}
-      <ImageGallery images={images} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
-      <div className="ib-atts ib-tiles">
-        {attachments.map((attachment) => {
+      ))}
+      <ImageGallery images={images} replacesTile={coordinator} annotationCounts={annotationCounts} onOpen={onOpen} openIn={openIn} onOpenAs={onOpenAs} pinOf={pinOf} />
+      {tiles.length > 0 && <div className="ib-atts ib-tiles">
+        {tiles.map((attachment, index) => {
           const count = annotationCounts.get(attachment.path) ?? 0;
           // The tile says it short ("Changed 6:43 PM"), on one line, and keeps
           // the annotation count beside it; the whole sentence is its hover
@@ -300,6 +356,7 @@ export function AttachmentTiles({
           const changed = changedLine(attachment, true);
           const changedLong = changedLine(attachment);
           const isImage = readInboxAttachmentKind(attachment.kind) === 'image';
+          const local = localPictureOf(attachment);
           // A video or a recording: played, with comments at moments.
           const isVideo = isInboxTimedKind(attachment.kind);
           // A video's (and a recording's) caption keeps one separator throughout: "WebM video · 0:12 · 2 comments · 81.8 KB".
@@ -311,7 +368,7 @@ export function AttachmentTiles({
           const detailId = `ib-${header ? 'hatt' : 'att'}-detail-${attachment.id}`;
           const icon = isImage ? (
             <span className="ib-fi ib-thumb">
-              <img src={drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading="lazy" decoding="async" draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
+              <img src={local?.url ?? drawnImageUrl(source.imageUrl(attachment, readableVersion(attachment)), attachment.width, TILE_IMAGE_WIDTH)} alt="" loading={local ? 'eager' : 'lazy'} decoding={local ? 'sync' : 'async'} draggable={false} data-small={imageFitsWithin(attachment, 30) ? '' : undefined} />
             </span>
           ) : (
             <span className="ib-fi">
@@ -363,7 +420,7 @@ export function AttachmentTiles({
           // your reply and Download. A right-click anywhere on the tile opens the same list (TileMenu).
           const withMenu = (tile: React.ReactElement) => (
             <TileMenu
-              key={attachment.id}
+              key={local ? `sent-${index}` : attachment.id}
               attachment={attachment}
               surface={openIn}
               fileTile
@@ -431,7 +488,7 @@ export function AttachmentTiles({
             </button>,
           );
         })}
-      </div>
+      </div>}
     </div>
   );
 }
@@ -474,6 +531,7 @@ export function AttachmentsCount({
       <button
         type="button"
         className="ib-hcount"
+        data-fold-row=""
         data-header-files={messageId}
         aria-expanded={open}
         aria-controls={controls}
@@ -491,7 +549,7 @@ export function AttachmentsCount({
             <span className="ib-hflag">{changed} changed</span>
           </>
         )}
-        <Icon name="chevD" size={12} className="ib-hchev" />
+        <FoldChev open={open} />
       </button>
     </>
   );

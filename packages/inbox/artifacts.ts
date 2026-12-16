@@ -45,6 +45,7 @@ interface ArtifactOrigin {
   fromPerson: boolean;
   /** The sending agent's host (its mark); null for the person. */
   host: string | null;
+  session?: string | null;
 }
 
 /** A file the viewer opens or downloads: an attachment, or an image the message's text shows. */
@@ -117,6 +118,7 @@ function originNow(message: Pick<InboxMessageWire, 'id' | 'author' | 'created_at
     sentAt: whenTime(message.created_at),
     at: message.created_at,
     fromPerson,
+    session: message.author.kind === 'agent' ? message.author.session : null,
     host: message.author.kind === 'agent' ? message.author.host : null,
   };
 }
@@ -143,25 +145,32 @@ export function threadArtifacts(
 ): Artifact[] {
   const out: Artifact[] = [];
   const placed = new Set<string>();
+  // Index once in tile order. A long thread can have hundreds of files across thousands of messages.
+  const imagesByMessage = filesByMessage(inlineImages);
+  const attachmentsByMessage = filesByMessage(attachments);
   for (const message of messages) {
+    const images = imagesByMessage.get(message.id);
+    const attached = attachmentsByMessage.get(message.id);
+    const blocks = inboxHtmlBlocksOf(message);
+    if (!images && !attached && !message.guide && !blocks.length) continue;
     const named = nameOf(message);
     const origin = () => (named === null ? originOf(message) : { ...originOf(message), sender: named });
     const files: FileArtifact[] = [];
-    for (const image of inlineImages) {
-      if (image.message_id !== message.id || placed.has(image.id)) continue;
+    for (const image of images ?? []) {
+      if (placed.has(image.id)) continue;
       placed.add(image.id);
       files.push({ type: 'file', ...origin(), attachment: image, inline: true, alsoIds: [] });
     }
     // The live html blocks of an agent's text, after its pictures (the store's order: core inboxThreadArtifactRefs).
     const pages: HtmlArtifact[] = [];
-    for (const block of inboxHtmlBlocksOf(message)) {
+    for (const block of blocks) {
       const key = inboxHtmlArtifactKey(message.id, block.hash);
       if (placed.has(key)) continue;
       placed.add(key);
       pages.push({ type: 'html', ...origin(), key, title: block.title, size: block.size, source: block.content });
     }
-    for (const attachment of attachments) {
-      if (attachment.message_id !== message.id || placed.has(attachment.id)) continue;
+    for (const attachment of attached ?? []) {
+      if (placed.has(attachment.id)) continue;
       placed.add(attachment.id);
       // Shown in the text AND attached: the same file on disk, in the same message.
       const twin = files.find((f) => f.inline && f.attachment.path === attachment.path);
@@ -194,6 +203,16 @@ export function threadArtifacts(
     if (!family) return [item];
     return item.attachment.id === family.at(-1) ? [{ ...item, previousEditions: family.slice(0, -1) }] : [];
   });
+}
+
+function filesByMessage(files: readonly InboxAttachmentState[]) {
+  const byMessage = new Map<string, InboxAttachmentState[]>();
+  for (const file of files) {
+    const row = byMessage.get(file.message_id);
+    if (row) row.push(file);
+    else byMessage.set(file.message_id, [file]);
+  }
+  return byMessage;
 }
 
 const linkAttachments = new WeakMap<readonly InboxMessageWire[], readonly InboxAttachment[]>();

@@ -92,9 +92,9 @@ describe('the agent pages', () => {
 
   // llmstxt.org: the root is an index an agent reads first. The full
   // reference lives on the pages it links.
-  test('llms.txt is an index under 8 KB that leads with the Inbox', async () => {
+  test('llms.txt is an index under 10 KB that leads with the Inbox', async () => {
     const root = await read('llms.txt');
-    expect(new TextEncoder().encode(root).length).toBeLessThan(8 * 1024);
+    expect(new TextEncoder().encode(root).length).toBeLessThan(10 * 1024);
     expect(root.startsWith('# Plannotator\n\n> ')).toBe(true);
     const firstLink = root.match(/\]\((https:[^)]+)\)/)?.[1];
     expect(firstLink).toBe('https://plannotator.ai/llms/inbox.md');

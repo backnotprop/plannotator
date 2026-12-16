@@ -132,6 +132,23 @@ describe("the cloud wake", () => {
     await until(async () => (await w.wakeOf(sent.thread_id, later))?.state === "started");
   });
 
+  test("Devin pairs as its own kind, and a message wakes its automation with the secret in X-Webhook-Secret and a JSON body", async () => {
+    const hook = stubRoutine();
+    const w = await world({ gapMs: 50 });
+    const agent = await w.pair(hook.url, "devin", "Devin fixer");
+    const to = (await w.call("/api/inbox/sessions")).json.projects as { sessions: { session: string; host: string; label?: string }[] }[];
+    expect(to.flatMap((group) => group.sessions)).toContainEqual(expect.objectContaining({ session: agent.session, host: "cloud-devin", label: "Devin fixer" }));
+
+    const sent = await w.send(agent.session, "Fix the flaky login test.");
+    await until(() => hook.seen.length === 1);
+    expect(hook.seen[0]!.headers["x-webhook-secret"]).toBe(KEY);
+    expect(hook.seen[0]!.headers.authorization).toBeUndefined();
+    expect(hook.seen[0]!.headers["content-type"]).toBe("application/json");
+    expect(Object.keys(hook.seen[0]!.body)).toEqual(["text", "source", "agent", "thread", "still_open", "messages"]);
+    expect(hook.seen[0]!.body.thread).toMatchObject({ id: sent.thread_id });
+    await until(async () => (await w.wakeOf(sent.thread_id, sent.message.id))?.state === "started");
+  });
+
   test("replies inside the minute are held and go together in one wake (Grok Bot: a JSON body)", async () => {
     const hook = stubRoutine();
     const w = await world({ gapMs: 600 });

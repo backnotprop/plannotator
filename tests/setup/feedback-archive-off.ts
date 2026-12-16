@@ -15,6 +15,14 @@ process.env.PLANNOTATOR_DATA_DIR = testDataDir;
 // Marks the sandbox for tests/helpers/real-data-dir.ts (the scratch check the
 // Inbox helpers and tests/setup/sandbox-data-dir.ts apply).
 process.env.PLANNOTATOR_TEST_SANDBOX = testDataDir;
+// Managed settings come from a fixed system path (packages/shared/config.ts,
+// loadManagedSettings). Point every copy of the module (Bun's and the Pi
+// extension's vendored one share this globalThis seam) at a file that does not
+// exist, so no test reads the real one; a test that needs managed settings
+// uses __setManagedSettingsPathForTest and restores this path.
+(globalThis as unknown as Record<symbol, { path?: string }>)[Symbol.for("plannotator.managedSettings.test")] = {
+  path: join(testDataDir, "no-managed-settings.json"),
+};
 
 // A test's home is a scratch folder too: HOME for code that reads the variable and
 // every child that inherits it, and a replaced `os.homedir()` in this process,
@@ -55,14 +63,8 @@ delete process.env.PLANNOTATOR_AGENT_TOOL;
 
 // The Inbox makes a relay mailbox at a phone's first pairing (packages/server/
 // inbox-relay.ts). Tests never reach the hosted relay: a closed loopback port
-// refuses at once, so a pairing answers `relay: null`. The relay's own proof
-// (apps/relay/test) sets its `wrangler dev` URL in the env it spawns.
+// refuses at once, so a pairing answers `relay: null`.
 process.env.PLANNOTATOR_RELAY_URL = "http://127.0.0.1:9";
-
-// "Share this space" sends a plan to a Spaces host (packages/shared/spaces/). Tests never reach one: a closed
-// loopback port refuses at once. A test of the share hands its client a stand-in (tests/helpers/fake-spaces.ts).
-// tests/spaces-host-pin.test.ts guards this.
-process.env.PLANNOTATOR_SPACES_URL = "http://127.0.0.1:9";
 
 // Computer sign-in (packages/server/plannotator-account.ts): tests never reach a sign-in service. A test of it starts
 // a stand-in (tests/helpers/stand-in-sign-in.ts) and names its address; plannotator-account.test.ts guards this pin.

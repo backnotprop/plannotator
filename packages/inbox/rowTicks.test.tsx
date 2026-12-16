@@ -166,6 +166,10 @@ test.skipIf(!hasDom)('a row the server last called sending, 70 s into its minute
     expect(tick(el, late.thread_id)!.querySelector('.ib-dots')).toBeNull();
     expect(tick(el, late.thread_id)!.dataset.tick).toBe('queued');
     expect(rowEl(el, late.thread_id).querySelector('[data-undelivered]')).not.toBeNull();
+    const name = accessibleName(rowEl(el, late.thread_id));
+    expect(name).toContain('Queued for Claude Code,');
+    expect(name).toContain('Waiting 4 minutes');
+    expect(name).not.toContain('Undelivered');
     // Inside its minute: the dots, and no badge.
     expect(tick(el, fresh.thread_id)!.querySelectorAll('.ib-dots i').length).toBe(3);
     expect(rowEl(el, fresh.thread_id).querySelector('[data-undelivered]')).toBeNull();

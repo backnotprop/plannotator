@@ -90,7 +90,7 @@ const LIST = sections({
   snoozed: [row('zz', T(5), 'new', { snoozed: { until: '2026-11-06T09:00:00Z', at: T(4) } } as unknown as Partial<InboxListRow>)],
 });
 
-type RenderOptions = { notice?: { count: number; project?: string | null } | null; rememberLook?: boolean; onShowNew?: () => void; sections?: InboxListSection[]; empty?: ReactNode; sort?: ListSort };
+type RenderOptions = { covered?: boolean; notice?: { count: number; project?: string | null } | null; rememberLook?: boolean; onShowNew?: () => void; sections?: InboxListSection[]; empty?: ReactNode; sort?: ListSort };
 
 function tree(options: RenderOptions) {
   return (
@@ -102,6 +102,7 @@ function tree(options: RenderOptions) {
         empty={options.empty}
         sort={options.sort ?? { epoch: 1, keep: null }}
         filtered={false}
+        covered={options.covered}
         narrow={false}
         phone={false}
         selectedThreadId={null}
@@ -190,6 +191,19 @@ describe.skipIf(!hasDom)('the ⋮ menu choice', () => {
     const el = render({ rememberLook: false });
     expect(bands(el)).toContain('quiet');
   });
+});
+
+test.skipIf(!hasDom)('the Agents list suspends its marks behind a thread and Back resumes the same marks', async () => {
+  const { agentMarkActivity } = await import('./agents/motion');
+  stored.set(LIST_VIEW_COOKIE, 'agents');
+  const el = render();
+  const mark = el.querySelector<HTMLElement>('.ib-agh .am')!;
+  expect(agentMarkActivity(mark)?.off).toBe(false);
+  act(() => root!.render(tree({ covered: true })));
+  expect(agentMarkActivity(mark)?.off).toBe(true);
+  act(() => root!.render(tree({ covered: false })));
+  expect(el.querySelector('.ib-agh .am')).toBe(mark);
+  expect(agentMarkActivity(mark)?.off).toBe(false);
 });
 
 describe.skipIf(!hasDom)('Recent activity draws List whatever the view (listFilterRecent.ts)', () => {

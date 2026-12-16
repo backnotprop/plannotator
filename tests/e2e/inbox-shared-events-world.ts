@@ -54,7 +54,7 @@ export interface LogEntry {
 declare global {
   interface Window {
     __plannotatorInboxEventLog: LogEntry[];
-    __notified: { title: string; silent: boolean; at: number }[];
+    __noticeCalls: { title: string; tag: string; silent: boolean; renotify: boolean; at: number }[];
     __sound: { oscillators: number };
     __front: { visible: boolean; focused: boolean };
   }
@@ -67,16 +67,16 @@ export function stubPage(options: { noLocks?: boolean } = {}): void {
     Object.defineProperty(Navigator.prototype, 'locks', { configurable: true, get: () => undefined });
   }
   // Notifications: a stand-in, never the browser's (nothing reaches the OS).
-  const notified: { title: string; silent: boolean; at: number }[] = [];
-  window.__notified = notified;
+  const notified: Window['__noticeCalls'] = [];
+  window.__noticeCalls = notified;
   class FakeNotification {
     static permission: NotificationPermission = 'granted';
     static requestPermission(): Promise<NotificationPermission> {
       return Promise.resolve('granted');
     }
     onclick: (() => void) | null = null;
-    constructor(title: string, opts: NotificationOptions = {}) {
-      notified.push({ title, silent: opts.silent === true, at: Date.now() });
+    constructor(title: string, opts: NotificationOptions & { renotify?: boolean } = {}) {
+      notified.push({ title, tag: opts.tag ?? '', renotify: opts.renotify === true, silent: opts.silent === true, at: Date.now() });
     }
     close(): void {}
   }

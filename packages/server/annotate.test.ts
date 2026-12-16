@@ -2256,8 +2256,6 @@ describe("annotate server: live app mode (annotate-app)", () => {
       expect(plan.previousPlan).toBeUndefined();
       expect(plan.versionInfo).toBeUndefined();
       expect(plan.diffCurrent).toBeUndefined();
-      // Agent terminal stays unavailable for live sessions.
-      expect((plan.agentTerminal as { enabled: boolean }).enabled).toBe(false);
 
       // The proxy serves the composed bridge body: config prelude with the
       // session token and both editor origin forms (localhost first), then
@@ -2474,28 +2472,23 @@ describe("annotate server: live app mode (annotate-app)", () => {
 });
 
 describe("annotate server: guarded shutdown (runGuardedShutdown)", () => {
-  // The live-proxy leak this guards: stop() disposes the agent terminal
-  // BEFORE the live proxy, and agent-terminal teardown is historically
-  // fragile (#1314). In a flat sequence a throw there orphaned the proxy's
-  // listener and upstream WebSockets. Each step must run even when an
-  // earlier one throws, and the listener close must run regardless.
   test("a throwing disposer does not skip later steps or the listener close", () => {
     const ran: string[] = [];
     const logged: string[] = [];
     runGuardedShutdown(
       [
-        ["agent terminal", () => {
-          ran.push("agent terminal");
-          throw new Error("pty teardown exploded");
+        ["AI runtime", () => {
+          ran.push("AI runtime");
+          throw new Error("dispose failed");
         }],
         ["live proxy", () => ran.push("live proxy")],
       ],
       () => ran.push("listener"),
       (message) => logged.push(message),
     );
-    expect(ran).toEqual(["agent terminal", "live proxy", "listener"]);
+    expect(ran).toEqual(["AI runtime", "live proxy", "listener"]);
     // The failure is reported, named after the step that threw.
-    expect(logged.some((line) => line.includes("agent terminal"))).toBe(true);
+    expect(logged.some((line) => line.includes("AI runtime"))).toBe(true);
   });
 
   test("all steps clean: everything runs once in order, nothing is logged", () => {

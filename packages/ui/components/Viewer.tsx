@@ -164,7 +164,7 @@ export interface ViewerProps {
    * `sideButton`: an icon-only button with the host's glyph and tooltip).
    * Absent → the two bubbles and the word "Side": unchanged.
    */
-  sideButton?: { icon?: React.ReactNode; label: string };
+  sideButton?: { icon?: React.ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /**
    * Whether the package's quick labels are offered on the selection toolbars
    * (default true). `false` hides the Zap picker and the Alt+digit label
@@ -483,6 +483,8 @@ export interface ViewerProps {
    *  Other… words, tells the host so it can offer Undo (see `QuestionBlock`
    *  `acceptBehavior`). Absent: today's button. */
   questionAcceptBehavior?: QuestionAcceptBehavior;
+  /** The Inbox's flat fact rows and recommendation under the choice. */
+  questionLayout?: QuestionBlockProps['layout'];
   /** The one-tap question card (see `QuestionBlock` `compact`). Absent: today's card. */
   questionCompact?: QuestionBlockProps['compact'];
   /** Makes a question's "Records a decision" tag a toggle button
@@ -656,6 +658,12 @@ export interface ViewerProps {
    * absent: no wrapper is drawn and the DOM is exactly as without the prop.
    */
   belowTitle?: React.ReactNode;
+  /**
+   * Opt-in: the box both comment composers stay inside (a host's pane):
+   * `CommentPopover` `within`, placed and clamped by its edges rather than the
+   * window's. Absent → the window, as always.
+   */
+  commentWithin?: HTMLElement | null;
 }
 
 export interface ViewerHandle {
@@ -1097,6 +1105,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onQuestionPictureZoom,
   questionPictureSize,
   questionAcceptBehavior,
+  questionLayout,
   questionCompact,
   onToggleQuestionDecisionRecording,
   onOpenQuestionDecision,
@@ -1124,6 +1133,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onVimHudKeyPanelChange,
   onHostDraft,
   belowTitle,
+  commentWithin,
 }, ref) => {
   // Annotation authoring is off when read-only, and when the host only wants
   // answers (`answerOnly`); question cards and checkboxes follow `readOnly`.
@@ -2282,7 +2292,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                 {documentActions}
               </StickyActionsLane>
             ) : (
-              <div data-print-hide data-sticky-actions className={`z-30 float-right flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
+              <div data-print-hide data-sticky-actions className={`relative z-30 float-right flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
                 {documentActions}
               </div>
             )}
@@ -2531,6 +2541,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onQuestionPictureZoom={onQuestionPictureZoom}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
+                  questionLayout={questionLayout}
                   questionCompact={questionCompact}
                 />
               );
@@ -2738,6 +2749,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               draftKey={`plan:${commentDraftScope}:${hookCommentPopover.draftKey}`}
               onSubmit={hookCommentSubmit}
               onClose={hookCommentClose}
+              within={commentWithin}
               mentionSource={mentionSource}
               allowImages={allowImages}
               skillReferences
@@ -2769,6 +2781,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             }`}
             onSubmit={handleViewerCommentSubmit}
             onClose={handleViewerCommentClose}
+            within={commentWithin}
             mentionSource={mentionSource}
             allowImages={allowImages}
             skillReferences

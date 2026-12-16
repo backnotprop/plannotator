@@ -8,7 +8,7 @@ import { useEffect, useRef } from 'react';
 import type { InboxRevealClaimId } from './api';
 import { claimRevealOnce } from './reveal';
 
-export type SeenTipId = Extract<InboxRevealClaimId, 'ticks_tip' | 'sidebar_tip'>;
+export type SeenTipId = Extract<InboxRevealClaimId, 'rail_tip' | 'sidebar_tip'>;
 
 /** This tab's key for a tip's claims, kept in sessionStorage so a reload of the tab keeps the hold it took as its own. */
 export function seenTipTabKey(storageKey: string, prefix: string): string {

@@ -47,6 +47,7 @@
     "components/chat/index.ts",
     "components/comments/index.ts",
     "components/shell/index.ts",
+    "components/space/index.ts",
     "hooks/useHtmlRefresh.ts",
     "shortcuts/index.ts",
     "utils/inputMethod.ts",

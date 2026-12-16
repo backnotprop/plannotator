@@ -22,6 +22,7 @@ import { LIST_LOOK_DEFAULT, LIST_LOOK_KEYS, isDefaultListLook, listLookClasses, 
 import { RowsAsk } from './RowsAsk';
 import { ROWS_MAIN_CONTROLS, ROWS_MORE_CONTROLS, ROWS_PRESETS, lookWithChoice, rowsChangeWords, rowsChangedControls, rowsPreset, type RowsControl, type RowsControlId } from '../rowsControls';
 import { ListRow, previewOf } from './InboxList';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { HostMark, Icon } from '../icons';
 
 export { ROWS_PRESETS, rowsPreset, type RowsPreset } from '../rowsControls';
@@ -306,7 +307,7 @@ export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachi
   const source = own ?? examples;
   // This visit's changes, oldest first: Undo takes the last. Kept here, not saved: leaving the page forgets them.
   const [steps, setSteps] = useState<readonly Step[]>([]);
-  const [last, setLast] = useState<{ words: string[]; undone: boolean; by?: { host: string; name: string } } | null>(null);
+  const [last, setLast] = useState<{ words: string[]; undone: boolean; by?: { host: string; name: string; session: string } } | null>(null);
   const [more, setMore] = useState(false);
   // The choices that moved in the last change (the tint), and a count so the same one twice tints twice.
   const [flash, setFlash] = useState<{ ids: readonly RowsControlId[]; n: number; tint: boolean }>({ ids: [], n: 0, tint: false });
@@ -418,7 +419,7 @@ export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachi
         const words = rowsChangeWords(before, after);
         broughtProjects.current = false;
         setSteps((all) => [...all, { look: before, words, whole: !changed.every((control) => FLASH_PARTS[control.id]) }]);
-        setLast({ words, undone: false, by: { host: by.host, name: INBOX_HOST_NAMES[by.host] ?? 'An agent' } });
+        setLast({ words, undone: false, by: { host: by.host, session: by.session, name: INBOX_HOST_NAMES[by.host] ?? 'An agent' } });
         setFlash((was) => ({ ids: changed.map((control) => control.id), n: was.n + 1, tint: changed.every((control) => FLASH_PARTS[control.id]) }));
       }),
     [],
@@ -448,7 +449,7 @@ export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachi
             <h2 id="ib-rows-yours">Your list</h2>
             {/* What the last change was, said to a screen reader as it happens; Undo beside it while there is one. */}
             <span className="ib-rws-last" data-rows-last="">
-              {last?.by && !last.undone && <HostMark host={last.by.host} />}
+              {last?.by && !last.undone && <HostMark host={last.by.host} agent={last.by.session} />}
               <span role="status" aria-live="polite">
                 {line}
               </span>
@@ -491,9 +492,9 @@ export function RowsSection({ phone, onAppearance, rows, projectNames, awayMachi
           <div className="ib-card" role="group" aria-labelledby="ib-rows-choices">
             {ROWS_MAIN_CONTROLS.map(controlRow)}
           </div>
-          <button type="button" className="ib-rws-fold" aria-expanded={more} aria-controls="ib-rows-more" data-rows-more="" onClick={() => setMore((open) => !open)}>
-            <Icon name="chevR" size={14} />
+          <button type="button" className="ib-rws-fold" aria-expanded={more} aria-controls="ib-rows-more" data-rows-more="" onClick={() => setMore((open) => !open)} data-fold-row="">
             More choices <span className="ib-rws-fold-n">· {ROWS_MORE_CONTROLS.length}</span>
+            <FoldChev open={more} />
           </button>
           <div id="ib-rows-more" hidden={!more}>
             <div className="ib-card" role="group" aria-label="More choices">

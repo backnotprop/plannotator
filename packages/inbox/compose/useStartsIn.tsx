@@ -98,9 +98,9 @@ export function useStartsIn(
   return {
     /**
      * Whether Trust and start can apply: never to the person's own start command (config.json `inboxStarts`), which
-     * starts no agent of this computer's in a folder here, so trusts none.
+     * starts no agent of this computer's in a folder here, so trusts none, nor to boat (its agent works in its machine's copy).
      */
-    trusts: !(offered && isInboxStartInOwn(chosen)),
+    trusts: !(offered && (isInboxStartInOwn(chosen) || chosen === 'boat')),
     open: offered && open,
     close,
     /** The draft's "Starts in", as one key (a changed one makes the draft dirty). */

@@ -12,14 +12,16 @@
  *    already had a heavy run), its manual trigger, or a concurrency group that
  *    queues instead of cancelling a running heavy run;
  *  - its one check (Heavy CI (all green)) not waiting for every suite, or
- *    running in a scheduled run that skipped;
+ *    running in a scheduled run that skipped, or waiting (with any re-run of
+ *    failed jobs) for the hunt for the breaking merge, which must start on
+ *    its own when a red heavy run on main ends;
  *  - test.yml's heavy jobs running on a PR or a push, or skipped on a heavy run;
  *  - a release that can attest, release or publish without the heavy gate;
- *  - during the draft-lanes trial, Test's unit and DOM lanes running on a
- *    draft, not starting when it is marked ready, or skipped on a ready PR,
- *    on main or on a manual run; "a draft" decided from the event's copy of
- *    the PR instead of its live state (a push and "ready" seconds apart once
- *    left a ready PR's lanes skipped), or an unreadable state skipping them.
+ *  - a Test or Security job running on a draft PR, not starting when it is
+ *    marked ready, or skipped on a ready PR or on main; a draft's run not
+ *    saying why nothing ran; "a draft" decided from the event's copy of the
+ *    PR instead of its live state (a push and "ready" seconds apart once left
+ *    a ready PR's lanes skipped), or an unreadable state skipping them.
  * Conditions are checked by evaluating the workflows' own expressions for each
  * event (`evaluate`), not by their spelling.
  */
@@ -27,24 +29,28 @@ import { describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
+import { HUNT_TITLE } from './ci-heavy';
 
 const repoRoot = resolve(import.meta.dir, '..');
 const WF_DIR = join(repoRoot, '.github/workflows');
 const GATE = 'Heavy CI (all green)';
 /** The suites heavy.yml calls: never on a PR or a push, no timer of their own. */
-const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml', 'inbox-login-session.yml', 'dast.yml'];
+const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'inbox-login-session.yml', 'dast.yml'];
 const HEAVY_ONLY = CALLED.filter((f) => f !== 'test.yml').concat('e2e-slice.yml');
 /** The light tier: every PR and every push to main. */
 const LIGHT = ['test.yml', 'security.yml'];
 
-type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; env?: Record<string, string> }[] };
+type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> }[] };
 type Workflow = {
+  name?: string;
+  'run-name'?: string;
   on: {
     pull_request?: { types?: string[]; paths?: string[] } | null;
     push?: { branches?: string[]; tags?: string[] } | null;
     schedule?: { cron: string }[];
     workflow_dispatch?: unknown;
     workflow_call?: unknown;
+    workflow_run?: unknown;
   };
   concurrency?: { group: string; 'cancel-in-progress'?: boolean | string };
   jobs: Record<string, Job>;
@@ -71,11 +77,11 @@ function evaluate(expression: string, ctx: Ctx): unknown {
     return expression.replace(/\$\{\{([\s\S]*?)\}\}/g, (_, inner: string) => String(evaluate(inner, ctx)));
   }
   const body = (whole ? whole[1]! : expression).replace(/\.labels\.\*\.name/g, '.labelNames');
-  if (/[^\w\s.'!=&|(),{}\-\[\]:]/.test(body)) throw new Error(`unsupported expression: ${body}`);
+  if (/[^\w\s.'!=&|(),{}\-\[\]:/]/.test(body)) throw new Error(`unsupported expression: ${body}`);
   const contains = (hay: unknown, needle: string) => (Array.isArray(hay) || typeof hay === 'string' ? hay.includes(needle) : false);
   const format = (pattern: string, ...args: unknown[]) => pattern.replace(/\{(\d+)\}/g, (_, i) => String(args[Number(i)]));
-  return new Function('github', 'needs', 'steps', 'inputs', 'contains', 'format', 'cancelled', `return (${body});`)(
-    ctx.github, ctx.needs ?? {}, ctx.steps ?? {}, ctx.inputs ?? {}, contains, format, () => false,
+  return new Function('github', 'needs', 'steps', 'inputs', 'contains', 'format', 'cancelled', 'fromJSON', `return (${body});`)(
+    ctx.github, ctx.needs ?? {}, ctx.steps ?? {}, ctx.inputs ?? {}, contains, format, () => false, (s: string) => JSON.parse(s),
   );
 }
 
@@ -126,7 +132,7 @@ describe('CI tiers', () => {
 
   describe('heavy.yml: the heavy run', () => {
     const wf = workflow('heavy.yml');
-    const { head, 'heavy-ci': gate, ...suites } = wf.jobs;
+    const { head, pick, apps, 'heavy-ci': gate, ...suites } = wf.jobs;
 
     test('runs on main every 3 hours and by hand, never on a PR or a push, and calls every heavy suite', () => {
       expect(wf.on.schedule?.map((s) => s.cron)).toEqual([expect.stringMatching(/^\d+ \*\/3 \* \* \*$/)]);
@@ -162,11 +168,82 @@ describe('CI tiers', () => {
       }
     });
 
+    test('a partial run (`lanes`) runs only the picked suites, and its check never carries the full run\'s name', () => {
+      const dispatch = { event_name: 'workflow_dispatch' };
+      const name = (inputs: Record<string, unknown>, github: Record<string, unknown> = dispatch) => evaluate(gate!.name!, { github, inputs });
+      expect(name({}, { event_name: 'schedule' })).toBe(GATE);
+      expect(name({ lanes: '' })).toBe(GATE);
+      expect(name({ lanes: 'Test / Unit tests (unit-4)' })).not.toBe(GATE);
+      expect(Boolean(evaluate(pick!.if!, { github: { event_name: 'schedule' } })), 'no pick job in a scheduled run').toBe(false);
+      expect(Boolean(evaluate(pick!.if!, { github: dispatch, inputs: { lanes: '' } })), 'nor in a full run by hand').toBe(false);
+      expect(Boolean(evaluate(pick!.if!, { github: dispatch, inputs: { lanes: 'Test' } }))).toBe(true);
+      const needs = { head: { outputs: {} }, pick: { outputs: { suites: '["test"]' } } };
+      for (const [id, job] of Object.entries(suites)) {
+        expect(needsOf(job), id).toContain('pick');
+        expect(Boolean(evaluate(job.if!, { github: dispatch, needs, inputs: { lanes: 'Test / Unit tests (unit-4)' } })), id).toBe(id === 'test');
+        expect(Boolean(evaluate(job.if!, { github: dispatch, needs: { head: { outputs: {} }, pick: { outputs: {} } }, inputs: { lanes: 'x' } })), `${id}, pick failed`).toBe(false);
+      }
+    });
+
+    test('the apps are built once, whenever a suite can run; a suite handed them builds none of its own, and one run by hand still builds', () => {
+      for (const [github, needs, runs] of [
+        [{ event_name: 'schedule' }, { head: { outputs: { run: 'true' } } }, true],
+        [{ event_name: 'schedule' }, { head: { outputs: { run: 'false' } } }, false],
+        [{ event_name: 'workflow_dispatch' }, { head: { outputs: {} }, pick: { outputs: { suites: '["windows"]' } } }, true],
+      ] as const) expect(Boolean(evaluate(apps!.if!, { github, needs })), JSON.stringify(needs)).toBe(runs);
+      const handed = Object.entries(suites).filter(([, job]) => (job as { with?: Record<string, string> }).with?.apps === 'heavy-apps');
+      // Not Test: only its OpenCode 2 job builds the apps, and its plan, Checks and lanes must not wait for them.
+      expect(handed.map(([id]) => id).sort()).toEqual(['browser-smoke', 'dast', 'inbox-claude-code', 'inbox-login-session', 'inbox-pi']);
+      expect(needsOf(suites.test!)).not.toContain('apps');
+      for (const [id, job] of handed) {
+        expect(needsOf(job), id).toContain('apps');
+        const steps = Object.values(workflow(job.uses!.replace('./.github/workflows/', '')).jobs).flatMap((j) => j.steps ?? []);
+        const builds = steps.filter((step) => /bun run build:(review|hook)/.test(step.run ?? ''));
+        const download = steps.filter((step) => step.uses?.startsWith('actions/download-artifact@') && step.with?.name === '${{ inputs.apps }}');
+        expect(download.map((step) => step.if), id).toEqual(['inputs.apps']);
+        expect(builds.length, id).toBeGreaterThan(0);
+        for (const step of builds) {
+          expect(Boolean(evaluate(step.if!, { github: {}, inputs: { apps: 'heavy-apps' } })), `${id}: ${step.name} in a heavy run`).toBe(false);
+          expect(Boolean(evaluate(step.if!, { github: {}, inputs: {} })), `${id}: ${step.name} run by hand`).toBe(true);
+        }
+      }
+    });
+
     test('its one check waits for every suite and gives the verdict', () => {
-      expect(gate!.name).toBe(GATE);
-      expect([...needsOf(gate!)].sort()).toEqual(['head', ...Object.keys(suites)].sort());
+      expect(evaluate(gate!.name!, { github: { event_name: 'schedule' } })).toBe(GATE);
+      expect([...needsOf(gate!)].sort()).toEqual(['head', 'pick', ...Object.keys(suites)].sort());
       expect(gate!.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts summary')).toBe(true);
       expect(gate!.permissions).toEqual({ contents: 'read', actions: 'read' });
+    });
+
+    // Inside the run, the hunt (up to 3 hours) held back the verdict and any re-run of failed jobs by 15 to 181 minutes.
+    test('its check never waits for the hunt for the breaking merge: no suite runs it, and it starts when a red heavy run on main ends', () => {
+      const hunts = (file: string) => Object.values(workflow(file).jobs).some((job) => job.steps?.some((step) => step.run?.includes('ci-e2e-main.ts blame')));
+      for (const file of ['heavy.yml', ...CALLED]) expect(hunts(file), file).toBe(false);
+      const blame = workflow('e2e-blame.yml');
+      expect(hunts('e2e-blame.yml')).toBe(true);
+      expect(blame.on.workflow_run).toEqual({ workflows: [wf.name], types: ['completed'], branches: ['main'] });
+      const ended = (run: Record<string, unknown>) =>
+        Boolean(evaluate(blame.jobs.blame!.if!, { github: { event_name: 'workflow_run', repository: 'acme/p', event: { workflow_run: { conclusion: 'failure', path: '.github/workflows/heavy.yml', event: 'schedule', head_branch: 'main', head_repository: { full_name: 'acme/p' }, ...run } } } }));
+      expect(ended({}), 'a red heavy run on main').toBe(true);
+      expect(ended({ event: 'workflow_dispatch' }), 'one started by hand on main').toBe(true);
+      for (const [why, run] of [
+        ['green', { conclusion: 'success' }],
+        ['cancelled', { conclusion: 'cancelled' }],
+        ['on a branch', { head_branch: 'feat' }],
+        ['from a fork', { head_repository: { full_name: 'fork/p' } }],
+        ['another workflow', { path: '.github/workflows/e2e-slice.yml' }],
+        ['a push', { event: 'push' }],
+      ] as const) expect(ended(run), why).toBe(false);
+      // It hunts the attempt that ended, and downloads that attempt's failed specs, even when a re-run is already going.
+      const steps = blame.jobs.blame!.steps!;
+      const huntStep = steps.find((step) => step.run?.includes('ci-e2e-main.ts hunt'))!;
+      expect(evaluate(huntStep.env!.RED_ATTEMPT!, { github: { event: { workflow_run: { run_attempt: 1 } } } })).toBe(1);
+      const download = steps.find((step) => step.uses?.startsWith('actions/download-artifact@'))!;
+      expect(evaluate(String(download.with!.pattern), { github: {}, steps: { hunt: { outputs: { attempt: '1' } } } })).toBe('e2e-failed-*-1');
+      // The red summary tells where the hunt appears by this title.
+      expect(evaluate(blame['run-name']!, { github: { event: { workflow_run: { id: 123 } } } })).toBe(`${HUNT_TITLE}123`);
+      expect(evaluate(blame['run-name']!, { github: { event: {} }, inputs: { run: '77' } })).toBe(`${HUNT_TITLE}77`);
     });
   });
 
@@ -187,23 +264,24 @@ describe('CI tiers', () => {
     });
   });
 
-  describe('test.yml: the draft-lanes trial (DRAFT-LANES TRIAL in the plan job)', () => {
-    const wf = workflow('test.yml');
-    const planSteps = wf.jobs.plan!.steps! as (NonNullable<Job['steps']>[number] & { id?: string })[];
-    const draftStep = planSteps.find((step) => step.id === 'draft')!;
-    const notice = planSteps.find((step) => step.name?.startsWith('Draft PR'))!;
-    const planned = { plan: { outputs: { unit_lanes: '["unit-1","heavy-mod"]', dom_lanes: '["dom-1"]', mode: 'all' } } };
+  describe('a draft PR runs no checks (test.yml and security.yml); marking it ready runs them', () => {
+    type Step = NonNullable<Job['steps']>[number] & { id?: string };
+    // [workflow, the job that reads the draft state live, the jobs a PR can run]
+    const FILES: [string, string, string[]][] = [
+      ['test.yml', 'plan', ['checks', 'unit', 'dom', 'site']],
+      ['security.yml', 'changes', ['gitleaks', 'semgrep', 'trivy', 'zizmor']],
+    ];
 
-    /** What the live draft step writes, run as GitHub runs it (bash -e), with a stand-in `gh` that answers `answer` or fails. */
-    function liveDraft(answer: string | 'fail'): { output: string; args: string } {
+    /** What a live draft step writes, run as GitHub runs it (bash -e), with a stand-in `gh` that answers `answer` or fails. */
+    function liveDraft(step: Step, answer: string | 'fail'): { output: string; args: string } {
       const dir = mkdtempSync(join(tmpdir(), 'ci-draft-live-'));
       try {
         const out = join(dir, 'output');
         writeFileSync(out, '');
         writeFileSync(join(dir, 'gh'), `#!/usr/bin/env bash\necho "$*" > "${dir}/args"\n${answer === 'fail' ? 'echo "HTTP 403" >&2; exit 1' : `printf '%s\\n' '${answer}'`}\n`);
         chmodSync(join(dir, 'gh'), 0o755);
-        const proc = Bun.spawnSync(['bash', '-e', '-c', draftStep.run!], {
-          env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, GH_TOKEN: 'stand-in', REPO: 'acme/widgets', PR_NUMBER: '7' },
+        const proc = Bun.spawnSync(['bash', '-e', '-c', step.run!], {
+          env: { PATH: `${dir}:${process.env.PATH}`, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: join(dir, 'summary'), GH_TOKEN: 'stand-in', REPO: 'acme/widgets', PR_NUMBER: '7' },
         });
         expect(proc.exitCode, `the draft step must never fail (gh answered ${answer})`).toBe(0);
         return { output: readFileSync(out, 'utf8').trim(), args: existsSync(join(dir, 'args')) ? readFileSync(join(dir, 'args'), 'utf8').trim() : '' };
@@ -212,45 +290,62 @@ describe('CI tiers', () => {
       }
     }
 
-    /** Does the unit / dom job start, and does the notice show, for this event and live draft output? Through the plan job's outputs, as on GitHub. */
-    function lanes(github: Record<string, unknown>, live: string | undefined) {
-      const steps = { ...planned, draft: { outputs: live === undefined ? {} : { draft: live } } };
-      const outputs = Object.fromEntries(Object.entries(wf.jobs.plan!.outputs!).map(([key, value]) => [key, evaluate(value, { github, steps })]));
-      const start = ['unit', 'dom'].map((id) => Boolean(evaluate(wf.jobs[id]!.if!, { github, needs: { plan: { outputs } } })));
-      return { start, notice: Boolean(evaluate(notice.if!, { github, steps })) };
+    for (const [file, gateId, jobIds] of FILES) {
+      const wf = workflow(file);
+      const gate = wf.jobs[gateId]!;
+      const steps = gate.steps! as Step[];
+      const draftStep = steps.find((step) => step.id === 'draft')!;
+
+      test(`${file}: the draft state is read live from the API, first; anything but "true" (false, an error, garbage) is not a draft`, () => {
+        expect(wf.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
+        expect(draftStep.if).toBe("github.event_name == 'pull_request' && github.event.action != 'ready_for_review'");
+        expect(steps.indexOf(draftStep), "before checkout: none of the PR's code has run").toBe(0);
+        expect(gate.permissions?.['pull-requests']).toBe('read');
+        expect(liveDraft(draftStep, 'true')).toEqual({ output: 'draft=true', args: 'api repos/acme/widgets/pulls/7 --jq .draft' });
+        expect(liveDraft(draftStep, 'false').output).toBe('draft=false');
+        expect(liveDraft(draftStep, 'fail').output).toBe('draft=false');
+        expect(liveDraft(draftStep, 'null').output).toBe('draft=false');
+      });
+
+      test(`${file}: a draft runs nothing past the draft read and says so; a ready PR, main and manual runs run every job`, () => {
+        // [name, event, what the API would answer (undefined: no answer), do the jobs run?]
+        const cases: [string, Record<string, unknown>, string | undefined, boolean][] = [
+          ['draft opened', prEvent('opened', { draft: true }), 'true', false],
+          ['push to a draft', prEvent('synchronize', { draft: true }), 'true', false],
+          ['draft marked ready', prEvent('ready_for_review'), 'false', true],
+          // Marking ready is never read from the API: a stale "still a draft" answer would skip the one run it starts.
+          ['draft marked ready, the API still says draft', prEvent('ready_for_review'), 'true', true],
+          ['push to a ready PR', prEvent('synchronize'), 'false', true],
+          ['PR opened ready', prEvent('opened'), 'false', true],
+          // 2026-12-10 (#4858): pushed to a draft, marked ready 3 s later; the push's run (its event still saying draft) cancelled the ready run.
+          ['push event says draft, the PR is ready now', prEvent('synchronize', { draft: true }), 'false', true],
+          ['event says draft, the live read gave nothing', prEvent('synchronize', { draft: true }), undefined, true],
+          ['push to main', { event_name: 'push', run_id: 1, event: {} }, undefined, true],
+        ];
+        for (const [name, github, live, run] of cases) {
+          const reads = Boolean(evaluate(draftStep.if!, { github }));
+          const stepCtx = { draft: { outputs: live === undefined || !reads ? {} : { draft: live } } };
+          // The gate job's own steps: on a draft only the draft read and its notice run.
+          const ran = steps.filter((step) => step.if === undefined || Boolean(evaluate(step.if, { github, steps: stepCtx })));
+          if (run) expect(ran.length, `${name}: ${gateId} plans`).toBeGreaterThan(2);
+          else expect(ran.map((step) => step.id === 'draft' || /marked ready/.test(step.name ?? '')), `${name}: ${gateId} stops after the draft read`).toEqual(ran.map(() => true));
+          // The gate's outputs as the other jobs read them: a planned run that picked every lane.
+          const outputs = { mode: 'all', unit_lanes: '["unit-1"]', dom_lanes: '["dom-1"]', semgrep: 'all', trivy: 'true', zizmor: 'true', draft: evaluate(gate.outputs!.draft!, { github, steps: stepCtx }) };
+          for (const id of jobIds) {
+            if (id === 'site') continue; // runs only on a website-only change; its draft term is checked below
+            expect(Boolean(evaluate(wf.jobs[id]!.if!, { github, needs: { [gateId]: { outputs } } })), `${name}: ${id}`).toBe(run);
+          }
+        }
+        if (file === 'test.yml') {
+          const site = (draft: string) => Boolean(evaluate(wf.jobs.site!.if!, { github: prEvent('synchronize'), needs: { plan: { outputs: { mode: 'site', draft } } } }));
+          expect([site('true'), site('false')]).toEqual([false, true]);
+        }
+        // The draft's run names why nothing ran.
+        const notice = file === 'test.yml' ? steps.find((step) => /marked ready/.test(step.name ?? ''))!.run! : draftStep.run!;
+        expect(notice).toMatch(/run when marked ready/);
+        expect(notice).toContain('GITHUB_STEP_SUMMARY');
+      });
     }
-
-    test('the draft step reads the PR live from the API; anything but "true" (false, an error, garbage) is not a draft', () => {
-      expect(draftStep.if).toBe("github.event_name == 'pull_request'");
-      expect(planSteps.indexOf(draftStep), 'before checkout: none of the PR\'s code has run').toBe(0);
-      expect(liveDraft('true')).toEqual({ output: 'draft=true', args: 'api repos/acme/widgets/pulls/7 --jq .draft' });
-      expect(liveDraft('false').output).toBe('draft=false');
-      expect(liveDraft('fail').output).toBe('draft=false');
-      expect(liveDraft('null').output).toBe('draft=false');
-    });
-
-    test('a draft runs the plan and Checks; a ready PR, main and manual runs run the unit and DOM lanes', () => {
-      expect(wf.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
-      // [name, event, the draft step's output (undefined: skipped or no answer), do the lanes start?]
-      const cases: [string, Record<string, unknown>, string | undefined, boolean][] = [
-        ['draft opened', prEvent('opened', { draft: true }), 'true', false],
-        ['push to a draft', prEvent('synchronize', { draft: true }), 'true', false],
-        ['draft marked ready', prEvent('ready_for_review'), 'false', true],
-        ['push to a ready PR', prEvent('synchronize'), 'false', true],
-        ['PR opened ready', prEvent('opened'), 'false', true],
-        // 2026-12-10 (#4858): pushed to a draft, marked ready 3 s later; the push's run (its event still saying draft) cancelled the ready run.
-        ['push event says draft, the PR is ready now', prEvent('synchronize', { draft: true }), 'false', true],
-        ['ready event, converted back to draft since', prEvent('ready_for_review'), 'true', false],
-        ['event says draft, the live read gave nothing', prEvent('synchronize', { draft: true }), undefined, true],
-        ['push to main', { event_name: 'push', run_id: 1, event: {} }, undefined, true],
-        ['manual run', { event_name: 'workflow_dispatch', run_id: 1, event: {} }, undefined, true],
-      ];
-      for (const [name, github, live, start] of cases) {
-        expect(lanes(github, live), name).toEqual({ start: [start, start], notice: !start });
-        const checks = wf.jobs.checks!.if!;
-        expect(Boolean(evaluate(checks, { github, needs: { plan: { outputs: { mode: 'all' } } } })), `${name}: checks`).toBe(true);
-      }
-    });
   });
 
   test('every called workflow gets from its caller every permission its jobs ask for (else GitHub rejects the run before it starts)', () => {
@@ -293,6 +388,8 @@ describe('CI tiers', () => {
     expect(gate.if).toBe(jobs['release-eligibility']!.if);
     expect(gate.steps?.some((step) => step.run?.trim() === 'bun run scripts/ci-heavy.ts gate')).toBe(true);
     expect(gate.permissions).toEqual({ contents: 'read', actions: 'read' });
+    const checkout = gate.steps?.find((step) => step.uses?.startsWith('actions/checkout@'));
+    expect(checkout?.with?.['fetch-depth'], 'the test-only fix rule diffs the tag against an earlier commit: it needs main\'s history').toBe(0);
     for (const id of ['attest', 'npm-publish']) expect(needsOf(jobs[id]!), id).toContain('heavy-gate');
     expect(needsOf(jobs.release!)).toContain('attest');
   });

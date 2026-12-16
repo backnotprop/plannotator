@@ -20,8 +20,10 @@
  *     looked for every few seconds and the reply goes in once it runs.
  *
  * T3 sets T3CODE_THREAD_ID in every process its Claude starts, its MCP
- * servers included (a Codex thread in T3 is the Codex wake's, through the same
- * `t3` command: inbox-codex-wake.ts), and the stdio shim sends as
+ * servers included, and gives it to its Codex, Pi and ACP agents too (a Codex
+ * thread in T3 is the Codex wake's, through the same `t3` command:
+ * inbox-codex-wake.ts; only where this machine has no `t3` the Inbox can run
+ * is it filed as the T3 thread, for a grant), and the stdio shim sends as
  * `agent_host: "t3"` with that id (apps/hook/server/inbox-mcp-shim.ts). A
  * message wakes when T3 here has that thread (`t3 thread show`), or when this
  * Inbox holds a T3 grant (`plannotator t3 login`, packages/t3-code) whose
@@ -67,6 +69,7 @@ import type { T3Credentials } from "@plannotator/t3-code/auth";
 import type { T3Rpc } from "@plannotator/t3-code/t3-client";
 import { codexQueueMessage } from "./inbox-codex-wake";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, type T3Try, tryThroughT3 } from "./inbox-t3-local";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
 
 /** The T3 client loads only once a grant exists: every other CLI start skips the MCP client. */
 let t3Modules: Promise<[typeof import("@plannotator/t3-code/auth"), typeof import("@plannotator/t3-code/delivery"), typeof import("@plannotator/t3-code/t3-client")]> | null = null;
@@ -223,7 +226,7 @@ export function createInboxT3Wake(options: {
   const connect: T3Connect = options.connect ?? (async (endpoint, token) => (await loadT3())[2].T3Client.connect(endpoint, token));
   const { local } = options;
   const routed = (route: T3Route["route"], item: InboxMessage, reason?: string) =>
-    options.route?.({ route, agent: "claude", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
+    options.route?.({ route, agent: "t3", thread: item.thread_id, reply: item.id, ...(reason ? { reason } : {}) });
   let stopped = false;
   const stopping = new AbortController();
 
@@ -743,8 +746,11 @@ export function createInboxT3Wake(options: {
     recordWaits();
     for (const key of [...retryAt.keys()]) if (!sendable.has(key)) retryAt.delete(key);
     for (const key of [...refused.keys()]) if (!pendingKeys.has(key)) refused.delete(key);
-    // A claim whose item no longer waits (delivered, read, deleted) is done with.
-    for (const key of claims.keys()) if (!pendingKeys.has(key)) claims.drop(itemOfKey(key), sessionOfKey(key));
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one transiently hidden is kept.
+    for (const key of claims.keys()) {
+      if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
+      claims.drop(itemOfKey(key), sessionOfKey(key));
+    }
     for (const key of [...checking]) if (!pendingKeys.has(key)) checking.delete(key);
     scheduleRetry();
     watchGrants(noGrant || [...refused.values()].some((under) => under !== null) ? mark : null);

@@ -462,7 +462,7 @@ export default function plannotator(pi: ExtensionAPI, deps: PlannotatorExtension
 	// last, plan review). Listeners register once here; each command binds a bridge to its ctx.
 	const sessionBridgeHub = createPiSessionBridgeHub(pi);
 	// Off in remote mode: anyone who can reach the session URL could otherwise
-	// type into this agent session (same reasoning as the agent terminal). A
+	// type into this agent session. A
 	// remote session only SSH turned on keeps it, answered only for its own
 	// tunnel (the AI runtime's peer endpoints serve every other address).
 	const sessionBridgeFor = (ctx: ExtensionContext, origin: PiSessionIdentity) =>
@@ -2830,6 +2830,8 @@ Call ${PLAN_MARK_DONE_TOOL} immediately after each completed step and before the
 	// returns nothing.
 	return setupPiInbox(pi, {
 		isAskActive: () => sessionBridgeHub.hasActiveAsk,
+		// Side questions come over the Inbox's own loopback bridge (its token), so remote mode does not turn them off.
+		askBridge: (ctx) => sessionBridgeHub.createBridge(ctx, getPiSessionIdentity(ctx)),
 		claimUpdateNotice: (version) => autoReload.claimNotice(version),
 	});
 }

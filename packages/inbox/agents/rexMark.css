@@ -1,13 +1,16 @@
 /*
  * The Rex status marks on agents' icons (agents/rexMark.tsx; the owner's "jelly" marks, approved 2026-11-17; the
  * design is the approved "Final: jelly"). Transform and opacity only (the individual `translate`, `rotate`
- * and `scale` properties). Each agent's tempo and phase come in as --rx-t (0.82 to 1.18) and --rx-p (0 to 1): every
+ * and `scale` properties; the working arc turns on `transform`). Each agent's tempo and phase come in as --rx-t (0.82 to 1.18) and --rx-p (0 to 1): every
  * duration is divided by the tempo and every delay is minus the phase of that duration, so a room of marks never
  * moves in step.
  *
  * Nesting: .ib-rxm (placed over the icon's corner, never moves) > .ib-rxm-l (a layer: arrival, the answered pop,
  * the extra pop) > .ib-rxm-jump > .ib-rxm-a > .ib-rxm-b (the body's beats) > shape, .ib-rxm-arc, .ib-rxm-ga >
- * .ib-rxm-gb > .ib-rxm-g (the glyph, lagging, with its kind's character).
+ * .ib-rxm-gb > .ib-rxm-g (the glyph, lagging, with its kind's character). Last, .ib-rxm-hit: still and empty, the
+ * only part the pointer can reach, and only in the sidebar (the mark's own tooltip), a row's agent tiles and a
+ * thread's session pile (what holds them says the state); a press on it is its row's. Anywhere else .ib-mk-hit, its
+ * icon's, covers the icon and the mark: one target, one tooltip (icons.tsx).
  *
  * Z-order: the mark is above every tile of its pile (z-index 6); a pile with a mark isolates, and so does a lone
  * icon's box, so no mark rises over anything outside its icon or pile (a sticky bar, a menu). No tile gets a
@@ -22,6 +25,12 @@
   right: calc(var(--rx-r, -3px) - var(--rx-dx, 0px));
   --rx-halo: var(--card);
 }
+.ib-rxm-hit { position: absolute; inset: 0; }
+:is(.am-btn, .ib-atiles, .ib-ss-pile) .ib-rxm-hit { pointer-events: auto; }
+/* The icon's box, and a second box over the mark past its corner only (rexMarkOffsets: at most 3 px right, 6.5 px
+   down; rexMarkDiameter: at most three quarters of the icon), so nothing below the rest of the icon is taken. */
+.ib-mk-hit { position: absolute; inset: 0; z-index: 8; }
+.ib-mk-hit::after { content: ""; position: absolute; right: -3px; bottom: -7px; width: 75%; height: 75%; }
 /* A waiting mark rises above its pile's other marks (it gathers on the corner, over the last tile's own). */
 .ib-rxm[data-rx-wait] { z-index: 7; }
 .ib-rxm svg { display: block; overflow: visible; }
@@ -92,7 +101,7 @@
 /* Reduced motion: still marks at rest; working's arc rests at 60 degrees; a change simply swaps the mark. */
 @media (prefers-reduced-motion: reduce) {
   .ib-rxm, .ib-rxm * { animation: none !important; }
-  .ib-rxm-arc { rotate: 60deg; }
+  .ib-rxm-arc { transform: rotate(60deg); }
   .ib-rxm-l[data-rx-out] { display: none; }
 }
 
@@ -129,8 +138,9 @@
 @keyframes rex-arrive-glyph{0%{opacity:0;scale:0}25%{opacity:1;scale:0.535}33.3%{opacity:1;scale:1.136}41.7%{opacity:1;scale:1.274}50%{opacity:1;scale:1.119}58.3%{opacity:1;scale:0.965}66.7%{opacity:1;scale:0.93}75%{opacity:1;scale:0.97}83.3%{opacity:1;scale:1.009}91.7%{opacity:1;scale:1.018}100%{opacity:1;scale:1.008}}
 /* 780 ms, once; the glyph swaps to the check at 0 and springs in; working fades in at 700 ms */
 @keyframes rex-answered{0%{opacity:1;scale:1.1}3.8%{opacity:1;scale:1.199}7.7%{opacity:1;scale:1.226}11.5%{opacity:1;scale:1.192}15.4%{opacity:1;scale:1.121}19.2%{opacity:1;scale:1.044}23.1%{opacity:1;scale:0.982}26.9%{opacity:1;scale:0.947}30.8%{opacity:1;scale:0.938}34.6%{opacity:1;scale:0.949}38.5%{opacity:1;scale:0.971}42.3%{opacity:1;scale:0.993}46.2%{opacity:1;scale:1.01}50%{opacity:1;scale:1.019}57.7%{opacity:1;scale:1.014}61.5%{opacity:1;scale:1.007}65.4%{opacity:1;scale:1}69.2%{opacity:1;scale:0.995}73.1%{opacity:1;scale:0.994}80.8%{opacity:0.82;scale:0.824}84.6%{opacity:0.42;scale:0.422}88.5%{opacity:0.18;scale:0.178}92.3%{opacity:0.05;scale:0.053}96.2%{opacity:0.01;scale:0.007}100%{opacity:0;scale:0}}
-/* 1900 ms, infinite, linear, on the tapered arc */
-@keyframes rex-working{0%{rotate:0deg}5%{rotate:28.5deg}10%{rotate:56deg}15%{rotate:81.5deg}20%{rotate:104.3deg}25%{rotate:124deg}30%{rotate:140.3deg}35%{rotate:153.5deg}40%{rotate:164deg}45%{rotate:172.5deg}50%{rotate:180deg}55%{rotate:187.5deg}60%{rotate:196deg}65%{rotate:206.5deg}70%{rotate:219.7deg}75%{rotate:236deg}80%{rotate:255.7deg}85%{rotate:278.5deg}90%{rotate:304deg}95%{rotate:331.5deg}100%{rotate:360deg}}
+/* 1900 ms, infinite, on the tapered arc (and the coordinator's): the surge 360p + 34·sin(2πp) degrees, speed 1.59×
+   the average at 0° and 0.41× at 180°, as two eased halves on `transform` (within 0.5° of the old 21 linear stops). */
+@keyframes rex-working{0%{transform:rotate(0deg);animation-timing-function:cubic-bezier(0.425,0.677,0.575,0.827)}50%{transform:rotate(180deg);animation-timing-function:cubic-bezier(0.425,0.173,0.575,0.323)}100%{transform:rotate(360deg)}}
 /* 900 ms, once, on the waiting mark */
 @keyframes rex-pop{0%{scale:1 1}3.3%{scale:1.225 1.076}6.7%{scale:1.319 1.101}10%{scale:1.289 1.094}13.3%{scale:1.186 1.065}16.7%{scale:1.067 1.026}20%{scale:0.972 0.989}23.3%{scale:0.918 0.965}26.7%{scale:0.905 0.959}30%{scale:0.922 0.967}33.3%{scale:0.955 0.981}36.7%{scale:0.99 0.996}40%{scale:1.016 1.006}43.3%{scale:1.03 1.012}50%{scale:1.022 1.009}53.3%{scale:1.011 1.004}56.7%{scale:1 1}60%{scale:0.993 0.997}63.3%{scale:0.99 0.996}66.7%{scale:0.991 0.996}70%{scale:0.994 0.998}73.3%{scale:0.998 0.999}76.7%{scale:1.001 1}80%{scale:1.003 1.001}90%{scale:1.002 1.001}93.3%{scale:1 1}96.7%{scale:0.999 1}100%{scale:0.999 1}}
 /* 780 ms, once, the check on the answered mark */

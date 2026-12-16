@@ -40,8 +40,10 @@ export const ROUTE_FILES = [
   'packages/server/inbox-agent-faces.ts',
   'packages/server/inbox-agent-icons.ts',
   'packages/server/inbox-app-icons.ts',
+  'packages/server/inbox-artifact-actions.ts',
   'packages/server/inbox-artifact-pins.ts',
   'packages/server/inbox-assistant-routes.ts',
+  'packages/server/inbox-spaces-routes.ts',
   'packages/server/inbox-ask.ts',
   'packages/server/inbox-attachments.ts',
   'packages/server/inbox-board-columns.ts',
@@ -62,6 +64,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-icon-sets.ts',
   'packages/server/inbox-launch.ts',
   'packages/server/inbox-linear-key.ts',
+  'packages/server/inbox-cloud-accounts.ts',
   'packages/server/inbox-account-routes.ts',
   'packages/server/inbox-linear-cards.ts',
   'packages/server/inbox-live-review.ts',
@@ -82,6 +85,7 @@ export const ROUTE_FILES = [
   'packages/server/inbox-scheduled-routes.ts',
   'packages/server/inbox-search.ts',
   'packages/server/inbox-sessions.ts',
+  'packages/server/inbox-ship-it.ts',
   'packages/server/inbox-ship-routes.ts',
   'packages/server/inbox-skills.ts',
   'packages/server/inbox-snooze.ts',
@@ -104,12 +108,11 @@ export const ROUTE_FILES = [
   'packages/shared/html-assets.ts',
   'packages/shared/inbox/connection.ts',
   'packages/shared/inbox/debug-log.ts',
-  'packages/shared/plans/routes.ts',
   'packages/shared/sem-diff-assets.ts',
 ] as const;
 
 /** A path is a route of the Inbox when it starts with one of these. */
-const ROUTE_START = /^\/(api\/|mcp$|favicon\.(png|ico)$|manifest\.webmanifest$|apple-touch-icon\.png$|plannotator-themes\.js$|app-icon\/|assets\/|$)/;
+const ROUTE_START = /^\/(api\/|mcp$|favicon\.(png|ico)$|manifest\.webmanifest$|apple-touch-icon\.png$|plannotator-themes\.js$|sw\.js$|app-icon\/|assets\/|$)/;
 
 const PARAM = ':id';
 

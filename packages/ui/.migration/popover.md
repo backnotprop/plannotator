@@ -1,8 +1,7 @@
 # popover (hand-rolled wrapper)
 
 2026-07-07, transformation engine. Verdict: Positioner model adopted;
-`PopoverAnchor` export dropped (zero consumers, no Base UI part); 2 consumers
-swept in the same commit.
+`PopoverAnchor` export dropped (zero consumers, no Base UI part).
 
 ## Changed
 
@@ -23,11 +22,8 @@ swept in the same commit.
   already returns a `<button>`);
   `onOpenAutoFocus={preventDefault + focus input}` → `initialFocus={inputRef}`
   (identical intent, declarative).
-- `packages/editor/components/AnnotateAgentTerminalPanel.tsx` (consumer sweep)
-  — `PopoverTrigger asChild` → `render` with icon child hoisted;
-  `data-[state=open]:*` trigger classes → `data-[popup-open]:*`.
 
-Leftover scan clean on all three files (`radix-ui|@radix-ui|asChild`): no matches.
+Leftover scan clean (`radix-ui|@radix-ui|asChild`): no matches.
 
 ## Left alone
 
@@ -53,8 +49,6 @@ Leftover scan clean on all three files (`radix-ui|@radix-ui|asChild`): no matche
 - PR selector (review app header): click → popover opens with search input
   FOCUSED, typing filters, ArrowUp/Down + Enter select, Escape closes and
   returns focus to trigger.
-- Terminal display settings (annotate agent terminal): gear opens the panel,
-  gear gets the active tint while open, click-outside closes.
 
 ## Post-QA polish (2026-07-07, second pass)
 

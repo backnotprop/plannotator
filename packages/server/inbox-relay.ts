@@ -2,8 +2,8 @@
  * Plannotator Inbox: the relay, the Inbox's side (adr/implementation/inbox-mobile.md,
  * section 4; mobile plan step R1).
  *
- * The relay (`apps/relay`, a Cloudflare Worker with one Durable Object per
- * mailbox) holds only what it cannot read. This module:
+ * The relay (a Cloudflare Worker with one Durable Object per mailbox, run by
+ * Plannotator; its code is private) holds only what it cannot read. This module:
  *
  *  - makes the Inbox's mailbox at the first pairing and keeps it in
  *    `inbox/relay.json` (0600): `{ v: 1, url, mailbox_id, secret }`, the
@@ -38,7 +38,7 @@
  * (exchange 7.29); the Inbox never sees it.
  *
  * The relay is `https://relay.plannotator.ai` unless `PLANNOTATOR_RELAY_URL`
- * names another (a `wrangler dev` relay in a proof). A mailbox, once made,
+ * names another (a local relay in a proof). A mailbox, once made,
  * stays at the URL relay.json names.
  */
 
@@ -874,16 +874,22 @@ export function createInboxRelay(context: InboxRelayContext) {
    * older notification and its lock-screen answers. A snoozed thread pushes
    * nothing.
    */
-  const pushFor = async (messageId: string): Promise<void> => {
-    const message = store.message(messageId);
-    if (!mailbox || !message || !phonesOn) return;
+  // A kind push 2 added goes only to a phone whose app registered its topic through relay 1.1 (a phone in use before keeps its pushes as they were).
+  const takes = (deviceId: string, kind: InboxPushKind | undefined) => !kind || !INBOX_PUSH_KINDS_FOR_NEW_APPS.has(kind) || topics.has(deviceId);
+  /** The phones a message pushes to and its summary; null when it pushes to none. */
+  const pushOf = (messageId: string) => {
+    if (!mailbox || !phonesOn || !store.message(messageId)) return null;
     // The phones that take pushes, first: with none, nothing more is read.
     const phones = devices.list().filter((device) => device.carriage && device.platform !== AGENT_PLATFORM && devices.secret(device.id) !== null);
-    if (phones.length === 0) return;
-    // A kind push 2 added goes only to a phone whose app registered its topic through relay 1.1 (a phone in use before keeps its pushes as they were).
-    const takes = (deviceId: string, kind: InboxPushKind | undefined) => !kind || !INBOX_PUSH_KINDS_FOR_NEW_APPS.has(kind) || topics.has(deviceId);
+    if (phones.length === 0) return null;
     const summary = inboxPushSummary(store, messageId, context.rows ?? (() => store.listRows()), (kind) => phones.some((device) => takes(device.id, kind)));
-    if (!summary) return;
+    return summary ? { phones, summary } : null;
+  };
+  const pushFor = async (messageId: string): Promise<void> => {
+    const push = pushOf(messageId);
+    const message = store.message(messageId);
+    if (!push || !message || !mailbox) return;
+    const { phones, summary } = push;
     for (const device of phones) {
       if (!takes(device.id, summary.kind)) continue;
       const secret = devices.secret(device.id);
@@ -973,6 +979,8 @@ export function createInboxRelay(context: InboxRelayContext) {
   };
 
   return {
+    /** Whether this message pushes to a paired phone, by the rule `pushFor` sends by (a snoozed thread or a plain note pushes nothing). */
+    pushes: (messageId: string) => pushOf(messageId) !== null,
     /** A phone just paired: the mailbox (made now when there is none), its registration, the socket. Null when the relay cannot be reached. */
     async paired(device: InboxDevice, accountToken: string | null = null): Promise<{ url: string; mailbox_id: string } | { refused: InboxPairRefusal } | null> {
       const by = Date.now() + PAIRING_PASS_MS;
@@ -1061,7 +1069,8 @@ export function createInboxRelay(context: InboxRelayContext) {
         for (const id of sent.keys()) void pump(id);
         if (context.agents && mailbox) for (const id of context.agents.signalsFor(line)) void signal(id);
         // A message's first line, by seq (a later line for it can share its millisecond). Its questions are written in the same turn, so they are read after it (as is a permission prompt's end of a snooze).
-        if (line.kind !== "message" || line.record.author.kind !== "agent" || store.messageCursor(line.id) !== line.seq) return;
+        // A held alert (do-it.ts) pushes by the line that lets it go.
+        if (line.kind !== "message" || line.record.author.kind !== "agent" || !store.alertsOn(line)) return;
         const id = line.record.id;
         queueMicrotask(() => void pushFor(id));
       });

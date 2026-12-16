@@ -79,6 +79,7 @@ import { INBOX_QWEN_TRUST_ON_CONNECT, QWEN_TRUST_REVOKED_REASON, ensureQwenTrust
 import { addJsonMember, removeJsonMember } from "./json-edit";
 import { HERMES_PLUGIN_INSTALL, HERMES_WAKE_GRANT, HERMES_WAKE_SETTING, HERMES_WAKE_UNDO_LINE } from "@plannotator/core/inbox-hermes";
 import { hermesFound, hermesPluginInstalled, hermesWakeGranted } from "./inbox-hermes";
+import { findCodexCli } from "@plannotator/shared/codex-cli";
 import {
   agentFileContains,
   describeFsError,
@@ -116,7 +117,7 @@ export interface AgentEnvironment {
   readonly platform: NodeJS.Platform;
   readonly homeDir: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** The absolute path of `command` on the environment's PATH, or null. */
+  /** The absolute path of `command` on the environment's PATH, or null; `codex`: else an app's own Codex CLI (packages/shared/codex-cli.ts). */
   which(command: string): string | null;
   /**
    * Run argv with no stdin, the environment's env, killed (with its process
@@ -150,7 +151,8 @@ export function createAgentEnvironmentFor(input: {
 }): AgentEnvironment {
   const { env, platform } = input;
   // Windows names PATH in any case (`Path`): the lookup reads it by any spelling.
-  const which = (command: string) => Bun.which(command, { PATH: envPathOf(env, platform) ?? "" });
+  const onPath = (command: string) => Bun.which(command, { PATH: envPathOf(env, platform) ?? "" });
+  const which = (command: string) => (command === "codex" ? findCodexCli(onPath(command), platform, input.homeDir) : onPath(command));
   return {
     platform,
     homeDir: input.homeDir,
@@ -223,20 +225,29 @@ export function runWithTimeout(
 
 /**
  * For a CLI that must not be stopped partway, because it may be holding
- * something only it can save (`cswap` with a one-time token it just spent).
+ * something only it can save (Claude Code renewing a login it just spent).
  * This process ending, however it ends, leaves the run to finish by itself.
  * While this process lives, the group is killed only at `hardLimitMs`, a last
  * resort for one that is truly stuck. Its stderr is not piped: a pipe with
  * nobody left reading could fail a write in the middle of its work.
  */
-export function runUntilExit(argv: readonly string[], env: Readonly<Record<string, string | undefined>>, hardLimitMs: number): Promise<AgentRunResult> {
-  return spawnRun(argv, env, hardLimitMs, undefined, undefined, true);
+export function runUntilExit(
+  argv: readonly string[],
+  env: Readonly<Record<string, string | undefined>>,
+  hardLimitMs: number,
+  /** `cwd`: the folder it runs in (default: this process's). `platform` with `which`: a Windows `.cmd` CLI runs through cmd.exe (`windowsShimOf`), as `AgentEnvironment.run` does. */
+  /** `stdin`: written, then closed. `outputCap`: the most of stdout kept (default 64 KiB). */
+  options: { cwd?: string; platform?: NodeJS.Platform; which?: (command: string) => string | null; stdin?: string; outputCap?: number } = {},
+): Promise<AgentRunResult> {
+  const shim = options.platform && options.which ? windowsShimOf(argv, options.platform, options.which) : null;
+  if (shim && "refused" in shim) return Promise.resolve({ exitCode: 127, timedOut: false, stdout: "", stderr: shim.refused });
+  return spawnRun(shim ? shim.argv : argv, env, hardLimitMs, undefined, options.cwd, true, true, shim !== null, options.stdin, options.outputCap);
 }
 
 /**
  * `runUntilExit` with no limit at all: never killed, however long it takes,
  * and left to finish if this process stops. For a run that writes a login
- * (`cswap switch`), where a kill at any moment could land mid-write.
+ * (`claude auth logout`), where a kill at any moment could land mid-write.
  */
 export function runToExit(argv: readonly string[], env: Readonly<Record<string, string | undefined>>): Promise<AgentRunResult> {
   return spawnRun(argv, env, Number.POSITIVE_INFINITY, undefined, undefined, true);

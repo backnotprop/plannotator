@@ -11,7 +11,7 @@ bun ../guides-show/build/sync-manifest.ts --if-missing
 mkdir -p generated generated/ai/providers
 
 # Modules that MOVED to @plannotator/core — vendor the real impl from core.
-for f in feedback-templates project diff-type file-kind review-prompt guide-prompt favicon favicon-style forge-refs code-file annotatable annotation-threads diagram-anchor image-region html-anchor markdown-structure question-block question-scenarios question-details text-cut inline-markdown server-session external-annotation agent-jobs agent-switch agent-terminal source-save open-in-apps diff-paths diff-files guide guide-notes guide-format guide-viewer-manifest compress crypto package-changes package-changes-npm forge-ref-card forge-profile-card linear-ref-card problem problem-words theme-file pierre-long-lines usage-metrics; do
+for f in feedback-templates project diff-type file-kind review-prompt guide-prompt favicon favicon-style forge-refs code-file annotatable annotation-threads diagram-anchor image-region html-anchor markdown-structure question-block question-scenarios question-details text-cut inline-markdown server-session external-annotation agent-jobs agent-switch source-save open-in-apps diff-paths diff-files guide guide-notes guide-format guide-viewer-manifest compress crypto package-changes package-changes-npm forge-ref-card forge-profile-card linear-ref-card problem problem-words theme-file pierre-long-lines usage-metrics html-diff artifact-action frame-guard review-threads line-anchor; do
   src="../../packages/core/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/core/%s.ts\n' "$f" | cat - "$src" > "generated/$f.ts"
 done
@@ -32,7 +32,7 @@ for f in config-types storage-types workspace-status-types; do
 done
 
 # Everything else in the original flat list stays sourced from packages/shared.
-for f in child-env cli-lookup annotate-bundle plannotator-tool prompts review-core repo-files repo-files-node review-file-filter fuzzy-path review-image review-lfs review-markdown-image review-progress generated-files feedback-archive cli-pagination jj-core gitbutler-core vcs-core review-args advertised-url review-open-state draft review-draft annotate-draft annotate-history annotate-live-version annotate-vscode-diff pr-types pr-context-live pr-artifact-document pr-marked pr-gitlab-versions pr-provider pr-stack pr-gitlab-stack pr-github pr-github-account pr-gitlab pr-gitlab-file-threads pr-bitbucket pr-forgejo checklist integrations-common notion repo reference-common markdown-extensions resolve-file doc-resolve file-browser-watch-core file-browser-files annotate-reference-roots-node worktree worktree-pool html-to-markdown html-diff html-assets html-assets-node byte-range open-in-locate app-html packed-app diagram-engine-assets sem-diff-assets url-to-markdown annotate-args annotate-target at-reference review-workspace-node review-workspace pfm-reminder improvement-hooks code-nav repo-file data-dir semantic-diff-types call-flow-types call-flow-languages call-flow-pack-locks call-flow-install-lock call-flow call-flow-install single-flight source-save-node review-profiles guide-store review-guide-open guide-instructions-store commit-avatars commit-history port-range annotate-client-lease annotate-decision archive-mode tailscale live-proxy-port plannotator-server-marker plannotator-ports live-proxy-core live-probe live-proxy-node loopback-host loopback-proxy tailnet-audience this-machine-reader reference-reader host-control request-origin request-host path-segment local-image update-check system-trusted-ca daily-ping usage-report star-ask launch-switch browser-intent agent-program package-metadata package-changes-service ref-cards ref-cards-node profile-cards review-live review-agent-gone review-agent-gone-words skill-sources sem-diff-opinion sem-diff-openai tool-state theme-files linear-cards presenter; do
+for f in child-env cli-lookup codex-cli annotate-bundle plannotator-tool prompts review-core repo-files repo-files-node review-file-filter fuzzy-path review-image review-lfs review-markdown-image review-progress generated-files feedback-archive cli-pagination jj-core gitbutler-core vcs-core review-args advertised-url review-open-state draft review-draft annotate-draft annotate-history annotate-live-version annotate-vscode-diff pr-types pr-context-live pr-artifact-document pr-marked pr-gitlab-versions pr-provider pr-stack pr-gitlab-stack pr-github pr-github-account pr-gitlab pr-gitlab-file-threads pr-bitbucket pr-forgejo checklist integrations-common notion repo reference-common markdown-extensions resolve-file doc-resolve file-browser-watch-core file-browser-files annotate-reference-roots-node worktree worktree-pool html-to-markdown html-assets html-assets-node byte-range open-in-locate app-html packed-app diagram-engine-assets sem-diff-assets url-to-markdown annotate-args annotate-target at-reference review-workspace-node review-workspace pfm-reminder improvement-hooks code-nav repo-file data-dir semantic-diff-types call-flow-types call-flow-languages call-flow-pack-locks call-flow-install-lock call-flow call-flow-install single-flight source-save-node review-profiles guide-store review-guide-open guide-instructions-store commit-avatars commit-history port-range annotate-client-lease annotate-decision archive-mode tailscale live-proxy-port plannotator-server-marker plannotator-ports live-proxy-core live-probe live-proxy-node loopback-host loopback-proxy tailnet-audience this-machine-reader reference-reader host-control request-origin request-host path-segment local-image update-check system-trusted-ca daily-ping usage-report star-ask launch-switch browser-intent agent-program package-metadata package-changes-service ref-cards ref-cards-node profile-cards review-live review-agent-gone review-agent-gone-words skill-sources sem-diff-opinion sem-diff-openai tool-state theme-files linear-cards presenter; do
   src="../../packages/shared/$f.ts"
   # Shared modules that import browser-safe siblings from @plannotator/core
   # (e.g. guide-store → core/guide-format): generated/ is flat and vendors the
@@ -148,9 +148,10 @@ printf '// @generated — DO NOT EDIT. Source: packages/ui/components/html-viewe
 # bridge-script.ts imports the sandbox shim (a dependency-free string constant too).
 printf '// @generated — DO NOT EDIT. Source: packages/ui/components/html-viewer/sandboxShim.ts\n' \
   | cat - "../../packages/ui/components/html-viewer/sandboxShim.ts" > "generated/sandboxShim.ts"
-# ...and the link guard (dependency-free too).
+# ...and the link guard (its script lives in core's frame-guard, vendored above).
 printf '// @generated — DO NOT EDIT. Source: packages/ui/components/html-viewer/linkGuard.ts\n' \
-  | cat - "../../packages/ui/components/html-viewer/linkGuard.ts" > "generated/linkGuard.ts"
+  | cat - "../../packages/ui/components/html-viewer/linkGuard.ts" \
+  | sed "s|from ['\"]@plannotator/core/frame-guard['\"]|from './frame-guard'|g" > "generated/linkGuard.ts"
 
 # Vendor the moved AI context types and the model catalog from core into generated/ai/.
 for f in ai-context model-catalog model-fallbacks child-input; do
@@ -158,7 +159,7 @@ for f in ai-context model-catalog model-fallbacks child-input; do
     | cat - "../../packages/core/$f.ts" > "generated/ai/$f.ts"
 done
 
-for f in index types provider session-manager endpoints context base-session session-bridge session-bridge-pull; do
+for f in index types provider session-manager endpoints context base-session session-bridge session-bridge-pull session-bridge-pull-client; do
   src="../../packages/ai/$f.ts"
   printf '// @generated — DO NOT EDIT. Source: packages/ai/%s.ts\n' "$f" | cat - "$src" \
     | sed -e "s|from ['\"]@plannotator/core/ai-context['\"]|from './ai-context.ts'|g" \
