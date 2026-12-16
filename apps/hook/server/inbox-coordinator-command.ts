@@ -106,7 +106,7 @@ export const COORDINATOR_ANSWER_USAGE = {
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
-const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everything). review add <id>... --why "<one line>" puts things on it (--hold: not merged until the person says so), review leave <id>... --why "<one line>" leaves them out, review remove <id>... takes the choice back.';
+const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everything). review add <id>... --why "<one line>" puts things on it (--hold: not merged until the person says so), review skip <id>... --why "<one line>" skips them, review remove <id>... takes the choice back.';
 
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
@@ -235,7 +235,7 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const [op, ...ids] = rest;
       const why = value("--why")?.trim();
       if (op === undefined) return why === undefined && !flags.has("--hold") ? done({ ...(flags.has("--all") ? { all: true } : {}), ...listed("after") }) : { ok: false, error: REVIEW_USAGE };
-      const chooses = op === "add" || op === "leave";
+      const chooses = op === "add" || op === "skip";
       if (!(COORDINATOR_REVIEW_OPS as readonly string[]).includes(op) || !ids.length || chooses !== !!why || (flags.has("--hold") && op !== "add") || flags.has("--all") || flags.has("--after")) return { ok: false, error: REVIEW_USAGE };
       return done({ op, threads: ids, ...(why ? { why } : {}), ...(flags.has("--hold") ? { hold: true } : {}) });
     }

@@ -368,7 +368,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   } else if (ask.verb === "review") {
     if (ask.op !== undefined && !(COORDINATOR_REVIEW_OPS as readonly string[]).includes(ask.op)) throw bad("op", `one of ${COORDINATOR_REVIEW_OPS.join(", ")}.`);
     if (ask.op !== undefined && !ask.threads?.length) throw bad("threads", "the ids of what to choose about (msg_…).");
-    if ((ask.op === "add" || ask.op === "leave") !== !!cleanLine(ask.why, COORDINATOR_CAPS.why)) throw bad("why", "one line, with add and leave.");
+    if ((ask.op === "add" || ask.op === "skip") !== !!cleanLine(ask.why, COORDINATOR_CAPS.why)) throw bad("why", "one line, with add and skip.");
   } else if (ask.verb !== "inbox" && ask.state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_LIST_STATES.join(", ")}.`);
   if (ask.hold !== undefined && (ask.verb !== "review" || ask.op !== "add")) throw bad("hold", "goes with review add.");
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
@@ -454,7 +454,7 @@ function reviewLines(item: InboxLookItem, releases: readonly (string | null)[] |
   const release = lookRelease(releases);
   const where = item.ships ? "not merged" : release === "next" ? "in the next release" : release ? `released in ${release}` : merged ? "merged" : "";
   return [
-    [item.id, item.list ? (item.list.choice === "show" ? "on the list" : "left out") : "not chosen", saw, item.list?.holds && item.ships && item.state !== "good" ? "waits for their yes" : "", words, item.title, `thread ${item.thread.id}`, `made ${ago(item.at)}`, where].filter(Boolean).join("  "),
+    [item.id, item.list ? (item.list.choice === "show" ? "on the list" : "skipped") : "not chosen", saw, item.list?.holds && item.ships && item.state !== "good" ? "waits for their yes" : "", words, item.title, `thread ${item.thread.id}`, `made ${ago(item.at)}`, where].filter(Boolean).join("  "),
     ...(item.list ? [`  Why: ${item.list.why}`] : []),
     ...(said ? [`  They said: ${said.replace(/\s+/g, " ").trim()}`] : []),
   ].join("\n");
@@ -507,11 +507,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
           const own = read.items.find((item) => item.id === id || item.earlier.some((e) => e.id === id));
           const there = own ? [own] : read.items.filter((item) => item.thread.id === id);
           if (there.length > 1) throw new InboxError("validation_error", `${id} made ${there.length} things. Name one: ${there.map((item) => `${item.id} (${item.title})`).join(", ")}.`, { field: "threads" });
-          if (own && own.id !== id && ask.op === "leave") throw new InboxError("look_replaced", `${id} was made again since: look at ${own.id} (${own.title}), then leave that one out.`, { field: "threads" });
+          if (own && own.id !== id && ask.op === "skip") throw new InboxError("look_replaced", `${id} was made again since: look at ${own.id} (${own.title}), then skip that one.`, { field: "threads" });
           if (!there[0]) throw new InboxError("look_not_found", [`${id} shows nothing to review: give a message of one of your threads that has pictures or a page in it. What there is: plannotator inbox coordinator review --all.`, ...away].join(" "));
           return there[0];
         });
-        const choice = ask.op === "add" ? ("show" as const) : ask.op === "leave" ? ("leave" as const) : null;
+        const choice = ask.op === "add" ? ("show" as const) : ask.op === "skip" ? ("skip" as const) : null;
         const homeOf = reviewHomes(read.items);
         const instead = new Set((c.review ?? []).filter((r) => picked.includes(homeOf(r)!)).map((r) => r.version));
         deps.coordinators.setReview(c.id, picked.map((item) => ({ item: item.key, version: item.id })), instead, choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
@@ -529,7 +529,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const items = [...shown.filter((item) => !item.seen_at), ...shown.filter((item) => item.seen_at), ...unchosen, ...rest];
       const head = [
         shown.length ? `On their Review list: ${shown.length} (${tallyWords(shown.map((item) => (item.seen_at ? "seen" : "new to them")))}).` : away.length ? "Nothing on their Review list from the computers that answer now." : "Their Review list is empty.",
-        ...(unchosen.length ? [`Merged, never seen by them, and ${outside ? "it has" : "you have"} not chosen: ${unchosen.length}.${outside ? "" : ' Before you call a release ready, put each on the list (review add <id> --why "...") or leave it out (review leave <id> --why "...").'}`] : []),
+        ...(unchosen.length ? [`Merged, never seen by them, and ${outside ? "it has" : "you have"} not chosen: ${unchosen.length}.${outside ? "" : ' Before you call a release ready, put each on the list (review add <id> --why "...") or skip it (review skip <id> --why "...").'}`] : []),
       ];
       const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: reviewLines(item, releases[item.thread.id], t), rank: i })), { command: `${of}review${ask.all ? " --all" : ""}`, after: ask.after, counts: () => "The list first, then what is not chosen." });
       const lines = items.length || ask.after !== undefined ? coordinatorPageLines(page, ask.after, "review") : [];

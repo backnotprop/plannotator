@@ -18,7 +18,7 @@ const shown = (n: number, name?: string | null, word: "new" | "redone" | "differ
 const items = (messages: InboxLookMessage[]) =>
   inboxLooksOf("msg_t", messages, false).map((l) => ({ id: l.newest.id, key: l.key, state: l.state, at: l.newest.at, earlier: l.earlier.map((e) => ({ id: e.message.id, at: e.message.at })), thread: { id: "msg_t" } }) as unknown as InboxLookItem);
 /** The item that has the choice said about `version` when the thread was `before`, once it is `after`. */
-const listed = (before: InboxLookMessage[], version: string, after: InboxLookMessage[], choice: "show" | "leave" = "show") => {
+const listed = (before: InboxLookMessage[], version: string, after: InboxLookMessage[], choice: "show" | "skip" = "show") => {
   const item = items(before).find((i) => i.id === version)!.key;
   const list = { items: items(after), goals: [], listed: [{ item, version, choice, why: "Asked.", at: at("msg_09"), coordinator: "coo" }] };
   return joinLooks([list], null, true).filter((i) => i.list).map((i) => i.id);
@@ -40,6 +40,6 @@ test("another thing of the thread never takes a choice, and what was left out is
   const two = [shown(1, "The list"), shown(2, "The menu")];
   expect(listed(two, "msg_01", two)).toEqual(["msg_01"]);
   expect(listed(two, "msg_01", [...two, shown(3, "The menu")])).toEqual(["msg_01"]);
-  expect(listed(two, "msg_01", two, "leave")).toEqual(["msg_01"]);
-  expect(listed(two, "msg_01", [...two, shown(3, "The list")], "leave")).toEqual([]);
+  expect(listed(two, "msg_01", two, "skip")).toEqual(["msg_01"]);
+  expect(listed(two, "msg_01", [...two, shown(3, "The list")], "skip")).toEqual([]);
 });

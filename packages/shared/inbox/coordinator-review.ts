@@ -6,7 +6,7 @@ import { INBOX_LOOK_CHOICES, type InboxLookItem, type InboxLookListed } from "@p
 import { COORDINATOR_CAPS, cleanLine } from "./coordinator-fields";
 
 /** `plannotator inbox coordinator review <op> <id>… --why`: on the list, left out on purpose, or the choice taken back. */
-export const COORDINATOR_REVIEW_OPS = ["add", "leave", "remove"] as const;
+export const COORDINATOR_REVIEW_OPS = ["add", "skip", "remove"] as const;
 
 /** The most choices kept: they travel with the record on every read. */
 export const COORDINATOR_REVIEW_MAX = 200;
@@ -18,7 +18,7 @@ export const COORDINATOR_REVIEW_MAX = 200;
 export function boundedReview(review: readonly InboxLookListed[], now: string | null = null, has: (threadId: string) => boolean = () => true): InboxLookListed[] {
   const over = review.length - COORDINATOR_REVIEW_MAX;
   if (over <= 0) return [...review];
-  const weight = (r: InboxLookListed) => (r.at === now ? 4 : !has(r.item.slice(0, r.item.indexOf("/"))) ? 0 : r.choice === "leave" ? 1 : r.holds ? 3 : 2);
+  const weight = (r: InboxLookListed) => (r.at === now ? 4 : !has(r.item.slice(0, r.item.indexOf("/"))) ? 0 : r.choice === "skip" ? 1 : r.holds ? 3 : 2);
   const off = new Set([...review].sort((a, b) => weight(a) - weight(b) || a.at.localeCompare(b.at)).slice(0, over));
   return review.filter((r) => !off.has(r));
 }
