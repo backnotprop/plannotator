@@ -204,55 +204,6 @@ test.skipIf(!hasDom)("agents past the list's cap: its face and its worker's stat
   expect(host.querySelector('.ib-co-face [data-agent-face]')?.getAttribute('data-agent-face')).toBe('glass-teal');
 });
 
-test.skipIf(!hasDom)('Recap opens the exact local or linked worker and puts new decisions and failures first between visits', async () => {
-  const { CoordinatorPresence } = await import('./CoordinatorPresence');
-  const c = coordinator('B7', 'Harbor desk');
-  const opened: string[] = [];
-  const view = (lines: CoordinatorLines) => (
-    <CoordinatorPresence coordinator={c} thread={chatThread(c)} lines={lines} onOpen={id => opened.push(id)} />
-  );
-  const decision = (id: string) => ({ id, kind: 'question' as const, prompt: 'Private question', at: iso(MIN), now: { state: 'waiting' as const } });
-  const local = line('msg_a', { open: 2 });
-  local.entry.passed_up = [decision('q1'), decision('q2')];
-  const linked = { ...line('msg_b', { open: 1 }), machine: 'Laptop' };
-  linked.entry.passed_up = [decision('before')];
-  linked.row.thread_name = local.row.thread_name;
-  const working = line('msg_c', { running: true });
-  const host = await render(view(linesOf([local, linked, working])));
-  const visit = async (lines: CoordinatorLines) => {
-    await act(async () => root!.render(null));
-    await act(async () => root!.render(view({ ...linesOf([]), pending: true })));
-    await act(async () => root!.render(view(lines)));
-  };
-  expect(host.querySelector('[data-co-recap-new]')).toBeNull();
-  expect(host.querySelector('[data-co-recap-group="working"]')).toBeNull();
-  expect(host.querySelector('[data-co-recap-thread]')).toBeNull();
-
-  // One answer leaves an existing decision. The other thread gets a replacement with no count change.
-  local.entry.passed_up!.shift();
-  linked.entry.passed_up = [decision('after')];
-  const failed = line('msg_c', { pulls: [failing] });
-  await visit(linesOf([local, linked, failed]));
-  expect(host.querySelector('[data-co-recap-new]')?.getAttribute('data-co-recap-new')).toBe('2');
-  for (const group of ['needs_you', 'stuck']) {
-    const details = host.querySelector<HTMLDetailsElement>(`[data-co-recap-group="${group}"]`)!;
-    await act(async () => {
-      details.open = true;
-      details.dispatchEvent(new Event('toggle'));
-    });
-  }
-  const buttons = [...host.querySelectorAll<HTMLButtonElement>('[data-co-recap-thread]')];
-  expect(buttons.map(b => b.dataset.coRecapThread)).toEqual(['msg_b', 'msg_a', 'msg_c']);
-  expect(buttons[0]!.textContent).toContain('Laptop');
-  for (const button of buttons) button.click();
-  expect(opened).toEqual(['msg_b', 'msg_a', 'msg_c']);
-
-  linked.place.at = NOW;
-  linked.row.last_at = iso(0);
-  await visit(linesOf([linked, local, failed]));
-  expect(host.querySelector('[data-co-recap-new]')).toBeNull();
-});
-
 test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while a pass runs, its messages under its name', async () => {
   const { CoordinatorPresence } = await import('./CoordinatorPresence');
   const { withCoordinator } = await import('./CoordinatorScreen');

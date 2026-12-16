@@ -534,14 +534,13 @@ test('a coordinator draft survives Escape and reload, and Reply quotes the lates
     const { chat } = await openCoordinator(page, session, 'The release notes are ready.');
     const p = pane(page, chat);
     const field = p.locator('.ib-rbox textarea');
-    const hand = p.locator('.ib-rbox [data-ack]');
     await expect(field).toBeVisible();
     await expect(field).not.toBeFocused();
-    await expect(hand).toHaveAccessibleName('Looks good');
+    // No 👍 in a coordinator's box (the person, 2026-12-15); it stays on a message.
+    await expect(p.locator('.ib-rbox [data-ack]')).toHaveCount(0);
     await field.click();
     const draft = 'Check the dates before publishing.';
     await field.fill(draft);
-    await expect(hand).toHaveCount(0);
     await field.press('Escape');
     await expect(field).not.toBeFocused();
     await expect(field).toHaveValue(draft);

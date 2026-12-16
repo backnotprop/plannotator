@@ -14125,11 +14125,11 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* The Inbox's question bubble alone in the state column: centred in it, not on an icon's corner. */
 .ib-co-ask { position: relative; width: 16px; height: 16px; isolation: isolate; }
 .ib-co-ask > .ib-rxm { right: auto !important; bottom: auto !important; left: 50%; top: 50%; translate: -50% -50%; }
-.ib-co-row:is(:hover, [data-co-hover]) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+.ib-co-row:hover { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 .ib-co-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-co-li { position: relative; border-radius: 6px; }
 .ib-co-li[data-co-open] { background: var(--ib-sel); }
-.ib-co-li[data-co-open] > .ib-co-row:is(:hover, [data-co-hover]) { background: none; }
+.ib-co-li[data-co-open] > .ib-co-row:hover { background: none; }
 .ib-co-peek { --co-open-pad: 8px; padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-row { min-height: 44px; }

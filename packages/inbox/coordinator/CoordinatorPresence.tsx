@@ -25,7 +25,6 @@ import { chatAgentHost, StillFace, useChatAgent, useCoordinatorTot } from './Coo
 import { presenceGreeting, presenceStateWords } from './presenceWords';
 import { useMinuteClock, type CoordinatorLines } from './useCoordinatorLines';
 import { summaryLinesShown } from '../../shared/inbox/coordinator-cleared';
-import { RecapThreads } from './RecapThreads';
 import { PresenceLines, type CoordinatorToast } from './PresenceLines';
 
 type Open = (thread: string) => void;
@@ -111,7 +110,6 @@ export function CoordinatorPresence({ coordinator, thread, lines, onOpen, phone 
       {coordinator.summary && (
         <PresenceLines coordinator={coordinator} shown={shown} lines={lines} onOpen={onOpen} phone={phone} onToast={onToast} onEmptied={() => focusBlock(block.current)} />
       )}
-      {!lines.pending && <RecapThreads key={coordinator.id} id={coordinator.id} groups={lines.groups} onOpen={onOpen} />}
     </section>
   );
 }
