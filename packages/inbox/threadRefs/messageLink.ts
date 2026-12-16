@@ -2,7 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { isInboxId } from '@plannotator/core/inbox-types';
 import { apiGet } from '../api';
 import { useInboxQueryClient } from '../data/client';
-import { rememberLocal, rememberMachine } from '../inboxUrl';
+import { inboxUrl, rememberLocal, rememberMachine } from '../inboxUrl';
 
 /** Shared by bare addresses and links in a message. Resolve just the owner, never open or mark a thread here. */
 export function useMessageLink(id: string | null) {
@@ -12,7 +12,8 @@ export function useMessageLink(id: string | null) {
     queryFn: async ({ signal }) => {
       if (!isInboxId('msg', id)) return null;
       const { thread_id, machine } = await apiGet<{ thread_id: string | null; machine: string | null }>(
-        `/api/inbox/messages/${id}/thread?machines=1`, signal,
+        // This Inbox, which also asks its linked machines (`machines=1`): the owner is not known yet.
+        inboxUrl(`/messages/${encodeURIComponent(id)}/thread`, 'machines=1'), signal,
       );
       if (!isInboxId('msg', thread_id)) return null;
       if (machine) rememberMachine([id, thread_id], machine);

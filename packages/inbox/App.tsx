@@ -310,7 +310,7 @@ import { hashOf, writeRoute } from './app/writeRoute';
 import { useCombinedHead } from './app/useCombinedHead';
 import { useCookieSwitch } from './app/useCookieSwitch';
 import { useTickRailHost } from './thread/tickRailPref';
-import { useMessageLink } from './threadRefs/messageLink';
+import { useBareMessageLink } from './app/useBareMessageLink';
 import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripClickSignal, settleReviewsAlias } from './app/boot';
 import { closeByPerson, closeInPlace, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
@@ -728,21 +728,7 @@ function Inbox() {
     };
   }, []);
   useInboxLinkClicks(inboxLink);
-
-  // A direct link can arrive before the list or even the linked machines are known.
-  // Replace only this entry so Back still goes to the page before the link.
-  const bareMessage = route.page === 'inbox' && !route.thread ? route.msg ?? null : null;
-  const messageLink = useMessageLink(bareMessage);
-  useEffect(() => {
-    if (!bareMessage || messageLink.isFetching || messageLink.isPending) return;
-    const here = readRoute();
-    if (here.thread || here.msg !== bareMessage) return;
-    if (messageLink.data) writeRoute({ ...here, thread: messageLink.data }, { replace: true });
-    else {
-      writeRoute({ ...here, msg: null }, { replace: true });
-      showToast({ icon: 'warn', lead: 'Couldn’t find that message.' });
-    }
-  }, [bareMessage, messageLink.isFetching, messageLink.isPending, messageLink.data]);
+  useBareMessageLink(route, () => showToast({ icon: 'warn', lead: 'Couldn’t find that message.' }));
 
   const listRow = useRef<string | null>(null);
   useEffect(() => {
