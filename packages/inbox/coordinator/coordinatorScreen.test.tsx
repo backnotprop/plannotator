@@ -513,9 +513,9 @@ for (const phone of [false, true]) {
       const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
       await act(async () => fold.click());
       expect(host!.querySelector('[data-co-ask="mac"]')).toBeNull();
-      await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-jump-asks]')!.click());
-      await frame();
-      expectFocusOn(fold, 'Asks reopens directly from the Threads toolbar');
+      // The bar above the threads offers neither Goals nor Full screen (the person, 2026-12-15); the list folds by its own heading.
+      expect(host!.querySelector('.ib-co-tabs [data-co-jump-asks], .ib-co-tabs [data-co-wide-toggle]')).toBeNull();
+      await act(async () => fold.click());
       const original = () => host!.querySelector<HTMLElement>('[data-message-id="msg_2"]');
       expect(original()).toBeNull();
       await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-ask="mac"]')!.click());
