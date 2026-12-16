@@ -239,7 +239,9 @@ test.skipIf(!hasDom)('an answer that did not go is said on its card, stays picke
   await w.press(0);
   await until(() => w.state(0).state === 'sent');
   expect(w.state(0).state).toBe('sent');
-  expect(w.replies.filter((x) => x.messageId === w.asked[0]!.id)).toHaveLength(1);
+  // Pressed twice, one answer: both presses carry the same key, so it lands once.
+  expect(w.replies).toHaveLength(2);
+  expect(w.replies[1]!.body.idempotency_key).toBe(w.replies[0]!.body.idempotency_key);
 });
 
 test.skipIf(!hasDom)('the count is right after a reload when the worker threads load one after another, their cards folded away in a long chat', async () => {
