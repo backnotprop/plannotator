@@ -320,6 +320,9 @@ describe("a coordinator's agents on a linked computer", () => {
       expect(listed.json.computers).toMatchObject([{ name: there.name, projects: expect.arrayContaining([expect.objectContaining({ id: there.project.id })]) }]);
       expect(listed.json.computers[0].agents).toContain("claude-code");
 
+      // `from` reaches that computer, which knows it is only for boat: refused there, nothing started.
+      const from = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Rounding", body: "Fix the rounding.", from: "main" });
+      expect([from.status, from.code]).toEqual([422, "validation_error"]);
       const started = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Rounding", body: "Fix the rounding." });
       expect(started).toMatchObject({ status: 200, json: { computer: there.name, started_open: 1 } });
       const thread = started.json.thread as string;

@@ -437,7 +437,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     await deps.linked!.refresh(c.id);
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
     const where = typeof json.project === "string" ? ` in ${json.project}` : "";
-    return { text: `Started ${thread} · ${label} · ${agent}${where} on ${machine.name} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${startsFrom(json.starts_from)}`, json: { ...json, computer: machine.name, started_open: after.open } };
+    return { text: `Started ${thread} · ${label} · ${agent}${where} on ${machine.name} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${startsFrom(json.starts_from)}${ask.from !== undefined && !json.starts_from ? ` ${machine.name} has an older Inbox that does not know --from: it starts from the checkout there as it is.` : ""}`, json: { ...json, computer: machine.name, started_open: after.open } };
   };
 
   /** A tell, stop, restart or close of a thread on a linked computer, run there; null for one on this computer. */
