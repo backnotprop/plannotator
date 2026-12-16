@@ -8,7 +8,7 @@
  *    message button; a thread with an open question shows Reply alone;
  *  - a click presses the button, draws the line ("goes to Claude Code in a
  *    few seconds") and no toast, the agent's thread gains no message, and
- *    the row reads "👍 Looks good" in Quiet once the thread is left;
+ *    the row settles in Quiet with no words for it once the thread is left;
  *  - after the Undo window the agent's read_thread shows the 👍, and the
  *    line says "Delivered to Claude Code";
  *  - a message from a waking connection: the line says Queued, the bridge
@@ -178,7 +178,9 @@ test('a click: pressed, the line and no toast, nothing sent yet; the row reads L
   const band = page.locator('[data-section-id="quiet"] .ib-band');
   await expect(band).toBeVisible();
   if ((await band.getAttribute('aria-expanded')) !== 'true') await band.click();
-  await expect(page.locator(`[data-section-id="quiet"] [data-row="${threads.merged}"]`)).toContainText('👍 Looks good');
+  const quietRow = page.locator(`[data-section-id="quiet"] [data-row="${threads.merged}"]`);
+  await expect(quietRow).toBeVisible();
+  await expect(quietRow).not.toContainText('Looks good');
   await shot(page, '04-row-looks-good', ['light']);
 });
 
