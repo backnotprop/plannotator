@@ -106,7 +106,7 @@ const RPICK_LEAST = 56;
  * clips) and in a short window not every agent shows (#3427). Above the pill by default; below it when the
  * pill sits too close to the thread's header for one whole row above it.
  */
-function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean, wide: boolean, start = false): CSSProperties | undefined {
+function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean, wide: number, start = false): CSSProperties | undefined {
   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
   const measure = useCallback(() => {
     const pill = pillRef.current;
@@ -117,7 +117,7 @@ function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean
     const view = pill.ownerDocument.defaultView ?? window;
     const rect = pill.getBoundingClientRect();
     // inbox.css's widths: 300, or 360 with a "start a new session" row (`.ib-rpick:has([data-recipient-start])`).
-    const width = Math.min(wide ? 360 : 300, view.innerWidth - 24);
+    const width = Math.min(wide, view.innerWidth - 24);
     // The pill's list ends at its right end; the chip's starts at its left end, over the words.
     const left = Math.max(12, Math.min(start ? rect.left : rect.right - width, view.innerWidth - width - 12));
     // The room under the thread's header; `--ib-tg-room` caps the list to it, under inbox.css's own cap.
@@ -493,7 +493,8 @@ export function ReplyRecipient({
   const listOpen = open && !asWords;
   const listId =useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
   const pillRef = useRef<HTMLButtonElement | null>(null);
-  const spot = useListSpot(pillRef, listOpen, rows.some((row) => row.start), chip);
+  // A row offering Hand off beside its ⋯ and Remove takes 400, so its name still reads whole.
+  const spot = useListSpot(pillRef, listOpen, handOff && !handOffInMenu() && rows.some((row) => handOff.can(row)) ? 400 : rows.some((row) => row.start) ? 360 : 300, chip);
   const host = pillRef.current ? skillMenuHost(pillRef.current) : null;
   const chosenIds = chosen.map((r) => r.session);
   const { one, named, nameOf, pillOf, names, ended, tile, words: faceWords, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);

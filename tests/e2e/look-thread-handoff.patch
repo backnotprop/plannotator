@@ -182,7 +182,7 @@ index c21fea2db6..3c52b1924a 100644
    );
  }
 diff --git a/packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx b/packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx
-index 911a0108e3..d1ea2ea3b2 100644
+index 911a0108e3..0f909d593e 100644
 --- a/packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx
 +++ b/packages/ui/components/inbox-thread/reply/recipients/ReplyRecipient.tsx
 @@ -30,7 +30,8 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
@@ -214,6 +214,24 @@ index 911a0108e3..d1ea2ea3b2 100644
        {tile}
        <span className="ib-rto-n">
          <span className="ib-rto-full" dir="auto">
+@@ -103,7 +106,7 @@ const RPICK_LEAST = 56;
+  * clips) and in a short window not every agent shows (#3427). Above the pill by default; below it when the
+  * pill sits too close to the thread's header for one whole row above it.
+  */
+-function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean, wide: boolean, start = false): CSSProperties | undefined {
++function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean, wide: number, start = false): CSSProperties | undefined {
+   const [style, setStyle] = useState<CSSProperties | undefined>(undefined);
+   const measure = useCallback(() => {
+     const pill = pillRef.current;
+@@ -114,7 +117,7 @@ function useListSpot(pillRef: RefObject<HTMLButtonElement | null>, open: boolean
+     const view = pill.ownerDocument.defaultView ?? window;
+     const rect = pill.getBoundingClientRect();
+     // inbox.css's widths: 300, or 360 with a "start a new session" row (`.ib-rpick:has([data-recipient-start])`).
+-    const width = Math.min(wide ? 360 : 300, view.innerWidth - 24);
++    const width = Math.min(wide, view.innerWidth - 24);
+     // The pill's list ends at its right end; the chip's starts at its left end, over the words.
+     const left = Math.max(12, Math.min(start ? rect.left : rect.right - width, view.innerWidth - width - 12));
+     // The room under the thread's header; `--ib-tg-room` caps the list to it, under inbox.css's own cap.
 @@ -347,11 +350,14 @@ function RecipientChip({
    attrs,
    words: w,
@@ -259,7 +277,16 @@ index 911a0108e3..d1ea2ea3b2 100644
    /** Every agent the list offers, live first, ended last. */
    rows: readonly RecipientRow[];
    /** Who gets the reply now, the one it answers first (a typed `@` included). */
-@@ -490,6 +500,13 @@ export function ReplyRecipient({
+@@ -483,13 +493,21 @@ export function ReplyRecipient({
+   const listOpen = open && !asWords;
+   const listId =useRef(`ib-rpick-${Math.random().toString(36).slice(2)}`).current;
+   const pillRef = useRef<HTMLButtonElement | null>(null);
+-  const spot = useListSpot(pillRef, listOpen, rows.some((row) => row.start), chip);
++  // A row offering Hand off beside its ⋯ and Remove takes 400, so its name still reads whole.
++  const spot = useListSpot(pillRef, listOpen, handOff && !handOffInMenu() && rows.some((row) => handOff.can(row)) ? 400 : rows.some((row) => row.start) ? 360 : 300, chip);
+   const host = pillRef.current ? skillMenuHost(pillRef.current) : null;
+   const chosenIds = chosen.map((r) => r.session);
+   const { one, named, nameOf, pillOf, names, ended, tile, words: faceWords, partial } = recipientFace(rows, chosen, labels, folderOf, w, Mark);
    const renames = useRowRename(rename, listOpen, () => pillRef.current?.ownerDocument ?? null);
    const holdsEscape = renames.holdsEscape;
    useListFocusBack(listOpen, pillRef);
@@ -273,7 +300,7 @@ index 911a0108e3..d1ea2ea3b2 100644
  
    // A press outside the pill and its list (and a row's ⋯ menu) closes the list; so does Escape, before anything else
    // hears it, unless a row's ⋯ menu or its rename field is open: Escape closes that first.
-@@ -533,16 +550,24 @@ export function ReplyRecipient({
+@@ -533,16 +551,24 @@ export function ReplyRecipient({
    );
  
    /** "Add an agent": the heading over the running sessions not in the thread yet and the start row, the `@` list's own. */
@@ -302,7 +329,7 @@ index 911a0108e3..d1ea2ea3b2 100644
          if (row.adds && onToggle) {
            // Not in the thread yet: a pick adds it beside whoever the reply goes to (never alone), as the `@` tag's "Add instead".
            const on = chosenIds.includes(row.session);
-@@ -580,6 +605,7 @@ export function ReplyRecipient({
+@@ -580,6 +606,7 @@ export function ReplyRecipient({
          }
          return [head, recipientRow(row)];
        })}
@@ -310,7 +337,7 @@ index 911a0108e3..d1ea2ea3b2 100644
        {onTagAnother && (
          <button type="button" className="ib-rpick-more" data-recipient-tag="" onClick={onTagAnother}>
            {w.recipientTagAnother}
-@@ -616,6 +642,11 @@ export function ReplyRecipient({
+@@ -616,6 +643,11 @@ export function ReplyRecipient({
                onOpenChange={(next) => renames.onMenu(row.session, next)}
                onRename={() => renames.start(row.session)}
                container={host}
@@ -322,7 +349,7 @@ index 911a0108e3..d1ea2ea3b2 100644
              />
            ) : null;
          if (row.start || !onToggle) {
-@@ -684,6 +715,20 @@ export function ReplyRecipient({
+@@ -684,6 +716,20 @@ export function ReplyRecipient({
                </button>
              )}
              {dots}
@@ -343,7 +370,7 @@ index 911a0108e3..d1ea2ea3b2 100644
              {/* Remove (approval "inbox-remove-agent-from-thread"): shown on hover and on focus, between the name and the
                  circle, which never moves; one press, no dialog. Not while the row's name is the rename field. */}
              {row.removable && onRemove && !renaming && (
-@@ -716,7 +761,7 @@ export function ReplyRecipient({
+@@ -716,7 +762,7 @@ export function ReplyRecipient({
    function moveInList(event: ReactKeyboardEvent<HTMLElement>) {
      if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
      // From the chip or pill (the list is portaled away from it, so neither ↓ nor Tab reaches its rows): into the list.
@@ -352,7 +379,7 @@ index 911a0108e3..d1ea2ea3b2 100644
      if (names.length === 0) return;
      const at = names.indexOf(event.target as HTMLButtonElement);
      // Only from a row's name or the chip itself: a rename field or a row's menu inside the list keeps its own ↓ ↑
-@@ -738,7 +783,7 @@ export function ReplyRecipient({
+@@ -738,7 +784,7 @@ export function ReplyRecipient({
    if (chip) {
      return (
        <>
@@ -361,6 +388,41 @@ index 911a0108e3..d1ea2ea3b2 100644
          {portal}
        </>
      );
+diff --git a/packages/ui/components/inbox-thread/reply/recipients/endedFold.ts b/packages/ui/components/inbox-thread/reply/recipients/endedFold.ts
+new file mode 100644
+index 0000000000..18304cc8ab
+--- /dev/null
++++ b/packages/ui/components/inbox-thread/reply/recipients/endedFold.ts
+@@ -0,0 +1,29 @@
++/**
++ * The "to" list's ended sessions fold behind one quiet line ("12 ended", its arrow at the right end), so a thread a
++ * daily routine wakes in a new session each day lists who is working, not thirty "ended" rows. Nothing is lost: the
++ * line opens them in place. An ended row that is chosen stays out of the fold (the chip names it). One rule for a
++ * computer's list and a phone's sheet.
++ */
++import type { RecipientRow } from '../types';
++
++export interface EndedFold {
++  /** The rows to draw, the folded ones left out while closed. */
++  rows: RecipientRow[];
++  /** How many rows the line holds. */
++  count: number;
++  /** The row the line is drawn before (its index in `rows`), or `rows.length` for the end. */
++  at: number;
++}
++
++/** Fold when more than this many rows would say "ended": one or two read fine as rows. */
++const FOLD_FROM = 3;
++
++export function endedFold(rows: readonly RecipientRow[], chosen: readonly string[], open: boolean): EndedFold {
++  const folded = (row: RecipientRow) => row.state === 'ended' && !row.adds && !row.start && !chosen.includes(row.session);
++  const count = rows.filter(folded).length;
++  if (count < FOLD_FROM) return { rows: [...rows], count: 0, at: -1 };
++  const first = rows.findIndex(folded);
++  const shown = open ? [...rows] : rows.filter((row) => !folded(row));
++  // The line stands where the first ended row stood (every row before it is drawn either way); open, the rows follow it.
++  return { rows: shown, count, at: first };
++}
 diff --git a/packages/ui/components/inbox-thread/reply/recipients/words.ts b/packages/ui/components/inbox-thread/reply/recipients/words.ts
 index 90cd0d489f..c0f53ca412 100644
 --- a/packages/ui/components/inbox-thread/reply/recipients/words.ts
