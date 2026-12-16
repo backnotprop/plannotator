@@ -255,7 +255,18 @@
 .ib-co-tstate { flex: none; white-space: nowrap; font-weight: 550; }
 .ib-co-tstate[data-co-group="needs_you"] { color: var(--co-amber); }
 .ib-co-tstate[data-co-group="stuck"] { color: var(--co-red); }
-.ib-co-card { padding-left: 28px; max-width: 560px; }
+/* The question the thread waits with, the whole card one press (WaitingCard.tsx). */
+.pn-inbox .ib-co-wait {
+  --co-amber: var(--ib-st-amber, var(--warning)); --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground));
+  display: grid; gap: 3px; min-width: 0; max-width: 640px; margin: 0 0 6px 28px; padding: 11px 14px 12px; border: 1px solid var(--border); border-radius: 10px;
+  background: var(--card); color: var(--foreground); font: inherit; font-size: var(--ib-fs-14, 14px); line-height: 1.4; text-align: start; overflow-wrap: anywhere; cursor: pointer;
+}
+.pn-inbox .ib-co-wait:hover { background: var(--muted); }
+.pn-inbox .ib-co-wait:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-co-wait-q { font-weight: 600; }
+.ib-co-wait-w { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-co-wait-w b { margin-inline-end: 3px; color: var(--co-amber); font-weight: 550; }
+.ib-co-wait[data-kind="stop"] .ib-co-wait-w b { color: var(--co-red); }
 
 .ib-co-loose { margin: -6px 0 12px; }
 
