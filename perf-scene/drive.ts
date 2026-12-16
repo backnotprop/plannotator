@@ -93,7 +93,7 @@ async function coordinator() {
   // A coordinator made on the first thread, as the person's Coordinator button does.
   const rows = (await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] };
   const ids = rows.sections.flatMap((s) => s.threads.map((t) => t.thread_id));
-  const r = await fetch(`${base}/api/inbox/coordinators`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ thread_id: ids[0], name: "Made-up coordinator", serverSession: info.serverSession }) });
+  const r = await fetch(`${base}/api/inbox/coordinators`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ thread_id: ids[0], name: "Made-up coordinator", serverSession: info.serverSession }) });
   console.log("coordinator", r.status, (await r.text()).slice(0, 200));
   while (Date.now() < end) {
     try {

@@ -9,7 +9,7 @@ mkdir -p $S/home $S/proj $S/prof /w/out
 export HOME=$S/home PLANNOTATOR_DATA_DIR=$S/data PLANNOTATOR_BROWSER=/usr/bin/true PLANNOTATOR_SKIP_BROWSER_OPEN=1 NO_BROWSER=1
 git -C $S/proj init -q && git -C $S/proj -c user.email=a@b -c user.name=Ada commit -q --allow-empty -m init
 LOAD=${LOAD_SECONDS:-120}
-mkdir -p $S/data && echo '{"experimental":{"coordinator":true}}' > $S/data/config.json
+mkdir -p $S/data && echo '{"inboxDebug":true,"experimental":{"grid":true,"swarm":true,"coordinator":true,"thread-pane":true,"super":true,"assistant":true,"spaces":true,"views":true,"subagents":true}}' > $S/data/config.json
 bun perf-scene/serve.ts $S/data $S/info1.json 900 > /w/out/seed-server.log 2>&1 &
 SP=$!
 for i in $(seq 1 120); do [ -f $S/info1.json ] && break; sleep 1; done
