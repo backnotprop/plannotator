@@ -38,8 +38,9 @@
 import { isInboxActionReport, isInboxNote, type InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorEvent, InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorOfChat, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
-import { COORDINATOR_ASK_GRACE_MS, coordinatorAskCheck } from "@plannotator/shared/inbox/coordinator-asks";
+import { COORDINATOR_ASK_GRACE_MS } from "@plannotator/shared/inbox/coordinator-asks";
 import { activePulls, ageWords, chatPersonOf, stateOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
+import { coordinatorGoalFlags, coordinatorGoalsPart, goalsOwe, type GoalFlag, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { batchCauses, batchDue, breaksBatchGap, COORDINATOR_BATCH_CHARS, COORDINATOR_BATCH_GAP_MS, COORDINATOR_BATCH_LINES, coordinatorBatch, nextBatchPace } from "@plannotator/shared/inbox/coordinator-batch";
 import { heldSnoozes, isSilenced } from "@plannotator/shared/inbox/coordinator-inbox-prefs";
 import { inItemOrder, rowLine } from "@plannotator/shared/inbox/coordinator-item-words";
@@ -72,6 +73,8 @@ export const COORDINATOR_RECONNECT_MS = 2 * 60_000;
 export const COORDINATOR_WAIT_KEEP_MS = 2 * 60_000;
 /** A look this soon after the last, with nothing changed since, reuses its list model: back-to-back waits build it once. */
 export const COORDINATOR_LOOK_REUSE_MS = 1000;
+/** How long a look reuses its reading of the goals to check while the goals themselves did not change. */
+export const GOAL_LOOK_MS = 10 * 60_000;
 
 /** `L`: what one look reads once and shares between a coordinator's threads and its chat (the Inbox's list model). */
 export interface CoordinatorWatchDeps<L = unknown> {
@@ -129,6 +132,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   personWords?: (c: InboxCoordinator, from: number, to: number) => readonly string[];
   /** When a message of the chat was written, in ms, or null (store.messageWrittenAt): an open ask's age. Absent: unknown. */
   messageAt?: (c: InboxCoordinator, messageId: string) => number | null;
+  /** What the threads linked to its goals came to (inbox-coordinator-goal-facts.ts), one read per call. Absent: no goal is checked. */
+  goalFacts?: (c: InboxCoordinator) => (threadId: string) => GoalThreadFact | null;
   /** Writes the note in the chat to its agent; false when it could not. */
   note: (c: InboxCoordinator, to: { host: string; session: string }, body: string) => boolean;
   /**
@@ -488,7 +493,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   /**
    * The check's window at `at`: the person's messages from `asksFrom` to `at` less the grace that no ask points at. Reads
    * their words in that window only when they wrote since (`wroteSince`), never the whole chat, so a look costs the same
-   * however long the chat or big the Inbox; the open asks are dated only for a note that goes (`asksLineOf`).
+   * however long the chat or big the Inbox.
    */
   const askCheckOf = (c: InboxCoordinator, at: number) => {
     const to = at - COORDINATOR_ASK_GRACE_MS;
@@ -502,9 +507,38 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     askChecks.set(c, made);
     return made;
   };
-  /** The asks line of a note about to go: the check's messages with no ask, and the open asks dated by their messages (read only now). */
-  const asksLineOf = (c: InboxCoordinator, asks: AskWindow) =>
-    coordinatorAsksLine(coordinatorAskCheck({ words: asks.unlogged, asks: c.asks ?? [], askedAt: (id) => deps.messageAt?.(c, id) ?? null, at: asks.at }), ageWords);
+  /**
+   * The goals that look settled (coordinator-goal-flags.ts). Reading them reads the list, so a look reuses the last
+   * reading for `GOAL_LOOK_MS`; a batch about to go reads them fresh.
+   */
+  const goalChecks = new Map<string, { at: number; asks: string; flags: GoalFlag[] }>();
+  const goalFlagsOf = (c: InboxCoordinator, at: number, fresh: boolean): GoalFlag[] => {
+    if (!deps.goalFacts || !c.asks?.some((a) => a.state !== "complete")) return [];
+    // A goal completed, kept, folded or named since is read again at once.
+    const asks = JSON.stringify(c.asks);
+    const kept = goalChecks.get(c.id);
+    if (!fresh && kept && kept.asks === asks && at - kept.at >= 0 && at - kept.at < GOAL_LOOK_MS) return kept.flags;
+    try {
+      const flags = coordinatorGoalFlags({ asks: c.asks, fact: deps.goalFacts(c), askedAt: (id) => deps.messageAt?.(c, id) ?? null, at });
+      goalChecks.set(c.id, { at, asks, flags });
+      return flags;
+    } catch (error) {
+      deps.log(`[coordinator watch] ${c.id}'s goals could not be checked: ${error instanceof Error ? error.message : String(error)}`);
+      return [];
+    }
+  };
+  /** A batch that named them was written: each counts as named once more, and the next look reads them again. */
+  const namedGoals = (c: InboxCoordinator, flags: readonly GoalFlag[], at: number) => {
+    goalChecks.delete(c.id);
+    if (!flags.length) return;
+    try {
+      deps.coordinators.nameAsks(c.id, flags.map((f) => ({ key: f.key, fact: f.fact })), new Date(at));
+    } catch (error) {
+      deps.log(`[coordinator watch] ${c.id}'s named goals could not be kept: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
+  /** The asks line of a note about to go: the check's messages with no ask. */
+  const asksLineOf = (asks: AskWindow) => coordinatorAsksLine(asks);
   /** A note that carried the asks line was written: the messages it named are told, so the next check starts after them. */
   const toldAsks = (c: InboxCoordinator, asks: AskWindow) => {
     if (asks.unlogged.length > 0 && asks.to > asksFrom(c)) {
@@ -871,7 +905,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     runningSince.set(c.id, since);
     if (c.watched?.streak && at - since >= COORDINATOR_WATCH_GAP_MS) setWatched(c, { streak: null });
     if (!target) return 0;
-    const owed = news.causes.length > 0 || asksOwed();
+    // Goals that look settled make a batch go when one is new, or named six hours ago and still not settled.
+    const goalsDue = () => goalsOwe(goalFlagsOf(c, at, false), (key) => c.asks?.find((a) => a.key === key)?.named, at);
+    const owed = news.causes.length > 0 || asksOwed() || goalsDue();
     if (due.length === 0 && !owed) return 0;
     const last = kept(c, lastWake.get(c.id), "wake_at") ?? null;
     const wait = owed ? dueAt(c, news, last) - at : 0;
@@ -896,12 +932,12 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       else {
         lastSelf.set(c.id, at);
         const asks = askCheckOf(c, at);
-        const note = reminderNote(c, due, at, asksLineOf(c, asks));
+        const note = reminderNote(c, due, at, asksLineOf(asks));
         if (deps.note(c, target, note.body)) {
           note.written();
           toldAsks(c, asks);
           // A batch that is due goes once the reminder was taken.
-          if (news.causes.length > 0 || asksOwed()) lookIn(COORDINATOR_TURN_LOOK_MS);
+          if (news.causes.length > 0 || asksOwed() || goalsDue()) lookIn(COORDINATOR_TURN_LOOK_MS);
           return 1;
         }
         deps.log(`[coordinator watch] a reminder for ${c.id} could not be written; tried again in a minute`);
@@ -936,6 +972,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   /** The batch of what came in since the last note, written to `target`; false when it could not be written. */
   const batch = (c: InboxCoordinator, at: number, target: { host: string; session: string }, { threads, news, readOf, eventsOf }: LookParts, last: number | null): boolean => {
     const asks = askCheckOf(c, at);
+    const goals = goalFlagsOf(c, at, true);
     const waits = (item: CoordinatorItem) => waitsOf(c, item, at);
     const fresh = new Set(news.items.map((i) => i.thread));
     const prefs = deps.items.prefs(c.id);
@@ -949,7 +986,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       now: at,
       waits,
       place: (thread) => deps.computerOf?.(thread) ?? null,
-      asks: asksLineOf(c, asks),
+      asks: asksLineOf(asks),
+      goals: coordinatorGoalsPart(goals),
       silenced: news.silenced,
     });
     if (!deps.note(c, target, made.body)) {
@@ -957,6 +995,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       return false;
     }
     toldAsks(c, asks);
+    namedGoals(c, goals, at);
     const pace = nextBatchPace(paceOf(c), { full: made.full, urgent: news.causes.some(breaksBatchGap), since: last === null ? null : at - last, every: prefs.every });
     paces.set(c.id, pace);
     lastDigest.set(c.id, at);
@@ -987,7 +1026,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (due.length) {
       lastSelf.set(c.id, at);
       const asks = askCheckOf(c, at);
-      const note = reminderNote(c, due, at, asksLineOf(c, asks));
+      const note = reminderNote(c, due, at, asksLineOf(asks));
       if (deps.note(c, target, note.body)) {
         note.written();
         toldAsks(c, asks);
