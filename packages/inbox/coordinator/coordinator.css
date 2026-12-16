@@ -657,6 +657,8 @@
    press between its parts reaches the message under it; Reply's row and the open box are each a rounded box of their own. */
 /* It stops a corner's radius above the box's bottom edge, so no word shows in the box's rounded bottom corners. */
 .pn-inbox [data-co-chat] > .ib-pbody { margin-bottom: min(0px, calc(18px - var(--co-foot, 0px))); scroll-padding-bottom: var(--co-foot, 0px); }
+/* The feed goes up and down only: a thumb never slides it sideways. What is wider than it scrolls in a box of its own. */
+.pn-inbox [data-co-chat] > .ib-pbody { overflow-x: hidden; }
 /* Room for the box whatever else sets the thread's padding: a short screen's keyboard takes it all, and decision mode's
    pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
 :root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
@@ -743,7 +745,10 @@
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] { grid-template-columns: var(--co-cols); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] { grid-template-columns: minmax(0, 1fr) fit-content(min(78%, 560px, calc(100% - var(--co-side)))); }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-msg { width: var(--co-w, fit-content); max-width: var(--co-max); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > :not(.ib-body) { width: var(--co-w, auto); }
+/* Not a screen reader's line (`.ib-sr`): as wide as the feed from its inset start, it made the whole chat slide sideways. */
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > :not(.ib-body, .ib-sr) { width: var(--co-w, auto); }
+/* A wide table an agent wrote as html scrolls in its own box, as a Markdown table does. */
+.pn-inbox [data-co-chat] .ib-body [data-block-type="html"]:has(table) { overflow-x: auto; overscroll-behavior-x: contain; }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] > .ib-msg > .ib-body:has(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img) { width: 100%; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > :is(.ib-msg, .ib-fline) { grid-row: 1; }
 .pn-inbox [data-co-chat] .ib-message[data-co-reply] > .ib-msg { grid-column: 1; }
