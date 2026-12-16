@@ -18,13 +18,15 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type RefObject } from 'react';
 import { useSkillReferenceAutocomplete } from '@plannotator/ui/hooks/useSkillReferenceAutocomplete';
 import { SkillReferenceMenu } from '@plannotator/ui/components/SkillReferenceMenu';
-import { INBOX_REACTION_LABEL_MAX } from '@plannotator/core/inbox-types';
+import { INBOX_REACTION_LABEL_MAX, isInboxReactionSkill } from '@plannotator/core/inbox-types';
 import { builtinSkillIcon } from './BuiltinSkillIcon';
 import { FloatingSkillMenu, skillMenuHost } from './ComposerField';
 import { inboxSkillFilter } from '../skills';
 import { knownReactionSkill } from '../reactions';
 
 const anySkill = inboxSkillFilter(true);
+/** A saved emoji's skill name has no `:`, so a namespaced plugin skill is never offered. */
+const reactionSkill: typeof anySkill = (entry) => anySkill(entry) && isInboxReactionSkill(entry.name);
 export const NAME_OR_SKILL = 'Name, or / for a skill';
 /** The list's least width (px): a name, some of its description and its source on one row. */
 export const SKILL_LIST_WIDTH = 380;
@@ -59,7 +61,7 @@ export function SkillNameInput({
     setText: onChange,
     textareaRef: inputRef as unknown as RefObject<HTMLTextAreaElement | null>,
     enabled: true,
-    catalogFilter: anySkill,
+    catalogFilter: reactionSkill,
     hostRowsFirst: true,
     quietOnDelete: true,
     bareEscapeDismisses: true,

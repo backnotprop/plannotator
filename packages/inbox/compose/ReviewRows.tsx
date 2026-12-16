@@ -1,22 +1,35 @@
-import { useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Fragment, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { inboxPullLabel, inboxReviewLinkOf, type InboxReviewChanges, type InboxReviewLinkAnswer } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { RefMarkIcon } from '../board/RefMark';
 import { plural } from '@plannotator/core/inbox-format';
 import { reviewLinkWords, yourReviewWords, type ReviewBoxPull, type ReviewKind, type ReviewPullsRead, type ReviewSummary } from './reviewBox';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { Tip } from '../components/Tip';
 
 
-function Choices<T extends string>({ label, value, options, onChange, name }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (next: T) => void; name: string }) {
+function Choices<T extends string>({ label, value, options, onChange, name, off }: { label: string; value: T; options: readonly (readonly [T, string])[]; onChange: (next: T) => void; name: string; off?: readonly { id: string; why: string }[] }) {
   const group = useId();
   return (
     <div className="ib-cp-choices" role="radiogroup" aria-label={label} data-review-choices={name}>
-      {options.map(([id, words]) => (
-        <label key={id} className="ib-cp-choice" data-on={id === value ? '' : undefined}>
-          <input type="radio" name={group} checked={id === value} onChange={() => onChange(id)} data-review-choice={id} />
-          {words}
-        </label>
-      ))}
+      {options.map(([id, words]) => {
+        const why = off?.find((o) => o.id === id)?.why;
+        const whyId = `${group}-${id}-why`;
+        // A choice this work can't have (a branch not checked out has no Uncommitted) stays focusable and says why: to a
+        // screen reader through its description (outside the label, read once), on hover and keyboard focus in its Tip
+        // (the radio covers its label, so it is the Tip's trigger; under the row, off the Branch row), on a phone in a
+        // line under the row. Pressing it does nothing, and the click an arrow key sends never cancels its Tip's opening.
+        const radio = <input type="radio" name={group} checked={id === value} aria-disabled={why ? true : undefined} aria-describedby={why ? whyId : undefined} onClick={why ? (event) => (event.preventDefault(), (event as unknown as { preventBaseUIHandler?: () => void }).preventBaseUIHandler?.()) : undefined} onChange={() => !why && onChange(id)} data-review-choice={id} />;
+        return (
+          <Fragment key={id}>
+            <label className="ib-cp-choice" data-on={id === value ? '' : undefined} data-off={why ? '' : undefined}>
+              {why ? <Tip content={why} side="bottom">{radio}</Tip> : radio}
+              {words}
+            </label>
+            {why && <span id={whyId} className="ib-cp-srwhy">{why}</span>}
+          </Fragment>
+        );
+      })}
     </div>
   );
 }
@@ -24,7 +37,8 @@ function Choices<T extends string>({ label, value, options, onChange, name }: { 
 /** No visible label: each control says what it asks. */
 const Row = ({ children }: { children: ReactNode }) => <div className="ib-cp-to ib-cp-rvrow">{children}</div>;
 
-function SummaryLine({ summary }: { summary: ReviewSummary }) {
+function SummaryLine({ summary, failed }: { summary: ReviewSummary; failed?: string | null }) {
+  if (failed) return <span className="ib-cp-rvsize" data-review-size="" data-review-size-failed="">{failed}</span>;
   if (!summary) return null;
   if (!summary.git) return <span className="ib-cp-rvsize" data-review-size="">Not a git repository</span>;
   if (summary.files === 0) return <span className="ib-cp-rvsize" data-review-size="">No changes</span>;
@@ -209,6 +223,14 @@ export function ReviewRows(props: {
   folder?: ReactNode;
   /** A folder the Inbox has not seen: its work opens whole, so no Changes row. */
   folderOnly?: boolean;
+  /** New review's Branch row (ReviewWhere.tsx), Whole branch's "since <base>", and the changes this branch can't have. */
+  where?: ReactNode;
+  baseWord?: ReactNode;
+  changesOff?: readonly { id: string; why: string }[];
+  /** Quiet lines in the Changes row, under its controls (ReviewWhere.tsx): why a choice is greyed on a phone; To works elsewhere. */
+  note?: ReactNode;
+  /** The summary's read was refused: the server's words in the size's place. */
+  summaryFailed?: string | null;
 }) {
   const { kind, pick, menu, onMenu, linkRead: read, linkChosen } = props;
   const linkPull = linkChosen && read?.ok ? read : null;
@@ -219,10 +241,13 @@ export function ReviewRows(props: {
         <Choices label="Review" name="kind" value={kind} onChange={props.onKind} options={[['local', 'Local'], ['pr', 'Pull request'], ['walkthrough', 'Walkthrough']]} />
       </Row>
       {kind === 'local' && props.folder}
+      {kind === 'local' && props.folder && props.where}
       {kind === 'local' && !props.folderOnly ? (
         <Row>
-          <Choices label="Changes" name="changes" value={props.changes} onChange={props.onChanges} options={[['uncommitted', 'Uncommitted'], ['last', 'Last commit'], ['branch', 'Whole branch']]} />
-          <SummaryLine summary={props.summary} />
+          <Choices label="Changes" name="changes" value={props.changes} onChange={props.onChanges} off={props.changesOff} options={[['uncommitted', 'Uncommitted'], ['last', 'Last commit'], ['branch', 'Whole branch']]} />
+          {props.baseWord}
+          <SummaryLine summary={props.summary} failed={props.summaryFailed} />
+          {props.note}
         </Row>
       ) : null}
       {kind === 'local' && !!props.yourReview && (

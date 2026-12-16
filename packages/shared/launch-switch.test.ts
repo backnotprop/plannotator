@@ -188,6 +188,10 @@ describe("launchSwitchEndpoint: who asks", () => {
     expect(launchSwitchEndpoint({ PLANNOTATOR_LAUNCH_URL: "https://evil.example/launch.json" }, true, true)).toBe(LAUNCH_SWITCH_URL);
     expect(launchSwitchEndpoint({ PLANNOTATOR_LAUNCH_URL: LOOP }, true, true)).toBe(LAUNCH_SWITCH_URL);
   });
+  test("DO_NOT_TRACK does not close it: it follows the daily ping, whose one off switch is NO_ANON_PING", () => {
+    expect(launchSwitchEndpoint({ DO_NOT_TRACK: "1" }, true, true)).toBe(LAUNCH_SWITCH_URL);
+    expect(launchSwitchEndpoint({ DO_NOT_TRACK: "1", PLANNOTATOR_TEST_SANDBOX: "1", PLANNOTATOR_LAUNCH_URL: LOOP }, false, true)).toBe(LOOP);
+  });
   test("under the sandbox, only a loopback URL", () => {
     expect(launchSwitchEndpoint({ PLANNOTATOR_TEST_SANDBOX: "1", PLANNOTATOR_LAUNCH_URL: LOOP }, false, true)).toBe(LOOP);
     expect(launchSwitchEndpoint({ PLANNOTATOR_TEST_SANDBOX: "1" }, true, true)).toBeNull();
@@ -200,7 +204,6 @@ describe("launchSwitchEndpoint: who asks", () => {
     ["PLANNOTATOR_LAUNCH_URL=off", { PLANNOTATOR_LAUNCH_URL: "off" }, true, true],
     ["update checks off in config.json", {}, true, false],
     ["NO_ANON_PING=1", { NO_ANON_PING: "1" }, true, true],
-    ["DO_NOT_TRACK=1", { DO_NOT_TRACK: "1" }, true, true],
     ["CI=true", { CI: "true" }, true, true],
     ["GITHUB_ACTIONS=true", { GITHUB_ACTIONS: "true" }, true, true],
     ["a dev build", {}, false, true],

@@ -27,6 +27,7 @@
  * the repository. The result stays in config.json and goes nowhere else.
  */
 import { spawn } from "node:child_process";
+import { forgeCliSpawn } from "./cli-lookup";
 import { loadConfig, saveConfig, type PlannotatorConfig } from "./config";
 import { dailyPingAge, firstUseWeek, isMarkedReleaseBuild, readDailyPingState, utcDay } from "./daily-ping";
 import { getPlannotatorDataDir } from "./data-dir";
@@ -151,7 +152,9 @@ export const createGhRunner = (command = "gh"): GhRunner => (args, timeoutMs) =>
     };
     let child: ReturnType<typeof spawn>;
     try {
-      child = spawn(command, [...args], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, GH_PROMPT_DISABLED: "1" }, windowsHide: true });
+      // gh by absolute path, also from a folder this process's PATH lacks (cli-lookup.ts).
+      const spawnAs = forgeCliSpawn(command, { ...process.env, GH_PROMPT_DISABLED: "1" });
+      child = spawn(spawnAs.command, [...args], { stdio: ["ignore", "pipe", "pipe"], env: spawnAs.env, windowsHide: true });
     } catch {
       finish({ code: null, stdout, stderr });
       return;

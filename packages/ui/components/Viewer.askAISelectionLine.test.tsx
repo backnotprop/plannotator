@@ -3,8 +3,8 @@
  * driven through the REAL Viewer and web-highlighter (DOM-gated, DOM_TESTS=1).
  *
  * Failure to catch: the phrase occurs twice in the document and the question
- * reaches the agent (side chat, Ask this session, or the agent terminal, which
- * all send `buildDefaultPrompt`'s output) with only the path, or with the line
+ * reaches the agent (side chat or Ask this session, which
+ * both send `buildDefaultPrompt`'s output) with only the path, or with the line
  * of the OTHER occurrence, so the agent cannot tell which one the reviewer
  * means.
  */

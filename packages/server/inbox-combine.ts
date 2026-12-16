@@ -29,17 +29,18 @@ import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
   INBOX_COMBINE_WORDS_MAX,
-  INBOX_HOST_NAMES,
   inboxCombineAgentLabel,
   inboxCombineInstruction,
   inboxCombineSessionLine,
   inboxCombineThreadLines,
   inboxCombineWordsLine,
+  inboxHostName,
   inboxId,
   inboxRowArchived,
   inboxSessionRef,
   inboxTidyWords,
   isInboxId,
+  type InboxAgentRuntime,
   type InboxCombineAgent,
   type InboxCombinePlan,
   type InboxCombineRecord,
@@ -80,6 +81,8 @@ export interface InboxCombineDeps {
   idleSince: (session: string) => number | null;
   /** A session's title (the sidebar's Agents name), when it has one. */
   titleOf?: (session: string) => string | null;
+  /** The app a session runs in when not its host's own (Oh My Pi): its agent is named after it. */
+  runtimeOf?: (session: string) => InboxAgentRuntime | undefined;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   now?: () => number;
@@ -107,10 +110,10 @@ interface Stored extends InboxCombineRecord {
   files?: CombineFile[];
 }
 
-const hostName = (host: string | null) => (host ? (INBOX_HOST_NAMES[host] ?? host) : "An agent");
-
 export function createInboxCombine(deps: InboxCombineDeps) {
   const { store } = deps;
+  /** A session's agent as the person sees it: its host's name, or the app's it runs in ("Oh My Pi" on a `pi` session). */
+  const hostName = (host: string | null, session: string) => (host ? inboxHostName(host, deps.runtimeOf?.(session)) : "An agent");
   const now = () => deps.now?.() ?? Date.now();
   const startedAt = now();
   const path = () => join(store.dir, COMBINES_FILE);
@@ -173,7 +176,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
         const session = m?.author.kind === "agent" ? m.author.session : null;
         if (!m || m.author.kind !== "agent" || !session || isInboxPermissionSession(session) || seen.has(session) || reachOf(session) === null) continue;
         seen.add(session);
-        const agent = found.get(session) ?? { session, host: m.author.host ?? null, name: hostName(m.author.host ?? null), threads: 0 };
+        const agent = found.get(session) ?? { session, host: m.author.host ?? null, name: hostName(m.author.host ?? null, session), threads: 0 };
         agent.threads += 1;
         const title = deps.titleOf?.(session);
         if (title) agent.title = title;
@@ -209,7 +212,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
         const last = lastThreads.get(s.session);
         const project = s.root ? (store.projectByRoot(s.root)?.name ?? basename(s.root)) : undefined;
         const title = deps.titleOf?.(s.session);
-        return { session: s.session, host: s.host, name: hostName(s.host), threads: 0, ...(title ? { title } : {}), ...(project ? { project } : {}), ...(last ? { thread: last.subject ?? undefined, wrote_at: last.at } : {}) };
+        return { session: s.session, host: s.host, name: hostName(s.host, s.session), threads: 0, ...(title ? { title } : {}), ...(project ? { project } : {}), ...(last ? { thread: last.subject ?? undefined, wrote_at: last.at } : {}) };
       })
       .sort((a, b) => (b.wrote_at ?? "").localeCompare(a.wrote_at ?? ""));
     return [...wrote, ...others];

@@ -153,7 +153,7 @@ export function inboxInitiativeJoinKey(name: string): string {
 
 /** A hashtag's key: letters and digits only, lowercased (not locale-dependent, the same in the server and every browser), so `#CodeReview`, `#code-review` and "Code review" are one. */
 export function inboxInitiativeTagKey(name: string): string {
-  return name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return name.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, "");
 }
 
 /** How a pick is written: `#Shape`, `#CodeReview` (the words joined, each after the first capitalised). */
@@ -161,7 +161,7 @@ export function inboxInitiativeTag(name: string): string {
   const words = name
     .normalize("NFKC")
     .split(/\s+/)
-    .map((word) => word.replace(/[^\p{L}\p{N}_-]/gu, ""))
+    .map((word) => word.replace(/[^\p{L}\p{M}\p{N}_-]/gu, ""))
     .filter(Boolean);
   return `#${words.map((word, i) => (i === 0 ? word : word.charAt(0).toUpperCase() + word.slice(1))).join("")}`;
 }
@@ -254,13 +254,13 @@ export interface InboxHashtag {
 export function inboxHashtags(text: string): InboxHashtag[] {
   const out: InboxHashtag[] = [];
   if (!text.includes("#")) return out;
-  const re = /#([\p{L}\p{N}][\p{L}\p{N}_-]*)/gu;
+  const re = /#([\p{L}\p{N}][\p{L}\p{M}\p{N}_-]*)/gu;
   const plain = withoutCode(text);
   for (let match = re.exec(plain); match; match = re.exec(plain)) {
     const start = match.index;
     if (!inboxHashtagMayFollow(plain.slice(Math.max(0, start - 1), start))) continue;
     const tag = match[1]!.replace(/[-_]+$/, "");
-    if (/^\d+$/.test(tag)) continue;
+    if (/^\p{N}+$/u.test(tag)) continue;
     out.push({ start, end: start + 1 + tag.length, tag, key: inboxInitiativeTagKey(tag) });
   }
   return out;

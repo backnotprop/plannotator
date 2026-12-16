@@ -24,9 +24,9 @@ export type ShellScriptId =
   | 'transcript-title'
   | 'transcript-forked-from'
   | 'transcript-continued-in'
+  | 'transcript-handed-watch'
   | 'inbox-claim'
   | 'inbox-release'
-  | 'inbox-project'
   | 'probe'
   | 'host-pid'
 

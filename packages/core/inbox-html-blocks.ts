@@ -13,7 +13,7 @@
  * block of the message changing or moving never moves a pin onto the wrong
  * block; the pinned block itself changing ends its pin, as a deleted file's.
  *
- * The scan follows the block parser's top level (packages/ui/utils/parser.ts):
+ * The scan follows the block parser's top level (packages/core/markdown-blocks.ts):
  * a fence inside a quote, a `:::` directive, a raw HTML block, display math or
  * a table is not a block of the message. Pure.
  */

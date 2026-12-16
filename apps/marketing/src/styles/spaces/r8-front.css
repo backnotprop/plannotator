@@ -32,7 +32,8 @@ html:root.pn-os-linux body {
   }
 }
 
-/* theme.css gives every element a 150ms colour transition once the page is marked
+/* theme.css turns off every element's transition (only surfaces carrying
+   starting-style / ending-style variants get theirs back) once the page is marked
    .transitions-ready (the page head does that, so the page's own transitions run).
    Inside the page only its own transitions apply. */
 .sfd-r8 * {
@@ -80,29 +81,16 @@ html.light .sg .ws-pill.on {
   background: var(--sv);
 }
 
-/* Phones: the page's sheet hides the header links and "Book a call" under 900px, which left
-   only the home tile. Show Pricing at the right end; Open source and the header's "Book a call"
-   stay hidden ("Book a call" is in the hero). div.sfd-r8 outranks the page's .sfd-r8 rules. */
+/* Phones: the header shows only the home tile. Open source and the header's "Book a call" stay
+   hidden under 900px ("Book a call" is in the hero). div.sfd-r8 outranks the page's .sfd-r8 rules. */
 @media (max-width: 899px) {
-  div.sfd-r8 .nav .links {
-    display: flex;
-    margin-left: auto;
-  }
-  div.sfd-r8 .nav .links a:not([href="/workspaces/pricing/"]),
+  div.sfd-r8 .nav .links,
   div.sfd-r8 .nav .acts {
-    display: none;
-  }
-  div.sfd-r8 .nav .links a {
-    min-height: 44px;
-  }
-  /* The Open source drop-down stays off phones with the rest of the header's words
-     (.links outranks the drop-down's own rules further down). */
-  div.sfd-r8 .nav .links .lk-dd {
     display: none;
   }
 }
 
-/* The header's "Open source" drop-down: the pricing page's menu (the rows are SpacesOssList's, the
+/* The header's "Open source" drop-down: the Spaces header's menu (the rows are SpacesOssList's, the
    same words, counts and links; scripts/spaces/header.js opens and closes it), drawn in this
    header's dark look. It opens under the button, its text lined up with the button's. Rows are
    set apart by space; a pointer fills the row under it; focus is the only outline. */

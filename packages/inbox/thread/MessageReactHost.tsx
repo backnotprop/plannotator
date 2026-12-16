@@ -16,12 +16,12 @@ import { Menu } from '@base-ui/react/menu';
 import type { InboxMessageWire, InboxReaction, InboxThread } from '@plannotator/core/inbox-types';
 import { MessageMenuItems, type CopyMenuHost } from '../components/CopyMenus';
 import { copyAuthor } from '../copyMarkdown';
+import { useSharedAuthorName } from './authorNameContext';
 import { whenTime } from '../format';
 import { flyReaction, ReactionTray, reactedNow, sameReaction } from '../components/ReactionTray';
 import { faceHover, faceStrip, hasSkill, useFaceStrip, type MessageReactApi } from './messageReact';
 import { FaceStrip } from './ReactStrip';
 import { questionWaits } from './footAck';
-import { followTextPresses } from './facePress';
 import { SkillPreviewCard } from './SkillPreviewCard';
 import { sendSkillReaction, type SkillReactionHost } from './skillReaction';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -42,6 +42,9 @@ export interface MessageReactSource extends SkillReactionHost {
 export function useMessageReactApi(source: MessageReactSource): MessageReactApi & { trayAsk: { current: (message: InboxMessageWire) => void } } {
   const newest = useRef(source);
   newest.current = source;
+  // Every message head asks the same question. Scan once per message list, keeping the API stable for menus.
+  const plain = useRef(false);
+  plain.current = useMemo(() => !questionWaits(source.thread.messages), [source.thread.messages]);
   return useMemo(() => {
     const trayAsk = { current: (_message: InboxMessageWire) => {} };
     return {
@@ -50,7 +53,7 @@ export function useMessageReactApi(source: MessageReactSource): MessageReactApi 
         const s = newest.current;
         return !!s.onAck && m.author.kind === 'agent' && s.thread.resolved_at === null && s.liveOf(m) && m.ack?.settled_seq == null;
       },
-      plain: () => !questionWaits(newest.current.thread.messages),
+      plain: () => plain.current,
       agentOf: (m) => newest.current.agentOf(m),
       live: (m) => newest.current.liveOf(m),
       ack: (m, on, reaction, was) => newest.current.onAck?.(m.id, on, newest.current.agentOf(m), reaction, was),
@@ -98,6 +101,8 @@ function messageAt(target: EventTarget | null): HTMLElement | null {
 
 export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body: RefObject<HTMLElement | null>; api: ReturnType<typeof useMessageReactApi>; copy: { readonly current: CopyMenuHost }; phone: boolean; takeBackOf: (message: InboxMessageWire) => (() => void) | null }) {
   const thread = copy.current.thread;
+  // The menu's name says the author as the thread does ("Claude Code 2"; thread/authorNames.tsx).
+  const sharedName = useSharedAuthorName();
   const strip = useFaceStrip();
   const [menu, setMenu] = useState<{ id: string; x: number; y: number; sheet: boolean } | null>(null);
   const [tray, setTray] = useState<{ id: string; n: number } | null>(null);
@@ -138,14 +143,7 @@ export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body:
       open(article, e.clientX, e.clientY, false);
     };
     el.addEventListener('contextmenu', onContextMenu);
-    // A drag selects the words past the faces, as with none there (thread/facePress.ts). A phone draws no face.
-    const unfollow = phone ? () => {} : followTextPresses(el);
-    if (!phone || !holdOpensSheet) {
-      return () => {
-        unfollow();
-        el.removeEventListener('contextmenu', onContextMenu);
-      };
-    }
+    if (!phone || !holdOpensSheet) return () => el.removeEventListener('contextmenu', onContextMenu);
     // A phone, `PHONE_HOLD.opensSheet`: a still hold on a message opens its sheet (Reply's hold time); a finger that
     // moves is a scroll.
     let hold: { x: number; y: number; timer: ReturnType<typeof setTimeout> } | null = null;
@@ -239,7 +237,7 @@ export function MessageReactHost({ body, api, copy, phone, takeBackOf }: { body:
 
   const stripMessage = strip && strip.slot.isConnected ? find(strip.messageId) : null;
   const trayMessage = find(tray?.id);
-  const named = menuMessage ? `${copyAuthor(menuMessage)}, ${whenTime(menuMessage.created_at)}` : '';
+  const named = menuMessage ? `${sharedName(menuMessage) ?? copyAuthor(menuMessage)}, ${whenTime(menuMessage.created_at)}` : '';
   return (
     <>
       {stripMessage && api.offered(stripMessage) && createPortal(<FaceStrip message={stripMessage} api={api} />, strip!.slot)}

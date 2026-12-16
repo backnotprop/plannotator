@@ -12,11 +12,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
-import { createInboxTailscale, INBOX_TAILSCALE_REPUBLISH, type InboxTailscale, type InboxTailscaleTimers } from "./inbox-tailscale";
+import { createInboxTailscale, INBOX_TAILNET_LINK_CHECK, INBOX_TAILSCALE_REPUBLISH, type InboxTailscale, type InboxTailscaleTimers } from "./inbox-tailscale";
 
 const MAGIC = "laptop.example.ts.net";
 const OWNER = "owner@example.com";
 const PORT = 47123;
+/**
+ * A mapping target that is never the module's listener: the listener binds an OS-picked port, and the OS never hands
+ * out a port below 1024 for port 0, so this one cannot collide with it. The test never binds it.
+ */
+const OTHER_TARGET_PORT = 9;
 /** This machine's own tailnet addresses, as `tailscale status --json` gives them. */
 const SELF_V4 = "100.101.102.103";
 const SELF_V6 = "fd7a:115c:a1e0::1234:5678";
@@ -90,7 +95,7 @@ type Backend = "Running" | "Stopped" | "NeedsLogin" | "Starting";
 /** Tailscale as a scripted CLI: its backend state, its serve config, and every call made. */
 function fakeTailscale() {
   const serve = new Map<number, string>();
-  const tailscale = { backend: "Stopped" as Backend, missing: false, daemonDown: false };
+  const tailscale = { backend: "Stopped" as Backend, missing: false, daemonDown: false, name: MAGIC };
   const calls: string[][] = [];
   const run: TailscaleRunner = (args) => {
     calls.push(args);
@@ -102,7 +107,7 @@ function fakeTailscale() {
       return ok(
         JSON.stringify({
           BackendState: tailscale.backend,
-          Self: { DNSName: `${MAGIC}.`, UserID: 7, TailscaleIPs: [SELF_V4, SELF_V6] },
+          Self: { DNSName: `${tailscale.name}.`, UserID: 7, TailscaleIPs: [SELF_V4, SELF_V6] },
           User: running ? { "7": { ID: 7, LoginName: OWNER } } : {},
         }),
       );
@@ -248,7 +253,7 @@ describe("Over your tailnet publishes by itself once Tailscale is back", () => {
     const ts = fakeTailscale();
     ts.tailscale.backend = "Running";
     // Someone else's mapping (or one an earlier run left and forgot) on the Inbox's port.
-    ts.serve.set(PORT, "http://127.0.0.1:40001");
+    ts.serve.set(PORT, `http://127.0.0.1:${OTHER_TARGET_PORT}`);
     const clock = fakeClock();
     const { module, republished } = create(dataDir, ts.run, clock);
     module.start();
@@ -260,7 +265,7 @@ describe("Over your tailnet publishes by itself once Tailscale is back", () => {
     await clock.fire();
     // Two more tries, half an hour apart: reads only, the mapping never touched, the same words.
     expect(ts.serveCalls()).toEqual([]);
-    expect(ts.serve.get(PORT)).toBe("http://127.0.0.1:40001");
+    expect(ts.serve.get(PORT)).toBe(`http://127.0.0.1:${OTHER_TARGET_PORT}`);
     expect(module.state().error).toBe(words);
     expect(clock.waits()).toEqual([INBOX_TAILSCALE_REPUBLISH.stuckMs]);
     expect(republished).toHaveLength(0);
@@ -277,10 +282,10 @@ describe("Over your tailnet publishes by itself once Tailscale is back", () => {
     const dataDir = world();
     const ts = fakeTailscale();
     // The last run's clean stop could not reach Tailscale: its record and its mapping are both still there.
-    ts.serve.set(PORT, "http://127.0.0.1:40001");
+    ts.serve.set(PORT, `http://127.0.0.1:${OTHER_TARGET_PORT}`);
     ts.tailscale.daemonDown = true;
     const clock = fakeClock();
-    const { module, republished } = create(dataDir, ts.run, clock, { url: null, error: null, https_port: PORT, proxy_port: 40001 });
+    const { module, republished } = create(dataDir, ts.run, clock, { url: null, error: null, https_port: PORT, proxy_port: OTHER_TARGET_PORT });
     module.start();
     expect(module.state().error).toContain("Could not remove the tailnet address an earlier run left");
     expect(clock.waits()).toEqual([WAIT[0]!]);
@@ -659,5 +664,72 @@ describe("the tailnet listener tells this computer's own window from another com
     expect(await ask("100.64.0.9")).toBe(false);
     expect(await ask()).toBe(false);
     expect(await ask(`100.64.0.9, ${SELF_V4}`)).toBe(false);
+  });
+});
+
+describe("the tailnet address in agents' links follows Tailscale (url())", () => {
+  /** Every look at once (ttl 0), restored after the test. */
+  const lookEveryTime = () => {
+    const before = INBOX_TAILNET_LINK_CHECK.ttlMs;
+    INBOX_TAILNET_LINK_CHECK.ttlMs = 0;
+    restoreEnv.push(() => void (INBOX_TAILNET_LINK_CHECK.ttlMs = before));
+  };
+  /** Links asked for until a look that started after the change has finished (one already running finishes first). */
+  const afterLook = async (module: InboxTailscale) => {
+    for (let i = 0; i < 2; i++) {
+      module.url();
+      await Bun.sleep(5);
+    }
+    return module.url();
+  };
+
+  test("Tailscale stopped or signed out mid-run: the next link is local; running again: the tailnet's", async () => {
+    lookEveryTime();
+    const dataDir = world();
+    const ts = fakeTailscale();
+    ts.tailscale.backend = "Running";
+    const { module } = create(dataDir, ts.run, fakeClock());
+    module.start();
+    expect(module.url()).toBe(`https://${MAGIC}:${PORT}/`);
+    ts.tailscale.backend = "Stopped";
+    expect(await afterLook(module)).toBeNull();
+    ts.tailscale.backend = "Running";
+    expect(await afterLook(module)).toBe(`https://${MAGIC}:${PORT}/`);
+    ts.tailscale.backend = "NeedsLogin";
+    expect(await afterLook(module)).toBeNull();
+    ts.tailscale.backend = "Running";
+    ts.tailscale.daemonDown = true;
+    expect(await afterLook(module)).toBeNull();
+  });
+
+  test("a renamed MagicDNS name: the next link, Settings' address and the listener's name follow it", async () => {
+    lookEveryTime();
+    const dataDir = world();
+    const ts = fakeTailscale();
+    ts.tailscale.backend = "Running";
+    const { module, republished, registry } = create(dataDir, ts.run, fakeClock());
+    module.start();
+    const renamed = "studio.example.ts.net";
+    ts.tailscale.name = renamed;
+    expect(await afterLook(module)).toBe(`https://${renamed}:${PORT}/`);
+    expect(module.state().url).toBe(`https://${renamed}:${PORT}/`);
+    expect(registry.tailscale?.url).toBe(`https://${renamed}:${PORT}/`);
+    expect(republished.length).toBe(1);
+    const through = (host: string) =>
+      fetch(`http://127.0.0.1:${module.listenerPort()}/`, { headers: { Host: `${host}:${PORT}`, "Tailscale-User-Login": OWNER } });
+    expect((await through(renamed)).status).toBe(200);
+    expect((await through(MAGIC)).status).toBe(403);
+  });
+
+  test("the look runs in the background at most once per window: a link inside it asks Tailscale nothing", async () => {
+    const dataDir = world();
+    const ts = fakeTailscale();
+    ts.tailscale.backend = "Running";
+    const { module } = create(dataDir, ts.run, fakeClock());
+    module.start();
+    const statusReads = () => ts.calls.filter((args) => args[0] === "status").length;
+    const before = statusReads();
+    for (let i = 0; i < 5; i++) expect(module.url()).toBe(`https://${MAGIC}:${PORT}/`);
+    expect(statusReads()).toBe(before);
   });
 });

@@ -44,11 +44,12 @@ export function scoopCornerPath({ P, sx, sy, R, f, inset = 0 }: ScoopGeometry & 
 }
 
 /**
- * Is the cut a notch: the pocket's centre inside the pane's corner (the pane within R of both window edges) and the
- * pocket crossing both of its edges? Otherwise it would be a hole, or would miss the pane.
+ * Is the cut a notch: the pocket's centre inside the pane's corner (the pane within R of both window edges), so the
+ * pocket reaches both of its edges? Further in, it would be a hole; further out, it would miss the pane. A pane flush
+ * with an edge (no gutter there) has the pocket touch that edge, and the cut opens onto it past the fillet.
  */
 export function scoopFits({ sx, sy, R }: ScoopGeometry): boolean {
-  return sx > 0 && sy > 0 && sx < R && sy < R;
+  return sx > 0 && sy > 0 && sx <= R && sy <= R;
 }
 
 export interface ScoopMask {
@@ -162,13 +163,14 @@ export function shadowText(s: PaneShadow): string {
 }
 
 /**
- * The button's hit area in its own 44 x 44 box (the window's corner at its bottom right): the pocket's disc and the
- * two strips of ground between the pane and the window's edges (`gx`, `gy` wide). Never a pixel of the pane outside
- * the pocket, so Send and the bin beside it keep every click. Nonzero fill: every piece runs clockwise.
+ * The button's hit area in its own 44 x 44 box (the window's corner at its bottom right): the pocket's disc, the
+ * square from its centre to the window's corner (always inside the cut), and the two strips of ground between the
+ * pane and the window's edges (`gx`, `gy` wide). Never a pixel of the pane outside the pocket, so Send and the bin
+ * beside it keep every click. Nonzero fill: every piece runs clockwise.
  */
 export function sideCornerHitPath(gx: number, gy: number, R = SIDE_CORNER_R, box = SIDE_CORNER_HIT): string {
   const c = box - R;
-  const parts = [`M${c - R} ${c}A${R} ${R} 0 0 1 ${c + R} ${c}A${R} ${R} 0 0 1 ${c - R} ${c}Z`];
+  const parts = [`M${c - R} ${c}A${R} ${R} 0 0 1 ${c + R} ${c}A${R} ${R} 0 0 1 ${c - R} ${c}Z`, `M${c} ${c}H${box}V${box}H${c}Z`];
   if (gy > 0) parts.push(`M0 ${box - gy}H${box}V${box}H0Z`);
   if (gx > 0) parts.push(`M${box - gx} 0H${box}V${box}H${box - gx}Z`);
   return parts.join('');

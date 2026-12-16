@@ -1,6 +1,9 @@
 /** The reply box's constants and its press rule (components/Thread.tsx). The press rule is ui's, with the box. */
 export { focusReplyFromBox, REPLY_BOX_CONTROLS, REPLY_FILES_SUMMARY_FROM } from '@plannotator/ui/components/inbox-thread/reply';
 
+/** What a press of Send is for: full screen's (`stayFull`), the route choice's (`routed`), the replaced pick's guard's. */
+export type SendOptions = { despiteReplaced?: boolean; routed?: boolean; stayFull?: boolean; endedChecked?: ReadonlySet<string> };
+
 /**
  * The in-thread New message button (record 5.1 to 5.3) is off since 👍 Looks
  * good (approval "inbox-acknowledge", 2026-10-15). Its route, phone door row

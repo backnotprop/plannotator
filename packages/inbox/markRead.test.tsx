@@ -24,6 +24,7 @@ import { join, resolve } from 'node:path';
 import type { InboxListSection, InboxQuestion } from '@plannotator/core/inbox-types';
 import { inboxStillOpenRevise } from '@plannotator/core/inbox-questions';
 import { resetListGroupsForTests } from './listGroups';
+import { hover } from './testing/tooltip';
 import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -388,6 +389,9 @@ test.skipIf(!hasDom)('the toast Undo moves a Mark read back; on a thread marked 
   expect(await readItems(el)).toEqual(['Mark unread']);
   await chooseRead(el, '[data-thread-unread-item]');
   await until(() => last() === `/api/inbox/threads/${ids.stopped}/mark-unread`, 'Mark unread');
+  // Mark unread closes the open thread once its write is back. Wait for it: left for later, that close empties the
+  // next test's address, and its thread never opens.
+  await until(() => el.querySelector('section.ib-pane') === null, 'the thread closed');
   // The Mark read no longer stands: its questions reopen and the thread is back on top.
   await until(async () => (await serverSection(ids.stopped)) === 'stopped', 'back in Stopped');
   expect((await questionStates(ids.stopped)).map((q) => q.state)).toEqual(['open', 'open']);
@@ -419,8 +423,10 @@ test.skipIf(!hasDom)("the toast's × closes it early and drops its Undo: Z no lo
 
 test.skipIf(!hasDom)('the row hover action marks read without opening the thread, in place; after a tidy the Quiet row says Read', async () => {
   const el = await renderApp(`#project=${ids.project}`);
+  // The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`).
+  hover(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!);
   const action = el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`) as HTMLButtonElement;
-  expect(action.textContent).toContain('Mark read');
+  expect(action.getAttribute('aria-label')).toStartWith('Mark read: ');
   const subject = action.getAttribute('aria-label')!.replace(/^Mark read: /, '');
   act(() => action.click());
   await until(() => document.querySelector('[data-inbox-toast]') !== null, 'the toast');
@@ -440,14 +446,16 @@ test.skipIf(!hasDom)('the row hover action marks read without opening the thread
   act(() => (el.querySelector('[data-list-refresh]') as HTMLButtonElement).click());
   await until(() => el.querySelector('[data-section-id="quiet"] .ib-n')?.textContent === '1', 'the row in Quiet');
   expect(sectionOfRow(el, ids.waiting)).toBeNull();
-  // Quiet is folded: open it, and the row says why it is there, with no action of its own.
+  // Quiet is folded: open it, and the row simply looks read: no words, no action of its own.
   act(() => (el.querySelector('[data-section-id="quiet"] .ib-band') as HTMLButtonElement).click());
-  expect(el.querySelector(`[data-row="${ids.waiting}"] .ib-c .ib-cs`)?.textContent).toBe('Read');
+  expect(el.querySelector(`[data-row="${ids.waiting}"] [data-count-words]`)).toBeNull();
   expect(el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`)).toBeNull();
 });
 
 test.skipIf(!hasDom)('with another thread open, marking a row read names that row, never words that read as the open thread', async () => {
   const el = await renderApp(`#thread=${ids.stopped}`);
+  await until(() => el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`) !== null, 'the row');
+  hover(el.querySelector(`[data-row="${ids.waiting}"] [data-thread-id]`)!);
   await until(() => el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`) !== null, 'the row action');
   // The row action names its row: "Mark read: <subject>".
   const subject = el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`)?.getAttribute('aria-label')?.replace(/^Mark read: /, '');

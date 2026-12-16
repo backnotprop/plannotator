@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react';
 import { INBOX_ACCOUNT_SWITCHING, type InboxAccount, type InboxAccountsFailure, type InboxAccountsRead, type InboxAccountSwitch, type InboxAccountSwitchFailure, type InboxAccountSwitchTarget, type InboxMachineAccountsRead } from '@plannotator/core/inbox-types';
 import { inboxApi } from './api';
 
@@ -54,7 +54,10 @@ export interface Accounts {
   /** The linked machines, as of the last read. */
   machines: MachineAccounts[];
   /** Reads now, or joins the read already going. `fresh` (Refresh) asks each Inbox to run again, which it does once its last run is 30 s old; sooner it gets the last reading. */
-  read: (options?: { fresh?: boolean }) => Promise<void>;
+  /** `anew`: never joins a read already going (it may have been answered before what this one is for): it waits for it, then reads. */
+  read: (options?: { fresh?: boolean; anew?: boolean }) => Promise<void>;
+  /** Whether this window has asked yet (a read under way counts). */
+  asked: () => boolean;
   /** Each machine's last switch, until its next one, by `SELF` or machine id. None before any. */
   switches: Record<string, AccountSwitch>;
   /** Whether the page offers a switch on this machine (`SELF` or an id): none while INBOX_ACCOUNT_SWITCHING is off, else this computer only. */
@@ -136,8 +139,11 @@ function useAccountsRead(): Accounts {
   const answered = useRef<AccountsView | null>(null);
   const running = useRef<Promise<void> | null>(null);
   const machineReads = useRef(new Map<string, { again: boolean }>());
+  const askedOnce = useRef(false);
+  const asked = useCallback(() => askedOnce.current, []);
 
   const readThis = useCallback(({ fresh = false, machines: andMachines = true }: { fresh?: boolean; machines?: boolean } = {}) => {
+    askedOnce.current = true;
     if (andMachines) void readMachines(fresh, machineReads.current, setMachines);
     const run = async () => {
       setReading(true);
@@ -165,7 +171,7 @@ function useAccountsRead(): Accounts {
     return running.current;
   }, []);
 
-  const read = useCallback(({ fresh = false }: { fresh?: boolean } = {}) => readThis({ fresh }), [readThis]);
+  const read = useCallback(({ fresh = false, anew = false }: { fresh?: boolean; anew?: boolean } = {}) => (anew && running.current ? running.current.then(() => readThis({ fresh })) : readThis({ fresh })), [readThis]);
 
   const switchTo = useCallback(
     async (machine: string, to: InboxAccountSwitchTarget, label: string) => {
@@ -188,17 +194,12 @@ function useAccountsRead(): Accounts {
     [readThis],
   );
 
-  // The one read nobody asked for: the sidebar has to know whether a limit is near. It never repeats by itself.
-  useEffect(() => {
-    void read();
-  }, [read]);
-
-  return useMemo(() => ({ view, refreshFailed, reading, machines, read, switches, canSwitch, switchTo }), [view, refreshFailed, reading, machines, read, switches, switchTo]);
+  return useMemo(() => ({ view, refreshFailed, reading, machines, read, asked, switches, canSwitch, switchTo }), [view, refreshFailed, reading, machines, read, asked, switches, switchTo]);
 }
 
 const AccountsContext = createContext<Accounts | null>(null);
 
-/** One read for the window: Settings → Accounts, the sidebar's Usage row and its peek all show this. */
+/** One read for the window: Settings → Accounts and the Accounts page and row show it. When it reads is useOverview.tsx's. */
 export function AccountsProvider({ children }: { children: ReactNode }) {
   return <AccountsContext.Provider value={useAccountsRead()}>{children}</AccountsContext.Provider>;
 }

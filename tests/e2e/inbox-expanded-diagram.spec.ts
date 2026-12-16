@@ -45,27 +45,29 @@ test('expanded diagram keeps the selected reference through file, comment, Ask, 
     const folded = page.getByRole('button', { name: /^Shipping author, .*Please review the original/ });
     await expect(expand.or(folded)).toBeVisible();
     if (await folded.count()) await folded.click();
+    // In a thread the drawing is a poster: the whole picture is the one button that opens it large.
+    await expect(original.getByRole('button', { name: 'panel Worker' })).toHaveCount(0);
     await expand.click();
     const canvas = page.locator('[data-diagram-popout]');
     await expect(canvas.getByRole('region', { name: 'Original shipping' })).toBeVisible();
     const part = canvas.getByRole('button', { name: 'panel Worker' });
     await part.focus(); await part.press('Enter');
+    // The part's card is a small popover: the file reference is a link that opens the file.
     const card = canvas.getByRole('dialog', { name: 'Worker', exact: true });
-    await card.getByRole('button', { name: 'Worker implementation' }).click();
-
-    await card.getByRole('button', { name: 'Open file' }).click();
+    const fileLink = card.getByRole('button', { name: 'Worker implementation' });
+    await fileLink.click();
     const reader = canvas.getByRole('complementary', { name: 'worker.ts' });
     await expect(reader.getByText(/dispatch/).first()).toBeVisible();
     await reader.getByRole('button', { name: 'Back to diagram' }).click();
-    await expect(card.getByRole('button', { name: 'Open file' })).toBeFocused();
-    await card.getByRole('button', { name: 'Ask AI' }).click();
-    const privateAsk = canvas.getByRole('dialog', { name: 'Ask AI' });
-    await privateAsk.locator('textarea').fill('Explain the dispatch code.');
-    await privateAsk.getByRole('button', { name: 'Send question', exact: true }).click();
+    await expect(fileLink).toBeFocused();
+    // No Ask AI on a thread's drawing: the part's Side puts it in the thread's Side chat, over the drawing.
+    await expect(canvas.getByRole('button', { name: 'Ask AI' })).toHaveCount(0);
+    await card.getByRole('button', { name: /^Side chat/ }).click();
     const side = page.locator('[data-chat-window]');
     await expect(side).toBeVisible();
+    await expect(side.locator('textarea')).toHaveValue(/Worker/);
     await side.getByRole('button', { name: 'Minimize' }).click();
-    await expect(card.getByRole('button', { name: 'Open file' })).toBeVisible();
+    await expect(fileLink).toBeVisible();
 
 
     await card.getByRole('button', { name: 'Comment', exact: true }).click();
@@ -88,15 +90,9 @@ test('expanded diagram keeps the selected reference through file, comment, Ask, 
     await expect(pin).toHaveCount(0);
     await expect(card).toBeVisible();
 
+    const desktop = page.viewportSize()!;
     await page.setViewportSize({ width: 390, height: 844 });
-    await card.getByRole('button', { name: 'Worker implementation' }).click();
-    await card.getByRole('button', { name: 'Ask AI' }).click();
-    const ask = canvas.getByRole('dialog', { name: 'Ask AI' });
-    await ask.locator('textarea').fill('When does dispatch run?');
-    await ask.getByRole('button', { name: 'Send question to thread' }).click();
-    await expect(card).toBeVisible();
-    await expect(card.getByRole('button', { name: 'Open file' })).toBeVisible();
-    expect((await agent.nextReply(first.thread_id, 10)).reply_to).toBe(first.message_id);
+    await expect(fileLink).toBeVisible();
 
     const dialog = await canvas.elementHandle();
     await canvas.getByRole('button', { name: 'Open latest' }).click();
@@ -110,6 +106,21 @@ test('expanded diagram keeps the selected reference through file, comment, Ask, 
     if (await folded.count()) await folded.click();
     await expect(original.getByRole('region', { name: 'Original shipping' })).toBeVisible();
     await expect(original.getByRole('button', { name: 'Comment 1 on Worker' })).toHaveCount(0);
+
+    // In the drawing opened large, a part's Reply closes it and quotes the part into the thread's reply box.
+    await page.setViewportSize(desktop);
+    await expand.click();
+    const large = canvas.getByRole('button', { name: 'panel Worker' });
+    await large.focus(); await large.press('Enter');
+    await card.getByRole('button', { name: 'Reply', exact: true }).click();
+    await expect(canvas).toHaveCount(0);
+    await expect(page.locator(`section.ib-pane [data-reply-quote="${first.message_id}"]`)).toContainText('Worker · Original shipping');
+    const field = page.locator('.ib-rbox textarea');
+    await field.fill('When does dispatch run?');
+    await page.locator('section.ib-pane').getByRole('button', { name: 'Send', exact: true }).click();
+    const question = await agent.nextReply(first.thread_id, 10);
+    expect(question.body).toContain('When does dispatch run?');
+    expect(question.body).toContain('panel: Worker (worker)');
   } finally {
     await agent?.close().catch(() => {});
     await removeInboxScratch(root);

@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { storage } from '@plannotator/ui/utils/storage';
+import { countUsage } from '../usageApi';
 
 export type BoardLayout = 'board' | 'list';
 
@@ -17,6 +18,7 @@ export function writeBoardLayout(layout: BoardLayout): void {
 export function useBoardLayout(): [BoardLayout, (layout: BoardLayout) => void] {
   const [layout, setLayout] = useState(readBoardLayout);
   const set = useCallback((next: BoardLayout) => {
+    if (next === 'board') countUsage('inbox.filters.board_view');
     writeBoardLayout(next);
     setLayout(next);
   }, []);

@@ -18,7 +18,7 @@
  *   floated are forgotten (each stays a draft in Drafts); Ask's row and window in the corner work as with it on.
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
-import type { InboxReplyDraftRow } from '@plannotator/core/inbox-types';
+import type { InboxReplyDraftRow, InboxReplyMention } from '@plannotator/core/inbox-types';
 import type { ReplyDraftFileRef } from '@plannotator/core/inbox-reply-draft';
 import { ChatWindowStore } from '@plannotator/ui/components/chat';
 import { AuthorMark } from '../icons';
@@ -95,7 +95,6 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
   const [openId, setOpenId] = useState<string | null>(null);
   const [wantsFocus, setWantsFocus] = useState<string | null>(null);
   const [menu, setMenu] = useState(false);
-  const room = useCornerRoom(!off, phone);
   useSyncExternalStore(ask.store.subscribe, ask.store.getVersion);
   const askMinimized = ask.store.minimized;
   const askOpen = ask.threadId !== null && !askMinimized;
@@ -308,7 +307,7 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
     [dismissToast, focusLauncher, openThread, toast],
   );
   const discarded = useCallback(
-    (row: InboxReplyDraftRow, words: string, files: readonly ReplyDraftFileRef[]) => {
+    (row: InboxReplyDraftRow, words: string, files: readonly ReplyDraftFileRef[], mentions: readonly InboxReplyMention[]) => {
       setOpenId(null);
       unfloatThread(row.thread_id);
       void refresh.current();
@@ -317,11 +316,12 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
         lead: 'Reply discarded',
         onUndo: () => {
           dismissToast();
-          // The words and the files come back together (their uploads are kept until the sweep).
+          // The words, the files and the thread mentions come back together (the uploads are kept until the sweep;
+          // the draft's mentions come back as its read brings them, `noteDraftMentions`).
           const add = [...files];
           const place = add.flatMap((file) => (file.pasted ? [{ upload_id: file.upload_id, pasted: file.pasted }] : []));
           void inboxApi
-            .saveReplyDraft(row.thread_id, words, null, null, { add, remove: [], place })
+            .saveReplyDraft(row.thread_id, words, null, null, { add, remove: [], place }, undefined, undefined, mentions)
             .then(() => {
               floatThread(row.thread_id);
               return refresh.current();
@@ -368,6 +368,8 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
 
   // The foot keeps room for the corner while it has a draft, so the row never jumps.
   const something = drafts.length > 0;
+  // Only a draft uses the corner. Without one, scrolling a chat must not measure the foot as its menus mount.
+  const room = useCornerRoom(something, phone);
   const footRoom = !off && room.foot && !room.hidden && something && !(phone && room.boxOpen);
   const reserve = footRoom ? TILE + 12 : 0;
   useLayoutEffect(() => {
@@ -432,7 +434,7 @@ export function useReplyFloaters(options: ReplyFloatersOptions): { layer: ReactN
             onPutAway={() => putAway(openRow.thread_id)}
             onOpenThread={() => toThread(openRow.thread_id)}
             onSent={(agent, held) => sent(openRow, agent, held)}
-            onDiscarded={(words, files) => discarded(openRow, words, files)}
+            onDiscarded={(words, files, mentions) => discarded(openRow, words, files, mentions)}
             onGone={() => gone(openRow.thread_id)}
           />
         )}
@@ -662,7 +664,7 @@ function useCornerRoom(on: boolean, phone: boolean): CornerRoom {
       if (foot && !foot.hidden) {
         const f = foot.getBoundingClientRect();
         const pad = parseFloat(getComputedStyle(foot).paddingLeft) || (phone ? 12 : 30);
-        const rrow = foot.querySelector<HTMLElement>('.ib-rbox .ib-rrow');
+        const rrow = foot.querySelector<HTMLElement>('.ib-rbox:not([hidden]) .ib-rrow');
         const footrow = foot.querySelector<HTMLElement>('.ib-footrow');
         const line = (rrow ?? footrow)?.getBoundingClientRect();
         const cy = line ? line.top + line.height / 2 : f.top + f.height / 2;

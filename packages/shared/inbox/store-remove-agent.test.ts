@@ -249,4 +249,21 @@ describe("Remove an agent from a thread", () => {
     store.removeFromThread(asked.thread_id, HOOKS.session!);
     expect(participants(store, asked.thread_id)).toEqual([API.session]);
   });
+
+  test("a permission prompt (perm: session) is never counted as a participant", () => {
+    const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-remove-agent-"));
+    roots.push(dir);
+    const store = open(dir);
+    const project = store.ensureProject({ name: "billing-svc", root: "/work/billing-svc" });
+    const asked = store.sendMessage({ project_id: project.id, author: API, subject: "Stripe 409s", body: "Starting.", wakes: true }).message;
+    store.sendMessage({
+      project_id: project.id,
+      reply_to: asked.id,
+      permission: true,
+      author: { kind: "agent", host: "claude-code", session: `perm:${API.session}`, name: "Claude Code" },
+      body: ":::question\nClaude Code wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::",
+    });
+    expect(participants(store, asked.thread_id)).toEqual([API.session]);
+    expect(store.listRows().find((r) => r.thread_id === asked.thread_id)?.participants).toBeUndefined();
+  });
 });

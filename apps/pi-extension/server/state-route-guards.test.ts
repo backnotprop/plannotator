@@ -3,6 +3,7 @@
  * Same scenarios as the Bun servers
  * (packages/server/state-route-guards.scenarios.ts), so the mirror cannot drift.
  */
+import { readFileSync } from "node:fs";
 import { defineStateRouteScenarios } from "../../../packages/server/state-route-guards.scenarios.ts";
 import { startAnnotateServer } from "./serverAnnotate.ts";
 import { startPlanReviewServer } from "./serverPlan.ts";
@@ -13,5 +14,5 @@ const PATCH = "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\
 defineStateRouteScenarios("pi", async (kind, { root, docPath, htmlContent }) => {
 	if (kind === "review") return startReviewServer({ rawPatch: PATCH, gitRef: "HEAD", htmlContent, agentCwd: root });
 	if (kind === "plan") return startPlanReviewServer({ plan: "# Plan\n\nSteps", htmlContent, origin: "pi" });
-	return startAnnotateServer({ markdown: "# Notes\n", filePath: docPath, htmlContent, mode: "annotate" });
+	return startAnnotateServer({ markdown: readFileSync(docPath, "utf8"), filePath: docPath, htmlContent, mode: "annotate" });
 });

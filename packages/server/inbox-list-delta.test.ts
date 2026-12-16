@@ -17,9 +17,13 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
-import type { InboxStore } from "@plannotator/shared/inbox/store";
+import { createInboxCoordinators } from "./inbox-coordinators";
+import { InboxStore } from "@plannotator/shared/inbox/store";
 import { createListReader, type ListReadAnswer } from "../inbox/listRead";
+import { inboxAgentsApart, inboxAgentsTogether } from "@plannotator/core/inbox-list-delta";
+import type { InboxAgent, InboxAgentsGroup } from "@plannotator/core/inbox-types";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { createInboxListVersions } from "./inbox-list-delta";
 
 type Json = Record<string, any>;
 type Model = Json & { sections: Json[]; snoozed?: Json[]; pins?: Json[]; list_version?: string };
@@ -60,14 +64,15 @@ async function getJson(server: InboxServer, path: string): Promise<Model> {
 function windowReader(server: () => InboxServer) {
   const answers: ("delta" | "whole")[] = [];
   const reader = createListReader<Model>(async (since) => {
-    const answer = (await getJson(server(), `${WINDOW_LIST}&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
+    // `same=1` and `apart=1` as the window asks: what is left out comes from the list the reader holds.
+    const answer = (await getJson(server(), `${WINDOW_LIST}&same=1&apart=1&since=${encodeURIComponent(since)}`)) as ListReadAnswer<Model>;
     answers.push("delta" in answer && answer.delta ? "delta" : "whole");
     return answer;
   });
   return { reader, answers };
 }
 
-const withoutVersion = ({ list_version: _version, ...model }: Model) => model;
+const withoutVersion = ({ list_version: _version, agents_more: _more, boats: _boats, places: _places, ...model }: Model) => ({ ...model, agents: inboxAgentsTogether({ agents: model.agents, agents_more: _more, boats: _boats, places: _places }) });
 
 /** The reader's list equals a full read of the same store, field for field. */
 async function expectSameAsFull(server: InboxServer, merged: Model, step: string) {
@@ -92,6 +97,55 @@ function seed(store: InboxStore) {
 }
 
 describe("the window's list read, only what changed", () => {
+  test("a coordinator's window keeps its own archived rows across list changes without adding them to the main sections", async () => {
+    const dir = scratch();
+    mkdirSync(dir, { recursive: true });
+    const previous = process.env.PLANNOTATOR_EXPERIMENTAL;
+    process.env.PLANNOTATOR_EXPERIMENTAL = "coordinator";
+    try {
+      const initial = InboxStore.open(dir);
+      const { ids, api } = seed(initial);
+      const records = createInboxCoordinators(dir);
+      const c = records.make({ thread_id: ids.asks, name: "Release" });
+      records.add(c.id, { thread_id: ids.news, how: "adopted", from_message_id: null });
+      const worker = initial.sendMessage({ project_id: api, author: agent("ses_q"), body: QUESTION, thread: "Check build" }).message.id;
+      records.add(c.id, { thread_id: worker, how: "adopted", from_message_id: null });
+      const inbox = await start(dir);
+      inbox.store.setSnooze(worker, new Date(Date.now() + 3600000).toISOString());
+      const decisions = async (query: string) => {
+        const response = await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/decisions${query}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+        return ((await response.json()) as Json).decisions.map((d: Json) => d.thread.id);
+      };
+      expect(await decisions("")).not.toContain(worker);
+      expect(await decisions("?worker=" + ids.asks)).not.toContain(worker);
+      expect(await decisions("?worker=" + worker)).toContain(worker);
+      expect(inbox.store.snoozedThreads().has(worker)).toBe(true);
+      const path = WINDOW_LIST + "&grid=1";
+      const reader = createListReader<Model>(async (since) => {
+        const response = await fetch(`http://127.0.0.1:${inbox.port}${path}&same=1&since=${encodeURIComponent(since)}`, { headers: { "Sec-Fetch-Site": "same-origin" } });
+        return await response.json() as ListReadAnswer<Model>;
+      });
+      const rows = (list: Model) => list.sections.flatMap((s) => s.threads.map((row: Json) => row.thread_id));
+      expect(rows(await reader.read())).toContain(ids.news);
+      inbox.store.resolveThread(ids.news, true);
+      inbox.store.resolveThread(ids.quiet, true);
+      const archived = await reader.read();
+      expect(rows(archived)).not.toContain(ids.news);
+      expect(archived.coordinator_rows.map((r: Json) => r.thread_id)).toEqual([ids.news]);
+      expect((await getJson(inbox, path)).coordinator_rows).toBeUndefined();
+      inbox.store.resolveThread(ids.news, false);
+      inbox.store.setSnooze(ids.news, new Date(Date.now() + 3600000).toISOString());
+      const snoozed = await reader.read();
+      expect(snoozed.coordinator_rows).toEqual([]);
+      expect(snoozed.snoozed?.map((r) => r.thread_id)).toContain(ids.news);
+      inbox.store.clearSnooze(ids.news);
+      expect(rows(await reader.read())).toContain(ids.news);
+    } finally {
+      if (previous === undefined) delete process.env.PLANNOTATOR_EXPERIMENTAL;
+      else process.env.PLANNOTATOR_EXPERIMENTAL = previous;
+    }
+  });
+
   test("after every step of a mix of events, the list put together from changes is the full list, for a window that reads each time and one that falls behind", async () => {
     const inbox = await start(scratch());
     const store = inbox.store;
@@ -171,6 +225,27 @@ describe("the window's list read, only what changed", () => {
     expect(answer.delta.rows.map((row: Json) => row.thread_id)).toEqual([threads[7]]);
     const full = await (await fetch(`http://127.0.0.1:${inbox.port}${WINDOW_LIST}`)).text();
     expect(text.length * 4).toBeLessThan(full.length);
+  }, 30_000);
+
+  test("a delta leaves out the fields that did not change since (projects, labels) only for a window that asks", async () => {
+    const inbox = await start(scratch());
+    const store = inbox.store;
+    const project = store.ensureProject({ name: "api", root: "/work/api" });
+    const threads = Array.from({ length: 5 }, (_, i) => store.sendMessage({ project_id: project.id, author: agent(`ses_${i}`), body: `Update ${i}` }).message.id);
+    const first = await getJson(inbox, `${WINDOW_LIST}&same=1&since=`);
+    store.sendMessage({ project_id: project.id, author: agent("ses_1"), body: "One more.", reply_to: threads[1] });
+    const asked = await getJson(inbox, `${WINDOW_LIST}&same=1&since=${first.list_version}`);
+    expect(asked.delta.same).toContain("projects");
+    expect(asked.projects).toBeUndefined();
+    // Another read from the same list without `same`: every field as before.
+    const older = await getJson(inbox, `${WINDOW_LIST}&since=${first.list_version}`);
+    expect(older.delta.same).toBeUndefined();
+    expect(older.projects).toBeDefined();
+    // A field that changed since (a new project) is sent.
+    store.ensureProject({ name: "web", root: "/work/web" });
+    const moved = await getJson(inbox, `${WINDOW_LIST}&same=1&since=${first.list_version}`);
+    expect(moved.delta.same ?? []).not.toContain("projects");
+    expect(moved.projects.map((p: Json) => p.name).sort()).toEqual(["api", "web"]);
   }, 30_000);
 
   test("a read without since is answered exactly as before (the phone, a linked machine, an older window); with since it carries a version", async () => {
@@ -326,4 +401,51 @@ describe("a linked machine's rows in the window's list", () => {
       peer.stop(true);
     }
   }, 60_000);
+});
+
+test("1,000 agents past the first 40: a read carries the ones that changed, and the groups are put together as they are", async () => {
+  const one = (i: number, state: InboxAgent["state"] = "idle", machine = `bx_${i}`) =>
+    ({ id: `lch_${i}`, session: `ses_${i}`, host: "codex", project: { id: "prj_1", name: "ledger" }, state, waiting: 0, live: true, started_at: null, last_seen_at: null, ...(i % 2 === 0 ? { boat: { machine } } : { runs_in: { in: "conductor" } }) }) as InboxAgent;
+  let mine = Array.from({ length: 1000 }, (_, i) => one(i));
+  const theirs = [one(0, "working", "bx_far")];
+  const groups = (): InboxAgentsGroup[] => [
+    {
+      machine: "ibx_a", agents: [one(5000)], total: mine.length + 1, ended_today: 0,
+      ...(mine.length ? {
+        past_cap: mine,
+        boats: mine.filter((a) => a.boat).map((a) => a.session),
+        places: { "conductor-app": mine.filter((a) => a.runs_in).map((a) => a.session).sort() },
+      } : {}),
+    },
+    { machine: "ibx_b", agents: [], total: 1, ended_today: 0, past_cap: theirs },
+  ];
+  const versions = createInboxListVersions();
+  let bytes = 0;
+  let fields: string[] = [];
+  const reader = createListReader<Model>(async (since) => {
+    const text = JSON.stringify(versions.answer("window", { sections: [], ...inboxAgentsApart(groups()) }, since || null, { same: true, maps: ["agents_more"] }));
+    bytes = text.length;
+    fields = Object.keys(JSON.parse(text));
+    return JSON.parse(text);
+  });
+  const read = async () => {
+    const list = (all: InboxAgentsGroup[]) => all.map((g) => ({ ...g, boats: undefined, past_cap: [...(g.past_cap ?? [])].sort((a, b) => a.id.localeCompare(b.id)) }));
+    const model = await reader.read();
+    expect(list(inboxAgentsTogether(model as any)!)).toEqual(list(groups()));
+    expect(model.boats).toEqual(mine.filter((a) => a.boat).map((a) => a.session).sort());
+    return bytes;
+  };
+  expect(await read()).toBeGreaterThan(100_000);
+  expect(await read()).toBeLessThan(1_000);
+  mine = mine.map((a, i) => (i === 7 ? one(7, "working") : a));
+  expect(await read()).toBeLessThan(1_500);
+  expect(fields).not.toContain("boats");
+  expect(fields).not.toContain("places");
+  const left = mine[7]!;
+  mine = mine.filter((a) => a !== left);
+  await read();
+  mine = [...mine, left];
+  await read();
+  mine = [];
+  await read();
 });

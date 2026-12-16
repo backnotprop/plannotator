@@ -1,12 +1,12 @@
 diff --git a/packages/diffs/package.json b/packages/diffs/package.json
-index 6dd91728..39c849be 100644
+index 6dd91728..4b6fa1c1 100644
 --- a/packages/diffs/package.json
 +++ b/packages/diffs/package.json
 @@ -1,6 +1,6 @@
  {
    "name": "@pierre/diffs",
 -  "version": "1.7.2",
-+  "version": "1.7.2-sem.11",
++  "version": "1.7.2-sem.12",
    "license": "apache-2.0",
    "files": [
      "dist",
@@ -484,7 +484,7 @@ index 4836114e..70408a55 100644
        altLineNumber,
        lineIndexText,
 diff --git a/packages/diffs/src/managers/InteractionManager.ts b/packages/diffs/src/managers/InteractionManager.ts
-index 9478006e..3bb768e4 100644
+index 9478006e..a788a14f 100644
 --- a/packages/diffs/src/managers/InteractionManager.ts
 +++ b/packages/diffs/src/managers/InteractionManager.ts
 @@ -16,6 +16,7 @@ import { areObjectsEqual } from '../utils/areObjectsEqual';
@@ -580,7 +580,48 @@ index 9478006e..3bb768e4 100644
  /** The top and bottom selected content rows of one code column. */
  export interface SelectedRowEdges {
    first: HTMLElement;
-@@ -1749,33 +1820,27 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1307,13 +1378,39 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+     if (this.placeUtilityFromSelection()) {
+       return;
+     }
+-    if (this.hoveredLine != null) {
++    if (this.hoveredLine != null && this.reconnectHoveredLine()) {
+       this.showUtilityOnLine(this.hoveredLine);
+       return;
+     }
+     this.hideUtility();
+   }
+ 
++  // A render that writes every row again (a highlighted result after the
++  // plain one, say) replaces the hovered line's elements while the pointer
++  // rests on it. Finds that line in the new rows, so the utility and the hover
++  // mark stay on it. False when the line is no longer drawn.
++  private reconnectHoveredLine(): boolean {
++    const line = this.hoveredLine;
++    if (line == null) {
++      return false;
++    }
++    if (line.lineElement.isConnected && line.numberElement.isConnected) {
++      return true;
++    }
++    const target = this.targetForSelectionPoint({
++      lineNumber: line.lineNumber,
++      side: line.type === 'diff-line' ? line.annotationSide : undefined,
++    });
++    if (target == null) {
++      return false;
++    }
++    this.setHoveredLine({
++      ...this.toEventBaseProps(target),
++      numberColumn: line.numberColumn,
++    });
++    return true;
++  }
++
+   private placeUtilityFromSelection(): boolean {
+     const endpoints = this.currentSelectionEnds();
+     if (endpoints == null) {
+@@ -1749,33 +1846,27 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
  
    // Resolve a desired line range before touching the last successful DOM
    // state, so a transient line-index mismatch leaves that rendering intact and
@@ -621,7 +662,7 @@ index 9478006e..3bb768e4 100644
      if (
        this.pre == null ||
        (selectedRowRange == null && editorRowRange == null)
-@@ -1816,23 +1881,16 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1816,23 +1907,16 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
          continue;
        }
  
@@ -653,7 +694,7 @@ index 9478006e..3bb768e4 100644
          renderEditorActiveLine,
          renderSelectedLines,
        });
-@@ -1881,26 +1939,28 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1881,26 +1965,28 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
      const split = this.pre.getAttribute('data-diff-type') === 'split';
      const selectedRowRange = !selectedLinesChanged
        ? undefined
@@ -699,7 +740,7 @@ index 9478006e..3bb768e4 100644
  
      if (selectedLinesChanged) {
        this.clearMarks('data-selected-line', this.markedSelectedElements);
-@@ -1914,6 +1974,15 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1914,6 +2000,15 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
        );
        this.markedEditorActiveElements = [];
      }
@@ -715,7 +756,7 @@ index 9478006e..3bb768e4 100644
  
      const selectedFirst =
        selectedRowRange == null
-@@ -1926,23 +1995,15 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -1926,23 +2021,15 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
      const selectedIsSingle = selectedFirst === selectedLast;
      const editorLineIndex = editorRowRange?.start;
      for (const column of columns) {
@@ -742,7 +783,7 @@ index 9478006e..3bb768e4 100644
  
          // A closed semantic fold's row and a gap each stand in for a range of
          // the view's rows. The fold's row is selected when the selection
-@@ -2010,15 +2071,11 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -2010,15 +2097,11 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
              this.markSelected(contentElement, attributeValue);
              edges ??= { first: contentElement, last: contentElement };
              edges.last = contentElement;
@@ -762,7 +803,7 @@ index 9478006e..3bb768e4 100644
              ) {
                if (selectedIsSingle) {
                  attributeValue = 'last';
-@@ -2028,9 +2085,9 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
+@@ -2028,9 +2111,9 @@ export class InteractionManager<TMode extends InteractionManagerMode> {
                } else if (lineIndex === selectedLast) {
                  this.markSelected(contentElement, '');
                }

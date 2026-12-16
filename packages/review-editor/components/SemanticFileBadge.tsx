@@ -5,10 +5,12 @@ import type { SemanticDiffChange } from '@plannotator/shared/semantic-diff-types
 import { useReviewStateOptional } from '../dock/ReviewStateContext';
 import { REVIEW_PANEL_TYPES } from '../dock/reviewPanelTypes';
 import { PaneSlotContext } from '../workspace/paneContext';
-import { SemanticDiffRows, lineSelectionForChange } from '../dock/panels/semanticDiffShared';
+import { SemanticDiffRows, lineSelectionForChange, useSemanticRowWindow } from '../dock/panels/semanticDiffShared';
 import { semanticNoteCount, semanticNoteParts, type SemanticFileState } from '../semDiff/semanticFileState';
 
 const CLOSE_DELAY_MS = 140;
+// Hover intent, as the call-flow Lens beside it: a header scrolled under a resting pointer does not pop the list open.
+const OPEN_DELAY_MS = 100;
 const BADGE = 'flex-none w-[4.25rem] h-6 inline-flex items-center justify-center gap-1 rounded font-mono text-[11px] leading-none text-muted-foreground';
 const NARROW_HIDDEN = '@max-[479px]/file-header:hidden';
 const REACH = 'relative before:absolute before:inset-x-0 before:-inset-y-1';
@@ -16,6 +18,7 @@ const REACH_COARSE = 'relative [@media(pointer:coarse)]:before:absolute [@media(
 const COUNT = 'w-[3ch] py-px rounded-sm tabular-nums text-center';
 const TIGHT_CHIP = '@max-[339px]/file-header:w-auto @max-[339px]/file-header:px-1';
 const TIGHT_WORD = '@max-[339px]/file-header:hidden';
+const ORDINARY = new Set(['added', 'modified', 'deleted']);
 
 export type SemanticFileSwitch = { state: SemanticFileState; onToggle: () => void };
 
@@ -31,6 +34,17 @@ const ShowInDiff: React.FC<{ on: boolean; onToggle: () => void }> = ({ on, onTog
     Show in the diff
   </button>
 );
+
+/** The file's rows in the popover, mounted a few screens at a time (see `useSemanticRowWindow`). */
+const FileRows: React.FC<{ changes: SemanticDiffChange[]; onOpenChange: (change: SemanticDiffChange) => void }> = ({ changes, onOpenChange }) => {
+  const rows = useSemanticRowWindow(changes.length);
+  return (
+    <div className="semantic-diff-rows">
+      <SemanticDiffRows changes={changes} binaryChanges={[]} onOpenChange={onOpenChange} onOpenBinary={() => {}} limit={rows.shown} />
+      {rows.end}
+    </div>
+  );
+};
 
 export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: SemanticFileSwitch; touch?: boolean }> = ({ filePath, semantic, touch = false }) => {
   const state = useReviewStateOptional();
@@ -71,7 +85,8 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
     state?.openDiffFile(change.filePath);
     state?.onLineSelection(range);
   };
-  const on = found?.status !== 'off';
+  // Filled only for a file the diff draws (or will draw) semantically: a file with only ordinary edits is listed, never drawn.
+  const on = found ? found.status !== 'off' : changes.some((change) => !ORDINARY.has(change.changeType));
   const noted = found ? semanticNoteCount(found.summary) : 0;
   const count = changes.length || noted;
   const changesText = `${count} semantic change${count === 1 ? '' : 's'}`;
@@ -83,13 +98,13 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger
         openOnHover
-        delay={0}
+        delay={OPEN_DELAY_MS}
         closeDelay={CLOSE_DELAY_MS}
         render={
           <button
             type="button"
             onClick={(event) => event.stopPropagation()}
-            title={on ? (kinds ? text : `${text} in this file`) : `${text}. Open to show ${noted === 1 ? 'it' : 'them'}.`}
+            title={on || !found ? (kinds ? text : `${text} in this file`) : `${text}. Open to show ${noted === 1 ? 'it' : 'them'}.`}
             aria-label={`Semantic changes for ${filePath}: ${text}`}
             data-semantic-file-badge={count}
             data-semantic-note={found?.status}
@@ -98,7 +113,7 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
         }
       >
         <span className={`font-semibold tracking-[0.02em] ${TIGHT_WORD}`}>sem</span>
-        <span className={`${COUNT} ${on ? 'bg-primary/15 text-primary' : 'text-primary/80 ring-1 ring-inset ring-primary/40'}`}>{count}</span>
+        <span data-semantic-drawn={on ? '' : undefined} className={`${COUNT} ${on ? 'bg-primary/15 text-primary' : 'text-primary/80 ring-1 ring-inset ring-primary/40'}`}>{count}</span>
         <ChevronDown aria-hidden="true" className={`w-3 h-3 flex-none text-muted-foreground ${TIGHT_WORD}`} />
       </Popover.Trigger>
       <Popover.Portal>
@@ -114,9 +129,7 @@ export const SemanticFileBadge: React.FC<{ filePath: string; semantic?: Semantic
               {found && semantic && <ShowInDiff on={on} onToggle={semantic.onToggle} />}
             </div>
             {changes.length > 0 ? (
-              <div className="semantic-diff-rows">
-                <SemanticDiffRows changes={changes} binaryChanges={[]} onOpenChange={openChange} onOpenBinary={() => {}} />
-              </div>
+              <FileRows changes={changes} onOpenChange={openChange} />
             ) : (
               <div className="px-2 py-1 text-muted-foreground">{kinds || changesText}</div>
             )}

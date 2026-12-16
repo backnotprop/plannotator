@@ -279,6 +279,14 @@ test('the list: Remove only on the thread\'s own agents, never with one agent le
   expect(threadParticipants(back).map((p) => p.session)).toEqual(['ses_claude', 'ses_pi']);
 });
 
+test('a permission prompt (perm: session) is never a thread participant or a second row in the recipient list', () => {
+  const base = { askerEnded: false, asking: null, live: null, taggable: null, gone: new Map(), rcptDefault: 'ses_claude', start: null };
+  const perm = { kind: 'agent' as const, host: 'claude-code', session: 'perm:ses_claude', name: 'Claude Code' };
+  const thread: InboxThread = { ...threadOf(), messages: [message(M1, CLAUDE, 41), message(M2, perm, 42)] };
+  expect(threadParticipants(thread).map((p) => p.session)).toEqual(['ses_claude']);
+  expect(replyRecipientList({ ...base, thread, participants: threadParticipants(thread), removeOn: true }).map((r) => [r.session, r.label])).toEqual([['ses_claude', 'Claude Code']]);
+});
+
 test('the reply follows the latest live agent once the newest writer is removed, else the latest', () => {
   const CODEX = { kind: 'agent' as const, host: 'codex', session: 'ses_codex', name: null };
   const M3 = 'msg_01M4H7CCCCCCCCCCCCCCCCCCCC';

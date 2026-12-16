@@ -320,10 +320,11 @@ test.skipIf(!hasDom)('filter: a Tag group, each name with the `#` mark and a cou
   expect(rowIds()).toEqual(['msg_a', 'msg_b', 'msg_far']);
   await click($('[data-list-filter-tag="ini_windows"]')!);
   expect(rowIds()).toEqual(['msg_a', 'msg_b', 'msg_c', 'msg_far']);
-  await click($('[data-list-filter-not-seen]')!);
   await click($('[data-list-filter-project="prj_web"]')!);
+  // Not seen, one of the list's views: it closes the menu and is no pick in the funnel's count; the name says it is on.
+  await click($('[data-list-filter-not-seen]')!);
   expect(rowIds()).toEqual(['msg_b', 'msg_c']);
-  expect(funnel().getAttribute('aria-label')).toBe('Filter, 4 active');
+  expect(funnel().getAttribute('aria-label')).toBe('Filter, Not seen on, 3 active');
   expect(JSON.parse(stored.get('plannotator-inbox-list-filter')!).tags).toEqual(['ini_release', 'ini_windows']);
 });
 

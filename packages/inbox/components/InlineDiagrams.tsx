@@ -11,7 +11,8 @@ import { diagramFileReader } from './DiagramFileReader';
 import { useInboxFileSource } from '../fileSource';
 import type { AttachmentView } from '../api';
 import { useDiagramQuestionRoutes } from '../ask/DiagramThreadScope';
-import { diagramFileAsk } from '../ask/sideSource';
+import { diagramFileProvenance, diagramPartActions } from '../ask/diagramPartActions';
+import { useSideButton } from '../ask/sideButton';
 
 interface InlineDiagramProps {
   records: readonly InboxAnnotationRecord[];
@@ -43,7 +44,8 @@ export function ExpandedDiagramEdition({ attachment, ...props }: InlineDiagramPr
 
 function InlineDiagram({ renderBlock: NativeDiagramBlock, attachment, records, readOnly, onOpenFile, onSide, onSaved, onRemoved, latest, openLatest, expandedOnly }: InlineDiagramProps & { renderBlock: NativeDiagramRenderer; attachment: InboxAttachmentState; latest?: InboxAttachmentState | null; openLatest?: () => void; expandedOnly?: boolean }) {
   const source = useInboxFileSource();
-  const { reply, threadId } = useDiagramQuestionRoutes(attachment.message_id);
+  const { quote, threadId } = useDiagramQuestionRoutes(attachment.message_id);
+  const sideButton = useSideButton();
   const version = 'sent';
   const [view, setView] = useState<AttachmentView | null>(null);
   const [error, setError] = useState('');
@@ -72,8 +74,10 @@ function InlineDiagram({ renderBlock: NativeDiagramBlock, attachment, records, r
           expandedOnly={expandedOnly} renderExpandedFile={diagramFileReader(threadId, attachment.message_id)}
           latestEdition={latest && openLatest ? <ExpandedDiagramEdition key={latest.id} attachment={latest}
             records={records} readOnly={readOnly} onSaved={onSaved} onRemoved={onRemoved} onOpenFile={onOpenFile} onSide={onSide} /> : undefined}
-          onOpenLatest={openLatest} onOpenFile={onOpenFile} onAskAI={diagramFileAsk(view, onSide, reply)} sourcePath={attachment.path}
-          embedded />
+          onOpenLatest={openLatest} onOpenFile={onOpenFile} sourcePath={attachment.path}
+          partActions={diagramPartActions(diagramFileProvenance(attachment, view.version), { quote, side: onSide, sideButton })}
+          // In a thread a drawing is a poster that opens large, where its parts' cards are small (the owner, 2026-12-02).
+          poster compactCard embedded />
       </Suspense>
     </LazyBlockBoundary>
   </div>;

@@ -109,6 +109,31 @@ describe("Codex, OpenCode and Pi in T3 Code reach the Inbox under their own sess
     });
   }
 
+  test("full permissions on: an agent T3 Code starts with its own settings is never marked Full permissions", async () => {
+    for (const agent of ["codex", "opencode"] as const) {
+      const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES, fullPermissions: true });
+      const root = await t.send("Tighten the checkout copy.", agent);
+      await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+      expect(t.store.message(root.id)!.launch!.t3).toBeDefined();
+      expect(t.store.message(root.id)!.to!.host).toBe("t3");
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBeUndefined();
+      expect(t.background).toEqual([]);
+    }
+  });
+
+  test("full permissions on, T3 Code not open: the agent starts in the background with full permissions and stays marked so", async () => {
+    for (const agent of ["codex", "opencode"] as const) {
+      const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES, fullPermissions: true });
+      t.t3!.setState("down");
+      const root = await t.send("Tighten the checkout copy.", agent);
+      await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+      expect(t.store.message(root.id)!.launch!.t3).toEqual({ unavailable: true });
+      // Its own host got the launch as full (its flags), and the thread still says Full permissions.
+      expect(t.background.map((b) => [b.agent, b.launch.full_permissions])).toEqual([[agent, true]]);
+      expect(t.store.message(root.id)!.launch!.full_permissions).toBe(true);
+    }
+  });
+
   test("another session of the same agent in the same folder is not taken for it: one that wrote in another thread first, or one the person brought into this thread", async () => {
     const t = t3LaunchSetup(cleanup, { used: USED });
     const root = await t.send("Tighten the checkout copy.", "codex");
@@ -362,5 +387,30 @@ describe("a T3 whose CLI has no --option", () => {
     expect(t.store.message(root.id)!.launch).toMatchObject({ t3: { declined_effort: "high" }, inner: { model: "haiku" } });
     expect(t.store.message(root.id)!.launch!.t3!.declined).toBeUndefined();
     expect(t.background).toEqual([]);
+  });
+});
+
+describe("settling a finished thread (a coordinator's `close`)", () => {
+  test("T3 is asked to settle that thread, never to archive it, under a token of two scopes revoked at once", async () => {
+    const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES });
+    const root = await t.send("Tighten the checkout copy.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    t.mcp.threads.push(thread);
+    expect(await t.launch.t3Thread.settle(thread)).toBe("settled");
+    expect(t.mcp.organized).toEqual([{ threadId: thread, action: "settle" }]);
+    const [issued] = t.t3!.issued();
+    expect(issued!.scope).toBe("orchestration:read orchestration:operate");
+    await until("the token revoked", () => t.t3!.revoked().includes(issued!.sessionId));
+  });
+
+  test("T3's refusal, and T3 not open: never read as settled", async () => {
+    const t = t3LaunchSetup(cleanup, { used: USED, capabilities: CAPABILITIES });
+    const root = await t.send("Tighten the checkout copy.");
+    const thread = await until("the thread", () => t.store.message(root.id)!.launch!.session_ref);
+    t.mcp.threads.push(thread);
+    t.mcp.state.deny = { code: "capability_denied", message: "read-only" };
+    expect(await t.launch.t3Thread.settle(thread)).toBe("refused");
+    t.t3!.setState("down");
+    expect(await t.launch.t3Thread.settle(thread)).toBe("no_answer");
   });
 });

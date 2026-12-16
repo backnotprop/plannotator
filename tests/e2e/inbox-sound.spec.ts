@@ -113,7 +113,7 @@ function compileReleaseBinary(): string {
   const out = join(scratch, 'bin', 'plannotator');
   const built = spawnSync(
     'bun',
-    ['build', 'apps/hook/server/index.ts', '--compile', '--no-compile-autoload-bunfig', '--define', `__CLI_VERSION__="${VERSION}"`, '--outfile', out],
+    ['build', 'apps/hook/server/index.ts', '--compile', '--no-compile-autoload-dotenv', '--no-compile-autoload-bunfig', '--no-compile-autoload-tsconfig', '--no-compile-autoload-package-json', '--define', `__CLI_VERSION__="${VERSION}"`, '--outfile', out],
     { cwd: repo, encoding: 'utf8', timeout: 180_000 },
   );
   expect(built.status, built.stderr).toBe(0);
@@ -422,11 +422,13 @@ test('Settings: the row, Play always plays, "questions and new threads" rings a 
 
   await awayAgain(page);
   const off = await rings(page);
+  const notices = await page.evaluate(() => window.__notified.length);
   const sent = await fresh.agents[2]!.send({ project_path: fresh.project, body: question('Archive last year’s invoices?') });
   await expect.poll(async () => (await page.request.get(`${fresh.url}api/inbox/threads/${sent.thread_id}`)).status()).toBe(200);
   await quietFor(page);
   expect(await rings(page)).toBe(off);
-  await expect.poll(() => page.evaluate(() => window.__notified.at(-1)?.title)).toContain('Codex');
+  await expect.poll(() => page.evaluate(() => window.__notified.length)).toBe(notices + 1);
+  expect(await page.evaluate(() => window.__notified.at(-1)?.title)).toMatch(/^\d+ waiting/);
   expect(await page.evaluate(() => window.__notified.at(-1)?.silent)).toBe(false);
 });
 

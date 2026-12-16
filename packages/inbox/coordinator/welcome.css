@@ -1,0 +1,150 @@
+/* The first message sits directly on the chat surface. Only the chooser scrolls through the full roster. */
+.ib-wc {
+  container: welcome / inline-size;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  max-width: 550px;
+  margin: auto;
+  gap: clamp(14px, 2.5dvh, 26px);
+  color: var(--foreground);
+  font-size: var(--ib-fs-14, 14px);
+  line-height: 1.4;
+  text-align: left;
+  white-space: normal;
+}
+.ib-wc-hello { display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 5px 15px; }
+.ib-wc-hello img { grid-row: span 2; width: 64px; height: 64px; }
+.pn-inbox .ib-wc-hello h2 { margin: 0; font-size: var(--ib-fs-20, 20px); font-weight: 650; line-height: 1.25; letter-spacing: -.02em; }
+.ib-wc-hello p { margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5; color: var(--muted-foreground); text-wrap: pretty; }
+.ib-wc-hint, .ib-wc-on { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-wc-hint { margin: 0; line-height: 1.5; text-wrap: pretty; }
+.ib-wc-error { margin: 0; color: var(--destructive); overflow-wrap: anywhere; }
+.ib-wc-label { font-size: var(--ib-fs-14, 14px); font-weight: 600; }
+.ib-wc-none, .ib-wc-actions, .ib-wc-group { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.ib-wc-none { flex-wrap: wrap; }
+.ib-wc-roster, .ib-wc-cloud, .ib-wc-instructions { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; }
+.ib-wc-instructions { gap: 9px; }
+.ib-wc-providers { display: flex; gap: 16px; flex-wrap: wrap; }
+.ib-wc-cloud-mark, .ib-wc-cloud-mark > * { display: block; width: var(--ib-mark-20, 20px); height: var(--ib-mark-20, 20px); }
+:root:not(.light) .ib-wc-cloud-mark:has(> svg) { border-radius: 3px; background: #ededed; }
+.ib-co-sec .ib-wc-rule, .ib-wc-rule .ib-co-editbar { margin-top: 8px; }
+.pn-inbox .ib-wc-field {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--foreground);
+  resize: none;
+  font: inherit;
+  font-size: var(--ib-fs-14, 14px);
+  line-height: 1.45;
+}
+.pn-inbox textarea.ib-wc-field { height: 72px; padding: 9px 10px; }
+.pn-inbox .ib-wc-field::placeholder { color: var(--muted-foreground); opacity: 1; }
+.pn-inbox .ib-wc-field:focus { border-color: var(--ring); outline: 2px solid color-mix(in oklch, var(--ring) 20%, transparent); }
+.pn-inbox .ib-wc-link { color: var(--primary); font-size: var(--ib-fs-13, 13px); font-weight: 550; text-decoration: none; }
+.pn-inbox button.ib-wc-link { display: inline-flex; align-items: center; gap: 6px; min-height: 40px; }
+.pn-inbox .ib-wc-begin {
+  flex: none;
+  padding: 0 20px;
+  min-height: 40px;
+  border-radius: 9px;
+  color: var(--primary-foreground);
+  background: var(--primary);
+  font-size: var(--ib-fs-14, 14px);
+  font-weight: 600;
+}
+.pn-inbox .ib-wc-begin:disabled { opacity: .65; }
+.pn-inbox :is(.ib-wc-tick, .ib-wc-fix) {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 4px;
+  gap: 9px;
+  border-radius: 6px;
+  color: var(--foreground);
+  font-size: var(--ib-fs-14, 14px);
+  text-align: left;
+}
+.ib-wc-group .ib-wc-tick { flex: 1; }
+.ib-wc-box {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 17px;
+  height: 17px;
+  border: 1px solid var(--muted-foreground);
+  border-radius: 5px;
+}
+.ib-wc-tick:not([aria-checked="false"]) .ib-wc-box { color: var(--primary-foreground); background: var(--primary); border-color: var(--primary); }
+.ib-wc-tick[aria-checked="mixed"] .ib-wc-box::after { content: ""; width: 9px; height: 2px; background: currentColor; }
+.ib-wc-marks { display: inline-flex; align-items: center; gap: 4px; }
+:is(.ib-wc, .ib-wc-dialog) .ib-mk, :is(.ib-wc, .ib-wc-dialog) .ib-mk > :is(svg, img) { width: var(--ib-mark-20, 20px); height: var(--ib-mark-20, 20px); }
+.ib-wc-name, .ib-wc-on { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ib-wc-name { font-weight: 500; }
+.ib-wc-on { margin-left: auto; max-width: 44%; }
+.pn-inbox .ib-wc-fix { font-size: var(--ib-fs-13, 13px); }
+.pn-inbox .ib-wc-group + .ib-wc-fix { border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); border-radius: 0; }
+.ib-wc-fix .ib-wc-link, .ib-wc-fix .ib-wc-on { flex: none; }
+.ib-wc-fix .ib-mk { opacity: .75; }
+.pn-inbox :is(.ib-wc-link, .ib-wc-begin, .ib-wc-tick, .ib-wc-fix):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.pn-inbox .ib-wc-dialog > .ib-dlg-in { display: flex; flex-direction: column; max-height: calc(100dvh - 54px); box-sizing: border-box; gap: 12px; }
+.ib-wc-list { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.ib-wc-list .ib-wc-tick { width: 100%; }
+.pn-inbox .ib-wc-list .ib-wc-tick:focus-visible { outline-offset: -2px; }
+.ib-wc-problem { padding: 9px 4px; overflow-wrap: anywhere; }
+.ib-wc-problem > div:first-child { display: flex; gap: 8px; align-items: center; margin-bottom: 4px; }
+.ib-wc-list .ib-wc-hint { padding: 4px; }
+@media (hover: hover) and (pointer: fine) {
+  .pn-inbox .ib-wc-tick:hover { background: var(--muted); }
+  .pn-inbox .ib-wc-link:hover, .pn-inbox .ib-wc-fix:hover .ib-wc-link { text-decoration: underline; text-underline-offset: 2px; }
+  .pn-inbox .ib-wc-begin:hover { background: color-mix(in oklch, var(--primary) 91%, var(--foreground)); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pn-inbox .ib-wc-begin { transition: transform 120ms ease-out; }
+  .pn-inbox .ib-wc-begin:active { transform: scale(.97); }
+}
+@media (pointer: coarse), (max-width: 650px) {
+  .pn-inbox :is(.ib-wc-begin, .ib-wc-tick, .ib-wc-fix, button.ib-wc-link, .ib-wc-none .ib-cpill) { min-height: 44px; }
+  .pn-inbox .ib-wc-field { font-size: max(16px, var(--ib-fs-14, 14px)); }
+  .pn-inbox .ib-wc-field::placeholder { font-size: var(--ib-fs-14, 14px); }
+  .pn-inbox textarea.ib-wc-field { height: 70px; padding-block: 8px; }
+}
+@container welcome (max-width: 455px) {
+  .ib-wc-hello { gap: 6px 10px; }
+  .ib-wc-hello img { grid-row: auto; width: 42px; height: 42px; }
+  .pn-inbox .ib-wc-hello h2 { font-size: var(--ib-fs-18, 18px); }
+  .ib-wc-hello p { grid-column: 1 / -1; font-size: var(--ib-fs-14, 14px); line-height: 1.4; }
+  .pn-inbox :is(.ib-wc-tick, .ib-wc-fix) { gap: 8px; padding-inline: 3px; }
+  .ib-wc-none .ib-cpill-ags { display: none; }
+}
+@container welcome (max-width: 315px) {
+  .ib-wc-marks > :nth-child(n+3) { display: none; }
+  .ib-wc-providers { gap: 8px; }
+}
+@media (max-height: 760px) {
+  .ib-wc { gap: 13px; }
+  .ib-wc:has(.ib-wc-cloud) { gap: 8px; }
+  .ib-wc-instructions { gap: 6px; }
+  .pn-inbox textarea.ib-wc-field { height: 62px; padding-block: 6px; }
+}
+@media (max-height: 655px) {
+  .ib-wc { gap: 8px; }
+  .ib-wc-roster, .ib-wc-cloud { gap: 1px; }
+  .ib-wc-hello img { width: 34px; height: 34px; }
+  .ib-wc-hello p { line-height: 1.3; }
+  .pn-inbox .ib-wc :is(.ib-wc-tick, .ib-wc-fix, button.ib-wc-link) { min-height: 36px; }
+  .pn-inbox .ib-wc .ib-wc-field { padding-block: 4px; }
+}
+
+/* The first chat message has a raised dateline. Leave it its own line below the welcome actions. */
+.pn-inbox [data-co-chat] .ib-wc { margin-block: 0 24px; }
+.pn-inbox [data-co-chat] .ib-co-fold { margin: 0 auto 8px; }
+.pn-inbox .ib-co-pagemain > [data-welcome-open] { flex: none; width: fit-content; margin-bottom: 18px; }

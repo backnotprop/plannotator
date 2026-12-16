@@ -13,7 +13,8 @@
  * navigate` and `Sec-Fetch-Dest: document`), so APIs, the event stream, the
  * device door, MCP, connection routes and any client without fetch metadata
  * (curl, the tests' fetches) are answered where they asked. The tailnet
- * listener never gets here (its requests carry `via: "tailnet"`), and any name
+ * listener (`via: "tailnet"`) is never moved: a person who opens the Tailscale
+ * address stays on it, on this computer too. Any name
  * that is not a loopback literal (`inbox.plannotator.localhost`, a
  * `PLANNOTATOR_ALLOWED_HOSTS` name) is left alone, so a proxy that rewrites
  * Host to a name never loops. The fragment (`#thread=…`) is kept by the
@@ -39,7 +40,7 @@ export function inboxCanonicalBaseUrl(port: number): string {
 }
 
 /**
- * The redirect for a top-level navigation of `/` that reached this port by
+ * The redirect for a top-level navigation of the window's page (`/`, `/spaces/<id>`: the path is kept) that reached this port by
  * another loopback spelling (`127.x.y.z`, `[::1]`, and `localhost` when a
  * subdomain is configured), or null to answer the request as it is.
  * `canonicalBaseUrl` is the start-time address (inboxCanonicalBaseUrl), so a
@@ -47,7 +48,8 @@ export function inboxCanonicalBaseUrl(port: number): string {
  */
 export function inboxCanonicalRedirect(req: Request, url: URL, canonicalBaseUrl: string, via: "local" | "tailnet"): Response | null {
   if (via !== "local") return null;
-  if (req.method !== "GET" || url.pathname !== "/") return null;
+  // The caller asks only for the window's page paths (`isWindowPagePath`): `/`, and `/spaces…` while that switch is on.
+  if (req.method !== "GET" || (url.pathname !== "/" && !/^\/spaces(\/[A-Za-z0-9_-]+)?\/?$/.test(url.pathname))) return null;
   if (req.headers.get("sec-fetch-mode") !== "navigate" || req.headers.get("sec-fetch-dest") !== "document") return null;
   const target = new URL(canonicalBaseUrl);
   const port = Number(target.port);
@@ -56,10 +58,15 @@ export function inboxCanonicalRedirect(req: Request, url: URL, canonicalBaseUrl:
   // name (another *.localhost, a proxy's own) is answered where it asked.
   if (!host || !isLoopbackHostHeader(host, port, target.hostname)) return null;
   if (target.host === host.trim().toLowerCase()) return null;
+  return canonicalRedirect(canonicalBaseUrl, url);
+}
+
+/** 307 to the canonical address with the request's path and query; the browser carries the fragment over. */
+function canonicalRedirect(canonicalBaseUrl: string, url: URL): Response {
   return new Response(null, {
     status: 307,
     headers: {
-      Location: `${target.href}${url.search}`,
+      Location: new URL(`${url.pathname}${url.search}`, canonicalBaseUrl).href,
       "Cache-Control": "no-store",
       "Referrer-Policy": "no-referrer",
     },

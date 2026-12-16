@@ -19,6 +19,7 @@ import { inboxUploadAttachments, readInboxUpload } from "@plannotator/shared/inb
 import type { InboxSendUpload } from "./inbox-cloud-pictures";
 import type { FarReplyInput } from "./inbox-far-tags";
 import { createInboxMcpServer, type InboxMcpContext } from "./inbox-mcp";
+import { withoutOffSteps } from "./inbox-mcp-steps";
 
 /** A folder no project has: a far branch report never files under a project by a folder of this computer. */
 const FAR_HOME = "\u0000far";
@@ -42,14 +43,20 @@ export async function farSendMessage(base: InboxMcpContext, input: FarReplyInput
       return inboxUploadAttachments(store.dir, items as string[], new Date(base.now?.() ?? Date.now()).toISOString());
     },
     sessionWakes: async () => true,
+    ...(input.assistant ? { assistant: input.assistant } : {}),
   };
-  const args = { ...input.args, agent_session: input.session, ...(input.host ? { agent_host: input.host } : {}), ...(input.name ? { agent_name: input.name } : {}) };
+  // The file the person approves, named by its place among the files sent (inbox-far-tags.ts FAR_SEND_FIELDS).
+  const { approval_index: gateAt, ...sentArgs } = input.args;
+  const gate = typeof gateAt === "number" && Number.isInteger(gateAt) && typeof files[gateAt] === "string" ? { approval: files[gateAt] } : {};
+  const args = { ...sentArgs, ...gate, agent_session: input.session, ...(input.host ? { agent_host: input.host } : {}), ...(input.name ? { agent_name: input.name } : {}) };
+  const call = { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: args } };
   const handler = createMcpHandler(() => createInboxMcpServer(context), { legacy: "stateless", maxRequestBodySize: INBOX_MAX_REQUEST_BYTES });
   const response = await handler.fetch(
     new Request("http://127.0.0.1/mcp", {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream" },
-      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "send_message", arguments: args } }),
+      // Its own computer keeps steps; while this one keeps none (code review only) the message goes without the list, as a local send's does.
+      body: JSON.stringify(withoutOffSteps(call, context.stepsOn?.() ?? false) ?? call),
     }),
   );
   const answer = mcpAnswerOfResponse(response.status, await response.text());

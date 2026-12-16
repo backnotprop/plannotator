@@ -9,6 +9,7 @@
  *
  * Both are 36 px tall with a 44 px touch area (phoneComposer.css).
  */
+import { placeSuffix, useAgentPlace } from '../agents/placeMark';
 import type { MouseEvent, Ref } from 'react';
 import { HostMark, Icon } from '../icons';
 
@@ -28,7 +29,8 @@ interface Common {
 
 const stay = (event: MouseEvent) => event.preventDefault();
 
-const Chevron = () => (
+/** The pill's small chevron (also New message's several-agents button on a phone, swarm/SwarmToButton.tsx). */
+export const Chevron = () => (
   <svg className="ib-apill-c" width="11" height="11" viewBox="0 0 24 24" aria-hidden="true">
     <path d="m19.5 8.25-7.5 7.5-7.5-7.5" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" />
   </svg>
@@ -67,7 +69,7 @@ export function AgentPill({
   disabled?: boolean;
 }) {
   return (
-    <button type="button" ref={buttonRef} className="ib-apill" data-agent-pill="" data-ask={ask ? '' : undefined} data-open={open ? '' : undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel} disabled={disabled} onMouseDown={keepFocus ? stay : undefined} onClick={onClick} {...attrs}>
+    <button type="button" ref={buttonRef} className="ib-apill" data-agent-pill="" data-ask={ask ? '' : undefined} data-open={open ? '' : undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel + placeSuffix(useAgentPlace(agent))} disabled={disabled} onMouseDown={keepFocus ? stay : undefined} onClick={onClick} {...attrs}>
       {start && (
         <span className="ib-cp-plus" aria-hidden="true">
           <Icon name="plus" size={12} />
@@ -108,7 +110,7 @@ export function AgentMark({
   count: number;
 }) {
   return (
-    <button type="button" ref={buttonRef} className="ib-pchip ib-amark" data-agent-mark="" data-open={open ? '' : undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel} onMouseDown={keepFocus ? stay : undefined} onClick={onClick} {...attrs}>
+    <button type="button" ref={buttonRef} className="ib-pchip ib-amark" data-agent-mark="" data-open={open ? '' : undefined} aria-haspopup="dialog" aria-expanded={open} aria-label={ariaLabel + placeSuffix(useAgentPlace(agent))} onMouseDown={keepFocus ? stay : undefined} onClick={onClick} {...attrs}>
       <span className="ib-amark-m">
         <HostMark host={host} agent={agent} />
       </span>

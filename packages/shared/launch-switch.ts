@@ -20,7 +20,7 @@
  * Who asks (every gate, in order; `launchSwitchEndpoint`): no request at all when
  *  - PLANNOTATOR_LAUNCH_URL=off;
  *  - update checks are off (PLANNOTATOR_UPDATE_CHECK=0, or `updateCheck: false` in config.json);
- *  - the daily ping's environment opt-outs are set (NO_ANON_PING, DO_NOT_TRACK, a CI variable: parseTelemetryEnvOff);
+ *  - the daily ping's environment opt-outs are set (NO_ANON_PING, a CI variable: parseTelemetryEnvOff);
  *  - under the test sandbox (PLANNOTATOR_TEST_SANDBOX or NODE_ENV=test), unless PLANNOTATOR_LAUNCH_URL is a loopback
  *    http URL (tests only); outside it the variable is ignored (but `off`), so nothing can point real apps elsewhere;
  *  - it is not a release build (release CI's compiled mark, or a host's own word: Pi's and OpenCode's release.json).

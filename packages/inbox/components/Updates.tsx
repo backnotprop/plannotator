@@ -17,6 +17,7 @@ import { Viewer } from '@plannotator/ui/components/Viewer';
 import { ImageResolverContext, type ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import type { InboxHealth } from '@plannotator/core/inbox-types';
+import { monthDay, monthDayYear } from '@plannotator/core/inbox-format';
 import type { UpdateCheckFailing, UpdateDetails, UpdateSwitches, WhatsNewModel, WhatsNewReleasesModel } from '../api';
 import { whatsNewImageUrl } from '../data/whatsNewImage';
 import { clockTime, dayWords, formatCount, tildePath, whenTime } from '../format';
@@ -29,6 +30,7 @@ import { useBackdropClose } from '../parts/backdropClose';
 import { KnownLine, NotesMissing, ReleasesPanel, ReleasesSheet, TldrLedger, centerRow } from './WhatsNewReleases';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { useImeCancelHold } from '../shortcuts/imeCancelHold';
+import { AboutUsage } from './AboutUsage';
 
 type Update = NonNullable<InboxHealth['update']>;
 
@@ -48,7 +50,7 @@ function newerThan(a: string, b: string): boolean {
 function releasedOn(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric' }).format(date);
+  return Number.isNaN(date.getTime()) ? null : monthDay(date);
 }
 
 // ───────────────────────────── The sidebar button ─────────────────────────────
@@ -69,20 +71,6 @@ const LABEL: Record<Update['state'], string> = {
   updating: 'Updating…',
   failed: 'Update failed',
 };
-
-function tipFor(update: Update, restarting: boolean): string {
-  if (restarting) return `Restarting into ${update.version}`;
-  switch (update.state) {
-    case 'available':
-      return `Plannotator ${update.version} is available`;
-    case 'ready':
-      return `Plannotator ${update.version} is ready`;
-    case 'updating':
-      return `Installing Plannotator ${update.version}`;
-    case 'failed':
-      return `Plannotator ${update.version} didn't install`;
-  }
-}
 
 /**
  * Up to date: nothing. Available and Ready: the filled Update. Updating and
@@ -106,9 +94,8 @@ export function UpdateButton({ update, restarting, updated, onPress, onWhatsNew 
     : update.state === 'available' || update.state === 'ready'
       ? `Update to ${update.version}`
       : LABEL[update.state];
-  const tip = tipFor(update, restarting);
-  // The name contains the visible words (WCAG 2.5.3 Label in Name: "click Update to 0.28.22" works by voice);
-  // "Plannotator X" stays in the tooltip.
+  // The name contains the visible words (WCAG 2.5.3 Label in Name: "click Update to 0.28.22" works by voice).
+  // No tooltip: it only said the same again (the person, 2026-12-15).
   const aria = update.state === 'failed' && !restarting ? `Update failed: Plannotator ${update.version} didn't install` : label;
   return (
     <div className="ib-upd" data-update-state={restarting ? 'restarting' : update.state}>
@@ -117,15 +104,11 @@ export function UpdateButton({ update, restarting, updated, onPress, onWhatsNew 
         className={`ib-upd-btn${update.state === 'failed' && !restarting ? ' ib-outline' : ''}`}
         disabled={busy}
         aria-label={aria}
-        aria-describedby="ib-upd-tip"
         onClick={onPress}
       >
         {busy && <span className="ib-spin" aria-hidden="true" />}
         <span className="ib-upd-l">{label}</span>
       </button>
-      <span className="ib-upd-tip" id="ib-upd-tip" role="tooltip">
-        {tip}
-      </span>
     </div>
   );
 }
@@ -527,7 +510,7 @@ export function FailedDialog({
 function releasedLong(iso: string | null | undefined): string | null {
   if (!iso) return null;
   const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? null : new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric' }).format(date);
+  return Number.isNaN(date.getTime()) ? null : monthDayYear(date);
 }
 
 const STABLE = /^\d+\.\d+\.\d+$/;
@@ -1282,24 +1265,15 @@ export function AboutBlock({
 }
 
 /**
- * The daily ping (packages/shared/daily-ping.ts), in words. There is no switch:
- * NO_ANON_PING is the one way to turn it off, so it is the one named.
+ * The usage totals' switch (packages/shared/usage-report.ts) and the privacy
+ * policy link (AboutUsage). The daily ping has no switch: NO_ANON_PING turns
+ * off both; the privacy policy says what each sends.
  */
 function AboutPrivacy() {
   return (
     <section className="ib-sgroup" aria-labelledby="ib-g-privacy" data-settings-privacy="">
       <h2 id="ib-g-privacy">Privacy</h2>
-      <p>
-        Once a day, each Plannotator tool you use (Inbox, plan review, code review, annotate, last) sends one anonymous ping: the tool&apos;s name, the
-        version, and how many weeks since this computer first used Plannotator. There&apos;s no ID and nothing about you or your work. It helps us see how many
-        people use Plannotator and where to put our effort.
-      </p>
-      <p>
-        To turn it off, set <code>NO_ANON_PING=1</code> and restart Plannotator.{' '}
-        <a className="ib-lnk" href="https://plannotator.ai/privacy" target="_blank" rel="noreferrer">
-          Privacy policy
-        </a>
-      </p>
+      <AboutUsage />
     </section>
   );
 }

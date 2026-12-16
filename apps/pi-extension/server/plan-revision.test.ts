@@ -70,6 +70,27 @@ async function post(url: string, body: Record<string, unknown>) {
 }
 
 describe("pi plan server revisions", () => {
+	test("a denied plan keeps its URL when resubmitted to a fresh server", async () => sandboxed(async () => {
+		const { v1, v2 } = planPair();
+		const start = (plan: string) => startPlanReviewServer({ plan, htmlContent: MINIMAL_HTML, origin: "pi" });
+		const first = await start(v1);
+		try {
+			const response = await post(`${first.url}/api/deny`, { feedback: "Revise.", planSave: { enabled: false } });
+			expect(response.status).toBe(200);
+			expect(await first.waitForDecision()).toMatchObject({ approved: false });
+		} finally {
+			first.stop();
+		}
+
+		const revised = await start(v2);
+		try {
+			expect(revised.url).toBe(first.url);
+			expect(await getJson(`${first.url}/api/plan`)).toMatchObject({ plan: v2 });
+		} finally {
+			revised.stop();
+		}
+	}));
+
 	test("a pushed revision is served with its version diff and a bumped revision", async () => sandboxed(async (dataDir) => {
 		const { v1, v2 } = planPair();
 		const server = await startPlanReviewServer({ plan: v1, htmlContent: MINIMAL_HTML, origin: "pi", planRevisions: true });

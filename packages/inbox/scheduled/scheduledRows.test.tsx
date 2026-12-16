@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import type { BulkWrites } from '../bulkWrites';
 import { lastRun, scheduledRow } from './testRows';
+import { hover } from '../testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('../components/InboxList') : {}) as typeof import('../components/InboxList');
@@ -130,7 +131,8 @@ test.skipIf(!hasDom)("a linked computer's routine row looks like this computer's
 test.skipIf(!hasDom)("a routine's row labels (its pick box, Mark read) name the routine, never its run", () => {
   resetScheduledForTests(SCHEDULED, true);
   const el = render('wide');
-  // A row's other labels name it the same way.
+  // A row's other labels name it the same way (its hover buttons are drawn while the pointer is on it).
+  hover(el.querySelector('.ib-lbody [data-thread-id="msg_unfinished"]')!);
   expect(el.querySelector('.ib-lbody [data-thread-id="msg_unfinished"]')!.parentElement!.querySelector('[aria-label^="Mark read:"]')?.getAttribute('aria-label')).toBe('Mark read: Weekday PR summary');
   act(() => void el.querySelector(`.ib-lbody [data-thread-id="msg_unfinished"]`)!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
   const box = (id: string) => el.querySelector(`.ib-lbody [data-thread-id="${id}"]`)!.parentElement!.querySelector(':scope > [data-pick-box="row"]')!.getAttribute('aria-label');

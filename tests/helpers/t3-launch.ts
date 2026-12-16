@@ -71,18 +71,21 @@ export const CAPABILITIES = {
  * folders it trusts (absent: every one); its Trust folder offer warns on a folder that brings hooks, as Claude Code's
  * does, and trusts the folder once accepted.
  */
-function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent: string; launch: InboxLaunchRecord }[], trusted?: Set<string>, rex?: boolean): LaunchHost {
+/** `full`: Settings → Agents' full permissions is on, and this agent's own host starts it so (Codex, OpenCode, Pi's flavors). */
+function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent: string; launch: InboxLaunchRecord }[], trusted?: Set<string>, rex?: boolean, full = false): LaunchHost {
   const nothing = { exitCode: 0, text: "" };
   return {
     agent,
     name,
+    // Codex's own host's word for what connects it (inbox-launch-codex.ts).
+    ...(agent === "codex" ? { connector: "Inbox MCP server" } : {}),
     // An agent Rex can start in a tab (`rexCommands`): the command a tab would run, never run here.
     ...(rex ? { rexCommand: async () => ({ ok: true as const, session: `rex-${agent}`, ref: `rex-${agent}`, command: "true" }) } : {}),
     shellNames: [],
     available: async () => ({ ok: true, version: "1.0.0" }),
     // What New message offers it: a model and an effort the person may pick ("retired": one T3 no longer has).
     choices: async () => ({ models: agent === "codex" ? ["gpt-5.5", "gpt-5.5-mini"] : ["opus", "sonnet", "haiku", "retired"], efforts: ["low", "medium", "high", "max"], effort_word: "Effort" }),
-    startOf: () => ({ full: false, ownMode: false, bypass: false }),
+    startOf: () => ({ full, ownMode: false, bypass: false }),
     trusts: (folder) => !trusted || trusted.has(folder),
     ...(trusted
       ? {
@@ -100,6 +103,8 @@ function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent:
       return { ok: true, session, ref: session };
     },
     sessions: async () => null,
+    // Codex's host puts a reply in as a turn on the thread it runs (inbox-launch-codex.ts `deliver`).
+    ...(agent === "codex" ? { deliver: async () => "delivered" as const } : {}),
     live: () => ({ busy: null, busySince: null, polls: 0 }),
     resume: async () => ({ ...nothing, failure: null }),
     stop: async () => nothing,
@@ -114,6 +119,8 @@ function backgroundHost(agent: InboxLaunchAgent, name: string, started: { agent:
 export interface T3LaunchOptions {
   /** "Start new agents in" (default "t3"). */
   startIn?: "t3" | "rex" | "inbox" | "orca";
+  /** Settings → Agents' "Start new sessions with full permissions", as the person set it (absent: never set). */
+  fullPermissions?: boolean;
   /** A folder put first on PATH (the Orca stand-in's, tests/helpers/fake-orca.ts). */
   pathFirst?: string;
   /** No T3 Code on this computer. */
@@ -162,7 +169,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
   const dataDir = join(root, "data");
   const shop = join(home, "code", "shop");
   for (const dir of [home, dataDir, shop]) mkdirSync(dir, { recursive: true });
-  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.startIn === "inbox" ? {} : { startIn: options.startIn ?? "t3" }) } }));
+  writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true, ...(options.startIn === "inbox" ? {} : { startIn: options.startIn ?? "t3" }), ...(options.fullPermissions !== undefined ? { fullPermissions: options.fullPermissions } : {}) } }));
   const before = process.env.PLANNOTATOR_DATA_DIR;
   process.env.PLANNOTATOR_DATA_DIR = dataDir;
   cleanup.push(() => {
@@ -219,7 +226,7 @@ export function t3LaunchSetup(cleanup: (() => void | Promise<void>)[], options: 
       now: () => clock.now,
       firstTurn: (message) => codexQueueMessage(commandOf(message)),
       // Every agent T3 Code runs, standing in: no real Claude Code, Codex, OpenCode or Pi is ever asked anything.
-      hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted, options.rexCommands), backgroundHost("codex", "Codex", background), backgroundHost("opencode", "OpenCode", background, undefined, options.rexCommands), backgroundHost("pi", "Pi", background, undefined, options.rexCommands)],
+      hosts: (_ctx: LaunchHostContext) => [backgroundHost("claude-code", "Claude Code", background, trusted, options.rexCommands), backgroundHost("codex", "Codex", background, undefined, undefined, options.fullPermissions === true), backgroundHost("opencode", "OpenCode", background, undefined, options.rexCommands, options.fullPermissions === true), backgroundHost("pi", "Pi", background, undefined, options.rexCommands)],
       ...(options.startTimeoutMs ? { t3StartTimeoutMs: options.startTimeoutMs } : {}),
       ...(options.orcaStartTimeoutMs ? { orcaStartTimeoutMs: options.orcaStartTimeoutMs } : {}),
       ...(options.placesWaitMs ? { placesWaitMs: options.placesWaitMs } : {}),

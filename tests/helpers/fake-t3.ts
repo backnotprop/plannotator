@@ -28,6 +28,8 @@ export interface FakeT3 {
   endpoint: URL;
   /** Every t3_thread_send T3 took as a new turn. */
   turns: { threadId: string; message: string; clientRequestId: string; mode: string }[];
+  /** Every t3_thread_organize call (settle, archive …). */
+  organized: { threadId: string; action: string }[];
   /** Every t3_thread_send call, a retry or a denied one included. */
   sendCalls: number;
   /** Every orchestrator_capabilities call (`capabilities`: its answer, T3's `OrchestratorMcpCapabilitiesResult`). */
@@ -281,16 +283,20 @@ else if (args[0] === "auth" && args[1] === "session" && args[2] === "issue") {
   // session id and the flags are written down here, never the token.
   if (fs.existsSync(${JSON.stringify(join(dir, "auth-refused"))})) say("Unknown option --subject.", 1);
   const sessionId = "session-" + require("node:crypto").randomUUID();
-  fs.appendFileSync(${JSON.stringify(join(dir, "issued.log"))}, JSON.stringify({ sessionId, scope: flag("--scope") ?? null, subject: flag("--subject") ?? null, ttl: flag("--ttl") ?? null, label: flag("--label") ?? null, json: args.includes("--json") }) + "\\n");
+  fs.appendFileSync(${JSON.stringify(join(dir, "issued.log"))}, JSON.stringify({ sessionId, scope: args.filter((a) => a.startsWith("--scope=")).map((a) => a.slice(8)).join(" ") || null, subject: flag("--subject") ?? null, ttl: flag("--ttl") ?? null, label: flag("--label") ?? null, json: args.includes("--json") }) + "\\n");
   process.stdout.write(JSON.stringify({ sessionId, token: ${JSON.stringify(options.authToken ?? "t3-test-access")}, method: "bearer-session-token", scopes: (flag("--scope") ?? "").split(" "), subject: flag("--subject") ?? "cli", client: { label: flag("--label") ?? null }, expiresAt: new Date(Date.now() + 60000).toISOString() }, null, 2) + "\\n");
 } else if (args[0] === "auth" && args[1] === "session" && args[2] === "revoke") {
   fs.appendFileSync(${JSON.stringify(join(dir, "revoked.log"))}, args[3] + "\\n");
   process.stdout.write("Revoked session " + args[3] + ".\\n");
 } else if (args[0] === "project" && args[1] === "add") {
-  // T3's cli/project.ts: adds the folder as a project, or says it has one there already.
+  // T3's cli/project.ts: adds the folder as a project, or says it has one there already the way a real T3 0.1.15
+  // does: its runtime logs the uncaught error on stdout, a log prefix before it and stack lines after, nothing on stderr.
   if (fs.existsSync(${JSON.stringify(join(dir, "project-add-refused"))})) say("Something went wrong.", 1);
   const root = fs.realpathSync(args[2]);
-  if (projects.includes(root)) say("An active project already exists for '" + root + "'.", 1);
+  if (projects.includes(root)) {
+    process.stdout.write("[11:29:21.860] ERROR (#2): ProjectAlreadyExistsError: An active project already exists for '" + root + "'.\\n    at projectAddMutation (file:///t3/binCli.mjs:9599:26374)\\n    at runProjectMutation (file:///t3/binCli.mjs:9599:27433)\\n");
+    process.exit(1);
+  }
   fs.appendFileSync(addedFile, root + "\\n");
   process.stdout.write("Added project project:" + require("node:path").basename(root) + " (" + require("node:path").basename(root) + ") at " + root + ".\\n");
 } else if (args[0] === "thread" && args[1] === "start") {
@@ -380,7 +386,7 @@ export function startFakeT3(options: { threads: string[]; token?: string; access
   const turns: FakeT3["turns"] = [];
   const receipts = new Map<string, Record<string, unknown>>();
   const state: FakeT3["state"] = { token: options.token ?? "t3-test-access", access: options.access ?? "full-access", modes: options.modes ?? {}, deny: null, readFailure: null, stallMs: 0 };
-  const fake = { turns, sendCalls: 0, capabilityCalls: 0, threads: options.threads, state } as Omit<FakeT3, "endpoint" | "stop">;
+  const fake = { turns, organized: [], sendCalls: 0, capabilityCalls: 0, threads: options.threads, state } as Omit<FakeT3, "endpoint" | "stop">;
   const text = (value: unknown, isError = false) => ({ content: [{ type: "text", text: JSON.stringify(value) }], ...(isError ? { isError: true } : { structuredContent: value }) });
   const failure = (code: string, message: string) => text({ _tag: "OrchestratorMcpFailure", code, message }, true);
   const modeOf = (threadId: string): T3RuntimeMode => state.modes[threadId] ?? "auto";
@@ -428,6 +434,10 @@ export function startFakeT3(options: { threads: string[]; token?: string; access
             }
             result = text(receipts.get(key));
           }
+        } else if (name === "t3_thread_organize") {
+          // T3's word on a command it took: its place in its log.
+          fake.organized.push({ threadId, action: String(args.action) });
+          result = state.deny ? failure(state.deny.code, state.deny.message) : text({ sequence: fake.organized.length });
         } else result = failure("invalid_request", `No tool ${name}.`);
       }
       return Response.json({ jsonrpc: "2.0", id: rpc.id, result });

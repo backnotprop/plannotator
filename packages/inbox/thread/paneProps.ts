@@ -10,9 +10,11 @@ import type { ReuseSource } from '../reuse';
 import type { ActionMark } from '../components/ActionChecklist';
 import type { OpenQuestionsDecide } from '../components/OpenQuestions';
 import type { StepsSubscribe } from '../steps/useThreadSteps';
+import type { TagOption } from '../tags';
 import type { Signal } from '../signal';
 import type { ThreadPullReview } from '../threadPulls/ThreadPulls';
 import type { OpenFileRef } from '../components/ReferencedFilePane';
+import type { QuestionsExtra } from './questionsOnlyModel';
 
 export interface ThreadPaneProps {
   inReviews?: boolean;
@@ -24,6 +26,8 @@ export interface ThreadPaneProps {
   fullSidebar?: boolean;
   onFull?: (on: boolean) => void;
   notice?: ReactNode;
+  /** Under the bar, above the scrolling body. */
+  headLine?: ReactNode;
   /** At the top of the pane's foot, above the reply box: "Reconnecting…" and its Reload when no list is beside it. */
   footNote?: ReactNode;
   thread: InboxThread;
@@ -52,7 +56,7 @@ export interface ThreadPaneProps {
   onOpenGuide: (messageId: string, at?: { path: string; line: number; side?: 'old' }) => void;
   lookSeq?: number | null;
   snoozeBack?: string | null;
-  agentContext?: { rows: readonly InboxListRow[]; machines: MachinesModel } | null;
+  agentContext?: { source?: object | null; rows: readonly InboxListRow[]; machines: MachinesModel } | null;
   agentFilter?: string | null;
   onAgentFilter?: (agentId: string | null) => void;
   seenThrough?: number | null;
@@ -88,6 +92,31 @@ export interface ThreadPaneProps {
   /** The reply box's + → Canvas (null: no canvas here), and the thread header's canvas button (canvas/useThreadCanvas.tsx). */
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
+  coordinatorChat?: boolean;
+  showSubagents?: () => void;
+  /** A coordinator chat renders its file inside the active tab. null while the dock loads. */
+  fileHost?: HTMLElement | null;
+  /** Give a visible coordinator strip the first paint before changing the file route. */
+  filePress?: (name: string, open: () => void) => void;
+  /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
+  questionsExtra?: QuestionsExtra | null;
+  coordinatorWorker?: boolean;
+  onPaneFocus?: () => void;
+  /** What `sketchHeader` draws, as a key: a phone's header gives way again when it changes (a coordinator's face and name swapped in). */
+  sketchHeaderKey?: string;
+  /** A name for an agent session's messages, ahead of every other (a coordinator's chat: its agent's sessions read as the coordinator). */
+  speakerNames?: ReadonlyMap<string, string> | null;
+  /**
+   * A coordinator's chat (coordinator/coordinatorTags.ts): `@` offers what this gives (the live sessions and the kinds
+   * of agent it can start), a tag stays in the words as the agent's name, and the Send carries no tags or recipients
+   * beyond the coordinator. Null: an ordinary thread's tags.
+   */
+  tagSeam?: ((options: TagOption[]) => TagOption[]) | null;
+  /**
+   * New message… on a message's author name (parts/AuthorNameMenu.tsx): New message with that agent in To, as the
+   * sidebar agent row's menu opens it. `linked`: To lists linked machines' agents. Null: not offered.
+   */
+  onMessageAgent?: { open: (session: string, opener: HTMLElement) => void; linked: boolean } | null;
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;

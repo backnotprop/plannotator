@@ -24,8 +24,11 @@ import { startLayer } from './topology';
 import { hostLabel } from '../compose/model';
 import { branchAskedAlready, branchContextWords, branchNoteOf, branchReportOf, branchRowLead, type BranchNote } from './branchReviews';
 
-/** The rows a project and a view keep: a local review is the person's own, and belongs to its thread's project. */
-export function reviewRowsIn(answer: InboxReviewsAnswer, project: string | null, filter: PullFilter): InboxReviewRow[] {
+/**
+ * The rows a project and a view keep: a local review is the person's own, and belongs to its thread's project. The
+ * Docket view keeps a row any of whose open PRs is in `docket` (the person's, docket.ts).
+ */
+export function reviewRowsIn(answer: InboxReviewsAnswer, project: string | null, filter: PullFilter, docket: Readonly<Record<string, unknown>> = {}): InboxReviewRow[] {
   const inProject = (row: InboxReviewRow) => {
     if (!project) return true;
     const own = reviewRowProject(row);
@@ -34,6 +37,7 @@ export function reviewRowsIn(answer: InboxReviewsAnswer, project: string | null,
   };
   const inView = (row: InboxReviewRow) => {
     if (filter === 'all') return true;
+    if (filter === 'docket') return row.stacks.some((stack) => stack.layers.some((pull) => row.pull_keys.includes(pull.key) && inboxPullIsOpen(pull) && Object.hasOwn(docket, pull.key)));
     if (row.stacks.length === 0) return filter === 'mine';
     return row.stacks.some((stack) => stack.layers.some((pull) => inboxPullIsOpen(pull) && pullViewOf(pull) === filter));
   };

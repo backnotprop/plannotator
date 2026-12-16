@@ -14,6 +14,8 @@ import { FolderMenu } from './FolderMenu';
 import type { LaunchProject } from './model';
 import type { ReviewBoxRequest, ReviewKind } from './reviewBox';
 import { reviewAsksFirst, reviewFolderDefault, reviewFolderOfPath, reviewFolders, type ReviewFolder, type ReviewFolderSource } from './reviewFirstModel';
+/** The Branch row under the folder row (ReviewWhere.tsx), with this step's own parts. */
+export { useReviewWhere } from './ReviewWhere';
 
 /**
  * The box's step for the plain door. `asking`: Local's first step is showing (Folder, Changes, the two buttons).

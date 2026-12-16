@@ -1,4 +1,5 @@
 import { generateId } from '../utils/generateId';
+import { countToolbarAction } from '../utils/usageCount';
 import React, { useRef, useState, useEffect, useLayoutEffect, useMemo, forwardRef, useImperativeHandle, useCallback, lazy, Suspense } from 'react';
 import { createPortal } from 'react-dom';
 import { collectDocumentImages, ImageLightbox, type LightboxImage, type LightboxRegionComments } from './ImageLightbox';
@@ -24,11 +25,13 @@ import { CodeBlock } from './blocks/CodeBlock';
 import { TableBlock } from './blocks/TableBlock';
 import { TableToolbar } from './blocks/TableToolbar';
 import { TablePopout } from './blocks/TablePopout';
+import { useTablePopoutMarks } from './blocks/tablePopoutMarks';
 import { CodePathValidationContext } from './CodePathValidationContext';
 import { LocalLinkContext, type LocalLinkResolver } from './LocalLinkContext';
 import { RefUserLinksContext } from './InlineMarkdown';
 import { useValidatedCodePaths } from '../hooks/useValidatedCodePaths';
 import { AnnotationToolbar } from './AnnotationToolbar';
+import { TouchSelectionToolbar } from './TouchSelectionToolbar';
 import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
 
 /**
@@ -44,6 +47,8 @@ import { FloatingQuickLabelPicker } from './FloatingQuickLabelPicker';
  */
 const MermaidBlock = lazy(async () => ({ default: (await import('./MermaidBlock')).MermaidBlock }));
 const GraphvizBlock = lazy(async () => ({ default: (await import('./GraphvizBlock')).GraphvizBlock }));
+/** A whole `.excalidraw` file, drawn only where a host registered its drawing (`utils/excalidraw`). */
+const ExcalidrawBlock = lazy(async () => ({ default: (await import('./ExcalidrawBlock')).ExcalidrawBlock }));
 /** ```html and ```svg fences drawn, for a host that opts in (`htmlEmbeds`); loaded only then. */
 const HtmlEmbedBlock = lazy(async () => ({ default: (await import('./html-embed/HtmlEmbedBlock')).HtmlEmbedBlock }));
 const SvgFenceBlock = lazy(async () => ({ default: (await import('./html-embed/SvgFenceBlock')).SvgFenceBlock }));
@@ -86,8 +91,10 @@ import type { DiagramReopenRequest } from './diagram/reopen';
 import { LazyBlockBoundary } from './LazyBlockBoundary';
 import { NativeDiagramBlockContext } from './diagram/nativeDiagramEnabled';
 import type { NativeDiagramFileReference } from './diagram/nativeDiagramDrawing';
+import type { NativeDiagramBlockPartAction } from './diagram/NativeDiagramBlock';
 import { nativeDiagramSpecId, type NativeDiagramFence } from './diagram/nativeDiagramSpecId';
-import { isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
+import { isExcalidrawLanguage, isGraphvizLanguage, isMermaidLanguage, isNativeDiagramLanguage } from './diagramLanguages';
+import { excalidrawDrawingsOn } from '../utils/excalidraw';
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
 import type { HtmlEmbedHost } from './html-embed/HtmlEmbedBlock';
 import { getIdentity } from '../utils/identity';
@@ -100,7 +107,8 @@ import { PinpointOverlay } from './PinpointOverlay';
 import { usePinpoint } from '../hooks/usePinpoint';
 import { useClickWord } from '../hooks/useClickWord';
 import { getClickAWord } from '../utils/clickAWordPolicy';
-import { useAnnotationHighlighter, type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/useAnnotationHighlighter';
+import { type AnnotationRestoreReport, type CommentDraftShelf } from '../hooks/useAnnotationHighlighter';
+import { pickAnnotationHighlighter } from '../hooks/pickAnnotationHighlighter';
 import { getVisibleCommentDrafts } from '../utils/commentCardPolicy';
 import { shelveCommentDraft, shelvedCommentDrafts } from '../utils/commentDraftShelf';
 import { CommentDraftBadges } from './CommentDraftBadges';
@@ -156,7 +164,7 @@ export interface ViewerProps {
    * `sideButton`: an icon-only button with the host's glyph and tooltip).
    * Absent → the two bubbles and the word "Side": unchanged.
    */
-  sideButton?: { icon?: React.ReactNode; label: string };
+  sideButton?: { icon?: React.ReactNode; label: string; off?: string; offAction?: { label: string; onPress: () => void } };
   /**
    * Whether the package's quick labels are offered on the selection toolbars
    * (default true). `false` hides the Zap picker and the Alt+digit label
@@ -228,6 +236,18 @@ export interface ViewerProps {
   onOpenCodeFile?: (path: string) => void;
   /** A host with a diagram-specific question action, such as an Inbox thread's Side. */
   onAskDiagramAI?: CommentAskAIHandler;
+  /**
+   * Opt-in: a host's own actions on a native diagram's part, in its card after Comment (an Inbox thread's Reply that
+   * quotes the part). With them the document's Ask AI is not offered on the diagram; `onAskDiagramAI` still is.
+   */
+  diagramPartActions?: readonly NativeDiagramBlockPartAction[];
+  /**
+   * Opt-in: a native diagram on the page is a poster, one clean picture that opens the drawing large on a press,
+   * where all of its work happens (`NativeDiagramBlock`'s `poster`). Absent: the interactive frame, as before.
+   */
+  nativeDiagramPoster?: boolean;
+  /** Opt-in: a native diagram part's card is a small popover (`NativeDiagramBlock`'s `compactCard`). Absent: as before. */
+  nativeDiagramCompactCard?: boolean;
   /** Opt-out: `false` keeps the page still when a Mermaid or Graphviz diagram's comment is selected (`DiagramBlock`'s `scrollOnSelect`). Absent: it scrolls into view, as before. */
   diagramScrollOnSelect?: boolean;
   /** Opens a diagram's repository-relative source reference in this document's host. */
@@ -348,6 +368,10 @@ export interface ViewerProps {
    * callers that don't measure plan-area width.
    */
   actionsLabelMode?: ActionsLabelMode;
+  /** Opt-in: leave out the Global comment and Copy buttons, for a host that
+   *  offers its own (`ViewerHandle.openGlobalComment` / `copyDocument` still
+   *  work). Nothing else changes. Absent → unchanged. */
+  hideDocumentActions?: boolean;
   archiveInfo?: { status: 'approved' | 'denied' | 'unknown'; timestamp: string; title: string } | null;
   /** Source attribution for HTML/URL annotations (e.g. URL or filename) */
   sourceInfo?: string;
@@ -459,6 +483,10 @@ export interface ViewerProps {
    *  Other… words, tells the host so it can offer Undo (see `QuestionBlock`
    *  `acceptBehavior`). Absent: today's button. */
   questionAcceptBehavior?: QuestionAcceptBehavior;
+  /** The Inbox's flat fact rows and recommendation under the choice. */
+  questionLayout?: QuestionBlockProps['layout'];
+  /** The one-tap question card (see `QuestionBlock` `compact`). Absent: today's card. */
+  questionCompact?: QuestionBlockProps['compact'];
   /** Makes a question's "Records a decision" tag a toggle button
    *  (`aria-pressed`); a click calls this with the question's key and the
    *  next state, which the host stores and returns from
@@ -506,6 +534,10 @@ export interface ViewerProps {
    *  block's `data-block-id`; `undefined` keeps the callout. Absent: every
    *  such block draws as today. */
   renderDirectiveBlock?: (block: Block) => React.ReactNode | undefined;
+  /** With `textComments`: a host's directive card whose words take comments like any other words (the Inbox's plan
+   *  card, whose steps the person comments on). True keeps its wrapper out of `annotation-exclude`; the card marks its
+   *  own chrome `annotation-exclude`. Absent: every host card is excluded, as before. */
+  directiveBlockTextComments?: (block: Block) => boolean;
   onAskAI?: CommentAskAIHandler;
   /** Whether comment popovers offer image attachments. Hosts without an
    *  uploadTransport pass false so the attach affordance never dead-ends.
@@ -626,6 +658,12 @@ export interface ViewerProps {
    * absent: no wrapper is drawn and the DOM is exactly as without the prop.
    */
   belowTitle?: React.ReactNode;
+  /**
+   * Opt-in: the box both comment composers stay inside (a host's pane):
+   * `CommentPopover` `within`, placed and clamped by its edges rather than the
+   * window's. Absent → the window, as always.
+   */
+  commentWithin?: HTMLElement | null;
 }
 
 export interface ViewerHandle {
@@ -1025,7 +1063,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   maxWidth,
   onOpenLinkedDoc,
   onOpenCodeFile,
-  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramScrollOnSelect,
+  onOpenDiagramFile, renderExpandedDiagramFile, expandedDiagramEdition, onAskDiagramAI, diagramPartActions, nativeDiagramPoster, nativeDiagramCompactCard, diagramScrollOnSelect,
   nativeDiagramNotes, onNativeDiagramPinsMove, nativeDiagramMatch, nativeDiagramPopoutContainer, renderNativeDiagramAside,
   onNativeDiagramHostDraft,
   resolveLocalLink,
@@ -1042,6 +1080,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onRestoreReport,
   copyLabel,
   actionsLabelMode = 'full',
+  hideDocumentActions = false,
   archiveInfo,
   sourceInfo,
   openInAppPath,
@@ -1066,6 +1105,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onQuestionPictureZoom,
   questionPictureSize,
   questionAcceptBehavior,
+  questionLayout,
+  questionCompact,
   onToggleQuestionDecisionRecording,
   onOpenQuestionDecision,
   questionDecisionLocked,
@@ -1074,6 +1115,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   questionStatusLabel,
   renderQuestionCard,
   renderDirectiveBlock,
+  directiveBlockTextComments,
   renderQuestionBelowPrompt,
   onAskAI,
   allowImages = true,
@@ -1091,6 +1133,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   onVimHudKeyPanelChange,
   onHostDraft,
   belowTitle,
+  commentWithin,
 }, ref) => {
   // Annotation authoring is off when read-only, and when the host only wants
   // answers (`answerOnly`); question cards and checkboxes follow `readOnly`.
@@ -1248,6 +1291,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
   const [isTableToolbarExiting, setIsTableToolbarExiting] = useState(false);
   const tableHoverTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [popoutTable, setPopoutTable] = useState<Block | null>(null);
+  // The opened table and the inline one show the same highlights: one made in either shows in both.
+  useTablePopoutMarks(containerRef, popoutTable?.id ?? null, onSelectAnnotation);
   // Viewer-specific comment popover state (global comments + code blocks)
   const [viewerCommentPopover, setViewerCommentPopover] = useState<{
     anchorEl: HTMLElement;
@@ -1301,7 +1346,10 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     };
   }, []);
 
-  // Shared annotation infrastructure via hook
+  // Shared annotation infrastructure via hook. Today's `useAnnotationHighlighter`
+  // unless the hidden touch-select switch picked the second way for this page
+  // (hooks/pickAnnotationHighlighter: decided once, never changes between renders).
+  const useHighlighter = pickAnnotationHighlighter();
   const {
     toolbarState,
     commentPopover: hookCommentPopover,
@@ -1325,7 +1373,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     reopenCommentDraft,
     reopenComment: hookReopenComment,
     peekComment: peekSelectionComment,
-  } = useAnnotationHighlighter({
+    touchSelectionOffer,
+  } = useHighlighter({
     containerRef,
     annotations,
     // `commentsReadOnly`: a selection only ever opens the Copy-only toolbar
@@ -1862,6 +1911,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     mentions?: readonly string[],
   ) => {
     if (readOnlyRef.current || !viewerCommentPopover) return;
+    countToolbarAction(viewerCommentPopover.isGlobal ? 'global_comment' : 'comment');
 
     if (viewerCommentPopover.isGlobal) {
       const newAnnotation: Annotation = {
@@ -1937,7 +1987,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         />
       )}
 
-      {!authoringOff && (
+      {!authoringOff && !hideDocumentActions && (
         <button
           ref={globalCommentButtonRef}
           onClick={() => {
@@ -1962,7 +2012,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         </button>
       )}
 
-      <button
+      {!hideDocumentActions && <button
         onClick={handleCopyPlan}
         className="flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-muted-foreground hover:text-foreground bg-muted/50 hover:bg-muted rounded-md transition-colors"
         title={copied ? 'Copied!' : copyLabel || (linkedDocInfo ? 'Copy file' : 'Copy plan')}
@@ -1983,9 +2033,11 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             {actionsLabelMode === 'short' && <span>Copy</span>}
           </>
         )}
-      </button>
+      </button>}
     </>
   );
+  // With the two buttons hidden, an empty actions lane is not drawn at all.
+  const actionsLaneEmpty = hideDocumentActions && !messagePickerInfo && (authoringOff || !onAddGlobalAttachment || !onRemoveGlobalAttachment);
 
   // --- Comments on part of an image (#2100) ---------------------------------
   const regionHost = useMemo<LightboxRegionComments | undefined>(() => {
@@ -2235,12 +2287,12 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
           <>
             {badgeClearance > 0 && <div data-print-hide style={{ height: badgeClearance }} aria-hidden="true" />}
             {stickyActions && <div ref={stickySentinelRef} className="h-0 w-0 float-right" aria-hidden="true" />}
-            {answerOnly || hostComposes ? null : stickyActions ? (
+            {answerOnly || hostComposes || actionsLaneEmpty ? null : stickyActions ? (
               <StickyActionsLane className={`flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${isStuck ? 'bg-card/95 backdrop-blur-sm shadow-sm' : ''} ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
                 {documentActions}
               </StickyActionsLane>
             ) : (
-              <div data-print-hide data-sticky-actions className={`z-30 float-right flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
+              <div data-print-hide data-sticky-actions className={`relative z-30 float-right flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
                 {documentActions}
               </div>
             )}
@@ -2296,7 +2348,9 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onDeleteAnnotation={selectionCommentsOn ? onDeleteAnnotation : undefined}
                   onRestoreReport={onRestoreReport} onOpenFile={onOpenDiagramFile} renderExpandedFile={renderExpandedDiagramFile} latestEdition={expandedDiagramEdition}
                   onHostDraft={nativeHostDraft}
-                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn ? onAskAI : undefined)} sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                  onAskAI={onAskDiagramAI ?? (selectionCommentsOn && !diagramPartActions ? onAskAI : undefined)} partActions={diagramPartActions}
+                  poster={nativeDiagramPoster} compactCard={nativeDiagramCompactCard}
+                  sourcePath={linkedDocInfo?.filepath ?? sourceInfo}
                   match={nativeFenceMatch ?? undefined} notes={nativeDiagramNotes} popoutContainer={nativeDiagramPopoutContainer}
                   onPinsMove={onNativeDiagramPinsMove && ((view) => onNativeDiagramPinsMove(group.block.id, view))}
                   renderExpandedAside={renderNativeDiagramAside && ((close) => renderNativeDiagramAside({
@@ -2308,6 +2362,25 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             <LazyBlockBoundary key={group.block.id} fallback={(notice) => <DiagramBlockPending block={group.block} kind="mermaid" notice={notice} />}>
               <Suspense fallback={<DiagramBlockPending block={group.block} kind="mermaid" />}>
                 <MermaidBlock
+                  block={group.block}
+                  annotations={annotations}
+                  reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}
+                  onComposerAnchor={onDiagramComposer}
+                  scrollOnSelect={diagramScrollOnSelect}
+                  selectedAnnotationId={selectedAnnotationId}
+                  onSelectAnnotation={onSelectAnnotation}
+                  onAddAnnotation={selectionCommentsOn ? onAddAnnotation : undefined}
+                  readOnly={!selectionCommentsOn}
+                  onRestoreReport={onRestoreReport}
+                  onAskAI={selectionCommentsOn ? onAskAI : undefined}
+                  askAISourcePath={linkedDocInfo?.filepath ?? sourceInfo}
+                />
+              </Suspense>
+            </LazyBlockBoundary>
+          ) : group.block.type === 'code' && isExcalidrawLanguage(group.block.language) && group.block.diagramSourceLineOffset === 0 && excalidrawDrawingsOn() ? (
+            <LazyBlockBoundary key={group.block.id} fallback={(notice) => <DiagramBlockPending block={group.block} kind="excalidraw" notice={notice} />}>
+              <Suspense fallback={<DiagramBlockPending block={group.block} kind="excalidraw" />}>
+                <ExcalidrawBlock
                   block={group.block}
                   annotations={annotations}
                   reopenComment={diagramReopen?.blockId === group.block.id ? diagramReopen.request : undefined}
@@ -2353,6 +2426,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               githubRepo={linkRepo?.display}
               repoHost={linkRepo?.host}
               onNavigateAnchor={scrollToAnchor}
+              onExpand={() => setPopoutTable(group.block)}
               onHover={(element) => {
                 if (tableHoverTimeoutRef.current) {
                   clearTimeout(tableHoverTimeoutRef.current);
@@ -2427,7 +2501,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   : undefined;
               if (hostCard !== undefined) {
                 return (
-                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
+                  <div key={group.block.id} data-block-id={group.block.id} data-block-type="directive" className={textCommentsOnly && !directiveBlockTextComments?.(group.block) ? 'relative annotation-exclude' : 'relative'} {...sourceLineAttrs(group.block)}>
                     {hostCard}
                   </div>
                 );
@@ -2467,6 +2541,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                   onQuestionPictureZoom={onQuestionPictureZoom}
                   questionPictureSize={questionPictureSize}
                   questionAcceptBehavior={questionAcceptBehavior}
+                  questionLayout={questionLayout}
+                  questionCompact={questionCompact}
                 />
               );
               // `textComments`: a question card's words are not commented on
@@ -2523,6 +2599,23 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               // Copy-only (`commentsReadOnly`): the Copy button is the toolbar.
               hideCopyButton={!isTouchDevice && !commentsLocked}
               closeOnScrollOut
+            />
+          </ToolbarErrorBoundary>
+        )}
+
+        {/* The second way to select with a finger (off by default): the same toolbar, above the selection while it is still the system's */}
+        {selectionMarksOn && !hostComposes && touchSelectionOffer && (
+          <ToolbarErrorBoundary>
+            <TouchSelectionToolbar
+              offer={touchSelectionOffer}
+              commentsReadOnly={commentsLocked || undefined}
+              commentOnly={textCommentsOnly || undefined}
+              showDelete={textCommentsOnly && textDeletions ? true : undefined}
+              selectionActions={selectionActions}
+              selectionActionsIcon={selectionActionsIcon}
+              onSide={onSide}
+              sideButton={sideButton}
+              quickLabels={quickLabels}
             />
           </ToolbarErrorBoundary>
         )}
@@ -2656,6 +2749,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
               draftKey={`plan:${commentDraftScope}:${hookCommentPopover.draftKey}`}
               onSubmit={hookCommentSubmit}
               onClose={hookCommentClose}
+              within={commentWithin}
               mentionSource={mentionSource}
               allowImages={allowImages}
               skillReferences
@@ -2687,6 +2781,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
             }`}
             onSubmit={handleViewerCommentSubmit}
             onClose={handleViewerCommentClose}
+            within={commentWithin}
             mentionSource={mentionSource}
             allowImages={allowImages}
             skillReferences

@@ -38,6 +38,7 @@ set "SKIP_KIRO_FLAG=0"
 set "SKIP_VIBE_FLAG=0"
 set "SKIP_OPENCODE_FLAG=0"
 set "SKIP_QWEN_FLAG=0"
+set "SKIP_ZCODE_FLAG=0"
 REM Same shape, but scoped to the skills/slash-command sparse checkout rather
 REM than one agent's home: --skip-skills turns the whole fetch into a no-op for
 REM every scope it writes (Claude, .agents, OpenCode, Gemini, Kiro), including
@@ -125,6 +126,11 @@ if /i "%~1"=="--reconfigure" (
     shift
     goto parse_args
 )
+REM Ignored for compatibility with older install scripts.
+for %%F in (--skip-agent-terminal --skip-agent-terminal-install --with-agent-terminal --without-agent-terminal) do if /i "%~1"=="%%F" (
+    shift
+    goto parse_args
+)
 if /i "%~1"=="--minimal" (
     if "!MINIMAL_FLAG!"=="0" (
         echo --minimal and --no-minimal are mutually exclusive >&2
@@ -182,6 +188,11 @@ if /i "%~1"=="--skip-qwen" (
     shift
     goto parse_args
 )
+if /i "%~1"=="--skip-zcode" (
+    set "SKIP_ZCODE_FLAG=1"
+    shift
+    goto parse_args
+)
 if /i "%~1"=="--skip-skills" (
     set "SKIP_SKILLS_FLAG=1"
     shift
@@ -206,7 +217,7 @@ REM unquoted arg containing `&` would re-trigger metacharacter interpretation.
 set "CURRENT_ARG=%~1"
 if "!CURRENT_ARG:~0,1!"=="-" (
     echo Unknown option: "%~1" >&2
-    echo Usage: install.cmd [--version ^<tag^>] [--verify-attestation ^| --skip-attestation] [--with-call-flow] [--extras ^| --no-extras] [--model-invocable ^<list^>] [--minimal ^| --no-minimal] [--skip-codex] [--skip-gemini] [--skip-kiro] [--skip-vibe] [--skip-opencode] [--skip-skills] [--skip-qwen] [--skip-claude-plugin] [--non-interactive] [--reconfigure] >&2
+    echo Usage: install.cmd [--version ^<tag^>] [--verify-attestation ^| --skip-attestation] [--with-call-flow] [--extras ^| --no-extras] [--model-invocable ^<list^>] [--minimal ^| --no-minimal] [--skip-codex] [--skip-gemini] [--skip-kiro] [--skip-vibe] [--skip-opencode] [--skip-skills] [--skip-qwen] [--skip-zcode] [--skip-claude-plugin] [--non-interactive] [--reconfigure] >&2
     exit /b 1
 )
 REM Positional form: install.cmd vX.Y.Z (legacy interface).
@@ -579,6 +590,8 @@ set "SKIP_OPENCODE=0"
 set "SKIP_OPENCODE_SOURCE="
 set "SKIP_QWEN=0"
 set "SKIP_QWEN_SOURCE="
+set "SKIP_ZCODE=0"
+set "SKIP_ZCODE_SOURCE="
 REM skipInstall.skills is not an agent - it opts out of the skills/slash-command
 REM checkout for every scope at once - but it shares the same three layers.
 set "SKIP_SKILLS=0"
@@ -588,7 +601,7 @@ set "SKIP_CLAUDE_PLUGIN=0"
 set "SKIP_CLAUDE_PLUGIN_SOURCE="
 if exist "!_CONFIG_DIR!\config.json" (
     set "PLN_CONFIG_JSON=!_CONFIG_DIR!\config.json"
-    for /f "usebackq delims=" %%K in (`powershell -NoProfile -Command "try { $c = Get-Content $env:PLN_CONFIG_JSON -Raw | ConvertFrom-Json } catch { exit 0 }; if (-not $c.skipInstall) { exit 0 }; foreach ($k in @('codex','gemini','kiro','vibe','opencode','qwen','skills','claudePlugin')) { $v = $c.skipInstall.$k; if ($v -is [bool] -and $v) { $k } }"`) do (
+    for /f "usebackq delims=" %%K in (`powershell -NoProfile -Command "try { $c = Get-Content $env:PLN_CONFIG_JSON -Raw | ConvertFrom-Json } catch { exit 0 }; if (-not $c.skipInstall) { exit 0 }; foreach ($k in @('codex','gemini','kiro','vibe','opencode','qwen','zcode','skills','claudePlugin')) { $v = $c.skipInstall.$k; if ($v -is [bool] -and $v) { $k } }"`) do (
         if /i "%%K"=="codex" (
             set "SKIP_CODEX=1"
             set "SKIP_CODEX_SOURCE=config skipInstall.codex"
@@ -612,6 +625,10 @@ if exist "!_CONFIG_DIR!\config.json" (
         if /i "%%K"=="qwen" (
             set "SKIP_QWEN=1"
             set "SKIP_QWEN_SOURCE=config skipInstall.qwen"
+        )
+        if /i "%%K"=="zcode" (
+            set "SKIP_ZCODE=1"
+            set "SKIP_ZCODE_SOURCE=config skipInstall.zcode"
         )
         if /i "%%K"=="skills" (
             set "SKIP_SKILLS=1"
@@ -672,6 +689,14 @@ for %%V in (0 false no) do if /i "!PLANNOTATOR_SKIP_QWEN_INSTALL!"=="%%V" (
     set "SKIP_QWEN=0"
     set "SKIP_QWEN_SOURCE="
 )
+for %%V in (1 true yes) do if /i "!PLANNOTATOR_SKIP_ZCODE_INSTALL!"=="%%V" (
+    set "SKIP_ZCODE=1"
+    set "SKIP_ZCODE_SOURCE=PLANNOTATOR_SKIP_ZCODE_INSTALL"
+)
+for %%V in (0 false no) do if /i "!PLANNOTATOR_SKIP_ZCODE_INSTALL!"=="%%V" (
+    set "SKIP_ZCODE=0"
+    set "SKIP_ZCODE_SOURCE="
+)
 for %%V in (1 true yes) do if /i "!PLANNOTATOR_SKIP_SKILLS_INSTALL!"=="%%V" (
     set "SKIP_SKILLS=1"
     set "SKIP_SKILLS_SOURCE=PLANNOTATOR_SKIP_SKILLS_INSTALL"
@@ -711,6 +736,10 @@ if "!SKIP_OPENCODE_FLAG!"=="1" (
 if "!SKIP_QWEN_FLAG!"=="1" (
     set "SKIP_QWEN=1"
     set "SKIP_QWEN_SOURCE=--skip-qwen"
+)
+if "!SKIP_ZCODE_FLAG!"=="1" (
+    set "SKIP_ZCODE=1"
+    set "SKIP_ZCODE_SOURCE=--skip-zcode"
 )
 if "!SKIP_SKILLS_FLAG!"=="1" (
     set "SKIP_SKILLS=1"
@@ -1019,21 +1048,39 @@ REM session keeps working from it), then move the new one in. The .old file
 REM from an earlier run is deleted when nothing holds it any more; if it is
 REM still locked the rename-aside is skipped and the move behaves as before.
 if exist "!INSTALL_PATH!.old" del /f /q "!INSTALL_PATH!.old" >nul 2>&1
+REM Another program (antivirus, an indexer) can hold the exe for a moment and
+REM make the rename fail: try three times, about 1 s apart (about 2 s in all,
+REM the same as the app's own config writes).
 set "ASIDE_DONE=0"
-if exist "!INSTALL_PATH!" if not exist "!INSTALL_PATH!.old" (
-    move /y "!INSTALL_PATH!" "!INSTALL_PATH!.old" >nul 2>&1 && set "ASIDE_DONE=1"
+set "ASIDE_FAILED=0"
+set "ASIDE_TRIES=0"
+if exist "!INSTALL_PATH!" if not exist "!INSTALL_PATH!.old" set "ASIDE_FAILED=1"
+:AsideRetry
+if "!ASIDE_FAILED!"=="1" (
+    move /y "!INSTALL_PATH!" "!INSTALL_PATH!.old" >nul 2>&1 && set "ASIDE_DONE=1" && set "ASIDE_FAILED=0"
+    if "!ASIDE_FAILED!"=="1" if !ASIDE_TRIES! lss 2 (
+        set /a "ASIDE_TRIES+=1" >nul
+        ping -n 2 127.0.0.1 >nul 2>&1
+        goto :AsideRetry
+    )
 )
 move /y "!TEMP_FILE!" "!INSTALL_PATH!" >nul
 if errorlevel 1 (
     if "!ASIDE_DONE!"=="1" if not exist "!INSTALL_PATH!" move /y "!INSTALL_PATH!.old" "!INSTALL_PATH!" >nul 2>&1
     if exist "!TEMP_FILE!" del "!TEMP_FILE!" >nul 2>&1
     echo Could not install !INSTALL_PATH!. >&2
+    if "!ASIDE_FAILED!"=="1" echo Close other Plannotator windows or wait a moment and run the update again. >&2
     exit /b 1
 )
 if "!ASIDE_DONE!"=="1" del /f /q "!INSTALL_PATH!.old" >nul 2>&1
 
 echo.
 echo plannotator !TAG! installed to !INSTALL_PATH!
+
+REM Retire only the old downloaded runtime after the binary swap. Leave links alone.
+if exist "!_CONFIG_DIR!\vendor\agent-terminal\" (
+    powershell -NoProfile -Command "try { $v = Get-Item -LiteralPath (Join-Path $env:_CONFIG_DIR 'vendor') -Force -ea Stop; $r = Get-Item -LiteralPath (Join-Path $v.FullName 'agent-terminal') -Force -ea Stop; if ($r.PSIsContainer -and -not (($v.Attributes -bor $r.Attributes) -band [IO.FileAttributes]::ReparsePoint)) { [IO.Directory]::Delete($r.FullName, $true) } } catch { }" >nul 2>&1
+)
 
 REM Binary-only mode stops here (see the MINIMAL resolution after :args_done):
 REM the binary is installed, so print PATH advice and exit before any sidecar
@@ -1049,7 +1096,6 @@ if "!MINIMAL!"=="1" (
     exit /b 0
 )
 
-call :InstallAgentTerminalRuntime
 call :InstallCallFlowRuntime
 
 call :PrintPathAdvice
@@ -1108,7 +1154,10 @@ REM Kiro is auto-detected like Codex/Gemini: PATH executable or an existing %USE
 set "KIRO_AVAILABLE=0"
 where kiro-cli >nul 2>&1
 if !ERRORLEVEL! equ 0 set "KIRO_AVAILABLE=1"
-if exist "%USERPROFILE%\.kiro" set "KIRO_AVAILABLE=1"
+REM A ~/.kiro that holds just a skills\ folder (made by an outside skills
+REM installer) is not Kiro. See :AppHomeFound.
+call :AppHomeFound "%USERPROFILE%\.kiro"
+if "!APP_HOME_FOUND!"=="1" set "KIRO_AVAILABLE=1"
 
 REM Vibe (Mistral's TUI coding agent) stores everything under VIBE_HOME when
 REM set, falling back to %USERPROFILE%\.vibe. Detected only when that home
@@ -1126,7 +1175,8 @@ REM PLANNOTATOR_ORIGIN it takes the Claude Code transcript path, so it fails or
 REM reads the wrong session.
 if not defined VIBE_HOME set "VIBE_HOME=%USERPROFILE%\.vibe"
 set "VIBE_AVAILABLE=0"
-if exist "!VIBE_HOME!" set "VIBE_AVAILABLE=1"
+call :AppHomeFound "!VIBE_HOME!"
+if "!APP_HOME_FOUND!"=="1" set "VIBE_AVAILABLE=1"
 
 REM Qwen Code keeps its user files in QWEN_HOME when set, else
 REM %USERPROFILE%\.qwen. QWEN_HOME is the Qwen folder itself, a leading ~ is
@@ -1154,6 +1204,113 @@ if exist "!QWEN_DIR!\" (
     if exist "!QWEN_DIR!\projects\" set "QWEN_AVAILABLE=1"
     if exist "!QWEN_DIR!\extensions\" set "QWEN_AVAILABLE=1"
 )
+
+REM ZCode keeps its user state in ZCODE_HOME when set, else
+REM %USERPROFILE%\.zcode. Like Qwen, detection requires that folder, so an
+REM unrelated zcode on PATH never gains a .zcode folder. The folder alone is
+REM not enough (ZCode's preinstalled tools create it); ZCode writes
+REM cli\config.json on first launch, so it also needs that file or a zcode
+REM command on PATH.
+set "ZCODE_DIR=%USERPROFILE%\.zcode"
+if defined ZCODE_HOME set "ZCODE_DIR=!ZCODE_HOME!"
+if "!ZCODE_DIR!"=="~" set "ZCODE_DIR=%USERPROFILE%"
+if "!ZCODE_DIR:~0,2!"=="~/" set "ZCODE_DIR=%USERPROFILE%\!ZCODE_DIR:~2!"
+if "!ZCODE_DIR:~0,2!"=="~\" set "ZCODE_DIR=%USERPROFILE%\!ZCODE_DIR:~2!"
+for %%P in ("!ZCODE_DIR!") do set "ZCODE_DIR=%%~fP"
+set "ZCODE_AVAILABLE=0"
+if exist "!ZCODE_DIR!\" (
+    where $PATH:zcode >nul 2>&1
+    if !ERRORLEVEL! equ 0 set "ZCODE_AVAILABLE=1"
+    if exist "!ZCODE_DIR!\cli\config.json" set "ZCODE_AVAILABLE=1"
+)
+
+REM Install only what the person's own apps need (mirrors install.sh). A
+REM folder that holds just a skills\ folder (made by an outside skills
+REM installer, or an earlier Plannotator) is not the app.
+REM Gemini CLI: ~/.gemini, unless all it holds is a skills\ folder.
+set "GEMINI_AVAILABLE=0"
+call :AppHomeFound "%USERPROFILE%\.gemini"
+if "!APP_HOME_FOUND!"=="1" set "GEMINI_AVAILABLE=1"
+REM Claude Code: the claude command, or a Claude config folder holding more
+REM than skills\. Its skills are written only then, or when that folder
+REM already has Plannotator's skills ^(they keep updating^).
+if defined CLAUDE_CONFIG_DIR (
+    set "CLAUDE_HOME_DIR=%CLAUDE_CONFIG_DIR%"
+) else (
+    set "CLAUDE_HOME_DIR=%USERPROFILE%\.claude"
+)
+set "CLAUDE_SKILLS_DIR=!CLAUDE_HOME_DIR!\skills"
+set "CLAUDE_AVAILABLE=0"
+where claude >nul 2>&1
+if !ERRORLEVEL! equ 0 set "CLAUDE_AVAILABLE=1"
+call :DirHasOtherThan "!CLAUDE_HOME_DIR!"
+if "!DIR_HAS_OTHER!"=="1" set "CLAUDE_AVAILABLE=1"
+REM OpenCode: the opencode or opencode2 command, OpenCode's own data or cache
+REM folder, or a config folder holding more than skills\ and commands\.
+REM OpenCode uses XDG-style folders under the home folder on Windows too.
+set "OPENCODE_CONFIG_DIR=%USERPROFILE%\.config\opencode"
+set "OPENCODE_COMMANDS_DIR=!OPENCODE_CONFIG_DIR!\commands"
+if defined XDG_DATA_HOME (
+    set "OPENCODE_DATA_DIR=%XDG_DATA_HOME%\opencode"
+) else (
+    set "OPENCODE_DATA_DIR=%USERPROFILE%\.local\share\opencode"
+)
+if defined XDG_CACHE_HOME (
+    set "OPENCODE_CACHE_DIR=%XDG_CACHE_HOME%\opencode"
+) else (
+    set "OPENCODE_CACHE_DIR=%USERPROFILE%\.cache\opencode"
+)
+set "OPENCODE_AVAILABLE=0"
+where opencode >nul 2>&1
+if !ERRORLEVEL! equ 0 set "OPENCODE_AVAILABLE=1"
+where opencode2 >nul 2>&1
+if !ERRORLEVEL! equ 0 set "OPENCODE_AVAILABLE=1"
+if exist "!OPENCODE_DATA_DIR!\" set "OPENCODE_AVAILABLE=1"
+if exist "!OPENCODE_CACHE_DIR!\" set "OPENCODE_AVAILABLE=1"
+call :DirHasOtherThan "!OPENCODE_CONFIG_DIR!" commands
+if "!DIR_HAS_OTHER!"=="1" set "OPENCODE_AVAILABLE=1"
+REM ~/.agents/skills is read by Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI,
+REM OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline and Cursor. Claude Code does not read it. Written only when one of
+REM them is found, or when Plannotator's skills are already there.
+set "AGENTS_SKILLS_DIR=%USERPROFILE%\.agents\skills"
+set "PI_AVAILABLE=0"
+set "AGENTS_READERS="
+if "!CODEX_AVAILABLE!"=="1" set "AGENTS_READERS=!AGENTS_READERS!, Codex"
+if "!QWEN_AVAILABLE!"=="1" set "AGENTS_READERS=!AGENTS_READERS!, Qwen Code"
+where pi >nul 2>&1
+if !ERRORLEVEL! equ 0 (
+    set "PI_AVAILABLE=1"
+    set "AGENTS_READERS=!AGENTS_READERS!, Pi"
+)
+where omp >nul 2>&1
+if !ERRORLEVEL! equ 0 (
+    set "PI_AVAILABLE=1"
+    set "AGENTS_READERS=!AGENTS_READERS!, Oh My Pi"
+)
+if "!GEMINI_AVAILABLE!"=="1" set "AGENTS_READERS=!AGENTS_READERS!, Gemini CLI"
+if "!OPENCODE_AVAILABLE!"=="1" set "AGENTS_READERS=!AGENTS_READERS!, OpenCode"
+if "!VIBE_AVAILABLE!"=="1" set "AGENTS_READERS=!AGENTS_READERS!, Vibe"
+REM Agents the installer sets up nothing else for: found by their command alone.
+for %%R in ("dsh:DSH" "copilot:Copilot CLI" "amp:Amp" "cline:Cline" "cursor-agent:Cursor") do (
+    for /f "tokens=1,2 delims=:" %%A in (%%R) do (
+        where %%A >nul 2>&1
+        if !ERRORLEVEL! equ 0 set "AGENTS_READERS=!AGENTS_READERS!, %%B"
+    )
+)
+if defined AGENTS_READERS set "AGENTS_READERS=!AGENTS_READERS:~2!"
+set "INSTALL_CLAUDE_SKILLS=!CLAUDE_AVAILABLE!"
+call :HasPlannotatorSkills "!CLAUDE_SKILLS_DIR!"
+if "!HAS_PLANNOTATOR_SKILLS!"=="1" set "INSTALL_CLAUDE_SKILLS=1"
+set "INSTALL_AGENTS_SKILLS=0"
+if defined AGENTS_READERS set "INSTALL_AGENTS_SKILLS=1"
+call :HasPlannotatorSkills "!AGENTS_SKILLS_DIR!"
+if "!HAS_PLANNOTATOR_SKILLS!"=="1" set "INSTALL_AGENTS_SKILLS=1"
+set "INSTALL_OPENCODE_COMMANDS=0"
+if "!SKIP_OPENCODE!"=="0" (
+    if "!OPENCODE_AVAILABLE!"=="1" set "INSTALL_OPENCODE_COMMANDS=1"
+    if exist "!OPENCODE_COMMANDS_DIR!\plannotator-*.md" set "INSTALL_OPENCODE_COMMANDS=1"
+)
+
 REM HONEST three-state reporting (#1178): detected-but-skipped is its own
 REM state, never conflated with "not detected". A Codex opt-out leaves the
 REM Codex home entirely untouched (no writes, no cleanup, no removal).
@@ -1234,15 +1391,12 @@ REM paths off the home directory, not %LOCALAPPDATA%).
 REM   OpenCode 1: node_modules\@plannotator and packages\@plannotator
 REM   OpenCode 2: npm\<name>@<spec>\<generation>\ (packages/util/src/npm.ts),
 REM               so our plugin is npm\@plannotator\opencode@<spec>.
-REM Only our own package's entries are removed. An OpenCode opt-out (#1178)
-REM leaves OpenCode's own cache directory alone; the Bun package cache is a
-REM shared cache, not OpenCode's home, and is always cleared.
-if defined XDG_CACHE_HOME (
-    set "OPENCODE_CACHE_DIR=%XDG_CACHE_HOME%\opencode"
-) else (
-    set "OPENCODE_CACHE_DIR=%USERPROFILE%\.cache\opencode"
-)
-if "!SKIP_OPENCODE!"=="0" (
+REM Only our own package's entries are removed, and only when OpenCode was
+REM found ^(OPENCODE_CACHE_DIR is set next to the OpenCode detection^). An
+REM OpenCode opt-out (#1178) leaves OpenCode's own cache directory alone. The
+REM Bun package cache is a shared cache other tools use too, so it is cleared
+REM only when OpenCode or Pi ^(or Oh My Pi^) was found.
+if "!SKIP_OPENCODE!"=="0" if "!OPENCODE_AVAILABLE!"=="1" (
     if exist "!OPENCODE_CACHE_DIR!\node_modules\@plannotator" rmdir /s /q "!OPENCODE_CACHE_DIR!\node_modules\@plannotator" >nul 2>&1
     if exist "!OPENCODE_CACHE_DIR!\packages\@plannotator" rmdir /s /q "!OPENCODE_CACHE_DIR!\packages\@plannotator" >nul 2>&1
     if exist "!OPENCODE_CACHE_DIR!\npm\@plannotator" (
@@ -1251,7 +1405,10 @@ if "!SKIP_OPENCODE!"=="0" (
         rmdir "!OPENCODE_CACHE_DIR!\npm\@plannotator" >nul 2>&1
     )
 )
-if exist "%USERPROFILE%\.bun\install\cache\@plannotator" rmdir /s /q "%USERPROFILE%\.bun\install\cache\@plannotator" >nul 2>&1
+set "CLEAR_SHARED_CACHES=0"
+if "!OPENCODE_AVAILABLE!"=="1" set "CLEAR_SHARED_CACHES=1"
+if "!PI_AVAILABLE!"=="1" set "CLEAR_SHARED_CACHES=1"
+if "!CLEAR_SHARED_CACHES!"=="1" if exist "%USERPROFILE%\.bun\install\cache\@plannotator" rmdir /s /q "%USERPROFILE%\.bun\install\cache\@plannotator" >nul 2>&1
 
 REM ----------------------------------------------------------------------
 REM Skills + command stubs install (requires git)
@@ -1262,10 +1419,10 @@ REM name (/plannotator-review etc.), so no command files are written anymore.
 REM
 REM Install matrix (all copies verbatim, copy-if-present so older-tag pinned
 REM installs never fail when a source dir is absent):
-REM   %%USERPROFILE%%\.claude\skills            <- apps\skills\core\* (all 4)
-REM   %%USERPROFILE%%\.agents\skills            <- apps\skills\core\* (all 4)
+REM   %%USERPROFILE%%\.claude\skills            <- apps\skills\core\* (all 4, when Claude Code is found)
+REM   %%USERPROFILE%%\.agents\skills            <- apps\skills\core\* (all 4, when an app that reads it is found)
 REM   %%USERPROFILE%%\.kiro\skills              <- apps\kiro-cli\skills\* (3) + 2 extras (when kiro detected)
-REM   %%USERPROFILE%%\.config\opencode\commands <- apps\opencode-plugin\commands\*.md (always)
+REM   %%USERPROFILE%%\.config\opencode\commands <- apps\opencode-plugin\commands\*.md (when OpenCode is found)
 REM   %%USERPROFILE%%\.gemini\commands          <- apps\gemini\commands\*.toml (when ~/.gemini exists)
 REM Nothing goes to the Codex home (CODEX_DIR\skills) anymore.
 REM ----------------------------------------------------------------------
@@ -1305,12 +1462,6 @@ REM previously default-installed copies ONCE per machine - recorded in the
 REM migrations ledger under the Plannotator data dir - because copies the user
 REM reinstalls via `npx skills add` are byte-identical to ours and can only be
 REM told apart by remembering that this cleanup already ran.
-if defined CLAUDE_CONFIG_DIR (
-    set "CLAUDE_SKILLS_DIR=%CLAUDE_CONFIG_DIR%\skills"
-) else (
-    set "CLAUDE_SKILLS_DIR=%USERPROFILE%\.claude\skills"
-)
-set "AGENTS_SKILLS_DIR=%USERPROFILE%\.agents\skills"
 set "MIGRATIONS_DIR=!_CONFIG_DIR!\migrations"
 set "EXTRAS_MIGRATION=!MIGRATIONS_DIR!\2026-06-extras-default-install-removed"
 if not exist "!EXTRAS_MIGRATION!" (
@@ -1425,13 +1576,30 @@ REM skipInstall.skills). HONEST reporting like the per-agent family: the skipped
 REM state is announced, and skip means do-not-write - nothing already on disk in
 REM any skill or command scope is fetched, replaced, or removed on this run.
 REM Nothing is fetched, so git also stops being a requirement here.
+REM The checkout feeds only the apps found above ^(or folders that already hold
+REM Plannotator's files^). With none of them, nothing is fetched and git is not
+REM needed: the person gets the binary and Plannotator's own files only.
+set "SKILLS_FETCH_NEEDED=0"
+if "!INSTALL_CLAUDE_SKILLS!"=="1" set "SKILLS_FETCH_NEEDED=1"
+if "!INSTALL_AGENTS_SKILLS!"=="1" set "SKILLS_FETCH_NEEDED=1"
+if "!INSTALL_OPENCODE_COMMANDS!"=="1" set "SKILLS_FETCH_NEEDED=1"
+if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="0" set "SKILLS_FETCH_NEEDED=1"
+if "!KIRO_AVAILABLE!"=="1" if "!SKIP_KIRO!"=="0" set "SKILLS_FETCH_NEEDED=1"
+if "!QWEN_AVAILABLE!"=="1" if "!SKIP_QWEN!"=="0" set "SKILLS_FETCH_NEEDED=1"
+if "!ZCODE_AVAILABLE!"=="1" if "!SKIP_ZCODE!"=="0" set "SKILLS_FETCH_NEEDED=1"
+REM One short line for each skill folder this run leaves out.
+if "!SKIP_SKILLS!"=="0" (
+    if "!INSTALL_CLAUDE_SKILLS!"=="0" echo Claude Code: not found, so no skills were written.
+    if "!INSTALL_AGENTS_SKILLS!"=="0" echo Shared agent skills: no app that reads ~/.agents/skills was found, so none were written.
+    if "!SKIP_OPENCODE!"=="0" if "!INSTALL_OPENCODE_COMMANDS!"=="0" echo OpenCode: not found, so no commands were written.
+)
 if "!SKIP_SKILLS!"=="1" (
     echo.
     echo Skills: skipped ^(!SKIP_SKILLS_SOURCE!^).
     echo No skills or slash commands were fetched, and none already installed
     echo were changed or removed. The /plannotator-* commands are NOT installed
     echo by this run - re-run without the opt-out to install them.
-) else (
+) else if "!SKILLS_FETCH_NEEDED!"=="1" (
     where git >nul 2>&1
     if not !ERRORLEVEL! equ 0 (
         echo Error: git is required to install Plannotator's skills and slash commands. 1>&2
@@ -1445,7 +1613,6 @@ call :QwenVersionCheck
 set "CHECKOUT_FAILED=0"
 set "KIRO_SKILLS_DIR=%USERPROFILE%\.kiro\skills"
 set "KIRO_AGENTS_DIR=%USERPROFILE%\.kiro\agents"
-set "OPENCODE_COMMANDS_DIR=%USERPROFILE%\.config\opencode\commands"
 set "GEMINI_COMMANDS_DIR=%USERPROFILE%\.gemini\commands"
 set "SKILLS_TMP=%TEMP%\plannotator-skills-%RANDOM%"
 REM git's stderr is captured OUTSIDE SKILLS_TMP (which is removed before the
@@ -1458,6 +1625,8 @@ REM Opt-out: jump past the clone so no network call is made and
 REM CHECKOUT_FAILED stays 0 - an opt-out is not a fetch failure and must not
 REM trip the guard below. Reported above, next to the git check.
 if "!SKIP_SKILLS!"=="1" goto skills_checkout_done
+REM No app that needs the checkout: the same jump, for the same reason.
+if "!SKILLS_FETCH_NEEDED!"=="0" goto skills_checkout_done
 
 set "CLONE_OK=0"
 set "SPARSE_CLONE=1"
@@ -1494,13 +1663,13 @@ if "!SPARSE_UNSUPPORTED!"=="1" (
 
 if "!CLONE_OK!"=="1" (
     pushd "!SKILLS_TMP!\repo"
-    if "!SPARSE_CLONE!"=="1" git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code >nul 2>&1
+    if "!SPARSE_CLONE!"=="1" git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code apps/zcode >nul 2>&1
 
     REM Claude Code reads apps\skills\claude\* (injection `!`plannotator ... $ARGUMENTS``
     REM + allowed-tools, so /plannotator-* run with no permission prompt); Codex
     REM reads apps\skills\core\* (prose). The `!`...`` injection is Claude-Code-only,
     REM so the two are sourced separately. Replace rather than merge on each run.
-    if exist "apps\skills\claude" (
+    if "!INSTALL_CLAUDE_SKILLS!"=="1" if exist "apps\skills\claude" (
         if not exist "!CLAUDE_SKILLS_DIR!" mkdir "!CLAUDE_SKILLS_DIR!"
         for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox) do (
             if exist "apps\skills\claude\%%S" (
@@ -1517,7 +1686,9 @@ if "!CLONE_OK!"=="1" (
         call :InstallDiagramSkill "!CLAUDE_SKILLS_DIR!"
         echo Installed Claude Code skills to !CLAUDE_SKILLS_DIR!\
     )
-    if exist "apps\skills\core" (
+    REM Only when an app that reads ~/.agents/skills was found, or an earlier
+    REM copy is there. The else belongs to the inner if.
+    if "!INSTALL_AGENTS_SKILLS!"=="1" if exist "apps\skills\core" (
         if not exist "!AGENTS_SKILLS_DIR!" mkdir "!AGENTS_SKILLS_DIR!"
         for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox plannotator) do (
             if exist "apps\skills\core\%%S" (
@@ -1527,22 +1698,27 @@ if "!CLONE_OK!"=="1" (
             )
         )
         call :InstallDiagramSkill "!AGENTS_SKILLS_DIR!"
-        echo Installed shared agent skills to !AGENTS_SKILLS_DIR!\
+        if defined AGENTS_READERS (
+            echo Installed shared agent skills to !AGENTS_SKILLS_DIR!\ ^(for !AGENTS_READERS!^)
+        ) else (
+            echo Installed shared agent skills to !AGENTS_SKILLS_DIR!\
+        )
     ) else (
         echo Tag !TAG! predates the core/extra skill layout - skipping core skill install
     )
 
-    REM OpenCode command stubs -> always (plugin intercepts execution),
-    REM unless opted out via --skip-opencode (#1178).
-    if "!SKIP_OPENCODE!"=="0" if exist "apps\opencode-plugin\commands" (
+    REM OpenCode command stubs (plugin intercepts execution) -> only when
+    REM OpenCode was found or the stubs are already there, never when opted
+    REM out via --skip-opencode (#1178).
+    if "!INSTALL_OPENCODE_COMMANDS!"=="1" if exist "apps\opencode-plugin\commands" (
         if not exist "!OPENCODE_COMMANDS_DIR!" mkdir "!OPENCODE_COMMANDS_DIR!"
         xcopy /y /q "apps\opencode-plugin\commands\*.md" "!OPENCODE_COMMANDS_DIR!\" >nul 2>&1
         echo Installed OpenCode commands to !OPENCODE_COMMANDS_DIR!\
     )
 
-    REM Gemini TOML commands -> only when ~/.gemini exists (Gemini's native
+    REM Gemini TOML commands -> only when Gemini is found (Gemini's native
     REM format) and not opted out (#1178).
-    if exist "%USERPROFILE%\.gemini" if "!SKIP_GEMINI!"=="0" if exist "apps\gemini\commands" (
+    if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="0" if exist "apps\gemini\commands" (
         if not exist "!GEMINI_COMMANDS_DIR!" mkdir "!GEMINI_COMMANDS_DIR!"
         xcopy /y /q "apps\gemini\commands\*.toml" "!GEMINI_COMMANDS_DIR!\" >nul 2>&1
         echo Installed Gemini commands to !GEMINI_COMMANDS_DIR!\
@@ -1609,6 +1785,14 @@ if "!CLONE_OK!"=="1" (
         xcopy /s /i /y /q "apps\qwen-code\extension" "!SKILLS_TMP!\qwen-extension\" >nul 2>&1
     )
 
+    REM ZCode's plugin source travels out of the checkout for the integration
+    REM step below. With --skip-skills the checkout never runs, so that step
+    REM writes only the config hooks and MCP server.
+    if "!ZCODE_AVAILABLE!"=="1" if "!SKIP_ZCODE!"=="0" if exist "apps\zcode" (
+        if exist "!SKILLS_TMP!\zcode-source" rmdir /s /q "!SKILLS_TMP!\zcode-source" >nul 2>&1
+        xcopy /s /i /y /q "apps\zcode" "!SKILLS_TMP!\zcode-source\" >nul 2>&1
+    )
+
     REM Vibe - no skills are copied to !VIBE_HOME! on Windows. The apps\vibe
     REM skills use a POSIX env-prefix that Vibe's PowerShell fallback cannot
     REM run; Vibe reads the shell-neutral core skills from ~/.agents/skills.
@@ -1621,6 +1805,49 @@ if "!CLONE_OK!"=="1" (
 :skills_checkout_done
 REM The Qwen Code extension, outside any parenthesized block. See :InstallQwenExtension.
 if "!CHECKOUT_FAILED!"=="0" if "!QWEN_AVAILABLE!"=="1" call :InstallQwenExtension
+REM ZCode: the binary's own zcode-install writes the 4 hooks, the
+REM plannotator-inbox MCP server, the commands and the plugin source with the
+REM absolute exe path. Same writer as install.sh and install.ps1.
+if "!ZCODE_AVAILABLE!"=="1" if "!SKIP_ZCODE!"=="1" (
+    echo.
+    echo ZCode: detected, skipped ^(!SKIP_ZCODE_SOURCE!^).
+    echo No files under !ZCODE_DIR! were written or removed.
+)
+if "!ZCODE_AVAILABLE!"=="1" if "!SKIP_ZCODE!"=="0" (
+    "!INSTALL_PATH!" zcode-install --help <nul >nul 2>&1
+    if !ERRORLEVEL! neq 0 (
+        echo.
+        echo This Plannotator release predates the ZCode integration; nothing was written for ZCode.
+    ) else (
+    set "ZCODE_CONFIG=!ZCODE_DIR!\cli\config.json"
+    set "ZCODE_COMMANDS_DIR=!ZCODE_DIR!\commands"
+    set "ZCODE_PLUGIN_DIR=!_CONFIG_DIR!\zcode-plugin"
+    set "ZCODE_SOURCE=!SKILLS_TMP!\zcode-source"
+    if not exist "!ZCODE_DIR!\cli" mkdir "!ZCODE_DIR!\cli" >nul 2>&1
+    if not exist "!ZCODE_COMMANDS_DIR!" mkdir "!ZCODE_COMMANDS_DIR!" >nul 2>&1
+    if not exist "!_CONFIG_DIR!" mkdir "!_CONFIG_DIR!" >nul 2>&1
+
+    set "ZCODE_ARGS=zcode-install --config "!ZCODE_CONFIG!" --binary "!INSTALL_PATH!""
+    if "!SKIP_SKILLS!"=="1" (
+        echo ZCode commands and plugin source skipped ^(!SKIP_SKILLS_SOURCE!^).
+    ) else (
+        if exist "!ZCODE_SOURCE!\commands" (
+            set "ZCODE_ARGS=!ZCODE_ARGS! --commands-source "!ZCODE_SOURCE!\commands" --commands-dest "!ZCODE_COMMANDS_DIR!""
+        ) else (
+            echo ZCode commands are not in this checkout; skipped the command files.
+        )
+        if exist "!ZCODE_SOURCE!" (
+            set "ZCODE_ARGS=!ZCODE_ARGS! --plugin-source "!ZCODE_SOURCE!" --plugin-dest "!ZCODE_PLUGIN_DIR!""
+        )
+    )
+
+    "!INSTALL_PATH!" !ZCODE_ARGS!
+    if !ERRORLEVEL! neq 0 (
+        echo ZCode setup did not complete; see the message above. !ZCODE_CONFIG! was left as it was.
+    )
+    )
+)
+
 rmdir /s /q "!SKILLS_TMP!" >nul 2>&1
 
 if "!CHECKOUT_FAILED!"=="1" (
@@ -1736,7 +1963,7 @@ if !ERRORLEVEL! equ 0 call :UpdateOmpExtension
 REM --- Gemini CLI support (only if Gemini is installed) ---
 REM HONEST three-state reporting (#1178): detected-but-skipped is its own
 REM state. A Gemini opt-out leaves ~/.gemini entirely untouched.
-if exist "%USERPROFILE%\.gemini" if "!SKIP_GEMINI!"=="1" (
+if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="1" (
     echo.
     echo Gemini: detected, skipped ^(!SKIP_GEMINI_SOURCE!^).
     if exist "%USERPROFILE%\.gemini\settings.json" (
@@ -1744,7 +1971,7 @@ if exist "%USERPROFILE%\.gemini" if "!SKIP_GEMINI!"=="1" (
         if !ERRORLEVEL! equ 0 echo An existing Gemini integration at %USERPROFILE%\.gemini\settings.json was left untouched.
     )
 )
-if exist "%USERPROFILE%\.gemini" if "!SKIP_GEMINI!"=="0" (
+if "!GEMINI_AVAILABLE!"=="1" if "!SKIP_GEMINI!"=="0" (
     REM Install policy file
     if not exist "%USERPROFILE%\.gemini\policies" mkdir "%USERPROFILE%\.gemini\policies"
     (
@@ -1918,6 +2145,9 @@ echo.
 echo Test the install:
 echo   echo {"tool_input":{"plan":"# Test Plan\\n\\nHello world"}} ^| plannotator
 echo.
+REM The Claude Code lines print only when Claude Code was found or its skills
+REM were already there. Otherwise one line says how a later app gets set up.
+if "!CLAUDE_AVAILABLE!"=="0" if "!INSTALL_CLAUDE_SKILLS!"=="0" goto closing_no_claude
 if "!CLAUDE_PLUGIN_STATE!"=="updated" (
     echo The Claude Code plugin was updated. Restart Claude Code to load it.
 ) else if "!CLAUDE_PLUGIN_STATE!"=="current" (
@@ -1949,6 +2179,10 @@ if "!SKIP_SKILLS!"=="1" (
 ) else (
     echo The /plannotator-review, /plannotator-annotate, and /plannotator-last skills are ready to use!
 )
+goto closing_claude_done
+:closing_no_claude
+echo Install an app later? The next Plannotator update sets it up, or run this installer again.
+:closing_claude_done
 if "!SKIP_SKILLS!"=="0" if not "!EXTRAS_CHOICE!"=="yes" (
     echo.
     echo Optional skills ^(compound planning, setup-goal, visual explainer^):
@@ -1998,6 +2232,41 @@ REM of these flags writes an empty set, which is how a manual re-run with no
 REM flags goes back to defaults. Best effort: a failed write never fails the
 REM install.
 REM ======================================================================
+:DirHasOtherThan
+REM %1 a folder; %2 one more name to ignore besides skills and .DS_Store
+REM ^(optional^). Sets DIR_HAS_OTHER=1 when the folder holds anything else:
+REM a folder that holds just skills\ was made by an outside skills installer,
+REM not by the app itself.
+set "DIR_HAS_OTHER=0"
+if not exist "%~1\" goto :eof
+for /f "delims=" %%E in ('dir /b /a "%~1" 2^>nul') do (
+    if /i not "%%E"=="skills" if /i not "%%E"==".DS_Store" if /i not "%%E"=="%~2" set "DIR_HAS_OTHER=1"
+)
+goto :eof
+
+:AppHomeFound
+REM %1 an agent's home folder ^(Gemini, Kiro, Vibe^). Sets APP_HOME_FOUND=1
+REM when it exists and is not just a skills\ folder.
+set "APP_HOME_FOUND=0"
+if not exist "%~1\" goto :eof
+if not exist "%~1\skills" (
+    set "APP_HOME_FOUND=1"
+    goto :eof
+)
+call :DirHasOtherThan "%~1"
+set "APP_HOME_FOUND=!DIR_HAS_OTHER!"
+goto :eof
+
+:HasPlannotatorSkills
+REM %1 a skill folder. Sets HAS_PLANNOTATOR_SKILLS=1 when it already holds a
+REM copy of Plannotator's skills: that folder keeps being updated, even when
+REM its app is not found any more. Nothing is ever deleted.
+set "HAS_PLANNOTATOR_SKILLS=0"
+for %%S in (plannotator-review plannotator-annotate plannotator-last plannotator-inbox plannotator) do (
+    if exist "%~1\%%S\SKILL.md" set "HAS_PLANNOTATOR_SKILLS=1"
+)
+goto :eof
+
 :InstallDiagramSkill
 setlocal EnableDelayedExpansion
 set "SRC=apps\skills\core\diagram"
@@ -2025,6 +2294,7 @@ if "!SKIP_KIRO_FLAG!"=="1" call :AddInstallFlag skip-kiro
 if "!SKIP_VIBE_FLAG!"=="1" call :AddInstallFlag skip-vibe
 if "!SKIP_OPENCODE_FLAG!"=="1" call :AddInstallFlag skip-opencode
 if "!SKIP_QWEN_FLAG!"=="1" call :AddInstallFlag skip-qwen
+if "!SKIP_ZCODE_FLAG!"=="1" call :AddInstallFlag skip-zcode
 if "!SKIP_SKILLS_FLAG!"=="1" call :AddInstallFlag skip-skills
 if "!SKIP_CLAUDE_PLUGIN_FLAG!"=="1" call :AddInstallFlag skip-claude-plugin
 if not exist "!_CONFIG_DIR!" mkdir "!_CONFIG_DIR!" >nul 2>&1
@@ -2537,30 +2807,6 @@ echo   set PATH=%%PATH%%;!INSTALL_DIR!
 :PathAdviceTail
 echo.
 echo To uninstall later: plannotator uninstall
-goto :eof
-
-REM ======================================================================
-REM Optional annotate agent terminal runtime install. Non-fatal: Plannotator
-REM remains installed if Node/npm or npm install is unavailable.
-REM ======================================================================
-:InstallAgentTerminalRuntime
-if /i "!PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL!"=="1" (
-    echo Skipping agent terminal runtime install ^(PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set^)
-    goto :eof
-)
-if /i "!PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL!"=="true" (
-    echo Skipping agent terminal runtime install ^(PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set^)
-    goto :eof
-)
-if /i "!PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL!"=="yes" (
-    echo Skipping agent terminal runtime install ^(PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set^)
-    goto :eof
-)
-
-"!INSTALL_PATH!" install-runtime agent-terminal
-if !ERRORLEVEL! neq 0 (
-    echo Skipping agent terminal runtime install ^(plannotator install-runtime failed^)
-)
 goto :eof
 
 REM ======================================================================

@@ -114,3 +114,14 @@ dialog.ib-dlg.ib-cmb { width: min(560px, calc(100vw - 32px)); }
 @media (max-width: 767px) { .ib-cmb-words { font-size: 16px; } }
 /* A row in a Combine still waiting for its new thread (InboxList.tsx `countWords`). */
 .pn-inbox .ib-combining { color: var(--primary); }
+
+/* Group results: exceptions first. Even a very long title can be used to tell similar threads apart. */
+.ib-group-results { margin-top: 14px; max-height: 50dvh; overflow-y: auto; overscroll-behavior: contain; }
+.ib-group-results button { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px; width: 100%; min-height: 48px; padding: 9px 8px; border: none; border-radius: 8px; background: none; color: inherit; font: inherit; text-align: left; overflow-wrap: anywhere; cursor: pointer; content-visibility: auto; contain-intrinsic-block-size: auto 56px; }
+.ib-group-results b { font-weight: 500; }
+.ib-group-results small { grid-column: 1; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-group-results span { grid-column: 1 / -1; margin-top: 2px; font-size: var(--ib-fs-13, 13px); }
+.ib-group-results :is([data-outcome="sent"], [data-outcome="stopped"]) span { grid-area: 1 / 2 / 3; align-self: center; color: var(--muted-foreground); }
+.ib-group-results :is([data-outcome="failed"], [data-outcome="offline"]) span { color: var(--destructive); }
+.ib-group-results button:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+@media (hover: hover) { .ib-group-results button:hover { background: var(--ib-hover); } }

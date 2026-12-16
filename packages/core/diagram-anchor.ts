@@ -42,7 +42,11 @@ export type DiagramFamily =
   | 'other'
   // A Graphviz graph: the id is the DOT node name.
   | 'graphviz'
-  | 'plannotator-diagram';
+  | 'plannotator-diagram'
+  // An Excalidraw drawing (a `.excalidraw` file): the id is the element's
+  // own id in the file, the label its words (a shape's bound text, an
+  // arrow's label, else its two ends' words).
+  | 'excalidraw';
 
 /** `diagram` is the WHOLE diagram: no id, the label is the diagram's first
  * source line and `sourceLine` is the fence's full range. It is what a click
@@ -79,8 +83,9 @@ export interface DiagramAnchor extends DiagramTarget {
   readonly sourceLine: readonly [number, number] | null;
 }
 
-/** The diagram kinds the renderer slot knows. */
-export type DiagramKind = 'mermaid' | 'graphviz';
+/** The diagram kinds the renderer slot knows. `excalidraw` draws only where
+ * a host registered its drawing (`@plannotator/ui/utils/excalidraw`). */
+export type DiagramKind = 'mermaid' | 'graphviz' | 'excalidraw';
 
 const FAMILIES: ReadonlySet<string> = new Set<DiagramFamily>([
   'flowchart',
@@ -92,6 +97,7 @@ const FAMILIES: ReadonlySet<string> = new Set<DiagramFamily>([
   'other',
   'graphviz',
   'plannotator-diagram',
+  'excalidraw',
 ]);
 const KINDS: ReadonlySet<string> = new Set<DiagramTargetKind>(['node', 'edge', 'cluster', 'diagram']);
 

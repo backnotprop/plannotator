@@ -8,7 +8,7 @@
  * that match no spec today are fine: a rule may name a spec a pending PR adds.
  *
  * The slice is a net under a PR, not the proof: the whole suite still runs on
- * main every two hours (inbox-e2e.yml), and its blame job names the merge
+ * main in the heavy run (heavy.yml), and e2e-blame.yml names the merge
  * that turned main red. Keep rules short and by name where the specs are
  * named by area; never list one spec per source file here.
  */
@@ -50,11 +50,17 @@ export const SLICE_NO_BROWSER: { paths: string[]; why: string }[] = [
  */
 export const SLICE_SMOKE: Record<string, string[]> = {
   inbox: ['inbox-order.spec.ts', 'inbox-thread-foot.spec.ts', 'inbox-new-message.spec.ts'],
+  // Code review inside the Inbox renders the shared review parts (DecisionControl, the diff, the file tree) in a
+  // window of its own: #4878 changed DecisionControl and broke this spec while the other smoke sets passed.
+  inboxReview: ['inbox-code-review.spec.ts'],
   review: ['review-file-list-stays-put.spec.ts', 'review-sidebar.spec.ts'],
   annotate: ['annotate-send-failure.spec.ts', 'config-file-render.spec.ts'],
   plan: ['plan-linked-doc-drafts.spec.ts', 'plan-lazy-chunk-failure.spec.ts'],
 };
 const ALL_APPS = Object.keys(SLICE_SMOKE);
+
+/** The shared UI every surface renders: its components, hooks and themes. A change there runs one smoke set per surface, closer rules or not. */
+export const SHARED_UI_PATHS = ['packages/ui/components/**', 'packages/ui/hooks/**', 'packages/ui/themes/**', 'packages/ui/*.css'];
 
 /** A changed tests/e2e helper imported by more specs than this counts as shared harness: the smoke sets, not every importer. */
 export const SLICE_HELPER_FANOUT = 25;
@@ -265,6 +271,11 @@ export const SLICE_RULES: SliceRule[] = [
   { name: 'Inbox: Ask window', stopgap: true, paths: ['packages/inbox/ask/**', 'packages/server/inbox-ask*'], specs: ['inbox-ask-window.spec.ts', 'inbox-reask.spec.ts'] },
   { name: 'Inbox: search', stopgap: true, paths: ['packages/inbox/search/**'], specs: ['inbox-search*.spec.ts', 'inbox-feedback-search*.spec.ts'] },
   {
+    name: 'Inbox: swarm',
+    paths: ['packages/inbox/swarm/**', 'packages/server/inbox-swarm*', 'packages/shared/inbox/swarm*', 'packages/core/inbox-swarm*', 'packages/core/swarm-skill*'],
+    specs: ['inbox-swarm*.spec.ts'],
+  },
+  {
     // Every Inbox spec reads the store and the server; these are the short ones that walk a message's life
     // (an agent writes through `plannotator inbox mcp`, the window shows, reads, archives, acks, replies, restarts).
     name: 'Inbox: the store, the server and the agents\' write path',
@@ -283,6 +294,9 @@ export const SLICE_RULES: SliceRule[] = [
       'inbox-undelivered.spec.ts',
     ],
   },
+
+  // --- Shared UI: one smoke set per surface, also when a closer rule matched (a question card change still runs them) ---
+  { name: 'shared UI (every surface renders it)', paths: SHARED_UI_PATHS, smoke: ALL_APPS },
 
   // --- Shared code: the smoke sets, for a path no rule above matched ---
   {

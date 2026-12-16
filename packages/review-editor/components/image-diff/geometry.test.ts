@@ -75,6 +75,14 @@ describe('stageLayout keeps both images registered', () => {
     expect(icons.new).toEqual({ width: 64, height: 64 });
   });
 
+  for (const dpr of [1, 2]) {
+    test(`fit keeps a tiny before image visible beside a much larger replacement at dpr ${dpr}`, () => {
+      const layout = stageLayout({ old: { width: 4, height: 4 }, new: { width: 4096, height: 4096 }, available: { width: 390, height: 480 }, zoom: 'fit', dpr });
+      expect(layout.old).toEqual({ width: 1 / dpr, height: 1 / dpr });
+      expect(layout.new).toEqual({ width: 390, height: 390 });
+    });
+  }
+
   test('Actual size is 100% for every kind', () => {
     const layout = stageLayout({ old: { width: 64, height: 64 }, new: { width: 64, height: 64 }, available: { width: 900, height: 640 }, zoom: 'actual', dpr: 2 });
     expect(layout.stage).toEqual({ width: 64, height: 64 });

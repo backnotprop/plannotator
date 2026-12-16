@@ -16,6 +16,7 @@
     "./GuideGlobalComments": "./GuideGlobalComments.tsx",
     "./GuideFileCard": "./GuideFileCard.tsx",
     "./GuideViewportManager": "./GuideViewportManager.tsx",
+    "./pagePlace": "./pagePlace.ts",
     "./GuideSkeleton": "./GuideSkeleton.tsx",
     "./GuideViewer": "./GuideViewer.tsx",
     "./FileKindIcon": "./FileKindIcon.tsx"

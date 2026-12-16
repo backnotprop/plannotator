@@ -165,7 +165,7 @@ export function parseSessionBridgeModes(value: string | undefined | null): { tur
 /**
  * Read (and REMOVE) the pull-bridge config a host put in the environment, so
  * the token is not inherited by anything this process spawns later (agent
- * jobs, the agent terminal). Returns undefined when absent or malformed.
+ * jobs). Returns undefined when absent or malformed.
  */
 export function takePullSessionBridgeConfig(env: Record<string, string | undefined>): PullSessionBridgeConfig | undefined {
 	const token = env[SESSION_BRIDGE_TOKEN_ENV]?.trim();

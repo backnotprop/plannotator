@@ -105,7 +105,7 @@ function draw(project: string | null = null) {
     onView: () => {},
     onMove: async () => null,
     onChanged: (changed) => {
-      if (changed) props.model = { ...props.model!, cards: [...props.model!.cards.filter((c) => c.id !== changed.id), changed] };
+      for (const card of changed === undefined ? [] : Array.isArray(changed) ? changed : [changed]) props.model = { ...props.model!, cards: [...props.model!.cards.filter((c) => c.id !== card.id), card] };
       redraw();
     },
     onProject: (project) => {

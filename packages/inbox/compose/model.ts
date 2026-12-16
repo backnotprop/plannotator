@@ -6,7 +6,7 @@
 
 import { parseInboxGitUrl } from '@plannotator/core/inbox-git-url';
 import { derivePersonThreadSubject, suggestPersonThreadName } from '@plannotator/core/inbox-questions';
-import { checkInboxThreadName, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
+import { checkInboxThreadName, INBOX_ASSISTANT_WAITING_HOST, INBOX_DRAFT_BODY_MAX, inboxHostName, type InboxComposeLaunch, type InboxComposeProject, type InboxComposeSession, type InboxLaunchAgent, type InboxLaunchHeld, type InboxDraft, type InboxDraftTo } from '@plannotator/core/inbox-types';
 import { INBOX_SCRATCH_PICK, inboxScratchSlug } from '@plannotator/core/inbox-scratch';
 import { inboxLaunchNotReadyWords, inboxMachineLaunchWords } from '@plannotator/core/inbox-launch-ready';
 import { whenTime } from '../format';
@@ -52,6 +52,15 @@ export function findTarget(projects: readonly InboxComposeProject[], session: st
 /** Whether a project group is the project the person is looking at (the list's filter, or the open thread's). */
 const isCurrent = (project: InboxComposeProject['project'], current: { id: string | null; root: string | null } | null): boolean =>
   !!current && ((current.id !== null && project.id === current.id) || (current.root !== null && project.root === current.root));
+
+/**
+ * A message about one project (a project icon's "Animate it", agents/AnimateIt.tsx): compose takes that project as the
+ * current one (To's order, where a new session starts, the line that says no agent is running), whatever the list or the
+ * open thread shows.
+ */
+export interface ComposeProjectRequest {
+  project?: { id: string; root: string | null; name: string } | null;
+}
 
 /**
  * The picker's groups: the session the person last sent to first (while it
@@ -118,7 +127,8 @@ export function pickerRows(shown: readonly ComposeGroup[], all: readonly Compose
  * A draft saved with nobody in To opens the same way as a plain one.
  */
 export function composeOpening(request: { draft?: Pick<InboxDraft, 'to'> | null; session?: string | null; start?: unknown; launch?: unknown }): { chosen: string | null; focus: 'to' | 'message' } {
-  const chosen = request.draft ? (request.draft.to?.session ?? null) : (request.session ?? null);
+  // A draft to the Inbox assistant names no session: it opens with the assistant picked (assistant/assistantStore.ts).
+  const chosen = request.draft ? (request.draft.to && request.draft.to.host !== INBOX_ASSISTANT_WAITING_HOST ? request.draft.to.session : null) : (request.session ?? null);
   // "+" on a project row (F3), and Agents' Add agent: To is filled, so the cursor starts in the message.
   return { chosen, focus: chosen || request.start || request.launch ? 'message' : 'to' };
 }
@@ -229,9 +239,11 @@ export interface ComposeSnapshot {
   board?: boolean;
   /** "Starts in" changed for this message (approval "new-message-starts-in"); absent counts as not changed. */
   startIn?: string | null;
+  /** New coordinator's chip is kept with the draft (`InboxDraft.coordinator`); absent counts as not. */
+  coordinator?: boolean;
 }
 
-export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
+export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 'thread_name' | 'board_request' | 'coordinator' | 'start_in' | 'start_place'> | null): ComposeSnapshot {
   return {
     body: draft?.body ?? '',
     session: draft?.to?.session ?? null,
@@ -239,6 +251,7 @@ export function draftSnapshot(draft: Pick<InboxDraft, 'body' | 'to' | 'files' | 
     threadName: draft?.thread_name ?? '',
     board: draft?.board_request === true,
     startIn: startInKeptKey(draft?.start_in ?? null, draft?.start_place ?? null),
+    coordinator: draft?.coordinator === true,
   };
 }
 
@@ -279,6 +292,7 @@ export function isDirty(now: ComposeSnapshot, saved: ComposeSnapshot, savedExist
     now.files.join('\n') !== saved.files.join('\n') ||
     (now.threadName ?? '').trim() !== (saved.threadName ?? '').trim() ||
     (now.board === true) !== (saved.board === true) ||
+    (now.coordinator === true) !== (saved.coordinator === true) ||
     (now.startIn ?? null) !== (saved.startIn ?? null)
   );
 }

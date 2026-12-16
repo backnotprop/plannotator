@@ -9,6 +9,8 @@
  * - Markdown/plain docs: .md .mdx .txt
  * - Config/data formats: .yaml .yml .json .jsonc .json5 .toml .ini .cfg
  *   .conf .properties .csv .tsv .log .xml .env.example
+ * - LaTeX sources: .tex .sty .bib (shown as highlighted source, like config
+ *   files; `.cls` is left out: Apex and VBA class files share it)
  * - Diagram sources: .mmd .mermaid (Mermaid) and .dot .gv (Graphviz)
  * - AsciiDoc: .adoc .asciidoc
  *
@@ -74,11 +76,11 @@
 
 /** Built-in plain-text extension pattern (no leading anchor, no trailing `$`). */
 const BUILTIN_TEXT_PATTERN =
-	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml)|\.env\.example)`;
+	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)`;
 
 /** Built-in plain-text + raw-HTML extension pattern. */
 const BUILTIN_DOC_PATTERN =
-	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|html?|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml)|\.env\.example)`;
+	String.raw`(?:\.(?:mdx?|txt|adoc|asciidoc|mmd|mermaid|dot|gv|html?|ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)`;
 
 /** Which diagram engine a diagram-source extension belongs to. */
 export type DiagramRenderKind = "mermaid" | "graphviz" | "plannotator-diagram";
@@ -130,8 +132,8 @@ export type DocumentRenderKind = DiagramRenderKind | "asciidoc" | "code";
 
 const ASCIIDOC_FILE_RE = /\.(?:adoc|asciidoc)$/i;
 
-/** Config and data files shown as their own text: one code block, never markdown. */
-const CODE_DOCUMENT_RE = /(?:\.(?:ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml)|\.env\.example)$/i;
+/** Config and data files, and LaTeX sources, shown as their own text: one code block, never markdown. */
+const CODE_DOCUMENT_RE = /(?:\.(?:ya?ml|jsonc?|json5|toml|ini|cfg|conf|properties|csv|tsv|log|xml|tex|sty|bib)|\.env\.example)$/i;
 
 /** A `.env` file that may hold secrets: `.env` or `.env.<anything>`, but not the `.env.example` template. */
 const SECRET_ENV_RE = /(?:^|[\\/])\.env(?:\.[^\\/]+)?$/i;
@@ -163,6 +165,8 @@ const CODE_DOCUMENT_LANGUAGES: ReadonlyArray<readonly [RegExp, string]> = [
 	[/\.csv$/i, "csv"],
 	[/\.tsv$/i, "tsv"],
 	[/\.log$/i, "log"],
+	[/\.(?:tex|sty)$/i, "latex"],
+	[/\.bib$/i, "bibtex"],
 	[/\.env\.example$/i, "dotenv"],
 	[SECRET_ENV_RE, "dotenv"],
 ];
@@ -345,7 +349,7 @@ export function isExtraMarkdownPath(input: string, extra: readonly string[] = []
  * keep in sync with the patterns above.
  */
 export const ANNOTATABLE_EXTENSIONS_HINT =
-	".md, .mdx, .txt, .adoc, .asciidoc, .html, .htm, .mmd, .mermaid, .dot, .gv, .yaml, .yml, .json, .jsonc, .json5, .toml, .ini, .cfg, .conf, .properties, .csv, .tsv, .log, .xml, .env.example";
+	".md, .mdx, .txt, .adoc, .asciidoc, .html, .htm, .mmd, .mermaid, .dot, .gv, .yaml, .yml, .json, .jsonc, .json5, .toml, .ini, .cfg, .conf, .properties, .csv, .tsv, .log, .xml, .tex, .sty, .bib, .env.example";
 
 /** The accepted-set hint with any configured extra extensions appended. */
 export function buildAnnotatableExtensionsHint(extra: readonly string[] = []): string {

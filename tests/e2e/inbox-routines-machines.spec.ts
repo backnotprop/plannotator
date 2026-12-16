@@ -163,16 +163,17 @@ test('1. Settings → Capabilities is one set: no group per computer, and a flip
   for (const w of windows) await w.on.goto(`${w.m.url}#settings/capabilities`);
   const checklist = (on: Page) => on.locator('[data-settings-steps] [role="switch"]');
   for (const w of windows) {
-    await expect(checklist(w.on)).toHaveAttribute('aria-checked', 'false', { timeout: 20_000 });
+    // On for everybody (2026-12-04): never set on either computer, so on on both.
+    await expect(checklist(w.on)).toHaveAttribute('aria-checked', 'true', { timeout: 20_000 });
     // The groups of each linked computer's switches are gone.
     await expect(w.on.locator('[data-settings-linked-capabilities]')).toHaveCount(0);
   }
   // Each flip on one window shows on the other's without a reload: light and dark, desktop and phone.
   const looks = [
-    { look: 'desktop-light', from: 0, on: true, colorScheme: 'light', width: 1440, height: 900 },
-    { look: 'desktop-dark', from: 1, on: false, colorScheme: 'dark', width: 1440, height: 900 },
-    { look: 'phone-light', from: 1, on: true, colorScheme: 'light', width: 390, height: 844 },
-    { look: 'phone-dark', from: 0, on: false, colorScheme: 'dark', width: 390, height: 844 },
+    { look: 'desktop-light', from: 0, on: false, colorScheme: 'light', width: 1440, height: 900 },
+    { look: 'desktop-dark', from: 1, on: true, colorScheme: 'dark', width: 1440, height: 900 },
+    { look: 'phone-light', from: 1, on: false, colorScheme: 'light', width: 390, height: 844 },
+    { look: 'phone-dark', from: 0, on: true, colorScheme: 'dark', width: 390, height: 844 },
   ] as const;
   for (const look of looks) {
     for (const w of windows) {

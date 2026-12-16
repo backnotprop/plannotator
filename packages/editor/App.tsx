@@ -40,7 +40,7 @@ import { documentRendersHtml, htmlAssetRouteFromDocument, resolveHtmlLinkIntent 
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 import { LINK_WAITS_FOR_DRAFT_TITLE, linkWaitsForDraftDescription, typedCommentDraft } from './htmlLinkDraftGuard';
 import { createPortal } from 'react-dom';
-import { annotateFileFeedback, annotateMessageFeedback, wrapFeedbackForClipboard, type AnnotateFeedbackTemplates } from '@plannotator/shared/feedback-templates';
+import { wrapFeedbackForClipboard, type AnnotateFeedbackTemplates } from '@plannotator/shared/feedback-templates';
 import { parseMarkdownToBlocks, exportAnnotations, exportLinkedDocAnnotations, exportEditorAnnotations, exportCodeFileAnnotations, exportMessageAnnotations, formatDraftAnnotationsForAsk, extractFrontmatter, wrapFeedbackForAgent, Frontmatter, type LinkedDocAnnotationEntry, type MessageAnnotationEntry } from '@plannotator/ui/utils/parser';
 import { primeSkillCatalog, primeSkillContentsForExport } from '@plannotator/ui/utils/skillCatalog';
 import { Viewer, ViewerHandle } from '@plannotator/ui/components/Viewer';
@@ -102,7 +102,6 @@ import { ServerSessionReplacedBanner } from '@plannotator/ui/components/ServerSe
 import { getPlanSaveSettings } from '@plannotator/ui/utils/planSave';
 import {
   isSessionBridgeProvider,
-  type AIProviderOption,
 } from '@plannotator/ui/utils/aiProvider';
 import type { SessionAskAction } from '@plannotator/ui/components/ai/SessionAskNotice';
 import { useAIProviderConfig } from '@plannotator/ui/hooks/useAIProviderConfig';
@@ -140,9 +139,10 @@ import {
   agentToolOfferHostOf,
   markAgentToolAnnouncementSeen,
 } from '@plannotator/ui/utils/agentToolAnnouncement';
+import { shareFirstRunSeen } from '@plannotator/ui/utils/firstRunSeen';
 import { useAgentToolSetting } from '@plannotator/ui/hooks/useAgentToolSetting';
 import { useLatchedTrue } from '@plannotator/ui/hooks/useLatchedTrue';
-import { buildDefaultPrompt, draftAnnotationsToSend, useAIChat } from '@plannotator/ui/hooks/useAIChat';
+import { useAIChat } from '@plannotator/ui/hooks/useAIChat';
 import { askScopeFromContext as askScopeFromContextFor } from './askScope';
 import { getPlanMaxWidth, type UIPreferences } from '@plannotator/ui/utils/uiPreferences';
 import { goalSetupMaxWidth } from './goalSetupWidth';
@@ -226,7 +226,6 @@ import {
   type SourceSaveCapability,
   type SourceSaveResponse,
 } from '@plannotator/shared/source-save';
-import type { AgentTerminalCapability } from '@plannotator/shared/agent-terminal';
 import { observeActionsLabelMode } from './actionsLabelMode';
 // Demo content toggle. Default: the original Real-time Collaboration plan.
 // Opt-in diff-engine stress test: `VITE_DIFF_DEMO=1 bun run dev:hook` swaps
@@ -237,11 +236,9 @@ import { DIFF_DEMO_PLAN_CONTENT } from './demoPlanDiffDemo';
 import { canUseAnnotateWideMode, parseAnnotateOpenView, resolveAnnotateOpenView, resolveFocusShortcutAction, resolveWideModeExitLayout, type AnnotateOpenView, type WideModeLayoutSnapshot, type WideModeType } from '@plannotator/ui/utils/wideMode';
 import { modKey } from '@plannotator/ui/utils/platform';
 import {
-  annotateSidebarShortcuts,
   useAnnotateSidebarShortcuts,
   useAnnotationModeShortcuts,
   useDocumentViewShortcuts,
-  useDoubleTapShortcuts,
   useHtmlAnnotateShortcuts,
   useHistoryShortcuts,
 } from '@plannotator/ui/shortcuts';
@@ -310,26 +307,6 @@ import {
   toggleCompactPlanNavigator,
   type CompactPlanSurface,
 } from './compactPlanSurface';
-import {
-  AnnotateAgentTerminalPanel,
-  type AnnotateAgentTerminalPanelHandle,
-} from './components/AnnotateAgentTerminalPanel';
-import {
-  saveAnnotateAgentTerminalSide,
-  type AnnotateAgentTerminalSide,
-} from '@plannotator/ui/utils/annotateAgentTerminal';
-import {
-  AGENT_TERMINAL_LG_BREAKPOINT,
-  getAgentTerminalLayout,
-} from './agentTerminalLayout';
-import {
-  buildAgentTerminalDeliveryRecord,
-  buildTerminalAskPrompt,
-  isMatchingAgentTerminalDelivery,
-  shouldSendAgentTerminalFeedback,
-  type AgentTerminalDeliveryRecord,
-  type AnnotateFeedbackTarget,
-} from './agentTerminalIntegration';
 import { resolveDocumentAreaClassName } from './documentAreaLayout';
 import { askAIAnnotationParams } from './askAIDrafts';
 import {
@@ -389,6 +366,7 @@ import {
 import { pickRestoredSingleFileDraftToDisplay } from './draftRestoreSelection';
 import { scrollableEditSurface } from './editScroll';
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { flushToolbarCounts } from '@plannotator/ui/utils/usageCount';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 // Plannotator's own plan review and annotate: the selection toolbar's Copy
@@ -396,7 +374,8 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 // (clear of iOS's edit menu), inside the screen, with thumb-sized buttons;
 // @plannotator/ui hosts keep both unchanged unless they opt in.
 // A click on a #12 or a pasted PR / issue URL in the text opens its card pinned (utils/refCardClick).
-configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, refCardClick: true });
+// The hidden `?touch-select=new|today` switch (off by default) is read here too (utils/touchSelectionSwitch).
+configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, touchSelectionAddressSwitch: true, refCardClick: true });
 
 type NoteAutoSaveResults = {
   obsidian?: boolean;
@@ -531,6 +510,9 @@ type DocumentHistoryAction =
 
 const itemId = (item: { id: string }): string => item.id;
 
+
+/** How long the first Edit's scroll restore waits for an editor that loads on first use (the share portal). */
+const EDITOR_ARRIVAL_WAIT_MS = 15_000;
 
 /** Hint shown following the cursor while hovering a sidebar/panel resize handle. */
 const RESIZE_HANDLE_TOOLTIP = 'Click to close · Drag to resize';
@@ -721,9 +703,11 @@ const App: React.FC = () => {
   const [autoUpdateNotice, setAutoUpdateNotice] = useState<AutoUpdateNotice | undefined>();
   const [autoUpdateSetting, setAutoUpdateSetting] = useState<{ env?: boolean } | undefined>();
   useEffect(() => {
-    if (!autoUpdateNotice || !claimAutoUpdateNotice(autoUpdateNotice)) return;
+    if (!autoUpdateNotice) return;
     const { title, description } = describeAutoUpdateNotice(autoUpdateNotice);
     const t = setTimeout(() => {
+      // Claimed as it shows: a page closed before then has not seen it.
+      if (!claimAutoUpdateNotice(autoUpdateNotice)) return;
       toast(title, {
         description,
         duration: autoUpdateNotice.kind === 'failed' ? 10000 : 6000,
@@ -751,7 +735,6 @@ const App: React.FC = () => {
   const [editorDirty, setEditorDirty] = useState(false);
   // True while the open editor buffer differs from the as-submitted baseline.
   const [editorDiffersFromBaseline, setEditorDiffersFromBaseline] = useState(false);
-  const [agentFeedbackRevision, setAgentFeedbackRevision] = useState(0);
   // Two-step guard for the "Cancel" (discard edits + exit) action.
   const [confirmCancelEdits, setConfirmCancelEdits] = useState(false);
   const originalMarkdownRef = useRef<string | null>(null);
@@ -865,19 +848,6 @@ const App: React.FC = () => {
   // `plannotator annotate --title` (#2289): the tab and the header name this instead.
   const [sessionTitle, setSessionTitle] = useState<string | null>(null);
   const [projectRoot, setProjectRoot] = useState<string | null>(null);
-  const [agentTerminalCapability, setAgentTerminalCapability] = useState<AgentTerminalCapability | null>(null);
-  const [isAgentTerminalOpen, setIsAgentTerminalOpen] = useState(false);
-  // Durable placement preference (server config > cookie > 'left'). Read through
-  // ConfigStore rather than component state so the Settings dialog's copy of the
-  // Position control and the terminal's own popover stay in step.
-  const agentTerminalSide = useConfigValue('agentTerminalSide');
-  const [isAgentTerminalRunning, setIsAgentTerminalRunning] = useState(false);
-  const [isAgentTerminalReady, setIsAgentTerminalReady] = useState(false);
-  const [agentTerminalSessionId, setAgentTerminalSessionId] = useState<number | null>(null);
-  const [agentTerminalDelivery, setAgentTerminalDeliveryState] = useState<AgentTerminalDeliveryRecord | null>(null);
-  const agentTerminalDeliveryRef = useRef<AgentTerminalDeliveryRecord | null>(null);
-  const agentTerminalSessionSeqRef = useRef(0);
-  const agentTerminalRef = useRef<AnnotateAgentTerminalPanelHandle>(null);
   const [wideModeType, setWideModeType] = useState<WideModeType | null>(null);
   const wideModeSnapshotRef = useRef<WideModeLayoutSnapshot | null>(null);
   // config.json `annotateView`: the view an annotate session opens in. Decided
@@ -940,6 +910,7 @@ const App: React.FC = () => {
     prompt: lookAndFeelPrompt,
     open: showLookAndFeelAnnouncement,
     dismiss: dismissLookAndFeelAnnouncement,
+    takeSavedLook,
   } = usePlanLookDialog(gridEnabled);
   // One-time terminal-tools announcement (Plannotator TUI + Herdr Annotate),
   // shared with the code review editor through one cookie. Latched at mount:
@@ -965,8 +936,12 @@ const App: React.FC = () => {
     agentToolAnnouncementPendingThisLoad,
   );
   const isMobile = useIsMobile();
-  const isBelowAgentTerminalBreakpoint = useIsMobile(AGENT_TERMINAL_LG_BREAKPOINT);
+  const isBelowDesktopSidebarBreakpoint = useIsMobile(1024);
   const isCompactTouchLayout = useCompactTouchLayout();
+  // The desktop rail is `lg`-only (SidebarContainer), so a narrow window with
+  // a mouse has no rail. The compact navigator (Contents, Files, ...) stands in
+  // there, opened from the collapsed tab flags; the rest stays the desktop shell.
+  const usesCompactNavigator = isCompactTouchLayout || isBelowDesktopSidebarBreakpoint;
   const usesDocumentScroll = isCompactTouchLayout;
   const effectiveEditorMode: EditorMode = isCompactTouchLayout ? 'selection' : editorMode;
   const effectiveInputMethod = isCompactTouchLayout ? compactInputMethod : inputMethod;
@@ -976,7 +951,7 @@ const App: React.FC = () => {
   const navigationScrollPositions = useRef(new Map<string, number>());
   const [compactPendingFilePath, setCompactPendingFilePath] = useState<string | null>(null);
   const compactPendingFileRef = useRef<string | null>(null);
-  const isCompactNavigatorOpen = isCompactTouchLayout && compactPlanSurface.type === 'navigator';
+  const isCompactNavigatorOpen = usesCompactNavigator && compactPlanSurface.type === 'navigator';
   const isCompactFilesSurfaceOpen =
     isCompactNavigatorOpen && compactPlanSurface.type === 'navigator' && compactPlanSurface.tab === 'files';
   const isCompactContentsSurfaceOpen =
@@ -989,57 +964,29 @@ const App: React.FC = () => {
     selector: navigatorSelector,
     onClose: () => closeCompactNavigator(),
   });
-  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, isCompactTouchLayout);
+  const navigatorPresence = usePanelPresence(isCompactNavigatorOpen, usesCompactNavigator);
   const annotationsPresence = usePanelPresence(isCompactAnnotationsOpen, isCompactTouchLayout);
   const aiPresence = usePanelPresence(isCompactAIOpen, isCompactTouchLayout);
   usePanelScrollLock(isCompactTouchLayout && (
     navigatorPresence.present || annotationsPresence.present || aiPresence.present || isCompactReviewOpen
   ));
-  const effectivePanelOpen = shouldPresentDesktopPlanPanel(isCompactTouchLayout, isPanelOpen);
-
-  // Resolved high, not at render time, because `isRightPanelVisible` is what
-  // decides whether the right-hand annotations/AI surface is actually on screen
-  // — and consumers of that fact (notably the Ask AI model-discovery effect)
-  // read it well before the JSX. Computing it late let those consumers fall
-  // back to `effectivePanelOpen`, which stays true under a right-docked
-  // terminal and so reported an invisible surface as open.
-  const showAgentTerminalControls =
-    annotateMode &&
-    annotateSource !== 'message' &&
-    agentTerminalCapability !== null &&
-    !goalSetupMode;
-  const {
-    shouldRender: shouldRenderAgentTerminal,
-    isVisible: isAgentTerminalVisible,
-    isLeftVisible: isLeftAgentTerminalVisible,
-    showOnLeft: showAgentTerminalOnLeft,
-    showOnRight: showAgentTerminalOnRight,
-    isRightPanelVisible,
-    dockClassName: agentTerminalDockClassName,
-    placement: agentTerminalPlacement,
-  } = getAgentTerminalLayout({
-    showControls: showAgentTerminalControls,
-    isOpen: isAgentTerminalOpen,
-    isRunning: isAgentTerminalRunning,
-    isWideMode: wideModeType !== null,
-    isBelowBreakpoint: isBelowAgentTerminalBreakpoint,
-    side: agentTerminalSide,
-    isRightPanelOpen: effectivePanelOpen,
-  });
+  const isRightPanelVisible = shouldPresentDesktopPlanPanel(isCompactTouchLayout, isPanelOpen);
 
   // Compact interactions never write into the remembered desktop rail/panel
   // state. Crossing back to a fine-pointer workspace simply removes the
   // transient foreground surface and reveals the incumbent desktop layout.
   useEffect(() => {
     if (isCompactTouchLayout) return;
+    // Keep the session-only compact method ready to inherit the latest
+    // explicit desktop choice without letting compact changes write it back.
+    setCompactInputMethod(inputMethod);
+    // A narrow desktop window keeps its open navigator.
+    if (usesCompactNavigator) return;
     setCompactPlanSurface(COMPACT_PLAN_ARTIFACT);
     compactPlanSurfaceTriggerRef.current = null;
     compactPendingFileRef.current = null;
     setCompactPendingFilePath(null);
-    // Keep the session-only compact method ready to inherit the latest
-    // explicit desktop choice without letting compact changes write it back.
-    setCompactInputMethod(inputMethod);
-  }, [inputMethod, isCompactTouchLayout]);
+  }, [inputMethod, isCompactTouchLayout, usesCompactNavigator]);
   const viewerRef = useRef<ViewerHandle>(null);
   const historyContext = [
     annotateSource ?? 'plan',
@@ -1173,20 +1120,7 @@ const App: React.FC = () => {
     // Render-free drag: write the live width to a :root var the panel reads.
     apply: (w) => document.documentElement.style.setProperty('--toc-w', `${w}px`),
   });
-  const agentTerminalResize = useResizablePanel({
-    storageKey: 'plannotator-agent-terminal-width',
-    defaultWidth: 360,
-    minWidth: 280,
-    maxWidth: 640,
-    // The handle follows the edge the panel actually docks against, which for a
-    // 'hidden' preference opened for the session is the left fallback.
-    side: agentTerminalPlacement,
-    onSnapClose: () => hideAgentTerminal(),
-    // Single click on the handle (no drag) collapses it.
-    onClick: () => hideAgentTerminal(),
-    apply: (w) => document.documentElement.style.setProperty('--agent-terminal-w', `${w}px`),
-  });
-  const isResizing = panelResize.isDragging || tocResize.isDragging || agentTerminalResize.isDragging;
+  const isResizing = panelResize.isDragging || tocResize.isDragging;
 
   // Whether the document has any TOC-eligible headings (tocHeadings: levels 1
   // to 3, what the list shows). Drives the empty-doc auto-close behavior below — must
@@ -1223,7 +1157,7 @@ const App: React.FC = () => {
   }, [wideModeType, sidebar.close, sidebar.open]);
 
   const openSidebarTab = useCallback((tab: SidebarTab) => {
-    if (isCompactTouchLayout) {
+    if (usesCompactNavigator) {
       setCompactNavigatorTab(tab);
       setCompactPlanSurface(openCompactPlanNavigator(tab));
       return;
@@ -1233,10 +1167,10 @@ const App: React.FC = () => {
       return;
     }
     sidebar.open(tab);
-  }, [exitWideMode, isCompactTouchLayout, wideModeType, sidebar.open]);
+  }, [exitWideMode, usesCompactNavigator, wideModeType, sidebar.open]);
 
   const toggleSidebarTab = useCallback((tab: SidebarTab) => {
-    if (isCompactTouchLayout) {
+    if (usesCompactNavigator) {
       setCompactNavigatorTab(tab);
       setCompactPlanSurface((surface) => toggleCompactPlanNavigator(surface, tab));
       return;
@@ -1246,7 +1180,7 @@ const App: React.FC = () => {
       return;
     }
     sidebar.toggleTab(tab);
-  }, [exitWideMode, isCompactTouchLayout, wideModeType, sidebar.toggleTab]);
+  }, [exitWideMode, usesCompactNavigator, wideModeType, sidebar.toggleTab]);
 
   const closeCompactNavigator = useCallback((restoreFocus = true) => {
     setCompactPlanSurface(COMPACT_PLAN_ARTIFACT);
@@ -1280,38 +1214,6 @@ const App: React.FC = () => {
     }, 0);
   }, []);
 
-  const hideAgentTerminal = useCallback(() => {
-    setIsAgentTerminalOpen(false);
-  }, []);
-
-  /**
-   * RIGHT-SLOT INVARIANT (see also getAgentTerminalLayout in
-   * ./agentTerminalLayout, and the panel render site below).
-   *
-   * A right-docked Agent TUI and the annotations/AI panel compete for the same
-   * slot, and the coordination between them is deliberately ASYMMETRIC:
-   *
-   *  - Panel wins over terminal, destructively. Asking for annotations or Ask
-   *    AI is a request for that specific surface, so the terminal gives up the
-   *    slot: `isAgentTerminalOpen` goes false. Nothing is lost — a running
-   *    agent stays mounted off-layout, so reopening returns to the same
-   *    session rather than a fresh PTY.
-   *  - Terminal wins over panel, non-destructively. Opening the terminal only
-   *    suppresses the panel visually (`isRightPanelVisible`); `isPanelOpen`
-   *    and the selected tab are left alone, so dismissing the terminal
-   *    restores exactly the surface the user had.
-   *
-   * Making this symmetric (closing the panel outright when the terminal opens)
-   * was considered and rejected: the terminal is frequently a short detour
-   * from an annotation pass, and clearing the panel would make every detour
-   * cost the user their place. The asymmetry is the UX, not an oversight.
-   */
-  const replaceRightAgentTerminalWithPanel = useCallback((tab: 'annotations' | 'ai') => {
-    hideAgentTerminal();
-    setRightSidebarTab(tab);
-    setIsPanelOpen(true);
-  }, [hideAgentTerminal]);
-
   const handleAnnotationPanelToggle = useCallback(() => {
     if (isCompactTouchLayout) {
       openCompactPlanSurface('annotations');
@@ -1322,15 +1224,9 @@ const App: React.FC = () => {
       setRightSidebarTab('annotations');
       return;
     }
-    // Right-slot invariant: only a VISIBLE right-docked terminal is holding the
-    // slot. A collapsed-but-running one is off-layout and must not be evicted.
-    if (agentTerminalPlacement === 'right' && isAgentTerminalVisible) {
-      replaceRightAgentTerminalWithPanel('annotations');
-      return;
-    }
     setRightSidebarTab('annotations');
     setIsPanelOpen(prev => rightSidebarTab === 'annotations' ? !prev : true);
-  }, [agentTerminalPlacement, exitWideMode, isAgentTerminalVisible, isCompactTouchLayout, openCompactPlanSurface, replaceRightAgentTerminalWithPanel, rightSidebarTab, wideModeType]);
+  }, [exitWideMode, isCompactTouchLayout, openCompactPlanSurface, rightSidebarTab, wideModeType]);
 
   const dismissTerminalToolsAnnouncement = useCallback(() => {
     markTerminalToolsAnnouncementSeen();
@@ -1370,87 +1266,9 @@ const App: React.FC = () => {
       setRightSidebarTab('ai');
       return;
     }
-    // Right-slot invariant: see replaceRightAgentTerminalWithPanel above.
-    if (agentTerminalPlacement === 'right' && isAgentTerminalVisible) {
-      replaceRightAgentTerminalWithPanel('ai');
-      return;
-    }
     setRightSidebarTab('ai');
     setIsPanelOpen(prev => rightSidebarTab === 'ai' ? !prev : true);
-  }, [agentTerminalPlacement, exitWideMode, isAgentTerminalVisible, isCompactTouchLayout, openCompactPlanSurface, replaceRightAgentTerminalWithPanel, rightSidebarTab, wideModeType]);
-
-  /**
-   * Record the durable placement. Writing through ConfigStore is the whole
-   * update: `agentTerminalSide` is a useConfigValue subscriber, so the terminal
-   * popover and the Settings dialog observe the same value.
-   */
-  const handleAgentTerminalSideChange = useCallback((side: AnnotateAgentTerminalSide) => {
-    saveAnnotateAgentTerminalSide(side);
-  }, []);
-
-  const setAgentTerminalDelivery = useCallback((delivery: AgentTerminalDeliveryRecord | null) => {
-    agentTerminalDeliveryRef.current = delivery;
-    setAgentTerminalDeliveryState(delivery);
-  }, []);
-
-  const closeAgentTerminal = useCallback(() => {
-    if (agentTerminalRef.current) {
-      agentTerminalRef.current.stop();
-      return;
-    }
-    setIsAgentTerminalRunning(false);
-    setIsAgentTerminalReady(false);
-    setAgentTerminalSessionId(null);
-    setAgentTerminalDelivery(null);
-    hideAgentTerminal();
-  }, [hideAgentTerminal, setAgentTerminalDelivery]);
-
-  const handleAgentTerminalReadyChange = useCallback((ready: boolean) => {
-    setIsAgentTerminalReady(ready);
-    setAgentTerminalDelivery(null);
-    if (!ready) {
-      setAgentTerminalSessionId(null);
-      return;
-    }
-    agentTerminalSessionSeqRef.current += 1;
-    setAgentTerminalSessionId(agentTerminalSessionSeqRef.current);
-  }, [setAgentTerminalDelivery]);
-
-  /**
-   * Explicit intent to see the terminal now: the rail toggle, Shift Shift, or
-   * a message routed to the agent. Deliberately does NOT rewrite a 'hidden'
-   * preference — asking for the panel once is not the same as asking for it
-   * every session, so the open is session-scoped and the preference survives.
-   */
-  const openAgentTerminal = useCallback(() => {
-    if (wideModeType !== null) {
-      exitWideMode({ restore: false, panelOpen: false });
-    }
-    setIsAgentTerminalOpen(true);
-  }, [exitWideMode, wideModeType]);
-
-  const toggleAgentTerminal = useCallback(() => {
-    if (isAgentTerminalOpen) {
-      hideAgentTerminal();
-      return;
-    }
-    openAgentTerminal();
-  }, [hideAgentTerminal, isAgentTerminalOpen, openAgentTerminal]);
-
-  useEffect(() => {
-    if (annotateMode && annotateSource !== 'message' && agentTerminalCapability) return;
-    closeAgentTerminal();
-  }, [agentTerminalCapability, annotateMode, annotateSource, closeAgentTerminal]);
-
-  // Choosing "Hidden" closes the terminal, from either surface that offers the
-  // Position control (the terminal's own popover, which then disappears, and
-  // the Settings dialog, which is how you get it back). Keyed on the preference
-  // alone, so a later explicit open in the same session is not undone: the
-  // effect does not re-run until the preference changes again.
-  useEffect(() => {
-    if (agentTerminalSide !== 'hidden') return;
-    closeAgentTerminal();
-  }, [agentTerminalSide, closeAgentTerminal]);
+  }, [exitWideMode, isCompactTouchLayout, openCompactPlanSurface, rightSidebarTab, wideModeType]);
 
   // Sync sidebar open state when the "Auto-open Sidebar" preference changes in
   // Settings. Deliberately does NOT react to the document or render mode —
@@ -1498,12 +1316,12 @@ const App: React.FC = () => {
     // Compact navigation is a foreground task instead: selecting a destination
     // closes it, and the later async document activation must not resurrect it.
     open: (tab?: SidebarTab) => {
-      if (isCompactTouchLayout) return;
+      if (usesCompactNavigator) return;
       openSidebarTab(tab ?? 'toc');
     },
     toggleTab: toggleSidebarTab,
   }), [
-    isCompactTouchLayout,
+    usesCompactNavigator,
     openSidebarTab,
     sidebar.activeTab,
     sidebar.close,
@@ -1799,11 +1617,10 @@ const App: React.FC = () => {
         panelOpen: isPanelOpen,
       };
     }
-    if (isAgentTerminalOpen) hideAgentTerminal();
     setWideModeType(type);
     sidebar.close();
     setIsPanelOpen(false);
-  }, [canUseWideMode, hideAgentTerminal, isAgentTerminalOpen, isPanelOpen, wideModeType, sidebar.activeTab, sidebar.close, sidebar.isOpen]);
+  }, [canUseWideMode, isPanelOpen, wideModeType, sidebar.activeTab, sidebar.close, sidebar.isOpen]);
 
   const toggleViewMode = useCallback((type: WideModeType) => {
     annotateOpenViewSettledRef.current = true;
@@ -1943,19 +1760,6 @@ const App: React.FC = () => {
     },
   });
 
-  useDoubleTapShortcuts({
-    scope: annotateSidebarShortcuts,
-    handlers: {
-      toggleAgentTui: {
-        when: (event) =>
-          canHandleAnnotateSidebarShortcut(event) &&
-          annotateSource !== 'message' &&
-          agentTerminalCapability !== null,
-        handle: () => toggleAgentTerminal(),
-      },
-    },
-  });
-
   const fileBrowserDirs = useMemo(() => {
     // A bundle's root only labels its files: the Files tab lists the bundle
     // itself (bundleDirState below), never a walk of that directory.
@@ -2058,13 +1862,6 @@ const App: React.FC = () => {
 
   const buildMessageAnnotationEntries = React.useCallback((): MessageAnnotationEntry[] => {
     if (annotateSource !== 'message' || recentMessages.length === 0) return [];
-    // Must be a PURE read: this runs on the render path via
-    // currentFeedbackPayload (useMemo) -> getCurrentFeedbackPayload.
-    // saveCurrentMessageState() writes React state
-    // (setCachedMessageAnnotationCounts), which during render is an infinite
-    // re-render loop in multi-message mode (#949). getMessageStatesWithCurrent
-    // returns the same merged data without the setState side effect; the cache
-    // persistence happens in event handlers (handleSelectMessage) instead.
     const states = getMessageStatesWithCurrent();
     return recentMessages.map((msg) => {
       const state = states.get(msg.messageId) ?? createEmptyMessageState(msg);
@@ -2426,7 +2223,7 @@ const App: React.FC = () => {
     const filePaths = new Set(allAnnotationCounts.keys());
     if (filePaths.size === 0) return;
     // Open sidebar to the files tab so the flash is visible
-    if (isCompactTouchLayout
+    if (usesCompactNavigator
       ? !isCompactFilesSurfaceOpen
       : (!sidebar.isOpen || sidebar.activeTab !== 'files')) {
       openSidebarTab('files');
@@ -2439,7 +2236,7 @@ const App: React.FC = () => {
       setHighlightedFiles(filePaths);
       flashTimerRef.current = setTimeout(() => setHighlightedFiles(undefined), 1200);
     });
-  }, [allAnnotationCounts, isCompactFilesSurfaceOpen, isCompactTouchLayout, openSidebarTab, sidebar]);
+  }, [allAnnotationCounts, isCompactFilesSurfaceOpen, usesCompactNavigator, openSidebarTab, sidebar]);
 
   // Context-aware back label for linked doc navigation
   const backLabel = bundleBackPath ? annotateBundleBaseName(bundleBackPath)
@@ -3464,7 +3261,25 @@ const App: React.FC = () => {
       if (editorScroller) editorScroller.scrollTop = target;
     };
     apply();
-    const frame = requestAnimationFrame(apply);
+    // In the share portal the editor loads on its first use (./lazyParts):
+    // until it has replaced the text standing in for it there is no handle,
+    // and that replacement clamps the scroll to the top again. Wait for the
+    // handle, then write once more and again after CodeMirror has measured.
+    // Every other app mounts the editor in this commit: one frame, as before.
+    const waitUntil = Date.now() + EDITOR_ARRIVAL_WAIT_MS;
+    let waited = false;
+    let frame = requestAnimationFrame(function settle() {
+      if (isEditingMarkdown && !markdownEditorHandleRef.current && Date.now() < waitUntil) {
+        waited = true;
+        frame = requestAnimationFrame(settle);
+        return;
+      }
+      apply();
+      if (waited) {
+        waited = false;
+        frame = requestAnimationFrame(apply);
+      }
+    });
     return () => cancelAnimationFrame(frame);
   }, [isEditingMarkdown, usesDocumentScroll]);
 
@@ -3481,9 +3296,6 @@ const App: React.FC = () => {
     }
     // Mid-edit keystrokes persist too — a crash loses at most the debounce
     // window. The hook reads the live buffer via getDraftEditedMarkdown.
-    if (agentTerminalDeliveryRef.current) {
-      setAgentFeedbackRevision((version) => version + 1);
-    }
     scheduleDraftSave();
   }, [activeEditableDocument, editableDocuments, scheduleDraftSave]);
 
@@ -3602,7 +3414,7 @@ const App: React.FC = () => {
     !hasUnsavedSourceFileBuffers &&
     (isEditingMarkdown ? editorDiffersFromBaseline : editedMarkdownRef.current !== null);
   const hasSavedFileChanges = savedFileChanges.length > 0;
-  const hasFeedbackContent = hasAnyAnnotations || hasDirectEdits || hasSavedFileChanges;
+  const hasFeedbackToSend = hasAnyAnnotations || hasDirectEdits || hasSavedFileChanges;
   // Answers to `:::question` blocks in the open document. Plan review labels
   // its primary "Send answers" when they are the only feedback.
   const questionAnswerCount = useMemo(() => countQuestionAnswers([allAnnotations]), [allAnnotations]);
@@ -4057,9 +3869,18 @@ const App: React.FC = () => {
         if (!res.ok) throw new Error('Not in API mode');
         return res.json();
       })
-      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; agentTerminal?: AgentTerminalCapability; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
+      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
         // Initialize config store with server-provided values (config file > cookie > default)
         configStore.init(data.serverConfig);
+        // The one-time dialogs another browser saw (#1052, firstRunSeen.ts): read the gates again now, before any can
+        // open (they wait for the load), and give the server the ones only this browser's cookies know.
+        shareFirstRunSeen();
+        // A plan look saved on this computer answers the first-run chooser in a browser with no record of choosing.
+        takeSavedLook(data.serverConfig as Record<string, unknown> | undefined);
+        setTerminalToolsIntroPending(needsTerminalToolsAnnouncement());
+        setInboxIntroPending(needsInboxAnnouncement());
+        setAskSessionIntroPending(askSessionAnnouncementPendingThisLoad());
+        setAgentToolIntroPending(agentToolAnnouncementPendingThisLoad());
         // Save to Notion: offered only when the server has NOTION_TOKEN and the session is local.
         setNotionAvailable(data.notion === true);
         // Stale-tab guard: every decision echoes this server's nonce.
@@ -4215,7 +4036,6 @@ const App: React.FC = () => {
         if (data.projectRoot) {
           setProjectRoot(data.projectRoot);
         }
-        setAgentTerminalCapability(data.agentTerminal ?? null);
         // Capture plan version history data
         if (data.previousPlan !== undefined) {
           setPreviousPlan(data.previousPlan);
@@ -4249,7 +4069,6 @@ const App: React.FC = () => {
         // Not in API mode - use default content
         setIsApiMode(false);
         setAISessionEnabled(false);
-        setAgentTerminalCapability(null);
         // Demo mode still exercises edit mode; baseline is the demo plan.
         originalMarkdownRef.current = DEMO_PLAN_CONTENT;
       })
@@ -4267,7 +4086,7 @@ const App: React.FC = () => {
     if (typeof EventSource === 'undefined') return;
     if (!shouldConnectAnnotateClientLease({ annotateMode, isSharedSession, submitted, clientLease })) return;
 
-    const stream = openAnnotateClientLeaseStream(SharedEventSource);
+    const stream = openAnnotateClientLeaseStream(SharedEventSource, window);
     return () => stream.close();
   }, [annotateMode, isSharedSession, submitted, clientLease]);
 
@@ -4470,14 +4289,7 @@ const App: React.FC = () => {
     }
   };
 
-  const sendToAgentTerminal = useCallback((message: string) => {
-    const sent = agentTerminalRef.current?.sendMessage(message) ?? false;
-    if (!sent) return false;
-    openAgentTerminal();
-    return true;
-  }, [openAgentTerminal]);
-
-  const getAnnotateFeedbackTarget = useCallback((): AnnotateFeedbackTarget => {
+  const getAnnotateFeedbackTarget = useCallback(() => {
     // A review of several files names every one, whichever is open.
     if (bundlePaths) {
       return { fileHeader: 'Files', filePath: annotateBundleTargetText(bundlePaths) };
@@ -4505,14 +4317,6 @@ const App: React.FC = () => {
     projectRoot,
     sourceFilePath,
   ]);
-
-  const buildAnnotateAgentFeedback = useCallback((feedback: string) => {
-    if (annotateSource === 'message') {
-      return annotateMessageFeedback(feedback);
-    }
-
-    return annotateFileFeedback(feedback, getAnnotateFeedbackTarget());
-  }, [annotateSource, getAnnotateFeedbackTarget]);
 
   // Clipboard copy wrapper (#1107): plan review keeps the deliberately forceful
   // plan-deny framing; annotate sessions wrap with the server-resolved template
@@ -4543,42 +4347,6 @@ const App: React.FC = () => {
   // so it copies what its Retry would send now, not the failed send's text.
   const latestFeedbackRef = useRef({ payload: getCurrentFeedbackPayload, wrap: wrapCopiedFeedback });
   latestFeedbackRef.current = { payload: getCurrentFeedbackPayload, wrap: wrapCopiedFeedback };
-
-  const currentFeedbackPayload = useMemo(() => getCurrentFeedbackPayload(), [
-    agentFeedbackRevision,
-    editableDocuments.version,
-    editorDiffersFromBaseline,
-    getCurrentFeedbackPayload,
-    savedFileChanges,
-  ]);
-  const currentAgentFeedbackTarget = useMemo(
-    () => getAnnotateFeedbackTarget(),
-    [getAnnotateFeedbackTarget],
-  );
-  const currentAgentFeedbackDelivery = useMemo(() => {
-    if (agentTerminalSessionId === null) return null;
-    return buildAgentTerminalDeliveryRecord({
-      terminalSessionId: agentTerminalSessionId,
-      feedback: currentFeedbackPayload,
-      targetPath: annotateSource === 'message' ? null : currentAgentFeedbackTarget.filePath,
-    });
-  }, [
-    agentTerminalSessionId,
-    annotateSource,
-    currentFeedbackPayload,
-    currentAgentFeedbackTarget.filePath,
-  ]);
-  const isCurrentFeedbackDeliveredToAgent = isMatchingAgentTerminalDelivery(
-    agentTerminalDelivery,
-    currentAgentFeedbackDelivery,
-  );
-  const showAgentTerminalDeliveryStatus =
-    annotateMode &&
-    agentTerminalDelivery !== null &&
-    isCurrentFeedbackDeliveredToAgent;
-  const hasFeedbackToSend =
-    hasFeedbackContent &&
-    !isCurrentFeedbackDeliveredToAgent;
 
   // Revised plans the agent pushes into this open review (Pi). Loaded in
   // place: annotations re-anchor by text like an Edit Mode change, and the
@@ -4730,6 +4498,7 @@ const App: React.FC = () => {
       }
       sentFeedback = body.feedback;
 
+      flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/approve'), {
         method: 'POST',
         signal: decisionSendSignal(),
@@ -4776,6 +4545,7 @@ const App: React.FC = () => {
       const planSaveSettings = getPlanSaveSettings();
       const payload = getCurrentFeedbackPayload(checkedSavedFileChanges);
       sentPayload = payload;
+      flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/deny'), {
         method: 'POST',
         signal: decisionSendSignal(),
@@ -4821,10 +4591,6 @@ const App: React.FC = () => {
     }
   };
 
-  // Annotate mode handler — sends feedback to the running terminal agent when
-  // available, otherwise through the original server feedback channel.
-  // Returns whether the submission settled (delivered or posted): the pending
-  // note-decision machinery (L3) keeps its captured route armed on failure.
   // Which message(s) a submission is about. Send Feedback and Approve with
   // Notes must resolve this identically — otherwise notes delivered on the
   // approve path anchor to the last message instead of the picked one.
@@ -4862,31 +4628,6 @@ const App: React.FC = () => {
       const discard = options?.discardAnnotations === true;
       const feedback = getCurrentFeedbackPayload(checkedSavedFileChanges, options);
       sentFeedback = feedback;
-      const agentFeedbackDelivery = agentTerminalSessionId === null
-        ? null
-        : buildAgentTerminalDeliveryRecord({
-            terminalSessionId: agentTerminalSessionId,
-            feedback,
-            targetPath: annotateSource === 'message' ? null : getAnnotateFeedbackTarget().filePath,
-          });
-      if (isAgentTerminalReady) {
-        if (!shouldSendAgentTerminalFeedback(agentTerminalDeliveryRef.current, agentFeedbackDelivery)) {
-          dismissDraft();
-          setIsSubmitting(false);
-          return true;
-        }
-        const agentFeedback = buildAnnotateAgentFeedback(feedback);
-        if (agentFeedbackDelivery && sendToAgentTerminal(agentFeedback)) {
-          setAgentTerminalDelivery(agentFeedbackDelivery);
-          dismissDraft();
-          annotationHistory.clear();
-          setIsSubmitting(false);
-          return true;
-        }
-        handleAgentTerminalReadyChange(false);
-        toast.error('Agent terminal is not ready. Sending through the original session.');
-      }
-
       const body = {
         draftGeneration: getDraftGeneration(),
         feedback,
@@ -4898,6 +4639,7 @@ const App: React.FC = () => {
         // host that must not start an agent turn for it can tell (#1701).
         ...(isEmptyFeedbackSentinel(feedback) ? { nothingToSend: true } : {}),
       };
+      flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/feedback'), {
         method: 'POST',
         signal: decisionSendSignal(),
@@ -4957,12 +4699,11 @@ const App: React.FC = () => {
         return false;
       }
       const discard = options?.discardAnnotations === true;
-      // hasFeedbackToSend (not hasFeedbackContent) so notes already delivered
-      // via the agent terminal are not re-sent on approve.
       const feedback = !discard && hasFeedbackToSend
         ? getCurrentFeedbackPayload(checkedSavedFileChanges)
         : '';
       sentFeedback = feedback;
+      flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/approve'), {
         method: 'POST',
         signal: decisionSendSignal(),
@@ -5004,6 +4745,7 @@ const App: React.FC = () => {
   const handleAnnotateExit = useCallback(async () => {
     setIsExiting(true);
     try {
+      flushToolbarCounts();
       const res = await fetch(withDraftClient(withServerSessionQuery(withDraftGeneration('/api/exit'))), { method: 'POST' });
       if (await noteServerSessionMismatch(res)) {
         setIsExiting(false);
@@ -5133,7 +4875,7 @@ const App: React.FC = () => {
     showExport, showImport, showSourceFileEditWarning, showExitWarning,
     showPermissionModeSetup, pendingPasteImage,
     submitted, isSubmitting, isExiting, goalSetupAction.isSubmitting, isApiMode, documentReadOnly, isEditingMarkdown, linkedDocHook.isActive, annotations.length, codeAnnotations.length, externalAnnotations.length, annotateMode,
-    hasFeedbackToSend, goalSetupMode, goalSetupAction.canSubmit, isAgentTerminalReady,
+    hasFeedbackToSend, goalSetupMode, goalSetupAction.canSubmit,
     annotateSource, origin, getAgentWarning,
     maybeConfirmUnsavedSourceFileEdits,
   ]);
@@ -5186,6 +4928,14 @@ const App: React.FC = () => {
     };
     if (id && isMobile && !isCompactTouchLayout && wideModeType === null) setIsPanelOpen(true);
   }, [isCompactTouchLayout, isMobile, wideModeType, linkedDocHook.cancelScrollRestore]);
+
+  const handleSelectDocumentAnnotation = useCallback((id: string | null) => {
+    handleSelectAnnotation(id);
+    if (!id || isCompactTouchLayout || wideModeType !== null) return;
+
+    setRightSidebarTab('annotations');
+    setIsPanelOpen(true);
+  }, [handleSelectAnnotation, isCompactTouchLayout, wideModeType]);
 
   const handleAddCodeAnnotation = React.useCallback((input: CodeFileAnnotationInput) => {
     if (documentReadOnly) return;
@@ -5679,8 +5429,7 @@ const App: React.FC = () => {
     [annotationsOutput, hasAnyAnnotations],
   );
 
-  // The same annotations as a plain draft list, for the agents that act on
-  // what they read ("Ask this session", the agent terminal): never the
+  // The same annotations as a plain draft list, for "Ask this session". Never send the
   // feedback export, which they would carry out before Submit (#1748). Read
   // per question, so it costs nothing when nobody asks.
   const getAIDraftList = useCallback(() => {
@@ -5817,61 +5566,11 @@ const App: React.FC = () => {
     sessionId: aiSessionId,
   } = aiChat;
   const canUseAI = aiAvailable && aiContext !== null;
-  const canUseAskAI = canUseAI || isAgentTerminalReady;
-  const canUseDocumentAskAI = canUseAskAI;
-  const visibleAIMessages = isAgentTerminalReady ? [] : aiMessages;
-  const visibleAIProviders = useMemo<AIProviderOption[]>(
-    () => isAgentTerminalReady ? [{ id: 'agent-terminal', name: 'Agent terminal' }] : aiProviders,
-    [aiProviders, isAgentTerminalReady],
-  );
-  const visibleAIConfig = isAgentTerminalReady
-    ? { providerId: 'agent-terminal', model: null, reasoningEffort: null }
-    : aiConfig;
-
-  const terminalAskReadableFilePath = useMemo(() => {
-    if (linkedDocHook.isActive && linkedDocHook.filepath) return linkedDocHook.filepath;
-    if (sourceFilePath) return sourceFilePath;
-    if (fileBrowser.activeFile) return fileBrowser.activeFile;
-    return null;
-  }, [fileBrowser.activeFile, linkedDocHook.filepath, linkedDocHook.isActive, sourceFilePath]);
-
-  // One mapping for both Ask AI paths (agent terminal and side chat / Ask this
-  // session); see `askScope.ts`.
   const askScopeFromContext = useCallback(
     (context?: CommentAskAIContext) =>
       askScopeFromContextFor(context, { documentPath: aiDocumentPath, sourceConverted: aiSourceConverted }),
     [aiDocumentPath, aiSourceConverted],
   );
-
-  // The draft list the agent terminal last received (per terminal session), so
-  // an unchanged list is not pasted into it on every question (#1748).
-  const terminalDeliveredDraftsRef = useRef<{ sessionId: string; text: string } | null>(null);
-  const buildAgentAskPrompt = useCallback((question: string, context?: CommentAskAIContext) => {
-    const scopedQuestion = buildDefaultPrompt({
-      prompt: question,
-      scope: askScopeFromContext(context),
-    });
-    const terminalSession = String(agentTerminalSessionId ?? 'none');
-    const draftList = getAIDraftList();
-    const draftAnnotations = draftAnnotationsToSend(terminalDeliveredDraftsRef.current, terminalSession, draftList);
-    const prompt = buildTerminalAskPrompt({
-      scopedQuestion,
-      documentPath: aiDocumentPath,
-      draftAnnotations,
-      readableFilePath: terminalAskReadableFilePath,
-      inlineDocument: terminalAskReadableFilePath
-        ? null
-        : {
-            label: aiRenderAs === 'html' ? 'Current document HTML' : 'Current document text',
-            content: aiRenderAs === 'html' && rawHtml ? rawHtml : displayedMarkdown,
-          },
-    });
-    // Called once the prompt reached the terminal.
-    const markSent = () => {
-      terminalDeliveredDraftsRef.current = { sessionId: terminalSession, text: draftList };
-    };
-    return { prompt, markSent };
-  }, [agentTerminalSessionId, getAIDraftList, aiDocumentPath, aiRenderAs, askScopeFromContext, displayedMarkdown, rawHtml, terminalAskReadableFilePath]);
 
   // One Ask AI chat for the whole Plannotator session (#1001): switching files,
   // linked documents, Back and plan revisions all keep it (each question then
@@ -5900,8 +5599,9 @@ const App: React.FC = () => {
   }, [activateAIProvider, applyConfigChange, resetAISession]);
 
   // "Ask this session": the busy choice re-asks the same question with a busy
-  // policy. There is no fallback to another provider: a server with a bridge
-  // offers nothing else. Undefined unless the server offers a bridge, so hosts
+  // policy. There is no fallback to another provider: with a bridge, this
+  // panel offers only the session (only code review's Ask AI offers a separate
+  // provider beside it). Undefined unless the server offers a bridge, so hosts
   // without one render exactly what they did before.
   const retryAI = aiChat.retry;
   const hasSessionBridge = useMemo(() => aiProviders.some(isSessionBridgeProvider), [aiProviders]);
@@ -5911,10 +5611,6 @@ const App: React.FC = () => {
 
   // Opening the Ask AI surface with a provider selected is the other explicit
   // gesture that should surface the provider's real model list.
-  // isRightPanelVisible, not effectivePanelOpen: a right-docked Agent TUI
-  // suppresses the panel without closing it, and kicking off provider model
-  // discovery for a surface nobody can see is exactly the eager work this
-  // gesture-gated effect exists to avoid.
   const aiSurfaceOpen = isCompactTouchLayout
     ? compactPlanSurface.type === 'ai'
     : isRightPanelVisible && rightSidebarTab === 'ai';
@@ -5936,19 +5632,6 @@ const App: React.FC = () => {
   }, [exitWideMode, isCompactTouchLayout, openCompactPlanSurface, wideModeType]);
 
   const handleAskAI = useCallback((question: string, context?: CommentAskAIContext): boolean => {
-    if (isAgentTerminalReady) {
-      const terminalAsk = buildAgentAskPrompt(question, context);
-      if (sendToAgentTerminal(terminalAsk.prompt)) {
-        terminalAsk.markSent();
-        return true;
-      }
-      handleAgentTerminalReadyChange(false);
-      if (!canUseAI) {
-        toast.error('Agent terminal is not ready');
-        return false;
-      }
-    }
-
     if (!canUseAI) {
       toast.error('Ask AI is unavailable');
       return false;
@@ -5980,12 +5663,8 @@ const App: React.FC = () => {
     hasSessionBridge,
     askAI,
     askScopeFromContext,
-    buildAgentAskPrompt,
     canUseAI,
-    handleAgentTerminalReadyChange,
-    isAgentTerminalReady,
     openAIChat,
-    sendToAgentTerminal,
   ]);
 
   const handleAskGeneralAI = useCallback((question: string) => {
@@ -6682,15 +6361,11 @@ const App: React.FC = () => {
     count: feedbackAnnotationCount,
     hasFeedback: hasFeedbackToSend,
     approvalNotesSupported,
-    // M1 ruling: agent-terminal delivered feedback flips the state to empty,
-    // but Done still posts the full payload — the spec adjusts its copy.
-    feedbackDelivered: isCurrentFeedbackDeliveredToAgent,
   }), [
     approvalNotesSupported,
     feedbackAnnotationCount,
     gate,
     hasFeedbackToSend,
-    isCurrentFeedbackDeliveredToAgent,
   ]);
 
   const annotateDecisionHandlers = useMemo<Record<DecisionActionId, DecisionHandler>>(() => ({
@@ -7017,19 +6692,17 @@ const App: React.FC = () => {
         : [];
   const hasReviewDocumentChanges = hasDirectEdits || hasSavedFileChanges;
   const compactCanApprove = compactReviewActions.some((action) => action.id === 'approve');
-  const compactFeedbackSummary = showAgentTerminalDeliveryStatus
-    ? 'Feedback was sent to the agent. You can keep reviewing or close the session.'
-    : feedbackAnnotationCount > 0 && hasReviewDocumentChanges
-      ? `${feedbackAnnotationCount} annotation${feedbackAnnotationCount === 1 ? '' : 's'} and document edits are ready.`
-      : feedbackAnnotationCount > 0
-        ? `${feedbackAnnotationCount} annotation${feedbackAnnotationCount === 1 ? '' : 's'} ${feedbackAnnotationCount === 1 ? 'is' : 'are'} ready.`
-        : hasReviewDocumentChanges
-          ? 'Document edits are ready to send with your review.'
-          : compactCanApprove
-            ? annotateMode && !gate
-              ? 'No feedback added. You can finish or keep reviewing.'
-              : 'No feedback added. You can approve or keep reviewing.'
-            : 'No feedback added. You can keep reviewing or close the session.';
+  const compactFeedbackSummary = feedbackAnnotationCount > 0 && hasReviewDocumentChanges
+    ? `${feedbackAnnotationCount} annotation${feedbackAnnotationCount === 1 ? '' : 's'} and document edits are ready.`
+    : feedbackAnnotationCount > 0
+      ? `${feedbackAnnotationCount} annotation${feedbackAnnotationCount === 1 ? '' : 's'} ${feedbackAnnotationCount === 1 ? 'is' : 'are'} ready.`
+      : hasReviewDocumentChanges
+        ? 'Document edits are ready to send with your review.'
+        : compactCanApprove
+          ? annotateMode && !gate
+            ? 'No feedback added. You can finish or keep reviewing.'
+            : 'No feedback added. You can approve or keep reviewing.'
+          : 'No feedback added. You can keep reviewing or close the session.';
   const compactRowsFromDecisionSpec = isApiMode && (!linkedDocHook.isActive || annotateMode)
     && !archive.archiveMode && !goalSetupMode && compactReviewActions.length > 0;
   const compactPrimaryReviewActionId: CompactPlanReviewAction['id'] | undefined =
@@ -7056,12 +6729,12 @@ const App: React.FC = () => {
               onSelect: () => openCompactPlanSurface('annotations'),
             }]
           : []),
-        ...(!goalSetupMode && canUseAskAI
+        ...(!goalSetupMode && canUseAI
           ? [{
               id: 'ai' as const,
               label: 'Ask AI',
-              subtitle: visibleAIMessages.length > 0
-                ? `${visibleAIMessages.length} message${visibleAIMessages.length === 1 ? '' : 's'}`
+              subtitle: aiMessages.length > 0
+                ? `${aiMessages.length} message${aiMessages.length === 1 ? '' : 's'}`
                 : undefined,
               onSelect: () => openCompactPlanSurface('ai'),
             }]
@@ -7161,55 +6834,20 @@ const App: React.FC = () => {
   // Wide has no cap: the document fills the space between the side panels.
   const planMaxWidth = useMemo(() => getPlanMaxWidth(uiPrefs.planWidth), [uiPrefs.planWidth]);
   const annotateReaderMaxWidth = canUseWideMode && wideModeType === 'wide' ? null : planMaxWidth;
-  const agentTerminalPanel = shouldRenderAgentTerminal && agentTerminalCapability ? (
-    <div
-      key="agent-terminal"
-      className={agentTerminalDockClassName}
-      aria-hidden={!isAgentTerminalVisible}
-      inert={!isAgentTerminalVisible}
-    >
-      <AnnotateAgentTerminalPanel
-        ref={agentTerminalRef}
-        capability={agentTerminalCapability}
-        width={`var(--agent-terminal-w, ${agentTerminalResize.width}px)`}
-        side={agentTerminalSide}
-        placement={agentTerminalPlacement}
-        onSideChange={handleAgentTerminalSideChange}
-        onSessionActiveChange={setIsAgentTerminalRunning}
-        onSessionReadyChange={handleAgentTerminalReadyChange}
-        onClose={hideAgentTerminal}
-      />
-      {isAgentTerminalVisible && (
-        <ResizeHandle
-          {...agentTerminalResize.handleProps}
-          className="hidden lg:block z-[55]"
-          side={agentTerminalPlacement}
-          hideHoverTrack
-          tooltip={RESIZE_HANDLE_TOOLTIP}
-          onCollapse={hideAgentTerminal}
-        />
-      )}
-    </div>
-  ) : null;
   const canShowCollapsedSidebarTabs =
     !isCompactTouchLayout &&
     wideModeType === null &&
-    !sidebar.isOpen &&
+    // Below `lg` the rail never shows, so its flags are the way in.
+    (!sidebar.isOpen || isBelowDesktopSidebarBreakpoint) &&
     !goalSetupMode &&
     !(isHtmlSurface && htmlToolsHidden);
-  // Beside a left-docked Agent TUI the rail sits 2px off the terminal's edge
-  // and above its resize handle, whose grab zone reaches 8px past the edge
-  // (ResizeHandle, side "left") and would otherwise cover the rail's buttons.
-  // The handle stays grabbable in the gap, on the terminal side and between
-  // the buttons.
-  const collapsedSidebarTabsStyle = isLeftAgentTerminalVisible
-    ? { left: `calc(var(--agent-terminal-w, ${agentTerminalResize.width}px) + 2px)` }
-    : undefined;
   // Only greet in a normal authoring context — not on a read-only shared session
   // (a viewer would also be able to flip the owner's gridEnabled), nor over the
   // goal-setup / permission-mode flows. Deferred (not marked seen) until then.
+  // It also waits for the page's first answer, which may hold a look saved on this computer (takeSavedLook).
   const shouldShowLookAndFeelAnnouncement =
     showLookAndFeelAnnouncement &&
+    !isLoading &&
     !isSharedSession &&
     !goalSetupMode &&
     !showPermissionModeSetup;
@@ -7269,7 +6907,7 @@ const App: React.FC = () => {
   const inboxTakesThisLoad = inboxShownThisLoad || inboxEligibleNow;
   // After the terminal-tools announcement, and only while this session is
   // actually connected to its agent (Claude Code, Pi, OpenCode) and Ask AI is
-  // reachable here (not taken over by the annotate agent terminal). It may
+  // reachable here. It may
   // only open before the reader starts working (useFirstRunAnnouncementWindow);
   // otherwise it waits for a later load. Same deferrals as the one above.
   const askSessionAgent = connectedAskSessionAgent(aiProviders);
@@ -7277,7 +6915,7 @@ const App: React.FC = () => {
     announcementPending: askSessionIntroPending,
     isLoading,
     connectedAgent: askSessionAgent,
-    askAIUsable: canUseAI && !isAgentTerminalReady,
+    askAIUsable: canUseAI,
     readOnlySession: isSharedSession || archive.archiveMode || !isApiMode,
     compact: isCompactTouchLayout,
     otherFirstRunDialogVisible:
@@ -7384,7 +7022,7 @@ const App: React.FC = () => {
   }, [closeCompactNavigator, compactNavigatorAvailable, isCompactNavigatorOpen]);
 
   const handleNavigatorTabChange = (tab: SidebarTab) => {
-    if (isCompactTouchLayout) openSidebarTab(tab);
+    if (usesCompactNavigator) openSidebarTab(tab);
     else toggleSidebarTab(tab);
     if (tab === 'archive' && !archive.archiveMode) archive.fetchPlans();
   };
@@ -7402,7 +7040,7 @@ const App: React.FC = () => {
       toast('Finish editing first', { description: 'Use "Done editing" before opening non-editable files.' });
       return;
     }
-    if (!isCompactTouchLayout) {
+    if (!usesCompactNavigator) {
       void handleFileBrowserSelect(...args);
       return;
     }
@@ -7430,17 +7068,17 @@ const App: React.FC = () => {
       return;
     }
     archive.select(...args);
-    if (isCompactTouchLayout) closeCompactNavigator();
+    if (usesCompactNavigator) closeCompactNavigator();
   };
 
   const handleNavigatorMessageSelect = (messageId: string) => {
     handleSelectMessage(messageId);
-    if (isCompactTouchLayout) closeCompactNavigator();
+    if (usesCompactNavigator) closeCompactNavigator();
   };
 
   const handleNavigatorDiffActivate = () => {
     handleActivatePlanDiff();
-    if (isCompactTouchLayout && !isEditingMarkdown) closeCompactNavigator();
+    if (usesCompactNavigator && !isEditingMarkdown) closeCompactNavigator();
   };
 
   const renderPlanSidebar = (presentation: 'desktop' | 'overlay') => {
@@ -7454,10 +7092,6 @@ const App: React.FC = () => {
         onTabChange={handleNavigatorTabChange}
         onClose={compact ? closeCompactNavigator : sidebar.close}
         width={compact ? '100%' : `var(--toc-w, ${tocResize.width}px)`}
-        showAgentTerminalButton={!compact && showAgentTerminalControls}
-        isAgentTerminalOpen={isAgentTerminalOpen}
-        isAgentTerminalRunning={isAgentTerminalRunning}
-        onToggleAgentTerminal={toggleAgentTerminal}
         showContentsTab={!compact || hasTocEntries}
         blocks={blocks}
         annotations={annotations}
@@ -7586,21 +7220,21 @@ const App: React.FC = () => {
 
   const renderDocumentAIChat = () => (
     <DocumentAIChatPanel
-      messages={visibleAIMessages}
-      isCreatingSession={isAgentTerminalReady ? false : aiIsCreatingSession}
-      isStreaming={isAgentTerminalReady ? false : aiIsStreaming}
+      messages={aiMessages}
+      isCreatingSession={aiIsCreatingSession}
+      isStreaming={aiIsStreaming}
       onAskGeneral={handleAskGeneralAI}
-      onStop={isAgentTerminalReady ? undefined : abortAI}
-      permissionRequests={isAgentTerminalReady ? [] : aiPermissionRequests}
-      onRespondToPermission={isAgentTerminalReady ? undefined : respondToAIPermission}
-      aiProviders={visibleAIProviders}
-      aiConfig={visibleAIConfig}
-      onAIConfigChange={isAgentTerminalReady ? undefined : handleAIConfigChange}
-      {...(hasSessionBridge && !isAgentTerminalReady && {
+      onStop={abortAI}
+      permissionRequests={aiPermissionRequests}
+      onRespondToPermission={respondToAIPermission}
+      aiProviders={aiProviders}
+      aiConfig={aiConfig}
+      onAIConfigChange={handleAIConfigChange}
+      {...(hasSessionBridge && {
         onSessionAskAction: handleSessionAskAction,
       })}
-      askSessionSetupHint={isAgentTerminalReady ? null : askSessionSetupHint(origin, aiProviders)}
-      onNewChat={isAgentTerminalReady ? undefined : startNewAIChat}
+      askSessionSetupHint={askSessionSetupHint(origin, aiProviders)}
+      onNewChat={startNewAIChat}
     />
   );
 
@@ -7679,9 +7313,9 @@ const App: React.FC = () => {
           isSubmitting={isSubmitting}
           isExiting={isExiting}
           isPanelOpen={isRightPanelVisible && rightSidebarTab === 'annotations'}
-          aiAvailable={canUseAskAI}
+          aiAvailable={canUseAI}
           isAIChatOpen={isRightPanelVisible && rightSidebarTab === 'ai'}
-          aiHasMessages={visibleAIMessages.length > 0}
+          aiHasMessages={aiMessages.length > 0}
           annotationCount={feedbackAnnotationCount}
           linkedDocIsActive={linkedDocHook.isActive}
           callbackShareUrlReady={callbackShareUrlReady}
@@ -7699,7 +7333,6 @@ const App: React.FC = () => {
           cookieHostSetting={cookieHostSetting.setting}
           agentToolSetting={agentTool.setting}
           onAgentToolChange={agentTool.save}
-          agentTerminalAvailable={showAgentTerminalControls}
           webmcpAvailable={webmcp.available}
           documentTextSizeAvailable={renderAs === 'markdown' || renderAs === 'asciidoc' || renderAs === 'code'}
           agentConnected={webmcpActivity.calls > 0}
@@ -7762,13 +7395,13 @@ const App: React.FC = () => {
           </CompactPlanStage>
         )}
 
-        {aiPresence.present && canUseAskAI && (
+        {aiPresence.present && canUseAI && (
           <CompactPlanStage
             id="pn-compact-plan-ai"
             closing={aiPresence.closing}
             title="Ask AI"
             subtitle={compactDocumentTitle}
-            count={visibleAIMessages.length}
+            count={aiMessages.length}
             onClose={closeCompactPlanSurface}
           >
             <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1">
@@ -7790,7 +7423,7 @@ const App: React.FC = () => {
               actions={compactReviewActions}
               primaryActionId={compactPrimaryReviewActionId}
               onOpenAnnotations={() => switchCompactPlanSurface('annotations')}
-              onOpenAI={canUseAskAI ? () => switchCompactPlanSurface('ai') : undefined}
+              onOpenAI={canUseAI ? () => switchCompactPlanSurface('ai') : undefined}
             />
           </CompactPlanStage>
         )}
@@ -7847,18 +7480,10 @@ const App: React.FC = () => {
             </button>
           </div>
         )}
-        {showAgentTerminalDeliveryStatus && (
-          <div className="border-b border-primary/20 bg-primary/5 px-4 py-2 text-xs text-muted-foreground flex-shrink-0">
-            <span className="font-medium text-foreground">Sent to agent.</span>{" "}
-            Keep this window open while it runs. Close Plannotator when you're done.
-          </div>
-        )}
-
         {/* Main Content */}
         <div data-print-region="content" className={`flex-1 flex ${usesDocumentScroll ? 'overflow-visible' : 'overflow-hidden'} relative z-0 ${isResizing ? 'select-none' : ''}`}>
           {/* Tater sprites — inside content wrapper so z-0 stacking context applies */}
           {taterMode && <TaterSpriteRunning />}
-          {showAgentTerminalOnLeft && agentTerminalPanel}
           {/* Left Sidebar: collapsed tab flags (when sidebar is closed) */}
           {canShowCollapsedSidebarTabs && (
             <SidebarTabs
@@ -7868,14 +7493,9 @@ const App: React.FC = () => {
               showVersionsTab={!isHtmlSurface && activeDiffVersionInfo !== null && activeDiffVersionInfo.totalVersions > 1}
               showFilesTab={showFilesTab && !archive.archiveMode}
               showMessagesTab={annotateSource === 'message' && recentMessages.length > 1}
-              showAgentTerminalTab={showAgentTerminalControls}
-              isAgentTerminalOpen={isAgentTerminalOpen}
-              isAgentTerminalRunning={isAgentTerminalRunning}
-              onToggleAgentTerminal={toggleAgentTerminal}
               hasMessageAnnotations={activeMessageAnnotationCounts.size > 0}
               hasFileAnnotations={hasFileAnnotations}
-              className={`hidden lg:flex absolute left-0 top-0 ${isLeftAgentTerminalVisible ? 'z-[56]' : 'z-20'}`}
-              style={collapsedSidebarTabsStyle}
+              className="flex absolute left-0 top-0 z-20"
             />
           )}
 
@@ -7991,6 +7611,7 @@ const App: React.FC = () => {
                     repoInfo={repoInfo}
                     baseVersionLabel={planDiff.diffBaseVersion != null ? `v${planDiff.diffBaseVersion}` : undefined}
                     baseVersion={planDiff.diffBaseVersion ?? undefined}
+                    vscodeDiffPath={activeDocFilepath}
                     maxWidth={planMaxWidth}
                     annotations={diffAnnotations}
                     onAddAnnotation={handleAddAnnotation}
@@ -7999,13 +7620,14 @@ const App: React.FC = () => {
                     mode={effectiveEditorMode}
                     fillHeight={gridDiffPaperFillsView}
                     codeDocument={planDiffCodeDocument}
+                    imageBaseDir={linkedDocHook.isActive ? activeDocBaseDir : imageBaseDir}
                   />
                 </div>
               )}
               {/* Folder annotation empty state — shown before user picks a file */}
               {annotateSource === 'folder' && !markdown && !linkedDocHook.isActive && !goalSetupMode && (
                 <FolderAnnotationEmptyState
-                  compactTouchLayout={isCompactTouchLayout}
+                  compactTouchLayout={usesCompactNavigator}
                   onChooseFile={() => openSidebarTab('files')}
                 />
               )}
@@ -8178,7 +7800,7 @@ const App: React.FC = () => {
                     diffAvailable={!liveApp && !!htmlDiffHtml}
                     diffActive={!liveApp && isPlanDiffActive && !!htmlDiffHtml}
                     onToggleDiff={() => setIsPlanDiffActive((v) => !v)}
-                    onAskAI={canUseDocumentAskAI ? handleAskAI : undefined}
+                    onAskAI={canUseAI ? handleAskAI : undefined}
                     onOpenLink={liveApp ? undefined : handleHtmlLinkClick}
                     initialFragment={
                       htmlLinkFragment && htmlLinkFragment.path === activeHtmlPath
@@ -8216,7 +7838,7 @@ const App: React.FC = () => {
                     frontmatter={frontmatter}
                     annotations={viewerAnnotations}
                     onAddAnnotation={handleAddAnnotation}
-                    onSelectAnnotation={handleSelectAnnotation}
+                    onSelectAnnotation={handleSelectDocumentAnnotation}
                     selectedAnnotationId={selectedAnnotationId}
                     mode={effectiveEditorMode}
                     inputMethod={effectiveInputMethod}
@@ -8284,7 +7906,7 @@ const App: React.FC = () => {
                     checkboxOverrides={checkbox.overrides}
                     onAnswerQuestion={handleAnswerQuestion}
                     actionsLabelMode={actionsLabelMode}
-                    onAskAI={canUseDocumentAskAI ? handleAskAI : undefined}
+                    onAskAI={canUseAI ? handleAskAI : undefined}
                     readOnly={documentReadOnly}
                   />
                 )}
@@ -8299,22 +7921,20 @@ const App: React.FC = () => {
             </div>
           </OverlayScrollArea>
 
-          {showAgentTerminalOnRight && agentTerminalPanel}
-
           {/* Right panel region — `group/sidebar` so the collapse button reveals when
               hovering the whole panel, not just the thin handle. The handle and the
               panel(s) are separate sibling conditionals, so they need a shared hover
               ancestor (`contents` = no layout box). */}
           <div className="contents group/sidebar">
           {/* Resize Handle */}
-          {isRightPanelVisible && wideModeType === null && !goalSetupMode && (rightSidebarTab === 'annotations' || canUseAskAI) && <ResizeHandle {...panelResize.handleProps} className="hidden md:block z-[55]" side="right" hideHoverTrack tooltip={RESIZE_HANDLE_TOOLTIP} onCollapse={() => setIsPanelOpen(false)} />}
+          {isRightPanelVisible && wideModeType === null && !goalSetupMode && (rightSidebarTab === 'annotations' || canUseAI) && <ResizeHandle {...panelResize.handleProps} className="hidden md:block z-[55]" side="right" hideHoverTrack tooltip={RESIZE_HANDLE_TOOLTIP} onCollapse={() => setIsPanelOpen(false)} />}
 
           {/* Annotation Panel */}
           {renderAnnotationPanel(
             'panel',
             isRightPanelVisible && rightSidebarTab === 'annotations' && wideModeType === null && !goalSetupMode,
           )}
-          {isRightPanelVisible && rightSidebarTab === 'ai' && wideModeType === null && !goalSetupMode && canUseAskAI && (
+          {isRightPanelVisible && rightSidebarTab === 'ai' && wideModeType === null && !goalSetupMode && canUseAI && (
             <aside
               data-annotation-panel="true"
               className={`border-l border-border/50 bg-card flex flex-col flex-shrink-0 ${
@@ -8329,9 +7949,9 @@ const App: React.FC = () => {
                     <h2 className="text-xs font-medium text-foreground">
                       AI
                     </h2>
-                    {visibleAIMessages.length > 0 && (
+                    {aiMessages.length > 0 && (
                       <span className="flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-primary/10 px-1 font-mono text-[10px] font-medium tabular-nums text-primary">
-                        {visibleAIMessages.length}
+                        {aiMessages.length}
                       </span>
                     )}
                   </div>

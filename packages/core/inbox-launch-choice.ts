@@ -52,7 +52,12 @@ export const inboxLaunchTokenOk = (value: unknown): value is string => typeof va
 
 /** Claude Code 2.1.322's and Pi 1.5's lists, for when the installed CLI's help can't be read. */
 export const CLAUDE_CHOICES_FALLBACK = { models: ["fable", "opus", "sonnet"], efforts: ["low", "medium", "high", "xhigh", "max"], effort_word: "Effort" } as const;
-export const PI_CHOICES_FALLBACK = { models: [] as string[], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], effort_word: "Thinking" } as const;
+/**
+ * Claude Code aliases its help's "e.g." list leaves out but the CLI takes (`--model opusplan`: Opus while planning,
+ * Sonnet after): always offered, after the help's own, once. The menu only filters, so a model it lacks can't be typed.
+ */
+export const CLAUDE_EXTRA_MODELS = ["opusplan"] as const;
+export const PI_CHOICES_FALLBACK ={ models: [] as string[], efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max"], effort_word: "Thinking" } as const;
 
 const words = (list: string) =>
   list
@@ -67,8 +72,9 @@ export function parseClaudeChoices(help: string): Omit<InboxLaunchChoices, "last
   const effort = /--effort <level>[^(]*\(([^)]*)\)/.exec(text);
   const models = model ? words(model[1]!) : [];
   const efforts = effort ? words(effort[1]!) : [];
+  const listed = models.length > 0 ? models : [...CLAUDE_CHOICES_FALLBACK.models];
   return {
-    models: models.length > 0 ? models : [...CLAUDE_CHOICES_FALLBACK.models],
+    models: [...listed, ...CLAUDE_EXTRA_MODELS.filter((extra) => !listed.includes(extra))],
     efforts: efforts.length > 0 ? efforts : [...CLAUDE_CHOICES_FALLBACK.efforts],
     effort_word: CLAUDE_CHOICES_FALLBACK.effort_word,
   };
@@ -86,6 +92,43 @@ export function parsePiChoices(help: string, listModels: string | null): Omit<In
     if (inboxLaunchTokenOk(value) && !models.includes(value)) models.push(value);
   }
   return { models, efforts: efforts.length > 0 ? efforts : [...PI_CHOICES_FALLBACK.efforts], effort_word: PI_CHOICES_FALLBACK.effort_word };
+}
+
+/** Oh My Pi 19.5's thinking levels, for when its help can't be read. */
+export const OMP_CHOICES_FALLBACK = { efforts: ["off", "minimal", "low", "medium", "high", "xhigh", "max", "auto"], effort_word: "Thinking" } as const;
+
+/**
+ * Oh My Pi's lists: its help's `--thinking=<value>` levels, and `omp models --json` (it has no `--list-models`; models-cli.ts
+ * `toModelJson`): a `models` array of `{ provider, id, selector, thinking }`, each model as its `selector`. A model's `thinking` is its own efforts, null without thinking; its levels (`model_efforts`) are the
+ * help's in the help's order: `off` and `auto` (every model takes them, cli-levels.ts `CLI_THINKING_LEVELS`) and its
+ * own efforts, none when it has no thinking.
+ */
+export function parseOmpChoices(help: string, modelsJson: string | null): Omit<InboxLaunchChoices, "last"> {
+  const text = help.replace(/\s+/g, " ");
+  const thinking = /--thinking[ =]<\w+>[^:]*: (.*?)(?: --|$)/.exec(text);
+  const listed = thinking ? words(thinking[1]!) : [];
+  const levels = listed.length > 0 ? listed : [...OMP_CHOICES_FALLBACK.efforts];
+  let entries: unknown = null;
+  try {
+    entries = (JSON.parse(modelsJson ?? "null") as { models?: unknown } | null)?.models;
+  } catch {
+    entries = null;
+  }
+  const models: string[] = [];
+  const modelEfforts: Record<string, string[]> = {};
+  for (const entry of Array.isArray(entries) ? (entries as { selector?: unknown; thinking?: unknown }[]) : []) {
+    const value = entry?.selector;
+    if (!inboxLaunchTokenOk(value) || models.includes(value)) continue;
+    models.push(value);
+    const own = Array.isArray(entry.thinking) ? entry.thinking : [];
+    modelEfforts[value] = own.length === 0 ? [] : levels.filter((level) => level === "off" || level === "auto" || own.includes(level));
+  }
+  return {
+    models,
+    efforts: levels,
+    effort_word: OMP_CHOICES_FALLBACK.effort_word,
+    ...(models.length > 0 ? { model_efforts: modelEfforts } : {}),
+  };
 }
 
 export function parseCodexModels(answer: unknown): Omit<InboxLaunchChoices, "last"> | null {
@@ -190,9 +233,9 @@ export class LaunchChoiceError extends Error {
 
 /** Checked again here: a record edited by hand never reaches argv unchecked. */
 export function launchChoiceArgs(agent: string, choice: InboxLaunchChoice): string[] {
-  const effortFlag = agent === "pi" ? "--thinking" : agent === "claude-code" ? "--effort" : null;
+  const effortFlag = agent === "pi" || agent === "oh-my-pi" ? "--thinking" : agent === "claude-code" ? "--effort" : null;
   const args: string[] = [];
-  if (inboxLaunchTokenOk(choice.model) && (agent === "claude-code" || agent === "pi")) args.push("--model", choice.model);
+  if (inboxLaunchTokenOk(choice.model) && (agent === "claude-code" || agent === "pi" || agent === "oh-my-pi")) args.push("--model", choice.model);
   if (effortFlag && inboxLaunchTokenOk(choice.effort)) args.push(effortFlag, choice.effort);
   return args;
 }

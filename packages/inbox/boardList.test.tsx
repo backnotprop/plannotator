@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { expectFocusOn } from '../../tests/helpers/focus';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { InboxAuthor, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
+import type { InboxAuthor, InboxCardHistoryEntry, InboxCardWire, InboxListRow } from '@plannotator/core/inbox-types';
 import type { BoardMove, BoardPageProps } from './board/BoardPage';
 
 const hasDom = typeof document !== 'undefined';
@@ -52,6 +52,7 @@ const CARDS: InboxCardWire[] = [
   card('crd_gone', { title: 'Spike', column: 'dropped', aside_from: 'todo', dropped: { at: OLD, by: CLAUDE, reason: 'No', seen_at: OLD } }),
 ];
 
+let heroHistory: InboxCardHistoryEntry[] = [];
 const stored = new Map<string, string>();
 let root: Root | null = null;
 const restorers: Array<() => void> = [];
@@ -67,6 +68,7 @@ beforeEach(() => {
   const original = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = new URL(String(input), 'http://127.0.0.1:1').pathname;
+    if (path === '/api/inbox/cards/crd_hero') return new Response(JSON.stringify({ card: CARDS[3], history: heroHistory }), { headers: { 'Content-Type': 'application/json' } });
     const body = path === '/api/inbox/sessions' ? { serverSession: 's', home: '/Users/ada', projects: [] } : path === '/api/inbox/board/intro' ? { show: false } : { error: 'not scripted' };
     return new Response(JSON.stringify(body), { status: 'error' in body ? 404 : 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
@@ -110,7 +112,7 @@ function draw(over: Partial<BoardPageProps> = {}) {
     onView: () => {},
     onMove: async (target, move) => {
       drawn.moves.push({ id: target.id, move });
-      const moved = { ...target, column: move.op === 'move' ? move.column : target.column, ...(move.op === 'priority' ? { priority: move.priority } : { moved_at: new Date().toISOString() }) };
+      const moved = { ...target, column: move.op === 'move' ? move.column : target.column, ...(move.op === 'priority' ? { priority: move.priority, priority_at: new Date().toISOString() } : { moved_at: new Date().toISOString() }) };
       props.model = { ...props.model!, cards: props.model!.cards.map((c) => (c.id === moved.id ? moved : c)) };
       root!.render(<SidebarProvider><BoardPage {...props} /></SidebarProvider>);
       return moved;
@@ -236,4 +238,20 @@ test.if(hasDom)('the opened card’s Priority menu sets a level; a value from a 
   await wait(20);
   expect(drawn.moves.at(-1)).toEqual({ id: 'crd_hero', move: { op: 'priority', priority: 'urgent' } });
   expect($('[data-card-panel] [data-card-priority]')!.getAttribute('aria-label')).toBe('Priority: Urgent. Change');
+});
+
+test.if(hasDom)('the open card’s History shows the person’s priority change at once, though the card was not heard from', async () => {
+  heroHistory = [{ at: OLD, by: CLAUDE, kind: 'said', text: 'Option 3 of 6 rendered' } as InboxCardHistoryEntry];
+  restorers.push(() => void (heroHistory = []));
+  draw({ openCard: 'crd_hero' });
+  await wait(20);
+  const lines = () => $$('[data-card-panel] .ib-crdp-hist li').map((el) => el.textContent);
+  expect(lines()).toHaveLength(1);
+  heroHistory = [...heroHistory, { at: new Date().toISOString(), by: { kind: 'person' }, kind: 'priority', priority: 'high' } as InboxCardHistoryEntry];
+  act(() => $('[data-card-panel] [data-card-priority]')!.click());
+  await wait(20);
+  act(() => $('[data-card-priority-menu] [data-card-priority-option="high"]')!.click());
+  await wait(50);
+  expect(lines()).toHaveLength(2);
+  expect(lines()[1]).toContain('Priority: High by you');
 });

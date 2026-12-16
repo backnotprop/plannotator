@@ -24,7 +24,7 @@ import type { GuideSnapshot } from '@plannotator/core/guide-format';
 import { inboxNoteBlocks, type InboxNoteSide } from '@plannotator/core/inbox-context-notes';
 import type { InboxPullRiskJudgment } from '@plannotator/core/inbox-types';
 import { anchorLines, shiftLines } from '@plannotator/core/line-anchor';
-import { agentName } from '../format';
+import { agentName, clockTime, monthDay } from '../format';
 
 export type ContextNoteWriter = 'guide' | 'risk' | 'thread';
 
@@ -262,9 +262,9 @@ export function noteTime(iso: string | undefined, now = new Date()): string | nu
   if (Number.isNaN(when.getTime())) return null;
   const day = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
   const days = Math.round((day(now) - day(when)) / 86_400_000);
-  if (days === 0) return when.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  if (days === 0) return clockTime(when);
   if (days === 1) return 'Yesterday';
-  return when.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return monthDay(when);
 }
 
 /** The stale line. */

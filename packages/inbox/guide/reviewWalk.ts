@@ -170,8 +170,12 @@ export function changeTarget(
     const changes = changesOf(from.shell);
     const at = changes.findIndex((change) => change.unifiedIndex === from.index);
     if (at !== -1) {
-      const next = changes[forward ? at + 1 : at - 1];
-      if (next) return spotOf(from.shell, next, readingLine);
+      // A closed moved block holding the change after this one too is where the page already is: on past it.
+      const here = findChangeElement(from.shell, changes[at]!);
+      for (let i = forward ? at + 1 : at - 1; i >= 0 && i < changes.length; i += forward ? 1 : -1) {
+        const spot = spotOf(from.shell, changes[i]!, readingLine);
+        if (here == null || spot.el !== here) return spot;
+      }
       for (const shell of order.slice(start + 1)) {
         if (isCollapsed(shell)) continue;
         const theirs = changesOf(shell);

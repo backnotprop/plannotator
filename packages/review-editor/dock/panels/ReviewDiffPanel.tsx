@@ -175,6 +175,7 @@ export const ReviewDiffBody: React.FC<{
         reviewBase={state.reviewBase}
         reviewSnapshotId={state.feedbackDiffContext?.snapshotId}
         imagePreviewAvailable={state.imagePreviewAvailable}
+        lfsImagePreviewAvailable={state.lfsImagePreviewAvailable}
         imageSnapshotId={state.snapshotId}
         contextExpansionAvailable={state.contextExpansionAvailable}
         packageChangesAvailable={state.contextExpansionAvailable !== false}
@@ -246,6 +247,8 @@ export const ReviewDiffBody: React.FC<{
         onMarkdownViewChange={state.markdownPreview
           ? (view, how) => (how === 'chosen' ? state.markdownPreview!.choose : state.markdownPreview!.show)(file.path, view)
           : undefined}
+        semDiffClient={state.semDiffClient}
+        semanticChoices={state.semanticChoices}
       />
       </RegionBoundary>
       </div>

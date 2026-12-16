@@ -9,6 +9,7 @@
  */
 
 import { parsePortSelection } from "@plannotator/shared/port-range";
+import { isRemoteSessionEnv, remoteOverride } from "@plannotator/shared/remote-session";
 import { loadConfig, resolveLocalUrlHostname } from "@plannotator/shared/config";
 import { resolveAdvertisedSessionUrl } from "@plannotator/shared/advertised-url";
 
@@ -56,37 +57,17 @@ export class PortInUseError extends Error {
 }
 
 function getRemoteOverride(): boolean | null {
-  const remote = process.env.PLANNOTATOR_REMOTE;
-  if (remote === undefined) {
-    return null;
-  }
-
-  if (remote === "1" || remote?.toLowerCase() === "true") {
-    return true;
-  }
-
-  if (remote === "0" || remote?.toLowerCase() === "false") {
-    return false;
-  }
-
-  return null;
+  return remoteOverride(process.env.PLANNOTATOR_REMOTE);
 }
 
 /**
- * Check if running in a remote session (SSH, devcontainer, etc.)
+ * Check if running in a remote session (SSH, devcontainer, etc.). Legacy
+ * SSH_TTY/SSH_CONNECTION detection applies when PLANNOTATOR_REMOTE decides
+ * nothing (packages/shared/remote-session.ts, which the CLI's project `.env`
+ * loader shares).
  */
 export function isRemoteSession(): boolean {
-  const remoteOverride = getRemoteOverride();
-  if (remoteOverride !== null) {
-    return remoteOverride;
-  }
-
-  // Legacy: SSH_TTY/SSH_CONNECTION (deprecated, silent)
-  if (process.env.SSH_TTY || process.env.SSH_CONNECTION) {
-    return true;
-  }
-
-  return false;
+  return isRemoteSessionEnv(process.env);
 }
 
 /**
@@ -145,18 +126,24 @@ export function getServerPort(): number {
  */
 export async function startBunServerOnAvailablePort<TServer>(
   startServer: (port: number) => TServer,
+  preferredPort?: number,
 ): Promise<TServer> {
   const { ports: configuredPorts, isRange } = getServerPortConfiguration();
   const fromEnv = Boolean(process.env.PLANNOTATOR_PORT && parsePortSelection(process.env.PLANNOTATOR_PORT));
   const portsToTry = isRange
     ? configuredPorts
     : Array(MAX_FIXED_PORT_RETRIES).fill(configuredPorts[0]);
+  // Try a denied plan's former port once, then fall back immediately to a fresh port.
+  const localPort = configuredPorts[0] === 0 ? preferredPort : undefined;
+  if (localPort) portsToTry.unshift(localPort);
 
   for (const [index, port] of portsToTry.entries()) {
     try {
       return startServer(port);
     } catch (error: unknown) {
-      if (!isAddressInUseError(error)) {
+      const isAddressInUse = isAddressInUseError(error);
+      if (port === localPort && (isAddressInUse || (error as NodeJS.ErrnoException)?.code === "EACCES")) continue;
+      if (!isAddressInUse) {
         throw error;
       }
 

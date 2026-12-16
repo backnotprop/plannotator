@@ -18,6 +18,7 @@
  * Keys: the pickers see a key first and take only what it was aimed at (a
  * row arrowed onto, Escape with a picker open), so Enter, Tab and Mod+Enter
  * keep their meaning and the host's own `onKeyDown` gets everything else.
+ * Where the host's Enter sends (`enterPicks`), a row is active once a letter is typed, so Enter picks it instead.
  * With no skills installed (or the route missing) `/` and `$` are plain text.
  *
  * Where a picker (`/`, `#` or `@`) opens: never inside the field's own boxes (FloatingSkillMenu portals it out, so no
@@ -42,7 +43,7 @@ import { useSkillReferenceAutocomplete } from '../../../hooks/useSkillReferenceA
 import type { SkillCatalogEntry } from '../../../utils/skillReferences';
 import type { MentionPerson, MentionSource } from '../../../utils/mentions';
 import { holdsImeEscape, isImeCompositionKey } from '../../../utils/commentSubmitKey';
-import type { ComposerCommand, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldVoiceHandle, FieldVoiceParts, FieldWords, ReplyMentionsScope } from '../reply/types';
+import type { ComposerCommand, FieldMentionsHost, FieldParts, FieldTags, FieldThreadMentions, FieldThreadPicker, FieldThreadPickerHost, FieldVoiceHandle, FieldVoiceParts, FieldWords, ReplyMentionsScope } from '../reply/types';
 import { REPLY_BOX_WORDS } from '../reply/words';
 import { caretAnchor, caretLineRect, fieldAnchor, fieldInSight, phoneSkillListHeight, seenBox, skillListRoom, visibleBox, type AnchorBox, type VerticalBox } from './caretMenu';
 import { isPhone } from './phone';
@@ -65,9 +66,16 @@ export interface CaretMenuOptions {
 /** `Scope`: the mentions scope `mentionScope` is and `parts.useThreadMentions` takes (`FieldParts`). */
 export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
   value: string;
+  /** The words are out of the field while they are sent, and may come back: their tags wait with them. */
+  wordsAway?: boolean;
   onChange: (value: string) => void;
   /** The host's keys (Mod+Enter sends, Escape closes); called only for keys the picker did not take. */
   onKeyDown?: (event: React.KeyboardEvent<HTMLTextAreaElement>) => void;
+  /**
+   * The host's plain Enter sends (a coordinator's chat): a list open on a name being typed has its first row active, so
+   * Enter takes the row and never sends half a name. Absent: no row until one is arrowed onto, as ever.
+   */
+  enterPicks?: boolean;
   /** The textarea, for the host's focus calls. */
   textareaRef?: React.RefObject<HTMLTextAreaElement | null>;
   placeholder: string;
@@ -99,6 +107,11 @@ export interface ComposerFieldProps<Scope extends ReplyMentionsScope = ReplyMent
    * menu's Mention in reply, a pasted thread link. Absent, or no such part: none.
    */
   mentionThread?: string;
+  /**
+   * Which of those mentions the field takes (`FieldMentionsHost.reach`). Absent: all, the thread's own reply box. The
+   * Inbox's floating drafts pass `typed`: typed `[[` picks and pasted links, while its row menu keeps opening the thread.
+   */
+  mentionReach?: 'all' | 'typed';
   /** Where those mentions are kept (the Inbox's threadMentions.ts `createThreadMentions`). Absent: the part's own. Keep its identity stable. */
   mentionScope?: Scope;
   /**
@@ -120,6 +133,9 @@ const NO_PEOPLE: readonly MentionPerson[] = [];
 /** No thread-mentions part: the words take none, and every key and paste is the field's. */
 const NO_THREAD_MENTIONS: FieldThreadMentions = { tokens: [], commit: () => {}, onSelect: () => {}, onKeyDown: () => false, onPaste: () => {}, overlay: null, describedBy: undefined };
 const useNoThreadMentions = (_host: FieldMentionsHost): FieldThreadMentions => NO_THREAD_MENTIONS;
+/** No thread-picker part: no such list, and no key or caret read goes to one. */
+const NO_THREAD_PICKER: FieldThreadPicker = { menu: null, onKeyDown: () => false, onSelect: () => {} };
+const useNoThreadPicker = (_host: FieldThreadPickerHost): FieldThreadPicker => NO_THREAD_PICKER;
 /** Where no thread says a review happened (New message, compose, a comment): `/review-recheck` is not offered. */
 const OUTSIDE_A_REVIEW = inboxSkillFilter(false);
 /**
@@ -131,8 +147,10 @@ export const ThreadSkillFilter = createContext<(entry: SkillCatalogEntry) => boo
 
 export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentionsScope>({
   value,
+  wordsAway = false,
   onChange,
   onKeyDown,
+  enterPicks = false,
   textareaRef,
   placeholder,
   ariaLabel,
@@ -149,6 +167,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   commands,
   mentionThread,
   mentionScope,
+  mentionReach,
   lead,
   onFocus,
   rows = 2,
@@ -180,7 +199,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   // Thread mentions (a reply's field only): every change of the words goes through `setText`, so the mentions move with them.
   // A hook part: the same one for the field's life (`parts` keeps its identity).
   const useThreadMentions = parts?.useThreadMentions ?? useNoThreadMentions;
-  const threadMentions = useThreadMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, scope: mentionScope });
+  const threadMentions = useThreadMentions({ threadId: mentionThread ?? '', text: value, fieldRef: innerRef, wrapRef, voiceLive, off: mentionThread === undefined, reach: mentionReach, scope: mentionScope });
   const commitMentions = threadMentions.commit;
   const setText = useCallback(
     (next: string, caret?: number | null, undo = false) => {
@@ -209,6 +228,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
     // A list opens when the person types, not when they delete (the owner, 2026-11-17): Backspace held back over a
     // `/name` or `@name` in the words never pops a list; one open for the name being typed stays through a typo's fix.
     quietOnDelete: true,
+    firstActive: enterPicks ? 'unfinished' : false,
   });
   const [announce, setAnnounce] = useState('');
   // `@` tags need both the host's rows (`tags`) and what draws them (`parts.tags`).
@@ -235,14 +255,23 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         : undefined,
     [options, tagsPart, people, onTagsChange, tagsNone],
   );
-  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true });
+  const mention = useMentionAutocomplete({ text: value, setText, textareaRef: innerRef, source, quietOnDelete: true, wordsAway, firstActive: enterPicks });
   // `#` names an initiative (approval "board-hashtags"): the skill list's menu, the skill list's keys.
   const initiativeTags = useInitiativeTags();
-  const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu });
+  const hash = useHashtagPicker({ text: value, setText, fieldRef: innerRef, tags: initiativeTags, bareEscapeDismisses: escapeClosesMenu, firstActive: enterPicks });
   const hashListboxId = `ib-hash-${useId().replace(/:/g, '')}`;
   const hashMenu = hash.menu && !mention.menu && !skills.menu ? hash.menu : null;
   const [hashShown, setHashShown] = useState(false);
   const hashMenuShown = hashMenu !== null && hashShown;
+  // A thread picker on a typed trigger (`parts.threadPicker`, the Inbox's `[[`): a hook part, the same for the field's
+  // life. Its list waits while the `@`, `/` or `#` list is open, so only one list has the keys.
+  const pickerPart = parts?.threadPicker;
+  const useThreadPicker = pickerPart?.use ?? useNoThreadPicker;
+  const threadPicker = useThreadPicker({ text: value, fieldRef: innerRef, replyThread: mentionThread, threadMentions, firstActive: enterPicks });
+  const threadListboxId = `ib-threads-${useId().replace(/:/g, '')}`;
+  const threadMenu = threadPicker.menu && !mention.menu && !skills.menu && !hashMenu ? threadPicker.menu : null;
+  const [threadShown, setThreadShown] = useState(false);
+  const threadMenuShown = threadMenu !== null && threadShown;
   // The agents can arrive after the person typed `@` (the list is read when the box opens): read the caret then.
   const tagsReady = source !== undefined;
   const readMentionCaret = mention.onSelect;
@@ -254,10 +283,10 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
   const notesId = `ib-tagnotes-${useId().replace(/:/g, '')}`;
   const tagged = useMemo(() => (options ? mention.mentions.flatMap((p) => options.filter((o) => o.id === p.id)) : []), [options, mention.mentions]);
   const owner = options?.find((o) => o.owner) ?? null;
-  const showNotes = tagged.some((t) => !t.owner);
+  const showNotes = !wordsAway && tagged.some((t) => !t.owner);
   const skillActive = skills.menu?.activeIndex;
   const tagMenu = mention.menu;
-  const listboxId = tagMenu ? tagListboxId : hashMenu ? hashListboxId : skillListboxId;
+  const listboxId = tagMenu ? tagListboxId : hashMenu ? hashListboxId : threadMenu ? threadListboxId : skillListboxId;
   const activeOption =
     tagMenu && tagMenu.activeIndex !== null
       ? `${tagListboxId}-option-${tagMenu.activeIndex}`
@@ -265,7 +294,11 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         ? hashMenu.activeIndex !== null
           ? `${hashListboxId}-option-${hashMenu.activeIndex}`
           : undefined
-        : !tagMenu && skillActive !== null && skillActive !== undefined
+        : threadMenu
+          ? threadMenu.activeIndex !== null
+            ? `${threadListboxId}-option-${threadMenu.activeIndex}`
+            : undefined
+          : !tagMenu && skillActive !== null && skillActive !== undefined
           ? `${skillListboxId}-option-${skillActive}`
           : undefined;
   const select = (index: number) => {
@@ -327,6 +360,11 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
           )}
         </FloatingSkillMenu>
       ) : null}
+      {threadMenu && pickerPart && textarea && wrap && host ? (
+        <FloatingSkillMenu textarea={textarea} wrap={wrap} host={host} caret={caretMenu ?? null} onShown={setThreadShown}>
+          {(boundary, maxListHeight) => <pickerPart.Menu id={threadListboxId} picker={threadPicker} boundary={boundary} prefer={caretMenu?.prefer ?? 'above'} maxListHeight={maxListHeight} />}
+        </FloatingSkillMenu>
+      ) : null}
       {tagMenu && options && tagsPart && textarea && wrap && host ? (
         <FloatingSkillMenu textarea={textarea} wrap={wrap} host={host} caret={caretMenu ?? null} onShown={setTagShown}>
           {(boundary) => <tagsPart.Picker id={tagListboxId} menu={tagMenu} options={options} onSelect={select} field={textarea} boundary={boundary} />}
@@ -343,6 +381,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
           skills.onEdit(kind);
           mention.onEdit(kind);
           hash.onSelect();
+          threadPicker.onSelect();
         }}
         onKeyDown={(event) => {
           if (holdsImeEscape(event)) return;
@@ -353,6 +392,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
           }
           if (tagMenuShown && mention.onKeyDown(event)) return;
           if (hashMenuShown && hash.onKeyDown(event)) return;
+          if (threadMenuShown && threadPicker.onKeyDown(event)) return;
           if (skillMenuShown && skills.onKeyDown(event)) return;
           if (threadMentions.onKeyDown(event)) return;
           onKeyDown?.(event);
@@ -362,6 +402,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
           skills.onSelect();
           mention.onSelect();
           hash.onSelect();
+          threadPicker.onSelect();
         }}
         placeholder={voiceLive ? '' : placeholder}
         mirrorPaint={voice && voiceParts ? voiceParts.paint(voice, value) : undefined}
@@ -373,7 +414,7 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
         tokens={fieldTokens}
         mentionChips={source ? { people: mention.mentions, tokenClassName: TAG_TOKEN_CLASS } : null}
         listboxId={listboxId}
-        listboxOpen={skillMenuShown || hashMenuShown || tagMenuShown}
+        listboxOpen={skillMenuShown || hashMenuShown || threadMenuShown || tagMenuShown}
         activeOptionId={activeOption}
         inputProps={{ 'aria-label': ariaLabel, 'aria-describedby': describedBy, rows, onFocus }}
       />
@@ -400,7 +441,10 @@ export function ComposerFieldBase<Scope extends ReplyMentionsScope = ReplyMentio
  * edge (only the last row's bottom showed) and hidden behind the header.
  */
 export function skillMenuHost(field: HTMLElement): HTMLElement {
-  return field.closest<HTMLElement>('dialog[open]') ?? field.closest<HTMLElement>('.pn-inbox') ?? field.ownerDocument.body;
+  // An Inbox floating draft's field on a phone: its own layer, which the phone raises over the page while the draft is
+  // open (floaters.css `.ib-rf-over`, z 85), so a list drawn at the root (z 60) would open behind it. A computer's
+  // draft keeps its list at the root, as before.
+  return field.closest<HTMLElement>('dialog[open]') ?? field.closest<HTMLElement>('.ib-rf-layer.ib-rf-over') ?? field.closest<HTMLElement>('.pn-inbox') ?? field.ownerDocument.body;
 }
 
 /** The space the list keeps from the field above it (inbox.css once set it with a margin: 8 px, 10 on a phone); the menu's own gap is 6. */

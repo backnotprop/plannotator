@@ -1,7 +1,7 @@
 import type { Origin } from "@plannotator/shared/agents";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 import { getAnnotateApprovedWithNotesPrompt } from "@plannotator/shared/prompts";
-import type { AnnotateOutcome } from "./strict-annotate-result";
+import { dismissedClosedByFields, type AnnotateOutcome } from "./strict-annotate-result";
 
 export type { AnnotateOutcome } from "./strict-annotate-result";
 
@@ -102,7 +102,7 @@ export function formatAnnotateOutcome(
         ...target,
       });
     }
-    if (result.exit) return JSON.stringify({ decision: "dismissed", ...target });
+    if (result.exit) return JSON.stringify({ decision: "dismissed", ...dismissedClosedByFields(result), ...target });
     return JSON.stringify({
       decision: "annotated",
       feedback: result.feedback || "",

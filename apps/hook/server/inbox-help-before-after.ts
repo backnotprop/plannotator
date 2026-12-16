@@ -9,6 +9,8 @@
  * Words approved by the owner, 2026-11-18.
  */
 
+import { INBOX_PLAN_HELP } from "@plannotator/core/inbox-actions";
+
 /** The topic's word, after `plannotator inbox --help`. */
 export const INBOX_HELP_BEFORE_AFTER_TOPIC = "before-after";
 
@@ -230,9 +232,13 @@ export const INBOX_BEFORE_AFTER_HELP = [
   "- A fenced code block as a value: it stays text. Quote code lines with `> `.",
 ].join("\n");
 
+/** `plannotator inbox --help plan`: the `:::plan` block's syntax, named at the end of send_message's `INBOX_PLAN_GUIDE`. */
+export const INBOX_HELP_PLAN_TOPIC = "plan";
+
 /** The topics `plannotator inbox --help <topic>` prints alone: topic → its help. */
 export const INBOX_HELP_TOPICS: Readonly<Record<string, string>> = {
   [INBOX_HELP_BEFORE_AFTER_TOPIC]: INBOX_BEFORE_AFTER_HELP,
+  [INBOX_HELP_PLAN_TOPIC]: ["# Plan", "", INBOX_PLAN_HELP].join("\n"),
 };
 
 /** The main `--help`'s closing list of topics. */
@@ -242,6 +248,7 @@ export const INBOX_HELP_TOPICS_LINES: readonly string[] = [
   "Each prints alone, when you need it:",
   "",
   "- `plannotator inbox --help before-after`: every form of `Where:` / `Before:` / `After:` in a question (several places, versions per choice, pictures, new or removed), each with an example and what the person sees.",
+  "- `plannotator inbox --help plan`: the `:::plan` block, a plan the person starts.",
 ];
 
 /**

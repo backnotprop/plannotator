@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
 import { createPortal } from 'react-dom';
 import type { ImageAttachment } from '../types';
+import { countToolbarAction } from '../utils/usageCount';
 import { AttachmentsButton } from './AttachmentsButton';
 import { CommentCardToolsContext } from './CommentCardTools';
 import { useHostCommentDraft } from '../hooks/useHostCommentDraft';
@@ -906,6 +907,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       textareaRef.current?.focus();
       return;
     }
+    countToolbarAction('ask_ai');
     if (draftKey) draftStore.delete(draftKey);
     hostDraft.clear();
     onDraftChange?.('', allowImages ? [] : undefined);
@@ -1084,6 +1086,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           <button
             type="button"
             data-popover-layer="true"
+            data-pn-portal=""
             className="pn-cbox-back"
             data-at={offscreen}
             onClick={scrollToPopover}
@@ -1096,6 +1099,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
         <div
           ref={popoverRef}
           data-comment-popover="true"
+          data-pn-portal=""
           data-comment-card=""
           data-docked={cardGeo.docked ? '' : undefined}
           data-above={cardGeo.above ? '' : undefined}
@@ -1245,6 +1249,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
     return createPortal(
       <div
         data-comment-popover="true"
+        data-pn-portal=""
         className="pn-visible-viewport-overlay z-[100] flex items-center justify-center"
         style={zIndex !== undefined ? { zIndex } : undefined}
       >
@@ -1415,6 +1420,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
         <button
           type="button"
           data-popover-layer="true"
+          data-pn-portal=""
           onClick={scrollToPopover}
           title="Scroll back to your open comment"
           className={`fixed left-1/2 -translate-x-1/2 z-[101] flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-popover border border-border shadow-lg text-xs text-muted-foreground hover:text-foreground transition-colors ${offscreen === 'above' ? 'top-3' : 'bottom-3'}`}
@@ -1426,6 +1432,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       <div
         ref={popoverRef}
         data-comment-popover="true"
+        data-pn-portal=""
       className={`fixed z-[100] bg-popover border border-border rounded-xl shadow-2xl flex flex-col${yieldClass}`}
       style={dragPosition
         ? {

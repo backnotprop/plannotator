@@ -97,7 +97,7 @@ describe('Inbox off in one Claude Code session', () => {
     expect(inboxOffRefuses({ action: 'read_thread' })).toBe(false)
     expect(inboxOffRefuses({ action: 'search', query: 'ledger' })).toBe(false)
     expect(inboxOffRefuses('{"action":"read_thread"}')).toBe(false)
-    for (const action of ['send_message', 'submit_guide', 'steps', 'card', 'routine', 'resolve_message', 'snooze_thread', 'thread_pulls']) expect(inboxOffRefuses({ action })).toBe(true)
+    for (const action of ['send_message', 'submit_guide', 'steps', 'card', 'routine', 'resolve_message', 'snooze_thread', 'rename_thread', 'thread_pulls']) expect(inboxOffRefuses({ action })).toBe(true)
     expect(inboxOffRefuses('not json')).toBe(true)
   })
 })

@@ -1,5 +1,5 @@
 /**
- * Grid (approval "inbox-agent-grid", round 3; experimental, off by default: Settings → Capabilities → Experimental):
+ * Grid (approval "inbox-agent-grid", round 3; deprecated, off by default: Settings → Capabilities → Deprecated):
  * one page of every agent's work, this computer's and every linked computer's, grouped Needs you, Moving, Not moving,
  * Stale, Landed, Not started and Dropped, with a first line of plain counts and the Since line. The header's funnel
  * narrows the lines (gridFilter.ts, this window's state only); a line's Hide takes it off Grid for good (gridHide.ts),
@@ -18,9 +18,12 @@
  * bold stays bold while the person reads it; a sitting begins when the page opens, or when the tab shows again after
  * five minutes away. What it shows is sent as seen (gridSeen.ts).
  */
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { countUsage } from '../usageApi';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
+import { agentClockTime, clockTime } from '@plannotator/core/inbox-format';
 import type { OutboxView } from '../api';
 import { createGridModel, GRID_GROUPS, GRID_HOUR, gridLandedWord, type GridGroup, type GridLine } from '../../shared/inbox/grid';
 import { useListModel } from '../data/queries/list';
@@ -31,7 +34,6 @@ import { writeRoute } from '../app/writeRoute';
 import { tabShown } from '../data/shownPoll';
 import { SidebarTrigger } from '../shell/sidebar';
 import { useTouchScreen } from '../phone';
-import { Icon } from '../icons';
 import { gridClockOf, gridRows, gridThreads } from './gridInput';
 import { useGridSeen } from './gridSeen';
 import { gridShown, useGridOn } from './gridOn';
@@ -48,7 +50,7 @@ import type { PickPress } from '../rowPicks';
 export { useGridOn };
 
 const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const hm = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+const hm = (ms: number) => clockTime(ms);
 const day = (ms: number) => DAYS[new Date(ms).getDay()]!;
 /** More than this many lines in Landed, Not started or Dropped: the rest behind "N more". */
 const CAP: Partial<Record<GridGroup, number>> = { land: 5, plan: 3, drop: 5 };
@@ -94,6 +96,8 @@ export function GridRoute({ on, settingsKnown, phone, outbox, bulk, onOpen }: { 
 }
 
 function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: ReadonlyMap<string, OutboxView>; bulk?: Pick<BulkWrites, 'nudge'>; onOpen: (thread: string) => void }) {
+  // The anonymous usage totals: Grid was opened (usageApi.ts).
+  useEffect(() => countUsage('inbox.grid.opened'), []);
   const list = useListModel(useQueryClient());
   const groups = useInboxAgents();
   const labels = useSessionLabels();
@@ -141,7 +145,9 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
   // A line that changes group slides there from where the last draw left it (gridMotion.ts).
   useGridMotion(page, model);
   // Nudge (gridNudge.ts): one press, the reply in the work's own thread.
-  const nudge = useGridNudge(clock.at, clockOf);
+  // The nudge's words go to the agent: its times in the agent's fixed en-US form, not the person's locale the page shows.
+  const nudgeAt = useCallback((ms: number) => (now - ms >= 20 * GRID_HOUR ? `${day(ms)} ` : '') + agentClockTime(ms), [now]);
+  const nudge = useGridNudge(nudgeAt, clockOf);
   const onHide = useCallback(
     (line: GridLine) => {
       // From the keyboard, focus goes on to the next line (or the page's heading), as the line it was on leaves. From
@@ -270,8 +276,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
               </h2>
               {lines.slice(0, cut).map(lineOf)}
               {cut < lines.length && (
-                <button type="button" className="ib-grid-door" onClick={() => setMore((was) => new Set([...was, id]))}>
-                  {lines.length - cut} more <Icon name="chevR" />
+                <button type="button" className="ib-grid-door" data-fold-row="" onClick={() => setMore((was) => new Set([...was, id]))}>
+                  {lines.length - cut} more <FoldChev />
                 </button>
               )}
             </div>
@@ -289,8 +295,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
       </div>
       {shownEarlier.length > 0 && (
         <div className="ib-grid-earlier" data-grid-earlier="">
-          <button type="button" className="ib-grid-door" aria-expanded={earlierShown} onClick={earlierDoor}>
-            Earlier <Icon name={earlierShown ? 'chevD' : 'chevR'} />
+          <button type="button" className="ib-grid-door" data-fold-row="" aria-expanded={earlierShown} onClick={earlierDoor}>
+            Earlier <FoldChev open={earlierShown} />
           </button>
           {earlierShown && (
             <div className="ib-grid-list" role="list" aria-label="Earlier">
@@ -302,8 +308,8 @@ function GridPage({ phone, outbox, bulk, onOpen }: { phone: boolean; outbox?: Re
       {model && model.hidden.length > 0 && (
         // What the person hid (gridHide.ts): only counted here, each with Unhide once opened. Never seen, never filtered.
         <div className="ib-grid-earlier" data-grid-hidden="">
-          <button type="button" className="ib-grid-door" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen((was) => !was)}>
-            Hidden {model.hidden.length} <Icon name={hiddenOpen ? 'chevD' : 'chevR'} />
+          <button type="button" className="ib-grid-door" data-fold-row="" aria-expanded={hiddenOpen} onClick={() => setHiddenOpen((was) => !was)}>
+            Hidden {model.hidden.length} <FoldChev open={hiddenOpen} />
           </button>
           {hiddenOpen && (
             <div className="ib-grid-list" role="list" aria-label="Hidden">

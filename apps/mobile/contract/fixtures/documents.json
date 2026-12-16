@@ -1,5 +1,5 @@
 {
-  "about": "Invented Markdown files for the blocks a document is split into. scripts/mobile/vectors-files.ts runs the window's own parser over these (packages/ui/utils/parser.ts parseMarkdownToBlocks and computeListIndices, with the front matter rule of packages/core/annotatable.ts) and scripts/mobile/vectors.ts writes vectors/documents.json. None holds display math, a raw HTML block or a link reference definition: the phone does not have those parts of the parser yet.",
+  "about": "Invented Markdown files for the blocks a document is split into. scripts/mobile/vectors-files.ts runs the window's own parser over these (packages/core/markdown-blocks.ts parseMarkdownToBlocks and computeListIndices, with the front matter rule of packages/core/annotatable.ts) and scripts/mobile/vectors.ts writes vectors/documents.json. None holds display math, a raw HTML block or a link reference definition: the phone does not have those parts of the parser yet.",
   "documents": [
     {
       "name": "retry-plan.md",
@@ -23,8 +23,8 @@
     },
     {
       "name": "edges.md",
-      "note": "Tabs, numbered items past nine, a table at the end, trailing spaces, carriage returns",
-      "text": "\t- tabbed item\n\t\t- deeper\n10. ten\n11. eleven\n- bullet breaks the run\n3. three again\n\nPara one  \nsame para\r\n\r\nPara two\n***\n####### seven hashes\n#\n## \n-not a bullet\n1.no space\n| a | b |\n| 1 \\| 2 | `x|y` |"
+      "note": "Tabs, numbered items past nine, `1)` and `+` markers, a table at the end, trailing spaces, carriage returns",
+      "text": "\t- tabbed item\n\t\t- deeper\n10. ten\n11. eleven\n- bullet breaks the run\n3. three again\n1) paren one\n2) paren two\n+ plus bullet\n\nPara one  \nsame para\r\n\r\nPara two\n***\n####### seven hashes\n#\n## \n-not a bullet\n1.no space\n| a | b |\n| 1 \\| 2 | `x|y` |"
     },
     {
       "name": "empty.md",

@@ -55,9 +55,40 @@ export function ReferenceDetails({ part, onOpenFile, pin, index, setIndex }: {
   </div>;
 }
 
+/** Which side of its part a card stands on; `offset`: where the person dragged it, kept from the part's corner. */
+export type CardSide = 'right' | 'left' | 'below' | 'above' | 'offset';
+
+/**
+ * Where a part's card stands for its part on screen (`anchor`): beside it, on the right if there is room, else on the
+ * left; else below it, else above; or at `offset` from its corner once dragged. Then held inside the frame (`room`).
+ * With `side` (a moving camera: the side the card had when the move began), that side is kept, and the card is never
+ * pushed onto its part to stay in the frame: it goes out of the frame with its part instead.
+ */
+export function cardSpot(anchor: ScreenRect, size: { width: number; height: number }, room: { width: number; height: number },
+  offset: { x: number; y: number } | null, side?: CardSide): { left: number; top: number; side: CardSide } {
+  const gap = 8;
+  const { width, height } = size;
+  const right = anchor.left + anchor.width + gap, left = anchor.left - width - gap;
+  const below = anchor.top + anchor.height + gap, above = anchor.top - height - gap;
+  const chosen: CardSide = side ?? (offset ? 'offset' : right + width <= room.width - gap ? 'right' : left >= gap ? 'left'
+    : below + height <= room.height - gap ? 'below' : 'above');
+  const by = offset ?? { x: 0, y: 0 };
+  const x = chosen === 'offset' ? anchor.left + by.x : chosen === 'right' ? right : chosen === 'left' ? left : anchor.left;
+  const y = chosen === 'offset' ? anchor.top + by.y : chosen === 'below' ? below : chosen === 'above' ? above : anchor.top;
+  const kept = side !== undefined;
+  const lowX = kept && chosen === 'left' ? -Infinity : gap, highX = kept && chosen === 'right' ? Infinity : room.width - width - gap;
+  const lowY = kept && chosen === 'above' ? -Infinity : gap, highY = kept && chosen === 'below' ? Infinity : room.height - height - gap;
+  return { left: Math.max(lowX, Math.min(highX, x)), top: Math.max(lowY, Math.min(highY, y)), side: chosen };
+}
+
+/** Places a part's card for its part on screen now, keeping the side it has (`cardSpot`); null for a note on a pin. */
+export type CardPlacer = (anchor: ScreenRect) => { left: number; top: number };
+
 /** Keep the card beside its part as the drawing moves. Its header can also be dragged clear of the drawing. */
-export function FloatingCard({ anchor, part, others, onPan, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen }: {
+export function FloatingCard({ anchor, part, others, onPan, heading, children, mode, host, pinned, pinBounds, onClose, onEnter, onLeave, keyboardOpen, compact, placer }: {
   anchor: ScreenRect;
+  /** Given, while the card is open: how to place it for where its part is now, as it is placed at rest (`cardSpot`). */
+  placer?: { current: CardPlacer | null };
   /** With `pinBounds`: the part the note is about, which the note opens beside and never covers. */
   part?: ScreenRect;
   /** With `pinBounds`: the other parts' words, which the note keeps clear of where it can. */
@@ -77,6 +108,8 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   onEnter: () => void;
   onLeave: () => void;
   keyboardOpen: boolean;
+  /** A small popover (`NativeDiagramReview`'s `compactCard`). */
+  compact?: boolean;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [geometry, setGeometry] = useState({ width: 0, height: 0, roomWidth: 0, roomHeight: 0, controls: [] as ScreenRect[] });
@@ -115,15 +148,13 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   }, [keyboardOpen, mode]);
 
   const { width, height, roomWidth, roomHeight } = geometry;
-  const gap = 8;
-  const right = anchor.left + anchor.width + gap;
-  const left = anchor.left - width - gap;
-  const below = anchor.top + anchor.height + gap;
-  const beside = right + width <= roomWidth - gap || left >= gap;
-  const x = offset ? anchor.left + offset.x : beside ? (right + width <= roomWidth - gap ? right : left) : anchor.left;
-  const y = offset ? anchor.top + offset.y : beside ? anchor.top : below + height <= roomHeight - gap ? below : anchor.top - height - gap;
-  const clamp = (value: number, max: number) => Math.max(gap, Math.min(max - gap, value));
+  const size = { width, height }, room = { width: roomWidth, height: roomHeight };
+  const spot = cardSpot(anchor, size, room, offset);
   const note = !offset && pinBounds ? placeNativeNote(anchor, part ?? anchor, width, height, roomWidth, roomHeight, pinBounds, geometry.controls, others) : null;
+  useLayoutEffect(() => {
+    if (placer) placer.current = note ? null : (at: ScreenRect) => cardSpot(at, size, room, offset, spot.side);
+  });
+  useLayoutEffect(() => () => { if (placer) placer.current = null; }, [placer]);
   // Once the note has its size, move the drawing so its part shows beside the note. If the note then grows (its words
   // laid out), the move is redone as one, unless something else has moved the drawing since. Closing the note moves it
   // back.
@@ -139,8 +170,8 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   }, [pan, onPan]);
   useEffect(() => () => { unpan.current?.(); unpan.current = undefined; moved.current = { by: 0, times: 0 }; }, []);
   return <div ref={ref} role="dialog" aria-label={heading} tabIndex={-1} data-diagram-control="" className="ndr-card"
-    data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined}
-    style={note ? { left: note.left, top: note.top } : { left: clamp(x, roomWidth - width), top: clamp(y, roomHeight - height) }}
+    data-mode={mode} data-positioned-note={pinBounds ? '' : undefined} data-pinned={pinned || undefined} data-compact={compact || undefined}
+    style={note ? { left: note.left, top: note.top } : { left: spot.left, top: spot.top }}
     onWheelCapture={e => e.stopPropagation()} onPointerEnter={onEnter} onPointerLeave={onLeave}
     onKeyDown={e => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); onClose(); } }}
     onPointerDown={e => {
@@ -159,10 +190,20 @@ export function FloatingCard({ anchor, part, others, onPan, heading, children, m
   </div>;
 }
 
-export function RefActions({ onComment, onAsk }: { onComment?: () => void; onAsk?: () => void }) {
-  if (!onComment && !onAsk) return null;
+/** A button of a part's card: its icon and words, or with `iconOnly` its icon, named by its words. */
+export interface CardAction { label: string; icon: ReactNode; iconOnly?: boolean; run: () => void }
+
+export function CardActionButton({ action }: { action: CardAction }) {
+  return action.iconOnly
+    ? <Button type="button" size="icon" variant="ghost" className="ndr-icon-action" aria-label={action.label} title={action.label} onClick={action.run}>{action.icon}</Button>
+    : <Button type="button" size="xs" variant="ghost" onClick={action.run}>{action.icon}{action.label}</Button>;
+}
+
+export function RefActions({ onComment, onAsk, actions = [] }: { onComment?: () => void; onAsk?: () => void; actions?: readonly CardAction[] }) {
+  if (!onComment && !onAsk && !actions.length) return null;
   return <div className="ndr-actions">
     {onComment && <Button size="xs" variant="ghost" onClick={onComment}><MessageCircle />Comment</Button>}
+    {actions.map(action => <CardActionButton key={action.label} action={action} />)}
     {onAsk && <Button size="xs" variant="ghost" onClick={onAsk}><SparklesIcon />Ask AI</Button>}
   </div>;
 }
@@ -195,8 +236,10 @@ export function SavedNote({ number, text, onEdit, onDelete, onDeleted, onClose }
   </div>;
 }
 
-export function TextEditor({ initial, label, ask, original, onSubmit, onDone, onCancel, onChange }: {
+export function TextEditor({ initial, label, ask, original, lead, onSubmit, onDone, onCancel, onChange }: {
   initial: string; label: string; ask?: 'side' | 'thread'; original?: string;
+  /** At the start of the editor's one row of buttons (the part's other actions, as icons). */
+  lead?: ReactNode;
   onSubmit: (body: string) => SubmitResult; onDone: (body: string) => void; onCancel: () => void; onChange?: (body: string) => void;
 }) {
   const [text, setText] = useState(initial);
@@ -239,6 +282,7 @@ export function TextEditor({ initial, label, ask, original, onSubmit, onDone, on
       }} />
     {error && <div className="ndr-error" role="alert">{error.message}</div>}
     <div className="ndr-editor-actions">
+      {lead && <span className="ndr-editor-lead">{lead}</span>}
       {!ask && <Button size="xs" variant="ghost" onClick={onCancel} type="button">Cancel</Button>}
       <Button size={ask === 'side' ? 'icon' : 'xs'} disabled={busy || error?.unavailable || !text.trim() || (text.trim() === original)} type="button" onClick={() => void submit()} aria-label={ask === 'side' ? 'Send question' : undefined}>
         {ask === 'thread' ? 'Send question to thread' : ask === 'side' ? <ArrowUp /> : original !== undefined ? 'Save' : 'Add comment'}

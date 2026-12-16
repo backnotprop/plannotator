@@ -9,9 +9,11 @@ import { useEffect, useRef, useState, useCallback, type RefObject } from 'react'
 import Highlighter from '@plannotator/web-highlighter';
 import type { Annotation, EditorMode, HostDraft, ImageAttachment } from '../types';
 import { metaWithBelowTitle, metaWithoutBelowTitle, snapRangeOutOfBelowTitle } from '../utils/belowTitleSlot';
+import { metaOutOfTablePopout, tableRowLineRangeForMarks } from '../components/blocks/tablePopoutMarks';
 import { AnnotationType } from '../types';
 import { caretAtPoint, type CaretPosition } from '../utils/caretAtPoint';
-import type { QuickLabel } from '../utils/quickLabels';
+import { THUMBS_UP_LABEL, type QuickLabel } from '../utils/quickLabels';
+import { countToolbarAction } from '../utils/usageCount';
 import {
   dropEmptyNodes,
   trimWhitespaceOnlyBoundaryNodes,
@@ -28,6 +30,7 @@ import { restoreSelection, sameSelection, saveSelection, type SavedSelection } f
 import type { ShelvedCommentDraft } from '../utils/commentDraftShelf';
 import { onCommentDraftsReset } from '../utils/commentDraftStore';
 import { unionToolbarRect, type ToolbarRect } from '../utils/touchToolbarPlacement';
+import { useCodeMarksAcrossSwaps } from './useCodeMarksAcrossSwaps';
 
 // --- Exported state types ---
 
@@ -1103,6 +1106,23 @@ export function useAnnotationHighlighter({
   /** Paint the shelf's waiting drafts as draft marks (the highlighter has just started). */
   const paintShelvedDraftsRef = useRef<() => void>(() => {});
   const [quickLabelPicker, setQuickLabelPicker] = useState<QuickLabelPickerState | null>(null);
+  const annotationsRef = useRef(annotations);
+  annotationsRef.current = annotations;
+  // Highlights inside fenced code and code documents, painted back after a
+  // syntax-highlight swap replaced the code's contents (the colours arriving
+  // while a selection waits in the comment box, a palette change).
+  const codeMarks = useCodeMarksAcrossSwaps(
+    containerRef,
+    highlighterRef,
+    (id) => pendingSourceRef.current?.id === id
+      || commentDraftsRef.current.some((draft) => draft.source?.id === id)
+      || annotationsRef.current.some((annotation) => annotation.id === id),
+    (id, first) => {
+      setCommentPopover((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
+      setQuickLabelPicker((prev) => (prev?.source?.id === id ? { ...prev, anchorEl: first } : prev));
+      setToolbarState((prev) => (prev?.source?.id === id ? { ...prev, element: first } : prev));
+    },
+  );
 
   // Ctrl+C / Cmd+C while the highlight stands in for the selection: the
   // toolbar is up (web-highlighter cleared the selection on mouseup), or that
@@ -1412,6 +1432,7 @@ export function useAnnotationHighlighter({
     }
 
     const mathTargets = pendingMathTargetsRef.current;
+    const tableRowLineRange = type === AnnotationType.COMMENT ? tableRowLineRangeForMarks(doms, blockId) : undefined;
 
     const newAnnotation: Annotation = {
       id: source.id,
@@ -1426,6 +1447,7 @@ export function useAnnotationHighlighter({
       startMeta: source.startMeta,
       endMeta: source.endMeta,
       images,
+      ...(tableRowLineRange ? { tableRowLineRange } : {}),
       // Host capability: present only when a mentionSource was supplied AND a
       // token survived, so an annotation created without one is unchanged.
       ...(mentions && mentions.length > 0 ? { mentions } : {}),
@@ -1923,14 +1945,17 @@ export function useAnnotationHighlighter({
     /** While the touch bridge paints a finger's selection: where its toolbar goes first (ToolbarState.touchSide). */
     let touchSideForCreate: 'above' | undefined;
 
+    highlighter.on(Highlighter.event.REMOVE, ({ ids }: { ids: string[] }) => codeMarks.forget(ids));
     highlighter.on(Highlighter.event.CREATE, ({ sources, type }: { sources: any[]; type?: string }) => {
+      codeMarks.remember(highlighter, sources.map((created) => created?.id));
       if (type === 'from-store') return;
       // Store positions as if a host's `belowTitle` slot were not there, so
       // its contents never renumber a comment's parent element (identity
       // when the document has no slot). See utils/belowTitleSlot.
+      // A selection in the opened table is stored against the inline table's same words (it is gone on reload).
       for (const created of sources) {
-        const startMeta = metaWithoutBelowTitle(containerRef.current, created.startMeta, 'start');
-        const endMeta = metaWithoutBelowTitle(containerRef.current, created.endMeta, 'end');
+        const startMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, created.startMeta), 'start');
+        const endMeta = metaWithoutBelowTitle(containerRef.current, metaOutOfTablePopout(containerRef.current, created.endMeta), 'end');
         if (startMeta !== created.startMeta) created.startMeta = startMeta;
         if (endMeta !== created.endMeta) created.endMeta = endMeta;
       }
@@ -2006,7 +2031,8 @@ export function useAnnotationHighlighter({
           } else {
             // Selection mode — show toolbar
             pendingSourceRef.current = source;
-            const marks = [...doms] as HTMLElement[];
+            // Read when used: a syntax-highlight swap paints the marks again (useCodeMarksAcrossSwaps).
+            const liveMarks = (): HTMLElement[] => highlighter.getDoms(source.id);
             const selectionText = source.text;
             setToolbarState({
               element: doms[0] as HTMLElement,
@@ -2016,6 +2042,7 @@ export function useAnnotationHighlighter({
               // highlight's marks still bound the selected words, and the
               // sanitizer drops the marks themselves.
               getRichCopy: () => {
+                const marks = liveMarks();
                 const first = marks[0];
                 const last = marks[marks.length - 1];
                 if (!first?.isConnected || !last?.isConnected) return null;
@@ -2027,7 +2054,7 @@ export function useAnnotationHighlighter({
               // The marks split at every text node: the touch toolbar goes
               // below all of them, not under the first.
               getAnchorRect: () => unionToolbarRect(
-                marks.filter((m) => m.isConnected).flatMap((m) => Array.from(m.getClientRects())),
+                liveMarks().filter((m) => m.isConnected).flatMap((m) => Array.from(m.getClientRects())),
               ),
               ...(touchSideForCreate ? { touchSide: touchSideForCreate } : {}),
             });
@@ -2835,6 +2862,7 @@ export function useAnnotationHighlighter({
   const handleAnnotate = (type: AnnotationType) => {
     const highlighter = highlighterRef.current;
     if (!toolbarState) return;
+    if (type === AnnotationType.DELETION) countToolbarAction('delete');
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(toolbarState.source, type);
       clearPendingSelection();
@@ -2852,6 +2880,7 @@ export function useAnnotationHighlighter({
   const handleQuickLabel = (label: QuickLabel) => {
     const highlighter = highlighterRef.current;
     if (!toolbarState) return;
+    countToolbarAction(label.id === THUMBS_UP_LABEL.id ? 'thumbs_up' : 'quick_label');
     if (isMathAnnotationSource(toolbarState.source)) {
       createAnnotationFromMathSource(
         toolbarState.source, AnnotationType.COMMENT,
@@ -2902,6 +2931,8 @@ export function useAnnotationHighlighter({
     mentions?: readonly string[],
   ) => {
     if (!commentPopover) return;
+    countToolbarAction('comment');
+    if (images?.length) countToolbarAction('image');
     if (isMathAnnotationSource(commentPopover.source)) {
       createAnnotationFromMathSource(
         commentPopover.source,
@@ -3054,6 +3085,7 @@ export function useAnnotationHighlighter({
 
   const handleFloatingQuickLabel = useCallback((label: QuickLabel) => {
     if (!quickLabelPicker?.source) return;
+    countToolbarAction(label.id === THUMBS_UP_LABEL.id ? 'thumbs_up' : 'quick_label');
     if (isMathAnnotationSource(quickLabelPicker.source)) {
       createAnnotationFromMathSource(
         quickLabelPicker.source,

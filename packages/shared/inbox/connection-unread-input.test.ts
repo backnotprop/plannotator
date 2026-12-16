@@ -74,6 +74,24 @@ test("read_thread's id reads as message_id, only when neither thread_id nor mess
   expect(errorOf({ action: "send_message", id: "msg_01", body: "x" })).toContain('send_message takes no "id"');
 });
 
+test("a thread action's id reads as thread_id (the same id twice is one); a routine's or card's id stays its own", () => {
+  const schema = (properties: string[]) => ({ type: "object", properties: Object.fromEntries(properties.map((name) => [name, { type: "string" }])) });
+  const among: InboxToolInfo[] = [
+    ...["steps", "snooze_thread", "rename_thread", "thread_pulls"].map((name) => ({ name, description: name, inputSchema: schema(["thread_id", "until"]) })),
+    { name: "read_thread", description: "Read.", inputSchema: schema(["thread_id", "message_id"]) },
+    { name: "routine", description: "Routines.", inputSchema: schema(["op", "id", "thread_id"]) },
+    { name: "card", description: "Cards.", inputSchema: schema(["op", "card_id", "thread_id"]) },
+  ];
+  for (const action of ["steps", "snooze_thread", "rename_thread", "thread_pulls"]) {
+    expect(inboxToolCall({ action, id: "msg_01", until: "x" }, among, filled)).toEqual({ name: action, arguments: { thread_id: "msg_01", until: "x" } });
+    expect(inboxToolCall({ action, id: "msg_01", thread_id: "msg_01" }, among, filled)).toEqual({ name: action, arguments: { thread_id: "msg_01" } });
+    expect(errorOf({ action, id: "msg_01", thread_id: "msg_02" }, among)).toContain(`${action} takes no "id"`);
+  }
+  expect(inboxToolCall({ action: "read_thread", id: "msg_01", message_id: "msg_03" }, among, filled)).toEqual({ name: "read_thread", arguments: { thread_id: "msg_01", message_id: "msg_03" } });
+  expect(inboxToolCall({ action: "routine", op: "get", id: "sch_01", thread_id: "msg_02" }, among, filled)).toEqual({ name: "routine", arguments: { op: "get", id: "sch_01", thread_id: "msg_02" } });
+  expect(errorOf({ action: "card", op: "get", id: "crd_01" }, among)).toContain('card takes no "id"');
+});
+
 test("a call with an action goes through unchanged, JSON in its body included", () => {
   const body = 'The config reads {"retry": 3}; which value, "a", "b"?';
   expect(inboxToolCall({ action: "send_message", body, supersedes: ["msg_01/q-1"] }, tools, filled)).toEqual({

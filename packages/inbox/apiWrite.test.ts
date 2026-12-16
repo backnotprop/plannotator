@@ -6,13 +6,25 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { inboxApi, post } from './api';
 import { InboxWriteTimeout, LAUNCH_IDLE_MS, WITHIN, WRITE_IDLE_MS, setWriteIdleForTests } from './apiWrite';
+import { resetUsageCountsForTests } from './usageApi';
 
 const LIMIT = 200;
 const realFetch = globalThis.fetch;
 let calls: { url: string; signal: AbortSignal | null }[] = [];
 
+/**
+ * The requests to one route. Another kind of request can reach the fake network while a write waits (the usage
+ * totals' batch, usageApi.ts, goes on its own timer), so a write's request is found by its route, never by its place.
+ */
+const sentTo = (route: string) => calls.filter((call) => call.url === route);
+const REPLY = '/api/inbox/messages/msg_A/reply';
+const NEW_MESSAGE = '/api/inbox/threads/thr_A/message';
+const START_THREAD = '/api/inbox/messages';
+
 beforeEach(() => {
   setWriteIdleForTests(LIMIT);
+  // Counts an earlier test file queued are not sent into this file's fake network.
+  resetUsageCountsForTests();
   calls = [];
 });
 afterEach(() => {
@@ -63,8 +75,8 @@ test('a reply whose connection died without a word ends with InboxWriteTimeout s
   expect(result.error instanceof InboxWriteTimeout).toBe(true);
   expect(result.ms).toBeGreaterThanOrEqual(LIMIT - 20);
   expect(result.ms).toBeLessThan(LIMIT * 5);
-  expect(calls.length).toBe(1);
-  expect(calls[0]!.signal?.aborted).toBe(true);
+  expect(sentTo(REPLY).length).toBe(1);
+  expect(sentTo(REPLY)[0]!.signal?.aborted).toBe(true);
 });
 
 test('an answer that keeps coming on a slow link is not cut off: each part starts the wait again, though the whole takes many limits', async () => {
@@ -90,8 +102,8 @@ test('a good network: one request, the answer as sent, and no timer left to abor
   expect(result.error).toBe(undefined);
   expect((result.value?.message as { id?: string } | null)?.id).toBe('msg_N');
   await new Promise((resolve) => setTimeout(resolve, LIMIT * 2));
-  expect(calls.length).toBe(1);
-  expect(calls[0]!.signal?.aborted).toBe(false);
+  expect(sentTo(NEW_MESSAGE).length).toBe(1);
+  expect(sentTo(NEW_MESSAGE)[0]!.signal?.aborted).toBe(false);
 });
 
 test('a refusal is still the Inbox\'s own answer, never a timeout', async () => {
@@ -123,15 +135,20 @@ test('a reply that starts a new session waits for an Inbox slow to prepare it, a
 test('a reply or New message that starts a session, on a connection that died without a word, still ends: given up at its longer limit, the request aborted', async () => {
   const longer = (LIMIT * LAUNCH_IDLE_MS) / WRITE_IDLE_MS;
   network(silent);
-  const reply = await outcome(inboxApi.reply('msg_A', { idempotency_key: 'k8', words: 'Carry on.', questions: [], to: START }));
+  const replying = outcome(inboxApi.reply('msg_A', { idempotency_key: 'k8', words: 'Carry on.', questions: [], to: START }));
+  // The usage totals' batch going out meanwhile (keepalive, no limit): it is not the write's request.
+  void post('/api/inbox/usage/count', { counts: { 'inbox.filters.project': 1 } }, { keepalive: true }).catch(() => {});
+  const reply = await replying;
   expect(reply.error instanceof InboxWriteTimeout).toBe(true);
   expect(reply.ms).toBeGreaterThanOrEqual(longer - 20);
   expect(reply.ms).toBeLessThan(longer * 3);
-  expect(calls[0]!.signal?.aborted).toBe(true);
+  expect(sentTo(REPLY).length).toBe(1);
+  expect(sentTo(REPLY)[0]!.signal?.aborted).toBe(true);
   const started = await outcome(inboxApi.startThread({ to: START, body: 'Go.', idempotency_key: 'k9' } as Parameters<typeof inboxApi.startThread>[0]));
   expect(started.error instanceof InboxWriteTimeout).toBe(true);
   expect(started.ms).toBeGreaterThanOrEqual(longer - 20);
-  expect(calls[1]!.signal?.aborted).toBe(true);
+  expect(sentTo(START_THREAD).length).toBe(1);
+  expect(sentTo(START_THREAD)[0]!.signal?.aborted).toBe(true);
 });
 
 test('an ordinary reply (or one to another live session) to the same slow Inbox is still given up at the limit', async () => {
@@ -146,5 +163,5 @@ test('an ordinary reply (or one to another live session) to the same slow Inbox 
 test('a write that does not ask for the limit (an update, a restart) waits as it always did: no signal on its request', async () => {
   network(async () => Response.json({ ok: true }));
   await post('/api/inbox/restart', {});
-  expect(calls[0]!.signal).toBe(null);
+  expect(sentTo('/api/inbox/restart')[0]!.signal).toBe(null);
 });

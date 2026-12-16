@@ -285,3 +285,17 @@ test.skipIf(!hasDom)("an unnamed session is its agent everywhere in the thread: 
   act(() => toggle(el).focus());
   expect(opened(el)).toEqual(['Billing refactor · waiting on you', 'Pi · working']);
 });
+
+test.skipIf(!hasDom)('the header keeps distinct places on otherwise identical icons and announces each place once', async () => {
+  const el = await render(threadOf(author('a'), author('b'), author('c'), author('d')), [
+    agent('a', {}),
+    agent('b', { runs_in: { in: 'conductor' } }),
+    agent('c', { runs_in: { in: 'conductor' } }),
+    agent('d', { boat: { machine: null } }),
+  ]);
+  expect(el.querySelector('.ib-ss-pile')?.getAttribute('data-pile')).toBe('3');
+  expect(toggle(el).getAttribute('aria-label')?.split(', ').slice(1).sort()).toEqual(['In Conductor', 'On boat']);
+  act(() => toggle(el).focus());
+  expect(el.querySelectorAll('.ib-ss-list .ib-place-img')).toHaveLength(1);
+  expect(el.querySelectorAll('.ib-ss-list .ib-place-boat')).toHaveLength(1);
+});

@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type MutableRefObject } from 'react';
 import { createPortal } from 'react-dom';
-import { HostMark } from '@plannotator/ui/components/inbox-thread/icons';
+import { HostMark } from '../icons';
+import { placeSuffix, useAgentPlace } from '../agents/placeMark';
 import { Tip } from '../components/Tip';
 import { SideCircleMenu } from '../parts/SideCircleMenu';
 import { SIDE_CORNER, SIDE_CORNER_HIT, SIDE_CORNER_R, isRingShadow, parseBoxShadows, scoopFits, scoopMask, scoopMaskReact, scoopMaskStyle, shadowText, sideCornerHitPath, type ScoopGeometry } from './scoop';
@@ -131,6 +132,7 @@ const FLY_EASE = 'cubic-bezier(0.33, 1, 0.68, 1)'; // ease-out cubic: seven eigh
 
 export interface SideChatCornerProps {
   host: string | null;
+  session?: string;
   unseen: boolean;
   answering: boolean;
   onOpen: () => void;
@@ -151,15 +153,19 @@ interface Cut {
   geo: ScoopGeometry | null;
   box: { left: number; top: number; width: number; height: number };
   radius: number;
+  /** The pane's top-right corner: square on the pane against the window's right edge. */
+  radiusTopRight: number;
   ring: string | null;
   shadows: ReturnType<typeof parseBoxShadows>;
+  /** Everything the pane wears (its ring too), as read before the cut took its box-shadow. */
+  worn: ReturnType<typeof parseBoxShadows>;
 }
 
 export function sideChatName(unseen: boolean, answering: boolean): string {
   return `Side chat${unseen ? ', new answer' : ''}${answering ? ', answering' : ''}`;
 }
 
-export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener, onShown, onClose }: SideChatCornerProps) {
+export function SideChatCorner({ host, session, unseen, answering, onOpen, flight, opener, onShown, onClose }: SideChatCornerProps) {
   const rootRef = useRef<HTMLDivElement | null>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const dotRef = useRef<HTMLSpanElement | null>(null);
@@ -179,6 +185,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
   useLayoutEffect(() => {
     let frame = 0;
     let last: HTMLElement | null = null;
+    let kept: Cut | null = null;
     const resize = typeof ResizeObserver === 'function' ? new ResizeObserver(() => soon()) : null;
     const watched = new Set<Element>();
     const measure = () => {
@@ -217,21 +224,28 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
       // A whole-window layer over the corner, a placeholder pane with no thread in it (Reviews with code review off), or
       // something else's in the pane's corner.
       const notOurs = cornerLayer(corner) || pane.matches('.ib-pempty') || cornerOwned(pane);
-      const radius = parseFloat(cs.borderTopRightRadius) || 0;
+      // The pane's own corners, for the edge layers (flush panes are square but for the first one's left).
+      const radius = parseFloat(cs.borderTopLeftRadius) || 0;
+      const radiusTopRight = parseFloat(cs.borderTopRightRadius) || 0;
       const geo = { sx: SIDE_CORNER_R - gx, sy: SIDE_CORNER_R - gy, R: SIDE_CORNER_R, f: SIDE_CORNER.f };
-      const shadows = parseBoxShadows(cs.getPropertyValue('--ib-pane-shadow'));
+      // What the pane wears round its edge (flush panes: nothing), redrawn along the cut. While cut, its box-shadow is
+      // the cut's own: the last read stands.
+      const shadows = kept?.pane === pane && pane.hasAttribute('data-side-scoop') ? kept.worn : parseBoxShadows(cs.boxShadow);
       const ring = shadows.find(isRingShadow);
       const next: Cut = {
         pane,
         gx,
         gy,
-        // The flat window (rounded panes off, flush with the window): nothing to cut.
-        geo: radius > 0 && scoopFits(geo) ? geo : null,
+        // The flat window (the panes switch off: no ground behind the panes, inbox.css `--ib-pane-r-s`): nothing to cut.
+        geo: parseFloat(cs.getPropertyValue('--ib-pane-r-s')) > 0 && scoopFits(geo) ? geo : null,
         box: { left: r.left, top: r.top, width: r.width, height: r.height },
         radius,
+        radiusTopRight,
         ring: ring ? ring.color : null,
         shadows: shadows.filter((s) => !isRingShadow(s)),
+        worn: shadows,
       };
+      kept = next;
       // The circle shows only where it cuts a pane: never over a whole-window layer, a placeholder, a flat pane or nothing.
       shown.current = !notOurs && next.geo !== null;
       setCovered(!shown.current);
@@ -362,6 +376,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const place = useAgentPlace(session);
   const hit = sideCornerHitPath(cut ? cut.gx : 0, cut ? cut.gy : 0);
   const work = SIDE_CORNER.d + 6;
   const edge = pane && cut?.geo ? <ScoopEdge cut={cut} geo={cut.geo} /> : null;
@@ -375,7 +390,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
             ref={buttonRef}
             type="button"
             className="ib-sc-btn"
-            aria-label={sideChatName(unseen, answering)}
+            aria-label={sideChatName(unseen, answering) + placeSuffix(place)}
             data-chat-launcher={covered ? undefined : ''}
             data-side-chat-corner=""
             data-unseen={unseen ? '' : undefined}
@@ -389,7 +404,7 @@ export function SideChatCorner({ host, unseen, answering, onOpen, flight, opener
               </svg>
             )}
             <span ref={dotRef} className="ib-sc-dot">
-              <HostMark host={host} />
+              <HostMark host={host} agent={session} />
             </span>
             {unseen && <span className="ib-sc-new" aria-hidden="true" data-side-new="" />}
           </button>
@@ -422,6 +437,7 @@ function sameCut(a: Cut, b: Cut): boolean {
     a.gx === b.gx &&
     a.gy === b.gy &&
     a.radius === b.radius &&
+    a.radiusTopRight === b.radiusTopRight &&
     a.ring === b.ring &&
     a.box.left === b.box.left &&
     a.box.top === b.box.top &&
@@ -439,7 +455,7 @@ function sameCut(a: Cut, b: Cut): boolean {
  * the shadow follow the curve.
  */
 function ScoopEdge({ cut, geo }: { cut: Cut; geo: ScoopGeometry }) {
-  const { radius } = cut;
+  const { radius, radiusTopRight } = cut;
   return (
     <div
       className="ib-sc-edge"
@@ -453,14 +469,14 @@ function ScoopEdge({ cut, geo }: { cut: Cut; geo: ScoopGeometry }) {
           const k = Math.max(0, -s.spread);
           return (
             <div key={i} className="ib-sc-shade" style={{ filter: `drop-shadow(${s.x}px ${s.y}px ${s.blur / 2}px ${s.color})` }}>
-              <i style={{ inset: k, borderRadius: Math.max(radius - k, 0), borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, -k)) as CSSProperties) }} />
+              <i style={{ inset: k, borderRadius: Math.max(radius - k, 0), borderTopRightRadius: Math.max(radiusTopRight - k, 0), borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, -k)) as CSSProperties) }} />
             </div>
           );
         })}
       {cut.ring && (
         <i
           className="ib-sc-rim"
-          style={{ inset: -1, background: cut.ring, borderRadius: radius + 1, borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, 1)) as CSSProperties) }}
+          style={{ inset: -1, background: cut.ring, borderRadius: radius + 1, borderTopRightRadius: radiusTopRight > 0 ? radiusTopRight + 1 : 0, borderBottomRightRadius: 0, ...(scoopMaskReact(scoopMask(geo, 1)) as CSSProperties) }}
         />
       )}
     </div>

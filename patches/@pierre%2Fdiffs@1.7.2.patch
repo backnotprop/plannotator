@@ -51,6 +51,39 @@ index 7091e8a..b0a2f2f 100644
  		const promise = this.loadFilesForDiff(fileDiff, loadDiffFiles);
  		const pendingFiles = this.pendingFiles = {
  			fileDiff,
+diff --git a/dist/managers/InteractionManager.js b/dist/managers/InteractionManager.js
+index d05e433..09a1b97 100644
+--- a/dist/managers/InteractionManager.js
++++ b/dist/managers/InteractionManager.js
+@@ -572,12 +572,27 @@ var InteractionManager = class {
+ 	}
+ 	placeUtility() {
+ 		if (this.placeUtilityFromSelection()) return;
+-		if (this.hoveredLine != null) {
++		if (this.hoveredLine != null && this.reconnectHoveredLine()) {
+ 			this.showUtilityOnLine(this.hoveredLine);
+ 			return;
+ 		}
+ 		this.hideUtility();
+ 	}
++	reconnectHoveredLine() {
++		const line = this.hoveredLine;
++		if (line == null) return false;
++		if (line.lineElement.isConnected && line.numberElement.isConnected) return true;
++		const target = this.targetForSelectionPoint({
++			lineNumber: line.lineNumber,
++			side: line.type === "diff-line" ? line.annotationSide : void 0
++		});
++		if (target == null) return false;
++		this.setHoveredLine({
++			...this.toEventBaseProps(target),
++			numberColumn: line.numberColumn
++		});
++		return true;
++	}
+ 	placeUtilityFromSelection() {
+ 		const endpoints = this.currentSelectionEnds();
+ 		if (endpoints == null) return false;
 diff --git a/dist/renderers/DiffHunksRenderer.js b/dist/renderers/DiffHunksRenderer.js
 index e530d6c..4239555 100644
 --- a/dist/renderers/DiffHunksRenderer.js

@@ -5,8 +5,9 @@
  * so who is calling, the result on stdout and the exit codes are that
  * command's: no steps logic lives here.
  *
- * Works only while the person has steps on (config.json `inboxSteps`); off,
- * the Inbox answers `steps_off` and writes nothing (exit 1).
+ * Works for every agent, whatever the person's Checklist switch says (it only
+ * hides the checklist in the window). While code review only, the Inbox
+ * answers `steps_off` and writes nothing (exit 1).
  */
 
 import { INBOX_STEPS_LEAD } from "@plannotator/shared/inbox/connection";
@@ -26,7 +27,6 @@ export const INBOX_STEPS_USAGE = [
   "<thread>: the thread id (or a message id in it), from send_message's result.",
   "--session <id>: as for 'plannotator inbox call'.",
   "",
-  "Works only while the person has steps on (Inbox Settings → Capabilities); off, it exits 1 with steps_off.",
   "stdout is the result as one JSON value, and nothing on failure. Exit 0 ok, 1 refused or no Inbox, 2 bad usage.",
 ].join("\n");
 

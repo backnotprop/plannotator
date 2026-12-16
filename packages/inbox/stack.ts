@@ -70,17 +70,19 @@ export function mainWidthOf(root: HTMLElement): number {
 }
 
 /**
- * The room the floating panes' gutters take: one on each side of `.ib-main` and one between each two of its panes
- * (the list and `threads` thread panes), read from inbox.css's `--ib-gutter`, 4 px while the Soft look's panes
- * switch (`--ib-soft-panes`) is on and 0 while it is off (today's flat window). Measured rooms leave them out, so
- * panes stack rather than draw narrower than their readable widths.
+ * The room the floating panes' gutters take: inbox.css's `--ib-gutter` on `.ib-main`'s left (none on its right: the
+ * last pane runs to the window's edge) and `--ib-pane-gap` between each two of its panes (the list and `threads`
+ * thread panes). Both are set while the Soft look's panes switch (`--ib-soft-panes`) is on and 0 while it is off
+ * (today's flat window). Measured rooms leave them out, so panes stack rather than draw narrower than their readable widths.
  */
 export function paneGutters(el?: Element | null, threads = 1): number {
   if (typeof document === 'undefined') return 0;
   const root = el ?? document.querySelector('.pn-inbox');
   if (!root) return 0;
-  const gutter = parseFloat(getComputedStyle(root).getPropertyValue('--ib-gutter'));
-  return Number.isFinite(gutter) ? (threads + 2) * gutter : 0;
+  const style = getComputedStyle(root);
+  const gutter = parseFloat(style.getPropertyValue('--ib-gutter'));
+  const gap = parseFloat(style.getPropertyValue('--ib-pane-gap'));
+  return (Number.isFinite(gutter) ? gutter : 0) + (Number.isFinite(gap) ? threads * gap : 0);
 }
 
 /**

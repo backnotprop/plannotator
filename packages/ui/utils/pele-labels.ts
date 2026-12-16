@@ -275,7 +275,9 @@ export function measurePeleMath(htmls: readonly string[], fontFamily: string): r
       const box = document.createElement('span');
       box.style.display = 'inline-block';
       try {
-        box.append(DOMPurify.sanitize(htmls[i] ?? '', { USE_PROFILES: { html: true, mathMl: true }, FORBID_TAGS: ['mglyph', 'maction'], RETURN_DOM_FRAGMENT: true }));
+        const fragment = DOMPurify.sanitize(htmls[i] ?? '', { USE_PROFILES: { html: true, mathMl: true }, FORBID_TAGS: ['mglyph', 'maction'], RETURN_DOM_FRAGMENT: true });
+        // Null when DOMPurify cannot parse the markup: measured as nothing, estimated below.
+        if (fragment !== null) box.append(fragment);
       } catch {
         // No sanitizer here (happy-dom): measured as nothing, estimated below.
       }
