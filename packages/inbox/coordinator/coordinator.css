@@ -689,6 +689,9 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
+/* A screen reader's status in a message (heldWrite.tsx) is 1 px and clipped; at its own start it never reaches past the
+   column, so the chat never slides sideways (a card in the coordinator's own question put it 212 px out). */
+.pn-inbox [data-co-chat] > .ib-pbody .ib-sr { inset-inline-start: 0; }
 /* The pending line and its receipt share the bubble's gap from the first frame. */
 .pn-inbox [data-co-chat] .ib-message:not([data-send-tail]) .ib-send-status { margin: 0 6px; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-delivered { display: block; width: auto; margin: 0 6px; padding: 0; border: 0; background: none; box-shadow: none; text-align: right; line-height: 1.5; }
