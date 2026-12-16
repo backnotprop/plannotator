@@ -191,7 +191,7 @@ async function shootThemes(page: Page, name: string, themes: readonly ('light' |
     // The theme reaches every frame (a viewer's frame hears it by message): two frames in each, so its 150 ms
     // crossfade and any entrance have started, and are then finished below instead of waited out.
     await framesDrawn(page);
-    for (const frame of page.frames().slice(1)) await frame.evaluate(finishAnimations).catch(() => {});
+    for (const frame of page.frames().slice(1)) await within(frame.evaluate(finishAnimations));
     await page.evaluate(() => {
       for (const a of document.getAnimations()) {
         try {
@@ -222,15 +222,18 @@ async function shootThemes(page: Page, name: string, themes: readonly ('light' |
   await page.emulateMedia({ colorScheme: 'light' });
 }
 
+/** At most `ms` on a frame's evaluate: a frame with no document yet (or one going away) never answers. */
+const within = (work: Promise<unknown>, ms = 500) => Promise.race([work.catch(() => {}), new Promise((done) => setTimeout(done, ms))]);
+
 /** Two animation frames in the page and then in each of its frames (a frame that draws none gives up after 250 ms). */
 async function framesDrawn(page: Page): Promise<void> {
   for (const frame of page.frames()) {
-    await frame
-      .evaluate(() => new Promise<void>((done) => {
+    await within(
+      frame.evaluate(() => new Promise<void>((done) => {
         setTimeout(done, 250);
         requestAnimationFrame(() => requestAnimationFrame(() => done()));
-      }))
-      .catch(() => {});
+      })),
+    );
   }
 }
 
