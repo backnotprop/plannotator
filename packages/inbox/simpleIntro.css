@@ -73,6 +73,7 @@ dialog.ib-dlg.ib-sx-b.ib-sx-k-deep { width: min(940px, calc(100vw - 32px)); }
   .ib-sx-phone .ib-sx-tall { height: 190px; }
   .ib-sx-phone .ib-sx-pics { gap: 12px; }
   .ib-sx-phone .ib-sx-pics .ib-sx-pic { height: 150px; }
+  .ib-sx-phone .ib-sx-pick .ib-sx-oname { flex-wrap: wrap; row-gap: 2px; white-space: nowrap; }
   .ib-sx-phone .ib-sx-three { grid-template-columns: minmax(0, 1fr); gap: 6px; }
   .ib-sx-phone .ib-sx-three .ib-sx-pick:not([data-on]) .ib-sx-pic { display: none; }
   .ib-sx-phone .ib-sx-opt, .ib-sx-phone .ib-sx-go { min-height: 44px; }
