@@ -530,6 +530,8 @@ export interface InboxReplyInput {
    * a typed `/<skill>` reply's; nothing here changes them. Anything but one emoji and a skill name is a `422`.
    */
   skill_reaction?: unknown;
+  /** The subagent of the recipient session this reply is for, as the server resolved it: never from a request's body. */
+  for_subagent?: { id: string; name: string };
   /**
    * Nudge pressed on a stale line of Grid (approval "inbox-agent-grid", round 4): `{ quiet_from }`, kept on the reply
    * (`InboxMessage.nudge`). The words are the window's; nothing here changes them. Anything else is a `422`.
@@ -6987,6 +6989,7 @@ export class InboxStore {
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(skillReaction ? { skill_reaction: skillReaction } : {}),
+      ...(input.for_subagent ? { for_subagent: input.for_subagent } : {}),
       ...(nudge ? { nudge } : {}),
       // Their own words apart from what the Send added, for the window to draw as they are (never what an agent reads).
       // A skills block a client put in the words (Picture it, Guided review, a branch review's ask) is the Send's too:
@@ -10540,6 +10543,26 @@ export class InboxStore {
       }
     }
     return false;
+  }
+
+  /**
+   * The one subagent of `session` this reply is for: the one the person wrote it to, the one whose message they quoted,
+   * or the one that asked every question it answers. Null: it is the session's own.
+   */
+  subagentOf(reply: InboxMessage, session: string): { id: string; name: string } | null {
+    if (reply.author.kind !== "person" || reply.ack_of || reply.reask?.length) return null;
+    if (reply.for_subagent) return reply.for_subagent;
+    const by = (message: InboxMessage | undefined) => (message?.author.kind === "agent" && message.author.session === session ? (message.author.subagent ?? null) : null);
+    let found: { id: string; name: string } | null = null;
+    for (const member of this.threadMessages(reply.thread_id)) {
+      for (const id of this.messageQuestions.get(member.id) ?? []) {
+        if (this.questions.get(id)?.sent_reply_id !== reply.id) continue;
+        const one = by(member);
+        if (!one || (found && found.id !== one.id)) return null;
+        found = one;
+      }
+    }
+    return found ?? (reply.quote ? by(this.messages.get(reply.quote.of)) : null);
   }
 
   /** Every session's list that holds steps, in threads that still exist (Tidy reads them). */

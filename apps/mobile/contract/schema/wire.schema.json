@@ -6843,6 +6843,22 @@
         "skill_reaction": {
           "$ref": "#/$defs/InboxSkillReaction"
         },
+        "for_subagent": {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "name": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "id",
+            "name"
+          ],
+          "additionalProperties": true
+        },
         "page_actions": {
           "type": "object",
           "properties": {

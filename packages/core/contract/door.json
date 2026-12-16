@@ -2905,6 +2905,24 @@
       "relay": true
     },
     {
+      "name": "POST threads/:id/subagents/stop",
+      "method": "POST",
+      "path": "threads/{thread}/subagents/stop",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadSubagentsStop",
+      "window": "/api/inbox/threads/{thread}/subagents/stop",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET ask",
       "method": "GET",
       "path": "ask",

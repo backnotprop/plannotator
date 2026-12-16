@@ -15,6 +15,23 @@ export const ASK_STATES = ["in-progress", "open", "complete"] as const;
 export const isAskState = (value: unknown): value is InboxCoordinatorAsk["state"] => ASK_STATES.some((state) => state === value);
 export const isAskKey = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$/.test(value);
 
+/**
+ * One goal (an ask), the same shape in every answer that has one (`asks`, `asks <key>`, `ask`, `coordinators <name>`).
+ * `asks <key>` adds to it: the details' text, and the person's message's time and words.
+ */
+export function goalOf(ask: InboxCoordinatorAsk, nameOf: (threadId: string) => string) {
+  return {
+    key: ask.key,
+    name: ask.name,
+    state: ask.state,
+    result: ask.result ?? null,
+    details: ask.details_at ? { at: ask.details_at } : null,
+    threads: (ask.threads ?? []).map((id) => ({ id, name: nameOf(id) })),
+    message: { id: ask.message_id },
+  };
+}
+export type CoordinatorGoalOut = ReturnType<typeof goalOf>;
+
 /** An ask's details, cleaned and whole: no length limit. Null when nothing is left, which clears them. */
 export const askDetailsText = (value: unknown): string | null => cleanLines(value, Number.POSITIVE_INFINITY);
 
