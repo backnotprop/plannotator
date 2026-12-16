@@ -123,7 +123,7 @@ const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "setti
 type CoordinatorInboxOp = (typeof INBOX_OPS)[number];
 const isCoordinatorInboxOp = (value: unknown): value is CoordinatorInboxOp => (INBOX_OPS as readonly unknown[]).includes(value);
 /** Which flags each verb takes (besides --json, --session and --of). */
-const TAKES: Record<Verb, string[]> = {
+export const TAKES: Record<Verb, string[]> = {
   coordinators: ["--state", "--all"],
   list: ["--state", "--project", "--text", "--after"],
   show: ["--any"],
