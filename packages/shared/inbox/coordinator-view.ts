@@ -170,7 +170,6 @@ const labelOf = (key: string) => {
   const match = /#(\d+)(:pull)?$/.exec(key);
   return match ? `${match[2] ? "!" : "#"}${match[1]}` : key;
 };
-const prWords = (p: PullIn) => `${p.label} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`;
 export const activePulls = (t: Pick<CoordinatorThreadIn, "row">): PullIn[] => {
   const summary = t.row?.pulls;
   if (!summary) return [];
