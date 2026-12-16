@@ -260,11 +260,10 @@ test('7. shipping already, /ship alone sends nothing and stays in the box; stuck
   await openThread(studio, studioThread);
   const before = (await messages(studio, studioThread)).filter((x) => x.author.kind === 'person').length;
   await openReply();
-  await page.keyboard.type('/ship');
-  await page.keyboard.press('Escape');
+  await page.keyboard.type('/ship '); // the space ends the name, so the list closes
   await sendButton(page).click();
   await page.waitForTimeout(1500);
-  await expect(box(page)).toHaveValue('/ship');
+  await expect(box(page)).toHaveValue('/ship ');
   expect((await messages(studio, studioThread)).filter((x) => x.author.kind === 'person')).toHaveLength(before);
   // The agent says it is stuck (thread_pulls `ship`): the thread waits on the person.
   const agent = agents[0]! as unknown as { call: (name: string, args: Record<string, unknown>) => Promise<unknown> };
@@ -272,7 +271,7 @@ test('7. shipping already, /ship alone sends nothing and stays in the box; stuck
   await agent.call('thread_pulls', { thread_id: studioThread, agent_session: session, ship: { kind: 'stuck', text: 'Needs the deploy key.' } });
   await expect.poll(async () => (await shipOf(studio, studioThread))?.stuck?.text ?? null, { timeout: 15_000 }).toBe('Needs the deploy key.');
   const first = (await shipOf(studio, studioThread))!.instruction_id;
-  await expect(box(page)).toHaveValue('/ship');
+  await expect(box(page)).toHaveValue('/ship ');
   await sendButton(page).click();
   await expect.poll(async () => (await shipOf(studio, studioThread))?.instruction_id, { timeout: 15_000 }).not.toBe(first);
   expect((await shipOf(studio, studioThread))?.stuck ?? null).toBeNull();
