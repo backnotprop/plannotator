@@ -68,13 +68,47 @@ async function world(options: { remotes: (string | null)[]; glab?: string[]; git
   let handler: ((input: Record<string, unknown>) => Promise<{ isError?: boolean }>) | null = null;
   const fake = { registerTool: (_name: string, _config: unknown, call: typeof handler) => (handler = call) } as unknown as McpServer;
   registerInboxThreadPullsTool(fake, { store, projectHost });
+  const tryAdd = (ref: string) => handler!({ thread_id: thread, add: [ref], agent_session: "ses_a", agent_host: "claude-code", agent_name: "Claude Code" });
   const add = async (ref: string) => {
-    const result = await handler!({ thread_id: thread, add: [ref], agent_session: "ses_a", agent_host: "claude-code", agent_name: "Claude Code" });
+    const result = await tryAdd(ref);
     expect(result.isError).toBeFalsy();
     return store.threadPulls(thread).map((pull) => pull.url);
   };
-  return { add, projectHost, project, glabRuns };
+  return { add, tryAdd, store, thread, projectHost, project, glabRuns };
 }
+
+describe("a short owner/repo#123 reads the project's own remote host (#4700)", () => {
+  test("on a self-hosted Forgejo it is refused and nothing is stored; on GitHub Enterprise it is on that host", async () => {
+    const forgejo = await world({ remotes: ["forgejo.example.com"], glab: ["gitlab.com"] });
+    expect((await forgejo.tryAdd("alice/private-repo#123")).isError).toBe(true);
+    expect(forgejo.store.threadPulls(forgejo.thread)).toEqual([]);
+    expect(await forgejo.add("https://github.com/alice/private-repo/pull/123")).toEqual(["https://github.com/alice/private-repo/pull/123"]);
+    const ghe = await world({ remotes: ["github.acme.dev"] });
+    expect(await ghe.add("alice/app#7")).toEqual(["https://github.acme.dev/alice/app/pull/7"]);
+  });
+
+  test("a folder with no remote stays on github.com, even where a short !45 would take the person's GitLab", async () => {
+    const w = await world({ remotes: [null, "gitlab.example.com"], glab: ["gitlab.com", "gitlab.example.com"] });
+    expect(await w.add("alice/app#7")).toEqual(["https://github.com/alice/app/pull/7"]);
+    expect(await w.add("group/project!45")).toEqual(["https://github.com/alice/app/pull/7", "https://gitlab.example.com/group/project/-/merge_requests/45"]);
+  });
+
+  test("an unnamed self-managed GitLab glab lists is a GitLab, so its owner/repo#123 stays github.com's", async () => {
+    const w = await world({ remotes: ["code.acme.dev"], glab: ["gitlab.com", "code.acme.dev"] });
+    expect(await w.add("alice/app#7")).toEqual(["https://github.com/alice/app/pull/7"]);
+  });
+
+  test("on a self-managed GitLab or Bitbucket the project's own acme/app#7 is refused and nothing is stored; another repository's is github.com's", async () => {
+    for (const host of ["gitlab.acme.dev", "bitbucket.org"]) {
+      const w = await world({ remotes: [host], glab: ["gitlab.com"] });
+      expect((await w.tryAdd("Acme/App#7")).isError).toBe(true);
+      expect(w.store.threadPulls(w.thread)).toEqual([]);
+      expect(await w.add("alice/app#7")).toEqual(["https://github.com/alice/app/pull/7"]);
+    }
+    const github = await world({ remotes: ["github.com"] });
+    expect(await github.add("acme/app#7")).toEqual(["https://github.com/acme/app/pull/7"]);
+  });
+});
 
 describe("a short group/project!45 in a project with no usable remote host (#4270)", () => {
   test("lands on the one GitLab glab knows besides gitlab.com, through the agent's thread_pulls", async () => {

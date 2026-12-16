@@ -4,8 +4,8 @@
  * opens Pair a phone. `#settings` alone is General on a desktop and the
  * list of sections on a phone. An unknown section reads as `#settings`, so
  * an old or mistyped link still lands in Settings. Capabilities (the owner,
- * 2026-10-27: "above the archive storage about stuff") comes right after
- * Devices: the switches that turn a whole feature on or off, the Board, then
+ * 2026-12-05: "under appearance, it's a core setting") comes right after
+ * Appearance: the switches that turn a whole feature on or off, the Board, then
  * an Experimental group ("Experimental just needs to be within
  * Capabilities"). `#settings/experimental`, Experimental's own page for a
  * while, reads as Capabilities landing on that group, so an old link works.
@@ -22,7 +22,7 @@
  * Activity and becomes `#settings/activity` in place.
  */
 
-export const SETTINGS_SECTIONS = ['general', 'appearance', 'rows', 'reviews', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'capabilities', 'activity', 'archived', 'storage', 'about'] as const;
+export const SETTINGS_SECTIONS = ['general', 'appearance', 'capabilities', 'rows', 'reviews', 'agents', 'cloud-agents', 'prompts', 'devices', 'machines', 'accounts', 'voice', 'activity', 'archived', 'storage', 'about'] as const;
 export type SettingsSection = (typeof SETTINGS_SECTIONS)[number];
 
 export const SETTINGS_SECTION_LABEL: Record<SettingsSection, string> = {
@@ -49,6 +49,7 @@ export interface SettingsAddress {
   section: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */
   pair: boolean;
+  agentDecisions?: boolean;
   /** `#settings/experimental` (an old link): Capabilities, landing on its Experimental group. */
   experimental?: boolean;
 }
@@ -68,6 +69,7 @@ export function parseSettingsHash(hash: string): SettingsAddress | null {
   const moved = parts[1] !== undefined && Object.hasOwn(MOVED_SECTIONS, parts[1]) ? MOVED_SECTIONS[parts[1]] : undefined;
   if (moved) return { section: moved, pair: false };
   const section = isSection(parts[1]) ? parts[1] : null;
+  if (section === 'prompts' && parts[2] === 'agent-decisions') return { section, pair: false, agentDecisions: true };
   return { section, pair: section === 'devices' && parts[2] === 'pair' };
 }
 
@@ -80,6 +82,7 @@ export function movedSettingsHash(hash: string): string | null {
 
 /** The hash (without `#`) of a Settings address. */
 export function settingsHash(address: Partial<SettingsAddress>): string {
+  if (address.section === 'prompts' && address.agentDecisions) return 'settings/prompts/agent-decisions';
   if (!address.section) return 'settings';
   return address.section === 'devices' && address.pair ? 'settings/devices/pair' : `settings/${address.section}`;
 }

@@ -1,9 +1,22 @@
 const scratch = useScratchHome();
 
-import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
+import { describe, expect, spyOn, test } from "bun:test";
+import { mkdirSync, symlinkSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { MAX_MANIFEST_BYTES } from "./plugin-skill-reads";
 import { codexPluginEnabled, codexPluginSkills } from "./plugin-skills-codex";
 import { names, useScratchHome, writeJson, writeSkill, writeText } from "../../tests/helpers/plugin-skills-scratch";
+
+/** Link folder `link` to folder `target` (a junction on Windows, which needs no extra rights). */
+function linkDir(target: string, link: string) {
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+}
+
+function linkFile(target: string, link: string) {
+  mkdirSync(dirname(link), { recursive: true });
+  symlinkSync(target, link, "file");
+}
 
 describe("codexPluginEnabled", () => {
   test.each<{ name: string; toml: string; enabled: boolean }>([
@@ -118,6 +131,49 @@ describe("codexPluginSkills", () => {
     writeSkill(join(codexHome, "plugins", "cache", "mk", "p", "1.0.0", "skills", "s"));
     writeSkill(join(cache(), "mk", "home", "1.0.0", "skills", "x"));
     expect(names(codexPluginSkills(scratch.home))).toEqual(["p:s"]);
+  });
+
+  test("a manifest name with a newline or odd characters falls back to the folder name", () => {
+    writeJson(join(cache(), "mk", "p", "1.0.0", ".codex-plugin", "plugin.json"), { name: "two\nlines" });
+    writeSkill(join(cache(), "mk", "p", "1.0.0", "skills", "s"));
+    writeJson(join(cache(), "mk", "q", "1.0.0", ".codex-plugin", "plugin.json"), { name: "q <b>" });
+    writeSkill(join(cache(), "mk", "q", "1.0.0", "skills", "t"));
+    expect(names(codexPluginSkills(scratch.home))).toEqual(["p:s", "q:t"]);
+  });
+
+  test("skills linked to a shared folder or file by file list; a SKILL.md linked to a file that is not a .md file does not", () => {
+    const dir = join(cache(), "mk", "p", "1.0.0");
+    writeSkill(join(dir, "skills", "kept"));
+    writeSkill(join(scratch.base, "elsewhere", "shared"));
+    linkDir(join(scratch.base, "elsewhere", "shared"), join(dir, "skills", "shared"));
+    // A per-file link tree: a real folder whose SKILL.md is a link into a store.
+    writeSkill(join(scratch.base, "store", "0123456789abcdfghijklmnpqrsvwxyz-src", "deploy"));
+    linkFile(join(scratch.base, "store", "0123456789abcdfghijklmnpqrsvwxyz-src", "deploy", "SKILL.md"), join(dir, "skills", "deploy", "SKILL.md"));
+    writeText(join(scratch.base, "store", "abcdfghijklmnpqrsvwxyz0123456789-hm_SKILL.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(scratch.base, "store", "abcdfghijklmnpqrsvwxyz0123456789-hm_SKILL.md"), join(dir, "skills", "written", "SKILL.md"));
+    writeText(join(scratch.home, "notes", "review.md"), "---\nname: x\n---\nbody\n");
+    linkFile(join(scratch.home, "notes", "review.md"), join(dir, "skills", "notes", "SKILL.md"));
+    writeText(join(scratch.home, ".ssh", "id_rsa"), "not a skill\n");
+    linkFile(join(scratch.home, ".ssh", "id_rsa"), join(dir, "skills", "peek", "SKILL.md"));
+    writeText(join(scratch.home, "project", ".env"), "TOKEN=x\n");
+    linkFile(join(scratch.home, "project", ".env"), join(dir, "skills", "env", "SKILL.md"));
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    try {
+      expect(names(codexPluginSkills(scratch.home))).toEqual(["p:deploy", "p:kept", "p:notes", "p:shared", "p:written"]);
+      for (const skill of ["peek", "env"]) {
+        expect(errors.mock.calls.some((call) => String(call[0]).includes(join(dir, "skills", skill)))).toBe(true);
+      }
+    } finally {
+      errors.mockRestore();
+    }
+  });
+
+  test("a config.toml past the plugin manifest cap still disables its plugins", () => {
+    writeSkill(join(cache(), "mk", "on", "1.0.0", "skills", "a"));
+    writeSkill(join(cache(), "mk", "off", "1.0.0", "skills", "b"));
+    const pad = `# ${"x".repeat(2 * MAX_MANIFEST_BYTES)}\n`;
+    writeText(join(scratch.home, ".codex", "config.toml"), `${pad}[plugins."off@mk"]\nenabled = false\n`);
+    expect(names(codexPluginSkills(scratch.home))).toEqual(["on:a"]);
   });
 
   test("a malformed manifest and a missing cache give no throw", () => {

@@ -7,7 +7,7 @@
 # So this stages a copy of just the plugin parts: the manifest, hooks.json, the
 # mod's sources (not its bun tests) and apps/hook/tests/.
 #
-# Two plugins. The mod names no `tool.run` (its run hook is `tool.*`), so its
+# Two plugins. The mod names no `tool.run` and hooks no glob (#4752), so its
 # module must load and every test pass on EVERY engine of the matrix, 2.1.287
 # included. The companion plugin `plannotator-run` (apps/hook-run), whose one
 # hook is `tool.run` by name, is loaded by the tests as an inline plugin from

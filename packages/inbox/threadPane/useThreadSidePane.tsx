@@ -17,6 +17,7 @@ import { Tip } from '../components/Tip';
 import { ListCheckGlyph } from './ListCheckGlyph';
 import { keepPaneTab, paneTabFor, readPaneTab } from './paneMemory';
 import { useThreadPaneSwitch } from './threadPaneOn';
+import { takePaneOpenAsk, usePaneOpenAsked, useReportPaneFill } from './paneOffer';
 import { ThreadSidePane, type PaneFocus } from './ThreadSidePane';
 import { usePaneKeepsPlace } from './usePaneKeepsPlace';
 
@@ -34,7 +35,7 @@ export const THREAD_PANE_WIDTH = 400;
 export const THREAD_BESIDE_PANE_MIN = 380;
 
 /** A reply in progress in the thread: its box open, or a field of the thread holding focus. */
-const replyInProgress = (thread: HTMLElement) => !!thread.querySelector('.ib-rbox') || (thread.contains(document.activeElement) && isEditableTarget(document.activeElement));
+const replyInProgress = (thread: HTMLElement) => !!thread.querySelector('.ib-rbox:not([hidden])') || (thread.contains(document.activeElement) && isEditableTarget(document.activeElement));
 
 /**
  * Whether the element is drawn, so it can take focus: a phone's bar short of room keeps the header button but hides it
@@ -87,6 +88,7 @@ function usePaneCovers(active: boolean, host: RefObject<HTMLElement | null>, onT
 }
 
 export function useThreadSidePane(input: {
+  disabled?: boolean;
   threadId: string;
   messages: ThreadPaneInput['messages'];
   open: ThreadPaneInput['open'];
@@ -108,7 +110,11 @@ export function useThreadSidePane(input: {
 }): { button: ReactNode; pane: ReactNode; into: (tab: ThreadPaneTab) => (() => void) | null; sig: string } {
   const { messages, phone, fileOpen, jumpTo, host, other } = input;
   // Experimental, off by default (threadPaneOn.ts). Off: nothing is compared or built, and nothing of the pane is drawn.
-  const switchOn = useThreadPaneSwitch();
+  const switchOn = useThreadPaneSwitch() && !input.disabled;
+  // The one-time offer (useWorkDecisionsIntro.tsx): whether this thread would fill the pane, only while it is armed;
+  // and its "Turn it on" asking for the pane here.
+  useReportPaneFill(input.threadId, messages, input.open, input.checklist, input.disabled);
+  const openAsked = usePaneOpenAsked(input.threadId);
   // Built again only when what it reads changed: the foot's lists are new arrays on every render of the thread, so
   // they are kept as the held ones while equal.
   const held = useRef<{ questions: ThreadPaneInput['open']['questions']; actions: ThreadPaneInput['open']['actions']; shown: boolean; lists: ThreadPaneInput['checklist']['lists'] } | null>(null);
@@ -181,6 +187,12 @@ export function useThreadSidePane(input: {
     },
     [phone, covers, jumpTo],
   );
+  // "Turn it on" in the offer: once the switch is on and this thread offers the pane, it opens as its button would.
+  useEffect(() => {
+    if (!openAsked || !offered || !shownModel || openOn) return;
+    takePaneOpenAsk();
+    show(paneTabFor(shownModel.tabs, threadPaneWaitingCount(shownModel.waiting), readPaneTab()));
+  }, [openAsked, offered, shownModel, openOn, show]);
 
   if (!offered || !shownModel) return { button: null, pane: null, into: () => null, sig: '' };
   // As the foot's button counts: a question picked in the draft is listed, not counted.

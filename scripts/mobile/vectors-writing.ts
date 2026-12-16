@@ -12,7 +12,8 @@
  * - `tagDeliveryLine` (packages/inbox/tags.ts): the line under a sent reply for each agent it tagged, the session's
  *   connection not known (the phone reads none).
  * - `ackPillLine` (packages/inbox/thread/ackLine.ts): the line under a 👍, its session's connection not known (the
- *   phone reads none).
+ *   phone reads none); `shipping`: the thread ships (core `shipItOn` on its root), for a Ship it reaction settled
+ *   before `/ship` (`not_sent: "shipping"`).
  * - `takeBackOffered` (packages/inbox/takeBack.ts): which of the person's messages Take back is offered on.
  * - `reactionSpeech` (packages/inbox/components/ReactionTray.tsx): what a screen reader says for a reaction that
  *   shows its emoji alone, by the emoji's name in the window's own list (`emojiRow`).
@@ -37,7 +38,7 @@ type Fixture = {
   surviving: { text: string; labels: string[] }[];
   tagNames: { tag: Pick<InboxTag, 'host' | 'session' | 'label' | 'name'>; ownerHost: string | null; ownerSession: string | null }[];
   tagLines: { name: string; tag: InboxTag }[];
-  acks: { agent: string; wakes: boolean; ack: InboxAck }[];
+  acks: { agent: string; wakes: boolean; ack: InboxAck; shipping?: boolean }[];
   takeBack: { name: string; threads: [string, Record<string, unknown>?][]; at: number }[];
   speech: string[];
 };
@@ -67,7 +68,7 @@ export function writingVectors(about: string): unknown {
     const line = tagDeliveryLine(input.tag, input.name, undefined, time);
     return { ...input, line: { state: line.state, text: line.text } };
   });
-  const acks = fixture.acks.map((input) => ({ ...input, line: ackPillLine(input.ack, input.agent, input.wakes, time, undefined, Date.parse('2026-11-23T10:05:00.000Z')) }));
+  const acks = fixture.acks.map((input) => ({ ...input, line: ackPillLine(input.ack, input.agent, input.wakes, time, undefined, Date.parse('2026-11-23T10:05:00.000Z'), input.shipping) }));
   const takeBack = fixture.takeBack.map((input) => {
     const messages = input.threads.map(([kind, extra], i) => ({ id: `msg_T${i}`, thread_id: 'msg_T0', author: kind === 'person' ? { kind: 'person' } : { kind: 'agent', host: 'pi', session: 'ses_a' }, body: 'words', ...(extra ?? {}) }) as unknown as InboxMessageWire);
     return { ...input, offered: takeBackOffered(messages[input.at]!, messages.length === 1) };

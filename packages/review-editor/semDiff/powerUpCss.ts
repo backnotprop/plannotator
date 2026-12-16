@@ -5,19 +5,17 @@ const STILL = `
 [data-line][data-semantic-origin] {
   --pu-c: var(--diffs-moved-base);
   --pu-edge: color-mix(in srgb, var(--pu-c) 62%, transparent);
-  --pu-lit: light-dark(color-mix(in srgb, var(--pu-c) 15%, transparent), color-mix(in srgb, var(--pu-c) 20%, transparent));
   isolation: isolate;
-  background-image: var(--pu-top, none), var(--pu-bottom, none), linear-gradient(var(--pu-lean, 90deg), transparent 0%, var(--pu-lit) 100%);
-  background-size: 100% 1px, 100% 1px, 100% 100%;
-  background-position: 0 0, 0 100%, 0 0;
+  background-image: var(--pu-top, none), var(--pu-bottom, none);
+  background-size: 100% 1px;
+  background-position: 0 0, 0 100%;
   background-repeat: no-repeat;
 }
 [data-line][data-semantic-origin]:is([data-line-type="change-edited"], [data-line-type="change-moved-with-edit"], [data-line-type="change-renamed"]) { --pu-c: var(--diffs-edited-base); }
 [data-line][data-semantic-origin][data-line-type="change-reformatted"] { --pu-c: var(--diffs-reformatted-base); }
-[data-additions] [data-line][data-semantic-origin] { --pu-lean: 270deg; }
 [data-line][data-semantic-origin][data-semantic-start] { --pu-top: linear-gradient(var(--pu-edge), var(--pu-edge)); }
 [data-line][data-semantic-origin][data-semantic-end] { --pu-bottom: linear-gradient(var(--pu-edge), var(--pu-edge)); }
-path[data-connector-origin] { opacity: 1; fill-opacity: .2; stroke-opacity: .5; stroke-width: 1px; }
+path[data-connector-origin] { opacity: 1; stroke-opacity: .5; stroke-width: 1px; }
 path[data-connector-origin][data-connector-kind="moved"] { stroke: var(--diffs-moved-base); }
 path[data-connector-origin][data-connector-kind="modified"] { stroke: var(--diffs-edited-base); }
 path[data-connector-origin][data-connector-kind="reformatted"] { stroke: var(--diffs-reformatted-base); }

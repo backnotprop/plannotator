@@ -2,21 +2,33 @@
  * A swarm thread's members as the window draws them (the summary row, the status view, the ghost pane's "to"):
  * pure, from the thread read's `swarm` (packages/shared/inbox/swarm.ts `swarmWire`).
  */
-import type { InboxMessage } from '@plannotator/core/inbox-types';
+import type { InboxMessage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { InboxSwarmMemberWire, InboxThreadSwarm } from '@plannotator/core/inbox-swarm-types';
 
-/** A member's state in words, quiet text (no spinner). Null: not known, nothing is said. */
-export function swarmStateWords(member: Pick<InboxSwarmMemberWire, 'joined' | 'state'>): string | null {
-  if (!member.joined) return 'not joined yet';
-  if (member.state === 'waiting') return 'waiting on you';
+type MemberState = Pick<InboxSwarmMemberWire, 'state' | 'open_asks'>;
+
+/**
+ * A member's state as the window shows it: `waiting` only with something open the person must answer (`open_asks`).
+ * An older Inbox on the thread's computer sends `waiting` with no `open_asks` when only its last message is unread:
+ * not known then (null), never "waiting on you".
+ */
+export function swarmMemberState(member: MemberState): 'working' | 'idle' | 'waiting' | null {
+  if (member.state === 'waiting') return (member.open_asks ?? 0) > 0 ? 'waiting' : null;
   return member.state ?? null;
+}
+
+/** A member's state in words, quiet text (no spinner). Null: not known, nothing is said. */
+export function swarmStateWords(member: Pick<InboxSwarmMemberWire, 'joined'> & MemberState): string | null {
+  if (!member.joined) return 'not joined yet';
+  const state = swarmMemberState(member);
+  return state === 'waiting' ? 'waiting on you' : state;
 }
 
 /** The summary row's words: "3 agents · 2 working · 1 waiting on you" (a part with none is left out); "· off" once turned off. */
 export function swarmSummaryWords(swarm: Pick<InboxThreadSwarm, 'members' | 'on'>): { count: string; working: string | null; waiting: string | null; off: boolean } {
   const n = swarm.members.length;
-  const working = swarm.members.filter((m) => m.joined && m.state === 'working').length;
-  const waiting = swarm.members.filter((m) => m.joined && m.state === 'waiting').length;
+  const working = swarm.members.filter((m) => m.joined && swarmMemberState(m) === 'working').length;
+  const waiting = swarm.members.filter((m) => m.joined && swarmMemberState(m) === 'waiting').length;
   return {
     count: `${n} ${n === 1 ? 'agent' : 'agents'}`,
     working: swarm.on && working > 0 ? `${working} working` : null,
@@ -47,10 +59,15 @@ export function swarmMemberTree(members: readonly InboxSwarmMemberWire[]): { mem
   return out;
 }
 
-/** Who a ghost message is to: the one member it names, else everyone (`saySwarm` tags every other member). */
-export function ghostToWords(message: Pick<InboxMessage, 'tags'>): string {
+/**
+ * Who a ghost message is to: the one member it names, else everyone (`saySwarm` tags every other member). `nameOf`:
+ * the thread's name for a message's writer (thread/authorNameContext.ts), so the member reads as its messages do.
+ */
+export function ghostToWords(message: Pick<InboxMessage, 'tags'>, nameOf: (message: InboxMessageWire) => string | null = () => null): string {
   const tags = message.tags ?? [];
-  return tags.length === 1 ? (tags[0]!.label ?? tags[0]!.name ?? 'one agent') : 'everyone';
+  const one = tags.length === 1 ? tags[0]! : null;
+  if (!one) return 'everyone';
+  return nameOf({ author: { kind: 'agent', host: one.host, session: one.session, name: one.name ?? null } } as InboxMessageWire) ?? one.label ?? one.name ?? 'one agent';
 }
 
 /** Who wrote a ghost message. */

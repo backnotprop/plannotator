@@ -18,6 +18,7 @@ import { diffDrawReady, diffLanguages, diffReadyNow } from './threadDrawReady';
 import { loadSemDiffAdvert, semDiffAdvertNow } from './semDiffAdvert';
 import { reviewAnalysisRead, reviewAnalysisReadNow } from './reviewAnalysis';
 import { ReviewImagesContext } from './reviewImages';
+import type { CodeFileViewProps } from '@plannotator/ui/components/CodeFilePopout';
 import type { GuideReaderImages } from './guide/types';
 
 type Loaded<P> = { default: ComponentType<P> };
@@ -115,6 +116,23 @@ export function ReaderPart({ diff, images, children }: { diff: string; images?: 
   );
 }
 
+// The single-file viewer shares Pierre's renderer with the review reader.
+const CodeFilePart = lazyPart(() => import('@plannotator/ui/components/CodeFilePopout').then(({ CodeFileView }) => ({ default: CodeFileView })));
+
+/** Resolves once the code view can draw: a pane waits for it with the file, so it never opens blank. A script that cannot load resolves too, and the view then says so. */
+export const codeFileReady = (): Promise<void> => CodeFilePart.preload().then(
+  () => {},
+  () => {},
+);
+
+export function CodeFileView(props: CodeFileViewProps) {
+  return (
+    <PanePart onFailed={CodeFilePart.retry}>
+      <CodeFilePart.Part {...props} />
+    </PanePart>
+  );
+}
+
 export const GuideReaderPart = lazyPart(() => import('#guide-reader'));
 /** The PR page's rail (the review app's trees and file view), from the reader's own chunk. */
 export const PullAllFilesPart = lazyPart(() => import('#guide-reader').then((mod) => ({ default: mod.PullAllFiles })));
@@ -163,14 +181,17 @@ export const ReviewsSettingsPart = lazyPart(() => import('#reviews-settings'));
 
 const PARTS = [GuideReaderPart, SearchPalettePart, PlatformPostPart];
 
-/** Once the window is idle after its first paint: fetch the parts, one per idle slot. Draws nothing. */
-export function WarmWindowParts() {
+/** Start the other pages on mount, then warm the heavier readers one per idle slot. Draws nothing. */
+export function WarmWindowParts({ preloadPages }: { preloadPages: () => Promise<unknown> }) {
   useEffect(() => {
     let cancelled = false;
     let cancel = () => {};
     const next = (i: number) => {
       if (cancelled || i >= PARTS.length) return;
       const run = () => {
+        // Fetch both entry points in the same idle slot so the first code
+        // attachment can render synchronously, including on a linked machine.
+        if (PARTS[i] === GuideReaderPart) void CodeFilePart.preload().catch(() => {});
         // A part that cannot load now is tried again when it is opened.
         void PARTS[i]!.preload().catch(() => {}).finally(() => next(i + 1));
       };
@@ -182,11 +203,11 @@ export function WarmWindowParts() {
         cancel = () => clearTimeout(id);
       }
     };
-    next(0);
+    void preloadPages().catch(() => {}).finally(() => next(0));
     return () => {
       cancelled = true;
       cancel();
     };
-  }, []);
+  }, [preloadPages]);
   return null;
 }

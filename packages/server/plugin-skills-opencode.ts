@@ -25,12 +25,13 @@ export function opencodeConfigSkills(home: string = userHome()): DiscoveredSkill
   const configDir = opencodeConfigDir(home);
   const paths: string[] = [];
   for (const file of ["opencode.json", "opencode.jsonc"]) {
-    const config = readJson(join(configDir, file), stripJsonComments);
+    const config = readJson(join(configDir, file), "user", stripJsonComments);
     if (!isRecord(config) || !Array.isArray(config.skills)) continue;
     for (const entry of config.skills) {
       const dir = typeof entry === "string" ? entryDir(entry, home) : undefined;
       if (dir) paths.push(dir, join(dir, "skill"), join(dir, "skills"));
     }
   }
-  return skillsAt(paths, "opencode", baseName);
+  // The person's own folders, listed in their own config: read as the global skill folders are.
+  return skillsAt(paths, "opencode", baseName, "user");
 }

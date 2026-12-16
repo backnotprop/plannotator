@@ -3,6 +3,8 @@ import type { ComposeSessionsModel } from '../api';
 import { useAgentNames } from '../agents/agentNames';
 import { composeTargets, findTarget, type LaunchMachine, type MachineLaunchRead } from './model';
 import { withGivenSessionNames } from './useComposeSessions';
+import { apartTails } from './sessionApart';
+import { useSessionNames } from './sessionNames';
 
 export function useLinkedTarget(otherMachines: boolean, there: { machines: readonly LaunchMachine[]; reads: ReadonlyMap<string, MachineLaunchRead> }, projects: ComposeSessionsModel['projects'], chosen: string | null) {
   const agentNames = useAgentNames();
@@ -23,5 +25,13 @@ export function useLinkedTarget(otherMachines: boolean, there: { machines: reado
   }, [hereTarget, chosen, linkedSessions, there.machines]);
   const target = hereTarget ?? linkedTarget?.target ?? null;
   const anyLive = composeTargets(projects).length > 0 || [...linkedSessions.values()].some((p) => composeTargets(p).length > 0);
-  return { linkedSessions, target, targetOn: linkedTarget?.machine.id ?? null, targetMachineName: linkedTarget?.machine.name ?? null, anyLive };
+  // What tells the picked session from another on its machine that reads the same (sessionApart.ts): To's Tip and spoken name say it.
+  const nameOf = useSessionNames();
+  const session = target?.session ?? null;
+  const targetApart = useMemo(() => {
+    if (!session) return null;
+    const peers = composeTargets(linkedTarget ? (linkedSessions.get(linkedTarget.machine.id) ?? []) : projects);
+    return apartTails(peers, nameOf).get(session) ?? null;
+  }, [session, linkedTarget, linkedSessions, projects, nameOf]);
+  return { linkedSessions, target, targetOn: linkedTarget?.machine.id ?? null, targetMachineName: linkedTarget?.machine.name ?? null, anyLive, targetApart };
 }

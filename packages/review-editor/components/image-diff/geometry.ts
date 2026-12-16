@@ -72,8 +72,11 @@ export function stageLayout(options: {
 }): StageLayout {
   const canvas = unionCanvas(options.old, options.new);
   const scale = options.zoom === 'actual' ? 1 : readableScale(canvas, fitScale(canvas, options.available));
+  const pixel = 1 / (options.dpr > 0 ? options.dpr : 1);
+  // A shared scale can make one side smaller than a device pixel. Keep it visible.
+  const drawSide = (length: number) => length > 0 ? Math.max(pixel, floorToDevice(length * scale, options.dpr)) : 0;
   const size = (s: Size | null): Size | null =>
-    s ? { width: floorToDevice(s.width * scale, options.dpr), height: floorToDevice(s.height * scale, options.dpr) } : null;
+    s ? { width: drawSide(s.width), height: drawSide(s.height) } : null;
   const stage = size(canvas)!;
   return { scale, stage, old: size(options.old), new: size(options.new), offsetX: 0, pixelated: scale > 1 };
 }

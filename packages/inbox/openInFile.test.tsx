@@ -519,6 +519,26 @@ describe('code spans drawn as HTML: Ask AI\'s answers', () => {
     expect(codeWindow()).not.toBeNull();
   });
 
+  test.skipIf(!hasDom)('moving straight from the span into its window keeps the window open', async () => {
+    await draw();
+    await over('a');
+    const words = document.getElementById('a')!;
+    const into = codeWindow()!.querySelector<HTMLElement>('[data-open-in-caret]') ?? codeWindow()!;
+    // One move, in the browser's order: React handles the enter on the window during mouseout, the span's own
+    // mouseleave comes after it.
+    await act(async () => {
+      words.dispatchEvent(new MouseEvent('mouseout', { bubbles: true, relatedTarget: into }));
+      words.dispatchEvent(new MouseEvent('mouseleave', { relatedTarget: into }));
+      into.dispatchEvent(new MouseEvent('mouseover', { bubbles: true, relatedTarget: words }));
+      into.dispatchEvent(new MouseEvent('mouseenter', { relatedTarget: words }));
+    });
+    await act(async () => {
+      await new Promise((done) => setTimeout(done, HOVER_PREVIEW_HIDE_DELAY_MS + 60));
+    });
+    await settle();
+    expect(codeWindow()).not.toBeNull();
+  });
+
   test.skipIf(!hasDom)('off with Code review: nothing is asked, a link is left alone, and the host\'s element is as it was', async () => {
     await draw(false);
     // Only the host's own element and what it holds: nothing drawn around or beside it.

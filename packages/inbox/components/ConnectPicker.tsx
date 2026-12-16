@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { harnessPanel, type Artefact, type ConnectContext, type Harness, type HarnessId } from '../harnesses';
 import { Icon, TabGlyph } from '../icons';
@@ -53,16 +54,15 @@ function Another({ summary, body }: { summary: string; body?: Artefact }) {
   if (!body) {
     return (
       <div className="ib-another">
-        <Icon name="chevR" size={13} />
         Another way<span className="ib-mut">{summary}</span>
       </div>
     );
   }
   return (
     <div>
-      <button type="button" className="ib-another" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
-        <Icon name={open ? 'chevD' : 'chevR'} size={13} />
+      <button type="button" className="ib-another" onClick={() => setOpen((v) => !v)} aria-expanded={open} data-fold-row="">
         Another way<span className="ib-mut">{summary}</span>
+        <FoldChev open={open} />
       </button>
       {open && (
         <div className="ib-another-body ib-cpanel">

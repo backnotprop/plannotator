@@ -66,8 +66,8 @@ async function readLine(): Promise<string> {
 }
 
 /** An agent writes in a thread; the window hears the message's record as the event stream sends it. */
-async function agentWrites(threadId: string): Promise<void> {
-  (child!.stdin as import('bun').FileSink).write(`${JSON.stringify({ send: { project: world.project, session: 'ses_late', body: `More news (${Date.now()}).`, reply_to: threadId } })}\n`);
+async function agentWrites(threadId: string, session = 'ses_late'): Promise<void> {
+  (child!.stdin as import('bun').FileSink).write(`${JSON.stringify({ send: { project: world.project, session, body: `More news (${Date.now()}).`, reply_to: threadId } })}\n`);
   (child!.stdin as import('bun').FileSink).flush();
   const sent = (JSON.parse(await readLine()) as { sent: string }).sent;
   const thread = JSON.parse((await loopback(`/api/inbox/threads/${threadId}`)).text) as { thread: { messages: { id: string }[] } };
@@ -116,12 +116,13 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
+    const pathname = path.split('?')[0]!;
     const method = init?.method ?? 'GET';
-    if (method === 'GET') reads.push(path.split('?')[0]!);
+    if (method === 'GET') reads.push(pathname);
     const answer = await loopback(path, method, init?.body ? String(init.body) : undefined);
     let text = answer.text;
     // The thread's repo is known (as for a project with a git origin): another thread's record needs no thread read.
-    if (method === 'GET' && answer.status === 200 && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(path)) {
+    if (method === 'GET' && answer.status === 200 && /^\/api\/inbox\/threads\/msg_[A-Z0-9]+$/.test(pathname)) {
       const body = JSON.parse(text) as { thread: { project: { repo?: unknown } } };
       body.thread.project.repo = { display: 'acme/web', host: 'github.com' };
       text = JSON.stringify(body);
@@ -207,7 +208,9 @@ test("another thread's record reads nothing of the open thread; its own record (
 
   const drawn = () => pane(el, world.waiting)?.querySelectorAll('[data-message-article]').length ?? 0;
   const before = drawn();
-  await agentWrites(world.waiting);
+  // The thread's own agent writes again: a second agent would bring the Ghost button, which is a read (ghostMembers.ts).
+  const own = (JSON.parse((await loopback(`/api/inbox/threads/${world.waiting}`, 'GET')).text) as { thread: { messages: { author: { session: string } }[] } }).thread.messages[0]!.author.session;
+  await agentWrites(world.waiting, own);
   await until(() => drawn() > before, "the open thread's own record drawn");
   await wait(300);
   expect(threadReads(world.waiting)).toBe(thread);

@@ -37,6 +37,8 @@ export interface GuideFileScrollTarget {
   filePath: string;
   token: number;
   lines?: GuideRevealLines;
+  /** Revealed for the host's active search match: the renderer takes the reader to the matched line itself. */
+  match?: boolean;
 }
 
 /** The host's active global-search match, if it has a search. */
@@ -80,7 +82,12 @@ export interface GuideDiffRendererContext {
 export interface GuideGlobalComment {
   id: string;
   text: string;
+  /** The words of the guide's prose the comment was made on (selected in its overview or a chapter's text). */
+  quote?: string;
 }
+
+/** Where a block of the guide's prose sits: the overview's text, or a chapter's text. */
+export type GuideProseWhere = { kind: 'overview' } | { kind: 'chapter'; index: number; title: string };
 
 /**
  * A host that takes comments on the review (the Inbox, the review app) passes
@@ -205,6 +212,14 @@ export interface GuideHostValue<P extends object = Record<string, unknown>> {
    * as plain text, as before.
    */
   renderLink?: (href: string, label: React.ReactNode, key: string | number) => React.ReactNode | null;
+  /**
+   * Wraps a block of the guide's prose (the overview's text, a chapter's text)
+   * as it is drawn, its own box included: the review app lays its
+   * select-to-comment over it. A wrapper that adds no box of its own
+   * (`display: contents`) keeps the layout exactly as it is. Answering null
+   * (or absent) leaves the prose exactly as it is.
+   */
+  renderProse?: (prose: React.ReactNode, where: GuideProseWhere) => React.ReactNode | null;
   /**
    * Global comments: comments on the whole review, not a line or a file.
    * Absent (guides.show, the VS Code reader): no button and no list.

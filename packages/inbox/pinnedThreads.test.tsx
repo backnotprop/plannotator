@@ -254,7 +254,7 @@ test('the order a move makes, the state a pinned row shows, and the toast words'
   expect(pinnedState(row({ section: 'new', unread: false, unseen: 2 }))).toMatchObject({ kind: 'new', words: 'New', calm: false });
   // Archived is the list's own rule: a thread that came back is placed as an open one.
   expect(pinnedState(row({ section: 'new', resolved_at: 'x', back_from_archive: true }))).toMatchObject({ kind: 'new' });
-  expect(pinnedState(row({ section: 'quiet', unread: false, read_at: 'x' }))).toMatchObject({ kind: 'quiet', words: 'Read', calm: true });
+  expect(pinnedState(row({ section: 'quiet', unread: false, read_at: 'x' }))).toMatchObject({ kind: 'quiet', words: 'Quiet', calm: true });
   expect(pinnedState(row({ section: 'quiet', unread: false, resolved_at: 'x' }))).toMatchObject({ kind: 'archived', words: 'Archived', calm: true });
   expect(unpinnedWhere(row({}))).toBe('Still in Waiting on you');
   expect(unpinnedWhere(row({ resolved_at: 'x' }))).toBe('Still in Archived');
@@ -269,9 +269,10 @@ test.skipIf(!hasDom)('no section when nothing is pinned; Star thread leads the r
   });
   await until(() => rowMenu()?.getAttribute('data-row-menu') === ids.stopped, 'the row menu');
   const items = [...rowMenu()!.querySelectorAll('[role="menuitem"]')].map((el) => el.textContent?.trim());
-  expect(items.slice(0, 5)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Add tag']);
-  // Its own group with Add to Priority and Add tag: a separator right after them.
-  expect(rowMenu()!.querySelector('[data-row-action="pin"] + [data-row-action="priority-add"] + [data-add-tag-item] + [role="separator"]')).not.toBeNull();
+  // No tag used yet in this Inbox: Add tag waits in the thread's ⋯ (tagsHiddenUntilUsed.test.tsx), not here.
+  expect(items.slice(0, 5)).toEqual(['Open in its own tab', 'Select', 'Star thread', 'Add to Priority', 'Rename thread…']);
+  // Its own group with Add to Priority: a separator right after them.
+  expect(rowMenu()!.querySelector('[data-row-action="pin"] + [data-row-action="priority-add"] + [role="separator"]')).not.toBeNull();
   await act(async () => {
     rowMenu()!.querySelector<HTMLElement>('[data-row-action="pin"]')!.click();
   });

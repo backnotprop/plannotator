@@ -10,6 +10,7 @@ import { GuideOverview } from './GuideOverview';
 import { GUIDE_EAGER_MOUNT_MAX_FILES, GuideViewportProvider } from './GuideViewportManager';
 import { GuideGlobalCommentButton, GuideGlobalCommentList } from './GuideGlobalComments';
 import { GuideHeading } from './GuideHeading';
+import { CollapseAllKeepsPlace } from './CollapseAllKeepsPlace';
 
 interface GuideViewProps {
   guide: CodeGuideData;
@@ -40,9 +41,10 @@ interface GuideViewProps {
    */
   threadHeading?: boolean;
   /**
-   * Each file's box as tall as its diff (an estimate from the hunks' rows, then the height the renderer reports;
-   * capped as before). Opt-in for a host whose renderer reports it (the Inbox's AllFilesCodeView). Default: on in
-   * `bare`, off otherwise (the fixed estimate the review app, guides.show and VS Code use).
+   * Each file's box as tall as its diff (an estimate from the hunks' rows, then the height the renderer reports), with
+   * no scroller of its own: the page scrolls. Opt-in for a host whose renderer reports it (AllFilesCodeView: the Inbox
+   * and the review app pass it). Default: on in `bare`, off otherwise (the fixed estimate, at most 620 px with a
+   * scroller inside, that guides.show and VS Code use).
    */
   fitFileHeights?: boolean;
   /** Given the guide's root element, for a host's own listeners on it (the Inbox's link hover cards). */
@@ -129,7 +131,21 @@ export const GuideView: React.FC<GuideViewProps> = ({
   const externalRevealTarget: GuideFileScrollTarget | null = host.revealFile
     ? { filePath: host.revealFile.path, token: host.revealFile.token, ...(host.revealFile.lines ? { lines: host.revealFile.lines } : {}) }
     : null;
-  const revealTarget = externalRevealTarget ?? localRevealTarget;
+  const shownRevealTarget = externalRevealTarget ?? localRevealTarget;
+  // A search match's reveal (below) is marked `match` when it comes back, so that a file whose renderer is drawn
+  // already leaves the reader's place to that renderer's jump to the matched line (GuideFileCard).
+  const shownRevealKey = shownRevealTarget ? `${shownRevealTarget.token}:${shownRevealTarget.filePath}` : null;
+  const shownRevealKeyRef = useRef(shownRevealKey);
+  shownRevealKeyRef.current = shownRevealKey;
+  const searchRevealRef = useRef<{ path: string; after: string | null } | null>(null);
+  const matchRevealKeyRef = useRef<string | null>(null);
+  const searchReveal = searchRevealRef.current;
+  if (searchReveal && shownRevealKey !== searchReveal.after) {
+    searchRevealRef.current = null;
+    matchRevealKeyRef.current = shownRevealTarget?.filePath === searchReveal.path ? shownRevealKey : null;
+  }
+  const revealTarget =
+    shownRevealTarget && shownRevealKey === matchRevealKeyRef.current ? { ...shownRevealTarget, match: true } : shownRevealTarget;
 
   useEffect(() => {
     if (!revealTarget) return;
@@ -158,6 +174,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
   const activeSearchMatch = host.activeSearchMatch;
   useEffect(() => {
     if (!activeSearchMatch) return;
+    searchRevealRef.current = { path: activeSearchMatch.filePath, after: shownRevealKeyRef.current };
     handleRequestReveal(activeSearchMatch.filePath);
   }, [activeSearchMatch?.id, activeSearchMatch?.filePath, handleRequestReveal]);
 
@@ -394,6 +411,8 @@ export const GuideView: React.FC<GuideViewProps> = ({
           />
         )}
       </div>
+      {/* After the chapters: it puts the place back once every file box below has taken its new height. */}
+      <CollapseAllKeepsPlace collapseAll={fit ? host.collapseAll : undefined} rootRef={viewRef} />
     </GuideViewportProvider>
   );
 };

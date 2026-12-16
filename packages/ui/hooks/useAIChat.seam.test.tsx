@@ -124,7 +124,13 @@ async function expectResetAbortsActiveTurn(resetKind: 'session' | 'thread'): Pro
   await act(async () => { await new Promise<void>((r) => setTimeout(r, 0)); });
   await askPromise;
 
-  expect(abortBodies).toEqual([{ sessionId: 'fake-session-reset' }]);
+  expect(abortBodies).toEqual([
+    // A provider/model switch supersedes: with "Ask this session" the agent's
+    // own turn keeps running (the server stops a separate provider's turn).
+    resetKind === 'session'
+      ? { sessionId: 'fake-session-reset', reason: 'supersede' }
+      : { sessionId: 'fake-session-reset' },
+  ]);
 
   await session.unmount();
 }
@@ -304,8 +310,45 @@ describe('AITransport seam', () => {
     }
   });
 
-  test.skipIf(!hasDom)('resetSession aborts the active server turn', async () => {
+  test.skipIf(!hasDom)('resetSession supersedes the active server turn', async () => {
     await expectResetAbortsActiveTurn('session');
+  });
+
+  test.skipIf(!hasDom)('resetSession lets the server have the supersede before it drops the answer stream', async () => {
+    // A provider switch while "Ask this session" answers: dropping the stream
+    // first would reach the server's disconnect handler, which ends the
+    // agent's own turn before the supersede arrives.
+    const signals: AbortSignal[] = [];
+    const abortBodies: unknown[] = [];
+    let acknowledge = () => {};
+    const acknowledged = new Promise<void>(resolve => { acknowledge = resolve; });
+    setAITransport({
+      session: async () => Response.json({ sessionId: 's1' }),
+      query: async (_body, signal) => {
+        signals.push(signal);
+        return makeAbortableSseResponse(signal);
+      },
+      abort: async body => { abortBodies.push(body); await acknowledged; },
+      permission: () => {},
+    });
+    const session = await mountHook(TEST_CONTEXT);
+    let first = Promise.resolve();
+    try {
+      await act(async () => { first = session.result.current!.ask({ prompt: 'first' }); });
+      expect(signals).toHaveLength(1);
+      await act(async () => { session.result.current!.resetSession(); });
+      expect(abortBodies).toEqual([{ sessionId: 's1', reason: 'supersede' }]);
+      expect(signals[0].aborted).toBe(false);
+      expect(session.result.current!.isStreaming).toBe(false);
+
+      await act(async () => { acknowledge(); await first; });
+      expect(signals[0].aborted).toBe(true);
+      expect(session.result.current!.messages[0].response.error).toBeUndefined();
+    } finally {
+      acknowledge();
+      await act(async () => { await first; });
+      await session.unmount();
+    }
   });
 
   test.skipIf(!hasDom)('resetThread aborts the active server turn', async () => {

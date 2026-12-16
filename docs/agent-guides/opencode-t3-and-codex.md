@@ -121,7 +121,7 @@ headed `— Feedback · 2 comments.` under `Files: notes.md, mock.html`, and
 
 ### OpenCode 2: sessions the Inbox starts
 
-In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
+In a server the Inbox started (`PLANNOTATOR_INBOX_LAUNCHED=1`), the plugin's wake watches each root session as it is created (`session.created`), not only once it ran, so the Inbox's first message reaches a session that has had no turn; with `PLANNOTATOR_INBOX_LAUNCHED_SESSION` it watches that session from the start (a restart). On the Inbox's shared server (`PLANNOTATOR_INBOX_LAUNCHED_WATCH`) it follows the Inbox's watch list (`follow` in `apps/opencode-plugin/inbox.ts`): each listed session watched, one taken off disposed, and what it watches written back to `<list>.seen`. The rest is "OpenCode" in `inbox-launch.md`. Test: `inbox-v2-wake.test.ts` "OpenCode 2 started by the Inbox".
 
 ### OpenCode 2: a prompt waiting in the terminal (Inbox)
 
@@ -140,10 +140,15 @@ deleted: `endOpenCodePrompts`), and nothing is said for a session it does not
 think is running. The Inbox's 45 s expiry does not bound a stale word: it
 guards only against a plugin that stops polling, so the plugin itself must stop
 saying it. Only the kind leaves the plugin, never the action, patterns or the
-question's words. Which question events a real OpenCode 2 raises is not yet
-proved on one. The Inbox side: "Status marks for every agent" in
-[inbox-notifications-and-agents.md](inbox-notifications-and-agents.md). Tests:
-`apps/opencode-plugin/inbox-blocked.test.ts`.
+question's words. OpenCode 2.3 raises `form.created` with the form nested
+(`{ form: { id, sessionID, title, metadata: { kind }, fields } }`) and
+`form.replied` / `form.cancelled` flat (`{ id, sessionID }`); every event is
+read through `openCodeEventData` (`packages/shared/inbox/opencode-launch.ts`),
+which flattens `form.created` only. The Inbox side: "Status marks for every
+agent" in [inbox-notifications-and-agents.md](inbox-notifications-and-agents.md).
+Tests: `apps/opencode-plugin/inbox-blocked.test.ts`; on the real OpenCode 2,
+"OpenCode's own question waits on the person" in
+`apps/opencode-plugin/inbox-v2.test.ts`.
 
 ### OpenCode 2: the installer updates a running service's plugin
 
@@ -252,7 +257,13 @@ the process that shows T3's own `t3-code` tools polls; no grant needed), and ans
 (`claudeModServesThread` in `prepareT3Hook`: the mod's tag `t3:<thread>` in
 `PLANNOTATOR_SESSION_TAG`), so no command is acted on twice; it stays for a
 Claude Code without hooks modules or with the mod off. The grant remains the
-Inbox's way into a thread once T3 released its Claude.
+Inbox's way into a thread once T3 released its Claude. A code review the
+thread's own Claude opened (its mod's tag exactly `t3:<thread>`) whose Claude
+T3 has since stopped is woken by its Send: one turn goes into the thread with
+`t3 thread send`, and the decision follows once the new Claude's mod holds the
+lease. With no tab open it still ends as any local review does, draft kept
+("A mod launch by a T3 Code thread's own Claude" in `code-review.md`,
+`apps/hook/server/review-t3-wake.ts`).
 
 - **Opt in / out:** `install.sh --with-t3` writes one `PreToolUse` `Bash` hook
   into `${CLAUDE_CONFIG_DIR:-~/.claude}/settings.json` (`t3-hook install`,
@@ -337,7 +348,7 @@ Settings → Agents' "Start new agents in" T3 Code starts the person's Claude Co
 
 ### Orca: agents the Inbox starts there
 
-Settings → Agents' "Start new agents in" Orca starts the person's Claude Code as a new Orca chat, the T3 Code way (`inbox-launch-orca.ts`; the flow, the words and the fallbacks are in `inbox-launch.md`, "Start in Orca"). Only Orca's public CLI is used.
+Settings → Agents' "Start new agents in" Orca starts the person's Claude Code or Codex as a new Orca chat, the T3 Code way (`inbox-launch-orca.ts`; the flow, the words and the fallbacks are in `inbox-launch.md`, "Start in Orca"). Only Orca's public CLI is used. A Codex chat's first prompt names the message by its id; its Codex reads and answers it as its own Codex thread, and the root then moves to that thread (`orcaWrote`), whose replies go through the Codex wake. OpenCode 2 and Pi start in the background: their Inbox tool is off unless turned on, and Orca's CLI can't turn it on for a chat.
 
 ### Orca: waking a chat Orca put to sleep
 

@@ -31,7 +31,7 @@
  * `base` is a step behind. Drafts are files under `inbox/reply-drafts/`, outside the
  * event log (shared/inbox/reply-drafts.ts): agents, the MCP and search never
  * see them. A change tells every open window (`event: drafts` on the window's
- * stream), so its list reads the rows' `unsent` again. The phone's door
+ * stream), carrying the changed row. The phone's door
  * forwards the GET only (read-only, contract 7.62).
  */
 
@@ -89,8 +89,8 @@ export function createInboxReplyDrafts(options: {
       }
       const deleted = store.deleteReplyDraft(threadId);
       if (deleted) {
-        options.onChange(threadId);
         options.onEdited?.(threadId);
+        options.onChange(threadId);
       }
       return json({ ok: true, deleted });
     }
@@ -100,8 +100,8 @@ export function createInboxReplyDrafts(options: {
     if (replayed) return json({ draft: replayed });
     const before = store.replyDraft(threadId);
     const draft = store.saveReplyDraft(threadId, body);
-    options.onChange(threadId);
     if (!sameReplyDraftContent(before, draft)) options.onEdited?.(threadId);
+    options.onChange(threadId);
     return json({ draft });
   };
 

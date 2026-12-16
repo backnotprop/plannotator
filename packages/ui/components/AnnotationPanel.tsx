@@ -209,7 +209,7 @@ interface PanelProps {
    * the frame in `renderCardHeader`) turns them off per card. Absent: both
    * drawn, exactly as before.
    */
-  cardParts?: (annotation: Annotation) => { quote?: boolean; images?: boolean; text?: boolean };
+  cardParts?: (annotation: Annotation) => { quote?: boolean; images?: boolean; text?: boolean; type?: boolean };
   /**
    * Optional: the host's own body for a plan-annotation card, drawn where the
    * comment text goes, inside the card (a click on it selects the card). The
@@ -390,12 +390,13 @@ export const AnnotationPanel: React.FC<PanelProps> = ({
 
   // Scroll selected annotation card into view
   useEffect(() => {
-    if (!selectedId || !listRef.current) return;
+    if (!isOpen || !selectedId || !listRef.current) return;
     const card = listRef.current.querySelector(`[data-annotation-id="${selectedId}"]`);
     if (card) {
-      card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      const behavior: ScrollBehavior = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+      card.scrollIntoView({ behavior, block: 'center' });
     }
-  }, [selectedId]);
+  }, [isOpen, selectedId]);
 
   if (!isOpen) return null;
 

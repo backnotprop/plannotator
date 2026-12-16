@@ -9,7 +9,7 @@
  * Escape backs out one layer (App.tsx: the full window, then the pane), as everywhere in the window.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { SystemView, type Reading } from '@plannotator/system/react';
+import type { SystemView, Reading } from '@plannotator/system/react';
 import type { SystemModel } from '@plannotator/system';
 import type { SystemProjectRow, SystemPullsAnswer } from '@plannotator/core/inbox-system';
 import type { InboxPullsAnswer } from '@plannotator/core/inbox-types';
@@ -42,7 +42,7 @@ export interface SystemPaneProps {
   api?: { drawing: typeof inboxApi.systemDrawing; pulls: typeof inboxApi.systemPulls };
 }
 
-type Drawing = { project: SystemProjectRow; model: SystemModel | null };
+type Drawing = { View: typeof SystemView; project: SystemProjectRow; model: SystemModel | null };
 
 /** "Desktop app", "Desktop app and The Inbox", "A, B and 2 more". */
 export function partsWords(names: readonly string[]): string {
@@ -61,9 +61,13 @@ export function SystemPane({ project, sheet, full, phone, pulls, onSheet, onFull
     let live = true;
     setDrawing(null);
     setError(null);
-    read
-      .drawing(project)
-      .then((answer) => live && setDrawing({ project: answer.project, model: answer.model }))
+    // A direct link starts both reads together. Keep the existing opening state until
+    // both are ready so the first drawing never suspends or replaces the pane.
+    const renderer = import('@plannotator/system/react').catch(() => {
+      throw new Error('The drawing could not be read.');
+    });
+    Promise.all([read.drawing(project), renderer])
+      .then(([answer, module]) => live && setDrawing({ project: answer.project, model: answer.model, View: module.SystemView }))
       .catch((cause: unknown) => live && setError(cause instanceof Error ? cause.message : 'The drawing could not be read.'));
     return () => {
       live = false;
@@ -131,7 +135,7 @@ export function SystemPane({ project, sheet, full, phone, pulls, onSheet, onFull
       );
     }
     return (
-      <SystemView
+      <drawing.View
         key={project}
         model={drawing.model}
         project={name}

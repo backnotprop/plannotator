@@ -1,69 +1,46 @@
 /**
- * How a table block's markdown splits into header cells and body cells.
+ * How a table block's markdown copies to CSV. The header/row split itself is
+ * core's (packages/core/markdown-table.test.ts); this file re-exports it.
  *
- * What regresses if this fails: a table indented under a list item renders its
- * header row one column right of its body (the header gains an empty first
- * cell), so every header sits over the wrong values.
+ * What regresses if this fails: "Copy as CSV" drops separator-like body rows,
+ * keeps cells beyond the last header, leaves short rows ragged, or splits a
+ * cell at an escaped pipe.
  */
 import { describe, expect, test } from 'bun:test';
 import { buildCsv, buildCsvFromRows, parseTableContent } from './TableBlock';
 import { parseMarkdownToBlocks } from '../../utils/parser';
 
-describe('parseTableContent', () => {
-  const markdown = [
-    '| Name | Value |',
-    '| :--- | ---: |',
-    '| - | - |',
-    '| | |',
-    '| alpha | 1 |',
-  ].join('\n');
+const tableOf = (markdown: string): string => {
+  const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
+  expect(table).toBeDefined();
+  return table!.content;
+};
 
-  test('keeps separator-like body rows in a Markdown table block', () => {
-    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
-    expect(table).toBeDefined();
-    expect(parseTableContent(table!.content)).toEqual({
-      headers: ['Name', 'Value'],
-      rows: [['-', '-'], ['', ''], ['alpha', '1']],
-    });
-  });
-
+describe('table CSV', () => {
   test('copies separator-like body rows to CSV from Markdown and parsed rows', () => {
-    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
-    expect(table).toBeDefined();
-    const { headers, rows } = parseTableContent(table!.content);
+    const content = tableOf(['| Name | Value |', '| :--- | ---: |', '| - | - |', '| | |', '| alpha | 1 |'].join('\n'));
+    const { headers, rows } = parseTableContent(content);
     const csv = 'Name,Value\n-,-\n,\nalpha,1';
-    expect([buildCsv(table!.content), buildCsvFromRows(headers, rows)]).toEqual([csv, csv]);
+    expect([buildCsv(content), buildCsvFromRows(headers, rows)]).toEqual([csv, csv]);
   });
 
-  test('an indented table keeps its header cells over their columns', () => {
-    const { headers, rows } = parseTableContent(
-      ['  | Name | Value |', '  | --- | --- |', '  | alpha | 1 |'].join('\n'),
-    );
-    expect(headers).toEqual(['Name', 'Value']);
-    expect(rows).toEqual([['alpha', '1']]);
+  test('ignores body cells beyond the last header', () => {
+    const content = tableOf(['| Name | Value |', '| --- | --- |', '| alpha | 1 |', '| beta | 2 | extra |'].join('\n'));
+    expect(buildCsv(content)).toBe('Name,Value\nalpha,1\nbeta,2');
   });
 
-  test('trailing whitespace after the closing pipe adds no empty header cell', () => {
-    const { headers } = parseTableContent(['| Name | Value |  ', '| --- | --- |'].join('\n'));
-    expect(headers).toEqual(['Name', 'Value']);
+  test('fills missing body cells', () => {
+    const content = tableOf(['| Name | Value |', '| --- | --- |', '| alpha |', '| beta | 2 |'].join('\n'));
+    expect(buildCsv(content)).toBe('Name,Value\nalpha,\nbeta,2');
   });
 
-  test('a table nested under a list item parses to aligned headers and rows', () => {
-    const markdown = [
-      '- Results:',
-      '',
-      '  | Name | Value |',
-      '  | --- | --- |',
-      '  | alpha | 1 |',
-      '  | beta | 2 |',
-    ].join('\n');
-    const table = parseMarkdownToBlocks(markdown).find((block) => block.type === 'table');
-    expect(table).toBeDefined();
-    const { headers, rows } = parseTableContent(table!.content);
-    expect(headers).toEqual(['Name', 'Value']);
-    expect(rows).toEqual([
-      ['alpha', '1'],
-      ['beta', '2'],
-    ]);
+  test('keeps a literal pipe at the end of a header or body row without a closing delimiter', () => {
+    const content = tableOf([
+      String.raw`| Name | Value\|`,
+      '| --- | ---',
+      String.raw`| alpha | A\|`,
+      String.raw`| beta | B\| |`,
+    ].join('\n'));
+    expect(buildCsv(content)).toBe('Name,Value|\nalpha,A|\nbeta,B|');
   });
 });

@@ -169,7 +169,7 @@ async function heldThenSettled(state: OutboxView['state']): Promise<void> {
   expect(await until(() => replyKeys.length === 1)).toBe(true);
   // The outbox's frame: the reply waits for Laptop.
   act(() => setOutbox!(new Map([[replyKeys[0]!, entry(replyKeys[0]!, 'queued')]])));
-  expect(await until(() => q('[data-decision-chip]')?.getAttribute('data-send') !== 'sending')).toBe(true);
+  expect(await until(() => q('[data-decision-send]')?.getAttribute('aria-busy') === 'false')).toBe(true);
   // The outbox settles the held reply: it never applied on Laptop.
   act(() => setOutbox!(new Map([[replyKeys[0]!, entry(replyKeys[0]!, state)]])));
   expect(await until(() => tryAgain() !== null)).toBe(true);

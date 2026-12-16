@@ -1,5 +1,5 @@
 /**
- * What every generator of the native app's contract shares (apps/mobile/contract,
+ * What every generator of the phone contract shares (apps/mobile/contract,
  * docs/agent-guides/mobile.md): the paths it writes, deterministic JSON, and
  * the write-or-check step.
  *
@@ -15,16 +15,11 @@ export const ROOT = resolve(import.meta.dir, '../..');
 
 /** Every file a generator writes, relative to the repository. */
 export const OUT = {
-  door: 'apps/mobile/contract/door.json',
+  // door, tokens and words ship inside @plannotator/core (its exports map), so a phone client installs them from npm.
+  door: 'packages/core/contract/door.json',
   schema: 'apps/mobile/contract/schema/wire.schema.json',
-  swift: 'apps/mobile/contract/generated/swift/Wire.swift',
-  required: 'apps/mobile/contract/schema/required.json',
-  tokens: 'apps/mobile/contract/tokens/tokens.json',
-  catalog: 'apps/mobile/contract/generated/swift/Tokens.xcassets/Contents.json',
-  words: 'apps/mobile/contract/words/words.json',
-  wordsSwift: 'apps/mobile/contract/generated/swift/Words.swift',
-  surface: 'apps/mobile/contract/parity/surface.json',
-  ledger: 'apps/mobile/contract/parity/ledger.json',
+  tokens: 'packages/core/contract/tokens.json',
+  words: 'packages/core/contract/words.json',
 } as const;
 
 /** Where door.ts writes the contract's number (contractVersion in door.ts). */

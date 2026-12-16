@@ -7,7 +7,7 @@ import { INBOX_START_LOCK, readInboxRegistry } from "@plannotator/shared/inbox/r
 import { INBOX_DB_FILE, INBOX_RETURN_PARTIAL } from "@plannotator/shared/inbox/store-log/sqlite-return/return";
 import { stubbedAgentClis } from "../../../tests/helpers/agent-cli-guard";
 import { removeStubbedHtml, stubHookDistHtml } from "../../../tests/helpers/hook-dist-stub";
-import { type InboxEntry, inboxEntryOf, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
+import { type InboxEntry, inboxEntryOf, stopInboxesUnder, stopInboxesUnderWhenGone, stopProvenInboxes } from "../../../tests/helpers/inbox-process";
 import { NO_BROWSER } from "../../../tests/helpers/no-browser";
 
 const entry = resolve(import.meta.dir, "index.ts");
@@ -25,8 +25,12 @@ afterAll(() => {
 });
 afterEach(async () => {
   await stopProvenInboxes(started.splice(0), { signal: "SIGKILL" });
-  for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+  for (const root of roots.splice(0)) {
+    // And any not yet tracked: the held Inbox of a test that timed out before it read the registry.
+    await stopInboxesUnder(root);
+    rmSync(root, { recursive: true, force: true });
+  }
+}, 30_000);
 
 function start(root: string, env: Record<string, string>) {
   const at = Date.now();
@@ -39,6 +43,7 @@ test(
   async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-return-wait-")));
     roots.push(root);
+    stopInboxesUnderWhenGone(root);
     const home = join(root, "home");
     mkdirSync(home, { recursive: true });
     const dataDir = join(root, "data");

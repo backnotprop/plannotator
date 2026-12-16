@@ -44,18 +44,20 @@
  */
 
 import { runEvents } from './data/runEvents';
+import { EARLY_FRAMES_MAX, EVENTS_CHANNEL, takeEarlyEvents, type ChannelLike } from './earlyList';
 import { inboxUrl } from './inboxUrl';
+import { windowStamp } from './thisWindow';
 import { STREAM_STALE_MS, watchLiveStream, type LiveStreamTimers, type LiveStreamWatch } from './liveStream';
 import type { InboxEventFrame, InboxEventHandlers, InboxEventWindow } from './api';
 
 /** The Web Lock the leader holds while it holds the stream. */
 export const EVENTS_LOCK = 'plannotator-inbox-events';
 /** The channel the leader passes frames on. */
-export const EVENTS_CHANNEL = 'plannotator-inbox-events';
+export { EVENTS_CHANNEL };
 /** Each tab's own lock, held for its life; its release tells the leader the tab is gone. */
 export const WINDOW_LOCK_PREFIX = 'plannotator-inbox-window:';
 /** Frames a tab keeps from the channel before it subscribes (its first list read): beyond this it reads the list again anyway. */
-export const EARLY_FRAMES_MAX = 5000;
+export { EARLY_FRAMES_MAX };
 
 /** What travels on the channel. `v` lets a later shape be ignored by an older tab. */
 export type SharedEventsMessage =
@@ -94,12 +96,6 @@ export const FOLLOWER_STALE_JITTER_MS = 5_000;
 
 interface LockManagerLike {
   request(name: string, options: { signal?: AbortSignal; steal?: boolean }, callback: () => Promise<unknown> | unknown): Promise<unknown>;
-}
-
-interface ChannelLike {
-  postMessage(message: unknown): void;
-  close(): void;
-  onmessage: ((event: { data: unknown }) => void) | null;
 }
 
 /** What the module needs from the page; tests pass fakes. */
@@ -160,8 +156,9 @@ let active: { servedBy: () => string | null } | null = null;
  */
 export function prepareInboxEvents(channel: (name: string) => ChannelLike = defaultChannel): void {
   if (early || !sharedInboxEventsSupported()) return;
-  const frames: unknown[] = [];
-  const opened = channel(EVENTS_CHANNEL);
+  const prepared = channel === defaultChannel ? takeEarlyEvents() : undefined;
+  const frames: unknown[] = prepared?.frames ?? [];
+  const opened = prepared?.channel ?? channel(EVENTS_CHANNEL);
   opened.onmessage = (event) => {
     // A heartbeat carries nothing to keep (and would take a record's place under the cap).
     const data = event.data as { type?: unknown; frame?: { name?: unknown } } | null;
@@ -221,7 +218,7 @@ function defaultChannel(name: string): ChannelLike {
 }
 
 function defaultSendGone(windowId: string, unloading: boolean): void {
-  const body = JSON.stringify({ window: windowId, gone: true });
+  const body = JSON.stringify({ window: windowId, gone: true, at: windowStamp() });
   try {
     if (unloading && typeof navigator.sendBeacon === 'function') {
       if (navigator.sendBeacon(inboxUrl('/window'), new Blob([body], { type: 'application/json' }))) return;
@@ -259,7 +256,7 @@ export function parseEventStreamText(text: string): InboxEventFrame[] {
   }
   return frames;
 }
-const INBOX_EVENT_FRAME_NAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'snoozes', 'thread-pulls', 'runs', 'ships', 'coordinators', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'canvas', 'canvas-job', 'heartbeat'] as const;
+const INBOX_EVENT_FRAME_NAMES = ['hello', 'record', 'status', 'reach', 'deliveries', 'drafts', 'ask', 'pins', 'pulls-hidden', 'priority', 'artifact-pins', 'tags', 'snoozes', 'thread-pulls', 'runs', 'run-steps', 'ships', 'coordinators', 'super-counts', 'rows', 'sound', 'sidebar', 'show-archived', 'agent-faces', 'reactions', 'capabilities', 'tailscale', 'machine', 'machines', 'cards', 'outbox', 'grid-seen', 'spaces', 'canvas', 'canvas-job', 'heartbeat'] as const;
 
 async function defaultCatchUp(cursor: number): Promise<InboxEventFrame[]> {
   const res = await fetch(inboxUrl(`/events?cursor=${cursor}&once=1`), { headers: { Accept: 'text/event-stream' }, cache: 'no-store' });

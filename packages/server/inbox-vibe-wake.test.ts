@@ -5,15 +5,17 @@
  * never handed again (it may have gone); `hold` leaves the item for a later look.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { sayInGhost, setGhostReach } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createInboxVibeWake } from "./inbox-vibe-wake";
 
 const A = "7c2d9e10-4b3a-4f6e-8d21-0a1b2c3d4e5f";
 const B = "0b6f3c1e-1d2a-4c3b-9e8f-7a6b5c4d3e2f";
+const PEER = { kind: "agent" as const, host: "pi", session: "ses_peer", name: "Pi" };
 
 const cleanup: (() => void)[] = [];
 afterEach(() => {
@@ -30,7 +32,7 @@ async function until<T>(what: string, check: () => T | null | undefined | false,
   }
 }
 
-function setup(deliver: (session: string, text: string) => Promise<LaunchDelivery>, options: { claims?: (dir: string) => void } = {}) {
+function setup(deliver: (session: string, text: string) => Promise<LaunchDelivery>, options: { claims?: (dir: string) => void; turnFree?: (session: string) => Promise<void> | undefined } = {}) {
   const dataDir = mkdtempSync(join(tmpdir(), "plannotator-vibe-wake-"));
   cleanup.push(() => rmSync(dataDir, { recursive: true, force: true }));
   const store = InboxStore.open(dataDir);
@@ -40,9 +42,13 @@ function setup(deliver: (session: string, text: string) => Promise<LaunchDeliver
   const wake = createInboxVibeWake({
     store,
     commandOf: (item) => ({ type: "message", id: item.id, thread_id: item.thread_id, reply_to: null, subject: null, body: item.body, url: "http://127.0.0.1/" }),
-    deliver: (session, text) => {
-      calls.push({ session, text });
-      return deliver(session, text);
+    deliver: async (session, compose) => {
+      // As the host: the words are asked for when the turn begins.
+      await options.turnFree?.(session);
+      const turn = compose();
+      if (!turn) return "hold";
+      calls.push({ session, text: turn.text });
+      return deliver(session, turn.text);
     },
     launched: () => new Set([A, B]),
     log: () => {},
@@ -94,6 +100,59 @@ describe("the Mistral Vibe wake", () => {
     answer = "delivered";
     await t.wake.sweep();
     await until("delivered", () => t.store.message(item.id)!.delivery);
+  });
+
+  test("what waits while a turn runs goes in as one turn when it ends, in order, without what the person took back", async () => {
+    let free!: () => void;
+    const busy = new Promise<void>((done) => (free = done));
+    const t = setup(async () => "delivered", { turnFree: () => busy });
+    const root = t.send(A, "Use Parquet.");
+    const more = (body: string) => t.store.sendReply(root.id, { words: body, idempotency_key: `k-${body}` }).reply;
+    const csv = more("Keep a CSV too.");
+    const gone = more("Never mind the dates.");
+    const names = more("Name files by month.");
+    await t.wake.sweep();
+    // Until its turn begins each is still the Inbox's: the window counts them, and the person can take one back.
+    expect(Object.keys(t.wake.waits(A)?.items ?? {})).toEqual([root.id, csv.id, gone.id, names.id]);
+    t.store.takeBack(gone.id);
+    free();
+    await until("all delivered", () => [root, csv, names].every((m) => t.store.message(m.id)!.delivery));
+    expect(t.calls).toHaveLength(1);
+    const at = ["Use Parquet.", "Keep a CSV too.", "Name files by month."].map((words) => t.calls[0]!.text.indexOf(words));
+    expect(at.every((n) => n >= 0)).toBe(true);
+    expect([...at].sort((a, b) => a - b)).toEqual(at);
+    expect(t.calls[0]!.text).not.toContain("Never mind the dates.");
+    expect(t.store.message(names.id)!.delivery).toMatchObject({ together: 3 });
+    expect(t.store.message(gone.id)!.delivery ?? null).toBeNull();
+    expect(t.wake.waits(A)).toBeNull();
+  });
+
+  test("a swarm message kept claimed is not handed twice when the other agent stops polling and comes back", async () => {
+    let answer: LaunchDelivery = "delivered";
+    const t = setup(async () => answer);
+    const root = t.send(A, "Plan the release.");
+    await until("root delivered", () => t.store.message(root.id)!.delivery);
+    t.store.sendMessage({ project_id: root.project_id, author: PEER, body: "I took the changelog.", reply_to: root.id });
+    let peerThere = true;
+    setGhostReach(t.store, (session) => session !== PEER.session || peerThere);
+    answer = { uncertain: "no answer" };
+    const said = sayInGhost(t.store, root.thread_id, { session: PEER.session }, "Check the diff.").message;
+    await until("handed, outcome unknown", () => t.wake.uncertain(A, said.id));
+    const claim = join(t.store.dir, "vibe-deliver", `${said.id}.${A}`);
+    // The other agent is away past the restart grace: the message is hidden for a moment.
+    peerThere = false;
+    await t.wake.sweep();
+    expect(existsSync(claim)).toBe(true);
+    peerThere = true;
+    answer = "delivered";
+    await t.wake.sweep();
+    await Bun.sleep(50);
+    expect(t.calls.filter((call) => call.text.includes("Check the diff."))).toHaveLength(1);
+    expect(existsSync(claim)).toBe(true);
+    // The agent reads it later: the claim goes.
+    t.store.recordDelivery(said.id, { host: "mistral-vibe", session: A });
+    await t.wake.sweep();
+    expect(existsSync(claim)).toBe(false);
   });
 
   test("a claim an earlier run left is never handed again (it may have gone)", async () => {

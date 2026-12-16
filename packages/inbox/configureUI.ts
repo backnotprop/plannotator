@@ -9,6 +9,7 @@ import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
+import { withProjectSkills } from './data/skillScope';
 import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
 import { inboxImageSrcResolver } from './images';
 import { inboxUrl } from './inboxUrl';
@@ -53,9 +54,13 @@ configurePlannotatorUI({
   // On a phone the selection toolbar sits below the selection, clear of iOS's own edit menu, inside the screen,
   // with thumb-sized buttons (utils/touchToolbarPlacement).
   touchSelectionToolbar: true,
+  // The hidden `?touch-select=new|today` switch for the second way to select with a finger (off by default).
+  touchSelectionAddressSwitch: true,
   // Hover cards for issue, PR and MR links: the server fetches with this computer's gh or glab, and Bitbucket Cloud
   // pull requests with the review app's Bitbucket token (ref-cards.ts). Given up after REF_CARD_READ_MS (the card then shows what the Inbox knows), so no read holds a connection for good.
   refCardBitbucket: true,
+  // Forgejo and Gitea pull requests, on a host the person holds a token for (the review app's; ref-cards.ts).
+  refCardForgejo: true,
   // A click on a #12, an owner/repo#12 or a pasted PR / issue URL in the words opens its card pinned (utils/refCardClick).
   refCardClick: true,
   refCardTransport: inboxRefTransport((href, signal) => {
@@ -71,10 +76,11 @@ configurePlannotatorUI({
   codeHighlightWorker: createInboxCodeHighlightWorker(() => import('./codeHighlight.worker?worker&inline').then((module) => new module.default())),
   webmcp: { enabled: false, namePrefix: 'plannotator.' },
   // The `/` and `$` skill picker (composers and comments on attached files)
-  // lists this computer's global skills (approval "inbox-skill-references").
+  // lists this computer's global skills (approval "inbox-skill-references"),
+  // then the skills in the open thread's project folder (data/skillScope.ts).
   skillCatalogTransport: async () => {
     const { skills } = await inboxApi.skills();
-    return Array.isArray(skills) ? (skills as SkillCatalogEntry[]) : [];
+    return withProjectSkills(Array.isArray(skills) ? (skills as SkillCatalogEntry[]) : []);
   },
   // A Send composes ONE skills block for the whole message (skills.ts), so a
   // comment's `$name` stays plain text in the attachments' feedback.

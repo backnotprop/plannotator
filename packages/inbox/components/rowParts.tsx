@@ -8,15 +8,21 @@ import { HueDot, LetterMark, ListRowMarks, showsThreads, useGivenRowMarks, useRo
 import { RowHoverActs, type RowPrimary } from './RowHoverActs';
 import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-types';
 import { inboxSnoozeWhen } from '@plannotator/core/inbox-snooze';
+import { shipItOn } from '@plannotator/core/inbox-ship-it';
+import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
+import { INBOX_ASSISTANT_WAITING_HOST, inboxRowBackFromDone, inboxSectionWaitsOnPerson } from '@plannotator/core/inbox-types';
 import { fullTime, shortTime, whenTime } from '../format';
 import { rowRecipientName, rowWho } from '../scriptAuthor';
-import { reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
+import { inboxAge, reaskRowLine, sentRowLine, undeliveredLabel } from '../deliveryLine';
 import { sentRecipientsWords, tagsOnlyToWords } from '../tags';
 import { TagStack } from './TagPicker';
 import { LazyRowTips, opensTips, RowTip } from './RowTip';
-import { RowSlotNames } from './RowSlot';
+import { RowSlotNames, useListSessionLabels } from './RowSlot';
+import { labelOf, type SessionLabels } from '../sessionLabels';
 import { ListRexMarksScope } from '../agents/rexMark';
 import { ListAgentFacesScope } from '../agents/listFaces';
+import { ListPlacesScope } from '../agents/placeMark';
+import { ListOhMyPiScope } from '../agents/ohMyPiMark';
 import { AuthorMark, Icon } from '../icons';
 import { canMarkUnread, offersRowMarkRead } from '../markRead';
 import { inboxHasUnsent, inboxRowArchived } from '@plannotator/core/inbox-types';
@@ -27,7 +33,7 @@ import { previewForSort } from '../listSentView';
 import { UndeliveredBadge, useMinuteClock } from './Undelivered';
 import { TimeWithTick } from './DeliveryTick';
 import { ActionBadge, QuestionMark, WaitCard, badgeDescription, rowHasBadge, rowMarks, type RowMarks } from './RowBadge';
-import { StatusMark, rowStatus } from './RowStatus';
+import { StatusMark } from './RowStatus';
 import { relativeTime, relativeWords, useRelativeClock } from '../relativeTime';
 import { InArchivedGroup } from './ArchivedGroup';
 
@@ -63,7 +69,7 @@ export function RowMark({ row }: { row: InboxListRow }) {
   const { hideAgents } = useRowMarks();
   if (hideAgents) return null;
   if ((row.participants?.length ?? 0) > 1) return <TagStack participants={row.participants!} />;
-  return <AuthorMark author={rowWho(row, rowAgent(row))} />;
+  return <AuthorMark author={rowWho(row, rowAgent(row))} tip={false} />;
 }
 
 /** A blocked row's hover card (wide and three-line rows), or undefined: its filled marks' tooltip. */
@@ -107,7 +113,7 @@ export function useListPreview(row: InboxListRow): string | null {
  * (`RowTimeBy`) and their preview (`RowPreviewBy`), and what every row reads from a store, read once for the list: the session names their slots and
  * agent tiles show (`RowSlotNames`, RowSlot.tsx), their letter marks (`ListRowMarks`, letterMarks.tsx) and the
  * agents' Rex marks and faces on their icons (`ListRexMarksScope`, agents/rexMark.tsx; `ListAgentFacesScope`,
- * agents/listFaces.tsx).
+ * agents/listFaces.tsx), and which sessions run in Oh My Pi (`ListOhMyPiScope`, agents/ohMyPiMark.ts).
  */
 export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) => string) | null; children: ReactNode }) {
   return (
@@ -117,7 +123,9 @@ export function ListRows({ timeBy, children }: { timeBy?: ((row: InboxListRow) =
           <RowSlotNames>
             <ListRowMarks>
               <ListRexMarksScope>
-                <ListAgentFacesScope>{children}</ListAgentFacesScope>
+                <ListAgentFacesScope>
+                  <ListOhMyPiScope><ListPlacesScope>{children}</ListPlacesScope></ListOhMyPiScope>
+                </ListAgentFacesScope>
               </ListRexMarksScope>
             </ListRowMarks>
           </RowSlotNames>
@@ -138,6 +146,12 @@ export function RowTime({ row, relative = false }: { row: InboxListRow; relative
       {row.snooze_back && (
         <span className="ib-zback" data-snooze-back-mark="" role="img" aria-label="Back from snooze">
           <Icon name="clock" size={13} />
+        </span>
+      )}
+      {/* Back from the Done pile (core inbox-done.ts): the return's small arrow, as a snooze's clock, while the message that brought it back is unread. */}
+      {inboxRowBackFromDone(row) && (
+        <span className="ib-zback" data-done-back-mark="" role="img" aria-label="Back from Done">
+          <Icon name="reply" size={13} />
         </span>
       )}
       <TimeWithTick delivery={row.delivery} time={time} />
@@ -237,35 +251,64 @@ function drawTitleMark({ row, children }: { row: InboxListRow; children: ReactNo
   );
 }
 
+/** A Quiet row the person marked read: it draws no words, as any row with nothing to say. */
+const rowMarkedRead = (row: InboxListRow) => row.section === 'quiet' && (row.read_at ?? null) !== null;
+
+/**
+ * A row whose words went (the owner, 2026-12-16: Read, 👍 Looks good, Archived, Shipped, Answered, To <its agent>): it
+ * draws none, and its open counts stay hidden as they were behind those words.
+ */
+const rowWordsGone = (row: InboxListRow) => rowMarkedRead(row) || inboxRowArchived(row) || row.answered_not_sent || (row.section === 'sent' && !!row.addressee);
+
 /**
  * What the count says in words (approval "inbox-row-byline"), or null: the open counts (`OpenCounts`) or nothing. A
  * three-line or phone row draws `short` in its 124 px slot (option A, 2026-10-29) and says `full` in the tooltip and its
  * name; a wide row draws `long`, the full words (the owner, 2026-10-29: full words in full-width mode). Open action
  * items are no longer words here (approval "inbox-row-action-icon", 2026-10-29): they are the action pill beside `?N`.
  */
-export function countWords(row: InboxListRow, now: number, tickAlone = false): { short: ReactNode; long: ReactNode; full: string } | null {
+export function countWords(row: InboxListRow, now: number, labels: SessionLabels | null = null): { short: ReactNode; long: ReactNode; full: string; spoken?: string } | null {
   const same = (words: string) => ({ short: words, long: words, full: words });
   // A reply waiting on a busy agent (approval "inbox-busy-agent-reply"): how long, in place of the count.
-  const wait = rowWait(row.delivery);
-  if (wait) return { short: <UndeliveredBadge wait={wait} now={now} />, long: <UndeliveredBadge wait={wait} now={now} full />, full: undeliveredLabel(wait.since, now) };
-  // Settings → Rows' Status mark on a done row (the owner, 2026-11-07, q-8e0e9490): the tick alone says it, so none of
-  // the words saying why a row is Quiet (Archived, Read, 👍 Looks good). Any other words stay.
-  const why = !(tickAlone && rowStatus(row) === 'done');
-  // A Quiet row says why it is there: archived (resolved), or marked read.
-  if (why && inboxRowArchived(row)) return same('Archived');
+  const wait = rowWait(row.delivery, now);
+  if (wait) {
+    // The tick names the queue and recipient. The badge adds only the elapsed wait to that name.
+    const age = inboxAge(wait.since, now);
+    return {
+      short: <UndeliveredBadge wait={wait} now={now} />,
+      long: <UndeliveredBadge wait={wait} now={now} full />,
+      full: undeliveredLabel(wait.since, now),
+      spoken: age ? `Waiting ${age.spoken}` : '',
+    };
+  }
+  // Ship it (core inbox-ship-it.ts): while it ships the row says so, archived too, unless its agent asks the person
+  // something (its own words then).
+  const shipping = !shipItOn(row.ship_it) ? null : row.ship_it.stuck ? 'Stuck' : inboxSectionWaitsOnPerson(row.section) ? null : 'Shipping';
+  if (shipping) return same(shipping);
+  // Archived (or shipped) and settling, or marked read (with 👍 Looks good too): no words, the preview takes the room.
+  // The fade, the toast and the row leaving say it (the owner, 2026-12-16).
+  if (inboxRowArchived(row)) return null;
   // What the person has not sent (approval "inbox-reply-drafts"): "Draft", and "Draft · Your reply, 2 picks" in full.
   if (row.unsent && inboxHasUnsent(row.unsent)) return { short: <DraftLabel unsent={row.unsent} short />, long: <DraftLabel unsent={row.unsent} />, full: `Draft · ${unsentWords(rowUnsent(row.unsent))}` };
-  // Marked read with 👍 Looks good: the row says so in place of "Read".
-  if (why && row.section === 'quiet' && (row.read_at ?? null) !== null && row.ack) return same(`👍 ${row.ack.label}`);
-  if (why && row.section === 'quiet' && (row.read_at ?? null) !== null) return same('Read');
-  // An older Inbox (no `unsent`): its own words.
-  if (row.answered_not_sent) return { short: 'Answered', long: 'Answered, not sent', full: 'Answered, not sent' };
+  if (rowMarkedRead(row)) return null;
   // An agent the person started from New message (launch): one muted word while it starts or works.
   if (row.run) return same(row.run === 'starting' ? 'Starting' : row.run === 'cloning' ? 'Cloning' : 'Working');
+  // At rest, but background work it started still runs (the agent's own record, inbox-waiting-jobs.ts): what, how long.
+  if (row.waiting_on) {
+    const words = inboxWaitingWords(row.waiting_on, now);
+    // A narrow row has no tooltip on a phone: it names the job too, cut, with the time kept.
+    return { short: <span className="ib-waiton"><span>{words.what}</span>{words.time && <span>{words.time}</span>}</span>, long: words.long, full: words.long };
+  }
   if (row.combining) return { short: <span className="ib-combining">Combining…</span>, long: <span className="ib-combining">Combining…</span>, full: 'Combining…' };
-  // A message only its tagged agents get (Add an agent): whom it went to, not the thread's first agent.
-  if (row.section === 'sent' && row.addressee) return same(tagsOnlyToWords(row.sent?.recipients) ?? `To ${rowRecipient(row)}`);
-  return null;
+  // A message only its tagged agents get (Add an agent): whom it went to, not the thread's first agent. A session with
+  // a name of its own (the list's labels, as the row's agent tiles read them) by that name where the thread names its
+  // sessions so, with two or more agents (thread/authorNames.tsx); one agent's thread says its agent, as it does.
+  const named = (session: string | null | undefined) => (labels && (row.participants?.length ?? 0) > 1 ? labelOf(labels, session) : null);
+  // The thread's own agent goes unsaid: its icon says it (the owner, 2026-12-16).
+  if (row.section !== 'sent' || !row.addressee) return null;
+  const tagged = tagsOnlyToWords(row.sent?.recipients, named);
+  if (tagged) return same(tagged);
+  const name = named(row.addressee.session);
+  return name ? same(`To ${name}`) : null;
 }
 
 /** A group's count: its rows but those archived and waiting for the list to settle without them, as the sidebar counts. */
@@ -280,28 +323,37 @@ export function liveCount(rows: readonly InboxListRow[]): number {
  * the short form, its full words for a screen reader and, with `tip`, in the tooltip. A wide row (`wide`) draws the
  * full words in its words column; cut there, they are the tooltip too.
  */
-type CountWordsProps = { row: InboxListRow; tip?: boolean; wide?: boolean; status?: boolean };
+type CountWordsProps = { row: InboxListRow; tip?: boolean; wide?: boolean };
 
 export function CountWords(props: CountWordsProps) {
   const archivedGroup = useContext(InArchivedGroup);
-  // Only a reply waiting on a busy agent counts minutes: the other rows (nearly all of the ~2,200 a large Inbox
-  // mounts) keep no clock. `countWords` reads the time for that wait alone.
-  return rowWait(props.row.delivery) !== null ? <TimedCountWords {...props} archivedGroup={archivedGroup} /> : drawCountWords(props, archivedGroup, 0);
+  const labels = useListSessionLabels();
+  // Only a reply waiting on a busy agent and an agent waiting on its own background work count minutes: the other rows (nearly all of the ~2,200 a large Inbox
+  // mounts) keep no clock. `countWords` reads the time for those two alone.
+  if (rowWait(props.row.delivery) !== null) return <TimedCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
+  if (props.row.waiting_on) return <WaitingCountWords {...props} archivedGroup={archivedGroup} labels={labels} />;
+  return drawCountWords(props, archivedGroup, 0, labels);
 }
 
-function TimedCountWords({ archivedGroup, ...props }: CountWordsProps & { archivedGroup: boolean }) {
-  return drawCountWords(props, archivedGroup, useMinuteClock(true));
+/** What a resting agent still waits on: on the window's one shared clock, never a timer per row. */
+function WaitingCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {
+  return drawCountWords(props, archivedGroup, useRelativeClock(true), labels);
 }
 
-function drawCountWords({ row, tip = false, wide = false, status = false }: CountWordsProps, archivedGroup: boolean, now: number) {
-  const words = archivedGroup && inboxRowArchived(row) ? null : countWords(row, now, status);
+function TimedCountWords({ archivedGroup, labels, ...props }: CountWordsProps & { archivedGroup: boolean; labels: SessionLabels | null }) {
+  return drawCountWords(props, archivedGroup, useMinuteClock(true), labels);
+}
+
+function drawCountWords({ row, tip = false, wide = false }: CountWordsProps, archivedGroup: boolean, now: number, labels: SessionLabels | null) {
+  const words = archivedGroup && inboxRowArchived(row) ? null : countWords(row, now, labels);
   if (!words) return null;
   const quiet = row.section === 'quiet' ? ' ib-qlabel' : '';
   if (wide) {
     return (
       <RowTip content={words.full} when={(cell) => cell.scrollWidth > cell.clientWidth + 0.5 || [...cell.querySelectorAll('.ib-cst, .ib-draft-l')].some((t) => t.scrollWidth > t.clientWidth + 0.5)}>
         <span className={`ib-c ib-cwords ib-cfull${quiet}`} data-count-words={words.full}>
-          <span className="ib-cs">{typeof words.long === 'string' ? <span className="ib-cst">{words.long}</span> : words.long}</span>
+          <span className="ib-cs" aria-hidden={words.spoken === undefined ? undefined : true}>{typeof words.long === 'string' ? <span className="ib-cst">{words.long}</span> : words.long}</span>
+          {words.spoken && <span className="ib-sr">{words.spoken}</span>}
         </span>
       </RowTip>
     );
@@ -311,15 +363,23 @@ function drawCountWords({ row, tip = false, wide = false, status = false }: Coun
       <span className="ib-cs" aria-hidden="true">
         {typeof words.short === 'string' ? <span className="ib-cst">{words.short}</span> : words.short}
       </span>
-      <span className="ib-sr">{words.full}</span>
+      <span className="ib-sr">{words.spoken ?? words.full}</span>
     </span>
   );
   return tip ? <RowTip content={words.full}>{cell}</RowTip> : cell;
 }
 
+/** An archived row settling in its old place writes no word but is faded (`data-archived`): a screen reader still hears why. */
+export function ArchivedSaid({ row }: { row: InboxListRow }) {
+  const archivedGroup = useContext(InArchivedGroup);
+  if (archivedGroup || !inboxRowArchived(row)) return null;
+  return <span className="ib-sr">{row.ship_it?.shipped ? ', shipped' : ', archived'}</span>;
+}
+
 /** "Session ended": the session this row's thread would reach has ended (the server's `session_ended`; only a host that can tell). */
 export function EndedMark({ row }: { row: InboxListRow }) {
-  if (!row.session_ended) return <ScheduledBadge row={row} />;
+  // A message the Inbox assistant could not place never had a session to end: it waits for the person, not a resume.
+  if (!row.session_ended || row.addressee?.host === INBOX_ASSISTANT_WAITING_HOST) return <ScheduledBadge row={row} />;
   return (
     <span className="ib-gone ib-rended" data-row-ended="">
       Session ended
@@ -335,7 +395,7 @@ export function LineCount({ row, tip = false, status = false, card, open = false
   return (
     <>
       <EndedMark row={row} />
-      <CountWords row={row} tip={tip} status={status} />
+      <CountWords row={row} tip={tip} />
       <OpenCounts row={row} tip={tip} status={status} card={card} open={open} />
     </>
   );
@@ -347,7 +407,7 @@ export function LineCount({ row, tip = false, status = false, card, open = false
  */
 export function shownMarks(row: InboxListRow, status = false): RowMarks | null {
   const marks = rowMarks(row);
-  if (!status && row.questions.open > 0 && countWords(row, 0) === null) return marks;
+  if (!status && row.questions.open > 0 && countWords(row, 0) === null && !rowWordsGone(row)) return marks;
   const filled: RowMarks = {
     questions: marks.question === 'open' ? 0 : marks.questions,
     question: marks.question,

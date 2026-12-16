@@ -3,6 +3,7 @@ import Base from '../../layouts/Base.astro';
 import Nav from '../../components/Nav.astro';
 import Footer from '../../components/Footer.astro';
 import { INBOX_LAUNCHED } from '../../lib/inbox-launch';
+import { videoUrl } from '../../lib/media';
 
 // /inbox/review/: the Inbox for code review only. Generated with /inbox/,
 // behind the same launch switch. Words and layout are the owner's approved
@@ -24,9 +25,39 @@ const copyIcon =
   '<svg class="w-3.5 h-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1"/></svg>';
 const base = '/assets/inbox/review';
 const modes = ['dark', 'light'] as const;
+
+// Under the film: one line per feature, each checked against the released
+// Inbox. Call flow is left out: the Inbox's review does not draw it.
+const features = [
+  {
+    title: 'Your own risk rules',
+    body: 'Write what is risky to you in plain words. An agent you pick ranks each pull request High, Medium or Low, and you can filter by it.',
+  },
+  { title: 'Stacked pull requests', body: 'Review one layer, or the whole stack as one diff.' },
+  {
+    title: 'Made when it ranks High',
+    body: 'Choose what an agent makes when a pull request from your team ranks High: a guided review or a Picture page.',
+  },
+  {
+    title: 'Comments that reach your agent',
+    body: 'Comment on a diff or a Picture page. Send it to your agent and the thread shows it delivered, or post it to GitHub or GitLab.',
+  },
+  {
+    title: 'Diffs that read code',
+    body: 'Moved, renamed, extracted, inlined and reformatted code is marked as what it is, not as lines added and removed.',
+  },
+  {
+    title: 'Power Up',
+    body: 'Add your own Jev, Clef or OpenAI key, and a model takes a second look at changes the engine could not label on its own.',
+  },
+  {
+    title: 'Ship',
+    body: "Choose Ship from a pull request's menu. An agent takes it to the merge, and the row shows its progress.",
+  },
+];
 ---
 
-<Base title={title} description={description} ogImage="https://plannotator.ai/assets/inbox/inbox-og.jpg">
+<Base title={title} description={description} ogImage="https://plannotator.ai/assets/inbox/inbox-review-og.jpg">
   <div class="min-h-screen bg-background text-foreground">
     <Nav />
 
@@ -86,7 +117,44 @@ const modes = ['dark', 'light'] as const;
             </picture>
           ))}
         </figure>
+
+        <!-- The code review film, as /inbox/'s film: it never autoplays. Until
+             it plays the frame shows the poster and one play button over it;
+             the script then hands over to the native controls. Without the
+             script the native controls are there from the start. -->
+        <figure class="ib-film" data-film>
+          <video
+            class="ib-film-video"
+            controls
+            playsinline
+            preload="metadata"
+            poster="/assets/inbox-review-film-poster.jpg"
+            width="1920"
+            height="1080"
+            aria-label="The Plannotator Inbox code review film"
+          >
+            <source src={videoUrl('inbox-review-film.mp4')} type="video/mp4" />
+          </video>
+          <button type="button" class="ib-film-play" aria-label="Play the code review film" data-film-play hidden>
+            <span class="ib-film-play-dot" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+            </span>
+          </button>
+        </figure>
       </header>
+
+      <!-- The features: /inbox/'s step cards (.ib-loop-node), two to a row. -->
+      <section class="ib-features" id="features" aria-labelledby="ib-features-h">
+        <h2 class="sr-only" id="ib-features-h">What the Inbox does for code review</h2>
+        <ul class="ib-feature-grid">
+          {features.map((f) => (
+            <li class="ib-feature">
+              <h3 class="ib-feature-title">{f.title}</h3>
+              <p class="ib-feature-body">{f.body}</p>
+            </li>
+          ))}
+        </ul>
+      </section>
     </main>
 
     <p class="sr-only" aria-live="polite" data-copy-live></p>
@@ -144,6 +212,23 @@ const modes = ['dark', 'light'] as const;
             }, () => announce('Copy failed. Select the command and copy it by hand.'));
           });
         });
+
+        // The film: the poster and one play button until it plays, then the
+        // native controls. As /inbox/.
+        const film = document.querySelector('[data-film]');
+        const filmVideo = film?.querySelector('video');
+        const filmPlay = film?.querySelector('[data-film-play]');
+        if (filmVideo && filmPlay) {
+          filmVideo.controls = false;
+          filmPlay.hidden = false;
+          filmPlay.addEventListener('click', () => {
+            filmVideo.play().catch(() => {});
+          });
+          filmVideo.addEventListener('play', () => {
+            filmPlay.hidden = true;
+            filmVideo.controls = true;
+          });
+        }
       })();
     </script>
 
@@ -335,6 +420,116 @@ const modes = ['dark', 'light'] as const;
     display: none;
   }
 
+  /* ── The film: /inbox/'s .ib-film (InboxShot's large frame, around a 16:9
+     player) ── */
+  .ib-film {
+    position: relative;
+    margin: 3.5rem 0 0;
+    border-radius: 12px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    background: #000;
+    box-shadow:
+      0 30px 80px -20px color-mix(in oklab, #000 45%, transparent),
+      0 1px 2px color-mix(in oklab, var(--foreground) 6%, transparent);
+  }
+
+  :global(.light) .ib-film {
+    box-shadow: 0 30px 70px -24px color-mix(in oklab, var(--foreground) 22%, transparent);
+  }
+
+  .ib-film-video {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 16 / 9;
+  }
+
+  .ib-film-play {
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+    border: none;
+    background: none;
+    cursor: pointer;
+  }
+
+  .ib-film-play[hidden] { display: none; }
+
+  .ib-film-play-dot {
+    width: 76px;
+    height: 76px;
+    border-radius: 999px;
+    background: color-mix(in oklab, var(--primary) 92%, transparent);
+    color: #fff;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    transition: background-color 0.15s;
+  }
+
+  .ib-film-play-dot svg {
+    width: 34px;
+    height: 34px;
+    margin-left: 4px;
+  }
+
+  .ib-film-play:hover .ib-film-play-dot { background: var(--primary); }
+
+  .ib-film-play:focus-visible {
+    outline: 2px solid var(--primary);
+    outline-offset: -4px;
+    border-radius: 12px;
+  }
+
+  /* ── The features: /inbox/'s step cards (.ib-loop-node, .ib-loop-title,
+     .ib-loop-body) in a grid ── */
+  .ib-features {
+    padding: 0 0 6rem;
+  }
+
+  .ib-feature-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0.5rem;
+  }
+
+  .ib-feature {
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    background: var(--card);
+    padding: 1.5rem 1.5rem 1.75rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+  }
+
+  /* An odd last card takes the whole row. */
+  .ib-feature:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+
+  .ib-feature-title {
+    font-size: 1.35rem;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+  }
+
+  .ib-feature-body {
+    font-size: 0.95rem;
+    line-height: 1.55;
+    color: color-mix(in oklab, var(--foreground) 66%, transparent);
+    max-width: 40rem;
+  }
+
+  @media (max-width: 800px) {
+    .ib-feature-grid { grid-template-columns: minmax(0, 1fr); }
+  }
+
   @media (max-width: 639px) {
     .ib-hero {
       padding-top: 5rem;
@@ -357,6 +552,9 @@ const modes = ['dark', 'light'] as const;
     .ib-picture {
       margin: calc(2.5rem - 16px) -1.5rem 0;
     }
+    .ib-film { margin-top: 2.5rem; }
+    .ib-film-play-dot { width: 56px; height: 56px; }
+    .ib-film-play-dot svg { width: 26px; height: 26px; margin-left: 3px; }
   }
 
   /* The narrowest phones: the commands keep to the screen. */
