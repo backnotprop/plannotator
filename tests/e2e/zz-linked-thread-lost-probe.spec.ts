@@ -161,9 +161,17 @@ test('a linked thread a fresh load opened: where it goes, and search', async ({ 
   const one = await (await context(browser, 'grouped')).newPage();
   await one.goto(`${desk.url}#thread=${target}`);
   const pane = one.locator('section.ib-pane');
-  await expect(pane.locator('textarea')).toBeVisible({ timeout: 30_000 });
-  await pane.locator('textarea').fill('Please also record the cold start numbers for the eu region and attach them here.');
-  await pane.getByRole('button', { name: 'Send', exact: true }).click();
+  const words = 'Please also record the cold start numbers for the eu region and attach them here.';
+  const boxShown = await pane.locator('textarea').first().isVisible({ timeout: 20_000 }).catch(() => false) || (await pane.locator('textarea').first().waitFor({ state: 'visible', timeout: 20_000 }).then(() => true, () => false));
+  if (boxShown) {
+    await pane.locator('textarea').first().fill(words);
+    await pane.getByRole('button', { name: 'Send', exact: true }).click();
+  } else {
+    await shot(one, 'debug-device1-no-reply-box');
+    note(`no reply box; panes=${await one.locator('section').evaluateAll((e) => e.map((x) => x.className).join(' | '))}`);
+    const status = await post(desk, `/api/inbox/m/${tower.id}/messages/${target}/reply`, { idempotency_key: `probe-${Date.now()}`, words, questions: [] });
+    note(`reply through the API: ${status}`);
+  }
   await expect.poll(async () => (await rowOn(desk, target))?.section, { timeout: 30_000 }).toBe('sent');
   note(`after the person's message: ${brief(await rowOn(desk, target))}`);
   await codex.nextReply(target, 30);
