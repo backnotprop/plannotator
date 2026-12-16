@@ -1734,8 +1734,9 @@ describe("an agent's snooze_thread of a linked machine's thread", () => {
       const onA = await mcp(a.port);
       clients.push(onA);
 
-      // A message that is not the thread's own id, on another machine: the refusal says which id it needs.
-      expect((await call(onA, reply.structuredContent.message_id, inSoon())).content[0]!.text).toContain("use the thread's id, not a message's");
+      // A message that is not the thread's own id, on another machine: its thread there, as send_message finds it.
+      expect((await call(onA, reply.structuredContent.message_id, inSoon())).content[0]!.text).toMatch(new RegExp(`^Thread ${reply.structuredContent.message_id} on .+ is snoozed until `));
+      expect((await call(onA, thread, null)).content[0]!.text).not.toStartWith("thread_not_found");
 
       // Away, a time that runs out before it is back: the person's own snooze and the agent's both end quietly.
       b.stop();

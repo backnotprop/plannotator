@@ -16,7 +16,6 @@ import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
 import type { MachinesModel } from './machines';
-import { usePictureWorld } from './pictureWorld';
 
 const STATES = new Set<InboxAgent['state']>(['waiting', 'working', 'idle', 'ended']);
 
@@ -180,18 +179,15 @@ export function withPastCap(groups: readonly InboxAgentsGroup[] | null): readonl
  * `pastCap`: a coordinator's screen, which finds its chat's agent and its threads' past the list's cap too.
  */
 export function useInboxAgents(pastCap = false): readonly InboxAgentsGroup[] | null {
-  // In a picture (pictureWorld.ts): its own agents, the person's never read.
-  const world = usePictureWorld();
-  const [groups, setGroups] = useState(() => (world ? null : snapshot()));
+  const [groups, setGroups] = useState(snapshot);
   useEffect(() => {
-    if (world) return;
     const read = () => setGroups(snapshot());
     // A read that landed between the first draw and this subscription.
     read();
     return subscribeInboxAgents(read);
-  }, [world]);
+  }, []);
   const names = useAgentNames();
-  return world ? world.agents : withGivenNames(pastCap ? withPastCap(groups) : groups, names);
+  return withGivenNames(pastCap ? withPastCap(groups) : groups, names);
 }
 
 /**

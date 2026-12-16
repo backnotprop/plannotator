@@ -758,6 +758,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
+    recordSkipRmPrompts(launch, login);
     return path;
   };
 
@@ -782,6 +783,12 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       ctx.log(`Inbox launch ${launch.id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+
+  /**
+   * The person's skip-rm-prompts switch as their login shell has it at this start or restart, on the Inbox's record of
+   * the launch (`skip_rm_prompts`), before the session runs. Never in the settings file: the session can write that.
+   */
+  const recordSkipRmPrompts = (launch: InboxLaunchRecord, login: LaunchEnv): void => ctx.skipRmPrompts?.(launch.id, shellSkipsPermissions(login));
 
   let version: string | null = null;
   const choiceLists = launchChoiceCache(async () => {
@@ -1027,7 +1034,9 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
     async resume(launch: InboxLaunchRecord) {
       refreshAlsoFolders(launch);
-      const result = await cli.respawn(launch.session_ref!, loginEnvironment(await ctx.loginEnv()));
+      const login = await ctx.loginEnv();
+      recordSkipRmPrompts(launch, login);
+      const result = await cli.respawn(launch.session_ref!, loginEnvironment(login));
       return { ...resultOf(result), failure: result.exitCode === 0 ? null : startFailureOf(result, ctx.displayFolder(trustFolderOf(launch))) };
     },
     stop: async (ref: string) => resultOf(await cli.stop(ref)),

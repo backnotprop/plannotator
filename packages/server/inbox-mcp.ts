@@ -158,7 +158,7 @@ export const answeredMarksText = (marks: readonly { question: string; reply: str
  * whole; send_message's own description is cut at 2,048 characters).
  */
 export const SUPERSEDES_DESCRIPTION =
-  `Earlier questions in this thread that no longer apply, so the person cannot answer them any more. Withdraw your own questions that are still open (read_thread state open or picked; a sent, skipped or closed one is left as it is, and the result says so) this way as the thread moves on: when this message replaces them, makes them moot or follows up on them, so they stop keeping the thread at the top of the person's list. "<message id>/<key>" for one question (read_thread gives each question's key) or "<message id>" for every open question of that message, as a list of strings, e.g. ["msg_…/q-…"]. With exactly one question in this message, it replaces them; otherwise they read \"No longer applies\". To replace one with a particular new question, put \`Replaces: <message id>/<key>\` in that question's block instead. The person's pick on a superseded question is never sent. Every id must name a question of the thread this message lands in (use reply_to); otherwise nothing is sent and the refusal, invalid_supersedes, lists the thread's open questions. ${INBOX_MOVED_TO_RULE}`;
+  `Earlier questions in this thread that no longer apply, so the person cannot answer them any more. Withdraw your own questions that are still open (read_thread state open or picked; a sent, skipped or closed one is left as it is, and the result says so) this way as the thread moves on: when this message replaces them, makes them moot or follows up on them, so they stop keeping the thread at the top of the person's list. "<message id>/<key>" for one question (read_thread gives each question's key) or "<message id>" for every open question of that message, as a list of strings, e.g. ["msg_…/q-…"]. With exactly one question in this message, it replaces them; otherwise they read \"No longer applies\". To replace one with a particular new question, put \`Replaces: <message id>/<key>\` in that question's block instead. A question the person has picked on is not replaced by a plain id: the send is refused and says what they picked, so reply instead; only when your work changed the question so their pick no longer fits, replace it with the \`<message id>/<key>@<n>\` the refusal gives. A replaced pick is never sent. Every id must name a question of the thread this message lands in (use reply_to); otherwise nothing is sent and the refusal, invalid_supersedes, lists the thread's open questions. ${INBOX_MOVED_TO_RULE}`;
 
 /**
  * read_thread, as a raw MCP client reads it (the agent tool words its lead
@@ -1926,7 +1926,15 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
     },
     async (input) =>
-      guarded(() => {
+      guarded(async () => {
+        // A thread only a linked machine holds: archived there, as this agent's archive (`rename_thread` goes the same way).
+        if (!store.message(ownMessageId(store, input.message_id)) && input.moved_to === undefined && context.resolveOnMachine) {
+          const resolved = input.resolved ?? true;
+          const far = await context.resolveOnMachine(input.message_id, resolved, { session: input.agent_session ?? null, host: null });
+          if (!far) throw new InboxError("message_not_found", `No message ${input.message_id}.`);
+          if (far.held) return ok(far.held, { thread_id: input.message_id, machine: far.machine, held: far.held });
+          return ok(`Thread ${input.message_id} on ${far.name} is ${far.resolved_at ? "resolved" : "open"}.`, { thread_id: input.message_id, machine: far.machine, resolved_at: far.resolved_at });
+        }
         const movedTo = input.moved_to === undefined ? undefined : { to: input.moved_to, session: input.agent_session ?? null };
         // A thread on a linked computer: questions move only within this Inbox, said as send_message says where it is.
         const far = movedTo && !store.message(movedTo.to.trim()) ? (context.farThreadMachine?.(movedTo.to.trim()) ?? null) : null;

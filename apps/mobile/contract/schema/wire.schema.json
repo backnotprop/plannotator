@@ -5038,6 +5038,33 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLineBy": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "computer": {
+          "type": "string"
+        },
+        "paired": {
+          "type": "boolean",
+          "const": true
+        },
+        "terminal": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxListGroupId": {
       "type": "string",
       "enum": [
@@ -6028,6 +6055,9 @@
                 "watch"
               ],
               "x-open": true
+            },
+            "why": {
+              "type": "string"
             }
           },
           "required": [
@@ -7923,6 +7953,9 @@
         },
         "at": {
           "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/InboxLineBy"
         },
         "after": {
           "type": "string"
@@ -10268,6 +10301,22 @@
           "items": {
             "type": "string"
           }
+        },
+        "priority_by": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "by": {
+              "$ref": "#/$defs/InboxLineBy"
+            }
+          },
+          "required": [
+            "at",
+            "by"
+          ],
+          "additionalProperties": true
         },
         "messages": {
           "type": "array",

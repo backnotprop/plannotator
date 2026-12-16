@@ -53,8 +53,6 @@ export interface CoordinatorGroupIn {
   stopped?: boolean;
   /** The owner still sees a waiting step, with no answer since it was written. */
   stepsWaiting?: boolean;
-  /** A question the coordinator can still answer itself, not yet brought to the person. */
-  unasked?: boolean;
   /** It is stuck, and why (coordinator-stuck.ts `coordinatorStuck`). */
   stuck?: { why: string | null } | null;
 }
@@ -70,13 +68,7 @@ function lineOf(t: GridThreadIn, now: number): GridLine {
 }
 
 export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: CoordinatorGroupIn = {}): CoordinatorPlace {
-  // A coordinator can handle an ordinary question itself. Never hide a person's action item
-  // or fold an unanswered question into Done when the last PR merges.
   let line = lineOf(t, now);
-  if (line.group === "you" && extra.unasked && !t.actions && !extra.done) {
-    const work = lineOf({ ...t, waiting_since: null, open: 0, section: "" }, now);
-    if (work.group !== "land") line = work;
-  }
   const steps = t.steps && t.steps.total > 0 ? { done: Math.min(t.steps.done, t.steps.total), total: t.steps.total } : null;
   const base = { steps, pr: line.pr, at: line.at };
   if (line.group === "you") return { ...base, group: "needs_you", mark: t.actions > 0 && t.open <= t.actions ? "action" : "question", why: line.ask };

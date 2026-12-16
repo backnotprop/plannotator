@@ -18,8 +18,8 @@
  * to a new user (a fresh install); its claim turning anything on, changing a word agents read, being spent twice or letting
  * another dialog follow inside the gap; Not now turning it on or letting it come back; asked of someone who switched
  * Code review off or on. Switched off (as from 0.29.6): offered, holding the next dialog back, writing a record for
- * someone who never saw it, or touching the record of someone who did. The view choice
- * (`view_choice`): closed by List view's retired `list_view` stamp, holding the line, or claimed twice. The "Update
+ * someone who never saw it, or touching the record of someone who did. The retired view choice (`view_choice`): offered
+ * again. The "Update
  * Claude Code" alert (`old_claude_code`): its id refused, its stamp dropping the other `inboxReveals` stamps or not
  * starting the gap, claimed twice, due inside the Inbox's start grace, or told to or spent by a window on another device.
  */
@@ -118,6 +118,8 @@ interface Options {
    * below, so the other offers are what these cases see.
    */
   viewChoice?: "open";
+  /** "open": Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`) never shown. Default: shown 3 days ago. */
+  simpleIntro?: "open";
   /** Code review's one-time offer shown or not (the Inbox's `codeReviewOffer` test option). Absent: `CODE_REVIEW_OFFER.enabled` decides. */
   codeReviewOffer?: boolean;
   /** Grid's removal notice on or off (the Inbox's `gridNotice` test option). Absent: `GRID_REMOVAL_NOTICE_ON` decides. */
@@ -176,7 +178,9 @@ async function world(options: Options = {}) {
     ...(options.priorityUsed === false ? {} : { inboxPriorityIntro: { usedAt: new Date(Date.now() - 3 * DAY).toISOString() } }),
     ...options.config,
   };
-  if (options.viewChoice !== "open") config.inboxReveals = { view_choice: { shownAt: new Date(Date.now() - 3 * DAY).toISOString() }, ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
+  // Simple list's dialogs (`simple_intro`, `smart_suggest`, `deep_inbox`, `ahead`) are settled too; their own cases open them.
+  const settled = { shownAt: new Date(Date.now() - 3 * DAY).toISOString() };
+  if (options.viewChoice !== "open" || options.simpleIntro !== "open") config.inboxReveals = { ...(options.viewChoice !== "open" ? { view_choice: settled } : {}), ...(options.simpleIntro !== "open" ? { simple_intro: settled, smart_suggest: settled, deep_inbox: settled } : {}), ...(options.config?.inboxReveals as Record<string, unknown> | undefined) };
   if (options.tailnet === "owner") Object.assign(config, { inboxTailscale: true });
   // A tagged machine names no owner: the owner reaches it with a login they allowed.
   if (options.tailnet === "tagged") Object.assign(config, { inboxTailscale: true, inboxTailscaleAllow: [OWNER] });
@@ -439,7 +443,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build decides nothing", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open" });
+    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open" });
     expect(await w.next()).toBeNull();
     expect((await w.claim()).show).toBe(false);
     expect(w.saved().inboxBoard).toBeUndefined();
@@ -460,6 +464,7 @@ describe("the Board reveal at day 4", () => {
         inboxVoiceIntro: { dueAt: new Date(Date.now() - 2 * DAY).toISOString(), shownAt: hourAgo },
       },
       viewChoice: "open",
+      simpleIntro: "open",
     });
     expect(w.saved().inboxReveals).toBeUndefined();
     expect(await w.next()).toBeNull();
@@ -501,7 +506,7 @@ describe("the Board reveal at day 4", () => {
   });
 
   test("a dev build's list options claim does not stamp the spacing clock", async () => {
-    const w = await world({ version: "0.0.0-dev", viewChoice: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
+    const w = await world({ version: "0.0.0-dev", viewChoice: "open", simpleIntro: "open", config: { inboxListIntro: { dueAt: new Date(Date.now() - DAY).toISOString() } } });
     expect(((await (await w.post("/api/inbox/list-intro")).json()) as Json).show).toBe(true);
     expect(w.saved().inboxListIntro.shownAt).toMatch(/^\d{4}-/);
     expect(w.saved().inboxReveals).toBeUndefined();
@@ -553,42 +558,51 @@ describe("the Checklist: on for everybody, its one-time dialog retired", () => {
   });
 });
 
-describe('"Which view do you prefer?" (view_choice): offered once, again to whoever saw List view\'s dialog', () => {
-  const longAgo = new Date(Date.now() - 20 * DAY).toISOString();
-
-  test("an old list_view stamp does not close it: armed ahead beside the next offer, claimed once, the old stamp kept", async () => {
-    const w = await world({ viewChoice: "open", config: { inboxReveals: { list_view: { shownAt: longAgo, key: "old-page" } } } });
-    const reveal = (await w.settings()).reveal;
-    // It never holds the line (only the page sees the view): the Board stays next, the view choice beside it.
-    expect(reveal.next).toBe("board");
-    expect(reveal.ahead).toEqual(["view_choice"]);
-    expect((await w.claim("view_choice", "vc-key-1")).show).toBe(true);
-    expect(w.saved().inboxReveals.view_choice.shownAt).toMatch(/^\d{4}-/);
-    expect(w.saved().inboxReveals.list_view.shownAt).toBe(longAgo);
-    // Spent: never armed or claimed again, by another page.
-    expect((await w.settings()).reveal.ahead).toEqual([]);
-    expect((await w.claim("view_choice", "vc-key-2")).show).toBe(false);
-  });
-
-  test("alone in the line it is next; Escape's Not now holds the next offer back three days", async () => {
+describe('"Which view do you prefer?" (view_choice), retired with Simple list\'s dialogs', () => {
+  test("never next or ahead, even never shown; an older page's claim shows nothing; List view's retired id is refused", async () => {
     const w = await world({ viewChoice: "open", config: { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false } });
-    expect(await w.next()).toBe("view_choice");
-    expect((await w.claim("view_choice", "vc-key-3")).show).toBe(true);
-    expect((await w.post("/api/inbox/reveal", { id: "view_choice", answer: "not_now" })).status).toBe(200);
-    expect(w.saved().inboxReveals.notNowAt).toMatch(/^\d{4}-/);
-  });
-
-  test("under five threads: not offered", async () => {
-    const w = await world({ viewChoice: "open", threads: 4, config: { inboxBoard: false } });
     const reveal = (await w.settings()).reveal;
-    expect(reveal.next).toBeNull();
-    expect(reveal.ahead).toEqual([]);
-    expect((await w.claim("view_choice")).show).toBe(false);
+    expect(reveal.next).not.toBe("view_choice");
+    expect(reveal.ahead ?? []).not.toContain("view_choice");
+    expect((await w.claim("view_choice", "vc-key-1")).show).toBe(false);
+    expect(w.saved().inboxReveals?.view_choice).toBeUndefined();
+    expect((((await (await w.post("/api/inbox/reveal", { id: "list_view" })).json()) as Json).code)).toBe("validation_error");
+  });
+});
+
+describe("Simple list's dialogs: each once per Inbox, never two on one day", () => {
+  const today = () => new Date().toISOString();
+  const twoDaysAgo = () => new Date(Date.now() - 2 * DAY).toISOString();
+  const quiet = { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false };
+
+  test('"A lot of threads?" comes to someone who saw "Try Simple list?", once, on a later day; the plain one never after it', async () => {
+    // The store's total is no gate (the page counts the open threads), and an arming 20 days old has not retired it.
+    const armed = { waitingSince: { deep_inbox: new Date(Date.now() - 20 * DAY).toISOString() } };
+    const w = await world({ simpleIntro: "open", threads: 5, config: { ...quiet, inboxReveals: { smart_suggest: { shownAt: twoDaysAgo() }, ...armed } } });
+    expect((await w.settings()).reveal.ahead).toContain("deep_inbox");
+    expect((await w.claim("deep_inbox", "deep-key-1")).show).toBe(true);
+    // Spent: another page, tab or computer never gets it again.
+    expect((await w.claim("deep_inbox", "deep-key-2")).show).toBe(false);
+    const deepFirst = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { deep_inbox: { shownAt: twoDaysAgo() } } } });
+    expect((await deepFirst.claim("smart_suggest", "smart-key-1")).show).toBe(false);
   });
 
-  test("List view's retired id is refused", async () => {
-    const answer = await (await world({ viewChoice: "open" })).post("/api/inbox/reveal", { id: "list_view" });
-    expect(((await answer.json()) as Json).code).toBe("validation_error");
+  test("the start view: an Inbox used before stays on Smart groups, a new one starts on Simple list, stamped once", async () => {
+    const used = await world({ simpleIntro: "open", threads: 3, config: quiet });
+    expect((await used.settings()).reveal.list_start).toBe("grouped");
+    expect(used.saved().inboxListStart).toBe("grouped");
+    const fresh = await world({ simpleIntro: "open", threads: 0, config: { ...quiet, inboxListStart: "list" } });
+    expect((await fresh.settings()).reveal.list_start).toBe("list");
+  });
+
+  test("never on the day the other was shown, either way", async () => {
+    const afterFirst = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { simple_intro: { shownAt: today() } } } });
+    expect((await afterFirst.settings()).reveal.ahead).not.toContain("deep_inbox");
+    expect((await afterFirst.claim("deep_inbox", "deep-key-3")).show).toBe(false);
+    const afterDeep = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { deep_inbox: { shownAt: today() } } } });
+    expect((await afterDeep.claim("simple_intro", "simple-key-1")).show).toBe(false);
+    const afterSmart = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { smart_suggest: { shownAt: today() } } } });
+    expect((await afterSmart.claim("deep_inbox", "deep-key-4")).show).toBe(false);
   });
 });
 
