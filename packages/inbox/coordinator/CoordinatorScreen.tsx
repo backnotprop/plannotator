@@ -40,7 +40,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'filePress' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
 
@@ -58,6 +58,7 @@ const openedHandled = new Map<string, string>();
 
 export interface ChatFileTabs {
   tools?: (node: HTMLDivElement | null) => void;
+  press?: React.RefObject<ThreadPaneProps['filePress'] | null>;
   mount?: (node: HTMLDivElement | null) => void;
   tab: ChatFile | null;
   open: boolean;
@@ -80,7 +81,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [workerFocus, setWorkerFocus] = useState(false);
   const [speakers, setSpeakers] = useState<ReadonlyMap<string, string> | null>(null);
   const [onTop, setOnTop] = useState<ReadonlySet<string> | null>(null);
-  const [wideTabs, setWideTabs] = useState(false);
+  const [desktop, setDesktop] = useState<'chat' | 'split' | 'threads'>('split');
   const tagSeam = useCoordinatorTags(coordinator !== null);
   const items = useMemo(() => (coordinator && !away ? passedUpOf(coordinator) : NO_ITEMS), [coordinator, away]);
   const passed = usePassedUpStates(items);
@@ -90,6 +91,11 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const fileKey = fileNow ? JSON.stringify(fileNow) : refNow ? `ref:${JSON.stringify(refNow)}` : '';
   const [seenFile, setSeenFile] = useState('');
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
+  const press = useRef<ThreadPaneProps['filePress'] | null>(null);
+  const pressFile = useCallback((name: string, open: () => void) => {
+    if (press.current) press.current(name, open);
+    else open();
+  }, []);
   const [fileHost, setFileHost] = useState<HTMLDivElement | null>(null);
   const [chatFileTab, setChatFileTab] = useState<ChatFileState>(() => previousChatFile(dockOwner));
   const [showWorkers, setShowWorkers] = useState(0);
@@ -113,6 +119,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       const fromOpen = fileNow ? coordinator?.opened?.what.kind === 'file' && coordinator.opened.what.attachment_id === fileNow.id : coordinator?.opened?.what.kind === 'path' && coordinator.opened.what.path === refNow!.path;
       const name = fromOpen && said && named === 'File' ? said : named;
       setChatFileTab(fileNow ? { state: 'open', file: fileNow, name } : { state: 'open', ref: refNow!, name });
+      setDesktop(mode => mode === 'chat' ? 'split' : mode);
       setShowSide(true);
       setTarget(null);
       setWorkerFocus(false);
@@ -140,6 +147,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setPendingOpen(null);
     setAgentFile(null);
     setTarget(next);
+    setDesktop(mode => mode === 'chat' ? 'split' : mode);
     setShowSide(true);
     setWorkerFocus(next !== null);
   }, [chat, closeChatFile]);
@@ -149,6 +157,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     closeChatFile('behind');
     setPendingOpen(null);
     setTarget(next);
+    setDesktop(mode => mode === 'chat' ? 'split' : mode);
     setShowSide(true);
   };
   const reveal = ({ what, name }: InboxCoordinatorOpened) => {
@@ -207,7 +216,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setPendingOpen(null);
     setSeenFile('');
     setAgentFile(null);
-    setWideTabs(false);
+    setDesktop('split');
   }
   // Keep the transcript at the same React position, without the header, notice
   // (including its native Recap dialog), worker projections or dock off the page.
@@ -227,13 +236,23 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     </PassedUpAnswersProvider>
   );
   const narrow = phone || compact;
-  const wide = !narrow && wideTabs;
+  const wide = !narrow && desktop === 'threads';
+  const sideVisible = narrow ? showSide : desktop !== 'chat';
+  const toggleThreads = () => {
+    if (narrow) return show(null);
+    if (sideVisible) {
+      closeChatFile('behind');
+      setWorkerFocus(false);
+      setShowSide(false);
+    }
+    setDesktop(sideVisible ? 'chat' : 'split');
+  };
   const covered = (narrow && showSide) || wide;
   // Reveal the chat first on narrow screens. The ordinary message landing unfolds earlier messages,
   // focuses the request, and records a return position without changing the route or worker tabs.
   const landingAsk = !pane.props.artifacts && !pane.props.covered && !pane.props.parked ? askMessage : null;
   const jumpToAsk = (messageId: string) => {
-    setWideTabs(false);
+    setDesktop('split');
     if (pane.props.artifacts) pane.props.onArtifacts?.(false);
     if (chat && showSide) back(false);
     setWorkerFocus(false);
@@ -280,7 +299,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   };
   const props = { coordinator, thread, phone, open: (id: string) => show({ id }) };
   const chatFile: ChatFileTabs = {
-    mount: setFileHost, tools: setTools,
+    mount: setFileHost, tools: setTools, press,
     tab: chatFileTab.state === 'none' ? null : chatFileTab,
     open: chatFileTab.state === 'open',
     show: () => {
@@ -311,7 +330,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const sketchHeader = (
     <>
       <CoordinatorBoundary retry={CoordinatorHeadPart.retry}>
-        <CoordinatorHeadPart.Part {...props} compact={narrow} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={() => show(null)} sidebar={!!host && !phone} onToast={pane.props.onToast} />
+        <CoordinatorHeadPart.Part {...props} compact={narrow} run={pane.props.run} speakers={speakers} obscured={covered || pane.props.parked || pane.props.covered} showList={toggleThreads} threadsVisible={sideVisible} sidebar={!!host && !phone} onToast={pane.props.onToast} />
       </CoordinatorBoundary>
       {pane.props.sketchHeader}
     </>
@@ -329,7 +348,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
                 notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
                 // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
                 coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
-                fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+                fileHost, filePress: narrow || covered ? undefined : pressFile, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
                 questionsExtra,
                 landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
                 onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
@@ -340,8 +359,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         </PaneScopeContext.Provider>
       </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
-        <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
-          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
+        <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={sideVisible} obscured={pane.props.parked || pane.props.covered}
+          showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setDesktop(wide ? 'split' : 'threads')} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
     </AgentFile.Provider>

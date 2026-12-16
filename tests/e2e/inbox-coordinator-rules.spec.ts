@@ -110,7 +110,7 @@ async function tool<T>(m: Machine, name: string, args: Record<string, unknown>):
   expect(result.isError ?? false, text).toBe(false);
   return result.structuredContent;
 }
-const learn = (m: Machine, session: string, rule: string) => tool(m, 'add_rule', { agent_session: session, rule });
+const learn = (m: Machine, session: string, rule: string) => tool(m, 'add_rule', { agent_session: session, rule, for: 'everyone' });
 
 /** A press on the owning machine (its Origin and page session). */
 async function pressOn(path: string, body: Record<string, unknown>, machine: Machine): Promise<Record<string, any>> {

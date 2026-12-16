@@ -220,8 +220,47 @@ describe("startup, registry and health", () => {
       expect(second.portChanged).toBe(true);
       const list = await (await fetch(`http://127.0.0.1:${second.port}/api/inbox/threads`)).json();
       expect(typeof list.notice).toBe("string");
+      second.stop();
+      servers.splice(servers.indexOf(second), 1);
     } finally {
       squatter.stop(true);
+    }
+    // One busy start never makes the stand-in port the lasting one: the next start goes back.
+    const third = await start(dataDir);
+    expect(third.port).toBe(port);
+  });
+
+  test("PLANNOTATOR_INBOX_PORT sets the port; busy at a start, the Inbox runs elsewhere once and comes back", async () => {
+    const dataDir = join(tempRoot(), "data");
+    const probe = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("") });
+    const fixed = probe.port as number;
+    probe.stop(true);
+    const saved = process.env.PLANNOTATOR_INBOX_PORT;
+    process.env.PLANNOTATOR_INBOX_PORT = String(fixed);
+    try {
+      const first = await start(dataDir);
+      expect(first.port).toBe(fixed);
+      first.stop();
+      servers.splice(servers.indexOf(first), 1);
+      const squatter = Bun.serve({ hostname: "127.0.0.1", port: fixed, fetch: () => new Response("not the inbox") });
+      try {
+        const second = await start(dataDir);
+        expect(second.port).not.toBe(fixed);
+        expect(readInboxRegistry(dataDir)!.home_port).toBe(fixed);
+        second.stop();
+        servers.splice(servers.indexOf(second), 1);
+        // Still busy at the next start: the same stand-in, so a bookmark made meanwhile keeps working.
+        const third = await start(dataDir);
+        expect(third.port).toBe(second.port);
+        third.stop();
+        servers.splice(servers.indexOf(third), 1);
+      } finally {
+        squatter.stop(true);
+      }
+      expect((await start(dataDir)).port).toBe(fixed);
+    } finally {
+      if (saved === undefined) delete process.env.PLANNOTATOR_INBOX_PORT;
+      else process.env.PLANNOTATOR_INBOX_PORT = saved;
     }
   });
 
