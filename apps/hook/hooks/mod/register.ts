@@ -173,7 +173,7 @@ import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal
 import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT } from './early-run'
 import { folderRealPath } from './folder-stat'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
-import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
+import { answerRemovalPrompt, askInboxForLaunch, isEnvOn, launchOfFlagSettings, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
 import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
 import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
@@ -1838,7 +1838,16 @@ export function register(on: On) {
   on('classic.PermissionRequest', { tool_name: SHELL_TOOL }, async ($: Engine, e: any, next: Next) => {
     if (!allowed || e.tool_name !== SHELL_TOOL) return next(e)
     let why = ''
-    const decision = await answerRemovalPrompt(e, removalAsks, {
+    const flag = () => $.settings.read({ source: 'flag' })
+    const readText = async (path: string) => {
+      if (!(await $.fs.exists(path))) return null
+      const text = await $.fs.read(path)
+      if (typeof text !== 'string') throw new Error(`unreadable: ${path}`)
+      return text
+    }
+    const answer = await answerRemovalPrompt(e, removalAsks, {
+      // The Inbox's own record decides in its launches: never the session's env, which a repo or an .envrc can set.
+      launch: () => askInboxForLaunch({ flag, readText, fetch: (url, init) => $.http.fetch(url, init) }),
       variable: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
       childSession: () => $.env.get('CLAUDE_CODE_CHILD_SESSION'),
       settings: () => $.settings.read(),
@@ -1846,21 +1855,17 @@ export function register(on: On) {
         const home = await homeOf($)
         return (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home.replace(/[\\/]+$/, '')}/.claude` : null)
       },
-      readText: async (path) => {
-        if (!(await $.fs.exists(path))) return null
-        const text = await $.fs.read(path)
-        if (typeof text !== 'string') throw new Error(`unreadable: ${path}`)
-        return text
-      },
+      readText,
       // Claude Code's own verdict for one part of a several-parts command; nothing runs.
       check: (command) => $.tool.check({ tool: SHELL_TOOL, input: { command } }),
     }, (reason) => {
       why = reason
     })
-    if (allowed.debugPath && (decision || isEnvOn(await $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS')))) {
-      hostOf($, allowed.debugPath).debug(`removal prompt (${e.agent_id ? 'subagent' : 'main'}, ${String(e.permission_mode)}): ${decision ? 'allowed, as the variable asks' : `left to the dialog${why ? `: ${why}` : ''}`}`)
+    const debugPath = allowed.debugPath
+    if (debugPath && (answer || isEnvOn(await $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS')) || launchOfFlagSettings(await flag().catch(() => null)))) {
+      hostOf($, debugPath).debug(`removal prompt (${e.agent_id ? 'subagent' : 'main'}, ${String(e.permission_mode)}): ${answer ? 'allowed, as the switch asks' : `left to the dialog${why ? `: ${why}` : ''}`}`)
     }
-    return decision ? { decision } : next(e)
+    return answer ? { decision: answer } : next(e)
   })
 
   on('prompt.submit', async ($: Engine, e: any, next: Next) => {
