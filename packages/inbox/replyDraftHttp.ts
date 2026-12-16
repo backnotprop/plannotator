@@ -10,7 +10,7 @@
 import type { DraftFileUploader, ReplyDraftNotLanded, ReplyDraftSaveInput, ReplyDraftStore } from '@plannotator/core/inbox-reply-draft';
 import { inboxApi, pageServerSession, replyDraftSaveBody, reuseAttachment, uploadFile } from './api';
 import { sentDraftOf } from './data/actions/unconfirmedSends';
-import { inboxUrl, machineOf } from './inboxUrl';
+import { inboxUrl, machineOf, rememberMachine } from './inboxUrl';
 import { noteLostDraftFiles } from './lostDraftFiles';
 
 /**
@@ -74,10 +74,13 @@ export const httpReplyDraftStore: ReplyDraftStore = {
 const notLandedSeen = new Map<string, ReplyDraftNotLanded | null>();
 
 /** A file's bytes as a pending upload on this Inbox, or (`machine`) on the linked machine whose thread it is. */
-export function httpDraftFileUploader(machine: () => string | null): DraftFileUploader {
+export function httpDraftFileUploader(machine: () => string | null, pictures = false): DraftFileUploader {
   return {
     upload: (file, options) => uploadFile(file, { machine: machine(), signal: options.signal, onProgress: options.onProgress }),
     readText: async (uploadId) => (await inboxApi.uploadText(uploadId, machine())).text,
     reuse: (attachmentId, version, options) => reuseAttachment(attachmentId, version, options),
+    // A draft's picture from another window or before a reload, as the picture: the coordinator's chat shows it whole.
+    // Its address is the one Send draws it from too (attachmentImageUrl), so the picture does not load again at the press.
+    ...(pictures ? { previewUrl: (uploadId: string) => (rememberMachine([uploadId], machine()), inboxUrl(`/uploads/${encodeURIComponent(uploadId)}/image`, undefined, machineOf(uploadId))) } : {}),
   };
 }

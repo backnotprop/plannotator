@@ -55,6 +55,16 @@ describe('the feed', () => {
     expect(w.reads).toBe(reads)
   })
 
+  test('keeps writing together across streamed chunks longer than the thinking preview', async () => {
+    const { w, feed, tick } = feedWorld([agent(1)])
+    feed.wanted('run-1')
+    const opening = 'First paragraph.\n'.repeat(50)
+    feed.step('a1', { kind: 'words', as: 'writing', text: opening })
+    feed.step('a1', { kind: 'words', as: 'writing', text: 'Last paragraph.' })
+    await tick()
+    expect(w.sent[0]!.steps![0]!.events).toEqual([{ kind: 'words', as: 'writing', text: opening + 'Last paragraph.' }])
+  })
+
   test('a hundred at work are one small event a second, and the list goes only when it changed', async () => {
     const { w, feed, tick } = feedWorld(Array.from({ length: 100 }, (_, n) => agent(n)))
     feed.wanted('run-1')
