@@ -782,7 +782,7 @@ function play(rects: Measured[], from: Node, mode: 'selection' | 'boxes', copied
   // The undo is registered before the layer goes into the page: a throw from here on takes it out again.
   const { animations, settle } = begin(delay + COPY_SHIMMER_SWEEP_MS, () => layer.remove());
   const skew = SKEW_DEG;
-  const { fwhm, half, from, to } = sweepOf(w, h, lineHeight);
+  const { fwhm, half, from: startX, to: endX } = sweepOf(w, h, lineHeight);
   const track = (peak: number, width: number, profileWidth: number): HTMLElement => {
     const t = document.createElement('div');
     Object.assign(t.style, { position: 'absolute', left: '0', top: '0', height: '100%', width: `${2 * width}px`, willChange: 'transform' });
@@ -816,7 +816,7 @@ function play(rects: Measured[], from: Node, mode: 'selection' | 'boxes', copied
   document.body.appendChild(layer);
   for (const [t, width] of tracks) {
     animations.push(t.animate(
-      [{ transform: `translateX(${from - width}px)` }, { transform: `translateX(${to - width}px)` }],
+      [{ transform: `translateX(${startX - width}px)` }, { transform: `translateX(${endX - width}px)` }],
       { duration: COPY_SHIMMER_SWEEP_MS, delay, easing: 'linear', fill: 'both' },
     ));
   }
