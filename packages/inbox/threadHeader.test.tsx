@@ -388,7 +388,7 @@ test.skipIf(!hasDom)('desktop: a Snooze leaves the read action as it was; Escape
 /**
  * happy-dom has no layout: lay the phone bar out as the browser does (inbox.css's phone rules), one flex row inside
  * the header's 4 px end padding. ‹ Inbox is its chevron (22), "Inbox" (40) and its paddings (4, then 10, 6 when
- * tight); Artifacts is 52 with its count, 44 without; the agent's face 32 (its 4 px and 28); every other control is 44; the subject takes what is left.
+ * tight); Artifacts is 52 with its count, 44 without; every other control is 44; the subject takes what is left.
  */
 function layOutPhoneBar(width: number) {
   const bar = head();
@@ -399,7 +399,6 @@ function layOutPhoneBar(width: number) {
     if (el.classList.contains('ib-artbtn')) return fit.includes('count') ? 44 : 52;
     if (el.classList.contains('ib-phsubj')) return 0;
     if (el.hasAttribute('data-co-head')) return 200;
-    if (el.classList.contains('ib-tface')) return fit.includes('face') ? 0 : 32;
     return 44;
   };
   const rects = () => {
@@ -433,15 +432,11 @@ function layOutPhoneBar(width: number) {
 }
 
 for (const width of [320, 390]) {
-  test.skipIf(!hasDom)(`a phone at ${width} px: the title has room to read it, "Inbox" whole and the count kept (at 390 px the agent's face too)`, async () => {
+  test.skipIf(!hasDom)(`a phone at ${width} px: the title has room to read it, "Inbox" whole and the count kept`, async () => {
     for (const [thread, shown] of [[THREAD, `customize row look ${SUBJECT}`], [{ ...THREAD, thread_name: null }, SUBJECT]] as const) {
       await render(OPENED, true, thread);
       layOutPhoneBar(width);
-      // At 320 px the agent's face beside the title gives way before any control (headFit.ts `face`): the count stays.
-      const fit = fitPhoneHead(head());
-      expect(fit).not.toContain('count');
-      if (width === 390) expect(fit).toEqual([]);
-      else expect(fit).toContain('face');
+      expect(fitPhoneHead(head())).toEqual([]);
       expect(head().hasAttribute('data-subject-off')).toBe(false);
       const title = head().querySelector<HTMLElement>('.ib-phsubj')!;
       expect(title.querySelector('[data-header-title]')!.textContent).toBe(shown);
@@ -477,12 +472,12 @@ test.skipIf(!hasDom)("a phone: the bar gives way again when what its sketchHeade
   );
   act(() => root!.render(pane(false)));
   layOutPhoneBar(390);
-  // Fitted at its width: nothing gives way (the agent's face only waits for the bar to settle, headFit.ts).
+  // Fitted at its width: nothing gives way.
   act(() => root!.render(pane(false)));
-  expect(head().getAttribute('data-fit') ?? '').not.toMatch(/tight|count|pane|questions|back/);
+  expect(head().getAttribute('data-fit')).toBeNull();
   // Swapped in, wider than the title's least room: the bar gives way for it, and it has room to be read.
   act(() => root!.render(pane(true)));
-  expect(head().getAttribute('data-fit') ?? '').toMatch(/tight|count|pane|questions|back/);
+  expect(head().getAttribute('data-fit')).not.toBeNull();
   expect(head().hasAttribute('data-subject-off')).toBe(false);
   for (const undo of restore.splice(0).reverse()) undo();
 });
