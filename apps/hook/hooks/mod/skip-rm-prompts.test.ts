@@ -510,7 +510,7 @@ describe('an agent the Inbox launched', () => {
   const cardHook = { matcher: '*', hooks: [{ type: 'command', command: '/Users/me/.local/bin/plannotator inbox permission-hook', timeout: 345_600 }] }
   const stranger = { matcher: '*', hooks: [{ type: 'command', command: '/Users/me/.orca/agent-hooks/claude-hook.sh' }] }
   /** The launch's settings file as the Inbox writes it, loaded from `--settings`. */
-  const flag = { env: { PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_KEY: KEY, PLANNOTATOR_DATA_DIR: '/inbox-data', PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: LAUNCH }, hooks: { PermissionRequest: [cardHook] } }
+  const flag = { env: { PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_KEY: KEY, PLANNOTATOR_DATA_DIR: '/inbox-data', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: LAUNCH }, hooks: { PermissionRequest: [cardHook] } }
   /** Every source merged: the launch's env and its card hook are in it. */
   const settings = { env: flag.env, hooks: { PermissionRequest: [cardHook] } }
   /** The Inbox's registry, in the data dir the launch's file names. */
@@ -537,12 +537,12 @@ describe('an agent the Inbox launched', () => {
 
   // A repo's .claude/settings.json or an .envrc sets env: the launch's names, a matching switch, a data dir of its own.
   test('env values alone never turn it on: no --settings file of the Inbox, or an Inbox that does not know the launch or its key', async () => {
-    const forged = { PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_KEY: KEY, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: LAUNCH, PLANNOTATOR_DATA_DIR: '/inbox-data' }
+    const forged = { PLANNOTATOR_LAUNCH: LAUNCH, PLANNOTATOR_LAUNCH_KEY: KEY, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: LAUNCH, PLANNOTATOR_DATA_DIR: '/inbox-data', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9' }
     const cases: Parameters<typeof removalPrompt>[0][] = [
       { env: forged, settings: { env: forged }, files: files(), inbox: inbox(true) },
       { ...launched(), flag: {} },
       { ...launched(), flag: { ...flag, env: { ...flag.env, PLANNOTATOR_LAUNCH_KEY: 'short' } } },
-      { ...launched(), flag: { ...flag, env: { ...flag.env, PLANNOTATOR_DATA_DIR: 'relative/data' } } },
+      { ...launched(), flag: { ...flag, env: { ...flag.env, PLANNOTATOR_DATA_DIR: 'relative/data', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9' } } },
       { ...launched(), flag: { ...flag, env: { ...flag.env, PLANNOTATOR_LAUNCH: 'lch_nope' } } },
       { ...launched(), files: new Map() },
       { ...launched(), inbox: () => ({ status: 403, text: '{}' }) },
