@@ -6058,6 +6058,9 @@
                 "watch"
               ],
               "x-open": true
+            },
+            "why": {
+              "type": "string"
             }
           },
           "required": [
