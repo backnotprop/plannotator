@@ -66,8 +66,8 @@ async function start(m: Machine) {
 
 type Row = { thread_id: string; section: string; unseen: number; unread: boolean; last_at: string; read_at?: string | null };
 async function rowOn(m: Machine, id: string): Promise<Row | undefined> {
-  const list = await read<{ sections?: { id: string; rows: Row[] }[]; rows?: Row[] }>(m, '/api/inbox/threads?machines=1');
-  const rows = list.rows ?? (list.sections ?? []).flatMap((s) => s.rows.map((r) => ({ ...r, section: r.section ?? s.id })));
+  const list = await read<{ sections?: { id: string; threads?: Row[] }[] }>(m, '/api/inbox/threads?machines=1');
+  const rows = (list.sections ?? []).flatMap((s) => (s.threads ?? []).map((r) => ({ ...r, section: r.section ?? s.id })));
   return rows.find((r) => r.thread_id === id);
 }
 const brief = (r: Row | undefined) => (r ? `section=${r.section} unseen=${r.unseen} unread=${r.unread} last_at=${r.last_at} read_at=${r.read_at ?? null}` : 'ROW MISSING');
@@ -108,7 +108,7 @@ async function searchFor(p: Page, words: string, id: string): Promise<string> {
   const html = await palette.innerHTML();
   const found = html.includes(id);
   const groups = await palette.locator('[data-search-group]').evaluateAll((gs) => gs.map((g) => `${g.getAttribute('data-search-group')}:${g.querySelectorAll('[data-result]').length}`).join(' '));
-  const api = await read<Record<string, unknown>>(desk, `/api/inbox/search?q=${encodeURIComponent(words)}`);
+  const api = await read<Record<string, unknown>>(desk, `/api/inbox/search?machines=1&q=${encodeURIComponent(words)}`);
   const apiFound = JSON.stringify(api).includes(id);
   await p.keyboard.press('Escape');
   return `window found=${found} groups=[${groups}] api found=${apiFound} unanswered=${JSON.stringify(api.unanswered ?? null)}`;
