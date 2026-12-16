@@ -119,6 +119,23 @@ describe("what the line says", () => {
     expect(row(root.id).latest_preview).not.toMatch(/approv/i);
   });
 
+  test("a permission's credentials stay out of the row (sent to linked computers and the phone), Decide and open questions", () => {
+    const { store, send, row } = open();
+    const root = send("Check the account.", { thread: "account" });
+    const author = { ...AGENT, session: inboxPermissionSession("ses_a") };
+    const { body } = inboxPermissionQuestion({
+      session_id: "ses_a", tool_name: "Bash", cwd: "/work/web", permission_mode: null, permission_suggestions: [],
+      tool_input: { command: 'curl -H "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789" https://api.github.com/user' },
+    }, { agent: "Claude Code", folder: "/work/web", allowHere: false });
+    store.sendMessage({ author, project_id: root.project_id, body, reply_to: root.id, permission: true });
+    const decision = store.openDecisions()[0]!;
+    const command = threadOpenQuestions(store.windowThread(root.id)!.messages).questions[0]!;
+    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, command.command]) {
+      expect(preview).toStartWith("curl [hidden]");
+      expect(preview).not.toContain("ghp_");
+    }
+  });
+
   test("a question: Asked: and its prompt, plain; the person's answer: You answered: and the pick", () => {
     const { store, send, row } = open();
     const root = send("Release notes draft for 0.24.", { thread: "release-0.24" });

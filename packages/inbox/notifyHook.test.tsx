@@ -282,6 +282,14 @@ describe.if(hasDom)('useInboxNotifications', () => {
     expect(raised[0]!.body).not.toContain('Publish the build');
   });
 
+  test('a permission notice never shows a credential from the command', async () => {
+    away();
+    const body = ['```', 'GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 gh api /user', '```', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+    await batch([message('m1', 'old', { body, author: { ...claude, session: 'perm:ses_a' } }), question('m1', 'q1')], list([{ id: 'old', section: 'waiting' }]));
+    expect(raised[0]!.body).toStartWith('[hidden]');
+    expect(raised[0]!.body).not.toContain('ghp_');
+  });
+
   test('only passed-up worker questions alert, alongside linked decisions, from one updating queue', async () => {
     away();
     const existing = decision('m1/q1', 'old');
