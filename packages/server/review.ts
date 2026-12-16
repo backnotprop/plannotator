@@ -10,6 +10,7 @@
  */
 
 import { childPath } from "@plannotator/shared/child-env";
+import { findCodexCli } from "@plannotator/shared/codex-cli";
 import { createPackageChangesService, MAX_PACKAGE_FILE_BYTES, PACKAGE_CHECKOUT_WAIT_MS, prSettingsSource, REMOTE_PACKAGE_READS, waitAtMost } from "@plannotator/shared/package-changes-service";
 import { parseDiffToFiles } from "@plannotator/core/diff-files";
 import { homedir } from "node:os";
@@ -1590,15 +1591,17 @@ export async function startReviewServer(
           // the engine id itself for claude/codex.
           const failedEngine = typeof config?.engine === "string" && config.engine ? config.engine : undefined;
           const failedMarker = failedEngine ? MARKER_ENGINES[failedEngine as MarkerEngineId] : undefined;
+          // Codex: on PATH, else the ChatGPT or Codex app's own CLI (a job runs that one: agent-jobs.ts).
+          const installed = (name: string) => !!(name === "codex" ? findCodexCli(Bun.which(name, { PATH: childPath() })) : Bun.which(name, { PATH: childPath() }));
           const failedEngineInstalled = failedMarker
             ? !!(await resolveMarkerBinary(failedMarker, (name) => Bun.which(name, { PATH: childPath() }) ?? null))
-            : !!failedEngine && !!Bun.which(failedEngine, { PATH: childPath() });
+            : !!failedEngine && installed(failedEngine);
           const repairEngine =
             failedEngine && failedEngineInstalled
               ? failedEngine
-              : Bun.which("claude", { PATH: childPath() })
+              : installed("claude")
                 ? "claude"
-                : Bun.which("codex", { PATH: childPath() })
+                : installed("codex")
                   ? "codex"
                   : (failedEngine ?? "claude");
           repair = { payload };
