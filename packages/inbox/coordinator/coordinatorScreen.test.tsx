@@ -105,13 +105,13 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   const panel = document.querySelector('[aria-label="Goals"]')!;
   expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
   const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button[data-co-ask]')];
-  // Unfinished on top, done under it, though its message is newer; one message's requests keep log order.
-  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
+  // The person's order: not started, then in progress, shipped under them though its message is newer.
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['hold', 'test', 'verify']);
   // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
   // on screen (the icon says it; a screen reader still hears it).
-  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Test', 'Hold', 'Verify']);
-  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Test', 'Hold', 'Verify']);
-  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', In progress', ', Open', ', Complete']);
+  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Hold', 'Test', 'Verify']);
+  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Hold', 'Test', 'Verify']);
+  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', Not started', ', In progress', ', Shipped']);
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
   // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
   const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
@@ -230,7 +230,7 @@ test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: rea
   expect(heard('mac')).toBe('Wants: a clean Mac.\nLeft: the dialog.');
   expect(reads).toEqual(Array(2).fill(`/api/inbox/coordinators/${ID}/asks?keys=mac`));
   // The row itself says only what it said: no words of the details, no mark.
-  expect(ask('mac').textContent).toBe('Clean Mac install, Open');
+  expect(ask('mac').textContent).toBe('Clean Mac install, Not started');
 
   unhover(ask('mac'));
   await act(async () => ask('mac').focus());

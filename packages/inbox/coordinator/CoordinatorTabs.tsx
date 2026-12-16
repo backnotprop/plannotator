@@ -150,10 +150,14 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     };
     measure();
     const observer = new ResizeObserver(measure);
-    observer.observe(parent);
-    if (list) observer.observe(list);
-    if (dock.current) observer.observe(dock.current);
-    return () => observer.disconnect();
+    // From the next frame: this can mount while the browser tells sizes inside the chat, and a wider part watched then
+    // is a page error in WebKit ("ResizeObserver loop completed with undelivered notifications").
+    const watched = [parent, list, dock.current];
+    const frame = requestAnimationFrame(() => watched.forEach((el) => el && observer.observe(el)));
+    return () => {
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+    };
   }, [onCompact, phone]);
 
   const goals = useMemo(() => new Map(coordinator.asks?.map(goal => [GOAL + goal.key, goal])), [coordinator.asks]);

@@ -72,7 +72,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   return <div className="ib-goal" data-goal={goal.key}>
     <div className="ib-goal-page">
       <h2>{goal.name}</h2>
-      <div className="ib-goal-state" data-state={goal.state}>{{ complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
+      <div className="ib-goal-state" data-state={goal.state}>{goal.paused && goal.state !== 'complete' ? `Paused: ${goal.paused.why}` : { complete: 'Done', open: 'Open', 'in-progress': 'In progress' }[goal.state]}</div>
       {goal.result && <GoalResult result={goal.result} messages={chat.messages} previous={goal.state !== 'complete'} />}
       {asked ? <div className="ib-goal-turn" data-person={person || undefined}>
         <div><strong>{person ? 'You' : 'Coordinator'}</strong> <small>{whenTime(asked.created_at)}</small>
