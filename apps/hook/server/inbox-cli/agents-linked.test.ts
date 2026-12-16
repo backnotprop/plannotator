@@ -130,7 +130,7 @@ describe("agents by command, on two linked computers", () => {
       // A start by command on the other computer: marked as Codex's there, its first words say so, never the person's;
       // the same --key again starts nothing.
       const workspaces = () => fake.calls.filter((c) => c.method === "POST" && c.path === "/v0/workspaces").length;
-      const startArgs = ["start", `Look at ${label}'s README.`, "--project", label, "--computer", thereName, "--agent", "conductor", "--key", `start-by-codex-${label}`];
+      const startArgs = ["start", `Look at ${label}'s README.`, "--project", label, "--computer", there === b ? B : A, "--agent", "conductor", "--key", `start-by-codex-${label}`];
       const started = await command(here, startArgs);
       expect([started.code, started.stderr]).toEqual([0, ""]);
       const startedId = started.json?.thread?.id as string;
@@ -163,8 +163,7 @@ describe("agents by command, on two linked computers", () => {
     expect(away.code).toBe(1);
     expect(JSON.parse(away.stderr).error.code).toMatch(/machine_offline|agent_not_found/);
     expect(JSON.stringify(await getJson(a, "/api/inbox/outbox"))).not.toContain(later.launchId);
-    const bName = ((await getJson(a, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === B)?.name as string;
-    const awayStart = await command(a, ["start", "Anything.", "--project", "later", "--computer", bName, "--agent", "conductor", "--key", "start-while-away"]);
+    const awayStart = await command(a, ["start", "Anything.", "--project", "later", "--computer", B, "--agent", "conductor", "--key", "start-while-away"]);
     expect(awayStart.code).toBe(1);
     expect(JSON.parse(awayStart.stderr).error.code).toMatch(/machine_offline|project_not_found|computer_not_found/);
     expect(JSON.stringify(await getJson(a, "/api/inbox/outbox"))).not.toContain("start-while-away");

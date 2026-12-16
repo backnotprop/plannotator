@@ -6062,6 +6062,10 @@
             },
             "why": {
               "type": "string"
+            },
+            "agent": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
