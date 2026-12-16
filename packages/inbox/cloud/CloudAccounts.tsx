@@ -5,20 +5,22 @@
  * nothing here starts an agent or a machine.
  */
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import type { InboxCloudAccount, InboxCloudAccounts, InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
+import { INBOX_BOAT_KEY_ACTIONS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { CloudAccountMark } from './accountMarks';
+import { CopyBox } from './CloudSetup';
 
 const NAME: Record<InboxCloudProvider, string> = { boat: 'boat', conductor: 'Conductor' };
 const WHAT: Record<InboxCloudProvider, string> = {
-  boat: "Make it with boat's ci preset: that key can't touch billing or your account.",
+  boat: 'It can start machines, and use or delete any on your boat account. Agents there get all that your default boat environment holds, its sign-ins and secrets too.',
   conductor: 'A Conductor key can do anything your Conductor account can.',
 };
 const MAKE_KEY: Record<InboxCloudProvider, string> = {
   boat: 'https://boat.dev/dashboard?tab=api-keys',
   conductor: 'https://app.conductor.build/home/api-keys',
 };
+const BOAT_KEY_COMMAND = `boat api-key create plannotator-inbox --ttl 365d --actions ${INBOX_BOAT_KEY_ACTIONS.join(',')}`;
 const PLACEHOLDER: Record<InboxCloudProvider, string> = { boat: 'boat_…', conductor: 'Conductor key' };
 const STORE: Record<string, string> = { keychain: "this computer's Keychain", 'secret-service': "this computer's keyring", dpapi: 'Windows, for your account', file: 'a file only you can read' };
 
@@ -101,7 +103,7 @@ function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAcc
             <span className="ib-desc">
               Paste a key once. It stays in {STORE.keychain}. {WHAT[provider]}{' '}
               <a className="ib-lnk" href={MAKE_KEY[provider]} target="_blank" rel="noreferrer noopener">
-                Make a key on {NAME[provider]} ↗
+                {provider === 'boat' ? 'Your keys on boat ↗' : 'Make a key on Conductor ↗'}
               </a>
             </span>
             {note}
@@ -118,6 +120,11 @@ function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAcc
             )}
           </span>
         </form>
+        {provider === 'boat' && (
+          <div className="ib-cla-make">
+            <CopyBox text={BOAT_KEY_COMMAND} data="boat-key" label="Make the key: run this in a terminal" />
+          </div>
+        )}
       </div>
     );
   }

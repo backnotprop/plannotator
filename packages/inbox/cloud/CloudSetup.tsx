@@ -4,7 +4,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { Icon } from '../icons';
 import { CloudStatus } from './CloudStatus';
 
-function CopyBox({ text, data, label, primary }: { text: string; data: string; label: string; primary?: boolean }) {
+export function CopyBox({ text, data, label, primary }: { text: string; data: string; label: string; primary?: boolean }) {
   const [copied, setCopied] = useState(false);
   return (
     <div className="ib-cl-box" data-cloud-copy-block={data}>
