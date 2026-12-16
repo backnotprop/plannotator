@@ -461,6 +461,9 @@ test('the coordinator chat is a message feed: the person on the right, the coord
   await shootGrouped(plain, second, 'thread-desktop', true);
   expect.soft(plainCovered.meets, `in a thread the header covers the first line: ${JSON.stringify(plainCovered)}`).toBe(false);
 
+  // The steps below ran after the Recap pictures (removed with Recap, 2026-12-16), which left both windows dark and in
+  // reduced motion; they measure the scroll a Back keeps, so keep that.
+  for (const p of [page, phone]) await p.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   await backToCoordinator(page);
   await backToCoordinator(page, seeded.thread_id);
   await backToCoordinator(phone);
