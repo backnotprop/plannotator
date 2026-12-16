@@ -42,6 +42,19 @@ const ANNOTATION = {
   originalText: 'const x = 1;',
 } as unknown as CodeAnnotation;
 
+const CONTEXT_NOTE: CodeAnnotation = {
+  id: 'context-1',
+  type: 'comment',
+  filePath: 'src/index.ts',
+  lineStart: 10,
+  lineEnd: 10,
+  side: 'new',
+  text: 'The caller expects this value on startup.',
+  createdAt: 1,
+  source: 'review-agent',
+  role: 'context',
+};
+
 // ---------------------------------------------------------------------------
 // Real-disk fetch shim (mirrors the review server's /api/draft handlers)
 // ---------------------------------------------------------------------------
@@ -315,6 +328,79 @@ describe('code-review annotation draft persistence', () => {
     expect(restored!.viewedFiles).toEqual(['a.ts']);
     expect(restored!.autoViewSuppressed).toEqual(['b.ts']);
     await s.unmount();
+  });
+
+  test.skipIf(!hasDom)('a context-only draft can be restored and cleared without counting a reviewer comment', async () => {
+    const first = await mountSession(options({ contextNotes: [CONTEXT_NOTE] }));
+    try {
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toMatchObject({ codeAnnotations: [], contextNotes: [CONTEXT_NOTE] });
+    } finally { await first.unmount(); }
+
+    let restoredNotes: CodeAnnotation[] = [];
+    const second = await mountSession(options({
+      contextNotes: [],
+      onRestoreContextNotes: notes => { restoredNotes = notes; },
+    }));
+    try {
+      expect(second.result.current!.draftBanner).toBeNull();
+      expect(restoredNotes).toEqual([CONTEXT_NOTE]);
+      await second.rerender(options({ contextNotes: restoredNotes }));
+      await second.rerender(options({ contextNotes: [] }));
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toMatchObject({ contextNotes: [], codeAnnotations: [] });
+      expect(draftCalls.some(call => call.method === 'DELETE')).toBe(false);
+    } finally { await second.unmount(); }
+  });
+
+  test.skipIf(!hasDom)('incoming context leaves an unrestored draft on disk', async () => {
+    const saved = { codeAnnotations: [ANNOTATION], contextNotes: [CONTEXT_NOTE], draftGeneration: 4, ts: Date.now() };
+    saveDraft(DRAFT_KEY, saved);
+    const recovered: CodeAnnotation[] = [];
+    const s = await mountSession(options({
+      contextNotes: [],
+      onRestoreContextNotes: notes => { recovered.push(...notes); },
+    }));
+    try {
+      expect(recovered).toEqual([CONTEXT_NOTE]);
+      await s.rerender(options({ contextNotes: [{ ...CONTEXT_NOTE, id: 'new-live-note' }] }));
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(loadDraft(DRAFT_KEY)).toEqual(saved);
+      expect(s.result.current!.draftBanner).toMatchObject({ count: 1 });
+      await act(async () => {
+        expect(s.result.current!.restoreDraft()).toMatchObject({
+          annotations: [ANNOTATION],
+        });
+      });
+    } finally { await s.unmount(); }
+  });
+
+  test.skipIf(!hasDom)('switching targets offers the new draft context independently of reviewer comments', async () => {
+    saveDraft(DRAFT_KEY, { codeAnnotations: [], contextNotes: [CONTEXT_NOTE], draftGeneration: 2, ts: Date.now() });
+    const nextNote = { ...CONTEXT_NOTE, id: 'next-target-note', filePath: 'src/other.ts' };
+    const transport = {
+      load: async () => ({ data: { codeAnnotations: [], contextNotes: [nextNote], patchChanged: true }, generation: 3 }),
+      save: async () => {},
+      remove: async () => {},
+    };
+    const recovered: Array<{ notes: CodeAnnotation[]; patchChanged: boolean }> = [];
+    const s = await mountSession(options({
+      contextNotes: [],
+      onRestoreContextNotes: (notes, patchChanged) => { recovered.push({ notes, patchChanged }); },
+    }));
+    try {
+      expect(s.result.current!.draftBanner).toBeNull();
+      expect(recovered).toEqual([{ notes: [CONTEXT_NOTE], patchChanged: false }]);
+      await act(async () => {
+        await s.result.current!.flushBeforeSwitch();
+        s.result.current!.adoptDraftTarget({ found: true, draftGeneration: 3 }, transport);
+      });
+      expect(s.result.current!.draftBanner).toBeNull();
+      expect(recovered).toEqual([
+        { notes: [CONTEXT_NOTE], patchChanged: false },
+        { notes: [nextNote], patchChanged: true },
+      ]);
+    } finally { await s.unmount(); }
   });
 
   test.skipIf(!hasDom)('independent progress never restores legacy viewed marks or puts them in annotation drafts', async () => {
@@ -771,5 +857,66 @@ describe('in-place switch onto another draft target (#1590)', () => {
       expect(t.saves.at(-1)?.codeAnnotations?.map((a) => a.id)).toEqual(['mine']);
       await h.unmount();
     });
+  });
+});
+
+// A render error's notice takes the review's place (ui's RegionBoundary), and its Reload reloads the page: neither may
+// drop the comment saved half a second after it was made. What regresses: a comment added just before the failure is
+// gone after Reload.
+describe('a render error, and its Reload, keep the comment waiting to be saved', () => {
+  function recordingTransport(order: string[] = []) {
+    const saves: { codeAnnotations?: CodeAnnotation[] }[] = [];
+    return {
+      saves,
+      order,
+      transport: {
+        load: async () => ({ data: null, generation: null }),
+        save: async (body: object) => {
+          saves.push(body as { codeAnnotations?: CodeAnnotation[] });
+          order.push('save');
+        },
+        remove: async () => {},
+      },
+    };
+  }
+
+  test.skipIf(!hasDom)('the host unmounting with a save still waiting sends it', async () => {
+    const t = recordingTransport();
+    const s = await mountSession(options({ transport: t.transport }));
+    await s.rerender(options({ transport: t.transport, annotations: [ANNOTATION] }));
+    expect(t.saves).toEqual([]);
+    await s.unmount();
+    await tick(20);
+    expect(t.saves.map((d) => d.codeAnnotations?.map((a) => a.id))).toEqual([['a1']]);
+  });
+
+  test.skipIf(!hasDom)('a change of the comments sends no extra save: only the last state, after the pause', async () => {
+    const t = recordingTransport();
+    const s = await mountSession(options({ transport: t.transport }));
+    try {
+      await s.rerender(options({ transport: t.transport, annotations: [ANNOTATION] }));
+      await s.rerender(options({ transport: t.transport, annotations: [ANNOTATION, { ...ANNOTATION, id: 'a2' }] }));
+      await tick(20);
+      expect(t.saves).toEqual([]);
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(t.saves.map((d) => d.codeAnnotations?.map((a) => a.id))).toEqual([['a1', 'a2']]);
+    } finally { await s.unmount(); }
+  });
+
+  test.skipIf(!hasDom)("a failure box's Reload sends the waiting save before the page reloads", async () => {
+    const { reloadAfterFlush } = await import('./utils/beforeReload');
+    const t = recordingTransport();
+    const s = await mountSession(options({ transport: t.transport }));
+    try {
+      await s.rerender(options({ transport: t.transport, annotations: [ANNOTATION] }));
+      await act(async () => {
+        await reloadAfterFlush(() => t.order.push('reload'));
+      });
+      expect(t.order).toEqual(['save', 'reload']);
+      expect(t.saves[0]?.codeAnnotations?.map((a) => a.id)).toEqual(['a1']);
+      // Sent once: the pause's own save does not follow.
+      await tick(DEBOUNCE_WAIT_MS);
+      expect(t.saves).toHaveLength(1);
+    } finally { await s.unmount(); }
   });
 });

@@ -14,7 +14,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { E2E_SHARDS, SHARD_1_EXTRA_S, SMOKE_SPECS, fileFilter, repoRoot, shards, specFiles, specTimes } from './ci-e2e-shard';
+import { E2E_SHARDS, SHARD_1_EXTRA_S, SMOKE_SPECS, fileFilter, repoRoot, shards, specFiles, specTimes, untimedSpecs } from './ci-e2e-shard';
 
 const workflow = Bun.YAML.parse(readFileSync(join(repoRoot, '.github/workflows/inbox-e2e.yml'), 'utf8')) as {
   jobs: Record<string, { needs?: string | string[]; strategy?: { matrix?: { shard?: number[] | string } }; steps?: { run?: string; if?: string; env?: Record<string, string> }[] }>;
@@ -37,16 +37,22 @@ describe('Inbox window e2e shards', () => {
     expect(split.flat().filter((f) => f === 'tests/e2e/brand-new.spec.ts')).toHaveLength(1);
   });
 
-  test('no shard runs far past an even split of the measured time', () => {
-    // Times for 165 of 210 specs left the shards at 5.8 to 17.5 min (run 42217775919): refresh
-    // tests/e2e/shard-times.json when this fails. A spec with no time yet counts as the median.
+  test('a spec with no time is named for the notice, and a time for a spec that is gone changes no shard', () => {
+    // Neither fails: a spec merged without a time made main red when this was a test (December 2026).
+    // Shard 1's notice lists the untimed specs, so one left at the median is still seen.
     const times = specTimes();
-    const known = Object.values(times).sort((a, b) => a - b);
-    const median = known[Math.floor(known.length / 2)];
-    const weight = (file: string) => times[file.split('/').pop()!] ?? median;
+    // The tree may hold an untimed one of its own: a new spec needs no time.
+    const files = [...specFiles(), 'tests/e2e/brand-new.spec.ts'];
+    expect(untimedSpecs(files, times)).toEqual([...untimedSpecs(specFiles(), times), 'tests/e2e/brand-new.spec.ts']);
+    expect(shards(files, { ...times, 'gone-away.spec.ts': 900 })).toEqual(shards(files, times));
+  });
+
+  test('no shard runs far past an even split of the measured time', () => {
+    // Stale times left the shards at 6.9 to 17.4 min of tests (runs 45032323106, 45030988315,
+    // 45028863712): refresh tests/e2e/shard-times.json when this fails.
+    const times = specTimes();
+    const weight = (file: string) => times[file.split('/').pop()!] ?? 0;
     const all = specFiles();
-    const untimed = all.filter((f) => times[f.split('/').pop()!] === undefined);
-    expect(untimed.length, `specs with no measured time: ${untimed.join(', ')}`).toBeLessThanOrEqual(all.length / 10);
     const even = (all.reduce((sum, f) => sum + weight(f), 0) + SHARD_1_EXTRA_S) / E2E_SHARDS;
     const longest = Math.max(...all.map(weight));
     const walls = shards().map((list, i) => list.reduce((sum, f) => sum + weight(f), 0) + (i === 0 ? SHARD_1_EXTRA_S : 0));

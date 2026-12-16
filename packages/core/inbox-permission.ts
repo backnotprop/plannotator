@@ -342,6 +342,22 @@ const DRAWN_KEYS: Record<string, string[]> = {
 };
 
 /**
+ * Whether the card draws a tool of this name in its own way (a command, a file, a page, an MCP tool's server, or a tool
+ * the hook never answers). A name built from an agent's free text (a title) must never be one of these.
+ */
+export function inboxPermissionDrawsAsBuiltIn(name: string): boolean {
+  return Object.hasOwn(DRAWN_KEYS, name) || isPassThroughTool({ tool_name: name }) || /^mcp__(.+?)__(.+)$/.test(name);
+}
+
+/** The longest folder the card's "in" line shows; a longer one is cut. */
+const FOLDER_LINE_MAX = 200;
+
+/** Whether the card's "in" line shows this folder exactly as written: not cut, no space or invisible character changed. */
+export function inboxPermissionFolderShownWhole(folder: string): boolean {
+  return oneLine(folder, FOLDER_LINE_MAX) === folder;
+}
+
+/**
  * The rest of the input, when the card draws a tool's input in parts: every key it does not draw
  * (a MultiEdit edit it cannot show as a change, a notebook cell's id and mode, a WebSearch's domain
  * lists, anything a newer Claude Code adds), shown as JSON so nothing the person allows is hidden.
@@ -415,6 +431,8 @@ export interface InboxPermissionOptions {
   overwrite?: boolean;
   /** The file the tool writes is a symbolic link: where it points, as the person reads it ("Links to …" under the path; one line, so it reads back the same). */
   linksTo?: string;
+  /** False when the host cannot say where the call runs (Oh My Pi's bash takes its own `cwd`): no "in" line, never a wrong folder. */
+  folderLine?: boolean;
 }
 
 /** The line under a file's path when the path is a symbolic link. */
@@ -467,7 +485,8 @@ export function inboxPermissionQuestion(event: InboxPermissionEvent, options: { 
   if (purpose) lines.push(`Purpose: ${purpose}`, "");
   if (options.note) lines.push(`${NOTE}${oneLine(options.note, 300)}`, "");
   if (options.handoff) lines.push(`${HANDOFF}${oneLine(options.handoff, 300)}`, "");
-  lines.push(`in ${code(oneLine(options.folder, 200))}`, "", ":::question", prompt, "");
+  if (options.folderLine !== false) lines.push(`in ${code(oneLine(options.folder, FOLDER_LINE_MAX))}`, "");
+  lines.push(":::question", prompt, "");
   for (const choice of choices) lines.push(`- [ ] ${choice}`);
   lines.push(":::");
   const askable =
@@ -562,7 +581,7 @@ export function readInboxPermissionBody(body: string): InboxPermissionBody {
 
 /** Claude Code's PermissionRequest decision (`hookSpecificOutput.decision`). */
 export type InboxPermissionDecision =
-  | { behavior: "allow"; updatedInput: Record<string, unknown>; updatedPermissions?: Record<string, unknown>[] }
+  | { behavior: "allow"; updatedPermissions?: Record<string, unknown>[] }
   | { behavior: "deny"; message: string };
 
 /** What the agent is told on a Deny: never to retry, and to go on; the person's reason when they gave one. */
@@ -617,8 +636,11 @@ const setMode = (mode: "auto" | "bypassPermissions") => ({ type: "setMode", mode
 
 /**
  * The decision Claude Code reads, built by the hook from ITS OWN event: the
- * tool input unchanged; for "session" the update Claude Code itself suggested
- * (destination `session`); for "auto" Auto mode for this session; for "full"
+ * tool input unchanged, so no `updatedInput` (on Claude Code 2.1.332 an
+ * allow that carries one is ignored where Claude's own check wants a person,
+ * EnterWorktree into a worktree outside .claude/worktrees/ for one, and its
+ * dialog waits in Terminal; the same allow without it counts); for "session"
+ * the update Claude Code itself suggested (destination `session`); for "auto" Auto mode for this session; for "full"
  * Full permissions (`bypassPermissions`) for this session, only when the
  * hook's own launch allows them (`fullPermissions`). Null for "terminal" (the
  * person approves in Claude Code's own dialog) and when the answer cannot be
@@ -630,13 +652,13 @@ export function inboxPermissionDecisionFor(
   answer: { choice?: unknown; reason?: unknown },
   options: { fullPermissions?: boolean } = {},
 ): InboxPermissionDecision | null {
-  if (answer.choice === "once") return { behavior: "allow", updatedInput: event.tool_input };
+  if (answer.choice === "once") return { behavior: "allow" };
   if (answer.choice === "session") {
     const session = inboxPermissionSessionChoice(event);
-    return session ? { behavior: "allow", updatedInput: event.tool_input, updatedPermissions: [session.update] } : null;
+    return session ? { behavior: "allow", updatedPermissions: [session.update] } : null;
   }
-  if (answer.choice === "auto") return { behavior: "allow", updatedInput: event.tool_input, updatedPermissions: [setMode("auto")] };
-  if (answer.choice === "full") return options.fullPermissions ? { behavior: "allow", updatedInput: event.tool_input, updatedPermissions: [setMode("bypassPermissions")] } : null;
+  if (answer.choice === "auto") return { behavior: "allow", updatedPermissions: [setMode("auto")] };
+  if (answer.choice === "full") return options.fullPermissions ? { behavior: "allow", updatedPermissions: [setMode("bypassPermissions")] } : null;
   if (answer.choice === "deny") {
     const reason = typeof answer.reason === "string" ? answer.reason.slice(0, INBOX_PERMISSION_REASON_MAX) : null;
     return { behavior: "deny", message: inboxPermissionDenyMessage(reason) };

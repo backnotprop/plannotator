@@ -222,7 +222,7 @@ const scrollTop = (el: HTMLElement) => el.querySelector<HTMLElement>('.ib-pbody'
 
 test.skipIf(!hasDom)('the thread opens at the back line, with the message above it while the line still fits below that message', async () => {
   layout(400);
-  expect(scrollTop(await render(agentLast()))).toBe(844);
+  expect(scrollTop(await render(agentLast()))).toBe(850);
 });
 
 test.skipIf(!hasDom)('the message above too tall for the line to fit below it: the thread opens at the back line itself, with news too', async () => {
@@ -235,5 +235,5 @@ test.skipIf(!hasDom)('the message above too tall for the line to fit below it: t
 
 test.skipIf(!hasDom)('"New since you looked" with no return always opens at the message above it, however tall', async () => {
   layout(5000);
-  expect(scrollTop(await render(withNews(), null))).toBe(844);
+  expect(scrollTop(await render(withNews(), null))).toBe(850);
 });

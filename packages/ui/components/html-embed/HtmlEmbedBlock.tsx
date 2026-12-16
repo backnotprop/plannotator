@@ -47,6 +47,9 @@ import { HostTitle } from '../HostTitle';
 import { PopoutDialog } from '../PopoutDialog';
 import { useTheme } from '../ThemeProvider';
 import { acquireEmbedLoad, claimEmbedLive, onEmbedLiveFreed, releaseEmbedLive, useNearViewport } from './loadGate';
+import { readArtifactAction, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
+import { LINK_OFFER_MESSAGE, newLinkKey, withLinkKey } from '../html-viewer/linkGuard';
+import { answerArtifactAction, servePageFiles, watchFocusIn, type ArtifactActionHandler, type PageFiles } from '../html-viewer/artifactPort';
 import { sourceLineAttrs } from '../../utils/sourceLineAttrs';
 
 /** A host that can serve embed documents (the Inbox: POST /api/inbox/embeds). */
@@ -63,6 +66,15 @@ export interface HtmlEmbedHost {
    * caption). Absent: no pen and no second document, the block as before.
    */
   annotate?: HtmlEmbedAnnotate;
+  /**
+   * Opt-in: a person's action in the page (@plannotator/core/artifact-action), the same in the light frame, the
+   * annotatable one and Full screen. The page's address then carries a key for each load (`__pnk`) and a host that
+   * serves the guard for it (`withEmbedActions`) gets one port per load. `block` is the block pressed in. What it
+   * answers goes back to the page (nothing: it landed). Absent: the block as before.
+   */
+  onArtifactAction?(action: ArtifactAction, frame: HTMLIFrameElement, block: Block): Promise<ArtifactActionResult> | ArtifactActionResult | void;
+  /** With `onArtifactAction`: the pictures of the block's message, which its page draws by name (artifactPort.ts). */
+  pageFiles?: PageFiles;
 }
 
 /** What a host that takes comments on a block's elements gives the block (`HtmlEmbedHost.annotate`). */
@@ -103,6 +115,15 @@ export interface HtmlEmbedAnnotate {
   onRestoreReport?(report: { attempted: readonly string[]; unanchored: readonly string[] }): void;
   /** False: the comment box has no image button. Absent: it has one. */
   allowImages?: boolean;
+}
+
+/**
+ * The block drawn on its own, big (the Inbox's Artifacts: a block's tile opens it): the Full screen popout's frame
+ * and title bar, the page whole at its own height (no clip), and the caption's tools in the title bar (Code, the
+ * pen), the same state and comments as the block in the text. Absent: the block in the text, as always.
+ */
+export interface HtmlEmbedOpen {
+  onClose(): void;
 }
 
 /** The annotatable frame (ui's HtmlViewer and its bridge): fetched only when a block is first annotated. */
@@ -158,18 +179,29 @@ export function openEmbedLink(frame: HTMLIFrameElement, url: string): void {
  */
 export function useEmbedMessages(
   frameOf: () => HTMLIFrameElement | null,
-  handlers: { onHeight?: (height: number) => void; onEscape: (frame: HTMLIFrameElement | null) => void; onReady?: () => void },
+  handlers: {
+    onHeight?: (height: number) => void;
+    onEscape: (frame: HTMLIFrameElement | null) => void;
+    onReady?: () => void;
+    /** The key of the load the host started, and where its actions go: the guard's one offer with it is taken. */
+    actions?: { key: string; onAction: ArtifactActionHandler; files?: PageFiles };
+  },
 ): void {
   const frameOfRef = useRef(frameOf);
   frameOfRef.current = frameOf;
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
   const spoke = useRef(false);
+  const taken = useRef<{ key: string; close: () => void } | null>(null);
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {
       // Only this frame's own page: every other window (another embed, a page it framed) is ignored.
       const frame = frameOfRef.current();
       if (!frame || event.source !== frame.contentWindow) return;
+      if ((event.data as { type?: unknown } | null)?.type === LINK_OFFER_MESSAGE) {
+        attachActionPort(event, frame, handlersRef, taken);
+        return;
+      }
       const message = readEmbedMessage(event.data);
       if (!message) return;
       if (!spoke.current) {
@@ -181,8 +213,49 @@ export function useEmbedMessages(
       else handlersRef.current.onEscape(frame);
     };
     window.addEventListener('message', onMessage);
-    return () => window.removeEventListener('message', onMessage);
+    return () => {
+      window.removeEventListener('message', onMessage);
+      taken.current?.close();
+    };
   }, []);
+}
+
+/**
+ * The guard's offer (core frame-guard.ts): its port is taken once per key the host gave a load, never for another key
+ * or a second offer (a page that navigated or rewrote itself), and only actions arrive on it. The one place a port is
+ * attached, so whatever the host sends the page later goes here too. A frame that takes no actions leaves the offer
+ * alone: the annotatable frame's own viewer (HtmlViewer) takes that same port for the page's links.
+ */
+function attachActionPort(
+  event: MessageEvent,
+  frame: HTMLIFrameElement,
+  handlersRef: { current: { actions?: { key: string; onAction: ArtifactActionHandler; files?: PageFiles } } },
+  taken: { current: { key: string; close: () => void } | null },
+): void {
+  const port = event.ports?.[0];
+  const actions = handlersRef.current.actions;
+  if (!port || !actions) return;
+  const key = (event.data as { key?: unknown }).key;
+  if (key !== actions.key || taken.current?.key === key) {
+    port.close();
+    return;
+  }
+  const stopFocus = watchFocusIn(frame, port);
+  taken.current = {
+    key: actions.key,
+    close: () => {
+      stopFocus();
+      port.close();
+    },
+  };
+  // The message's pictures, which the page draws by name (empty without them, so the guard lets its own go).
+  const onFile = servePageFiles(port, actions.files);
+  port.onmessage = (message: MessageEvent) => {
+    if (onFile(message.data)) return;
+    const action = readArtifactAction(message.data);
+    const onAction = handlersRef.current.actions?.onAction;
+    if (action && onAction) answerArtifactAction(port, action.id, onAction(action, frame));
+  };
 }
 
 /** One embed frame and its messages. `onLoaded` runs on its load. */
@@ -196,6 +269,8 @@ function EmbedFrame({
   onEscape,
   onLoaded,
   onReady,
+  onAction,
+  files,
 }: {
   url: string;
   theme: EmbedTheme;
@@ -206,14 +281,19 @@ function EmbedFrame({
   onEscape: (frame: HTMLIFrameElement | null) => void;
   onLoaded?: () => void;
   onReady?: () => void;
+  onAction?: ArtifactActionHandler;
+  files?: PageFiles;
 }) {
   const ref = useRef<HTMLIFrameElement>(null);
   const loaded = useRef(false);
+  // This load's key, when the host takes actions: the guard offers its port with it, once. Latched for the frame's
+  // life, so its parent keys the frame on whether it takes actions (the switch may arrive after the first draw).
+  const [key] = useState(() => (onAction ? newLinkKey() : null));
   // The theme the page starts with rides in the URL (no flash); later ones go by message.
-  const [src] = useState(() => url + embedFragment(theme, mode));
+  const [src] = useState(() => (key ? withLinkKey(url, key, window.location.href) : url) + embedFragment(theme, mode));
   const handlers = useRef({ onLoaded });
   handlers.current = { onLoaded };
-  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady });
+  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady, actions: key && onAction ? { key, onAction, files } : undefined });
 
   useEffect(() => {
     if (loaded.current) ref.current?.contentWindow?.postMessage(embedThemeMessage(theme), '*');
@@ -249,9 +329,15 @@ function EmbedFrame({
 
 type Phase = 'far' | 'waiting' | 'loading' | 'ready' | 'failed';
 
-export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedHost }) {
+/**
+ * `commentsReadOnly` (the Viewer's): no pen, so no comment starts here; the block's comments still draw and pick
+ * (the annotatable frame stays read-only). Absent: as before.
+ */
+export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: { block: Block; host: HtmlEmbedHost; open?: HtmlEmbedOpen; commentsReadOnly?: boolean }) {
   const figureRef = useRef<HTMLElement>(null);
-  const near = useNearViewport(figureRef);
+  // Open big (`open`): on screen by definition, and never waiting for a live slot.
+  const big = open !== undefined;
+  const near = useNearViewport(figureRef) || big;
   const theme = useEmbedTheme();
   const [showCode, setShowCode] = useState(false);
   const [phase, setPhase] = useState<Phase>('far');
@@ -348,6 +434,11 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
     hostRef.current.annotate?.onSelect?.(id);
   }, []);
   const disarm = useCallback(() => setArmed(false), []);
+  // A host that takes the page's actions: every frame of this block hands them over (read through the ref), with
+  // the block pressed in. A frame is keyed on it: the switch can turn on after the block first drew.
+  const actOnPage = useCallback((action: ArtifactAction, frame: HTMLIFrameElement) => hostRef.current.onArtifactAction?.(action, frame, block), [block]);
+  const onAction = host.onArtifactAction ? actOnPage : undefined;
+  const actsKey = onAction ? ':acts' : '';
 
   // Near the screen: take a live slot (or wait for one), a load permit, then the page's URL.
   useEffect(() => {
@@ -357,7 +448,7 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
     let stopWaiting: (() => void) | null = null;
     const start = () => {
       if (cancelled) return;
-      if (!claimEmbedLive(forced)) {
+      if (!claimEmbedLive(forced || big)) {
         setPhase('waiting');
         stopWaiting = onEmbedLiveFreed(() => {
           stopWaiting?.();
@@ -395,7 +486,7 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
       if (holdsLive) releaseEmbedLive();
       setUrl(null);
     };
-  }, [near, showCode, forced, block.content]);
+  }, [near, showCode, forced, big, block.content]);
 
   // Loaded: the load permit goes back. Ready only once the page speaks (a frame the browser
   // refused loads too, blank, and never speaks).
@@ -420,13 +511,24 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
     // Escape in the page hands the keyboard back to the document (the host's own Escape comes next).
     if (frame && document.activeElement === frame) frame.blur();
   }, []);
+  // Open big: Escape in the page turns the pen off, else closes, as Full screen's page does.
+  const openRef = useRef(open);
+  openRef.current = open;
+  const armedRef = useRef(armed);
+  armedRef.current = armed;
+  const escapeBig = useCallback(() => {
+    if (armedRef.current) setArmed(false);
+    else openRef.current?.onClose();
+  }, []);
+  const escapePage = big ? escapeBig : escapeInline;
 
-  const clipped = !expanded && height !== undefined && height > EMBED_CLIP_PX;
+  const clipped = !big && !expanded && height !== undefined && height > EMBED_CLIP_PX;
   const title = host.author ? `HTML from ${host.author}` : 'HTML page';
   const caption = host.author ? `From ${host.author}. It runs in a sandbox and can load from the web.` : 'It runs in a sandbox and can load from the web.';
   const live = !showCode && url !== null;
-  const penShown = annotate !== undefined && index > 0;
-  const penOn = armed && live;
+  const penShown = annotate !== undefined && index > 0 && !commentsReadOnly;
+  // `commentsReadOnly` turned on with the pen on: the pen goes off with it.
+  const penOn = armed && live && !commentsReadOnly;
   // The pen is off with the page: its code, or no page yet.
   useEffect(() => {
     if (!live) setArmed(false);
@@ -473,9 +575,7 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
     return null;
   }, [showCode, phase, block, height]);
 
-  return (
-    <figure ref={figureRef} data-block-id={block.id} data-html-embed="" data-html-embed-phase={showCode ? 'code' : phase} data-html-embed-comments={mine.own.length > 0 ? mine.own.map((annotation) => annotation.id).join(' ') : undefined} className="relative my-4" {...(showCode || phase === 'failed' ? undefined : sourceLineAttrs(block))}>
-      {body ?? (
+  const page = body ?? (
         <div className="relative">
           <div
             data-html-embed-clip=""
@@ -497,7 +597,7 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
                   title={title}
                   height={height}
                   onHeight={setHeight}
-                  onEscape={escapeInline}
+                  onEscape={escapePage}
                   onReady={annotatableReady}
                   armed={penOn}
                   onDisarm={disarm}
@@ -507,20 +607,24 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
                   onSelect={selectComment}
                   onUnanchored={setMissing}
                   allowImages={annotate.allowImages !== false}
+                  onArtifactAction={onAction}
+                  pageFiles={onAction ? host.pageFiles : undefined}
                 />
               </Suspense>
             ) : live ? (
               <EmbedFrame
-                key={url}
+                key={url + actsKey}
                 url={url}
                 theme={theme}
                 mode="inline"
                 title={title}
                 height={height}
                 onHeight={setHeight}
-                onEscape={escapeInline}
+                onEscape={escapePage}
                 onLoaded={loaded}
                 onReady={ready}
+                onAction={onAction}
+                files={host.pageFiles}
               />
             ) : (
               <div aria-hidden="true" style={{ height: height ?? EMBED_FIRST_HEIGHT }} />
@@ -539,18 +643,8 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
             </div>
           )}
         </div>
-      )}
-      <figcaption data-html-embed-caption="" className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
-        <Code aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-        <HostTitle title={caption}>
-          <span className="truncate">HTML · sandboxed</span>
-        </HostTitle>
-        <span className="flex-1" />
-        {expanded && !showCode && (
-          <button type="button" className="rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground" onClick={() => setExpanded(false)}>
-            Show less
-          </button>
-        )}
+  );
+  const codeButton = (
         <button
           type="button"
           data-html-embed-code=""
@@ -560,16 +654,8 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
         >
           Code
         </button>
-        <button
-          type="button"
-          data-html-embed-full=""
-          disabled={url === null || showCode}
-          className="rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
-          onClick={() => setFull(true)}
-        >
-          Full screen
-        </button>
-        {penShown && (
+  );
+  const pen = penShown && (
           // On: its name says what a press does next, as the pen over an attached page.
           <HostTitle title={penOn ? 'Interact' : 'Annotate'} name>
             <button
@@ -586,7 +672,55 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
               <PenLine aria-hidden="true" className="h-3.5 w-3.5" />
             </button>
           </HostTitle>
+  );
+  const phaseAttr = showCode ? 'code' : phase;
+  const commentsAttr = mine.own.length > 0 ? mine.own.map((annotation) => annotation.id).join(' ') : undefined;
+
+  if (open) {
+    // Big: Full screen's popout and title bar, the page whole below it, the caption's tools in the bar.
+    return (
+      <PopoutDialog open onClose={open.onClose} title={title} className="h-[calc(100vh-2rem)] w-[calc(100vw-2rem)] max-w-none" dataAttributes={{ 'data-html-embed-open': '' }}>
+        <div className="flex h-9 shrink-0 items-center gap-1 border-b border-border pl-4 pr-12 text-xs font-medium text-foreground">
+          <span className="min-w-0 flex-1 truncate">{title}</span>
+          <span className="flex shrink-0 items-center gap-1 font-normal text-muted-foreground">
+            {codeButton}
+            {pen}
+          </span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-auto px-4">
+          <figure ref={figureRef} data-block-id={block.id} data-html-embed="" data-html-embed-phase={phaseAttr} data-html-embed-comments={commentsAttr} className="relative my-4">
+            {page}
+          </figure>
+        </div>
+      </PopoutDialog>
+    );
+  }
+
+  return (
+    <figure ref={figureRef} data-block-id={block.id} data-html-embed="" data-html-embed-phase={phaseAttr} data-html-embed-comments={commentsAttr} className="relative my-4" {...(showCode || phase === 'failed' ? undefined : sourceLineAttrs(block))}>
+      {page}
+      <figcaption data-html-embed-caption="" className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
+        <Code aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+        <HostTitle title={caption}>
+          <span className="truncate">HTML · sandboxed</span>
+        </HostTitle>
+        <span className="flex-1" />
+        {expanded && !showCode && (
+          <button type="button" className="rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground" onClick={() => setExpanded(false)}>
+            Show less
+          </button>
         )}
+        {codeButton}
+        <button
+          type="button"
+          data-html-embed-full=""
+          disabled={url === null || showCode}
+          className="rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+          onClick={() => setFull(true)}
+        >
+          Full screen
+        </button>
+        {pen}
       </figcaption>
       {full && url !== null && (
         <PopoutDialog
@@ -598,7 +732,7 @@ export function HtmlEmbedBlock({ block, host }: { block: Block; host: HtmlEmbedH
         >
           <div className="flex h-9 shrink-0 items-center border-b border-border pl-4 pr-12 text-xs font-medium text-foreground">{title}</div>
           <div className="min-h-0 flex-1">
-            <EmbedFrame url={url} theme={theme} mode="full" title={title} onEscape={() => setFull(false)} />
+            <EmbedFrame key={actsKey} url={url} theme={theme} mode="full" title={title} onEscape={() => setFull(false)} onAction={onAction} files={host.pageFiles} />
           </div>
         </PopoutDialog>
       )}

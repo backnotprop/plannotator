@@ -30,7 +30,7 @@
  * the other process defers while it is live.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, renameSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadConfig, resolveInboxTool } from "@plannotator/shared/config";
@@ -44,8 +44,12 @@ import {
   type InboxWakeTarget,
 } from "@plannotator/shared/inbox/agent-link";
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
-import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool } from "@plannotator/shared/inbox/connection";
-import { createOpenCodeMessageId, isAskTurnActive } from "./opencode-session-bridge";
+import { openCodeEventData, openCodeWatchSeenFile, parseOpenCodeWatchList } from "@plannotator/shared/inbox/opencode-launch";
+import { INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME, inboxAgentTool, inboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { SESSION_BRIDGE_EVENT_PATH } from "@plannotator/ai/session-bridge-pull";
+import { directFetchInit } from "@plannotator/shared/loopback-proxy";
+import { runPullSessionBridgeClient } from "@plannotator/ai/session-bridge-pull-client";
+import { createOpenCodeMessageId, createOpenCodeSessionBridge, isAskTurnActive } from "./opencode-session-bridge";
 import type { V2ContextLike } from "./v2-client";
 
 export const OPENCODE_INBOX_HOST = "opencode";
@@ -128,6 +132,11 @@ export const STEER_IDLE_GRACE_MS = 3_000;
  * session is busy costs nothing (a queued turn would wait for idle too).
  */
 export const STEER_WATCH_MS = 2_000;
+
+export const WATCH_LIST_MS = 250;
+
+/** While an Ask AI answer still runs in a process that let go of the session, how often it looks whether it ended. */
+export const ASK_RELEASE_CHECK_MS = 1_000;
 
 /**
  * The line a fallback queued turn ends with: the steer row it stands in for
@@ -323,10 +332,10 @@ export async function registerInboxOpenCode2(
   v2: V2ContextLike,
   connection: InboxAgentConnection,
   resolveRoot: (sessionID: string) => Promise<{ root: string }>,
-  options: { signal?: AbortSignal; plugin?: () => InboxLoadedPluginReport | null; launch?: { created: boolean; session: string | null } } = {},
+  options: { signal?: AbortSignal; plugin?: () => InboxLoadedPluginReport | null; launch?: { created: boolean; session: string | null; watchFile?: string | null } } = {},
 ): Promise<boolean> {
   const transform = toolDomain?.transform;
-  const spec = inboxAgentTool(connection.tools, { wakes: typeof v2.session?.prompt === "function" });
+  const spec = inboxAgentTool(connection.tools, { wakes: typeof v2.session?.prompt === "function", words: inboxAgentWords(loadConfig()) });
   if (typeof transform !== "function" || !spec) return false;
   const wakes = typeof v2.session?.prompt === "function" ? new OpenCode2Wakes(v2, connection, resolveRoot, options.plugin ?? openCodePluginReporter(), options.launch) : null;
   // `signal` ends the wakes (their event subscription and lease timers): the plugin's lifetime otherwise.
@@ -474,9 +483,10 @@ class OpenCode2Wakes {
     private readonly resolveRoot: (sessionID: string) => Promise<{ root: string }>,
     /** What this service loaded and what is on disk now (`plugin` on each poll). */
     private readonly pluginReport: () => InboxLoadedPluginReport | null = () => null,
-    private readonly launch: { created: boolean; session: string | null } = { created: false, session: null },
+    private readonly launch: { created: boolean; session: string | null; watchFile?: string | null } = { created: false, session: null },
   ) {
     if (launch.session) this.watch(launch.session);
+    if (launch.watchFile) this.follow(launch.watchFile);
     const subscribe = v2.event?.subscribe;
     if (typeof subscribe !== "function") return;
     this.eventsAvailable = true;
@@ -587,6 +597,8 @@ class OpenCode2Wakes {
   watch(sessionID: string): void {
     // A disposed generation (OpenCode unloaded this plugin) starts no wake: its polls would report the old version.
     if (this.controller.signal.aborted) return;
+    // On the Inbox's shared server only the listed sessions are this plugin's: never one it ran on its own (Rex's, or one stopped).
+    if (this.launch.watchFile && !this.listed.has(sessionID)) return;
     this.seen.add(sessionID);
     const known = this.wakes.get(sessionID);
     if (known) {
@@ -609,7 +621,8 @@ class OpenCode2Wakes {
 
   private onEvent(event: unknown): void {
     if (!event || typeof event !== "object") return;
-    const { type, data } = event as { type?: unknown; data?: Record<string, unknown> };
+    const { type, data: raw } = event as { type?: unknown; data?: Record<string, unknown> };
+    const data = openCodeEventData(type, raw);
     // A steer row Send now sent entered the model context: delivered.
     if (type === "session.inbox.delivered" && typeof data?.inboxID === "string") this.steering.get(data.inboxID)?.settle(true);
     // The steer row turned into a queued row: OpenCode will deliver it, so no fallback is sent.
@@ -664,6 +677,49 @@ class OpenCode2Wakes {
   /** The events' word on a watched session's title (a child session's has no poll to go on). */
   private noteTitle(sessionID: string, title: unknown): void {
     if (this.wakes.has(sessionID)) this.titles.set(sessionID, openCodeSessionLabel(title));
+  }
+
+  private readonly listed = new Set<string>();
+
+  private follow(file: string): void {
+    let stamp = "";
+    const read = () => {
+      if (this.controller.signal.aborted) return;
+      let text: string | null = null;
+      try {
+        const stat = statSync(file);
+        const now = `${stat.mtimeMs}:${stat.size}`;
+        if (now === stamp) return;
+        stamp = now;
+        text = readFileSync(file, "utf8");
+      } catch {
+        if (stamp === "gone") return;
+        stamp = "gone";
+      }
+      const sessions = new Set(parseOpenCodeWatchList(text));
+      const added = [...sessions].filter((session) => !this.listed.has(session));
+      for (const session of [...this.listed]) {
+        if (sessions.has(session)) continue;
+        this.listed.delete(session);
+        for (const entry of [...this.steering.values()]) if (entry.sessionID === session) entry.settle("abandoned");
+        this.wakes.get(session)?.dispose();
+        this.wakes.delete(session);
+        this.seen.delete(session);
+      }
+      for (const session of added) {
+        this.listed.add(session);
+        this.watch(session);
+      }
+      try {
+        const seen = openCodeWatchSeenFile(file);
+        writeFileSync(`${seen}.${process.pid}.tmp`, JSON.stringify({ sessions: [...sessions] }), { mode: 0o600 });
+        renameSync(`${seen}.${process.pid}.tmp`, seen);
+      } catch {}
+    };
+    read();
+    const timer = setInterval(read, WATCH_LIST_MS);
+    (timer as { unref?: () => void }).unref?.();
+    this.controller.signal.addEventListener("abort", () => clearInterval(timer), { once: true });
   }
 
   /** A session ran here that this process has not seen: watch its root. */
@@ -751,6 +807,9 @@ class OpenCode2Wakes {
       notify: (message) => {
         console.error(`[Plannotator] ${message}`);
       },
+      // Ask AI on a thread this session owns: the same session bridge "Ask this session" uses in a review, on the
+      // Inbox's ask bridge for the session, so the question runs as a turn here and its answer streams to the Inbox.
+      ...(typeof this.v2.session?.prompt === "function" ? { ask: (bridge: { baseUrl: string; token: string; signal: AbortSignal }) => this.runAsk(sessionID, bridge) } : {}),
       // The session's folder (its `location.directory`, looked up once), so the Inbox lists it under its project.
       projectPath: () => this.directory(sessionID),
       // The session's own title, nothing for a default one.
@@ -758,6 +817,56 @@ class OpenCode2Wakes {
       // What this service loaded and what is on disk now: the Inbox says `opencode2 reload` when it is behind.
       plugin: () => this.pluginReport(),
     };
+  }
+
+  /**
+   * One Ask AI client for the session, until the Inbox closes its bridge, this plugin unloads, or the wake lets go
+   * (disposed, or another process holds the session now). Letting go waits for an answer still running here, then
+   * says `gone` on the bridge, as the Claude Code mod's `leave` does, so the next question makes a new bridge and goes
+   * to the process that polls. Questions run as turns only: during a plan review the session says `blocked` (as Claude
+   * Code's does) instead of answering with a tool-less one-off.
+   */
+  private async runAsk(sessionID: string, input: { baseUrl: string; token: string; signal: AbortSignal }): Promise<void> {
+    const bridge = createOpenCodeSessionBridge({ ctx: this.v2, sessionID, modes: { turn: true, transient: false } });
+    const stop = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const letGo = () => {
+      if (stop.signal.aborted) return;
+      if (this.controller.signal.aborted || !isAskTurnActive(sessionID)) stop.abort();
+      else timer = setTimeout(letGo, ASK_RELEASE_CHECK_MS);
+    };
+    if (input.signal.aborted) letGo();
+    else input.signal.addEventListener("abort", letGo, { once: true });
+    const unload = () => stop.abort();
+    this.controller.signal.addEventListener("abort", unload, { once: true });
+    try {
+      await runPullSessionBridgeClient({
+        baseUrl: input.baseUrl,
+        token: input.token,
+        bridge,
+        signal: stop.signal,
+        log: (message) => console.error(`[Plannotator] Ask AI: ${message}`),
+        // The Inbox is on this computer: never through a proxy the person's shell sets.
+        fetch: (url, init) => fetch(url, directFetchInit(init ?? {})),
+      });
+    } finally {
+      clearTimeout(timer);
+      input.signal.removeEventListener("abort", letGo);
+      this.controller.signal.removeEventListener("abort", unload);
+      bridge.dispose();
+      // Only when this side let go: after the Inbox closed the bridge, a new one at the same address may be another client's.
+      if (stop.signal.aborted) {
+        await fetch(
+          `${input.baseUrl}${SESSION_BRIDGE_EVENT_PATH}`,
+          directFetchInit({
+            method: "POST",
+            headers: { "content-type": "application/json", authorization: `Bearer ${input.token}` },
+            body: JSON.stringify({ type: "status", status: "gone" }),
+            signal: AbortSignal.timeout(3_000),
+          }),
+        ).catch(() => undefined);
+      }
+    }
   }
 
   private readonly titles = new Map<string, string>();

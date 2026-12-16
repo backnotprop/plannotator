@@ -6,7 +6,7 @@
  * animated anyway, and focus handed to the wrong neighbour (or to nobody).
  */
 import { describe, expect, test } from 'bun:test';
-import { planSettle, rowInSlot, type Box } from './settle';
+import { closedFocusRow, planSettle, rowInSlot, type Box } from './settle';
 
 const box = (top: number, width = 600, height = 50, left = 0): Box => ({ top, left, width, height });
 const viewport = { top: 0, bottom: 500 };
@@ -38,5 +38,21 @@ describe('rowInSlot', () => {
     expect(rowInSlot(['a', 'b'], 'b', present(['a']))).toBe('a');
     expect(rowInSlot(['b'], 'b', present([]))).toBeNull();
     expect(rowInSlot(['a'], 'x', present(['a']))).toBeNull();
+  });
+});
+
+describe('closedFocusRow', () => {
+  const present = (ids: string[]) => (id: string) => ids.includes(id);
+  // The failure this guards: the open thread archived by key (Shift+E, its ⋯ by keyboard) closed with its row already
+  // gone, and focus fell to the Quiet band's button or the first row, far from where the person was working.
+  test('its row gone (archived here): the row now in its slot, else the one before; its row on screen: that row', () => {
+    expect(closedFocusRow('b', ['a', 'b', 'c'], present(['a', 'c']))).toBe('c');
+    expect(closedFocusRow('c', ['a', 'b', 'c'], present(['a', 'b']))).toBe('b');
+    expect(closedFocusRow('b', ['a', 'b', 'c'], present(['a', 'b', 'c']))).toBe('b');
+  });
+
+  test('no slot kept for it (opened from search or a link) and no row: none, so App takes the Quiet band or the first row', () => {
+    expect(closedFocusRow('b', null, present(['a', 'c']))).toBeNull();
+    expect(closedFocusRow('b', ['b'], present([]))).toBeNull();
   });
 });

@@ -16,6 +16,7 @@ import { inboxToolCostText, type InboxAgentsModel } from '@plannotator/core/inbo
 import type { ComposeSessionsModel } from './api';
 import { SCENARIOS, agentsModel, missing, ready, toolOff } from './connectSteps.fixtures';
 import { MCP_WAKE_LINE, WAKE_LINE, mcpWakeLine, wakeLine } from './connectSteps';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { EmptyState } = (hasDom ? await import('./components/EmptyState') : {}) as typeof import('./components/EmptyState');
@@ -298,14 +299,14 @@ test.skipIf(!hasDom)('while it saves, Turn on keeps focus (aria-disabled, never 
   const saving = button(card(m.el), 'Turning on…')!;
   expect(saving.disabled).toBe(false);
   expect(saving.getAttribute('aria-disabled')).toBe('true');
-  expect(document.activeElement).toBe(saving);
+  expectFocusOn(saving);
   await click(saving);
   expect(calls).toBe(1);
   await act(async () => {
     release();
     await new Promise((resolve) => setTimeout(resolve, 0));
   });
-  expect(document.activeElement).toBe(button(card(m.el), 'Try again')!);
+  expectFocusOn(button(card(m.el), 'Try again'));
 });
 
 test.skipIf(!hasDom)('a Claude Code session running now counts as connected, even when no settings file the Inbox reads enables the plugin (a project setting, --plugin-dir)', () => {
@@ -432,4 +433,26 @@ test.skipIf(!hasDom)('without Codex on this computer, neither wake line names it
   expect(other).toBeTruthy();
   await click(other!);
   expect(text(m.el.querySelector('[data-wake-note="mcp"]'))).toBe(MCP_WAKE_LINE);
+});
+
+test.skipIf(!hasDom)("Connect names the files it writes and adds the agent's note with its entry, never later by itself", async () => {
+  const note = { agent: 'codex' as const, path: '~/.codex/AGENTS.md', target: null, state: 'absent' as const, create: true, created: false, reason: null };
+  const codex = { detected: true, reach: { kind: 'mcp' as const, on: false, state: 'not_connected' as const, path: '~/.codex/config.toml', locked: false, reason: null }, note };
+  const m = mount(agentsModel({ 'claude-code': ready(), codex }));
+  const hero = card(m.el);
+  expect(hero.getAttribute('data-connect-step')).toBe('codex');
+  expect(text(hero.querySelector('.ib-cn-writes'))).toBe('Writes ~/.codex/config.toml and a note in ~/.codex/AGENTS.md.');
+  const sent: { body: Record<string, unknown> }[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    sent.push({ body: JSON.parse(String(init?.body)) });
+    return new Response(JSON.stringify({ ...agentsModel({ 'claude-code': ready(), codex: { ...codex, reach: { ...codex.reach, on: true, state: 'connected' } } }), error: null }), { status: 200, headers: { 'Content-Type': 'application/json' } });
+  }) as typeof fetch;
+  await click(button(hero, 'Connect')!);
+  expect(sent.map((s) => s.body)).toEqual([{ agent: 'codex', reach: true, note: true }]);
+
+  // A note already there: the line names the entry alone, and Connect sends no note.
+  act(() => root?.unmount());
+  host?.remove();
+  const written = mount(agentsModel({ 'claude-code': ready(), codex: { ...codex, note: { ...note, state: 'added' as const } } }));
+  expect(text(card(written.el).querySelector('.ib-cn-writes'))).toBe('Writes ~/.codex/config.toml.');
 });

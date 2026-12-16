@@ -179,7 +179,7 @@ test('a right-click on a lane card opens the approved items, its column checked,
   const { page, ids } = world;
   const popup = await openMenu(page, ids.qr);
   // The approved words and order (layout A), pinned on purpose: the opened card's Move menu, word for word.
-  await expect(menuItems(page)).toHaveText(['Open thread', 'Backlog', 'Todo', 'In progress', 'In review', 'Done', 'Cancel…']);
+  await expect(menuItems(page)).toHaveText(['Open thread', 'Backlog', 'Todo', 'In progress', 'In review', 'Done', 'Priority', 'Cancel…']);
   await expect(popup).toHaveAttribute('aria-label', 'Phone pairing QR');
   await expect(popup.getByRole('group', { name: 'Column' })).toBeVisible();
   await expect(popup.getByRole('menuitemradio', { name: 'In progress' })).toHaveAttribute('aria-checked', 'true');
@@ -197,7 +197,7 @@ test('a right-click on a lane card opens the approved items, its column checked,
   // A card that links no thread has no Open thread.
   await openMenu(page, ids.dark);
   await expect(menuItems(page).first()).toHaveText('Backlog');
-  await expect(menuItems(page)).toHaveCount(6);
+  await expect(menuItems(page)).toHaveCount(7);
   await page.keyboard.press('Escape');
 });
 

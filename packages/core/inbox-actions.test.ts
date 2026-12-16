@@ -20,7 +20,7 @@ import {
   parseInboxDoneRef,
 } from "./inbox-actions";
 import { findQuestionBlocks, indexQuestionBlocks, parseQuestionBlock, isQuestionDirectiveKind } from "./question-block";
-import { composeInboxReplyBody, composeInboxSetAsideBody, inboxQuestionState, parseInboxQuestionBlocks, parseInboxSupersedeRef, summarizeInboxQuestions } from "./inbox-questions";
+import { composeInboxReplyBody, composeInboxSetAsideBody, inboxQuestionState, inboxStillOpenRevise, parseInboxQuestionBlocks, parseInboxSupersedeRef, summarizeInboxQuestions } from "./inbox-questions";
 import { inboxActionInDraft, inboxHasUnsent, readInboxQuestionKind, type InboxQuestion, type InboxQuestionRecord } from "./inbox-types";
 
 const BODY = [
@@ -319,7 +319,7 @@ describe("what the agent gets", () => {
   test("a reply's question sections never count or number an action item", () => {
     const question = record({ kind: "single", key: "q-11111111", prompt: "Ship on Friday?", parsed: { context: null, choices: [{ label: "Yes", description: null, recommended: false, settled: false }], aliases: [null], recommendation: null, suggested_text: null, line: 2 } });
     const body = composeInboxReplyBody({ questions: [], sent: [], earlier: [], words: "Thanks.", stillOpen: [question, record({})] });
-    expect(body).toBe("Thanks.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.");
+    expect(body).toBe(`Thanks.\n\nNo question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`);
   });
 
   test("Mark read's note lists action items as A1 after the questions", () => {
@@ -436,7 +436,8 @@ describe("ids", () => {
     expect(parseInboxDoneRef("msg_01M5F3B7KD2WQ9XN4C8VJTR6YE/a-4f2c19e0")).toEqual({ message_id: "msg_01M5F3B7KD2WQ9XN4C8VJTR6YE", key: "a-4f2c19e0" });
     expect(parseInboxDoneRef("msg_01M5F3B7KD2WQ9XN4C8VJTR6YE")).toEqual({ message_id: "msg_01M5F3B7KD2WQ9XN4C8VJTR6YE", key: null });
     expect(parseInboxDoneRef("msg_01M5F3B7KD2WQ9XN4C8VJTR6YE/q-4f2c19e0")).toBeNull();
-    expect(parseInboxSupersedeRef("msg_01M5F3B7KD2WQ9XN4C8VJTR6YE/a-4f2c19e0")).toEqual({ message_id: "msg_01M5F3B7KD2WQ9XN4C8VJTR6YE", key: "a-4f2c19e0" });
+    expect(parseInboxSupersedeRef("msg_01M5F3B7KD2WQ9XN4C8VJTR6YE/a-4f2c19e0")).toEqual({ message_id: "msg_01M5F3B7KD2WQ9XN4C8VJTR6YE", key: "a-4f2c19e0", revision: null });
+    expect(parseInboxSupersedeRef("msg_01M5F3B7KD2WQ9XN4C8VJTR6YE/a-4f2c19e0@2")).toEqual({ message_id: "msg_01M5F3B7KD2WQ9XN4C8VJTR6YE", key: "a-4f2c19e0", revision: 2 });
   });
 
   test("the person's result: Can't do it needs a reason, a note is kept whole, null is the Undo", () => {

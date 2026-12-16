@@ -335,6 +335,25 @@ describe.if(hasDom)('CommentPopover mentionSource: agents, groups and the notice
     expect(submitted.args[2]).toEqual(['pi-1']);
   });
 
+  test('a row found by the name the person gave it (alsoKnownAs) shows that name, grouped or flat; a pick still inserts the label', async () => {
+    const named = person({ id: 'pi-1', label: 'Pi', detail: 'Pi · working', kind: 'agent', group: 'Pi', alsoKnownAs: ['Rollback helper'] });
+    const rowName = (id: string) => document.querySelector(`[data-mention-option="${id}"] .truncate`)?.textContent;
+    await mountPopover({ people: [AGENTS[0]!, named], kinds: ['agent'], matchDetail: false }, { args: [] });
+    const el = textarea();
+    await type(el, 'ok @rollback');
+    expect(options()).toEqual(['pi-1']);
+    expect(rowName('pi-1')).toBe('Rollback helper');
+    await press(el, 'ArrowDown');
+    await press(el, 'Enter');
+    expect(el.value).toBe('ok @Pi ');
+    await act(async () => root?.unmount());
+    root = null;
+    host?.remove();
+    await mountPopover({ people: [{ ...named, group: undefined }], kinds: ['agent'], matchDetail: false }, { args: [] });
+    await type(textarea(), 'ok @helper');
+    expect(rowName('pi-1')).toBe('Rollback helper');
+  });
+
   test('without group on any person the list is the flat one it always was', async () => {
     await mountPopover({ people: PEOPLE }, { args: [] });
     await type(textarea(), 'ping @');

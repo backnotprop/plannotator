@@ -13,7 +13,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { startInboxServer, type InboxServer } from "./inbox";
-import { createInboxWindows } from "./inbox-windows";
 
 const roots: string[] = [];
 const servers: InboxServer[] = [];
@@ -49,11 +48,11 @@ const show = (server: InboxServer, thread: unknown, token: string | null = serve
     body: JSON.stringify({ thread }),
   });
 
-const report = (server: InboxServer, window: string, used: boolean) =>
+const report = (server: InboxServer, window: string, used: boolean, threadTab: string | null = null) =>
   fetch(`${base(server)}/api/inbox/window`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ window, permission: "default", origin: "http://localhost:1", used }),
+    body: JSON.stringify({ window, permission: "default", origin: "http://localhost:1", used, thread_tab: threadTab }),
   });
 
 /** A window's event stream, with the `show` frames it heard. */
@@ -94,41 +93,7 @@ async function until(check: () => boolean, ms = 3000): Promise<void> {
   }
 }
 
-test("lastUsed: the window on this computer that reported `used` last; never a tailnet window; null with none open", () => {
-  let clock = 1_000;
-  const windows = createInboxWindows({ now: () => clock });
-  expect(windows.lastUsed()).toBeNull();
-  const leaveA = windows.connect("w-window-a01", { permission: "default", origin: null, via: "local" });
-  const leaveB = windows.connect("w-window-b01", { permission: "default", origin: null, via: "local" });
-  // Neither said it was used: the one opened later.
-  expect(windows.lastUsed()).toBe("w-window-b01");
-  clock += 10;
-  windows.report("w-window-a01", { permission: "default", origin: null, via: "local", used: true });
-  expect(windows.lastUsed()).toBe("w-window-a01");
-  // A report without focus changes nothing.
-  clock += 10;
-  windows.report("w-window-b01", { permission: "default", origin: null, via: "local", used: false });
-  expect(windows.lastUsed()).toBe("w-window-a01");
-  // A tab of the same browser (a follower) that gets focus is picked too.
-  clock += 10;
-  windows.report("w-follow-c01", { permission: "default", origin: null, via: "local", servedBy: "w-window-a01", used: true });
-  expect(windows.lastUsed()).toBe("w-follow-c01");
-  // A window on another device, used later still, is never moved from this computer.
-  clock += 10;
-  const leaveT = windows.connect("w-tailnet-01", { permission: "default", origin: null, via: "tailnet" });
-  windows.report("w-tailnet-01", { permission: "default", origin: null, via: "tailnet", used: true });
-  expect(windows.lastUsed()).toBe("w-follow-c01");
-  // A closed tab is not picked.
-  windows.leave("w-follow-c01");
-  expect(windows.lastUsed()).toBe("w-window-a01");
-  leaveA();
-  leaveB();
-  windows.leave("w-window-a01");
-  windows.leave("w-window-b01");
-  expect(windows.lastUsed()).toBeNull();
-  leaveT();
-  windows.stop();
-});
+// Which window is picked (used last, follower tabs, tailnet, closed tabs, own tabs): inbox-windows.test.ts.
 
 test("the window used last hears `show` with the thread; a message id names its thread; the answer says it was shown", async () => {
   const { server, b, bReply } = await setup();
@@ -150,6 +115,20 @@ test("the window used last hears `show` with the thread; a message id names its 
   await show(server, b.thread_id);
   await until(() => one.shows.length === 2);
   expect(one.shows[1]).toEqual({ thread_id: b.thread_id, window: "w-window-two1" });
+});
+
+test("the window used last shows another thread alone: no window moves and the answer is shown: false; its own thread shows there", async () => {
+  const { server, a, b } = await setup();
+  const inbox = openWindow(server, "w-window-one1");
+  const ownA = openWindow(server, "w-own-tab-a1");
+  await Promise.all([inbox.ready, ownA.ready]);
+  await report(server, "w-window-one1", true);
+  await Bun.sleep(5);
+  await report(server, "w-own-tab-a1", true, a.thread_id);
+  expect(await (await show(server, b.id)).json()).toEqual({ shown: false, thread: b.thread_id });
+  await show(server, a.id);
+  await until(() => inbox.shows.length === 1);
+  expect(inbox.shows[0]).toEqual({ thread_id: a.thread_id, window: "w-own-tab-a1" });
 });
 
 test("an unknown thread answers 404 thread_unknown and moves no window", async () => {

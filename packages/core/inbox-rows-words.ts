@@ -185,6 +185,7 @@ export const INBOX_ROWS_SETTINGS: readonly InboxRowsSetting[] = [
   },
   onSetting("repo-logo", "repoLogo", "Repo logo on project badges", "The repo's logo on project badges. Turns project badges on."),
   onSetting("github-pictures", "githubPictures", "GitHub pictures on project badges", "The GitHub owner's picture on project badges. Turns project badges on."),
+  showSetting("computer-names", "hideMachineNames", "Computer names on projects", "A linked computer's name after its projects' names. off: only where two projects share a name."),
 ];
 
 /** The whole looks (`look=`): the page's "Start from". */

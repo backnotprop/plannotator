@@ -4,7 +4,8 @@
  * lost answer losing it, or writing again.
  */
 import { describe, expect, test } from "bun:test";
-import { sidebarTipClaim, sidebarTipDue, type SidebarTipState } from "./sidebar-tip";
+import { SEEN_TIP_HOLD_MS } from "./seen-tip";
+import { sidebarTipClaim, sidebarTipDue, sidebarTipSeen, type SidebarTipState } from "./sidebar-tip";
 
 const AT = "2026-11-09T10:00:00.000Z";
 const TWO_DAYS_BEFORE = "2026-11-07T10:00:00.000Z";
@@ -46,5 +47,56 @@ describe("sidebarTipClaim", () => {
   });
   test("a first-day claim is refused unstamped", () => {
     expect(sidebarTipClaim({ ...fresh, firstUseAt: AT }, "page-key-1", AT)).toEqual({ show: false, save: null });
+  });
+});
+
+describe("shown means seen: hold, then seen", () => {
+  const plus = (iso: string, ms: number) => new Date(Date.parse(iso) + ms).toISOString();
+  const withSaved = (saved: SidebarTipState["saved"]): SidebarTipState => ({ ...fresh, saved });
+
+  test("a held claim never seen (the window reloaded, the sidebar closed) leaves it owed; the same tab is shown it again", () => {
+    const held = sidebarTipClaim(fresh, "tab-key-1", AT, "hold");
+    expect(held).toEqual({ show: true, save: { holds: 1, heldKey: "tab-key-1", heldAt: AT } });
+    expect(sidebarTipDue(withSaved(held.save!), plus(AT, 5_000))).toBe(true);
+    expect(sidebarTipClaim(withSaved(held.save!), "tab-key-1", plus(AT, 5_000), "hold").show).toBe(true);
+  });
+
+  test("seen by the holding page: shown for good; a seen sent again writes nothing", () => {
+    const held = withSaved(sidebarTipClaim(fresh, "tab-key-1", AT, "hold").save!);
+    const seen = sidebarTipSeen(held, "tab-key-1", plus(AT, 2_500));
+    expect(seen).toEqual({ seen: true, save: { holds: 1, shownAt: plus(AT, 2_500), key: "tab-key-1" } });
+    const done = withSaved(seen.save!);
+    expect(sidebarTipDue(done, plus(AT, 60_000))).toBe(false);
+    expect(sidebarTipClaim(done, "tab-key-1", plus(AT, 60_000), "hold").show).toBe(false);
+    expect(sidebarTipSeen(done, "tab-key-1", plus(AT, 3_000))).toEqual({ seen: true, save: null });
+  });
+
+  test("one window at a time: another window waits while the hold is live; a clock stepped back reads it as lapsed", () => {
+    const held = withSaved(sidebarTipClaim(fresh, "tab-key-1", AT, "hold").save!);
+    expect(sidebarTipClaim(held, "tab-key-2", plus(AT, 10_000), "hold")).toEqual({ show: false, save: null });
+    expect(sidebarTipSeen(held, "tab-key-2", plus(AT, 10_000))).toEqual({ seen: false, save: null });
+    expect(sidebarTipClaim(held, "old-page-1", plus(AT, 10_000))).toEqual({ show: false, save: null });
+    expect(sidebarTipClaim(held, "tab-key-2", plus(AT, SEEN_TIP_HOLD_MS + 1), "hold").show).toBe(true);
+    expect(sidebarTipClaim(held, "tab-key-2", plus(AT, -60 * 60 * 1000), "hold").show).toBe(true);
+  });
+
+  test("the message rail tip's card held unseen in another window: no new drawing of this one, until that hold lapses", () => {
+    const railHeld = { holds: 1, heldKey: "rail-key-9", heldAt: AT };
+    expect(sidebarTipClaim({ ...fresh, other: railHeld }, "tab-key-1", plus(AT, 10_000), "hold")).toEqual({ show: false, save: null });
+    expect(sidebarTipClaim({ ...fresh, other: railHeld }, "tab-key-1", plus(AT, SEEN_TIP_HOLD_MS + 1), "hold").show).toBe(true);
+  });
+
+  test("left unseen three times: the third drawing is final at its claim", () => {
+    let saved = sidebarTipClaim(fresh, "tab-key-1", AT, "hold").save!;
+    saved = sidebarTipClaim(withSaved(saved), "tab-key-1", plus(AT, 60_000), "hold").save!;
+    expect(saved.shownAt).toBeUndefined();
+    const at = plus(AT, 120_000);
+    const third = sidebarTipClaim(withSaved(saved), "tab-key-1", at, "hold");
+    expect(third).toEqual({ show: true, save: { holds: 3, shownAt: at, key: "tab-key-1" } });
+    expect(sidebarTipDue(withSaved(third.save!), plus(at, 1_000))).toBe(false);
+  });
+
+  test("an older page that sends no step keeps today's rule: stamped at its claim", () => {
+    expect(sidebarTipClaim(fresh, "old-page-1", AT)).toEqual({ show: true, save: { shownAt: AT, key: "old-page-1" } });
   });
 });

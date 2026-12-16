@@ -14,6 +14,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { SystemSetup, SystemSetupAgent, SystemSetupInput, SystemSetupProject } from '@plannotator/core/inbox-system-setup';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { SystemSetupHost } = (hasDom ? await import('./SetupHost') : {}) as typeof import('./SetupHost');
@@ -221,13 +222,12 @@ describe.skipIf(!hasDom)('System setup', () => {
     submit(ui.q<HTMLInputElement>('[data-system-repo-input]'));
     await settle();
     await press(ui.q('[data-system-repo="github.com/acme/brand"] button'));
-    expect(document.activeElement).toBe(ui.q('[data-system-repo="github.com/acme/tools"] button'));
+    expectFocusOn(ui.q('[data-system-repo="github.com/acme/tools"] button'), "tools' remove button");
     await press(ui.q('[data-system-repo="github.com/acme/tools"] button'));
-    expect(document.activeElement).toBe(ui.q('[data-system-repo-input]'));
+    expectFocusOn(ui.q('[data-system-repo-input]'), 'the repo field');
     // Doc sites: the last one removed, focus to the doc field.
     await press(ui.q('[data-system-doc="https://help.example.com/"] button'));
-    expect(document.activeElement).toBe(ui.q('[data-system-doc-input]'));
-    expect(document.activeElement).not.toBe(document.body);
+    expectFocusOn(ui.q('[data-system-doc-input]'), 'the doc field');
   });
 
   test('step 3 offers Claude Code, Pi and OpenCode; Draw it only for one the Inbox can start, Copy prompt otherwise', async () => {
@@ -259,6 +259,8 @@ describe.skipIf(!hasDom)('System setup', () => {
     await press(ui.btn('next'));
     expect(ui.btn('draw')).toBeNull();
     expect(ui.q('[data-system-how]')?.getAttribute('data-system-how')).toBe('prompt');
+    // System's own prompt: it keeps its name (the sidebar's pill reads "Connect agent").
+    expect(ui.btn('copy')!.textContent).toBe('Copy prompt');
     await press(ui.btn('copy'));
     expect(ui.order).toEqual(['copy', 'save']);
     expect(ui.copies[0]).toContain('/Users/ada/code/app');

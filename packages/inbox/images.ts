@@ -16,9 +16,13 @@
  * Remote images (`http(s)`, protocol-relative `//host/…`) are left as
  * written: the window's CSP (`img-src 'self' data: blob:`) does not load them.
  */
-import { inboxUrl, machineOf } from './inboxUrl';
+import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
+import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
+import { isInboxAssistantRelay, type InboxMessage } from '@plannotator/core/inbox-types';
+import { hasMachineMark, inboxUrl, machineOf } from './inboxUrl';
 import { commentPictureUrl } from './commentPictureFiles';
 import type { ImageSrcResolver } from '@plannotator/ui/configure';
+import type { ImageResolution } from '@plannotator/ui/components/ImageResolverContext';
 import { tourAssetUrl, tourMarkupUrl } from './tour/assets';
 
 const MESSAGE_BASE_PREFIX = 'inbox-message:';
@@ -55,6 +59,35 @@ export function inboxMessageImageBase(messageId: string): string {
 export function inboxMessageImageUrl(messageId: string, src: string): string {
   return inboxUrl(`/messages/${encodeURIComponent(messageId)}/image?path=${encodeURIComponent(src)}`, undefined, machineOf(messageId));
 }
+
+/** What `cloudMediaNotSent` reads of a message: who wrote it and the refs of the pictures, sounds and films it sent. */
+export interface CloudMediaSender {
+  author: InboxMessage['author'];
+  /** The person's assistant's passed-on words (`coordinator_note.kind` `assistant`): a cloud agent's words, kept in the person's place. */
+  coordinator_note?: InboxMessage['coordinator_note'];
+  inline_images?: readonly { ref: string }[] | null;
+  /** `inline_images` lists the sent pictures only (a decision's `pictures.inline`): a sound or video is not judged. */
+  picturesOnly?: boolean;
+}
+
+/**
+ * Whether a paired cloud agent's message names this picture, sound or video by a path without having sent it: no
+ * `inline_images` entry has it as its `ref`. Nothing on this computer is read for it, so the window asks for nothing
+ * and draws its alt text in its place (`CLOUD_MEDIA_NOT_SENT`). A remote, `data:` or `blob:` src is not a path and
+ * is never one of these.
+ */
+export function cloudMediaNotSent(message: CloudMediaSender, src: string): boolean {
+  // The person's assistant's passed-on words are a cloud agent's too (server inbox-message-images.ts `isCloudContent`).
+  if (!isCloudMediaSender(message) || /^(https?:|data:|blob:)/i.test(src)) return false;
+  if (message.picturesOnly && inboxInlineMediaKind(src)) return false;
+  return !(message.inline_images ?? []).some((image) => image.ref === src);
+}
+
+/** A paired cloud agent's own message, or the person's assistant's words passed on in the person's place. */
+export const isCloudMediaSender = (message: Pick<CloudMediaSender, 'author' | 'coordinator_note'>): boolean => isInboxCloudAuthor(message.author) || isInboxAssistantRelay(message);
+
+/** A resolver's answer for media `cloudMediaNotSent` names: its alt text as plain text, nothing when it has none. */
+export const CLOUD_MEDIA_NOT_SENT: ImageResolution = { kind: 'unavailable', title: '', plain: true };
 
 /**
  * The src as the body wrote it, read back from an image URL the body drew
@@ -123,7 +156,23 @@ export const inboxImageSrcResolver: ImageSrcResolver = (path, base) => {
  */
 export const MESSAGE_IMAGE_WIDTH = 1600;
 export const GALLERY_IMAGE_WIDTH = 800;
+/** One more than four times as wide as tall is drawn the message's whole width, on a sharp screen too. */
+export const WIDE_GALLERY_IMAGE_WIDTH = 1600;
 export const TILE_IMAGE_WIDTH = 128;
+
+/** Match the CSS card size and screen density without requesting the original screenshot. */
+export function artifactImageUrl(url: string, width: number | undefined, size: 'mini' | 'standard' | 'large', id: string): string {
+  const dense = typeof window !== 'undefined' && window.devicePixelRatio > 1;
+  if (size === 'mini') {
+    const wide = dense && hasMachineMark(machineOf(id), 'artifact-thumbnails');
+    return drawnImageUrl(url, width, wide ? 320 : TILE_IMAGE_WIDTH);
+  }
+  // Older hosts ignore unknown widths and would send the whole screenshot.
+  const limit = size === 'large'
+    ? (dense ? WIDE_GALLERY_IMAGE_WIDTH : GALLERY_IMAGE_WIDTH)
+    : (dense || !hasMachineMark(machineOf(id), 'artifact-thumbnails') ? GALLERY_IMAGE_WIDTH : 320);
+  return drawnImageUrl(url, width, limit);
+}
 
 /**
  * An Inbox image route's URL asking for the picture at most `width` wide. Any other URL (a tour's asset, a

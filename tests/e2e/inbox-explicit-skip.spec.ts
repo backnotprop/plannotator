@@ -152,7 +152,7 @@ test("desktop: answer 1 of 11 and Send: one reply, the other 10 stay open, and t
     const body = (await world.claude.nextReply(threadId, 5)).body as string;
     expect(body.split('\n\n').slice(0, 2)).toEqual([
       'Answered 1 question.',
-      "You have 10 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them.",
+      "You have 10 other questions open in this thread. They stay open; the person will answer them in the Inbox. Don't re-ask them. If your work changed one (new pictures, choices or words), ask the new version and put the old one's id in supersedes, so its card closes.",
     ]);
     await expect(page.getByText(/^Skipped · \d{1,2}:\d{2} [AP]M$/)).toHaveCount(0);
     expect(errors).toEqual([]);

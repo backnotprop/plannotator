@@ -14,6 +14,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
 import { setInboxAgents } from './agentsList';
 import { machinesModel } from './machines';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 // Viewer pulls in web-highlighter, which reads `window` at module-eval time.
@@ -153,7 +154,7 @@ test.skipIf(!hasDom)('three Claude Code sessions: one mark and "3 sessions", ope
   window.removeEventListener('keydown', onKey);
   expect(closesThread).toBe(false);
   expect(opened(el)).toBeNull();
-  expect(document.activeElement).toBe(toggle(el));
+  expectFocusOn(toggle(el), 'the sessions toggle');
 });
 
 test.skipIf(!hasDom)('a touch screen: the first tap opens it (a tap is not a hover), a second closes it, a tap outside closes it', async () => {
@@ -283,4 +284,18 @@ test.skipIf(!hasDom)("an unnamed session is its agent everywhere in the thread: 
   expect(el.querySelector('[data-message-article] [data-session-name]')!.textContent).toBe('Billing refactor');
   act(() => toggle(el).focus());
   expect(opened(el)).toEqual(['Billing refactor · waiting on you', 'Pi · working']);
+});
+
+test.skipIf(!hasDom)('the header keeps distinct places on otherwise identical icons and announces each place once', async () => {
+  const el = await render(threadOf(author('a'), author('b'), author('c'), author('d')), [
+    agent('a', {}),
+    agent('b', { runs_in: { in: 'conductor' } }),
+    agent('c', { runs_in: { in: 'conductor' } }),
+    agent('d', { boat: { machine: null } }),
+  ]);
+  expect(el.querySelector('.ib-ss-pile')?.getAttribute('data-pile')).toBe('3');
+  expect(toggle(el).getAttribute('aria-label')?.split(', ').slice(1).sort()).toEqual(['In Conductor', 'On boat']);
+  act(() => toggle(el).focus());
+  expect(el.querySelectorAll('.ib-ss-list .ib-place-img')).toHaveLength(1);
+  expect(el.querySelectorAll('.ib-ss-list .ib-place-boat')).toHaveLength(1);
 });

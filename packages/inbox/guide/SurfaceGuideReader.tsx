@@ -20,7 +20,7 @@ import { GuideDiff } from './GuideReader';
 import type { SurfaceGuideReaderProps } from './types';
 import type ReaderShape from './surface-reader-module';
 
-// A phone's diff header: the review app's compact touch layout (the whole path, 44 pt targets).
+// A phone's diff header: the review app's compact touch layout (the whole path, a 32 px header, 44 px wide targets).
 const phoneRendererProps = () => ({ compactTouchLayout: true });
 const two = (n: number) => String(n + 1).padStart(2, '0');
 

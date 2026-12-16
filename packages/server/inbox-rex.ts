@@ -13,8 +13,10 @@
  *    `kind`: its `title` and `msg` are a program's free text and are never kept. Never another block's, never a
  *    pane's contents, never an event stream (that would carry every pane of the session).
  *  - Start in Rex (the launch backend, inbox-launch.ts). A new agent's command opens in a new tab of a Rex session the
- *    Inbox made for the project, recognised by the id it recorded when it made it (`sessionsFile`), never by its name: the Inbox never
- *    makes a tab in, or changes the active tab of, a session it did not make. The command runs through the person's
+ *    Inbox made for the project, recognised by the id it recorded when it made it (`sessionsFile`), never by its name.
+ *    The Inbox makes a tab in a session it did not make only when the person picked that session for that one message
+ *    in New message's "Starts in" (approval "starts-in-places": `sessions` lists them when the person opens that list),
+ *    and never changes the active tab of any session. The command runs through the person's
  *    login shell (Rex's own `login` option), with the Inbox's login PATH added (Rex's `path_prepend`; a real login profile puts its own first).
  *    A start never moves Rex's app: the tab is made without being selected (`focus: false`, no `session.select`).
  *  - Show in Rex. Rex's app goes to an agent's pane (`session.select`, then `session.focus_block` in a session the
@@ -30,14 +32,15 @@
  *    never through the Mac's own app, and brings no app to the front there.
  *
  * What it never does: start a Rex server (no `rex` binary: only an existing socket is connected to: this user's own,
- * or the one `REX_SERVER` names), type into a pane, read a pane's contents, list or show sessions that did not
- * connect to the Inbox themselves, write Rex's config. On a Mac, a click in this computer's own window never acts
+ * or the one `REX_SERVER` names), type into a pane, read a pane's contents, list the person's sessions other than when
+ * they open New message's list of them, write Rex's config. On a Mac, a click in this computer's own window never acts
  * through an app that is not attached over this computer's own socket. Every failure is "no Rex", silently.
  */
 import { lstatSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { graphemesOf } from "@plannotator/core/inbox-format";
 import type { InboxPlace } from "@plannotator/shared/inbox/connection";
+import type { InboxPaneNow } from "./inbox-herdr";
 import { connectRex, RexCallError, RexUnavailable, type RexConnection } from "./inbox-rex-socket";
 import { inboxRexSocketPick, type InboxRexSocket } from "./inbox-rex-where";
 
@@ -49,7 +52,9 @@ export const INBOX_REX_OPEN_TIMEOUT_MS = 10_000;
 export const INBOX_REX_SHOW_TIMEOUT_MS = 3_000;
 /** After a Rex that did not answer in time, how long nothing asks it again (what it last said stands meanwhile, until stale). */
 export const INBOX_REX_SLOW_BACKOFF_MS = 5_000;
-/** How old the last read may be before a list starts another (it still answers from the last one at once). */
+/** The longest "Starts in"'s read of Rex's sessions waits (the list, a Send's check of a pick), as its other lists. */
+export const INBOX_REX_SESSIONS_READ_MS = 4_000;
+/** How old the last read may be before a list starts another (it still answers from the last one at once); also how long a read's "not here" stands for New message (`attachedKnown`). */
 export const INBOX_REX_FRESH_MS = 2_000;
 /** A status read longer ago than this draws no mark on an icon (stale: today's icon until the next read). */
 export const INBOX_REX_MARK_STALE_MS = 15_000;
@@ -61,6 +66,11 @@ const IDLE_CLOSE_MS = 3_000;
 const NAME_MAX = 60;
 const TERMINAL_FLAVOR = "com.superlogical.terminal.shell";
 const SESSION_ID = /^session:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+
+/** How long Rex's word on which session holds a pane stands before it is asked again (a pane can be moved). */
+const INBOX_REX_HELD_MS = 30_000;
+/** The most panes whose session is remembered. */
+const HOLDERS_KEPT = 5_000;
 
 /** What closing a pane came to (`closePane`). */
 export type InboxRexClosed = "closed" | "gone" | "refused" | "no_answer";
@@ -147,6 +157,8 @@ function sessionsKept(file: string | null) {
   };
   return {
     of: (project: string): KeptSession | null => memory[project] ?? null,
+    /** Every session the Inbox made, by project. */
+    all: (): Readonly<Record<string, KeptSession>> => memory,
     set(project: string, session: KeptSession) {
       memory = { ...memory, [project]: session };
       save();
@@ -178,6 +190,8 @@ export interface InboxRexOptions {
   showTimeoutMs?: number;
   /** How long a refused Show stays hidden (INBOX_REX_SHOW_REFUSED_MS; tests shorten it). */
   showRefusedMs?: number;
+  /** How long an idle read connection stays open (IDLE_CLOSE_MS; tests shorten it). */
+  idleCloseMs?: number;
   now?: () => number;
   /** Said in the hello. */
   version?: string;
@@ -223,7 +237,16 @@ export function inboxRaiseApp(pid: number, platform: NodeJS.Platform = process.p
  * Rex server here is another account's (named by `REX_SERVER`), and nothing was asked of it: an agent started there
  * would run as that account, with this person's folder, paths and thread name.
  */
-export type InboxRexOpened = { opened: true; session: string; window: string; block: string | null; line: string } | { opened: false; sent: boolean; refused?: true; shared?: true };
+export type InboxRexOpened = { opened: true; session: string; window: string; block: string | null; line: string } | { opened: false; sent: boolean; refused?: true; shared?: true; gone?: true };
+
+/**
+ * One Rex session New message's "Starts in" lists (`sessions`): its id and label, `inbox` when the Inbox made it (and
+ * Rex still names it so), `project` when it is the Inbox's session for the project asked about (the default place).
+ */
+export type InboxRexListedSession = { id: string; label: string; inbox: boolean; project: boolean };
+
+/** `open`'s ask. `place`: the person's pick for this one start, a session's id (`session:<uuid>`) or `new` (a new session). */
+export type InboxRexOpenRequest = { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[]; place?: string };
 
 export type InboxRex = ReturnType<typeof createInboxRex>;
 
@@ -246,6 +269,7 @@ export function createInboxRex(options: InboxRexOptions) {
   const openTimeout = options.openTimeoutMs ?? INBOX_REX_OPEN_TIMEOUT_MS;
   const showTimeout = options.showTimeoutMs ?? INBOX_REX_SHOW_TIMEOUT_MS;
   const showRefused = options.showRefusedMs ?? INBOX_REX_SHOW_REFUSED_MS;
+  const idleClose = options.idleCloseMs ?? IDLE_CLOSE_MS;
   const raiseApp = options.raiseApp ?? ((pid: number) => inboxRaiseApp(pid));
   const kept = sessionsKept(options.sessionsFile ?? null);
   const headless = options.headless === true;
@@ -298,6 +322,10 @@ export function createInboxRex(options: InboxRexOptions) {
   /** One start at a time per project: two Sends never make two sessions for it (the second waits for the first's). */
   const opening = new Map<string, Promise<unknown>>();
   let lastRead = 0;
+  /** A read has come back since the Inbox started (`attachedKnown`: before it, whether Rex is here is not known). */
+  let everRead = false;
+  /** When the last read that said something came back (a slow one says nothing): how fresh its "not here" is. */
+  let heardAt = 0;
   let lastKey = "";
   let lastHints: ReadonlyMap<string, InboxPlace> = new Map();
   let reading: Promise<void> | null = null;
@@ -325,11 +353,16 @@ export function createInboxRex(options: InboxRexOptions) {
   /** One read connection, reused while reads come, closed once idle. */
   let reader: Promise<RexConnection> | null = null;
   let idle: ReturnType<typeof setTimeout> | null = null;
+  let activeReads = 0;
+  let closed = false;
+  const clearIdle = () => {
+    if (idle) clearTimeout(idle);
+    idle = null;
+  };
   const dropReader = () => {
     const was = reader;
     reader = null;
-    if (idle) clearTimeout(idle);
-    idle = null;
+    clearIdle();
     void was?.then((c) => c.close()).catch(() => undefined);
   };
   const readConnection = (): Promise<RexConnection> => {
@@ -351,40 +384,53 @@ export function createInboxRex(options: InboxRexOptions) {
     return mine;
   };
   const keepReader = () => {
-    if (idle) clearTimeout(idle);
-    idle = setTimeout(dropReader, IDLE_CLOSE_MS);
+    if (closed || activeReads > 0 || !reader) return;
+    clearIdle();
+    idle = setTimeout(dropReader, idleClose);
     (idle as { unref?: () => void }).unref?.();
   };
 
   /** The last read that came back empty did so because Rex was slow (not because it is gone). */
   let lastLate = false;
-  /** Run `work` on the read connection within the read deadline; null on any failure (and a slow Rex is left alone a while). */
-  const read = async <T>(work: (rex: RexConnection) => Promise<T>): Promise<T | null> => {
-    lastLate = false;
-    if (sockets.length === 0) return null;
-    if (now() < quietUntil) {
+  /**
+   * Run `work` on the read connection within the read deadline; null on any failure (and a slow Rex is left alone a
+   * while). `ownMs`: a read the person asked for now ("Starts in"'s list, a Send's check of a pick), with its own
+   * deadline: never refused for an earlier slow read, and it leaves the background reads' state as it is (their slow
+   * spell, their last lateness, their connection when it is only slow).
+   */
+  const read = async <T>(work: (rex: RexConnection) => Promise<T>, ownMs?: number): Promise<T | null> => {
+    const own = ownMs !== undefined;
+    if (!own) lastLate = false;
+    if (closed || sockets.length === 0) return null;
+    if (!own && now() < quietUntil) {
       lastLate = true;
       return null;
     }
+    activeReads++;
+    clearIdle();
     let timer: ReturnType<typeof setTimeout> | null = null;
     const late = new Promise<"late">((resolve) => {
-      timer = setTimeout(() => resolve("late"), readTimeout);
+      timer = setTimeout(() => resolve("late"), ownMs ?? readTimeout);
     });
+    let succeeded = false;
     try {
       const answer = await Promise.race([readConnection().then(work), late]);
       if (answer === "late") {
+        if (own) return null;
         lastLate = true;
         quietUntil = now() + INBOX_REX_SLOW_BACKOFF_MS;
         dropReader();
         return null;
       }
-      keepReader();
+      succeeded = true;
       return answer as T;
     } catch {
       dropReader();
       return null;
     } finally {
       if (timer) clearTimeout(timer);
+      activeReads--;
+      if (succeeded || own) keepReader();
     }
   };
 
@@ -481,6 +527,41 @@ export function createInboxRex(options: InboxRexOptions) {
     return text(target.window_id) || null;
   };
 
+  /** The session Rex's answer about `block` places it in; "" when Rex has no such pane; null when it says neither. */
+  const heldIn = (result: Resolved | undefined, block: string): string | null => {
+    if (result?.status === "not_found") return "";
+    const session = result?.status === "resolved" && result.target?.block_id === block ? text(result.target.session_id) : "";
+    return SESSION_ID.test(session) ? session : null;
+  };
+  const sessionHolding = async (rex: RexConnection, block: string) => heldIn(resultsOf(await rex.call("target.resolve", { kinds: ["block"], queries: [block] }))[0], block);
+  /** Each block's session as Rex last said (`heldBy`), and the looks under way. */
+  const holders = new Map<string, { session: string | null; at: number }>();
+  const holding = new Set<string>();
+  let holdTimer: ReturnType<typeof setTimeout> | null = null;
+  const lookUpHolders = () => {
+    holdTimer = null;
+    const blocks = [...holding];
+    void read((rex) => rex.call("target.resolve", { kinds: ["block"], queries: blocks }))
+      .then((answer) => {
+        const results = answer ? resultsOf(answer) : [];
+        let moved = false;
+        blocks.forEach((block, i) => {
+          const was = holders.get(block)?.session ?? null;
+          // No answer (no Rex, a slow one): what it said last stands.
+          const next = answer ? (heldIn(results[i], block) ?? was) || null : was;
+          holders.delete(block);
+          holders.set(block, { session: next, at: now() });
+          if (next !== was) moved = true;
+        });
+        for (const block of holders.keys()) {
+          if (holders.size <= HOLDERS_KEPT) break;
+          holders.delete(block);
+        }
+        if (moved) changed();
+      })
+      .finally(() => blocks.forEach((block) => holding.delete(block)));
+  };
+
   /** One read: the hinted places Rex confirms, with names, and the app attached here. */
   const readNow = async (hints: ReadonlyMap<string, InboxPlace>) => {
     const found = await read(async (rex) => {
@@ -519,6 +600,11 @@ export function createInboxRex(options: InboxRexOptions) {
     });
     const at = now();
     lastRead = at;
+    // A slow read (over its deadline) says nothing either way: not known yet if it is the first.
+    if (found || !lastLate) {
+      everRead = true;
+      heardAt = at;
+    }
     let moved = false;
     if (!found && lastLate) {
       // A slow Rex (one read over its deadline): what it said last stands until it is stale, so one slow answer
@@ -575,7 +661,7 @@ export function createInboxRex(options: InboxRexOptions) {
   };
 
   /** `open`'s work, one project at a time. */
-  const openNow = async (request: { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[] }): Promise<InboxRexOpened> => {
+  const openNow = async (request: InboxRexOpenRequest): Promise<InboxRexOpened> => {
     const project = cleanName(request.project).slice(0, 128) || "Plannotator";
     const tab = cleanName(request.tab).slice(0, 128);
     let sent = false;
@@ -601,7 +687,23 @@ export function createInboxRex(options: InboxRexOptions) {
       const keptOne = kept.of(request.projectKey);
       let own: string | null = null;
       let ownLabel = project;
-      if (keptOne) {
+      // The session the person picked for this message ("Starts in"), theirs too, while Rex still has it. Gone by now:
+      // nothing opens (`gone`), never the Inbox's own session or a new one in its place. `new`: a session of its own
+      // for this one start, never kept.
+      const picked = request.place && SESSION_ID.test(request.place) ? request.place : null;
+      if (picked) {
+        let resolved: Record<string, unknown>;
+        try {
+          resolved = await within(openTimeout, rex.call("target.resolve", { kinds: ["session"], queries: [picked] }));
+        } catch (error) {
+          return refusedBy(error);
+        }
+        const result = resultsOf(resolved)[0];
+        if (result?.status !== "resolved" || result.target?.session_id !== picked) return { opened: false, sent: false, gone: true };
+        own = picked;
+        ownLabel = cleanName(result.target?.label) || project;
+      }
+      if (!own && keptOne && request.place !== "new") {
         let resolved: Record<string, unknown>;
         try {
           resolved = await within(openTimeout, rex.call("target.resolve", { kinds: ["session"], queries: [keptOne.id] }));
@@ -645,7 +747,7 @@ export function createInboxRex(options: InboxRexOptions) {
         const first = (made.initial_windows as { window_id?: unknown; block_ids?: unknown }[] | undefined)?.[0];
         window = text(first?.window_id);
         block = firstBlock(first?.block_ids);
-        if (SESSION_ID.test(session)) kept.set(request.projectKey, { id: session, label: project });
+        if (SESSION_ID.test(session) && request.place !== "new") kept.set(request.projectKey, { id: session, label: project });
       }
       if (!session || !window) return { opened: false, sent: true };
       return { opened: true, session, window, block, line: inboxRexLine(ownLabel, tab) };
@@ -717,6 +819,20 @@ export function createInboxRex(options: InboxRexOptions) {
     },
 
     /**
+     * Rex is here as the last read said, starting no read: New message's "Starts in" (the launch block), so opening
+     * New message never contacts Rex; Settings → Agents' read and the watches keep it current. null: not known (a Send
+     * in Rex then tries Rex, as the setting does): no read has come back since the Inbox started, or the last one said
+     * "not here" longer ago than INBOX_REX_FRESH_MS (Rex's app may have been opened since, and nothing read it again).
+     * A "here" stays true however old: a Send in Rex tries Rex either way (and falls back if it is gone), so Rex is
+     * never shown as not on this computer on an old read.
+     */
+    attachedKnown(): boolean | null {
+      if (!everRead) return null;
+      if (rexHere()) return true;
+      return now() - heardAt < INBOX_REX_FRESH_MS ? false : null;
+    },
+
+    /**
      * The same, for this computer's Settings → Agents: a read older than a couple of seconds is made again first and
      * waited for (bounded by the read timeout), so the first answer after the Inbox starts is right, not the empty one.
      */
@@ -729,6 +845,50 @@ export function createInboxRex(options: InboxRexOptions) {
     /** The Rex server the last read reached is another account's (`rexShared`): Settings says so after `appAttachedNow`. */
     shared(): boolean {
       return rexShared();
+    },
+
+    /**
+     * New message's "Starts in" list of sessions (approval "starts-in-places"): every Rex session, the person's own
+     * too, asked only when the person opens that list. Rex's answer to `session.attach_all` (the call every read
+     * connection makes), or to `session.list` when Rex refuses that call (an older Rex) or its answer names no
+     * `session:<uuid>` session (its reply's shape was never seen from a real Rex: no `sessions`, another shape, or an
+     * empty one), a read of its own within `timeoutMs` (never refused for the background reads' slow spell). An empty
+     * `sessions` in either answer, with no sessions in the other, is Rex saying it has none. Null when Rex isn't here,
+     * is another account's, didn't answer in time, or gave a `sessions` list in neither answer.
+     */
+    async sessions(projectKey: string, timeoutMs: number = INBOX_REX_SESSIONS_READ_MS): Promise<InboxRexListedSession[] | null> {
+      if (socketPath() !== null && !socketOwn()) return null;
+      // A reply's sessions; null when it has no `sessions` list, or one whose every entry lacks a `session:<uuid>` id.
+      const listOf = (answer: Record<string, unknown>): InboxRexListedSession[] | null => {
+        if (!Array.isArray(answer.sessions)) return null;
+        const made = Object.values(kept.all());
+        const mine = kept.of(projectKey);
+        const all = answer.sessions as ({ session_id?: unknown; label?: unknown } | null)[];
+        const listed = all.flatMap((one) => {
+          const id = text(one?.session_id);
+          if (!SESSION_ID.test(id)) return [];
+          const label = text(one?.label);
+          return [{ id, label: cleanName(label), inbox: made.some((k) => k.id === id && k.label === label), project: !!mine && mine.id === id && mine.label === label }];
+        });
+        return listed.length > 0 || all.length === 0 ? listed : null;
+      };
+      return await read(async (rex) => {
+        let attached: InboxRexListedSession[] | null = null;
+        try {
+          attached = listOf(await rex.call("session.attach_all", { event_scope: "session" }));
+          if (attached && attached.length > 0) return attached;
+        } catch (error) {
+          if (!(error instanceof RexCallError)) throw error;
+        }
+        let listed: InboxRexListedSession[] | null = null;
+        try {
+          listed = listOf(await rex.call("session.list", {}));
+        } catch (error) {
+          if (!(error instanceof RexCallError)) throw error;
+        }
+        // session.list's answer when it gave a list (sessions, or none); else attach_all's empty one; else unread.
+        return listed ?? attached;
+      }, timeoutMs);
     },
 
     /**
@@ -773,6 +933,58 @@ export function createInboxRex(options: InboxRexOptions) {
       return closed ?? "no_answer";
     },
 
+    /**
+     * The Rex session that holds `block` now, as Rex last said: a pane said by its block alone (Rex 0.1 gives its
+     * programs no session id). Null until it has answered, and when it has no such pane; an unknown or old answer
+     * starts the next look, never waited on.
+     */
+    heldBy(block: string): string | null {
+      const known = holders.get(block);
+      if (!holding.has(block) && (!known || now() - known.at >= INBOX_REX_HELD_MS)) {
+        holding.add(block);
+        // One call for every pane asked about in this pass, however many there are.
+        if (!holdTimer) holdTimer = setTimeout(lookUpHolders, 0);
+      }
+      return known?.session ?? null;
+    },
+
+    /**
+     * A pane as Rex sees it now, for a coordinator's `close` (inbox-agent-close.ts): its session, whether it is the
+     * focused pane of its session's active tab while one of this person's Rex apps is attached to that session (what
+     * they type there goes to it), and the processes in it (ids only; its contents are never read). "gone": Rex has no
+     * such pane. Null: no answer.
+     */
+    async paneNow(block: string): Promise<(InboxPaneNow & { session: string }) | "gone" | null> {
+      return act(showTimeout, (rex) =>
+        within(
+          showTimeout,
+          (async () => {
+            await reachAll(rex);
+            const session = await sessionHolding(rex, block);
+            if (session === null) return null;
+            if (!session) return "gone" as const;
+            const answer = await rex.call("session.view", { session_id: session });
+            const view = (answer.view && typeof answer.view === "object" ? answer.view : answer) as { active_window_id?: unknown; windows?: unknown };
+            const active = (Array.isArray(view.windows) ? (view.windows as Record<string, unknown>[]) : []).find((w) => w?.window_id === view.active_window_id);
+            const focused = !!active && active.focused_block_id === block;
+            const clients = focused ? await rex.call("client.list", { kinds: ["app"] }) : {};
+            const apps = Array.isArray(clients.clients) ? (clients.clients as Record<string, unknown>[]) : [];
+            // An older server names no sessions on a client: any app attached counts.
+            const inFront = apps.some((app) => (app.connection_state === undefined || app.connection_state === "connected") && (!Array.isArray(app.session_ids) || app.session_ids.includes(session)));
+            const ran = await rex.call("block.method", { session_id: session, block_id: block, method: "process" });
+            const pidIn = (value: unknown) => {
+              const pid = (value as { pid?: unknown } | null | undefined)?.pid;
+              return typeof pid === "number" && Number.isInteger(pid) && pid > 1 ? [pid] : [];
+            };
+            const root = pidIn(ran.child)[0] ?? null;
+            const pids = [...new Set([...pidIn(ran.child), ...(Array.isArray(ran.ancestors) ? ran.ancestors.flatMap(pidIn) : []), ...pidIn(ran.foreground)])];
+            const status = inboxRexStatusOf(await rex.call("block.method", { session_id: session, block_id: block, method: "program_status" }).catch(() => null))?.state;
+            return { session, inFront: focused && inFront, status: status === "working" || status === "blocked" ? status : status === "idle" || status === "done" ? "idle" : null, pids, root };
+          })(),
+        ),
+      );
+    },
+
     /** What the list's Rex part depends on (the delivery watch says `agents` when it moves). */
     version: () => version,
 
@@ -787,7 +999,7 @@ export function createInboxRex(options: InboxRexOptions) {
      * with `pathPrepend` first on its PATH. Rex's app is never moved to it (no select, `focus: false`). `sent: true`
      * on a failure means the tab may exist: the caller opens nothing else; `refused`: Rex said no and made nothing.
      */
-    async open(request: { project: string; projectKey: string; tab: string; command: string; pathPrepend?: readonly string[] }): Promise<InboxRexOpened> {
+    async open(request: InboxRexOpenRequest): Promise<InboxRexOpened> {
       // One at a time per project: a second Send waits, then finds the session the first made.
       const before = opening.get(request.projectKey) ?? Promise.resolve();
       const mine = before.then(() => openNow(request));
@@ -858,6 +1070,8 @@ export function createInboxRex(options: InboxRexOptions) {
 
     /** Close what is open (the Inbox stops). */
     close(): void {
+      closed = true;
+      if (holdTimer) clearTimeout(holdTimer);
       dropReader();
       if (showBack) clearTimeout(showBack);
     },

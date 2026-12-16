@@ -1,3 +1,4 @@
+import { withBlankContextPrefixes } from '@plannotator/core/diff-files';
 import type { SelectedLineRange } from '@plannotator/ui/types';
 
 const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
@@ -23,7 +24,8 @@ export function openInLineForDiff(
   let newLine = 0;
   let inHunk = false;
   let firstChange: number | undefined;
-  for (const text of patch.split('\n')) {
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  for (const text of withBlankContextPrefixes(patch).split('\n')) {
     const header = HUNK_HEADER.exec(text);
     if (header) {
       oldLine = Number(header[1]);

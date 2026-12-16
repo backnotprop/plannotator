@@ -129,7 +129,12 @@ test("a phone: the thread's PRs open as a sheet that floats as the thread's ⋯ 
     const sheet = page.locator('[data-pr-popover]');
     await expect(sheet).toHaveAttribute('data-sheet', '');
     const pulls = await sheet.evaluate(placeOf);
+    // The row's Add a PR puts the Add field in its place.
+    await page.locator('[data-pr-popover] [data-pr-act-add]').tap();
     const field = (await page.locator('[data-pr-add-input]').boundingBox())!;
+    const addButton = (await page.locator('[data-pr-popover] [data-pr-add]').boundingBox())!;
+    const closeButton = (await page.locator('[data-pr-popover] [data-pr-add-close]').boundingBox())!;
+    const sheetBox = (await sheet.boundingBox())!;
     // A tap on the scrim closes it.
     await page.locator('[data-pr-scrim]').tap({ position: { x: 20, y: 20 } });
     await expect(sheet).toHaveCount(0);
@@ -150,8 +155,16 @@ test("a phone: the thread's PRs open as a sheet that floats as the thread's ⋯ 
     // Every corner rounded, as the ⋯ sheet's.
     expect(pulls.corners, seen).toEqual(more.corners);
     expect(pulls.corners[2], seen).not.toBe('0px');
-    // The Add field has the row's width beside Add.
-    expect(field.width, seen).toBeGreaterThan(viewport.width * 0.65);
+    // The Add field takes the row's whole width beside Add and its × (back to the row): from the sheet's 14 px edge to
+    // Add, with Add and × after it and the × ending on the other 14 px edge, nothing past the sheet. And it stays the
+    // row's widest part, more than half the screen.
+    const boxes = JSON.stringify({ seen, sheetBox, field, addButton, closeButton });
+    expect(Math.round(field.x - sheetBox.x), boxes).toBe(14);
+    expect(addButton.x, boxes).toBeGreaterThan(field.x + field.width);
+    expect(addButton.x - (field.x + field.width), boxes).toBeLessThan(10);
+    expect(closeButton.x, boxes).toBeGreaterThan(addButton.x + addButton.width);
+    expect(Math.round(sheetBox.x + sheetBox.width - (closeButton.x + closeButton.width)), boxes).toBe(14);
+    expect(field.width, boxes).toBeGreaterThan(viewport.width * 0.5);
     await page.context().close();
   }
 });

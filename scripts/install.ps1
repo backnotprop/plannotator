@@ -15,12 +15,16 @@ param(
     # the review UI offers a one-click install). Mirrors install.sh's
     # --with-call-flow.
     [switch]$WithCallFlow,
+    # Ignored for compatibility with older install scripts.
+    [Alias("SkipAgentTerminalInstall", "WithAgentTerminal", "WithoutAgentTerminal")]
+    [switch]$SkipAgentTerminal,
     [switch]$SkipCodex,
     [switch]$SkipGemini,
     [switch]$SkipKiro,
     [switch]$SkipVibe,
     [switch]$SkipOpencode,
     [switch]$SkipQwen,
+    [switch]$SkipZcode,
     # Same shape as the per-agent switches, but scoped to the skills/slash
     # command sparse checkout rather than one agent's home: -SkipSkills turns
     # the whole fetch into a no-op for every scope it writes (Claude,
@@ -51,15 +55,17 @@ if ($Minimal -and $NoMinimal) {
 }
 
 # Binary-only mode. Installs just the plannotator binary and no persistent state
-# elsewhere - no CallDiff or agent-terminal runtime, skills, hooks, or per-agent
+# elsewhere - no CallDiff runtime, skills, hooks, or per-agent
 # config. Precedence: -Minimal / -NoMinimal switch > PLANNOTATOR_MINIMAL env var
 # > default (off). Mirrors install.sh's --minimal / --no-minimal.
-$minimal = $false
+# Not named $minimal: PowerShell variable names ignore case, so that is the
+# -Minimal switch itself and assigning it would discard the switch.
+$minimalResolved = $false
 if ($env:PLANNOTATOR_MINIMAL -match '^(1|true|yes)$') {
-    $minimal = $true
+    $minimalResolved = $true
 }
-if ($Minimal) { $minimal = $true }
-if ($NoMinimal) { $minimal = $false }
+if ($Minimal) { $minimalResolved = $true }
+if ($NoMinimal) { $minimalResolved = $false }
 
 $repo = "backnotprop/plannotator"
 $installDir = "$env:LOCALAPPDATA\plannotator"
@@ -114,19 +120,6 @@ if ($hostArch -eq "ARM64") {
 $platform = "win32-$arch"
 $binaryName = "plannotator-$platform.exe"
 
-# Clean up old install locations that may take precedence in PATH
-$oldLocations = @(
-    "$env:USERPROFILE\.local\bin\plannotator.exe",
-    "$env:USERPROFILE\.local\bin\plannotator"
-)
-
-foreach ($oldPath in $oldLocations) {
-    if (Test-Path $oldPath) {
-        Write-Host "Removing old installation at $oldPath..."
-        Remove-Item -Force $oldPath -ErrorAction SilentlyContinue
-    }
-}
-
 if ($Version -eq "latest") {
     Write-Host "Fetching latest version..."
 
@@ -170,7 +163,7 @@ if ($Version -eq "latest") {
                 $apiError = "Failed to fetch latest version: $($_.Exception.Message)"
             }
         } else {
-            $apiError = "Failed to fetch latest version: $($_.Exception.Message) (if this is HTTP 403, the GitHub API may be rate-limiting your IP; see https://github.com/backnotprop/plannotator/issues/1156)"
+            $apiError = "Failed to fetch latest version: $($_.Exception.Message) (if this is HTTP 403, the GitHub API may be rate-limiting your IP), see https://github.com/backnotprop/plannotator/issues/1156"
         }
     }
     # Drop the local token copies; GITHUB_TOKEN / GH_TOKEN themselves remain
@@ -280,6 +273,7 @@ function Write-InstallFlags {
     if ($SkipVibe) { $ids += "skip-vibe" }
     if ($SkipOpencode) { $ids += "skip-opencode" }
     if ($SkipQwen) { $ids += "skip-qwen" }
+    if ($SkipZcode) { $ids += "skip-zcode" }
     if ($SkipSkills) { $ids += "skip-skills" }
     if ($SkipClaudePlugin) { $ids += "skip-claude-plugin" }
     $quoted = ($ids | ForEach-Object { '"' + $_ + '"' }) -join ","
@@ -291,23 +285,6 @@ function Write-InstallFlags {
         Move-Item -Force -LiteralPath $tmp -Destination $path -ErrorAction Stop
     } catch {
         Remove-Item -Force -LiteralPath $tmp -ErrorAction SilentlyContinue
-    }
-}
-
-function Install-AgentTerminalRuntime {
-    if ($env:PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL -match '^(1|true|yes)$') {
-        Write-Host "Skipping agent terminal runtime install (PLANNOTATOR_SKIP_AGENT_TERMINAL_INSTALL is set)"
-        return
-    }
-
-    $plannotatorPath = Join-Path $installDir "plannotator.exe"
-    try {
-        & $plannotatorPath install-runtime agent-terminal
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "Skipping agent terminal runtime install (plannotator install-runtime failed)"
-        }
-    } catch {
-        Write-Host "Skipping agent terminal runtime install ($($_.Exception.Message))"
     }
 }
 
@@ -388,6 +365,7 @@ $skipKiroResolved = $false;   $skipKiroSource = ""
 $skipVibeResolved = $false;   $skipVibeSource = ""
 $skipOpencodeResolved = $false; $skipOpencodeSource = ""
 $skipQwenResolved = $false; $skipQwenSource = ""
+$skipZcodeResolved = $false; $skipZcodeSource = ""
 # skipInstall.skills is not an agent - it opts out of the skills/slash-command
 # checkout for every scope at once - but it shares the same three layers.
 $skipSkillsResolved = $false; $skipSkillsSource = ""
@@ -411,6 +389,9 @@ if ($cfg -and $cfg.skipInstall) {
     }
     if ($cfg.skipInstall.qwen -is [bool] -and $cfg.skipInstall.qwen) {
         $skipQwenResolved = $true; $skipQwenSource = "config skipInstall.qwen"
+    }
+    if ($cfg.skipInstall.zcode -is [bool] -and $cfg.skipInstall.zcode) {
+        $skipZcodeResolved = $true; $skipZcodeSource = "config skipInstall.zcode"
     }
     if ($cfg.skipInstall.skills -is [bool] -and $cfg.skipInstall.skills) {
         $skipSkillsResolved = $true; $skipSkillsSource = "config skipInstall.skills"
@@ -449,6 +430,11 @@ if ($env:PLANNOTATOR_SKIP_QWEN_INSTALL -match '^(1|true|yes)$') {
 } elseif ($env:PLANNOTATOR_SKIP_QWEN_INSTALL -match '^(0|false|no)$') {
     $skipQwenResolved = $false; $skipQwenSource = ""
 }
+if ($env:PLANNOTATOR_SKIP_ZCODE_INSTALL -match '^(1|true|yes)$') {
+    $skipZcodeResolved = $true; $skipZcodeSource = "PLANNOTATOR_SKIP_ZCODE_INSTALL"
+} elseif ($env:PLANNOTATOR_SKIP_ZCODE_INSTALL -match '^(0|false|no)$') {
+    $skipZcodeResolved = $false; $skipZcodeSource = ""
+}
 if ($env:PLANNOTATOR_SKIP_SKILLS_INSTALL -match '^(1|true|yes)$') {
     $skipSkillsResolved = $true; $skipSkillsSource = "PLANNOTATOR_SKIP_SKILLS_INSTALL"
 } elseif ($env:PLANNOTATOR_SKIP_SKILLS_INSTALL -match '^(0|false|no)$') {
@@ -465,6 +451,7 @@ if ($SkipKiro)   { $skipKiroResolved = $true;   $skipKiroSource = "-SkipKiro" }
 if ($SkipVibe)   { $skipVibeResolved = $true;   $skipVibeSource = "-SkipVibe" }
 if ($SkipOpencode) { $skipOpencodeResolved = $true; $skipOpencodeSource = "-SkipOpencode" }
 if ($SkipQwen) { $skipQwenResolved = $true; $skipQwenSource = "-SkipQwen" }
+if ($SkipZcode) { $skipZcodeResolved = $true; $skipZcodeSource = "-SkipZcode" }
 if ($SkipSkills) { $skipSkillsResolved = $true; $skipSkillsSource = "-SkipSkills" }
 if ($SkipClaudePlugin) { $skipClaudePluginResolved = $true; $skipClaudePluginSource = "-SkipClaudePlugin" }
 
@@ -895,13 +882,26 @@ Get-ChildItem -Path $installDir -Filter "plannotator.exe.old*" -File -ErrorActio
     Where-Object { $_.Name -match '^plannotator\.exe\.old(-[0-9a-f]{32})?$' } |
     ForEach-Object { Remove-Item -Force $_.FullName -ErrorAction SilentlyContinue }
 $asideExe = $null
+$asideFailed = $false
 if (Test-Path $targetExe) {
     $asideExe = "$targetExe.old"
     if (Test-Path $asideExe) { $asideExe = "$targetExe.old-$([System.Guid]::NewGuid().ToString('N'))" }
-    try {
-        Move-Item -Force $targetExe $asideExe -ErrorAction Stop
-    } catch {
-        $asideExe = $null
+    # Another program (antivirus, an indexer) can hold the exe for a moment and
+    # make the rename fail: retry with a short backoff, about 2 s in all, the
+    # same as the app's own config writes.
+    $asideDelaysMs = @(10, 20, 40, 80, 160, 320, 500, 500, 500)
+    for ($asideTry = 0; ; $asideTry++) {
+        try {
+            Move-Item -Force $targetExe $asideExe -ErrorAction Stop
+            break
+        } catch {
+            if ($asideTry -ge $asideDelaysMs.Count) {
+                $asideExe = $null
+                $asideFailed = $true
+                break
+            }
+            Start-Sleep -Milliseconds $asideDelaysMs[$asideTry]
+        }
     }
 }
 try {
@@ -911,9 +911,26 @@ try {
         Move-Item -Force $asideExe $targetExe -ErrorAction SilentlyContinue
     }
     Remove-Item -Force $tmpFile -ErrorAction SilentlyContinue
+    if ($asideFailed) {
+        throw "Could not replace $targetExe ($($_.Exception.Message)). Close other Plannotator windows or wait a moment and run the update again."
+    }
     throw
 }
 if ($asideExe) { Remove-Item -Force $asideExe -ErrorAction SilentlyContinue }
+
+# Clean up old install locations that may take precedence in PATH. Only now that the
+# new binary is in place: a download that fails leaves the old one working.
+$oldLocations = @(
+    "$env:USERPROFILE\.local\bin\plannotator.exe",
+    "$env:USERPROFILE\.local\bin\plannotator"
+)
+
+foreach ($oldPath in $oldLocations) {
+    if (Test-Path $oldPath) {
+        Write-Host "Removing old installation at $oldPath..."
+        Remove-Item -Force $oldPath -ErrorAction SilentlyContinue
+    }
+}
 
 Write-Host ""
 Write-Host "plannotator $latestTag installed to $installDir\plannotator.exe"
@@ -923,7 +940,7 @@ Write-Host "plannotator $latestTag installed to $installDir\plannotator.exe"
 # print_path_advice).
 function Show-PathAdvice {
     $userPath = [Environment]::GetEnvironmentVariable("Path", "User")
-    if ($userPath -notlike "*$installDir*") {
+    if (($userPath -split ';' | ForEach-Object { $_.Trim().TrimEnd('\') }) -notcontains $installDir) {
         Write-Host ""
         Write-Host "$installDir is not in your PATH. Adding it..."
         [Environment]::SetEnvironmentVariable("Path", "$userPath;$installDir", "User")
@@ -933,13 +950,22 @@ function Show-PathAdvice {
     Write-Host "To uninstall later: plannotator uninstall"
 }
 
-# Binary-only mode stops here (see the $minimal resolution near the top): the
+# Retire only the old downloaded runtime after the binary swap. Leave links alone.
+try {
+    $vendor = Get-Item -LiteralPath (Join-Path $configDir "vendor") -Force -ErrorAction Stop
+    $oldRuntime = Get-Item -LiteralPath (Join-Path $vendor.FullName "agent-terminal") -Force -ErrorAction Stop
+    if ($oldRuntime.PSIsContainer -and -not (($vendor.Attributes -bor $oldRuntime.Attributes) -band [IO.FileAttributes]::ReparsePoint)) {
+        [IO.Directory]::Delete($oldRuntime.FullName, $true)
+    }
+} catch { }
+
+# Binary-only mode stops here (see the $minimalResolved resolution near the top): the
 # binary is installed, so add it to PATH and exit before any sidecar download,
-# agent integration, skill checkout, config write, or cleanup runs. Only the
+# agent integration, skill checkout, or config write. Only the
 # binary, its PATH entry, and install-flags.json (Write-InstallFlags, so a
-# later auto-update stays binary-only) are added - none of the CallDiff, agent-terminal
-# runtime, or per-agent skills, hooks, or config.
-if ($minimal) {
+# later auto-update stays binary-only) are added - no CallDiff runtime
+# or per-agent skills, hooks, or config.
+if ($minimalResolved) {
     Write-InstallFlags
     Show-PathAdvice
     Write-Host ""
@@ -948,7 +974,6 @@ if ($minimal) {
     exit 0
 }
 
-Install-AgentTerminalRuntime
 Install-CallFlowRuntime
 
 Show-PathAdvice
@@ -1008,13 +1033,19 @@ try { Repair-LegacyPluginHooks -Clone $pluginMarketplaceDir } catch { }
 # Claude Code's plugin registry (<claude config>\plugins\installed_plugins.json,
 # at user scope), run the two commands this script used to only print. Runs
 # after the repair above, so a repaired clone is what gets copied. It never
-# installs the plugin, never touches another marketplace or plugin, never
+# installs the plugin, never touches another marketplace or plugin (apart
+# from the companion plannotator-run, below), never
 # prompts (stdin is a pipe closed at once), and never fails the install: each command
 # is time-bounded and a failure prints the manual commands. Opt out with
 # -SkipClaudePlugin, PLANNOTATOR_SKIP_CLAUDE_PLUGIN_UPDATE=1 or
 # skipInstall.claudePlugin; -Minimal exits before this. Same steps as
 # install.sh and install.cmd (keep the three in step).
 $claudePluginId = "plannotator@plannotator"
+# The companion plugin (apps/hook-run): installed, then kept updated, next to
+# the plugin above, only on Claude Code 2.1.326 or later, because Claude Code
+# before 2.1.326 refuses the companion's hook. Never removed on an older one.
+$claudeRunPluginId = "plannotator-run@plannotator"
+$claudeRunPluginMinClaude = "2.1.326"
 $claudePluginRegistry = if ($env:CLAUDE_CONFIG_DIR) { "$env:CLAUDE_CONFIG_DIR\plugins\installed_plugins.json" } else { "$env:USERPROFILE\.claude\plugins\installed_plugins.json" }
 # none | manual (installed, no claude CLI) | skipped | updated | current | failed
 # | no-marketplace (the plannotator marketplace is gone; re-add it)
@@ -1023,19 +1054,124 @@ $claudePluginVersion = ""
 # The installed plugin's version before this run (for Show-ClaudePluginReloadAlert).
 $claudePluginFromVersion = ""
 
-# The user-scope install record for plannotator@plannotator, or $null. A record
+# The user-scope install record for plannotator@plannotator (or the plugin id
+# in -Id), or $null. A record
 # without a scope (the v1 registry) counts as the user install; a project- or
 # local-scope-only install is left alone (the update below targets
 # --scope user).
 function Get-ClaudePluginUserRecord {
+    param([string]$Id = $claudePluginId)
     if (-not (Test-Path -LiteralPath $claudePluginRegistry -PathType Leaf)) { return $null }
     try {
         $registry = Get-Content -LiteralPath $claudePluginRegistry -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
     } catch { return $null }
     if ($null -eq $registry -or $null -eq $registry.plugins) { return $null }
-    $entry = $registry.plugins.$claudePluginId
+    $entry = $registry.plugins.$Id
     if ($null -eq $entry) { return $null }
     return @($entry) | Where-Object { $null -ne $_ -and ((-not $_.scope) -or ($_.scope -eq "user")) } | Select-Object -First 1
+}
+
+# The person turned the plugin off: `claude plugin disable` writes
+# "plannotator@plannotator": false under enabledPlugins in Claude Code's user
+# settings (beside the plugins folder). Unreadable reads as not disabled.
+function Test-ClaudePluginDisabled {
+    try {
+        $settingsPath = Join-Path (Split-Path -Parent (Split-Path -Parent $claudePluginRegistry)) "settings.json"
+        if (-not (Test-Path -LiteralPath $settingsPath -PathType Leaf)) { return $false }
+        $settings = Get-Content -LiteralPath $settingsPath -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+        return ($null -ne $settings -and $null -ne $settings.enabledPlugins -and $settings.enabledPlugins.$claudePluginId -eq $false)
+    } catch { return $false }
+}
+
+# The record the daily check keeps (packages/server/claude-run-companion.ts,
+# in the data dir). The companion is installed once per Claude Code config
+# folder, so companionSeenIn has one entry per folder (Get-ClaudeConfigFolderKey):
+# {"seen":true,"mainInstalledAt":"<the main plugin's installedAt>"}, written
+# once the companion was installed by Plannotator or found installed there.
+# Absent now, with this folder's entry from this same install of the main
+# plugin, means the person removed it, and it stays removed. No entry (another
+# folder, an older record), a main plugin installed again since (Claude Code
+# sets installedAt anew; an update keeps it), or an unreadable record: never
+# installed here.
+function Get-ClaudeRunPluginMarker {
+    try {
+        $path = Join-Path $configDir "claude-run-companion.json"
+        if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { return $null }
+        return Get-Content -LiteralPath $path -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop
+    } catch { return $null }
+}
+
+# An installedAt as Claude Code wrote it (2026-11-30T18:48:02.407Z), or "".
+# PowerShell 7's ConvertFrom-Json reads such a string as a [datetime]: it is
+# written back in the same form (UTC, milliseconds, Z), so it compares equal.
+function Get-ClaudeInstalledAtText {
+    param($Value)
+    if ($Value -is [datetime]) {
+        if ($Value.Kind -eq [DateTimeKind]::Unspecified) { $Value = [datetime]::SpecifyKind($Value, [DateTimeKind]::Utc) }
+        return $Value.ToUniversalTime().ToString('yyyy-MM-dd\THH:mm:ss.fff\Z', [System.Globalization.CultureInfo]::InvariantCulture)
+    }
+    if ($Value -is [string]) { return $Value }
+    return ""
+}
+
+# Claude Code's config folder (beside the plugins folder) as the daily check
+# keys it in that record: its full path, a link to it followed, lower case on
+# Windows.
+function Get-ClaudeConfigFolderKey {
+    $folder = Split-Path -Parent (Split-Path -Parent $claudePluginRegistry)
+    try {
+        $folder = [System.IO.Path]::GetFullPath($folder)
+        $item = Get-Item -LiteralPath $folder -Force -ErrorAction Stop
+        $target = @($item.Target)[0]
+        if ($item.LinkType -and $target) { $folder = [System.IO.Path]::GetFullPath([System.IO.Path]::Combine((Split-Path -Parent $folder), [string]$target)) }
+    } catch { }
+    $folder = $folder.TrimEnd('\', '/')
+    if ([System.IO.Path]::DirectorySeparatorChar -eq '\') { $folder = $folder.ToLowerInvariant() }
+    return $folder
+}
+
+# That record has this folder's entry, written beside this same install of
+# the main plugin (its installedAt now). Anything else reads as never seen here.
+function Test-ClaudeRunPluginSeenHere {
+    try {
+        $installedAt = Get-ClaudeInstalledAtText (Get-ClaudePluginUserRecord).installedAt
+        $marker = Get-ClaudeRunPluginMarker
+        if (-not $installedAt -or $null -eq $marker) { return $false }
+        $key = Get-ClaudeConfigFolderKey
+        foreach ($entry in @($marker.companionSeenIn.PSObject.Properties)) {
+            if ($entry -and $entry.Name -ceq $key -and $entry.Value.seen -is [bool] -and $entry.Value.seen -and (Get-ClaudeInstalledAtText $entry.Value.mainInstalledAt) -ceq $installedAt) { return $true }
+        }
+    } catch { }
+    return $false
+}
+
+# Note in that record that the companion is installed in this folder, keeping
+# the daily check's checkedAt and the other folders' entries. Written whole to
+# a temp file and moved (the temp file removed if that fails); never fails.
+function Set-ClaudeRunPluginSeen {
+    $temp = $null
+    try {
+        $installedAt = Get-ClaudeInstalledAtText (Get-ClaudePluginUserRecord).installedAt
+        if (-not $installedAt) { return }
+        $key = Get-ClaudeConfigFolderKey
+        $marker = Get-ClaudeRunPluginMarker
+        $record = [ordered]@{}
+        if ($null -ne $marker -and $marker.checkedAt -is [ValueType]) { $record.checkedAt = [long]$marker.checkedAt }
+        $seenIn = [ordered]@{}
+        foreach ($entry in @($marker.companionSeenIn.PSObject.Properties)) {
+            $at = Get-ClaudeInstalledAtText $entry.Value.mainInstalledAt
+            if ($entry -and $entry.Name -ne $key -and $entry.Value.seen -is [bool] -and $entry.Value.seen -and $at) { $seenIn[$entry.Name] = [ordered]@{ seen = $true; mainInstalledAt = $at } }
+        }
+        $seenIn[$key] = [ordered]@{ seen = $true; mainInstalledAt = $installedAt }
+        $record.companionSeenIn = $seenIn
+        $null = New-Item -ItemType Directory -Force -Path $configDir -ErrorAction Stop
+        $path = Join-Path $configDir "claude-run-companion.json"
+        $temp = "$path.tmp.$PID"
+        Set-Content -LiteralPath $temp -Value (ConvertTo-Json -InputObject $record -Compress -Depth 5) -ErrorAction Stop
+        Move-Item -LiteralPath $temp -Destination $path -Force -ErrorAction Stop
+    } catch {
+        if ($temp) { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 function Get-ClaudePluginFingerprint {
@@ -1049,9 +1185,11 @@ function Get-ClaudePluginFingerprint {
 # -RedirectStandardInput copies a file into the pipe after the start and throws
 # "Broken pipe" when claude exits first): stdin is a pipe closed right away in
 # its own try/catch, so a claude that exits before that is not an error, and
-# only a failing start is reported as "could not run claude".
+# only a failing start is reported as "could not run claude". With
+# -KeepOutput, a successful run's stdout is left in $script:claudeOutput.
 function Invoke-ClaudeWithTimeLimit {
-    param([string]$ClaudePath, [string[]]$Arguments, [int]$Seconds)
+    param([string]$ClaudePath, [string[]]$Arguments, [int]$Seconds, [switch]$KeepOutput)
+    $script:claudeOutput = ""
     $info = New-Object System.Diagnostics.ProcessStartInfo
     $info.FileName = $ClaudePath
     $info.Arguments = ($Arguments -join " ")
@@ -1075,7 +1213,10 @@ function Invoke-ClaudeWithTimeLimit {
         return "timed out after ${Seconds}s"
     }
     $p.WaitForExit()
-    if ($p.ExitCode -eq 0) { return "" }
+    if ($p.ExitCode -eq 0) {
+        if ($KeepOutput) { try { if ($outTask.Wait(5000)) { $script:claudeOutput = [string]$outTask.Result } } catch { } }
+        return ""
+    }
     # A process claude left behind may keep a pipe open; never wait long.
     $texts = @()
     foreach ($task in @($errTask, $outTask)) {
@@ -1179,6 +1320,47 @@ function Update-ClaudePluginIfInstalled {
         Write-ClaudePluginManualUpdate
         return
     }
+    # The companion plugin, after both commands above and before the result
+    # line, only when one local `claude --version` has a line
+    # `<x.y.z> (Claude Code)` at 2.1.326 or later (anything else is an unknown
+    # version and does nothing), and only while the person has not disabled
+    # the plugin. Installed unless the record says Plannotator installed or
+    # saw it in this config folder beside this same install of the main plugin
+    # (then the person removed it, and it stays removed); updated when it is
+    # there. It is silent: nothing is printed for it, whatever happens,
+    # and it never changes the result below. `--version` gets its own short
+    # limit (20 s; PLANNOTATOR_CLAUDE_VERSION_TIMEOUT, an internal knob for
+    # the tests): a check that takes seconds must not hold an install for 11 min.
+    # Its own try: nothing in it may skip the result line below.
+    try { if (-not (Test-ClaudePluginDisabled)) {
+        $versionSeconds = 20
+        if ($env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT -match '^[1-9][0-9]*$') { $versionSeconds = [int]$env:PLANNOTATOR_CLAUDE_VERSION_TIMEOUT }
+        $claudeCodeVersion = $null
+        if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("--version") -Seconds $versionSeconds -KeepOutput)) {
+            # The first line that reads `x.y.z (Claude Code)`, as the daily
+            # check reads it (a wrapper may print its own line first).
+            foreach ($versionLine in @("$($script:claudeOutput)" -split '\r?\n')) {
+                if ($versionLine.Trim() -match '^([0-9]+)\.([0-9]+)\.([0-9]+) \(Claude Code\)') {
+                    try { $claudeCodeVersion = [version]"$($Matches[1]).$($Matches[2]).$($Matches[3])" } catch { }
+                    break
+                }
+            }
+        }
+        # The companion's own install or update: 60 s (the marketplace was just
+        # fetched; PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT, internal too). A time-out
+        # prints nothing and the install goes on.
+        $runPluginSeconds = 60
+        if ($env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT -match '^[1-9][0-9]*$') { $runPluginSeconds = [int]$env:PLANNOTATOR_CLAUDE_RUN_PLUGIN_TIMEOUT }
+        if ($claudeCodeVersion -and $claudeCodeVersion -ge [version]$claudeRunPluginMinClaude) {
+            $runSeen = Test-ClaudeRunPluginSeenHere
+            if (Get-ClaudePluginUserRecord -Id $claudeRunPluginId) {
+                if (-not $runSeen) { Set-ClaudeRunPluginSeen }
+                $null = Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", "update", $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds
+            } elseif (-not $runSeen) {
+                if (-not (Invoke-ClaudeWithTimeLimit -ClaudePath $claude.Source -Arguments @("plugin", "install", $claudeRunPluginId, "--scope", "user") -Seconds $runPluginSeconds)) { Set-ClaudeRunPluginSeen }
+            }
+        }
+    } } catch { }
     $record = Get-ClaudePluginUserRecord
     $after = Get-ClaudePluginFingerprint $record
     $script:claudePluginVersion = if ($record -and $record.version) { "$($record.version)" } else { "" }
@@ -1200,6 +1382,34 @@ try { Update-ClaudePluginIfInstalled } catch { }
 # Codex stores config and state under $env:CODEX_HOME when set, falling back
 # to ~\.codex (https://developers.openai.com/codex/config-advanced). (#852)
 $codexDir = if ($env:CODEX_HOME) { $env:CODEX_HOME } else { "$env:USERPROFILE\.codex" }
+
+# Install only what the person's own apps need (mirrors install.sh). An app's
+# folder counts as the app only when it holds something an outside skills
+# installer (`npx skills add -g`, or an earlier Plannotator) would not have
+# made on its own: a folder that holds just skills\ (or the other names
+# given) is not the app.
+function Test-DirHasOtherThan([string]$Dir, [string[]]$Ignore = @()) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+    $names = @("skills", ".DS_Store") + $Ignore
+    return [bool](Get-ChildItem -Force -LiteralPath $Dir -ErrorAction SilentlyContinue |
+        Where-Object { $names -notcontains $_.Name } | Select-Object -First 1)
+}
+# Detection for the agents found by their home folder alone (Gemini, Kiro,
+# Vibe): the folder exists and is not just a skills\ folder.
+function Test-AppHomeFound([string]$Dir) {
+    if (-not (Test-Path -LiteralPath $Dir -PathType Container)) { return $false }
+    if (-not (Test-Path -LiteralPath (Join-Path $Dir "skills"))) { return $true }
+    return (Test-DirHasOtherThan $Dir)
+}
+# A skill folder that already holds a copy of Plannotator's skills keeps being
+# updated, even when its app is not found any more. Nothing is ever deleted.
+function Test-HasPlannotatorSkills([string]$Dir) {
+    foreach ($s in @("plannotator-review", "plannotator-annotate", "plannotator-last", "plannotator-inbox", "plannotator")) {
+        if (Test-Path -LiteralPath (Join-Path $Dir "$s\SKILL.md") -PathType Leaf) { return $true }
+    }
+    return $false
+}
+
 $codexHomeHasUserConfig = $false
 if (Test-Path $codexDir) {
     $codexHomeHasUserConfig = [bool](Get-ChildItem -Force $codexDir -ErrorAction SilentlyContinue |
@@ -1208,7 +1418,7 @@ if (Test-Path $codexDir) {
 }
 $codexAvailable = [bool](Get-Command codex -ErrorAction SilentlyContinue) -or $codexHomeHasUserConfig
 # Kiro is auto-detected like Codex/Gemini: PATH executable or an existing ~/.kiro.
-$kiroAvailable = [bool](Get-Command kiro-cli -ErrorAction SilentlyContinue) -or (Test-Path "$env:USERPROFILE\.kiro")
+$kiroAvailable = [bool](Get-Command kiro-cli -ErrorAction SilentlyContinue) -or (Test-AppHomeFound "$env:USERPROFILE\.kiro")
 # Vibe (Mistral's TUI coding agent) stores everything under $VIBE_HOME when set,
 # falling back to ~/.vibe. Detected only when that home exists, matching
 # install.sh: a `vibe` executable on PATH alone is not enough (Vibe creates its
@@ -1223,7 +1433,7 @@ $kiroAvailable = [bool](Get-Command kiro-cli -ErrorAction SilentlyContinue) -or 
 # is NOT supported for Vibe on Windows yet: without PLANNOTATOR_ORIGIN it takes
 # the Claude Code transcript path, so it fails or reads the wrong session.
 $vibeHome = if ($env:VIBE_HOME) { $env:VIBE_HOME } else { Join-Path $env:USERPROFILE ".vibe" }
-$vibeAvailable = [bool](Test-Path $vibeHome)
+$vibeAvailable = Test-AppHomeFound $vibeHome
 # Qwen Code keeps its user files in $QWEN_HOME when set, else ~/.qwen. As in
 # Qwen's Storage.getGlobalQwenDir, $QWEN_HOME is the Qwen folder itself, a
 # leading ~ is expanded and a relative path is taken from the current folder.
@@ -1247,6 +1457,70 @@ $qwenAvailable = [bool](Test-Path -LiteralPath $qwenDir -PathType Container) -an
     (Test-Path -LiteralPath (Join-Path $qwenDir "installation_id") -PathType Leaf) -or
     (Test-Path -LiteralPath (Join-Path $qwenDir "projects") -PathType Container) -or
     (Test-Path -LiteralPath (Join-Path $qwenDir "extensions") -PathType Container))
+
+# ZCode keeps its user state in $env:ZCODE_HOME when set, else ~/.zcode. Like
+# Qwen, detection requires that folder, so an unrelated `zcode` on PATH never
+# gains a ~/.zcode. The folder alone is not enough (ZCode's preinstalled tools
+# create it); ZCode writes cli\config.json on first launch, so it also needs
+# that file or a zcode command on PATH.
+$zcodeDir = if ($env:ZCODE_HOME) { $env:ZCODE_HOME } else { Join-Path $env:USERPROFILE ".zcode" }
+if ($zcodeDir -eq "~") {
+    $zcodeDir = $env:USERPROFILE
+} elseif ($zcodeDir.StartsWith("~/") -or $zcodeDir.StartsWith("~\")) {
+    $zcodeDir = Join-Path $env:USERPROFILE $zcodeDir.Substring(2)
+} elseif (-not [System.IO.Path]::IsPathRooted($zcodeDir)) {
+    $zcodeDir = Join-Path (Get-Location).Path $zcodeDir
+}
+$zcodeAvailable = [bool](Test-Path -LiteralPath $zcodeDir -PathType Container) -and (
+    [bool](Get-Command zcode -CommandType Application -ErrorAction SilentlyContinue) -or
+    (Test-Path -LiteralPath (Join-Path $zcodeDir "cli\config.json") -PathType Leaf))
+
+# Gemini CLI: ~/.gemini, unless all it holds is a skills\ folder.
+$geminiAvailable = Test-AppHomeFound "$env:USERPROFILE\.gemini"
+
+# Claude Code: the claude command, or a Claude config folder holding more than
+# skills\. Its skills are written only then, or when that folder already has
+# Plannotator's skills (they keep updating).
+$claudeConfigDir = if ($env:CLAUDE_CONFIG_DIR) { $env:CLAUDE_CONFIG_DIR } else { "$env:USERPROFILE\.claude" }
+$claudeAvailable = [bool](Get-Command claude -ErrorAction SilentlyContinue) -or (Test-DirHasOtherThan $claudeConfigDir)
+
+# OpenCode: the opencode or opencode2 command, OpenCode's own data or cache
+# folder, or a config folder holding more than the skills\ and commands\ an
+# outside installer (or an earlier Plannotator) makes. OpenCode uses XDG-style
+# folders under the home folder on Windows too.
+$opencodeConfigDir = "$env:USERPROFILE\.config\opencode"
+$opencodeCommandsDir = "$opencodeConfigDir\commands"
+$opencodeDataDir = if ($env:XDG_DATA_HOME) { "$env:XDG_DATA_HOME\opencode" } else { "$env:USERPROFILE\.local\share\opencode" }
+$opencodeCacheDir = if ($env:XDG_CACHE_HOME) { "$env:XDG_CACHE_HOME\opencode" } else { "$env:USERPROFILE\.cache\opencode" }
+$opencodeAvailable = [bool](Get-Command opencode -ErrorAction SilentlyContinue) -or
+    [bool](Get-Command opencode2 -ErrorAction SilentlyContinue) -or
+    (Test-Path -LiteralPath $opencodeDataDir -PathType Container) -or
+    (Test-Path -LiteralPath $opencodeCacheDir -PathType Container) -or
+    (Test-DirHasOtherThan $opencodeConfigDir @("commands"))
+
+$piAvailable = [bool](Get-Command pi -ErrorAction SilentlyContinue) -or [bool](Get-Command omp -ErrorAction SilentlyContinue)
+
+# ~/.agents/skills is read by Codex, Qwen Code, Pi, Oh My Pi, Gemini CLI,
+# OpenCode, Vibe, DSH, Copilot CLI, Amp, Cline and Cursor. Claude Code does not read it. Written only when one of
+# them is found, or when Plannotator's skills are already there.
+$claudeSkillsDir = "$claudeConfigDir\skills"
+$agentsSkillsDir = "$env:USERPROFILE\.agents\skills"
+$agentsSkillReaders = @()
+if ($codexAvailable) { $agentsSkillReaders += "Codex" }
+if ($qwenAvailable) { $agentsSkillReaders += "Qwen Code" }
+if (Get-Command pi -ErrorAction SilentlyContinue) { $agentsSkillReaders += "Pi" }
+if (Get-Command omp -ErrorAction SilentlyContinue) { $agentsSkillReaders += "Oh My Pi" }
+if ($geminiAvailable) { $agentsSkillReaders += "Gemini CLI" }
+if ($opencodeAvailable) { $agentsSkillReaders += "OpenCode" }
+if ($vibeAvailable) { $agentsSkillReaders += "Vibe" }
+# Agents the installer sets up nothing else for: found by their command alone.
+foreach ($reader in @(@("dsh", "DSH"), @("copilot", "Copilot CLI"), @("amp", "Amp"), @("cline", "Cline"), @("cursor-agent", "Cursor"))) {
+    if (Get-Command $reader[0] -ErrorAction SilentlyContinue) { $agentsSkillReaders += $reader[1] }
+}
+$installClaudeSkills = $claudeAvailable -or (Test-HasPlannotatorSkills $claudeSkillsDir)
+$installAgentsSkills = ($agentsSkillReaders.Count -gt 0) -or (Test-HasPlannotatorSkills $agentsSkillsDir)
+$installOpencodeCommands = (-not $skipOpencodeResolved) -and ($opencodeAvailable -or
+    [bool](Get-ChildItem -LiteralPath $opencodeCommandsDir -Filter "plannotator-*.md" -ErrorAction SilentlyContinue | Select-Object -First 1))
 
 if ($codexAvailable -and $skipCodexResolved) {
     # HONEST three-state reporting (#1178): detected-but-skipped is its own
@@ -1326,7 +1600,7 @@ if ($vibeAvailable -and $skipVibeResolved) {
     Write-Host "2.25+, so no config.toml flag is needed."
     Write-Host ""
     Write-Host "The Vibe-specific skills are not installed on Windows. Vibe picks up the"
-    Write-Host "shared review and annotate skills from ~/.agents/skills instead;"
+    Write-Host "shared review, annotate and /diagram skills from ~/.agents/skills instead;"
     Write-Host "/plannotator-last is not supported for Vibe on Windows yet."
 }
 
@@ -1336,11 +1610,11 @@ if ($vibeAvailable -and $skipVibeResolved) {
 #   OpenCode 1: node_modules\@plannotator and packages\@plannotator
 #   OpenCode 2: npm\<name>@<spec>\<generation>\ (packages/util/src/npm.ts), so
 #               our plugin is npm\@plannotator\opencode@<spec>.
-# Only our own package's entries are removed. An OpenCode opt-out (#1178)
-# leaves OpenCode's own cache directory alone; the Bun package cache is a
-# shared cache, not OpenCode's home, and is always cleared.
-if (-not $skipOpencodeResolved) {
-    $opencodeCacheDir = if ($env:XDG_CACHE_HOME) { "$env:XDG_CACHE_HOME\opencode" } else { "$env:USERPROFILE\.cache\opencode" }
+# Only our own package's entries are removed, and only when OpenCode was found.
+# An OpenCode opt-out (#1178) leaves OpenCode's own cache directory alone. The
+# Bun package cache and Pi's jiti cache are cleared only when OpenCode or Pi
+# (or Oh My Pi) was found: they are shared caches other tools use too.
+if ((-not $skipOpencodeResolved) -and $opencodeAvailable) {
     Remove-Item -Recurse -Force -LiteralPath "$opencodeCacheDir\node_modules\@plannotator" -ErrorAction SilentlyContinue
     Remove-Item -Recurse -Force -LiteralPath "$opencodeCacheDir\packages\@plannotator" -ErrorAction SilentlyContinue
     $opencodeNpmScope = "$opencodeCacheDir\npm\@plannotator"
@@ -1352,10 +1626,11 @@ if (-not $skipOpencodeResolved) {
         Remove-Item -Force -LiteralPath $opencodeNpmScope -ErrorAction SilentlyContinue
     }
 }
-Remove-Item -Recurse -Force "$env:USERPROFILE\.bun\install\cache\@plannotator" -ErrorAction SilentlyContinue
-
-# Clear Pi jiti cache to force fresh download on next run
-Remove-Item -Recurse -Force "$env:TEMP\jiti" -ErrorAction SilentlyContinue
+if ($opencodeAvailable -or $piAvailable) {
+    Remove-Item -Recurse -Force "$env:USERPROFILE\.bun\install\cache\@plannotator" -ErrorAction SilentlyContinue
+    # Clear Pi jiti cache to force fresh download on next run
+    Remove-Item -Recurse -Force "$env:TEMP\jiti" -ErrorAction SilentlyContinue
+}
 
 # Pi extension (#902). `pi install npm:@plannotator/pi-extension` runs a bare
 # `npm install @plannotator/pi-extension` in <agent dir>\npm. npm may settle on
@@ -1491,6 +1766,196 @@ function Update-PiExtensionIfPresent {
         Write-Host "Pi extension already up to date ($after)."
     } else {
         Write-Host "Pi extension updated to $after."
+    }
+}
+
+# Oh My Pi (OMP) loads the Pi extension as an OMP plugin (#1814). With omp on
+# PATH this installs it, or updates the install it has, with OMP's own plugin
+# commands: `omp plugin install <npm name>` and `omp plugin upgrade <name>`
+# (can1357/oh-my-pi packages/coding-agent/src/cli/plugin-cli.ts, 7f38fc6;
+# neither prompts). Installed means the package is in OMP's plugin manifest,
+# <plugins>\package.json (<plugins>: ~\.omp\plugins; OMP reads XDG folders on
+# Linux and macOS only, packages/utils/src/dirs.ts); one whose package can't be
+# read is installed again, and an exact version in the manifest (the person's
+# pin) is left as is. So is a local build: <plugins>\node_modules\@plannotator\
+# pi-extension is a junction or symlink, all `omp plugin link <path>` and
+# `omp plugin install <path>` write besides a lock entry, with nothing in the
+# manifest (plugins/manager.ts `link`, directory-link.ts), or a git spec.
+# Time-bounded (the process tree), stdin closed, run in the home folder; a
+# failure never fails the install and prints the command. A pinned run installs
+# nothing in OMP (OMP would record that exact version as a pin): it prints the
+# command, and leaves an existing install as it is.
+# Same logic in install.sh and install.cmd's :UpdateOmpExtension.
+$ompExtensionPackage = "@plannotator/pi-extension"
+# none | installed | updated | current | behind | pinned | skipped | failed
+$script:ompExtensionState = "none"
+# The command the closing section prints when the step could not finish.
+$script:ompExtensionManual = "omp plugin install $ompExtensionPackage"
+
+# OMP's plugin manifest that lists the extension, with its spec ("^0.29.1",
+# "0.28.60"), or a linked local build with the link's target as its spec, or
+# $null when neither.
+function Get-OmpExtensionEntry {
+    $dirs = @(Join-Path (Join-Path $env:USERPROFILE ".omp") "plugins")
+    foreach ($dir in $dirs) {
+        $link = Join-Path (Join-Path (Join-Path $dir "node_modules") "@plannotator") "pi-extension"
+        $item = Get-Item -LiteralPath $link -Force -ErrorAction SilentlyContinue
+        if ($item -and ($item.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            $target = [string](@($item.Target) | Select-Object -First 1)
+            if (-not $target) { $target = $link }
+            return @{ Dir = $dir; Spec = $target }
+        }
+        $text = ""
+        try { $text = [string](Get-Content -LiteralPath (Join-Path $dir "package.json") -Raw -ErrorAction Stop) } catch { continue }
+        if ($text -notmatch '"@plannotator/pi-extension"\s*:\s*"([^"]*)"') {
+            if ($text -match '"@plannotator/pi-extension"\s*:') { return @{ Dir = $dir; Spec = "listed" } }
+            continue
+        }
+        return @{ Dir = $dir; Spec = $Matches[1] }
+    }
+    return $null
+}
+
+# The extension's version as OMP installed it: "" when OMP's manifest does not
+# list it, "unknown" when it does but the package can't be read.
+function Get-OmpExtensionVersion {
+    $entry = Get-OmpExtensionEntry
+    if (-not $entry) { return "" }
+    $version = ""
+    $pkg = Join-Path (Join-Path (Join-Path (Join-Path $entry.Dir "node_modules") "@plannotator") "pi-extension") "package.json"
+    try { $version = [string](Get-Content -LiteralPath $pkg -Raw -ErrorAction Stop | ConvertFrom-Json -ErrorAction Stop).version } catch { }
+    if (-not $version) { $version = "unknown" }
+    return $version
+}
+
+# Whether version $a is at least $b (major.minor.patch; any suffix ignored).
+function Test-OmpVersionAtLeast($a, $b) {
+    $x = @(([string]$a -replace '^v', '' -replace '[-+].*$', '').Split('.'))
+    $y = @(([string]$b -replace '^v', '' -replace '[-+].*$', '').Split('.'))
+    for ($i = 0; $i -lt 3; $i++) {
+        $p = 0; $q = 0
+        if ($i -lt $x.Count) { [void][int]::TryParse($x[$i], [ref]$p) }
+        if ($i -lt $y.Count) { [void][int]::TryParse($y[$i], [ref]$q) }
+        if ($p -gt $q) { return $true }
+        if ($p -lt $q) { return $false }
+    }
+    return $true
+}
+
+# Run omp with arguments and a time limit, from the home folder, stdin closed.
+# Returns "" on success, else why it failed.
+function Invoke-OmpWithTimeLimit {
+    param([string]$OmpPath, [string[]]$Arguments, [int]$Seconds)
+    $info = New-Object System.Diagnostics.ProcessStartInfo
+    if ($OmpPath -match '[.](cmd|bat)$') {
+        $info.FileName = $env:ComSpec
+        $info.Arguments = '/d /s /c ""' + $OmpPath + '" ' + ($Arguments -join " ") + '"'
+    } else {
+        $info.FileName = $OmpPath
+        $info.Arguments = ($Arguments -join " ")
+    }
+    $info.WorkingDirectory = $env:USERPROFILE
+    $info.UseShellExecute = $false
+    $info.RedirectStandardInput = $true
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $info.CreateNoWindow = $true
+    try {
+        $p = [System.Diagnostics.Process]::Start($info)
+    } catch {
+        return "could not run omp: $($_.Exception.Message)"
+    }
+    try { $p.StandardInput.Close() } catch { }
+    $outTask = $p.StandardOutput.ReadToEndAsync()
+    $errTask = $p.StandardError.ReadToEndAsync()
+    if (-not $p.WaitForExit($Seconds * 1000)) {
+        try { $p.Kill($true) } catch { try { $null = & taskkill /T /F /PID $p.Id 2>$null } catch { }; try { $p.Kill() } catch { } }
+        return "it did not finish within ${Seconds}s"
+    }
+    $p.WaitForExit()
+    if ($p.ExitCode -eq 0) { return "" }
+    $last = $null
+    foreach ($task in @($errTask, $outTask)) {
+        $text = ""
+        try { if ($task.Wait(5000)) { $text = [string]$task.Result } } catch { }
+        $last = @($text -split "[\r\n]+") | ForEach-Object { ($_ -replace '\x1B\[[0-9;]*[A-Za-z]', '' -replace '[^\x20-\x7E]', '').Trim() } | Where-Object { $_ } | Select-Object -Last 1
+        if ($last) { break }
+    }
+    if ($last -and $last.Length -gt 200) { $last = $last.Substring(0, 200) }
+    if ($last) { return "omp exited $($p.ExitCode): $last" }
+    return "omp exited $($p.ExitCode)"
+}
+
+function Update-OmpExtensionIfPresent {
+    $omp = Get-Command omp -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+    if (-not $omp) { return }
+    $local:ErrorActionPreference = 'Continue'
+    $secs = 180
+    $n = 0
+    if ([int]::TryParse([string]$env:PLANNOTATOR_OMP_PLUGIN_TIMEOUT, [ref]$n) -and $n -gt 0) { $secs = $n }
+    $target = $latestTag.TrimStart('v')
+    $entry = Get-OmpExtensionEntry
+    # A local build (a linked folder's path, a git URL): an npm range or tag never holds ":", "/" or "\"
+    # and never starts with ".". The person's own, never installed or upgraded over.
+    if ($entry -and ([string]$entry.Spec -ne "listed") -and (([string]$entry.Spec -match '[:/\\]') -or ([string]$entry.Spec).StartsWith('.'))) {
+        $script:ompExtensionState = "pinned"
+        Write-Host "Oh My Pi: Plannotator extension is a local build in OMP ($($entry.Spec)), left as is."
+        return
+    }
+    if ($entry -and ([string]$entry.Spec -match '^v?[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$')) {
+        $script:ompExtensionState = "pinned"
+        Write-Host "Oh My Pi: Plannotator extension pinned to $(([string]$entry.Spec).TrimStart('v')) in OMP, left as is. To move it: omp plugin install $ompExtensionPackage"
+        return
+    }
+    $pinned = ($Version -ne "latest") -and ($env:PLANNOTATOR_UPDATE_VERSION -ne $latestTag)
+    $before = Get-OmpExtensionVersion
+    $update = $before -and ($before -ne "unknown")
+    if ($update -and $pinned) {
+        $script:ompExtensionState = "pinned"
+        Write-Host "Oh My Pi: the Plannotator extension was not updated: pinned to $latestTag; updating would install the newest extension."
+        return
+    }
+    # A pinned run never installs a fresh one: OMP would record that exact version, a pin every later update leaves.
+    if ($pinned) {
+        $script:ompExtensionState = "skipped"
+        $script:ompExtensionManual = "omp plugin install $ompExtensionPackage@$target"
+        Write-Host "Oh My Pi: the Plannotator extension was not installed: pinned to $latestTag. To install that version: $($script:ompExtensionManual)"
+        return
+    }
+    if ($update) {
+        $script:ompExtensionManual = "omp plugin upgrade $ompExtensionPackage"
+        $doing = "update"
+        Write-Host "Updating the Plannotator extension in Oh My Pi..."
+        $why = Invoke-OmpWithTimeLimit -OmpPath $omp.Source -Arguments @("plugin", "upgrade", $ompExtensionPackage) -Seconds $secs
+    } else {
+        $script:ompExtensionManual = "omp plugin install $ompExtensionPackage"
+        $doing = "install"
+        $spec = $ompExtensionPackage
+        Write-Host "Installing the Plannotator extension in Oh My Pi..."
+        $why = Invoke-OmpWithTimeLimit -OmpPath $omp.Source -Arguments @("plugin", "install", $spec) -Seconds $secs
+    }
+    $after = Get-OmpExtensionVersion
+    if (-not $why -and -not $after) { $why = "OMP's plugin folder does not list it" }
+    if (-not $why -and $after -eq "unknown") { $why = "its package in OMP's plugin folder can't be read" }
+    if ($why) {
+        $script:ompExtensionState = "failed"
+        Write-Host "Oh My Pi: could not $doing the Plannotator extension ($why). Run this, then restart OMP:"
+        Write-Host "  $($script:ompExtensionManual)"
+        return
+    }
+    if (-not (Test-OmpVersionAtLeast $after $target)) {
+        $script:ompExtensionState = "behind"
+        $script:ompExtensionManual = "omp plugin upgrade $ompExtensionPackage"
+        Write-Host "Oh My Pi: Plannotator extension still $after (this release is $target). To update it later: $($script:ompExtensionManual)"
+    } elseif (-not $update) {
+        $script:ompExtensionState = "installed"
+        Write-Host "Oh My Pi: Plannotator extension installed ($after). Restart OMP to load it."
+    } elseif ($before -eq $after) {
+        $script:ompExtensionState = "current"
+        Write-Host "Oh My Pi: Plannotator extension already up to date ($after)."
+    } else {
+        $script:ompExtensionState = "updated"
+        Write-Host "Oh My Pi: Plannotator extension updated ($after). Restart OMP to load it."
     }
 }
 
@@ -1752,13 +2217,29 @@ if ((-not $skipSkillsResolved) -and ($extrasChoice -eq "yes") -and (-not $extras
 # state is announced, and skip means do-not-write - nothing already on disk in
 # any skill or command scope is fetched, replaced, or removed on this run.
 # Nothing is fetched, so git also stops being a requirement here.
+#
+# The checkout feeds only the apps found above (or folders that already hold
+# Plannotator's files). With none of them, nothing is fetched and git is not
+# needed: the person gets the binary and Plannotator's own files only.
+$skillsFetchNeeded = $installClaudeSkills -or $installAgentsSkills -or $installOpencodeCommands -or
+    ($geminiAvailable -and -not $skipGeminiResolved) -or
+    ($kiroAvailable -and -not $skipKiroResolved) -or
+    ($qwenAvailable -and -not $skipQwenResolved) -or
+    ($zcodeAvailable -and -not $skipZcodeResolved)
+# One short line for each skill folder this run leaves out.
+if ((-not $skipSkillsResolved) -and -not ($installClaudeSkills -and $installAgentsSkills -and $installOpencodeCommands)) {
+    Write-Host ""
+    if (-not $installClaudeSkills) { Write-Host "Claude Code: not found, so no skills were written." }
+    if (-not $installAgentsSkills) { Write-Host "Shared agent skills: no app that reads ~/.agents/skills was found, so none were written." }
+    if ((-not $skipOpencodeResolved) -and -not $installOpencodeCommands) { Write-Host "OpenCode: not found, so no commands were written." }
+}
 if ($skipSkillsResolved) {
     Write-Host ""
     Write-Host "Skills: skipped ($skipSkillsSource)."
     Write-Host "No skills or slash commands were fetched, and none already installed"
     Write-Host "were changed or removed. The /plannotator-* commands are NOT installed"
     Write-Host "by this run - re-run without the opt-out to install them."
-} elseif (-not (Get-Command git -ErrorAction SilentlyContinue)) {
+} elseif ($skillsFetchNeeded -and -not (Get-Command git -ErrorAction SilentlyContinue)) {
     Write-Host "Error: git is required to install Plannotator's skills and slash commands."
     Write-Host "Install git, then run this installer again."
     Write-Host "To install without them, re-run with -SkipSkills."
@@ -1768,6 +2249,18 @@ if ($skipSkillsResolved) {
 $checkoutFailed = $false
 $skillsTmp = Join-Path ([System.IO.Path]::GetTempPath()) "plannotator-skills-$(Get-Random)"
 New-Item -ItemType Directory -Force -Path $skillsTmp | Out-Null
+
+# Preserve an existing personal /diagram or a link created by another skills installer.
+function Install-DiagramSkill([string]$TargetDir) {
+    $source = "apps\skills\core\diagram"
+    if (-not (Test-Path "$source\SKILL.md")) { return }
+    $dest = Join-Path $TargetDir "diagram"
+    $entry = Get-Item -LiteralPath $dest -Force -ErrorAction SilentlyContinue
+    if ($entry -and (($entry.Attributes -band [System.IO.FileAttributes]::ReparsePoint) -or -not (Test-Path "$dest\.plannotator-installed"))) { return }
+    New-Item -ItemType Directory -Force -Path "$dest\agents" | Out-Null
+    Copy-Item -LiteralPath "$source\agents\openai.yaml" -Destination "$dest\agents" -Force
+    Copy-Item -LiteralPath "$source\.plannotator-installed", "$source\SKILL.md" -Destination $dest -Force
+}
 
 function Copy-SkillIfPresent {
     param(
@@ -1930,7 +2423,7 @@ try {
     # by Test-Path below, never by a throw. Stderr goes to a file instead of
     # $null (#1238) so failures can be diagnosed.
     $gitErrFile = Join-Path $skillsTmp "git-stderr.txt"
-    if (-not $skipSkillsResolved) {
+    if ((-not $skipSkillsResolved) -and $skillsFetchNeeded) {
         # LC_ALL=C pins git's error strings to English for the capability
         # probe below: a localized git would emit a translated "unknown
         # option" message the match misses, sending old-git non-English
@@ -1964,10 +2457,11 @@ try {
     # $ErrorActionPreference=Stop on non-zero exit. Guard with
     # Test-Path so we only Push-Location if the clone actually
     # produced a repo directory.
-    if ($skipSkillsResolved) {
-        # Opt-out: no clone was attempted, so there is nothing to copy and
-        # $checkoutFailed stays $false - an opt-out is not a fetch failure
-        # and must not trip the guard below. Reported above the git check.
+    if ($skipSkillsResolved -or -not $skillsFetchNeeded) {
+        # Opt-out, or no app that needs the checkout: no clone was attempted,
+        # so there is nothing to copy and $checkoutFailed stays $false - this
+        # is not a fetch failure and must not trip the guard below. Reported
+        # above the git check.
     } elseif (Test-Path "$skillsTmp\repo") {
         Push-Location "$skillsTmp\repo"
         # Inner try/finally guarantees Pop-Location runs exactly once
@@ -1982,7 +2476,7 @@ try {
             # plain-clone fallback (#1238): that git has no sparse-checkout
             # subcommand, and the full checkout needs no narrowing.
             if ($sparseClone) {
-                & { $local:ErrorActionPreference = 'Continue'; git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code 2>$null }
+                & { $local:ErrorActionPreference = 'Continue'; git sparse-checkout set apps/skills apps/kiro-cli apps/vibe apps/opencode-plugin/commands apps/gemini/commands apps/qwen-code apps/zcode 2>$null }
             }
 
             # Claude Code and Codex consume different skill bodies. Claude Code
@@ -1994,7 +2488,9 @@ try {
             # so the two are sourced separately rather than sharing one body.
             # Route each through Copy-SkillIfPresent (which pre-removes the
             # existing target dir) so re-runs replace rather than nest.
-            if ((Test-Path "apps\skills\claude") -and (Get-ChildItem "apps\skills\claude" -ErrorAction SilentlyContinue)) {
+            if (-not $installClaudeSkills) {
+                # Claude Code not found and no earlier copy: nothing to write.
+            } elseif ((Test-Path "apps\skills\claude") -and (Get-ChildItem "apps\skills\claude" -ErrorAction SilentlyContinue)) {
                 New-Item -ItemType Directory -Force -Path $claudeSkillsDir | Out-Null
                 foreach ($skill in @("plannotator-review", "plannotator-annotate", "plannotator-last", "plannotator-inbox")) {
                     Copy-SkillIfPresent "apps\skills\claude\$skill" $claudeSkillsDir
@@ -2003,17 +2499,25 @@ try {
                 # Claude-only injection form, so Claude installs the same
                 # single-sourced copy Codex gets from apps\skills\core.
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $claudeSkillsDir
+                Install-DiagramSkill $claudeSkillsDir
                 Write-Host "Installed Claude Code skills to $claudeSkillsDir\"
             } else {
                 Write-Host "Tag $latestTag predates the per-agent skill layout - skipping Claude Code skill install"
             }
-            if ((Test-Path "apps\skills\core") -and (Get-ChildItem "apps\skills\core" -ErrorAction SilentlyContinue)) {
+            if (-not $installAgentsSkills) {
+                # No app that reads ~/.agents/skills and no earlier copy.
+            } elseif ((Test-Path "apps\skills\core") -and (Get-ChildItem "apps\skills\core" -ErrorAction SilentlyContinue)) {
                 New-Item -ItemType Directory -Force -Path $agentsSkillsDir | Out-Null
                 foreach ($skill in @("plannotator-review", "plannotator-annotate", "plannotator-last", "plannotator-inbox")) {
                     Copy-SkillIfPresent "apps\skills\core\$skill" $agentsSkillsDir
                 }
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $agentsSkillsDir
-                Write-Host "Installed shared agent skills to $agentsSkillsDir\"
+                Install-DiagramSkill $agentsSkillsDir
+                if ($agentsSkillReaders.Count -gt 0) {
+                    Write-Host "Installed shared agent skills to $agentsSkillsDir\ (for $($agentsSkillReaders -join ', '))"
+                } else {
+                    Write-Host "Installed shared agent skills to $agentsSkillsDir\"
+                }
             } else {
                 Write-Host "Tag $latestTag predates the core/extra skill layout - skipping shared agent skill install"
             }
@@ -2031,6 +2535,7 @@ try {
                 # The plannotator knowledge skill (CLI reference) has no Kiro-specific
                 # form, so Kiro receives the single-sourced core copy like every other scope.
                 Copy-SkillIfPresent "apps\skills\core\plannotator" $kiroSkillsDir
+                Install-DiagramSkill $kiroSkillsDir
                 # Two extras come from apps/skills/extra (not duplicated into apps/kiro-cli/skills).
                 Copy-SkillIfPresent "apps\skills\extra\plannotator-setup-goal" $kiroSkillsDir
                 Copy-SkillIfPresent "apps\skills\extra\plannotator-visual-explainer" $kiroSkillsDir
@@ -2067,17 +2572,28 @@ try {
                 }
             }
 
+            # ZCode's plugin source (commands, hooks, MCP, skill) travels out
+            # of the checkout for the integration step below. With -SkipSkills
+            # the checkout never runs, so that step writes only the config
+            # hooks and MCP server.
+            if ($zcodeAvailable -and -not $skipZcodeResolved -and (Test-Path "apps\zcode")) {
+                try {
+                    Copy-Item -Recurse -Force "apps\zcode" (Join-Path $skillsTmp "zcode-source") -ErrorAction Stop
+                } catch {
+                    Remove-Item -Recurse -Force (Join-Path $skillsTmp "zcode-source") -ErrorAction SilentlyContinue
+                }
+            }
+
             # Vibe: no skills are copied to $VIBE_HOME on Windows. The
             # apps/vibe skills use a POSIX env-prefix that Vibe's PowerShell
             # fallback cannot run; Vibe reads the shell-neutral core skills
             # from ~/.agents/skills instead (see the detection note above).
 
-            # OpenCode command stubs -> ~/.config/opencode/commands (always,
-            # unless opted out via -SkipOpencode: #1178). The plugin
-            # intercepts execution; these stubs just register the slash
-            # commands in OpenCode.
-            if ((-not $skipOpencodeResolved) -and (Test-Path "apps\opencode-plugin\commands")) {
-                $opencodeCommandsDir = "$env:USERPROFILE\.config\opencode\commands"
+            # OpenCode command stubs -> ~/.config/opencode/commands, only when
+            # OpenCode was found or the stubs are already there, and never
+            # when opted out via -SkipOpencode (#1178). The plugin intercepts
+            # execution; these stubs just register the slash commands.
+            if ($installOpencodeCommands -and (Test-Path "apps\opencode-plugin\commands")) {
                 $opencodeCmds = Get-ChildItem "apps\opencode-plugin\commands\*.md" -ErrorAction SilentlyContinue
                 if ($opencodeCmds) {
                     New-Item -ItemType Directory -Force -Path $opencodeCommandsDir | Out-Null
@@ -2086,10 +2602,10 @@ try {
                 }
             }
 
-            # Gemini TOML commands -> ~/.gemini/commands (only when ~/.gemini exists).
+            # Gemini TOML commands -> ~/.gemini/commands (only when Gemini is found).
             # These are Gemini's native command format. A Gemini opt-out
             # (#1178) leaves ~/.gemini entirely untouched.
-            if ((Test-Path "$env:USERPROFILE\.gemini") -and -not $skipGeminiResolved -and (Test-Path "apps\gemini\commands")) {
+            if ($geminiAvailable -and -not $skipGeminiResolved -and (Test-Path "apps\gemini\commands")) {
                 $geminiCommandsDir = "$env:USERPROFILE\.gemini\commands"
                 $geminiCmds = Get-ChildItem "apps\gemini\commands\*.toml" -ErrorAction SilentlyContinue
                 if ($geminiCmds) {
@@ -2279,6 +2795,61 @@ function Install-QwenExtensionIfPresent {
 if (-not $checkoutFailed) {
     try { Install-QwenExtensionIfPresent (Join-Path $skillsTmp "qwen-extension") } catch { }
 }
+# ZCode (Desktop and CLI). ZCode runs process hooks without a shell, so the
+# Windows installer writes them with the absolute plannotator.exe path through
+# the binary's own `zcode-install` (the same merge install.sh runs): 4 events
+# and the plannotator-inbox MCP server in $zcodeDir\cli\config.json, plus the
+# commands and the plugin source. Like the Qwen Code extension step, it never
+# fails the install: the function runs under try/catch with
+# ErrorActionPreference Continue, because under Stop an older binary's stderr
+# from the `--help` probe becomes a terminating error in Windows PowerShell
+# 5.1 (see Repair-LegacyPluginHooks above). `zcode-install` creates its folders itself.
+function Install-ZcodeIfPresent {
+    $local:ErrorActionPreference = 'Continue'
+    if (-not $zcodeAvailable) { return }
+    if ($skipZcodeResolved) {
+        Write-Host ""
+        Write-Host "ZCode: detected, skipped ($skipZcodeSource)."
+        Write-Host "No files under $zcodeDir were written or removed."
+        return
+    }
+    & "$installDir\plannotator.exe" zcode-install --help *> $null
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host ""
+        Write-Host "This Plannotator release predates the ZCode integration; nothing was written for ZCode."
+        return
+    }
+    $zcodeConfigPath = Join-Path $zcodeDir "cli\config.json"
+    $zcodeCommandsDir = Join-Path $zcodeDir "commands"
+    $zcodePluginDir = Join-Path $configDir "zcode-plugin"
+    $zcodeExePath = "$installDir\plannotator.exe"
+    $zcodeSource = Join-Path $skillsTmp "zcode-source"
+
+    $zcodeArgs = @(
+        "zcode-install",
+        "--config", $zcodeConfigPath,
+        "--binary", $zcodeExePath
+    )
+    if ($skipSkillsResolved) {
+        Write-Host "ZCode commands and plugin source skipped ($skipSkillsSource)."
+    } else {
+        if (Test-Path (Join-Path $zcodeSource "commands")) {
+            $zcodeArgs += @("--commands-source", (Join-Path $zcodeSource "commands"), "--commands-dest", $zcodeCommandsDir)
+        } else {
+            Write-Host "ZCode commands are not in this checkout; skipped the command files."
+        }
+        if (Test-Path $zcodeSource) {
+            $zcodeArgs += @("--plugin-source", $zcodeSource, "--plugin-dest", $zcodePluginDir)
+        }
+    }
+
+    & $zcodeExePath @zcodeArgs
+    if ($LASTEXITCODE -ne 0) {
+        Write-Host "ZCode setup did not complete; see the message above. $zcodeConfigPath was left as it was."
+    }
+}
+try { Install-ZcodeIfPresent } catch { }
+
 
 Remove-Item -Recurse -Force $skillsTmp -ErrorAction SilentlyContinue
 
@@ -2385,9 +2956,13 @@ if ((-not $skipSkillsResolved) -and $invocableChoice -and ($invocableChoice -ne 
 # the plannotator_submit_plan tool; it no longer bundles skills.
 Update-PiExtensionIfPresent
 
+# Install or update the extension in Oh My Pi if omp is installed (see
+# Update-OmpExtensionIfPresent).
+Update-OmpExtensionIfPresent
+
 # --- Gemini CLI support (only if Gemini is installed) ---
 $geminiDir = "$env:USERPROFILE\.gemini"
-if ((Test-Path $geminiDir) -and $skipGeminiResolved) {
+if ($geminiAvailable -and $skipGeminiResolved) {
     # HONEST three-state reporting (#1178): detected-but-skipped is its own
     # state. Nothing under ~/.gemini is created, updated, or removed.
     Write-Host ""
@@ -2399,7 +2974,7 @@ if ((Test-Path $geminiDir) -and $skipGeminiResolved) {
             Write-Host "An existing Gemini integration at $geminiSettingsProbe was left untouched."
         }
     }
-} elseif (Test-Path $geminiDir) {
+} elseif ($geminiAvailable) {
     # Install policy file
     $geminiPoliciesDir = "$geminiDir\policies"
     New-Item -ItemType Directory -Force -Path $geminiPoliciesDir | Out-Null
@@ -2471,6 +3046,9 @@ fs.writeFileSync('$($geminiSettings.Replace('\','/'))', JSON.stringify(settings,
     # (apps/gemini/commands) in the git-gated skills/commands install above.
 }
 
+# The OpenCode section prints only when OpenCode was found, its stubs were
+# already there, or the person opted out (the opt-out is reported honestly).
+if ($opencodeAvailable -or $installOpencodeCommands -or $skipOpencodeResolved) {
 Write-Host ""
 Write-Host "=========================================="
 Write-Host "  OPENCODE USERS"
@@ -2495,13 +3073,13 @@ if ($skipOpencodeResolved) {
     Write-Host ""
     Write-Host "Then restart OpenCode (OpenCode 2: run opencode2 reload). The /plannotator-review, /plannotator-annotate, and /plannotator-last commands are ready!"
 }
+}
 # Agent-specific closing sections print only for agents this run detected,
 # reusing the detection the integration steps above already ran (Pi: `pi` on
-# PATH, as Update-PiExtensionIfPresent checks; Kiro: $kiroAvailable). A
-# detected-but-skipped agent keeps its honest "detected, skipped" section.
-# OpenCode has no detection leg and its command stubs are written for everyone,
-# so its section stays universal, as does the Claude Code block. Output only:
-# nothing here decides what installs.
+# PATH, as Update-PiExtensionIfPresent checks; Kiro: $kiroAvailable; OpenCode:
+# $opencodeAvailable; Claude Code: $claudeAvailable). A detected-but-skipped
+# agent keeps its honest "detected, skipped" section. Output only: nothing
+# here decides what installs.
 $piDetected = [bool](Get-Command pi -ErrorAction SilentlyContinue)
 if ($piDetected) {
     Write-Host ""
@@ -2517,9 +3095,8 @@ if ($piDetected) {
     Write-Host ""
     Write-Host "  pi update npm:@plannotator/pi-extension"
 }
-# Oh My Pi (OMP) loads the Pi extension as an OMP plugin (#1814). This run
-# installs nothing into OMP: the section says how, because "Ask this session"
-# in OMP comes only from the extension, never from the CLI run in OMP's shell.
+# Oh My Pi (OMP): the step above installed or updated the extension; the
+# section says what it did, and the command only when it could not.
 $ompDetected = [bool](Get-Command omp -ErrorAction SilentlyContinue)
 if ($ompDetected) {
     Write-Host ""
@@ -2527,12 +3104,21 @@ if ($ompDetected) {
     Write-Host "  OH MY PI (OMP) USERS"
     Write-Host "=========================================="
     Write-Host ""
-    Write-Host "Install or update the Plannotator extension in OMP:"
+    if ($script:ompExtensionState -in @("installed", "updated")) {
+        Write-Host "The Plannotator extension is installed in OMP. Restart OMP (/restart in each open"
+        Write-Host "session) to load it."
+    } elseif ($script:ompExtensionState -in @("current", "pinned", "behind")) {
+        Write-Host "The Plannotator extension is installed in OMP."
+    } else {
+        Write-Host "Install the Plannotator extension in OMP:"
+        Write-Host ""
+        if ($script:ompExtensionManual) { Write-Host "  $($script:ompExtensionManual)" } else { Write-Host "  omp plugin install @plannotator/pi-extension" }
+        Write-Host ""
+        Write-Host "Then restart OMP."
+    }
     Write-Host ""
-    Write-Host "  omp plugin install @plannotator/pi-extension"
-    Write-Host ""
-    Write-Host "Then restart OMP and open reviews with /plannotator-review, /plannotator-annotate and"
-    Write-Host "/plannotator-last. Reviews opened that way can use Ask this session."
+    Write-Host "Open reviews with /plannotator-review, /plannotator-annotate and /plannotator-last."
+    Write-Host "Reviews opened that way can use Ask this session."
 }
 if ($kiroAvailable) {
     Write-Host ""
@@ -2566,7 +3152,7 @@ if ($vibeAvailable) {
         Write-Host "No files under $vibeHome were written or removed."
     } else {
         Write-Host "Vibe detected. The Windows installer writes nothing under $vibeHome."
-        Write-Host "Vibe uses the shared review and annotate skills from ~/.agents/skills"
+        Write-Host "Vibe uses the shared review, annotate and /diagram skills from ~/.agents/skills"
         Write-Host "(/plannotator-last is not supported for Vibe on Windows yet). The"
         Write-Host "plan-review hook is macOS/Linux-only; see the manual setup instructions"
         Write-Host "printed above to wire plan review on a macOS/Linux box."
@@ -2639,6 +3225,16 @@ if ($qwenAvailable) {
         }
     }
 }
+# The Claude Code section prints only when Claude Code was found or its skills
+# were already there. Otherwise a plain banner ends the run.
+if ((-not $claudeAvailable) -and (-not $installClaudeSkills)) {
+    Write-Host ""
+    Write-Host "=========================================="
+    Write-Host "  PLANNOTATOR INSTALLED"
+    Write-Host "=========================================="
+    Write-Host ""
+    Write-Host "Install an app later? The next Plannotator update sets it up, or run this installer again."
+} else {
 Write-Host ""
 Write-Host "=========================================="
 if ($skipSkillsResolved) {
@@ -2684,6 +3280,7 @@ if ($skipSkillsResolved) {
     Write-Host "Re-run the installer without the opt-out to add them."
 } else {
     Write-Host "The /plannotator-review, /plannotator-annotate, and /plannotator-last commands are ready to use after you restart Claude Code!"
+}
 }
 
 if ((-not $skipSkillsResolved) -and ($extrasChoice -ne "yes")) {

@@ -35,8 +35,14 @@ function closesFence(line: string, opener: string): boolean {
   return !!run && run.length >= opener.length;
 }
 
+/**
+ * Any `# Feedback on …` heading a Send can write: those above, and the ones a pull request's or local changes' review
+ * opens its diff comments with (`# Feedback on pull request #12`, `# Feedback on these changes`; pulls/).
+ */
+const SOME_FEEDBACK_HEADING = { has: (line: string) => /^# Feedback on \S/.test(line) };
+
 /** A heading from `headings` on a line of its own, after a blank line (or first). */
-function isSectionHeading(lines: readonly string[], index: number, headings: ReadonlySet<string>): boolean {
+function isSectionHeading(lines: readonly string[], index: number, headings: Pick<ReadonlySet<string>, 'has'>): boolean {
   return headings.has(lines[index]!.trimEnd()) && (index === 0 || lines[index - 1]!.trim() === '');
 }
 
@@ -45,7 +51,7 @@ function isSectionHeading(lines: readonly string[], index: number, headings: Rea
  * (or first), outside code fences as the window's parser reads them (backticks only, closed by any line that
  * starts with as many); -1 when there is none.
  */
-function feedbackStart(lines: string[], headings: ReadonlySet<string>): number {
+function feedbackStart(lines: string[], headings: Pick<ReadonlySet<string>, 'has'>): number {
   for (let index = 0; index < lines.length; index++) {
     if (FENCE.test(lines[index]!)) {
       index = codeFenceCloseIndex(lines, index);
@@ -69,6 +75,18 @@ export function splitReplyFeedback(text: string): { words: string; feedback: str
   return { words: lines.slice(0, index).join('\n').trim(), feedback: lines.slice(index).join('\n').trim() };
 }
 
+/**
+ * Whether `text` carries feedback `splitReplyFeedback` does not set apart: a `# Feedback on …` section heading
+ * (comments on a running app's pages, a pull request's or local changes' diff comments) before the first one it
+ * splits at, or with none to split at. Such feedback stays in the words it returns.
+ */
+export function hasUnsplitFeedback(text: string): boolean {
+  if (!text.includes('# Feedback on ')) return false;
+  const lines = text.split('\n');
+  const first = feedbackStart(lines, SOME_FEEDBACK_HEADING);
+  return first >= 0 && first !== feedbackStart(lines, FEEDBACK_HEADINGS);
+}
+
 /** A line of a pinned element's details, as the export writes them after its comment (`elementContextExportBlock`). */
 const ELEMENT_DETAIL = /^- \*\*(?:selector|path|role|name|component|attrs|text|route|box|near)\*\* /;
 /** The fence that opens a pinned element's HTML outline (`elementContextExportBlock`), and the one that closes it. */
@@ -79,7 +97,7 @@ const ELEMENT_OUTLINE_CLOSE = /^\s{0,3}`{4,}\s*$/;
  * drawing (`svg`) or a diagram (`mermaid`, `dot`, `graphviz`, `gv`): any indentation, three or more backticks,
  * that language first (`isHtmlEmbedLanguage`, `isSvgFenceLanguage`, `isMermaidLanguage`, `isGraphvizLanguage`).
  */
-const DRAWN_FENCE = /^(\s*`{3,}\s*)(html|svg|mermaid|dot|graphviz|gv)(?=\s|$)/i;
+const DRAWN_FENCE = /^(\s*`{3,}\s*)(html|svg|mermaid|dot|graphviz|gv|plannotator-diagram)(?=\s|$)/i;
 /** What a drawn fence's language becomes in the feedback: markup as `xml`, a diagram's source as `text`. */
 const AS_CODE = (_line: string, fence: string, language: string) => `${fence}${/^(?:html|svg)$/i.test(language) ? 'xml' : 'text'}`;
 

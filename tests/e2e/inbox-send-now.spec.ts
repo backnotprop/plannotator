@@ -221,11 +221,36 @@ test('Claude Code at work: the reply reads "Undelivered · … is working" with 
   await expect(row.locator('.ib-title')).toHaveText('Migration shipped');
   await expect(tick).not.toHaveAttribute('title', /./);
   // Waiting on a busy agent (approval "inbox-busy-agent-reply"): "Undelivered" in place of the count, and on hover
-  // the row's own Send now takes the count's and the time's place (so the tick's tooltip is not offered then).
+  // the row's own Send now, with Archive and Snooze, takes the time's place (so the tick's tooltip is not offered then).
   await expect(row.locator('[data-undelivered]')).toHaveText(/^Undelivered/);
   await row.hover();
-  await expect(page.locator(`[data-row="${sent.thread_id}"] > [data-row-send-now]`)).toBeVisible();
+  const actions = page.locator(`[data-row="${sent.thread_id}"] > .ib-racts`);
+  await expect(actions.locator('[data-row-send-now]')).toBeVisible();
+  await expect(actions.locator('[data-row-send-now]')).toHaveAccessibleName('Send now: Migration shipped');
+  // One clock on the hovered row, Snooze's: the queued tick (a clock too) goes clear while the actions show, and the
+  // row's name still says it is queued.
+  await expect(actions.locator('[data-row-snooze]')).toBeVisible();
+  await expect(tick).toHaveCSS('opacity', '0');
+  // A visibility:hidden ancestor drops the clock from WebKit's native button name even when the tick is visible.
+  await expect(row.locator('.ib-t')).toHaveCSS('visibility', 'visible');
+  await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
+  await expect(row).not.toHaveAccessibleName(/Undelivered/);
   await page.mouse.move(0, 0);
+  await expect(tick).toHaveCSS('opacity', '1');
+  // Keyboard focus also puts the actions over the clock, with no pointer on the row.
+  await page.keyboard.press('Tab');
+  await row.focus();
+  await expect(tick).toHaveCSS('opacity', '0');
+  await expect(row.locator('.ib-t')).toHaveCSS('visibility', 'visible');
+  await expect(row).toHaveAccessibleName(/Queued for Claude Code,/);
+  await expect(row).not.toHaveAccessibleName(/Undelivered/);
+  // Focus on the row that no key gave (a click's, a menu's close) draws the actions unshown: the tick stays.
+  await pane.getByRole('heading', { name: 'Migration shipped' }).click();
+  await row.evaluate((el) => (el as HTMLElement).focus());
+  expect(await row.evaluate((el) => el.matches(':focus-visible'))).toBe(false);
+  await expect(actions).toBeHidden();
+  await expect(tick).toBeVisible();
+  await expect(tick).toHaveCSS('opacity', '1');
   // Handed out without `now` while nobody pressed it.
   await expect.poll(() => connection.commands.length, { timeout: 15_000 }).toBe(1);
   expect(connection.commands[0]!.now).toBeUndefined();
@@ -449,4 +474,33 @@ test('the ticks on wide rows, beside a thread and on a phone, light and dark; th
     await context.close();
   }
   expect(world.errors).toEqual([]);
+});
+
+test('a flaky link: Send now reached the Inbox and the session took the reply, but the answer was lost and the request went again; it reads Delivered, with no error', async () => {
+  const { page } = world;
+  for (const c of world.connections.splice(0)) await c.stop();
+  const sent = await (await freshAgent()).send({ project_path: world.ledger, subject: 'Two questions on the CLI reference', body: 'How should nx.dev get the CLI reference, and where should the hand-written CI commands live?' }, { wakes: true });
+  const connection = new Connection(await sessionOf(sent.thread_id), true);
+  world.connections.push(connection);
+  await page.goto(`${world.url}#thread=${sent.thread_id}`);
+  await page.reload();
+  const pane = page.locator('section.ib-pane');
+  await expect(pane.getByRole('heading', { name: 'Two questions on the CLI reference' })).toBeVisible();
+  await replyInWindow(page, 'Fetch it at build time, like the Public API. The CI commands go next to it.');
+  await expect.poll(() => connection.commands.length, { timeout: 15_000 }).toBe(1);
+
+  // The first request lands (the session then takes the reply); its answer is lost, so the same request goes again.
+  await page.route('**/send-now', async (route) => {
+    await route.fetch();
+    await expect.poll(() => connection.commands[0]?.now, { timeout: 15_000 }).toBe(true);
+    await connection.deliver(connection.commands[0]!.id);
+    await route.fulfill({ response: await route.fetch() });
+  });
+  await pane.locator('[data-send-now]').click();
+  const line = pane.locator('[data-delivery]');
+  await expect(line).toHaveAttribute('data-delivery', 'delivered');
+  await page.waitForTimeout(500);
+  await shot(page, '4-flaky-retry');
+  await expect(pane.locator('[data-send-now-error]')).toHaveCount(0);
+  await page.unroute('**/send-now');
 });

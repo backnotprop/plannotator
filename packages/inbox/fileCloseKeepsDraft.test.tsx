@@ -22,6 +22,11 @@ import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAnnotationRecord, InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import { attachmentSequence, type AttachmentStep } from './stepping';
 import { clearFileDrafts, fileDraftKey, peekFileDrafts } from './fileCommentDrafts';
+import { fileCommentsUnsaved } from './fileCommentsUnsaved';
+import { drawMermaidFencesWithMermaid } from '@plannotator/ui/test-setup/mermaidEngine';
+
+// A stand-in Mermaid runtime draws here; Pele is DiagramBlock.engine.test.tsx's.
+drawMermaidFencesWithMermaid();
 
 const hasDom = typeof document !== 'undefined';
 const { AttachmentPane } = (hasDom ? await import('./components/AttachmentPane') : {}) as typeof import('./components/AttachmentPane');
@@ -507,6 +512,26 @@ test.skipIf(!hasDom)('an annotation edited in the panel and not saved: the step 
   await pressPrev();
   await waitFor(() => expect(editBox()?.value).toBe('Make it eight for big accounts.'));
   expect(server.saved).toEqual([]);
+});
+
+test.skipIf(!hasDom)("the page's Reload stops for a saved comment's edit box changed, and not for one opened and left as it was", async () => {
+  serve();
+  const record = {
+    id: 'ann-1',
+    attachment_id: scope.id,
+    path: scope.path,
+    version: 'current',
+    message_id: M1,
+    annotation: { id: 'ann-1', blockId: 'block-2', startOffset: 0, endOffset: 8, type: 'COMMENT', text: 'Five is fine.', originalText: 'Payment', createdA: 1 },
+  } as unknown as InboxAnnotationRecord;
+  await render(<Pane start={scope} steps={[]} records={[record]} />);
+  await waitFor(() => expect(pane().querySelector('[data-annotation-id="ann-1"]')).not.toBeNull());
+  await act(async () => pane().querySelector<HTMLButtonElement>('[data-annotation-id="ann-1"] button:is([title="Edit annotation"], [aria-label="Edit annotation"])')!.click());
+  const editBox = pane().querySelector<HTMLTextAreaElement>('[data-annotation-id="ann-1"] textarea')!;
+  expect(editBox.value).toBe('Five is fine.');
+  expect(fileCommentsUnsaved()).toBe(false);
+  await type(editBox, 'Make it eight for big accounts.');
+  expect(fileCommentsUnsaved()).toBe(true);
 });
 
 test.skipIf(!hasDom)('a page posting the bridge step every 50 ms without focus never moves the pane', async () => {

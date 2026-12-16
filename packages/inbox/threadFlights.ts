@@ -1,10 +1,13 @@
 import { useEffect, useRef } from 'react';
 import type { QueryClient } from '@tanstack/react-query';
 import type { InboxThread } from '@plannotator/core/inbox-types';
+import { READ_HEAD_START_MS } from './data/apply/recordPause';
 import { heldThread, isThreadStale } from './data/queries/thread';
 import type { ThreadModel } from './api';
 
 export interface ThreadFlight {
+  deadline: number;
+  timer?: ReturnType<typeof setTimeout>;
   promise: Promise<InboxThread | null>;
   next: Promise<InboxThread | null> | null;
   settleNext: ((read: Promise<InboxThread | null>) => void) | null;
@@ -27,10 +30,17 @@ export function joinThreadRead(
     });
   const out = flights.get(threadId);
   if (out) {
-    if (!out.next) out.next = new Promise((resolve) => (out.settleNext = (p) => resolve(p)));
+    if (!out.next) {
+      out.next = new Promise((resolve) => (out.settleNext = (p) => resolve(p)));
+      // One follow-up per thread, even if arrivals continue while the link stalls.
+      out.timer = setTimeout(() => {
+        flights.delete(threadId);
+        out.settleNext!(joinThreadRead(flights, threadId, undefined, read, stillStale));
+      }, Math.max(0, out.deadline - Date.now()));
+    }
     return out.next;
   }
-  const flight: ThreadFlight = { promise: Promise.resolve(null), next: null, settleNext: null };
+  const flight: ThreadFlight = { deadline: Date.now() + READ_HEAD_START_MS, promise: Promise.resolve(null), next: null, settleNext: null };
   let landed = false;
   flight.promise = read(threadId)
     .then((thread) => {
@@ -38,6 +48,9 @@ export function joinThreadRead(
       return thread;
     })
     .finally(() => {
+      // The queued read may already have taken over. Leave its timer and retry state alone.
+      if (flights.get(threadId) !== flight) return;
+      clearTimeout(flight.timer);
       flights.delete(threadId);
       const stale = landed && stillStale(threadId);
       const tries = stale ? (staleAgain.get(threadId) ?? 0) + 1 : 0;

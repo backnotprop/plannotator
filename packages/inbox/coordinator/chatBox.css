@@ -1,0 +1,84 @@
+/* One line until the message needs more room. The compact column stays measurable
+   across both layouts, and the field, primary action and mic keep their DOM nodes. */
+.pn-inbox .ib-rrow.ib-chatbar {
+  --chat-size: 34px;
+  --chat-gap: 4px;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  gap: 0 var(--chat-gap);
+  padding: 8px;
+  align-items: center;
+}
+.pn-inbox .ib-rrow.ib-chatbar[data-touch] { --chat-size: 36px; --chat-gap: 8px; }
+.ib-chatbar .ib-rplus { grid-area: 2 / 1; }
+.ib-chat-tools { grid-area: 2 / 3; display: flex; align-items: center; gap: 4px; }
+.ib-chat-tools:empty { display: none; }
+.pn-inbox .ib-chat-tools .ib-btn { padding-inline: 6px; height: var(--chat-size); border: none; background: transparent; }
+.ib-chat-tools .ib-oq-chev { display: none; }
+.ib-chat-tools .ib-ack-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.pn-inbox .ib-chat-tools .ib-ack { width: var(--chat-size); justify-content: center; }
+.ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn) { position: relative; }
+.ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn)::after { content: ''; position: absolute; inset: -4px; }
+.ib-chatbar .ib-vmic { grid-area: 2 / 4; }
+.ib-chatbar .ib-chat-action { grid-area: 2 / 5; }
+.ib-chatbar .ib-rscroll, .ib-chat-fit { grid-area: 2 / 2; min-width: 0; }
+.ib-chat-fit { visibility: hidden; overflow: hidden; height: 1lh; pointer-events: none; }
+.ib-chat-fit > span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+.ib-chat-fit, .pn-inbox .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) {
+  padding: 0 4px; min-height: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
+}
+.ib-chatbar[data-touch] .ib-chat-fit, .pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { font-size: 16px; }
+/* field-sizing:content also measures the placeholder. A long recipient
+   must never make an empty input taller than a single line. */
+.pn-inbox .ib-pfoot .ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rscroll .ib-rtext:placeholder-shown {
+  height: 1lh; overflow: hidden;
+}
+/* Textareas clip a long placeholder mid-letter. Keep its accessible text
+   on the field and ellipsize the visible copy in the compact column. */
+.ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rtext::placeholder { color: transparent; white-space: nowrap; }
+.ib-chatbar[data-prompt]:not(:has(.ib-vnote)):has(.ib-rtext:placeholder-shown:not([placeholder=""]))::after {
+  content: attr(data-prompt); grid-area: 2 / 2; min-width: 0; padding: 0 4px;
+  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; pointer-events: none;
+  font-size: var(--ib-fs-15, 15px); color: color-mix(in oklab, var(--muted-foreground) 80%, var(--card)); line-height: 1.5;
+}
+.ib-chatbar[data-prompt][data-touch]:not(:has(.ib-vnote))::after { font-size: 16px; }
+.ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll { grid-area: 1 / 1 / 2 / -1; margin-block: 5px 8px; }
+.pn-inbox .ib-pfoot .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: 8px; }
+
+.pn-inbox .ib-pfoot .ib-chatbar :is(.ib-rplus, .ib-vmic) {
+  position: relative; inset: auto; width: var(--chat-size); height: var(--chat-size); margin: 0; padding: 0; border-radius: 50%;
+}
+.ib-chatbar .ib-vmic > svg { width: 19px; height: 19px; }
+.pn-inbox .ib-chatbar[data-touch] button:is(.ib-rplus, .ib-vmic)::after {
+  content: ''; position: absolute; inset: -4px; border-radius: 50%;
+}
+.pn-inbox .ib-chatbar:has([data-chat-action="empty"]) .ib-vmic[data-state="idle"]:not([aria-disabled]) {
+  background: var(--primary); color: var(--primary-foreground);
+}
+.pn-inbox .ib-chatbar .ib-vmic[data-state="live"] { background: none; color: var(--primary); }
+
+/* The same right edge and centre point, even as the message wraps. */
+.ib-chat-action { display: inline-grid; place-items: center; width: var(--chat-size, 34px); height: var(--chat-size, 34px); }
+.pn-inbox .ib-chat-action :is(.ib-rstop, .ib-rstop-b, .ib-chat-main, .ib-rstop > .ib-tipwrap) {
+  display: inline-flex; align-items: center; justify-content: center; position: relative;
+  width: 100%; height: 100%; padding: 0; margin: 0; border: 0; border-radius: 50%;
+}
+.pn-inbox .ib-chat-action :is(.ib-rstop-b, .ib-chat-main) { cursor: pointer; color: var(--primary-foreground); background: var(--primary); }
+.pn-inbox .ib-chat-action button:disabled { cursor: default; }
+.pn-inbox .ib-chat-action[data-chat-action="empty"] .ib-chat-main { background: var(--ib-fill); color: var(--muted-foreground); opacity: .62; }
+/* Make room for the answer count beside the mic, even with just one pick. */
+.ib-chat-action[data-bulk-answers] { width: auto; flex: none; }
+.pn-inbox .ib-chat-action[data-bulk-answers] .ib-chat-main {
+  border-radius: 999px; padding-inline: 12px; white-space: nowrap; font-size: var(--ib-fs-14, 14px); font-weight: 550;
+}
+.ib-chat-main > svg { stroke-width: 2.25; }
+@media (hover: hover) {
+  .pn-inbox .ib-chat-action button:is(.ib-rstop-b, .ib-chat-main):hover:not(:disabled) { background: color-mix(in oklch, var(--primary) 90%, var(--foreground)); }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-chat-action button::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
+}
+.ib-chat-context { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px 0; }
+.ib-chat-context .ib-rsum { flex: 1 1 auto; }
+.ib-rmid.ib-chat-voice { flex: none; margin: 4px 10px 0; }
+.ib-chat-voice:not(:has(.ib-vline)) { display: none; }

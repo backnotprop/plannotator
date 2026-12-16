@@ -1,4 +1,5 @@
 import React, { useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
+import { NoMatchingReviewFiles } from '../../components/ReviewFileFilter';
 import type { IDockviewPanelProps } from 'dockview-react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { MarkdownPreviewFailed } from '../../components/DiffViewer';
@@ -7,12 +8,13 @@ import { CommitDescriptionHeader } from '../../components/CommitDescriptionHeade
 import { ImageDiffPreview } from '../../components/ImageDiffPreview';
 import { ImageViewMenu } from '../../components/image-diff/ImageViewMenu';
 import { differencesSupported } from '../../components/image-diff/differences';
-import { isSvgPath, setSvgView, svgViewOf, useSvgView, useSvgViewVersion } from '../../components/image-diff/svgView';
-import { peekImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
-import { imagePreviewHeight } from '../../components/image-diff/previewHeight';
-import { imageDiffSettings } from '../../components/image-diff/imageDiffSettings';
+import { isSvgPath, svgViewOf, useSvgViewVersion } from '../../components/image-diff/svgView';
+import { useSvgViews } from '../../components/image-diff/SvgViews';
+import { imageSizesPending, useImageSizes, useImageSizesReady } from '../../components/image-diff/imageSizes';
+import { imagePreviewHeight, lfsShowsPointerDiff, scrollbarThickness } from '../../components/image-diff/previewHeight';
+import { useImageDiffSettings } from '../../components/image-diff/imageDiffSettings';
 import { COMPACT_FILE_HEADER_HEIGHT, FILE_HEADER_HEIGHT } from '../../utils/diffChromeMetrics';
-import { isImagePreviewCandidate } from '@plannotator/core/diff-paths';
+import { isImagePreviewCandidate, isReviewImagePath } from '@plannotator/core/diff-paths';
 import { MarkdownViewMenu } from '../../components/MarkdownViewMenu';
 import { PackageChangesCard } from '../../components/PackageChangesCard';
 import { useCommitFolding } from './commitFolding';
@@ -27,20 +29,6 @@ import { PaneSlotContext, usePaneDiffStyle } from '../../workspace/paneContext';
  * slot republishes only on updateItem, but a context consumer inside it still
  * re-renders, so Changes <-> Read updates the label without touching the item.
  */
-function SvgViewControl({ file, iconOnly, touch }: { file: DiffFile; iconOnly: boolean; touch: boolean }) {
-  const view = useSvgView(file.path);
-  return (
-    <ImageViewMenu
-      filePath={file.path}
-      comparable={file.status !== 'added' && file.status !== 'deleted'}
-      differencesAvailable={differencesSupported()}
-      source={{ active: view === 'source', onChoose: (source) => setSvgView(file.path, source ? 'source' : 'image') }}
-      iconOnly={iconOnly}
-      touch={touch}
-    />
-  );
-}
-
 function ReviewMarkdownViewControl({ file, iconOnly, touch }: { file: DiffFile; iconOnly: boolean; touch: boolean }) {
   const preview = useReviewStateOptional()?.markdownPreview;
   if (!preview) return null;
@@ -91,7 +79,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
   // INSIDE the scroller (leadingContent), so it scrolls away with the diff.
   const commitInfo = state.commitInfo;
   // Folded per commit, unless Expand all was pressed on a commit: then the next commit opens expanded too.
-  const commitFolding = useCommitFolding(commitInfo?.sha ?? null);
+  const commitFolding = useCommitFolding(commitInfo?.sha ?? state.commitRangeKey ?? null);
   // Before/After previews for changed images (#1598), only when the server
   // advertised it. Stable per snapshot so header slots do not churn.
   const snapshotId = state.snapshotId;
@@ -99,9 +87,10 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
   const renderImagePreview = useMemo(
     () =>
       state.imagePreviewAvailable
-        ? ({ file, fallback, tooLargeFallback, onHeightChange }: Parameters<NonNullable<React.ComponentProps<typeof AllFilesCodeView>['renderImagePreview']>>[0]) => (
+        ? ({ file, fallback, tooLargeFallback, onHeightChange, onPreviewChange }: Parameters<NonNullable<React.ComponentProps<typeof AllFilesCodeView>['renderImagePreview']>>[0]) => (
             <ImageDiffPreview
               key={`${snapshotId ?? ''}:${file.path}`}
+              lfsSupported={state.lfsImagePreviewAvailable}
               filePath={file.path}
               status={file.status}
               patch={file.patch}
@@ -111,10 +100,11 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
               fallback={fallback}
               tooLargeFallback={tooLargeFallback}
               onHeightChange={onHeightChange}
+              onPreviewChange={onPreviewChange}
             />
           )
         : undefined,
-    [state.imagePreviewAvailable, snapshotId, compact],
+    [state.imagePreviewAvailable, state.lfsImagePreviewAvailable, snapshotId, compact],
   );
 
   // Package changes under each package.json and lockfile header, wherever
@@ -200,82 +190,93 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
   // object every context re-render and churn the measuring ResizeObserver in
   // AllFilesCodeView (leadingContent is in its effect deps).
   const svgVersion = useSvgViewVersion();
-  const svgFiles = useMemo(
-    () => (imagesAvailable ? state.files.filter((file) => isSvgPath(file.path) || isSvgPath(file.oldPath)) : []),
-    [imagesAvailable, state.files],
-  );
-  const markdownPreview = useMemo(() => {
-    if (svgFiles.length === 0) return baseMarkdownPreview;
-    const isSvg = (file: DiffFile) => isSvgPath(file.path) || isSvgPath(file.oldPath);
-    const svgImagePaths = svgFiles.filter((file) => svgViewOf(file.path) === 'image').map((file) => file.path);
-    return {
-      previewedPaths: new Set([...(baseMarkdownPreview?.previewedPaths ?? []), ...svgImagePaths]),
-      isPreviewable: (file: DiffFile) => isSvg(file) || (baseMarkdownPreview?.isPreviewable(file) ?? false),
-      show: (filePath: string, view: Parameters<NonNullable<typeof baseMarkdownPreview>['show']>[1]) => {
-        if (isSvgPath(filePath)) setSvgView(filePath, view === 'source' ? 'source' : 'image');
-        else baseMarkdownPreview?.show(filePath, view);
-      },
-      onEditingFileChange: baseMarkdownPreview?.onEditingFileChange,
-      registerViewTarget: baseMarkdownPreview?.registerViewTarget,
-      renderViewControl: (args: { file: DiffFile; iconOnly: boolean; touch: boolean }) =>
-        isSvg(args.file) ? <SvgViewControl {...args} /> : baseMarkdownPreview?.renderViewControl(args) ?? null,
-      render: (args: { file: DiffFile; onHeightChange: () => void }) =>
-        isSvg(args.file) ? (
-          <ImageDiffPreview
-            key={`${snapshotId ?? ''}:${args.file.path}`}
-            filePath={args.file.path}
-            status={args.file.status}
-            patch={args.file.patch}
-            snapshotId={snapshotId}
-            variant="all-files"
-            compact={compact}
-            fallback={null}
-            onHeightChange={args.onHeightChange}
-          />
-        ) : (
-          baseMarkdownPreview?.render(args) ?? null
-        ),
-    };
-  }, [baseMarkdownPreview, svgFiles, svgVersion, snapshotId, compact]);
+  // A changed SVG: Image / Source through the same seam (image-diff/SvgViews.tsx).
+  const markdownPreview = useSvgViews(baseMarkdownPreview, { files: state.files, enabled: imagesAvailable, snapshotId, compact });
 
+  // A picked range of commits has no description card: one line names it.
+  const commitRangeLine = state.commitRangeLine ?? null;
   const leadingContent = useMemo(
-    () => (commitInfo ? <CommitDescriptionHeader key={commitInfo.sha} info={commitInfo} /> : undefined),
-    [commitInfo],
+    () => (commitInfo
+      ? <CommitDescriptionHeader key={commitInfo.sha} info={commitInfo} />
+      : commitRangeLine
+        ? (
+          <div className="border-b border-border/50 bg-card/30 px-4 py-2 text-xs text-muted-foreground tabular-nums" data-commit-range-line="">
+            {commitRangeLine}
+          </div>
+        )
+        : undefined),
+    [commitInfo, commitRangeLine],
   );
 
   const hasImages = useMemo(
-    () => imagesAvailable && state.files.some((file) => isImagePreviewCandidate(file.patch, file.path, file.oldPath) || isSvgPath(file.path)),
-    [imagesAvailable, state.files],
+    () => imagesAvailable && state.files.some((file) => isImagePreviewCandidate(file.patch, file.path, file.oldPath, state.lfsImagePreviewAvailable) || isSvgPath(file.path)),
+    [imagesAvailable, state.files, state.lfsImagePreviewAvailable],
   );
   const imageSizesReady = useImageSizesReady(snapshotId, hasImages);
+  // Re-read when the sizes route answers after the diff: every card's height
+  // must be known before it is drawn.
+  const imageSizes = useImageSizes(snapshotId);
+  // Git LFS images none of whose sides can be shown (not in the local cache, or
+  // over the preview limit): drawn as their pointer diff from the start, never
+  // as a preview that then falls back, and measured as such.
+  const lfsFallbackPaths = useMemo(() => {
+    const paths = new Set<string>();
+    if (!state.lfsImagePreviewAvailable) return paths;
+    for (const file of state.files) {
+      if (!isReviewImagePath(file.path) && !isReviewImagePath(file.oldPath)) continue;
+      if (lfsShowsPointerDiff(imageSizes?.[file.path], file.status, file.patch)) paths.add(file.path);
+    }
+    return paths;
+  }, [imageSizes, state.files, state.lfsImagePreviewAvailable]);
   const paneWidth = usePaneWidth(hasImages);
+  // Side by side / Swipe / Onion and Actual size change every picture card's height.
+  const imageSettings = useImageDiffSettings();
   const filesByPath = useMemo(() => new Map(state.files.map((file) => [file.path, file])), [state.files]);
-  const headerHeightHint = useCallback(
-    (_itemId: string, path: string) => {
-      if (!hasImages || paneWidth <= 0) return undefined;
+  const pictureHeaderHeightHint = useCallback(
+    (_itemId: string, path: string, listWidth: number) => {
+      // The list's own width once it has one (the minimap takes a margin of the pane).
+      const cardWidth = listWidth > 0 ? listWidth : paneWidth;
+      if (!hasImages || cardWidth <= 0) return undefined;
       const file = filesByPath.get(path);
       if (!file) return undefined;
       const svg = isSvgPath(file.path) || isSvgPath(file.oldPath);
-      if (svg ? svgViewOf(file.path) !== 'image' : !isImagePreviewCandidate(file.patch, file.path, file.oldPath)) return undefined;
-      const settings = imageDiffSettings();
+      if (svg ? svgViewOf(file.path) !== 'image' : !isImagePreviewCandidate(file.patch, file.path, file.oldPath, state.lfsImagePreviewAvailable)) return undefined;
       const preview = imagePreviewHeight({
-        sizes: peekImageSizes(snapshotId)?.[path],
+        sizes: imageSizes?.[path],
         status: file.status,
-        width: paneWidth - IMAGE_PREVIEW_INSET,
-        mode: settings.mode,
-        zoom: settings.zoom,
+        patch: file.patch,
+        width: cardWidth - IMAGE_PREVIEW_INSET,
+        mode: imageSettings.mode,
+        zoom: imageSettings.zoom,
         dpr: typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1,
+        scrollbar: scrollbarThickness(),
+        differences: imageSettings.differences && differencesSupported(),
+        lfs: state.lfsImagePreviewAvailable,
+        // Sizes still to come: the card's loading boxes, so its first frame does not grow it under the reader.
+        pending: imageSizesPending(snapshotId),
       });
       return preview == null ? undefined : (compact ? COMPACT_FILE_HEADER_HEIGHT : FILE_HEADER_HEIGHT) + preview;
     },
-    [hasImages, paneWidth, filesByPath, snapshotId, compact, svgVersion],
+    [hasImages, paneWidth, filesByPath, imageSizes, snapshotId, compact, svgVersion, imageSettings.mode, imageSettings.zoom, imageSettings.differences, state.lfsImagePreviewAvailable],
   );
+  // A code-only diff passes none, so its list keeps no width observer.
+  const headerHeightHint = hasImages ? pictureHeaderHeightHint : undefined;
+  // Pictures the sizes have not reached yet: their hint is the loading stand-in.
+  const provisionalHintPaths = useMemo(() => {
+    const paths = new Set<string>();
+    if (!hasImages || !imageSizesPending(snapshotId)) return paths;
+    for (const file of state.files) if (!imageSizes?.[file.path]) paths.add(file.path);
+    return paths;
+  }, [hasImages, snapshotId, imageSizes, state.files]);
   if (!imageSizesReady) return null;
 
+  if (state.filteredDiffFiles?.length === 0 && state.onClearFileFilter) {
+    return <NoMatchingReviewFiles onClear={state.onClearFileFilter} />;
+  }
   return (
     <>
     <AllFilesCodeView
-      files={state.files}
+      files={state.filteredDiffFiles ?? state.files}
       {...(state.callTreeHunkNotes && state.callTreeHunkNotes.length > 0 ? { hostLineNotes: state.callTreeHunkNotes } : {})}
       diffStyle={paneDiffStyle}
       diffOverflow={state.diffOverflow}
@@ -293,11 +294,14 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
       reviewBase={state.reviewBase}
       reviewSnapshotId={state.feedbackDiffContext?.snapshotId}
       semDiffClient={state.semDiffClient}
+      semanticChoices={state.semanticChoices}
       lineTarget={state.allFilesLineTarget}
       powerUp={state.powerUp}
       onPowerUpStatus={state.onPowerUpStatus}
       contextExpansionAvailable={state.contextExpansionAvailable}
       renderImagePreview={renderImagePreview}
+      lfsImagePreviewAvailable={state.lfsImagePreviewAvailable}
+      lfsFallbackPaths={lfsFallbackPaths}
       renderImageViewControl={renderImageViewControl}
       renderPackageChanges={renderPackageChanges}
       markdownPreview={markdownPreview}
@@ -358,6 +362,7 @@ export const ReviewAllFilesDiffPanel: React.FC<IDockviewPanelProps> = () => {
       onAddSuggestionsForFile={state.onAddSuggestionsForFile}
       onAddEditorCommentForFile={state.onAddEditorCommentForFile}
       headerHeightHint={headerHeightHint}
+      provisionalHintPaths={provisionalHintPaths}
     />
     </>
   );

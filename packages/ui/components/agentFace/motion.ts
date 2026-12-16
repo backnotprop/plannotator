@@ -22,7 +22,7 @@
  *   or still for AGENT_LOOK.stillMs, they drift back. Touch never counts as a pointer.
  *
  * Its cost rules
- * - Off screen (an IntersectionObserver, one for the page): every animation of the icon pauses, no gesture is
+ * - Off screen, under a covered pane or in a hidden tab: every animation of the icon pauses, no gesture is
  *   scheduled and it does not follow the pointer; back on screen they play again.
  * - Reduced motion (or no Web Animations): no loops, no turn, no gestures, no following; each part holds its rest
  *   pose. A swap of faces is a 160 ms fade.
@@ -82,7 +82,7 @@ type Pose = { x: number; y: number; r: number; sx: number; sy: number; k: number
 type PoseIn = Partial<Pose>;
 /** `step`: ms between sampled keyframes (a slow smooth loop needs few). */
 type Clip = { D: number; loop: boolean; f: (t: number) => PoseIn; step?: number };
-type Frame = { transform: string; opacity: number };
+type Frame = { transform: string; opacity?: number };
 type Rand = () => number;
 
 /** A seed from text (FNV-1a), and a small seeded generator (mulberry32). */
@@ -157,12 +157,30 @@ const mix = (a: Pose, b: Pose, w: number): Pose => {
   return o;
 };
 const f3 = (v: number) => +v.toFixed(3);
-function tf(p: Pose, a: number, k = 1): string {
-  const t = `translate(${f3(p.x * k)}px,${f3(p.y * k)}px) rotate(${f3(p.r)}deg)`;
-  const s = `scale(${f3(Math.max(p.sx, 0.01))},${f3(Math.max(p.sy, 0.01))})`;
-  return `${t} rotate(${a}deg) ${s} rotate(${-a}deg) skewX(${f3(p.k)}deg)`;
+// Choose one transform list for the entire clip. Omitting a zero rotation
+// on just one frame would change how the browser interpolates its neighbors.
+// Most life loops only translate or rotate, and never change opacity.
+function frames(poses: Pose[], a: number, k: number): Frame[] {
+  const move = poses.some((p) => p.x || p.y);
+  const turn = poses.some((p) => p.r);
+  const scale = poses.some((p) => p.sx !== 1 || p.sy !== 1);
+  const skew = poses.some((p) => p.k);
+  const fade = poses.some((p) => p.o !== 1);
+  return poses.map((p) => {
+    const parts: string[] = [];
+    if (move) parts.push(`translate(${f3(p.x * k)}px,${f3(p.y * k)}px)`);
+    if (turn) parts.push(`rotate(${f3(p.r)}deg)`);
+    if (scale) {
+      if (a) parts.push(`rotate(${a}deg)`);
+      parts.push(`scale(${f3(Math.max(p.sx, 0.01))},${f3(Math.max(p.sy, 0.01))})`);
+      if (a) parts.push(`rotate(${-a}deg)`);
+    }
+    if (skew) parts.push(`skewX(${f3(p.k)}deg)`);
+    const frame: Frame = { transform: parts.join(' ') || 'none' };
+    if (fade) frame.opacity = f3(clamp(p.o, 0, 1));
+    return frame;
+  });
 }
-const frame = (p: Pose, a: number, k: number): Frame => ({ transform: tf(p, a, k), opacity: f3(clamp(p.o, 0, 1)) });
 const loop = (D: number, f: (t: number) => PoseIn, step?: number): Clip => ({ D, loop: true, f, step });
 const once = (D: number, f: (t: number) => PoseIn): Clip => ({ D, loop: false, f });
 const same = (a: PoseIn, b: PoseIn) => KEYS.every((key) => full(a)[key] === full(b)[key]);
@@ -247,20 +265,20 @@ class Track {
     const N = (D: number) => clamp(Math.round(D / (clip.step ?? 30)), 16, 140);
     const at = (t: number) => full(clip.f(clip.loop ? ((t % clip.D) + clip.D) % clip.D : Math.min(t, clip.D)));
     const sample = (t0: number, D: number, n: number, wfn?: (u: number) => number) => {
-      const out: Frame[] = [];
+      const out: Pose[] = [];
       for (let i = 0; i <= n; i++) {
         const p = at(t0 + (D * i) / n);
-        out.push(frame(wfn && from ? mix(from, p, wfn(i / n)) : p, this.a, this.k));
+        out.push(wfn && from ? mix(from, p, wfn(i / n)) : p);
       }
-      return out;
+      return frames(out, this.a, this.k);
     };
     // A loop that never changes (a held pose) blends in once and then holds, with nothing left ticking.
     this.still = clip.loop && same(clip.f(0), clip.f(clip.D / 3)) && same(clip.f(0), clip.f((2 * clip.D) / 3));
     for (const node of this.nodes) {
       if (this.still) {
         const p = full(clip.f(0));
-        const fr = from && blend ? Array.from({ length: N(blend) + 1 }, (_, i) => frame(mix(from, p, this.w(i / N(blend))), this.a, this.k)) : [frame(p, this.a, this.k), frame(p, this.a, this.k)];
-        const an = animate(this.icon, node, fr, { duration: from && blend ? blend : 1, fill: 'forwards' });
+        const fr = from && blend ? Array.from({ length: N(blend) + 1 }, (_, i) => mix(from, p, this.w(i / N(blend)))) : [p, p];
+        const an = animate(this.icon, node, frames(fr, this.a, this.k), { duration: from && blend ? blend : 1, fill: 'forwards' });
         this.anims.push(an);
         this.ref ??= an;
       } else if (clip.loop) {
@@ -276,13 +294,13 @@ class Track {
         }
       } else {
         const n = N(clip.D);
-        const fr: Frame[] = [];
+        const fr: Pose[] = [];
         for (let i = 0; i <= n; i++) {
           const t = (clip.D * i) / n;
           const p = full(clip.f(t));
-          fr.push(frame(from && blend && t < blend ? mix(from, p, this.w(t / blend)) : p, this.a, this.k));
+          fr.push(from && blend && t < blend ? mix(from, p, this.w(t / blend)) : p);
         }
-        const an = animate(this.icon, node, fr, { duration: clip.D });
+        const an = animate(this.icon, node, frames(fr, this.a, this.k), { duration: clip.D });
         this.anims.push(an);
         this.ref ??= an;
       }
@@ -307,7 +325,7 @@ class Track {
     this.held = true;
     const p = full(params);
     for (const n of this.nodes) {
-      n.style.transform = tf(p, this.a, this.k);
+      n.style.transform = frames([p], this.a, this.k)[0]!.transform;
       n.style.opacity = String(clamp(p.o, 0, 1));
     }
   }
@@ -640,6 +658,7 @@ interface Instance {
   /** Start its life (or, under reduced motion, hold its rest pose). */
   start: () => void;
   /** Back on screen: gestures are scheduled again. */
+  pause: () => void;
   resume: () => void;
   stop: () => void;
   /** The layers that look toward the pointer, and how much the body leans. */
@@ -791,6 +810,7 @@ function instance(icon: Icon, kind: AgentRigKind | 'face', root: HTMLElement, R:
       }
       schedule(first);
     },
+    pause: () => clearTimeout(timer),
     resume: () => schedule(),
     stop() {
       alive = false;
@@ -810,7 +830,31 @@ function instance(icon: Icon, kind: AgentRigKind | 'face', root: HTMLElement, R:
 /* ---------- the icon element ---------- */
 const icons = new Map<HTMLElement, Icon>();
 
-function setOff(icon: Icon, off: boolean): void {
+// A covered page still has layout and can intersect the viewport. Keep the three
+// gates together, including for a host's own rig with no pointer tracker or agent tile.
+type MarkWatch = { outside: boolean; update: (off: boolean) => void };
+const watched = new Map<HTMLElement, MarkWatch>();
+
+function checkVisibility(el: HTMLElement, watch: MarkWatch) {
+  watch.update(watch.outside || document.hidden || !!el.closest('[data-marks-covered]'));
+}
+
+export function watchMarkMotion(el: HTMLElement, update: (off: boolean) => void): () => void {
+  if (!watched.size) document.addEventListener('visibilitychange', pageVisibilityChanged);
+  const watch = { outside: false, update };
+  watched.set(el, watch);
+  checkVisibility(el, watch);
+  screenWatch()?.observe(el);
+  return () => unwatch(el);
+}
+
+function unwatch(el: HTMLElement) {
+  observer?.unobserve(el);
+  watched.delete(el);
+  if (!watched.size) document.removeEventListener('visibilitychange', pageVisibilityChanged);
+}
+
+function syncMotion(icon: Icon, off: boolean): void {
   if (icon.off === off) return;
   icon.off = off;
   icon.el.toggleAttribute('data-off', off);
@@ -818,8 +862,25 @@ function setOff(icon: Icon, off: boolean): void {
     if (off) an.pause();
     else an.play();
   }
-  if (!off) for (const inst of icon.inst.values()) inst.resume();
+  for (const inst of icon.inst.values()) {
+    if (off) inst.pause();
+    else inst.resume();
+  }
+  stale = true;
   wake();
+}
+
+/** The host knows when another page covers this subtree without removing its layout. */
+export function coverAgentMarks(root: HTMLElement, covered: boolean): void {
+  if (root.hasAttribute('data-marks-covered') === covered) return;
+  root.toggleAttribute('data-marks-covered', covered);
+  for (const [el, watch] of watched) if (root.contains(el)) checkVisibility(el, watch);
+}
+
+function pageVisibilityChanged(): void {
+  for (const [el, watch] of watched) checkVisibility(el, watch);
+  watchPointer();
+  if (document.hidden) sleep();
 }
 
 let observer: IntersectionObserver | null | undefined;
@@ -829,8 +890,11 @@ function screenWatch(): IntersectionObserver | null {
     typeof IntersectionObserver === 'function'
       ? new IntersectionObserver((entries) => {
           for (const entry of entries) {
-            const icon = icons.get(entry.target as HTMLElement);
-            if (icon) setOff(icon, !entry.isIntersecting);
+            const el = entry.target as HTMLElement;
+            const watch = watched.get(el);
+            if (!watch) continue;
+            watch.outside = !entry.isIntersecting;
+            checkVisibility(el, watch);
           }
         })
       : null;
@@ -862,7 +926,7 @@ let sizeWatch: ResizeObserver | null = null;
 const hasFrames = typeof requestAnimationFrame === 'function';
 
 function wake(): void {
-  if (due || !icons.size) return;
+  if (due || !icons.size || document.hidden) return;
   due = hasFrames ? requestAnimationFrame(tick) : setTimeout(() => tick(performance.now()), 16);
 }
 function sleep(): void {
@@ -897,7 +961,7 @@ function onMoved(): void {
 }
 /** Listen while any icon shows and may move; stop when none does. */
 function watchPointer(): void {
-  const want = icons.size > 0 && !agentMotionStill() && typeof document !== 'undefined';
+  const want = icons.size > 0 && !agentMotionStill() && typeof document !== 'undefined' && !document.hidden;
   if (want === watching) return;
   watching = want;
   if (want) {
@@ -927,6 +991,7 @@ function measure(): void {
   const zones = new Map<Element, Box>();
   for (const icon of icons.values()) {
     const look = icon.look;
+    if (icon.off) continue;
     const box = icon.el.getBoundingClientRect();
     look.cx = box.left + box.width / 2;
     look.cy = box.top + box.height / 2;
@@ -1181,9 +1246,9 @@ export function mountAgentMark(el: HTMLElement, options: { rig: AgentRigKind | n
     look: { layer, x: 0, y: 0, vx: 0, vy: 0, omega: 5 + 5 * R(), cx: 0, cy: 0, zone: null, shown: false },
   };
   icons.set(el, icon);
+  watchMarkMotion(el, off => syncMotion(icon, off));
   el.dataset.face = 'agent';
   startFace(icon, 'agent');
-  screenWatch()?.observe(el);
   watchPointer();
   onMoved();
   if (options.face !== 'agent' && (faceArt || options.face.startsWith('own:') || options.face.startsWith('set:'))) showFace(icon, options.face, false);
@@ -1294,7 +1359,7 @@ export function unmountAgentMark(el: HTMLElement): void {
   for (const inst of icon.inst.values()) inst.stop();
   for (const an of icon.anims) an.cancel();
   icon.anims.clear();
-  observer?.unobserve(el);
+  unwatch(el);
   icons.delete(el);
   el.innerHTML = '';
   watchPointer();

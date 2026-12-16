@@ -6,6 +6,7 @@ import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxLaunchChoices } from '@plannotator/core/inbox-launch-choice';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { useLaunchChoice } = (hasDom ? await import('./compose/useLaunchChoice') : {}) as typeof import('./compose/useLaunchChoice');
@@ -94,7 +95,7 @@ test.skipIf(!hasDom)('an unknown default reads as before: "Default model" and a 
 
 test.skipIf(!hasDom)("a list that can't be read keeps the button; the menu is Model, Default picked, and one line that says why", () => {
   for (const [why, words] of [
-    ['timeout', "Couldn't read OpenCode's models: it took longer than 5 seconds."],
+    ['timeout', "Couldn't read OpenCode's models: it took longer than 30 seconds."],
     ['exit', "Couldn't read OpenCode's models: OpenCode stopped with an error."],
     ['empty', 'OpenCode has no models set up.'],
   ] as const) {
@@ -147,10 +148,10 @@ test.skipIf(!hasDom)('the list read while the menu is open: focus moves to the f
   const t = mount(reading);
   t.open();
   const defaultRow = t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!;
-  expect(document.activeElement).toBe(defaultRow);
+  expectFocusOn(defaultRow, 'the Default row');
   t.rerender(listed);
   const filter = t.menu()!.querySelector<HTMLInputElement>('[data-compose-choice-filter]')!;
-  expect(document.activeElement).toBe(filter);
+  expectFocusOn(filter, "the menu's filter");
   act(() => void filter.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
   expect(t.menu()).toBeNull();
   expect(dialogEscapes).toBe(0);
@@ -161,9 +162,8 @@ test.skipIf(!hasDom)('a change that leaves the focused row in the menu never mov
   const t = mount(reading);
   t.open();
   const defaultRow = t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!;
-  expect(document.activeElement).toBe(defaultRow);
   t.rerender(short);
-  expect(document.activeElement).toBe(defaultRow);
+  expectFocusOn(defaultRow, 'the Default row');
 });
 
 test.skipIf(!hasDom)('the notice is a menu item named by its line, and the Default row is described by it; a change in the open menu is said', () => {
@@ -176,8 +176,8 @@ test.skipIf(!hasDom)('the notice is a menu item named by its line, and the Defau
   expect(document.getElementById(notice.getAttribute('aria-labelledby')!)!.textContent).toBe("Reading OpenCode's models…");
   expect(describe(t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!)).toBe("Reading OpenCode's models…");
   t.rerender(unread('timeout'));
-  expect(describe(t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!)).toBe("Couldn't read OpenCode's models: it took longer than 5 seconds.");
-  expect(said).toEqual(["Couldn't read OpenCode's models: it took longer than 5 seconds."]);
+  expect(describe(t.menu()!.querySelector<HTMLElement>('[data-compose-choice-value="default"]')!)).toBe("Couldn't read OpenCode's models: it took longer than 30 seconds.");
+  expect(said).toEqual(["Couldn't read OpenCode's models: it took longer than 30 seconds."]);
   t.rerender(listed);
   expect(said.at(-1)).toBe('Model, variant and agent');
   expect(t.menu()!.querySelector('[data-compose-choice-value="default"]')!.hasAttribute('aria-describedby')).toBe(false);

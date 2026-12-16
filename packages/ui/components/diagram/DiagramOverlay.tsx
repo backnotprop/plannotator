@@ -126,7 +126,7 @@ export function DiagramOverlay({
   }, [composer, hostRef, hover, resolved, viewport]);
 
   // Selecting a comment in the panel pans its part into view; the ring
-  // pulses through the selected class below.
+  // pulses through the selected class below (still under reduced motion).
   const selectedRect = projected.find((entry) => entry.id === selectedCommentId)?.rect;
   const pannedForRef = useRef<string | null>(null);
   useEffect(() => {
@@ -147,7 +147,8 @@ export function DiagramOverlay({
             className={cn(
               'absolute rounded-sm border-2',
               entry.resolved ? 'border-muted-foreground/50' : 'border-primary/70',
-              entry.id === selectedCommentId && 'animate-pulse border-primary',
+              // The selected ring pulses, except for a person who asked for reduced motion.
+              entry.id === selectedCommentId && 'motion-safe:animate-pulse border-primary',
             )}
             style={ringStyle(entry.rect)}
             aria-hidden="true"

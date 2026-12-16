@@ -13,13 +13,19 @@
 import { encryptWithKey } from "@plannotator/core/crypto";
 import { inboxPushFallbacks, inboxPushKind, inboxPushPlaintext, inboxPushSealText, type InboxPushInput, type InboxPushKind, type InboxPushPlaintext } from "@plannotator/core/inbox-push";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { displayInboxSubject, inboxAgentName, inboxRowArchived, inboxRowWaitsOnPerson, type InboxListRow } from "@plannotator/core/inbox-types";
+import { displayInboxSubject, INBOX_SCRIPT_AUTHOR_NAME, inboxAgentName, inboxRowArchived, inboxScriptAuthor, inboxRowWaitsOnPerson, type InboxListRow } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 export { APNS_BODY_LIMIT, apnsBody, type InboxPushAction, type InboxPushKind, type InboxPushPlaintext, type InboxPushQuestion } from "@plannotator/core/inbox-push";
 
 /** Sections whose rows hold up an agent's work. */
 const HOLDS_UP = new Set(["stopped", "holding"]);
+
+/** A push went out for `asked` before `by` was written: one whose alert was still held has no notice to replace (do-it.ts). */
+function wasAlerted(store: InboxStore, asked: string, by: string): boolean {
+  const message = store.message(asked);
+  return !!message && !message.alert_held_until && (message.alerted?.seq ?? 0) < (store.messageCursor(by) ?? 0);
+}
 
 /**
  * The summary for one agent message, or null when it pushes nothing: plain
@@ -36,7 +42,7 @@ export function inboxPushSummary(
   wanted: (kind: InboxPushKind) => boolean = () => true,
 ): InboxPushPlaintext | null {
   const message = store.message(messageId);
-  if (!message || message.author.kind !== "agent") return null;
+  if (!message || message.author.kind !== "agent" || message.super_event) return null;
   const snoozed = store.snoozedThreads();
   if (snoozed.has(message.thread_id)) return null;
   const facts: InboxPushInput = {
@@ -45,11 +51,12 @@ export function inboxPushSummary(
     subject: "",
     project: "",
     agent: "",
-    questions: store.questionsOf(messageId),
+    // One whose alert waited (do-it.ts) may have lost its questions since: it pushes for those still open.
+    questions: store.questionsOf(messageId).filter((q) => !message.alerted || q.state === "open"),
     permission: isInboxPermissionSession(message.author.session),
     turn_error: message.turn_error === true && message.resolved_at === null,
     review: Boolean(message.guide),
-    replaces: store.supersededBy(messageId).length > 0,
+    replaces: store.supersededBy(messageId).some((id) => wasAlerted(store, id.slice(0, id.indexOf("/")), messageId)),
     new_thread: message.id === message.thread_id && message.started_by_person !== true && message.resolved_at === null,
     badge: 0,
   };
@@ -59,9 +66,11 @@ export function inboxPushSummary(
   const own = listed.find((row) => row.thread_id === message.thread_id);
   return inboxPushPlaintext({
     ...facts,
+    permissionBody: facts.permission ? message.body : undefined,
     subject: store.threadSubject(message.thread_id) ?? displayInboxSubject(message.subject) ?? "",
     project: store.project(message.project_id)?.name ?? "",
-    agent: inboxAgentName(message.author),
+    // A person reads it on the phone's lock screen: "Script" for a script's post, as the window's notification says.
+    agent: inboxScriptAuthor(message.author) ? INBOX_SCRIPT_AUTHOR_NAME : inboxAgentName(message.author),
     badge: listed.filter((row) => !snoozed.has(row.thread_id) && !inboxRowArchived(row) && inboxRowWaitsOnPerson(row)).length,
     holds_up: own !== undefined && HOLDS_UP.has(own.section),
   });

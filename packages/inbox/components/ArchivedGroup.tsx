@@ -11,7 +11,6 @@ import type { InboxListGroupId, InboxListRow } from '@plannotator/core/inbox-typ
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ARCHIVED_MOST, ARCHIVED_STEP, useArchivedPage } from '../data/queries/archived';
 import { errorText, INBOX_UNREACHABLE } from '../toastError';
-import { Icon } from '../icons';
 import { GroupBand } from './GroupBand';
 import { SwipeToUnarchive } from './SwipeToUnarchive';
 
@@ -25,28 +24,11 @@ function asArchived(row: InboxListRow): InboxListRow {
   return { ...row, last_at: row.resolved_at ?? row.last_at, delivery: null, snooze_back: null, snoozed: null };
 }
 
-/** A wide or three-line row's hover action (keyboard focus shows it too). */
-export function UnarchiveAction({ row, label, onUnarchive }: { row: InboxListRow; label: string; onUnarchive: (row: InboxListRow) => void }) {
-  return (
-    <button
-      type="button"
-      className="ib-ract"
-      data-row-unarchive=""
-      aria-label={label}
-      onClick={(event) => {
-        event.stopPropagation();
-        onUnarchive(row);
-      }}
-    >
-      <Icon name="archive" size={15} />
-      Unarchive
-    </button>
-  );
-}
-
 interface GroupProps {
   host: ArchivedGroupHost;
   renderRow: (row: InboxListRow, drawn: InboxListGroupId) => ReactNode;
+  /** The rows the group draws, as they change; none once it closes. */
+  onRows?: (rows: readonly InboxListRow[]) => void;
   phone: boolean;
   onSearch?: (opener: HTMLElement) => void;
 }
@@ -90,7 +72,7 @@ export function ArchivedGroup(props: GroupProps) {
 }
 
 /** The open group's rows and lines; it is not drawn while the group is closed, so nothing is read or held then. */
-function ArchivedRows({ host, renderRow, phone, onSearch, groupRef, focusedRow }: GroupProps & { groupRef: RefObject<HTMLDivElement | null>; focusedRow: RefObject<string | null> }) {
+function ArchivedRows({ host, renderRow, onRows, phone, onSearch, groupRef, focusedRow }: GroupProps & { groupRef: RefObject<HTMLDivElement | null>; focusedRow: RefObject<string | null> }) {
   const [count, setCount] = useState(ARCHIVED_STEP);
   // The list's filters dropped a row: the group reads up to its most at once, so the rows it shows are still 20.
   const [wide, setWide] = useState(false);
@@ -103,6 +85,8 @@ function ArchivedRows({ host, renderRow, phone, onSearch, groupRef, focusedRow }
     if (dropped) setWide(true);
   }, [dropped]);
   const shown = useMemo(() => kept.slice(0, count).map(asArchived), [kept, count]);
+  useEffect(() => onRows?.(shown), [onRows, shown]);
+  useEffect(() => () => onRows?.(NONE), [onRows]);
   const more = count < ARCHIVED_MOST && kept.length > count;
   const past = count >= ARCHIVED_MOST && (kept.length > ARCHIVED_MOST || (page?.total ?? 0) > rows.length);
   // After "Show 20 more", focus goes to the first row it brought (the button leaves at 100).

@@ -8,10 +8,11 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxMessageWire, InboxProject, InboxThread } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -45,8 +46,12 @@ let savedFetch: typeof fetch;
 let posted: { path: string; body: Record<string, unknown> }[] = [];
 let askerLive = true;
 
+/** The clock, pinned days after the fixtures in the same year: a later year would add the year to every time shown. */
+const NOW = new Date('2026-10-20T12:00:00.000Z');
+
 beforeEach(() => {
   if (!hasDom) return;
+  setSystemTime(NOW);
   savedFetch = globalThis.fetch;
   posted = [];
   askerLive = true;
@@ -78,6 +83,7 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = savedFetch;
+  setSystemTime();
 });
 
 async function settle() {
@@ -137,7 +143,7 @@ test.skipIf(!hasDom)('the session stopped before it took it: Not delivered, and 
   expect(pick.textContent).toContain('Pi · started');
   const radio = pick.querySelector('input[type=radio]') as HTMLInputElement;
   expect(radio.checked).toBe(true);
-  expect(document.activeElement).toBe(radio);
+  expectFocusOn(radio, 'the selected session');
   expect(el.querySelector('[role=menu]')).toBeNull();
   act(() => (el.querySelector('[data-readdress-send]') as HTMLButtonElement).click());
   await settle();
@@ -146,7 +152,7 @@ test.skipIf(!hasDom)('the session stopped before it took it: Not delivered, and 
   // The choice is gone with the move: focus lands on the message's delivery line, never the page.
   for (let i = 0; i < 20 && document.activeElement === document.body; i++) await settle();
   expect(el.querySelector('[data-readdress-choice]')).toBeNull();
-  expect(document.activeElement).toBe(el.querySelector(`[data-message-article="${ROOT_ID}"] [data-delivery]`));
+  expectFocusOn(el.querySelector(`[data-message-article="${ROOT_ID}"] [data-delivery]`), "the message's delivery line");
 });
 
 test.skipIf(!hasDom)('delivered: the line says so, and nothing offers to move it', async () => {

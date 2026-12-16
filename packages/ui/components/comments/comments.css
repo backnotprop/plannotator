@@ -1,0 +1,75 @@
+/*
+ * Comments beside the text (components/comments, `CommentsBeside`). A host that mounts the layout imports this
+ * sheet once, after the theme: `@import "@plannotator/ui/comments.css"`. Plain CSS on the layout's own attributes
+ * and the comment card's (`data-annotation-id`, `data-annotation-byline`); theme tokens only, no token is defined.
+ *
+ * A host changes the lit highlight colours with these variables, on the root or on any element around the text:
+ *   --comments-mark-near         the words of the thread whose card the pointer is on
+ *   --comments-mark-active       the words of the selected thread
+ *   --comments-mark-active-line  the line under the selected thread's words
+ * The defaults are the package's own comment highlight (theme.css `.annotation-highlight.comment`) made stronger,
+ * and its focus highlight (`--focus-highlight`) for the selected thread.
+ */
+
+/* The words of a thread, lit while its card is pointed at. */
+.annotation-highlight.comment[data-comment-lit="near"] {
+  background: var(--comments-mark-near, oklch(0.70 0.18 60 / 0.45));
+}
+.light .annotation-highlight.comment[data-comment-lit="near"] {
+  background: var(--comments-mark-near, oklch(0.70 0.20 60 / 0.26));
+}
+
+/* The words of the selected thread: stronger, with no glow. */
+.annotation-highlight.comment[data-comment-lit="active"] {
+  background: var(--comments-mark-active, oklch(from var(--focus-highlight) l c h / 0.45)) !important;
+  border-bottom-color: var(--comments-mark-active-line, var(--focus-highlight));
+  box-shadow: none;
+}
+.light .annotation-highlight.comment[data-comment-lit="active"] {
+  background: var(--comments-mark-active, oklch(0.70 0.22 200 / 0.3)) !important;
+}
+
+/* In sheet mode a thread's words are a button: the focus ring. */
+[data-comment-anchor]:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
+/* Tight geometry: the text gives up its side room, 24 px at the left and 16 px before the gutter. The layout puts
+   the attribute on the wrapper around the text column. */
+[data-comments-tight] {
+  padding-left: 24px !important;
+  padding-right: 16px !important;
+}
+
+/* A card moving to a new place beside the text. The curve is the enter easing cubic-bezier(0.22, 1, 0.36, 1)
+   (a fast start and a long settle), written out here because the theme has no easing token. Cards take their
+   first places without a transition: the layout adds the attribute one frame after they are measured. */
+[data-comments-beside="beside"] [data-beside-thread][data-beside-settled] {
+  transition: transform 300ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-comments-beside="beside"] [data-beside-thread][data-beside-settled] {
+    transition: none;
+  }
+}
+
+/* A card is 282 px wide: the author and time stay on one line and the name gives way first. */
+[data-comments-beside] [data-annotation-id] > div:has(> [data-annotation-byline]) {
+  flex-wrap: nowrap;
+}
+[data-comments-beside] [data-annotation-id] > div > [data-annotation-byline] {
+  flex-shrink: 1;
+  overflow: hidden;
+}
+
+/* The list fades at an edge that has more cards beyond it. */
+[data-comments-beside="list"][data-comments-more="above"] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px);
+}
+[data-comments-beside="list"][data-comments-more="below"] {
+  mask-image: linear-gradient(to top, transparent 0, #000 28px);
+}
+[data-comments-beside="list"][data-comments-more="both"] {
+  mask-image: linear-gradient(to bottom, transparent 0, #000 28px, #000 calc(100% - 28px), transparent 100%);
+}

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { exportReviewFeedback } from './exportFeedback';
+import { exportReviewFeedback, GLOBAL_COMMENTS_HEADING, GUIDE_PROSE_EXPORT_WORDS } from './exportFeedback';
 import type { CodeAnnotation } from '@plannotator/ui/types';
 
 /**
@@ -58,5 +58,64 @@ describe('exportReviewFeedback - review-level note', () => {
   it('a note alone is real feedback, not the empty-review message', () => {
     const output = exportReviewFeedback([note('ship it after the docs land')]);
     expect(output).not.toContain('No feedback provided.');
+  });
+});
+
+describe('exportReviewFeedback - comments on the guide', () => {
+  const W = GUIDE_PROSE_EXPORT_WORDS;
+  /** `chapterIndex` 0-based; absent: the overview. */
+  const onGuide = (id: string, text: string, originalText: string, chapter?: [number, string]): CodeAnnotation => ({
+    ...note(text),
+    id,
+    guideProse: { originalText, ...(chapter ? { chapterIndex: chapter[0], chapter: chapter[1] } : {}) },
+  });
+
+  it('lists them after the global comments, overview first, then chapters in reading order, each once, each comment under its quote', () => {
+    const output = exportReviewFeedback([
+      onGuide('g1', 'Why is this likely?', 'the failure is rare', [2, 'Retries']),
+      note('rebase before merging'),
+      onGuide('g4', 'Say who calls it.', 'the parser entry', [0, 'Parser']),
+      onGuide('g2', 'Name the service.', 'an internal service'),
+      onGuide('g3', 'Which alert?', 'operators notice\nwithin minutes', [2, 'Retries']),
+    ]);
+    const at = (s: string) => output.indexOf(s);
+    expect(at(`## ${GLOBAL_COMMENTS_HEADING}`)).toBeLessThan(at(`## ${W.heading}`));
+    expect(at('rebase before merging')).toBeLessThan(at(`## ${W.heading}`));
+    expect(at(`## ${W.heading}`)).toBeLessThan(at(`### ${W.overview}`));
+    expect(at(`### ${W.overview}`)).toBeLessThan(at('> an internal service\n\nName the service.'));
+    expect(at('Name the service.')).toBeLessThan(at(`### ${W.chapter(1, 'Parser')}`));
+    expect(at('Say who calls it.')).toBeLessThan(at(`### ${W.chapter(3, 'Retries')}`));
+    expect(output.split(`### ${W.chapter(3, 'Retries')}`).length).toBe(2);
+    expect(output).toContain('> the failure is rare\n\nWhy is this likely?');
+    expect(output).toContain('> operators notice\n> within minutes\n\nWhich alert?');
+  });
+
+  it('two chapters with the same title keep their own headings and comments', () => {
+    const output = exportReviewFeedback([
+      onGuide('g1', 'First one.', 'setup words', [0, 'Setup']),
+      onGuide('g2', 'Second one.', 'more setup', [1, 'Setup']),
+    ]);
+    const first = output.indexOf(`### ${W.chapter(1, 'Setup')}`);
+    const second = output.indexOf(`### ${W.chapter(2, 'Setup')}`);
+    expect(first).toBeGreaterThan(-1);
+    expect(first).toBeLessThan(output.indexOf('First one.'));
+    expect(output.indexOf('First one.')).toBeLessThan(second);
+    expect(second).toBeLessThan(output.indexOf('Second one.'));
+  });
+
+  it('without plain global comments writes no empty Global comments heading', () => {
+    const output = exportReviewFeedback([onGuide('g1', 'Why?', 'the words')]);
+    expect(output).not.toContain(`## ${GLOBAL_COMMENTS_HEADING}`);
+    expect(output).toContain(`## ${W.heading}`);
+  });
+
+  it('a chapter without a title is headed by its number alone, with no dangling colon', () => {
+    const output = exportReviewFeedback([
+      onGuide('g1', 'Blank title.', 'some words', [1, '']),
+      { ...onGuide('g2', 'No title at all.', 'other words'), guideProse: { originalText: 'other words', chapterIndex: 3 } },
+    ]);
+    expect(output).toContain('### Chapter 2\n\n> some words\n\nBlank title.');
+    expect(output).toContain('### Chapter 4\n\n> other words\n\nNo title at all.');
+    expect(output).not.toMatch(/### Chapter \d+:/);
   });
 });

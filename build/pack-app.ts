@@ -47,11 +47,12 @@ addEventListener("vite:preloadError",function(){check(false)});
 export const LOAD_FAILED_MESSAGE = "Plannotator couldn't finish loading.";
 
 /**
- * The fonts every page draws its first text in. Preloaded from the head so
+ * The fonts every page draws its first text in (the Inbox window's too,
+ * build/pack-inbox.ts). Preloaded from the head so
  * they arrive with the stylesheet instead of after the app renders: on a slow
  * link the text would otherwise paint in the fallback font and rewrap.
  */
-const PRELOADED_FONTS = [/^assets\/inter-latin-wght-normal-[^/]+\.woff2$/, /^assets\/geist-mono-latin-wght-normal-[^/]+\.woff2$/];
+export const PRELOADED_FONTS = [/^assets\/inter-latin-wght-normal-[^/]+\.woff2$/, /^assets\/geist-mono-latin-wght-normal-[^/]+\.woff2$/];
 
 /**
  * First in the head, before anything can paint:

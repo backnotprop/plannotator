@@ -1,14 +1,22 @@
 import { useState } from 'react';
-import { inboxRunInRex, type InboxRun } from '@plannotator/core/inbox-types';
-import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
+import { inboxRunInRex, inboxRunInT3, type InboxLaunchAgent, type InboxRun } from '@plannotator/core/inbox-types';
+import { INBOX_ORCA_IN_TERMINAL, INBOX_ORCA_STARTED, INBOX_ORCA_TOO_OLD, inboxOrcaFallbackWords, inboxOrcaInTerminalWords, inboxOrcaNotPassedWords, inboxOrcaStartingWords } from '@plannotator/core/inbox-launch-choice';
+import { INBOX_REX_SERVER_AWAY, INBOX_REX_SHARED, INBOX_RUN_REX_NOT_CONNECTED, INBOX_RUN_T3_NOT_CONNECTED, INBOX_T3_NOT_HERE, INBOX_TURN_FAILED_WORDS, inboxT3RefusedWords } from '@plannotator/core/inbox-run-line';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import { whenTime } from '../format';
+import { useWaitingAgents } from '../planRecovery';
+import { ThreadClaudeReset, ThreadLimitReset } from './LimitReset';
 import { Icon } from '../icons';
 import { hostLabel } from '../compose/model';
 import { REX_WAITING_WORDS } from '../agents/model';
-import { Tip } from './Tip';
+import { OwnRunLine } from './OwnRunLine';
+import { RunStop } from './RunStop';
 import { useMinuteClock } from './Undelivered';
+import { useHeldWrite } from './heldWrite';
+import { useRunSteps } from '../data/runSteps';
+import { RunStepsDone } from '../parts/RunSteps';
+import { WorkLine } from '../parts/WorkLine';
 
 /** "4 min" since `since`; nothing under a minute (never "1 min" a few seconds in). */
 function minutesSince(since: string | null, now: number): string | null {
@@ -48,25 +56,48 @@ const STOP_TIP = 'Stops the session. Commands it started in the background keep 
  * network) and keeps the message, with Try again (and Copy clone command, or Change the URL); a cancelled one says
  * nothing was kept; a repo that brings hooks, MCP servers or settings waits for Trust and start.
  */
-export function RunLine({
+/** `machine`: the linked machine the launch runs on (its steps are read there), null for this Inbox's own. `reply`: the reply it is under. */
+export function RunLineAfter({ launchId, agent, coordinatorChat, machine = null, reply = null }: { launchId: string; agent: InboxLaunchAgent; coordinatorChat?: boolean; machine?: string | null; reply?: string | null }) {
+  // A turn that is over: its steps are read once, nothing more is asked of a linked machine.
+  const steps = useRunSteps(launchId, machine, false, reply);
+  return steps && steps.ended_at !== undefined ? <RunStepsDone steps={steps} name={coordinatorChat ? null : hostLabel(agent)} /> : null;
+}
+
+export function RunLine(props: Parameters<typeof AgentRunLine>[0]) {
+  // Started by the person's own start command (config.json `inboxStarts`): its own short line (OwnRunLine.tsx).
+  return props.run.own ? <OwnRunLine run={props.run} own={props.run.own} machine={props.machine ?? null} onChanged={props.onChanged} /> : <AgentRunLine {...props} />;
+}
+
+function AgentRunLine({
   run,
   canOpen,
   canReaddress = false,
   machine = null,
   machineName = null,
+  ofMessage = true,
   onChanged,
   onChangeUrl,
+  coordinatorChat,
+  footWork = false,
 }: {
+  footWork?: boolean;
   run: InboxRun;
   canOpen: boolean;
   canReaddress?: boolean;
   machine?: string | null;
   machineName?: string | null;
+  /** False: the start carries none of the person's words (a coordinator given to a new agent), so none are said to be kept. */
+  ofMessage?: boolean;
   onChanged: () => void;
   onChangeUrl?: (url: string) => void;
+  coordinatorChat?: boolean;
 }) {
   const [busy, setBusy] = useState<null | 'stop' | 'open' | 'retry' | 'trust'>(null);
   const [error, setError] = useState<string | null>(null);
+  const held = useHeldWrite(setError); // Stop, Retry or Trust held for the thread's linked computer: a status until it confirms
+  // While one is on its way the buttons stay busy: a second press would send it again.
+  const [resetting, setResetting] = useState(false);
+  const locked = busy !== null || held.waiting || resetting;
   /** Try again on an agent in Rex that may still run: why nothing started, as a plain note (it is not an error). */
   const [note, setNote] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -76,11 +107,14 @@ export function RunLine({
   // The machine in a clone's words: its name, else this computer (a sentence's first word takes a capital).
   const where = machineName ?? 'this computer';
   const Where = machineName ?? 'This computer';
-  const ticking = run.state === 'working' || run.state === 'waiting_answer' || run.state === 'waiting_terminal';
+  const inFoot = footWork && run.state === 'working';
+  const paused = run.state === 'waiting_limit';
+  const known = useWaitingAgents(run.agent === 'codex' ? 'codex' : 'claude', machine);
+  const waiting = paused ? Math.max(1, run.waiting_agents ?? known) : undefined;
+  const ticking = paused || run.state === 'waiting_answer' || run.state === 'waiting_terminal';
   const now = useMinuteClock(ticking);
   const name = hostLabel(run.agent);
   const minutes = ticking ? minutesSince(run.since, now) : null;
-
   const act = async (what: 'stop' | 'open' | 'retry' | 'trust') => {
     setBusy(what);
     setError(null);
@@ -92,11 +126,11 @@ export function RunLine({
       else await inboxApi.launchOpen(run.launch_id);
       onChanged();
     } catch (cause) {
-      if (what === 'retry' && cause instanceof InboxApiError && cause.code === 'launch_in_rex') {
+      if (what === 'retry' && cause instanceof InboxApiError && (cause.code === 'launch_in_rex' || cause.code === 'launch_in_t3')) {
         setNote(cause.message);
         return;
       }
-      setError(cause instanceof InboxApiError ? cause.message : what === 'open' ? 'Terminal did not open; copy the command instead.' : 'That did not work; try again.');
+      if (held.say(cause, what === 'open' ? 'Terminal did not open; copy the command instead.' : 'That did not work; try again.', { delivered: onChanged })) return;
       // The folder changed since this line was read: draw the new warning for the next click.
       if (cause instanceof InboxApiError && cause.code === 'trust_warning_changed') onChanged();
     } finally {
@@ -119,15 +153,16 @@ export function RunLine({
     else setError('Could not copy; select the command and copy it.');
   };
 
-  const stop = (
-    <Tip content={STOP_TIP}>
-      <button type="button" className="ib-run-btn" disabled={busy !== null} onClick={() => void act('stop')} data-run-stop="">
-        Stop
-      </button>
-    </Tip>
+  // Started in T3 Code: T3 runs its thread and has no Stop from outside, so no Stop here.
+  const inT3 = inboxRunInT3(run);
+  // Started in Orca: the same, its chat is Orca's (no public command stops it).
+  const inOrca = !!run.orca && !run.orca.unavailable && !run.orca.refused;
+  const orcaAway = run.state === 'starting' || run.state === 'working' ? inboxOrcaFallbackWords(run.orca) : null;
+  const stop = inT3 || inOrca ? null : (
+    <RunStop tip={STOP_TIP} disabled={locked} onStop={() => void act('stop')} />
   );
   const openTerminal = (
-    <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('open')} data-run-open="">
+    <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('open')} data-run-open="">
       <Icon name="terminal" size={14} />
       Open in Terminal
     </button>
@@ -145,11 +180,11 @@ export function RunLine({
   let text: React.ReactNode;
   let actions: React.ReactNode = null;
   const retry = (words: string) => (
-    <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('retry')} data-run-retry="">
+    <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
       {words}
     </button>
   );
-  const kept = 'Your message is kept.';
+  const kept = ofMessage ? 'Your message is kept.' : '';
   let bar: number | null = null;
   // Started in Rex (Settings → Agents' "Start new agents in"): its tab is the way in; Stop (when given) closes that tab.
   const inRex = inboxRunInRex(run);
@@ -158,7 +193,15 @@ export function RunLine({
   const stopHere = inRex && !run.rex!.stops ? null : stop;
   switch (run.state) {
     case 'starting':
-      text = run.again ? `Starting ${name} again…` : inRex ? (
+      text = run.again ? `Starting ${name} again…` : inOrca ? (
+        run.orca!.started ? <span data-run-orca="">{INBOX_ORCA_STARTED}</span> : inboxOrcaStartingWords(name)
+      ) : inT3 ? (
+        run.t3!.started ? (
+          <span data-run-t3="">Started in T3 Code</span>
+        ) : (
+          `Starting ${name} in T3 Code…`
+        )
+      ) : inRex ? (
         rexLine ? (
           <span data-run-rex="">
             Started in <bdi>{rexLine}</bdi>
@@ -168,7 +211,7 @@ export function RunLine({
         )
       ) : (
         <>
-          Starting {name} in <bdi>{run.project}</bdi>…
+          Starting {coordinatorChat ? 'in' : `${name} in`} <bdi>{run.project}</bdi>…
           {/* E11: the name was taken between the pick and the clone. */}
           {clone?.renamed_from && clone.folder_shown ? (
             <span className="ib-run-sub" data-run-clone-renamed="">
@@ -188,7 +231,7 @@ export function RunLine({
       );
       bar = clone?.pct ?? null;
       actions = (
-        <button type="button" className="ib-run-btn" disabled={busy !== null} onClick={() => void act('stop')} data-run-clone-cancel="">
+        <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('stop')} data-run-clone-cancel="">
           Cancel
         </button>
       );
@@ -268,19 +311,24 @@ export function RunLine({
       icon = 'stop';
       text = `You cancelled the clone. Nothing was kept on ${where}. Your reply starts it again.`;
       actions = (
-        <button type="button" className="ib-run-btn" disabled={busy !== null} onClick={() => void act('retry')} data-run-retry="">
+        <button type="button" className="ib-run-btn" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
           Clone again
         </button>
       );
       break;
     case 'working':
-      text = (
-        <>
-          {name} is working{minutes ? ` · ${minutes}` : ''}
-        </>
+      // When Reply is unavailable the same action stays on the run line.
+      text = inFoot ? null : (
+        <WorkLine run={run} machine={machine} fallback={`${name} is working`} phone={false} lists={[]} onWaiting={() => null} />
       );
       actions = stopHere;
       break;
+    case 'waiting_limit': {
+      const native = inRex && run.agent === 'claude-code';
+      const back = Date.parse(run.limit_wait?.resets_at ?? '');
+      actions = <>{(!native || now >= back) && retry('Try again')}{stopHere}</>;
+      break;
+    }
     case 'waiting_answer':
       // A permission prompt asked above, as a question card (screen 09): answering it is the action.
       text = (
@@ -332,9 +380,11 @@ export function RunLine({
               `${name} is still running. Your reply waits for it.`
             : run.stopped_by_person && run.since
               ? `You stopped ${name} at ${whenTime(run.since)}. Your reply starts it again.`
-              : run.cause
-                ? `${name} stopped. ${run.cause}`
-                : `${name} stopped. Your reply starts it again.`;
+              : run.held === 'may_run'
+                ? `${name} may still be running. Your reply waits for it to connect, or starts it again in a minute or two.`
+                : run.cause
+                  ? `${name} stopped. ${run.cause}`
+                  : `${name} stopped. Your reply starts it again.`;
       break;
     case 'failed':
       icon = 'warn';
@@ -348,7 +398,8 @@ export function RunLine({
             {kept}
           </>
         );
-        actions = retry('Try again');
+        // A turn for nothing Try again may send again (a Ship note, another thread's item, a refusal): no button.
+        actions = run.no_retry ? null : retry('Try again');
         break;
       }
       // E10: a cloned repo that brings hooks, MCP servers or settings starts once the person trusts it (decision 4a).
@@ -368,7 +419,7 @@ export function RunLine({
         );
         actions = (
           <>
-            <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('trust')} data-run-trust="">
+            <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('trust')} data-run-trust="">
               Trust and start
             </button>
             {run.trust.warning && (
@@ -382,7 +433,17 @@ export function RunLine({
       }
       text = (
         <>
-          {inRex && run.cause === INBOX_RUN_REX_NOT_CONNECTED ? <b>{name} opened in Rex but hasn't connected to the Inbox.</b> : <b>{name} didn't start.</b>} {run.cause ?? ''} Your message is kept.
+          {inRex && run.cause === INBOX_RUN_REX_NOT_CONNECTED ? (
+            <b>{name} opened in Rex but hasn't connected to the Inbox.</b>
+          ) : inT3 && run.cause === INBOX_RUN_T3_NOT_CONNECTED ? (
+            <b>{name} opened in T3 Code but hasn't connected to the Inbox.</b>
+          ) : inOrca && run.cause === INBOX_ORCA_IN_TERMINAL ? (
+            <b>{inboxOrcaInTerminalWords(name)}</b>
+          ) : inOrca && run.cause === INBOX_ORCA_TOO_OLD ? (
+            <b>{inboxOrcaNotPassedWords(name)}</b>
+          ) : (
+            <b>{name} didn't start.</b>
+          )} {run.cause ?? ''} {kept}
           {/* Create a folder (E8): the folder the Send made is not taken away when the agent doesn't start. */}
           {run.made_folder ? (
             <span className="ib-run-sub" data-run-made-folder="">
@@ -410,14 +471,17 @@ export function RunLine({
       actions = (
         <>
           {run.trust && (
-            <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('trust')} data-run-trust="">
+            <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('trust')} data-run-trust="">
               Trust folder
             </button>
           )}
-          {canOpen && !inRex && openTerminal}
-          <button type="button" className="ib-btn ib-sm" disabled={busy !== null} onClick={() => void act('retry')} data-run-retry="">
-            Try again
-          </button>
+          {canOpen && !inRex && !inT3 && openTerminal}
+          {/* An agent T3 Code runs that never connected: the Inbox can start nothing again, so no Try again. */}
+          {!run.no_retry && (
+            <button type="button" className="ib-btn ib-sm" disabled={locked} onClick={() => void act('retry')} data-run-retry="">
+              Try again
+            </button>
+          )}
         </>
       );
       break;
@@ -432,9 +496,9 @@ export function RunLine({
   }
 
   return (
-    <div className="ib-run" data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
-      <span className="ib-run-main">
-        {icon === 'spin' ? <span className="ib-run-spin" aria-hidden="true" /> : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
+    <div className="ib-run" data-work-in-foot={inFoot ? '' : undefined} data-run={run.state} data-run-again={run.again ? '' : undefined} tabIndex={-1}>
+      {!((paused || run.turn_error) && run.usage_limit) && <span className="ib-run-main">
+        {icon === 'spin' ? (run.state !== 'working' && !coordinatorChat && <span className="ib-run-spin" aria-hidden="true" />) : icon === 'warn' ? <Icon name="warn" size={14} /> : <span className="ib-run-stopmark" aria-hidden="true" />}
         <span className="ib-run-text" role={run.state === 'failed' || run.state === 'waiting_terminal' || run.state === 'clone_failed' ? 'status' : undefined}>
           {text}
           {run.rex?.unavailable && (run.state === 'starting' || run.state === 'working') && (
@@ -445,6 +509,21 @@ export function RunLine({
           {note && (
             <span className="ib-run-sub" data-run-note="">
               {note}
+            </span>
+          )}
+          {run.t3?.unavailable && (run.state === 'starting' || run.state === 'working') && (
+            <span className="ib-run-sub" data-run-t3-away="">
+              {INBOX_T3_NOT_HERE}
+            </span>
+          )}
+          {orcaAway && (
+            <span className="ib-run-sub" data-run-orca-away="">
+              {orcaAway}
+            </span>
+          )}
+          {run.t3?.refused && (run.state === 'starting' || run.state === 'working') && (
+            <span className="ib-run-sub" data-run-t3-refused="">
+              {inboxT3RefusedWords(run.t3)}
             </span>
           )}
           {run.rex?.refused && (run.state === 'starting' || run.state === 'working') && (
@@ -458,13 +537,19 @@ export function RunLine({
             </span>
           )}
         </span>
-      </span>
-      {actions && <span className="ib-run-acts">{actions}</span>}
-      {error && (
-        <p className="ib-error" role="alert" data-run-error="">
-          {error}
-        </p>
+      </span>}
+      {(paused || run.turn_error) && run.usage_limit === 'codex' ? (
+        <ThreadLimitReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} tryAgain={paused || run.no_retry ? null : () => act('retry')} beside={actions} locked={locked} onUsing={setResetting} />
+      ) : (paused || run.turn_error) && run.usage_limit === 'claude-code' ? (
+        <ThreadClaudeReset waiting={waiting} returnTime={run.limit_wait?.resets_at} machine={machine} computer={machineName} beside={actions} />
+      ) : (
+        actions && <span className="ib-run-acts">{actions}</span>
       )}
+      {held.view(error, (text) => (
+        <p className="ib-error" role="alert" data-run-error="">
+          {text}
+        </p>
+      ))}
     </div>
   );
 }

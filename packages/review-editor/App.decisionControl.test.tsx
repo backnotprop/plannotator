@@ -30,6 +30,7 @@
 import { afterAll, afterEach, describe, expect, mock, test } from "bun:test";
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
+import { expectFocusOn } from "../../tests/helpers/focus";
 import {
   resetStorageBackend,
   setStorageBackend,
@@ -1053,7 +1054,7 @@ describe.if(hasDom)("review decision control (platform mode)", () => {
     expect(commentItem.disabled).toBe(false);
     // Roving focus skips the dead rows: initial focus lands on the first
     // NON-disabled row, so keyboard users are never stranded on the mute.
-    expect(document.activeElement).toBe(commentItem);
+    expectFocusOn(commentItem, "the Comment… row");
     await act(async () => requestItem.click());
     await settle();
     expect(submissionDialogOpen("Request Changes")).toBe(false);

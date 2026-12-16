@@ -5,7 +5,7 @@
  * and the hook itself against a recording AudioContext: nothing rings before
  * the first click or with the tab in front, a burst rings once, Play always
  * plays the Ding-dong; "every agent message" (the default, also with
- * nothing chosen) plays the Felt note for a plain reply, "when an agent asks
+ * nothing chosen) rings the Ding-dong for a plain reply, "when an agent asks
  * you or starts a thread" nothing; off stays off.
  * Never audible: the AudioContext is a stub that only counts.
  *
@@ -13,6 +13,7 @@
  */
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { act } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxSoundSettings } from '@plannotator/core/inbox-types';
 import type { InboxSound } from './sound';
@@ -23,7 +24,7 @@ const hasDom = typeof document !== 'undefined';
 const { SettingsPage } = (hasDom ? await import('./components/Settings') : {}) as typeof import('./components/Settings');
 const { NotificationAsk } = (hasDom ? await import('./components/NotificationAsk') : {}) as typeof import('./components/NotificationAsk');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
-const { useInboxSound, endRingHold, DING_DONG, FELT_D5 } = (hasDom ? await import('./sound') : {}) as typeof import('./sound');
+const { useInboxSound, endRingHold, DING_DONG } = (hasDom ? await import('./sound') : {}) as typeof import('./sound');
 const { inboxApi } = (hasDom ? await import('./api') : {}) as typeof import('./api');
 
 let root: Root | null = null;
@@ -240,7 +241,6 @@ function restoreStubs() {
 }
 
 const rings = () => timesPlayed(recorder, DING_DONG[0]!.freq);
-const notes = () => timesPlayed(recorder, FELT_D5);
 
 let api: InboxSound;
 /** As the Inbox sends it: no `when` is how an update finds everyone who had the sound and never chose. */
@@ -285,6 +285,169 @@ describe.if(hasDom)('useInboxSound', () => {
     act(() => api.arrived(QUESTION));
     act(() => api.arrived(QUESTION));
     expect(rings()).toBe(1);
+  });
+
+  test('the context is made while the page is idle, before any press, suspended; the first click only resumes it, and the next ring plays', () => {
+    const idle: (() => void)[] = [];
+    const real = { ric: window.requestIdleCallback, cic: window.cancelIdleCallback };
+    window.requestIdleCallback = ((fn: () => void) => idle.push(fn)) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = () => {};
+    let made: { state: string } | null = null;
+    const Base = (window as unknown as { AudioContext: new () => { state: string } }).AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = class extends Base {
+      constructor() {
+        super();
+        made = this;
+      }
+    };
+    try {
+      const el = mount(<Probe />);
+      expect(recorder.contexts).toBe(0);
+      act(() => idle.forEach((fn) => fn()));
+      // Made at idle, before any gesture: suspended, as a browser keeps it until one.
+      expect(recorder.contexts).toBe(1);
+      expect(made!.state).toBe('suspended');
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(0);
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      // The press resumed the one context (the browsers' unlock), made no other, and armed the sound.
+      expect(recorder.contexts).toBe(1);
+      expect(made!.state).toBe('running');
+      expect(el.querySelector('[data-armed]')?.getAttribute('data-armed')).toBe('yes');
+      front = { visible: true, focused: true };
+      act(() => {
+        window.dispatchEvent(new Event('focus'));
+      });
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+    } finally {
+      window.requestIdleCallback = real.ric;
+      window.cancelIdleCallback = real.cic;
+    }
+  });
+
+  test("WebKit's 'interrupted' context (a call, another app's audio) is resumed by the first click too, and the next ring plays", () => {
+    const idle: (() => void)[] = [];
+    const real = { ric: window.requestIdleCallback, cic: window.cancelIdleCallback };
+    window.requestIdleCallback = ((fn: () => void) => idle.push(fn)) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = () => {};
+    let made: { state: string } | null = null;
+    const Base = (window as unknown as { AudioContext: new () => { state: string } }).AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = class extends Base {
+      constructor() {
+        super();
+        this.state = 'interrupted';
+        made = this;
+      }
+    };
+    try {
+      mount(<Probe />);
+      act(() => idle.forEach((fn) => fn()));
+      expect(made!.state).toBe('interrupted');
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      expect(recorder.contexts).toBe(1);
+      expect(made!.state).toBe('running');
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+    } finally {
+      window.requestIdleCallback = real.ric;
+      window.cancelIdleCallback = real.cic;
+    }
+  });
+
+  test("a ring between the first click and the commit of that click's transition plays, even after an urgent render in between", async () => {
+    // As in a browser, resume() settles later: until then the context reads 'suspended', so only the armed ref lets the ring through.
+    const Base = (window as unknown as { AudioContext: new () => { state: string } }).AudioContext;
+    (window as unknown as { AudioContext: unknown }).AudioContext = class extends Base {
+      resume() {
+        return Promise.resolve().then(() => {
+          this.state = 'running';
+        });
+      }
+    };
+    const el = mount(<Probe />);
+    front = { visible: false, focused: false };
+    // Outside act (as a browser runs it, so React's act warnings are off here): the click arms at once and leaves
+    // `armed` to a transition that has not committed yet.
+    const env = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const wasActEnv = env.IS_REACT_ACT_ENVIRONMENT;
+    env.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      window.dispatchEvent(new Event('pointerdown'));
+      // An urgent render lands first (a frame, a keystroke): it still reads `armed` false.
+      flushSync(() => root!.render(<Probe />));
+      expect(el.querySelector('[data-armed]')?.getAttribute('data-armed')).toBe('no');
+      api.arrived(QUESTION);
+      expect(rings()).toBe(1);
+    } finally {
+      env.IS_REACT_ACT_ENVIRONMENT = wasActEnv;
+    }
+    await act(async () => {});
+    expect(el.querySelector('[data-armed]')?.getAttribute('data-armed')).toBe('yes');
+  });
+
+  test('with the sound off nothing is made at idle; turned on later, it is made at the next idle moment and the first ring after a click plays', () => {
+    const idle: (() => void)[] = [];
+    const real = { ric: window.requestIdleCallback, cic: window.cancelIdleCallback };
+    window.requestIdleCallback = ((fn: () => void) => idle.push(fn)) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = () => {};
+    const runIdle = () => act(() => idle.splice(0).forEach((fn) => fn()));
+    try {
+      probeSettings = { enabled: false, volume: 60, dialog_shown_for: null };
+      mount(<Probe />);
+      runIdle();
+      expect(recorder.contexts).toBe(0);
+      // Turned on (in Settings, or another window), with no press yet in this tab: made at the next idle moment.
+      probeSettings = { enabled: true, volume: 60, dialog_shown_for: null };
+      act(() => root!.render(<Probe />));
+      expect(recorder.contexts).toBe(0);
+      runIdle();
+      expect(recorder.contexts).toBe(1);
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      expect(recorder.contexts).toBe(1);
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+    } finally {
+      window.requestIdleCallback = real.ric;
+      window.cancelIdleCallback = real.cic;
+    }
+  });
+
+  test('with the sound off, the first click still makes the context (as before); switched on after, the first ring plays', () => {
+    const idle: (() => void)[] = [];
+    const real = { ric: window.requestIdleCallback, cic: window.cancelIdleCallback };
+    window.requestIdleCallback = ((fn: () => void) => idle.push(fn)) as typeof window.requestIdleCallback;
+    window.cancelIdleCallback = () => {};
+    try {
+      probeSettings = { enabled: false, volume: 60, dialog_shown_for: null };
+      mount(<Probe />);
+      act(() => idle.splice(0).forEach((fn) => fn()));
+      expect(recorder.contexts).toBe(0);
+      act(() => {
+        window.dispatchEvent(new Event('pointerdown'));
+      });
+      expect(recorder.contexts).toBe(1);
+      probeSettings = { enabled: true, volume: 60, dialog_shown_for: null };
+      act(() => root!.render(<Probe />));
+      act(() => idle.splice(0).forEach((fn) => fn()));
+      expect(recorder.contexts).toBe(1);
+      front = { visible: false, focused: false };
+      act(() => api.arrived(QUESTION));
+      expect(rings()).toBe(1);
+    } finally {
+      window.requestIdleCallback = real.ric;
+      window.cancelIdleCallback = real.cic;
+    }
   });
 
   test('a key press the browser does not count as an activation (Escape) does not arm; the next click that does, arms', () => {
@@ -345,55 +508,55 @@ describe.if(hasDom)('useInboxSound', () => {
     }
   }
 
-  test('nothing chosen (an update): "every agent message"; a plain reply away plays the note, not the bell, five agents at once once, in front nothing', () => {
+  test('nothing chosen (an update): "every agent message"; a plain reply away rings the Ding-dong, five agents at once ring once, in front nothing', () => {
     mount(<Probe />);
     expect(api.settings.when).toBe('messages');
     armedAndAway();
     let rang = api.arrived(REPLY);
-    expect([notes(), rings()]).toEqual([1, 0]);
+    expect(rings()).toBe(1);
     expect(rang).toEqual({ asks: false, plain: true, fresh: false });
-    // Five agents posting at once: one burst, one note, and all of it the sound's (their notices silent: one sound).
+    // Five agents posting at once: one burst, one ring, and all of it the bell's (their notices silent: one sound).
     for (let i = 0; i < 5; i++) act(() => void (rang = api.arrived(REPLY)));
-    expect(notes()).toBe(1);
+    expect(rings()).toBe(1);
     expect(rang).toEqual({ asks: false, plain: true, fresh: false });
-    // The tab in front: nothing plays, and the burst ends.
+    // The tab in front: nothing rings, and the burst ends.
     front = { visible: true, focused: true };
     act(() => {
       window.dispatchEvent(new Event('focus'));
     });
     act(() => api.arrived(REPLY));
-    expect([notes(), rings()]).toEqual([1, 0]);
+    expect(rings()).toBe(1);
   });
 
-  test('agent chatter never swallows a question: A replies at 0 s (the note) and 20 s (quiet), B asks at 40 s and it rings', () => {
+  test('agent chatter never swallows a question: A replies at 0 s (rings) and 20 s (quiet), B asks at 40 s and it rings', () => {
     onClock((clock) => {
       mount(<Probe />);
       armedAndAway();
       act(() => api.arrived(REPLY));
       clock.t += 20_000;
       act(() => api.arrived(REPLY));
-      expect([notes(), rings()]).toEqual([1, 0]);
+      expect(rings()).toBe(1);
       clock.t += 20_000;
       let rang = api.arrived(QUESTION);
-      expect([notes(), rings()]).toEqual([1, 1]);
+      expect(rings()).toBe(2);
       // The bell rang for the question, so its notice is silent; a question in that question burst rings nothing and is
       // the bell's too (its notice silent: one sound per burst).
       expect(rang).toEqual({ asks: true, plain: false, fresh: false });
       clock.t += 5_000;
       act(() => void (rang = api.arrived(QUESTION)));
-      expect(rings()).toBe(1);
+      expect(rings()).toBe(2);
       expect(rang).toEqual({ asks: true, plain: false, fresh: false });
     });
   });
 
-  test('a question two seconds after a reply played the note still rings (this tab holds the ring lock, so it rings it itself)', async () => {
+  test('a question two seconds after a reply rang still rings (this tab holds the ring lock, so it rings it itself)', async () => {
     mount(<Probe />);
     armedAndAway();
     act(() => api.arrived(REPLY));
     await act(async () => {
       await Promise.resolve();
     });
-    expect([notes(), rings()]).toEqual([1, 0]);
+    expect(rings()).toBe(1);
     const real = Date.now;
     const at = real();
     Date.now = () => at + 2_000;
@@ -402,7 +565,7 @@ describe.if(hasDom)('useInboxSound', () => {
       await act(async () => {
         await Promise.resolve();
       });
-      expect([notes(), rings()]).toEqual([1, 1]);
+      expect(rings()).toBe(2);
       expect(rang).toEqual({ asks: true, plain: false, fresh: false });
     } finally {
       Date.now = real;
@@ -414,7 +577,7 @@ describe.if(hasDom)('useInboxSound', () => {
     mount(<Probe />);
     armedAndAway();
     let rang = api.arrived(REPLY);
-    expect([notes(), rings()]).toEqual([0, 0]);
+    expect(rings()).toBe(0);
     expect(rang).toEqual({ asks: false, plain: false, fresh: false });
     act(() => void (rang = api.arrived(QUESTION)));
     expect(rings()).toBe(1);

@@ -129,6 +129,28 @@ describe('the list reader', () => {
     expect((await again).sections[0]!.threads[0]!.subject).toBe('A2');
   });
 
+  test('a read out across a reset answers its caller but keeps nothing: the next read is a whole one', async () => {
+    // A window taken off with a read still out (packages/inbox/priority.test.tsx): that read must not become the list
+    // the next window's first read is put together with.
+    const s = scripted();
+    const reader = createListReader<Model>(s.fetchList);
+    const out = reader.read();
+    await tick();
+    // Asked for, not started yet (this tick's shared read), when the reset comes.
+    const queued = reader.read();
+    reader.reset();
+    s.pending[0]!.answer(whole('old', 1, row('a', 'A kept from before')));
+    expect((await out).list_version).toBe('old');
+    await tick();
+    s.pending[1]!.answer(whole('old2', 2, row('a', 'A kept from before')));
+    await queued;
+    const next = reader.read();
+    await tick();
+    expect(s.asked).toEqual(['', '', '']);
+    s.pending[2]!.answer(whole('v1', 3, row('a', 'A')));
+    expect((await next).sections[0]!.threads[0]!.subject).toBe('A');
+  });
+
   test('an Inbox that answers without a version (older) is read whole every time', async () => {
     const s = scripted();
     const reader = createListReader<Model>(s.fetchList);

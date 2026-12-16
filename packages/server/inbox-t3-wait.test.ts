@@ -192,7 +192,7 @@ describe("the send's result line for a T3 thread", () => {
     // The words as they were before the T3 sentence existed, written out: a change to them fails here.
     const ARRIVES = "The person's reply arrives in this session by itself, as a new message once the session is idle: end your turn, or go on with other work.";
     const LOOK = "If it has not arrived when you next work, call read_thread with this thread_id.";
-    const LATER = "The person's reply won't arrive in this session by itself: go on with your work and call read_thread with this thread_id later.";
+    const LATER = "The person's reply won't arrive in this session by itself. If the person is in this chat, tell them in your reply now: that you put this in their Plannotator Inbox, this link, what you are waiting for, and to tell you here when they have answered. When they next write here, call read_thread with this thread_id before you answer. With no one in the chat, go on with your work and call read_thread with this thread_id later.";
     // The T3 wake cannot reach anything: only a sender filed as a T3 thread is asked at all.
     const noSignIn = { t3WakeReaches: async () => false };
     const line = async (wakes: boolean, host: string | undefined, session = "ses_1", context: Parameters<typeof t3WokenOnlyWhileRunning>[0] = noSignIn) =>

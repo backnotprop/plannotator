@@ -11,9 +11,12 @@
  *
  * Always one line (HeldNoticeLine.tsx, inbox.css): `lead` and the action never shrink; `name` (the thread's or the
  * project's) is the one part cut with "…"; `from` is left off whole when the line has no room for it. `full` is the
- * whole sentence, uncut: the button's accessible name, the tooltip while anything is cut, the live region. Pure.
+ * whole sentence, uncut: the button's accessible name, the tooltip while anything is cut, the live region. Pure but
+ * for the Super threads switch (super/superOn.ts), read for a super thread's rows only.
  */
 import { inboxAgentName, type InboxListRow } from '@plannotator/core/inbox-types';
+import { rowAgentName } from './scriptAuthor';
+import { superOnNow } from './super/superOn';
 
 /** What came on a thread: a thread new to the list, an agent's question, an agent's reply, or a snoozed thread back. */
 export type ArrivalKind = 'thread' | 'question' | 'reply' | 'back';
@@ -28,6 +31,8 @@ export interface Arrival {
   projectId: string;
   /** The project's window name. */
   project: string;
+  /** A super thread's event (`row.super`, while the switch is on): `agent` is the super thread's name. */
+  super?: true;
 }
 
 export interface NewsLine {
@@ -53,7 +58,8 @@ function writer(row: InboxListRow): string {
   if (row.last_agent) return inboxAgentName({ kind: 'agent', host: row.last_agent.host, name: row.last_agent.name ?? null });
   // A thread the person started: its agent is the one it is addressed to (InboxList's `rowAgent`).
   if (row.addressee) return inboxAgentName({ kind: 'agent', host: row.addressee.host, name: null });
-  return inboxAgentName(row.author);
+  // As the row's tiles name it: "Script" for a script's thread, the session for one a session took over.
+  return rowAgentName(row, row.author);
 }
 
 /**
@@ -66,14 +72,27 @@ export function arrivalOf(row: InboxListRow, was: InboxListRow | undefined, name
   else if (row.snooze_back && row.snooze_back !== was.snooze_back && !((agentAt(row) ?? '') > (agentAt(was) ?? was.last_at))) kind = 'back';
   else if (row.questions.open > was.questions.open) kind = 'question';
   else kind = 'reply';
+  const sup = row.super && superOnNow() ? row.super : null;
   return {
     id: row.thread_id,
     kind,
-    agent: writer(row),
+    agent: sup ? (sup.name ?? row.project.name) : writer(row),
     title: row.thread_name?.trim() ? row.thread_name : (row.subject ?? '(no subject)'),
     projectId: row.project.id,
     project: names?.get(row.project.id) ?? row.project.name,
+    ...(sup ? { super: true as const } : {}),
   };
+}
+
+/**
+ * A super thread's event never "replied": one with its own title says the new-thread form ("New from harbor PRs:
+ * “Fix the retry loop”"); one whose title is the super thread's own name (a rolling or a day's thread) says the count.
+ */
+function superLine(arrivals: readonly Arrival[]): NewsLine | null {
+  if (!arrivals.some((a) => a.super)) return null;
+  const [a] = arrivals as [Arrival];
+  if (arrivals.length === 1 && !a.title.startsWith(a.agent)) return line(`New from ${a.agent}:`, 'Show', quoted(a.title));
+  return countLine(arrivals.length, oneProject(arrivals));
 }
 
 const plural = new Intl.PluralRules('en-US');
@@ -107,6 +126,15 @@ export function countLine(count: number, project: string | null, action: NewsLin
   return project ? line(`${count} new in`, action, project) : line(`${count} new`, action);
 }
 
+/**
+ * Reviews' held list (pulls/heldReviews.ts): rows the latest read added and rows it no longer has, "2 new", "1 gone",
+ * "2 new, 1 gone"; null when the rows on screen are the read's.
+ */
+export function heldCountLine(added: number, gone: number): NewsLine | null {
+  if (gone === 0) return added > 0 ? countLine(added, null) : null;
+  return line(added > 0 ? `${added} new, ${gone} gone` : `${gone} gone`, 'Show');
+}
+
 function oneProject(arrivals: readonly Arrival[]): string | null {
   const ids = new Set(arrivals.map((a) => a.projectId));
   return ids.size === 1 ? arrivals[0]!.project : null;
@@ -117,6 +145,8 @@ export function hereLine(arrivals: readonly Arrival[]): NewsLine | null {
   if (arrivals.length === 0) return null;
   // A snoozed thread back by the clock: no agent wrote, so the line says only how many came.
   if (arrivals.some((a) => a.kind === 'back')) return countLine(arrivals.length, oneProject(arrivals));
+  const sup = superLine(arrivals);
+  if (sup) return sup;
   if (arrivals.length === 1) {
     const [a] = arrivals as [Arrival];
     if (a.kind === 'thread') return line(`New from ${a.agent}:`, 'Show', quoted(a.title));
@@ -138,6 +168,6 @@ export function elsewhereLine(arrivals: readonly Arrival[]): NewsLine | null {
   const project = oneProject(arrivals);
   if (project === null) return line(`${arrivals.length} new in other projects`, 'Show all');
   const [a] = arrivals as [Arrival];
-  if (arrivals.length === 1 && a.kind !== 'back') return line(`${a.agent} ${VERB[a.kind]}`, 'Show all', project);
+  if (arrivals.length === 1 && a.kind !== 'back' && !a.super) return line(`${a.agent} ${VERB[a.kind]}`, 'Show all', project);
   return countLine(arrivals.length, project, 'Show all');
 }

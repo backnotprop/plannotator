@@ -26,7 +26,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
-export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse"] as const;
+export const FAKE_AGENT_BINS = ["codex", "gemini", "qwen", "devin", "amp", "cline", "pi", "opencode", "dsh", "openclaw", "hermes", "cursor-agent", "kiro-cli", "muse", "omp"] as const;
 export type FakeAgentBin = (typeof FAKE_AGENT_BINS)[number];
 
 export interface FakeAgents {
@@ -63,6 +63,8 @@ const args = process.argv.slice(3);
 // Every fake process (and its grandchild) leaves its pid, so the test can prove none outlives it.
 if (process.env.FAKE_AGENT_PIDS) fs.writeFileSync(path.join(process.env.FAKE_AGENT_PIDS, String(process.pid)), JSON.stringify({ name, args }) + "\n");
 const list = (v) => (v || "").split(",").filter(Boolean);
+// Each real CLI's --version line.
+const versionOf = { codex: "codex-cli 0.160.0", gemini: "0.43.0", qwen: "0.26.2", devin: "devin 3000.15.14 (4723f912)", amp: "0.0.1781669741-g230fdd (released 2026-06-17)", pi: "0.99.1" };
 // The grandchild: a daemon an agent CLI leaves behind, holding the output it inherited.
 if (args[0] === "--fake-grandchild") setTimeout(() => {}, 30000);
 else start();
@@ -75,9 +77,8 @@ function start() {
       setInterval(() => {}, 1000);
       return;
     }
-    const versions = { codex: "codex-cli 0.160.0", gemini: "0.43.0", qwen: "0.26.2", devin: "devin 2026.7.16 (4723f912)", amp: "0.0.1781669741-g230fdd (released 2026-06-17)", pi: "0.99.1" };
     const override = process.env["FAKE_" + name.toUpperCase().replace(/-/g, "_") + "_VERSION"];
-    process.stdout.write((override !== undefined ? override : versions[name] || "1.0.0") + "\n");
+    process.stdout.write((override !== undefined ? override : versionOf[name] || "1.0.0") + "\n");
     process.exit(0);
   }
   fs.appendFileSync(process.env.FAKE_AGENT_LOG, JSON.stringify({ name, args }) + "\n");
@@ -179,6 +180,38 @@ function main() {
     }
     process.exit(0);
   }
+  // omp plugin install|upgrade|uninstall <npm name> (Oh My Pi): kept in ~/.omp/plugins as OMP does (bun writes
+  // "^<version>" for a bare name, the exact version for "name@1.2.3"), the package under node_modules, at
+  // FAKE_OMP_LATEST (default 9.9.9), saying the OMP default feature unless FAKE_OMP_FEATURE=0 (an older release).
+  // FAKE_OMP_DELAY_MS: each call takes that long first (a slow download).
+  if (name === "omp" && args[0] === "plugin" && ["install", "upgrade", "uninstall"].includes(args[1])) {
+    const finish = () => {
+      const spec = args[2] || "";
+      const at = spec.lastIndexOf("@");
+      const pkg = at > 0 ? spec.slice(0, at) : spec;
+      const version = at > 0 ? spec.slice(at + 1) : process.env.FAKE_OMP_LATEST || "9.9.9";
+      const dir = path.join(fakeHome, ".omp", "plugins");
+      const manifest = readJson(path.join(dir, "package.json"));
+      manifest.dependencies = Object.assign({}, manifest.dependencies);
+      if (args[1] === "uninstall") {
+        delete manifest.dependencies[pkg];
+        writeJson(path.join(dir, "package.json"), manifest);
+        fs.rmSync(path.join(dir, "node_modules", ...pkg.split("/")), { recursive: true, force: true });
+        process.stdout.write("Uninstalled " + pkg + "\n");
+        process.exit(0);
+      }
+      manifest.dependencies[pkg] = at > 0 ? version : "^" + version;
+      writeJson(path.join(dir, "package.json"), manifest);
+      const features = process.env.FAKE_OMP_FEATURE === "0" ? {} : { plannotator: { features: ["omp-inbox-tool-default"] } };
+      writeJson(path.join(dir, "node_modules", ...pkg.split("/"), "package.json"), Object.assign({ name: pkg, version }, features));
+      process.stdout.write((args[1] === "install" ? "Installed " : "Upgraded ") + pkg + "@" + version + "\n");
+      process.exit(0);
+    };
+    const delay = Number(process.env.FAKE_OMP_DELAY_MS || 0);
+    if (delay > 0) setTimeout(finish, delay);
+    else finish();
+    return;
+  }
   if (args[0] !== "mcp") process.exit(0);
   switch (name) {
     case "codex": {
@@ -228,9 +261,27 @@ function main() {
       }
       break;
     }
-    case "devin":
-      jsonAgent(path.join(xdg, "devin", "config.json"), "mcpServers", 4, 5);
+    case "devin": {
+      // Devin CLI 3000.3 and later keeps MCP servers in mcp_config.json and, on startup, moves any mcpServers
+      // left in config.json there; older ones keep them in config.json (FAKE_DEVIN_VERSION picks which).
+      const dir = path.join(xdg, "devin");
+      const version = (process.env.FAKE_DEVIN_VERSION || versionOf.devin).match(/(\d+)\.(\d+)/);
+      const dedicated = !!version && (Number(version[1]) > 3000 || (Number(version[1]) === 3000 && Number(version[2]) >= 3));
+      if (!dedicated) {
+        jsonAgent(path.join(dir, "config.json"), "mcpServers", 4, 5);
+        break;
+      }
+      const main = readJson(path.join(dir, "config.json"));
+      if (main.mcpServers) {
+        const moved = readJson(path.join(dir, "mcp_config.json"));
+        moved.mcpServers = Object.assign({}, main.mcpServers, moved.mcpServers);
+        delete main.mcpServers;
+        writeJson(path.join(dir, "mcp_config.json"), moved);
+        writeJson(path.join(dir, "config.json"), main);
+      }
+      jsonAgent(path.join(dir, "mcp_config.json"), "mcpServers", 4, 5);
       break;
+    }
     case "amp":
       jsonAgent(path.join(xdg, "amp", "settings.json"), "amp.mcpServers", 2, 3);
       break;

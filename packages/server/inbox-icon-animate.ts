@@ -20,12 +20,17 @@
  *   GET  /api/inbox/icon-animate                                            `{ results: [{ icon, result }] }` (no ids)
  *
  * This computer (an agent's command reaches the loopback listener) and the owner's windows over the tailnet.
+ *
+ * A project's icon too (Set icon… → Sets; inbox-project-faces.ts): `{ animate: { icon, project } }` names one of this
+ * Inbox's projects in place of an agent. Its hand-back is kept with the same `AgentIcons.add` and becomes the
+ * project's icon (`look.face`, `own:<hash>`) only while the project still shows what it showed when asked (or this
+ * request's earlier result), as an agent's does.
  */
 
 import { randomBytes } from "node:crypto";
 import { chmodSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { cleanInboxFaceSessions, INBOX_AGENT_FACES, inboxSetFaceParts, isInboxAgentFaceId, isInboxSetFace } from "@plannotator/core/inbox-types";
+import { cleanInboxFaceSessions, INBOX_AGENT_FACES, inboxSetFaceParts, isInboxAgentFaceId, isInboxId, isInboxSetFace } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { InboxAgentFacesFile } from "@plannotator/shared/inbox/agent-faces";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -51,12 +56,15 @@ const shownFace = (icon: string) => (HASH.test(icon) ? `own:${icon}` : icon);
 export const ICON_ANIMATE_WORDS = {
   unknown: "No such request. Use the request id from the Inbox message that asked you to animate the icon.",
   notApplied: "Kept with the person's pictures, but not shown: they changed this agent's icon since they asked.",
+  notAppliedProject: "Kept with the person's pictures, but not shown: they changed this project's icon since they asked.",
 } as const;
 
 export interface IconAnimateRequest {
   id: string;
-  /** The agent whose icon it is (its faces key) and the sessions it is. */
+  /** The agent whose icon it is (its faces key) and the sessions it is; for a project's icon, none (`""`). */
   agent: string;
+  /** The project whose icon it is, in place of an agent. */
+  project?: string;
   sessions: string[];
   /** What it showed when asked: an uploaded picture's sha256, or the set icon's or our face's id. */
   icon: string;
@@ -71,7 +79,7 @@ function readRequests(file: string): IconAnimateRequest[] {
     if (value?.v !== 1 || !Array.isArray(value.requests)) return [];
     return value.requests.filter(
       (r): r is IconAnimateRequest =>
-        !!r && REQUEST_ID.test(r.id) && isInboxAgentFaceId(r.agent) && Array.isArray(r.sessions) && isAnimatable(r.icon) && (r.result === null || HASH.test(r.result)) && typeof r.at === "number",
+        !!r && REQUEST_ID.test(r.id) && (r.project === undefined ? isInboxAgentFaceId(r.agent) : isInboxId("prj", r.project) && r.agent === "") && Array.isArray(r.sessions) && isAnimatable(r.icon) && (r.result === null || HASH.test(r.result)) && typeof r.at === "number",
     );
   } catch {
     return [];
@@ -89,6 +97,14 @@ export function createInboxIconAnimate(options: {
   touch: () => void;
   /** Whether a set's icon can be served here (a built-in set's, or a fetched set's that is kept). */
   setIconKept: (set: string, icon: string) => boolean | Promise<boolean>;
+  /** This Inbox's projects, whose icons a request may name (inbox-project-pictures.ts). Absent: agents' icons only. */
+  projects?: {
+    has: (projectId: string) => boolean;
+    look: (projectId: string) => { hue: number; face?: string } | undefined;
+    setLook: (projectId: string, look: { hue: number; face: string }) => boolean;
+    /** A project's icon changed: every window reads the projects again. */
+    changed: () => void;
+  };
   now?: () => number;
 }) {
   const { icons, faces, json } = options;
@@ -110,7 +126,9 @@ export function createInboxIconAnimate(options: {
     const animate = body.animate as Record<string, unknown> | null;
     if (!animate || typeof animate !== "object") throw new InboxError("validation_error", "animate: { icon, agent }.", { field: "animate" });
     if (!isAnimatable(animate.icon)) throw new InboxError("validation_error", "icon: a picture's id, a set icon or one of our faces.", { field: "icon" });
-    if (!isInboxAgentFaceId(animate.agent)) throw new InboxError("validation_error", "agent: the agent's id.", { field: "agent" });
+    const project = animate.project;
+    if (project !== undefined && (!options.projects || !isInboxId("prj", project) || !options.projects.has(project))) throw new InboxError("project_not_found", "No such project.", { field: "project" });
+    if (project === undefined && !isInboxAgentFaceId(animate.agent)) throw new InboxError("validation_error", "agent: the agent's id.", { field: "agent" });
     const kept = HASH.test(animate.icon)
       ? !!icons.read(animate.icon, true)
       : isInboxSetFace(animate.icon)
@@ -119,8 +137,7 @@ export function createInboxIconAnimate(options: {
     if (!kept) throw new InboxError("validation_error", "No such picture.", { field: "icon" });
     const request: IconAnimateRequest = {
       id: `ia_${randomBytes(12).toString("hex")}`,
-      agent: animate.agent,
-      sessions: cleanInboxFaceSessions(animate.sessions, animate.agent),
+      ...(project !== undefined ? { agent: "", project, sessions: [] } : { agent: animate.agent as string, sessions: cleanInboxFaceSessions(animate.sessions, animate.agent as string) }),
       icon: animate.icon,
       result: null,
       at: now(),
@@ -144,6 +161,22 @@ export function createInboxIconAnimate(options: {
       throw new InboxError("validation_error", saved.reason === "too_big" ? AGENT_ICON_TOO_BIG : AGENT_ICON_NOT_IMAGE, { field: "picture" });
     }
     const result = saved.icon.id;
+    if (request.project !== undefined) {
+      // Only the project asked about, and only while its icon is what it showed then (or this request's last result).
+      const look = options.projects?.has(request.project) ? options.projects.look(request.project) : undefined;
+      const was = look?.face;
+      const applied = !!look && (was === shownFace(request.icon) || (request.result !== null && was === `own:${request.result}`) || was === `own:${result}`);
+      const requests = list().slice();
+      requests[index] = { ...request, result };
+      save(requests);
+      // The picture joins "Your own…" either way, as an agent's does.
+      options.touch();
+      if (applied && was !== `own:${result}`) {
+        if (!options.projects!.setLook(request.project, { hue: look!.hue, face: `own:${result}` })) throw new InboxError("config_not_saved", "The picture did not change.");
+        options.projects!.changed();
+      }
+      return json({ applied, icon: result, target: "project", ...(applied ? {} : { note: ICON_ANIMATE_WORDS.notAppliedProject }) });
+    }
     // Only the agent asked about, and only while it shows what it showed then (or this request's last result).
     const showing = faces.wire().faces[request.agent]?.face;
     const applied = showing === shownFace(request.icon) || (request.result !== null && showing === `own:${request.result}`) || showing === `own:${result}`;
@@ -152,7 +185,7 @@ export function createInboxIconAnimate(options: {
     save(requests);
     if (applied && showing !== `own:${result}`) faces.change({ agent: request.agent, sessions: request.sessions, face: `own:${result}` });
     else options.touch();
-    return json({ applied, icon: result, ...(applied ? {} : { note: ICON_ANIMATE_WORDS.notApplied }) });
+    return json({ applied, icon: result, target: "agent", ...(applied ? {} : { note: ICON_ANIMATE_WORDS.notApplied }) });
   };
 
   const route = async (req: Request, url: URL): Promise<Response | null> => {

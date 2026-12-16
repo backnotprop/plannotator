@@ -16,6 +16,7 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusNotOn } from '../../tests/helpers/focus';
 import { applyInboxReactionChange, parseInboxReactionChange, type InboxReaction } from '@plannotator/core/inbox-types';
 
 const hasDom = typeof document !== 'undefined';
@@ -186,7 +187,7 @@ test.skipIf(!hasDom)('a + saves an emoji with the name typed (Enter keeps it), i
   expect(savedReactions()).toEqual([{ emoji: '🚀' }]);
   const field = $('[data-name-field]') as HTMLInputElement;
   expect(field).not.toBeNull();
-  expect(field.placeholder).toBe('Name it (optional)');
+  expect(field.placeholder).toBe('Name, or / for a skill');
   await type(field, 'Ship it');
   await act(async () => {
     field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
@@ -329,7 +330,7 @@ test.skipIf(!hasDom)('a phone: the emoji just saved reacts at once from the row 
   // The name field is there, optional: a phone does not even focus it.
   const field = $('[data-name-field]') as HTMLInputElement;
   expect(field).not.toBeNull();
-  expect(document.activeElement).not.toBe(field);
+  expectFocusNotOn(field, 'the name field');
   // Its row is the tray, live: 👍, the new emoji, one free +, then ….
   const row = $$('.ib-react-namer [data-row-press]').map((el) => el.getAttribute('data-row-press'));
   expect(row).toEqual(['looks-good', 'saved-0', 'add', 'any']);

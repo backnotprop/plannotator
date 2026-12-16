@@ -7,8 +7,10 @@
  * neither the icon is exactly today's.
  *
  * One component for every icon of an agent: `HostMark` (icons.tsx) draws it inside the icon's own box, and the
- * sidebar's animated mark (AgentMark.tsx) beside its face. No words are shown: the state's words are the mark's
- * `aria-label` and `title` only.
+ * sidebar's animated mark (AgentMark.tsx) beside its face. The state's words are the mark's `aria-label`. Pointed at,
+ * the sidebar's mark says them in its own tooltip (its face opens the face picker); anywhere else the whole icon is
+ * one target whose tooltip names the agent and its state (icons.tsx), or the row's agent tiles' one tooltip does
+ * (RowAgents.tsx).
  *
  * Motion is CSS, transform and opacity only; each agent has its own tempo and phase (`rexMarkSeed`). The mark is
  * drawn at rest at first (everything has long arrived when a page loads); a change while shown arrives with its own
@@ -20,11 +22,12 @@
  * and every waiting mark moves to the pile's outer corner, the first at the last tile's, each next one a step to its
  * left, clear of a "+N" chip. Done, idle and error marks stay on their own tile. Status never changes layout.
  */
-import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import type { InboxAgent, InboxAgentsGroup, InboxRexMark } from '@plannotator/core/inbox-types';
 import { inboxAgentsNow } from '../agentsList';
 import { agentStatusOn, subscribeAgentStatus } from './agentStatus';
 import { RexMarkArc, RexMarkGlyph, RexMarkShape, rexMarkDiameter, rexMarkKey, rexMarkOffsets, rexMarkSeed, rexMarkWaits, type RexMarkKey, type RexMarkSize } from './rexMarkArt';
+import { RowTip } from '../components/RowTip';
 
 /** The state's words, for the mark's text alternative only (never shown). */
 export const REX_MARK_WORDS: Record<Exclude<RexMarkKey, 'answered'>, string> = {
@@ -77,7 +80,7 @@ function marksNow(groups: readonly InboxAgentsGroup[] | null, on: boolean): Map<
   if (kept && kept.on === on) return kept.marks;
   const out = new Map<string, ShownMark>();
   for (const group of groups) {
-    for (const agent of group.agents) {
+    for (const agent of [...group.agents, ...(group.past_cap ?? [])]) {
       const mark = shownMarkOf(agent, on);
       if (!mark) continue;
       out.set(agent.id, mark);
@@ -114,6 +117,55 @@ export function useRexMarkOf(agent: string | null | undefined, statusMarks = fal
   return sharedMark(useSyncExternalStore(subscribeAgentStatus, read, read));
 }
 
+const NO_MARKS: ReadonlyMap<string, string> = new Map();
+let rowMarks: { from: Map<string, ShownMark>; keys: ReadonlyMap<string, string>; said: string } | null = null;
+
+/**
+ * Every listed agent's mark as a row's icon shows it (`useRexMarkOf` with no status marks), by id and session: the
+ * mark's key (`markKey`). The same map while no mark changed, and one empty map while no agent has one (nobody using
+ * Rex), so a list's icons draw again only when a mark they could show changed.
+ */
+function rowRexMarks(): ReadonlyMap<string, string> {
+  const marks = marksNow(inboxAgentsNow(), false);
+  if (!marks || marks.size === 0) return NO_MARKS;
+  if (rowMarks?.from === marks) return rowMarks.keys;
+  const keys = new Map<string, string>();
+  for (const [id, mark] of marks) keys.set(id, markKey(mark));
+  const said = [...keys].join('\n');
+  if (rowMarks?.said === said) {
+    rowMarks.from = marks;
+    return rowMarks.keys;
+  }
+  rowMarks = { from: marks, keys, said };
+  return keys;
+}
+
+const ListRexMarks = createContext<ReadonlyMap<string, string> | null>(null);
+
+/**
+ * Around a list's rows (rowParts.tsx `ListRows`): the agents' marks read once for every row's icon. A list mounts every
+ * row of its open groups (about 2,200 on a large Inbox); each icon's own subscription was two listeners per row.
+ */
+export function ListRexMarksScope({ children }: { children: ReactNode }) {
+  const keys = useSyncExternalStore(subscribeAgentStatus, rowRexMarks, rowRexMarks);
+  return <ListRexMarks.Provider value={keys}>{children}</ListRexMarks.Provider>;
+}
+
+/** The list's marks (`ListRexMarksScope`); null outside a list's rows, where an icon reads its own (`useRexMarkOf`). */
+export function useListRexMarks(): ReadonlyMap<string, string> | null {
+  return useContext(ListRexMarks);
+}
+
+/** The marks a row's icons show (`rowRexMarks`), read by tiles drawn outside a list (a thread's header). */
+export function useRowRexMarks(): ReadonlyMap<string, string> {
+  return useSyncExternalStore(subscribeAgentStatus, rowRexMarks, rowRexMarks);
+}
+
+/** An icon's mark from the list's marks: what `useRexMarkOf(agent)` reads. */
+export function listedRexMark(marks: ReadonlyMap<string, string>, agent: string | null | undefined): ShownMark | null {
+  return agent ? sharedMark(marks.get(agent) ?? '') : null;
+}
+
 const reducedMotion = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 /** The tile size a mark is drawn for, from its icon's box (as laid out; `fallback` before layout). */
@@ -131,6 +183,12 @@ function watchOnScreen(el: HTMLElement): () => void {
   });
   offscreen.observe(el);
   return () => offscreen?.unobserve(el);
+}
+
+/** Tests only: the next mark makes its observer anew (a test that stood in its own IntersectionObserver put it back). */
+export function resetRexMarkOnScreenForTest(): void {
+  offscreen?.disconnect();
+  offscreen = null;
 }
 
 const PILES = '.ib-atiles, .ib-ss-pile';
@@ -202,9 +260,11 @@ type Shown = { key: RexMarkKey; arrive: '' | 'now' | 'late'; out: RexMarkKey | n
 
 /**
  * The mark. `seed`: the agent's id (its tempo and phase). `size`: its icon's box before layout (then measured).
- * `side`: the sidebar's mark (its own offsets and halo).
+ * `side`: the sidebar's mark (its own offsets, halo and tooltip). `quiet`: its words are said beside it (a
+ * coordinator's held thread, CoordinatorMark.tsx), so it has no name of its own. `open`: the sidebar mark's tooltip
+ * shows (while its button has keyboard focus).
  */
-export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMark; seed: string; size?: RexMarkSize; side?: boolean }) {
+export function RexMark({ mark, seed, size = 16, side = false, quiet = false, open }: { mark: ShownMark; seed: string; size?: RexMarkSize; side?: boolean; quiet?: boolean; open?: boolean }) {
   const ref = useRef<HTMLSpanElement>(null);
   const key = shownMarkKey(mark);
   const [shown, setShown] = useState<Shown>({ key, arrive: '', out: null, outHow: null, n: 0 });
@@ -341,9 +401,9 @@ export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMa
     <span
       ref={ref}
       className="ib-rxm"
-      role="img"
-      aria-label={words}
-      title={words}
+      role={quiet ? undefined : 'img'}
+      aria-label={quiet ? undefined : words}
+      aria-hidden={quiet || undefined}
       data-rx-state={key}
       data-rx-where={mark.where}
       data-rx-wait={waits ? '' : undefined}
@@ -353,6 +413,15 @@ export function RexMark({ mark, seed, size = 16, side = false }: { mark: ShownMa
     >
       {shown.out && layer(shown.out, { out: shown.outHow })}
       {layer(key, { arrive: shown.arrive })}
+      {/* What the pointer reaches (rexMark.css says where). The sidebar's has its tooltip, mounted on first use
+          (RowTip.tsx), and stops at its face button's edge, so a press past it is still its row's. */}
+      {side ? (
+        <RowTip content={words} lazy open={open || undefined}>
+          <span className="ib-rxm-hit" style={{ right: Math.max(0, -right), bottom: Math.max(0, -bottom) }} />
+        </RowTip>
+      ) : (
+        !quiet && <span className="ib-rxm-hit" />
+      )}
     </span>
   );
 }

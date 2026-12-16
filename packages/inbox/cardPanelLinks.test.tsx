@@ -13,6 +13,7 @@ import { act, createElement } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAuthor, InboxCardRef, InboxCardWire } from '@plannotator/core/inbox-types';
 import type { CardPanelProps } from './board/CardPanel';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { CardPanel, LinkFavicon } = (hasDom ? await import('./board/CardPanel') : {}) as typeof import('./board/CardPanel');
@@ -168,7 +169,7 @@ describe('opened card links: Remove', () => {
     expect(host.querySelector(`[data-card-unlink="${YOUTRACK.url}"]`)!.getAttribute('aria-label')).toBe('Remove the link PROJ-123');
     await act(async () => remove.click());
     expect(removed).toEqual([MINE.url]);
-    expect(document.activeElement).toBe(host.querySelector('[data-card-link-field]'));
+    expectFocusOn(host.querySelector('[data-card-link-field]'), 'the field that adds a link');
     expect(host.querySelector('.ib-crdp-refs + [role="alert"]')).toBeNull();
   });
 

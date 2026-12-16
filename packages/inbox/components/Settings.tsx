@@ -1,38 +1,38 @@
 import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { KeyboardSettings } from './KeyboardSettings';
-import { INBOX_TEXT_SIZES } from '@plannotator/core/inbox-types';
+import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { cookieHostDescription } from '@plannotator/ui/hooks/useCookieHostSetting';
 import { formatBytes, formatCount, plural, tildePath } from '../format';
 import { HARNESSES, type ConnectContext } from '../harnesses';
 import { HostMark, Icon, type IconName } from '../icons';
 import { ConnectPicker } from './ConnectPicker';
+import { ConnectAgentPill } from '../parts/ConnectAgentPill';
 import { AccountsRefresh, AccountsSection } from './Accounts';
 import { LinearKeySettings } from './LinearKeySettings';
+import { PlannotatorAccountSettings } from './PlannotatorAccountSettings';
 import { AgentsSettings, agentsNeedRestart } from './AgentsSettings';
-import { AgentStatusRow } from '../agents/AgentStatusSwitch';
+import { AppearanceSection } from './AppearanceSettings';
+import { AgentDecisions } from './AgentDecisions';
 import { PromptsSection, promptsSummary } from './PromptsSettings';
 import type { InboxPromptsSettings } from '@plannotator/core/inbox-types';
 import type { InboxAgentsModel, InboxNotifyReach } from '@plannotator/core/inbox-types';
-import type { TestResult } from '../notify';
+import type { TestResult, TurnOnResult } from '../notify';
+import { turnOnTriedText, useTurnOnAsk } from './turnOnAsk';
 import { blockedSteps, browserName, isMac, notifyStatusKind, notifyStatusText, reachText, testMissHint } from '../notifyStatus';
 import { DevicesSection, devicesNeedAttention, usePhones } from './Devices';
 import { CloudAgentsSection } from '../cloud/CloudAgents';
+import { CloudAccountsSection } from '../cloud/CloudAccounts';
+import { cloudAgentsOnOf } from '../cloud/cloudAgentsOn';
 import { useCloudAgentsGate } from '../cloud/useCloudAgentsGate';
 import { CloudHowButton } from '../cloud/how/CloudHowButton';
 import { MachinesSection } from './Machines';
 import { SidebarTrigger } from '../shell/sidebar';
 import { useInboxPalettes, useInboxTheme } from '../theme';
-import { openSidebarCustomizer } from '../sidebarLayout';
-import { PaletteRow } from './Palettes';
 import { DEFAULT_COLOR_THEME } from '@plannotator/ui/utils/themeRegistry';
-import { chooseTextSize, useInboxTextSize } from '../textSize';
-import { chooseFavicon, useInboxFavicon } from '../faviconChoice';
-import { useSplitViewSwitch } from '../data/actions/settings';
-import { splitViewSetting } from '../panes/beside';
-import { FAVICON_STYLE_CHOICES, faviconDataUrl } from '@plannotator/core/favicon';
 import { SETTINGS_SECTION_LABEL, SETTINGS_SECTIONS, settingsHash, type SettingsSection } from '../settingsRoute';
 import { VoiceSettings } from './VoiceSettings';
 import { useVoiceSettings, voiceWhere } from '../voice';
@@ -43,7 +43,19 @@ import type { SystemProjectRow } from '@plannotator/core/inbox-system';
 import { openSystemSetup } from '../system/opener';
 import { systemStateWords } from '../system/projects';
 import { ScheduledSettingsRow } from '../scheduled/SettingsRow';
-import { usePhone } from '../phone';
+import { SwarmSettingsRow } from '../swarm/SwarmSettingsRow';
+import { ThreadPaneSettingsRow } from '../threadPane/ThreadPaneSettingsRow';
+import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
+import { AssistantSettings } from '../assistant/AssistantSettings';
+import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
+import { SuperSwitchRow } from '../super/SuperSwitchRow';
+import { AccountsSwitchRow } from './AccountsSwitchRow';
+import type { ExperimentalSwitch } from '../capabilities';
+import { reviewOnlyOf } from '../reviewOnly';
+import { useFullInboxRow } from './FullInboxRow';
+import { LoadError } from './SettingsLoadError';
+import { ReviewsSection, useReviewsShown } from '../reviewSettings/ReviewsSection';
+import { OldArchivedDelete } from './OldArchivedDelete';
 
 const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
   { host: 'claude-code', name: 'Claude Code' },
@@ -57,7 +69,9 @@ const TOOL_HOSTS: { host: AgentToolHost; name: string }[] = [
 
 const SECTION_ICON: Record<SettingsSection, IconName> = {
   general: 'settings',
+  appearance: 'brush',
   rows: 'contents',
+  reviews: 'reviews',
   agents: 'chip',
   'cloud-agents': 'cloud',
   accounts: 'user',
@@ -87,8 +101,10 @@ export interface SettingsPageProps {
   context: ConnectContext | null;
   error: string | null;
   onToggleTool: (host: AgentToolHost, next: boolean) => void;
-  /** Settings → Capabilities → Experimental: decision mode's switch. Absent (or an Inbox that reports no experimental features): no Experimental group. */
-  onToggleExperimental?: (next: boolean) => void;
+  /** Settings → Capabilities → Experimental: Swarm's, Work and decisions' and Coordinator's switches, and Deprecated: Grid's (`feature`). Absent (or an Inbox that reports none): none of their rows. */
+  onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
+  /** Settings → Capabilities → Decision mode (config.json `inboxDecisionMode`, on unless turned off). Absent: no row. */
+  onToggleDecisionMode?: (next: boolean) => void;
   /** Settings → General: "Open Plannotator at plannotator.localhost" (#2184). Absent: no row. */
   onToggleCookieHost?: (next: boolean) => void;
   /** `#settings/experimental` (an old link): Capabilities scrolls to its Experimental group and focuses its heading. */
@@ -97,8 +113,8 @@ export interface SettingsPageProps {
   onToggleBoard?: (next: boolean) => void;
   /** Settings → Capabilities → Code review (approval "inbox-code-review-direction"). Absent (or an Inbox without it): no row. */
   onToggleCodeReview?: (next: boolean) => void;
-  /** Settings → Capabilities → Shape (approval "shape-inbox-placement"). Absent (or an Inbox without it): no row. */
-  onToggleShape?: (next: boolean) => void;
+  /** Settings → Capabilities → Full Inbox (FullInboxRow.tsx), while or once the Inbox was for code review only. Absent: no row. */
+  onToggleFullInbox?: (next: boolean) => void;
   /** Settings → Capabilities → System (approval "system-inbox"), under Code review and shown only while it is on; in 0.29 also only while System is on (SYSTEM_SETTINGS_ROW_VISIBLE). Absent: no row. */
   onToggleSystem?: (next: boolean) => void;
   /** System's projects with their drawing's state, listed under its switch while it is on; null until read. */
@@ -109,8 +125,6 @@ export interface SettingsPageProps {
   onToggleSteps?: (next: boolean) => void;
   /** Settings → Capabilities → Routines (after Checklist). Absent (or an Inbox without it, Windows among them): no row. */
   onToggleScheduled?: (next: boolean) => void;
-  /** Settings → Capabilities → Bro mode (approval "bro-mode"). Absent (or an Inbox without it): no row. */
-  onToggleBro?: (next: boolean) => void;
   /** Settings → Capabilities → Experimental → "Float reply drafts" (approval "inbox-reply-floaters", off by default). Absent (or an Inbox without it): no row. */
   onToggleFloatDrafts?: (next: boolean) => void;
   /** Settings → General → When an agent sends you something → the Mark read warning (the owner's ask, 2026-11-10). Absent (or an Inbox without it): no row. */
@@ -119,7 +133,8 @@ export interface SettingsPageProps {
   onToggleTailscale: (next: boolean, replaceExposed?: boolean) => void;
   tailscaleBusy: boolean;
   permission: NotificationPermission | 'unsupported';
-  onToggleNotifications: (next: boolean) => void;
+  /** notify.ts `setEnabled`: on settles with what the browser said, so the row never stands still. */
+  onToggleNotifications: (next: boolean) => Promise<TurnOnResult | void> | void;
   /** Whether any open Inbox tab can show a notification (the server's live report). */
   notifyReach?: InboxNotifyReach | null;
   /** Raise a test notice now (notify.ts `sendTest`). */
@@ -162,6 +177,8 @@ export interface SettingsPageProps {
   section?: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */
   pairing?: boolean;
+  agentDecisions?: boolean;
+  onBackToPrompts?: () => void;
   /** Open a section (null: the phone's list of sections). */
   onSection?: (section: SettingsSection | null) => void;
   onPairing?: (open: boolean) => void;
@@ -218,43 +235,11 @@ function CookieHostGroup({ cookieHost, remote, onToggle }: { cookieHost: InboxCo
   );
 }
 
-const THEME_CHOICES = [
-  { id: 'light', label: 'Light', icon: 'sun' },
-  { id: 'dark', label: 'Dark', icon: 'moon' },
-  { id: 'system', label: 'Match system', icon: 'system' },
-] as const;
-
 /**
- * Thread panes (config.json `inboxSplitView`, off by default; docs/agent-guides/inbox-window.md "Free layout"): several
- * threads side by side beside the list. Saved here, every window turns them on or off at once (useSplitViewSwitch).
- */
-function SplitViewRow({ saved }: { saved: boolean }) {
-  const { on, failed, toggle } = useSplitViewSwitch(saved);
-  return (
-    <div className="ib-prow" data-settings-split-view={on ? 'on' : 'off'}>
-      <span className="ib-txt">
-        <span className="ib-l" id="ib-split-view-label">
-          Threads side by side
-        </span>
-        <span className="ib-desc" aria-live="polite">
-          {failed
-            ? 'Not saved. Try again.'
-            : 'Open several threads at once: right-click a thread and choose Open to the side, or drag it next to the open one.'}
-        </span>
-      </span>
-      <span className="ib-ctl">
-        <Switch on={on} labelledBy="ib-split-view-label" onClick={toggle} />
-      </span>
-    </div>
-  );
-}
-
-/**
- * General (design of record `.product/approved/inbox-settings-tabs/`):
- * Appearance (light, dark, or match this computer; the text size; and the
- * palette for each half, Plannotator's one theme preference, so plan review
- * follows it too), and how the Inbox gets your
- * attention when an agent asks: desktop notifications and the sound.
+ * General (design of record `.product/approved/inbox-settings-tabs/`): the
+ * version, the tour, the keyboard, and how the Inbox gets your attention when
+ * an agent asks: desktop notifications and the sound. How it looks is
+ * Settings → Appearance (components/AppearanceSettings.tsx).
  */
 function GeneralSection({
   settings,
@@ -275,23 +260,20 @@ function GeneralSection({
   updateRow?: ReactNode;
   settings: SettingsModel;
   permission: NotificationPermission | 'unsupported';
-  onToggleNotifications: (next: boolean) => void;
+  onToggleNotifications: (next: boolean) => Promise<TurnOnResult | void> | void;
   notifyReach?: InboxNotifyReach | null;
   onTestNotification?: () => Promise<TestResult>;
   sound?: InboxSound;
 }) {
-  const { mode, choose } = useInboxTheme();
-  const textSize = useInboxTextSize();
-  // Null from an Inbox that predates the setting: no row.
-  const favicon = useInboxFavicon();
-  // Null from a settings model without it: no row. Never on a phone, which always shows one thread.
-  const splitView = splitViewSetting(settings);
-  const phone = usePhone();
   const notificationsOn = settings.notifications.enabled && permission === 'granted';
   const status = notifyStatusKind(settings.notifications.enabled, permission);
   const browser = browserName();
   const address = typeof window !== 'undefined' ? window.location.host : '';
   const [tested, setTested] = useState<TestResult | null>(null);
+  // Allow, or the switch turned on before the browser was asked: busy while it asks, then what came of it.
+  const [tried, ask] = useTurnOnAsk();
+  const turnOn = () => ask(() => onToggleNotifications(true));
+  const unanswered = permission === 'default' && (tried === 'no-answer' || tried === 'unavailable') ? tried : null;
   const reach = notifyReach ?? settings.notify_reach ?? null;
   const reachLine =
     permission === 'unsupported'
@@ -319,109 +301,6 @@ function GeneralSection({
           </div>
         </section>
       )}
-      <section className="ib-sgroup" data-settings-theme={mode} aria-labelledby="ib-g-appearance">
-        <h2 id="ib-g-appearance">Appearance</h2>
-        <div className="ib-card">
-          <div className="ib-prow">
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-theme-label">
-                Theme
-              </span>
-              <span className="ib-desc">
-                Also plan review, code review and annotate.
-              </span>
-            </span>
-            <span className="ib-ctl">
-              <span className="ib-seg" role="radiogroup" aria-labelledby="ib-theme-label">
-                {THEME_CHOICES.map((choice) => (
-                  <label key={choice.id} className="ib-seg-o" data-on={mode === choice.id ? '' : undefined}>
-                    <input type="radio" name="ib-theme" value={choice.id} checked={mode === choice.id} onChange={() => choose(choice.id)} />
-                    <Icon name={choice.icon} size={14} />
-                    {choice.label}
-                  </label>
-                ))}
-              </span>
-            </span>
-          </div>
-          <div className="ib-prow" data-settings-text-size={textSize}>
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-text-size-label">
-                Text size
-              </span>
-              <span className="ib-desc">{textSize === 14 ? 'The default. Applies to the whole Inbox.' : 'Applies to the whole Inbox; 14 is the default.'}</span>
-            </span>
-            <span className="ib-ctl">
-              <span className="ib-seg" role="radiogroup" aria-labelledby="ib-text-size-label">
-                {INBOX_TEXT_SIZES.map((size) => (
-                  <label key={size} className="ib-seg-o" data-on={textSize === size ? '' : undefined}>
-                    <input
-                      type="radio"
-                      name="ib-text-size"
-                      value={size}
-                      checked={textSize === size}
-                      aria-label={`${size} px`}
-                      onChange={() => void chooseTextSize(size)}
-                    />
-                    {size}
-                  </label>
-                ))}
-              </span>
-            </span>
-          </div>
-          {/* The sidebar's layout (approval "inbox-sidebar-customize"): the keyboard's way to the Customize panel, and the phone's. */}
-          <div className="ib-prow" data-settings-sidebar="">
-            <span className="ib-txt">
-              <span className="ib-l" id="ib-sidebar-label">
-                Sidebar
-              </span>
-              <span className="ib-desc">What shows, and where. Also from a right-click on the sidebar.</span>
-            </span>
-            <span className="ib-ctl">
-              <button
-                type="button"
-                className="ib-btn"
-                aria-describedby="ib-sidebar-label"
-                aria-haspopup="dialog"
-                onClick={(event) => openSidebarCustomizer(event.currentTarget)}
-                data-settings-customize-sidebar=""
-              >
-                Customize…
-              </button>
-            </span>
-          </div>
-          {splitView && !phone && <SplitViewRow saved={splitView.on} />}
-          {/* Agent status (agents/agentStatus.ts, owner 2026-11-18): every agent's mark; the ⋮ menu has the same switch. */}
-          <AgentStatusRow />
-          <PaletteRow />
-          {favicon && (
-            <div className="ib-prow" data-settings-favicon={favicon}>
-              <span className="ib-txt">
-                <span className="ib-l" id="ib-favicon-label">
-                  Favicon
-                </span>
-                <span className="ib-desc">The icon on this tab and on the installed app. Also plan review, code review and annotate.</span>
-              </span>
-              <span className="ib-ctl">
-                <span className="ib-seg" role="radiogroup" aria-labelledby="ib-favicon-label">
-                  {FAVICON_STYLE_CHOICES.map((choice) => (
-                    <label key={choice.id} className="ib-seg-o" data-on={favicon === choice.id ? '' : undefined}>
-                      <input
-                        type="radio"
-                        name="ib-favicon"
-                        value={choice.id}
-                        checked={favicon === choice.id}
-                        onChange={() => void chooseFavicon(choice.id)}
-                      />
-                      <img src={faviconDataUrl(choice.id)} alt="" width={16} height={16} className="ib-favicon-o" />
-                      {choice.label}
-                    </label>
-                  ))}
-                </span>
-              </span>
-            </div>
-          )}
-        </div>
-      </section>
       <KeyboardSettings />
       <section className="ib-sgroup" data-settings-notifications="" aria-labelledby="ib-g-attention">
         <h2 id="ib-g-attention">When an agent sends you something</h2>
@@ -436,19 +315,40 @@ function GeneralSection({
               </span>
             </span>
             <span className="ib-ctl">
-              {status === 'not-allowed' && settings.notifications.enabled && (
-                <button type="button" className="ib-btn ib-pri ib-sm" data-notify-allow="" onClick={() => onToggleNotifications(true)}>
-                  Allow
+              {status === 'not-allowed' && settings.notifications.enabled && unanswered !== 'unavailable' && (
+                // aria-disabled, not disabled, while it asks: a disabled button drops keyboard focus to the page.
+                <button
+                  type="button"
+                  className="ib-btn ib-pri ib-sm"
+                  data-notify-allow=""
+                  aria-busy={tried === 'asking' || undefined}
+                  aria-disabled={tried === 'asking' || undefined}
+                  onClick={turnOn}
+                >
+                  {tried === 'asking' ? 'Turning on…' : 'Allow'}
                 </button>
               )}
               <Switch
                 on={notificationsOn}
                 labelledBy="ib-notify-label"
                 disabled={permission === 'unsupported' || permission === 'denied'}
-                onClick={() => onToggleNotifications(!notificationsOn)}
+                busy={tried === 'asking'}
+                onClick={() => (notificationsOn ? void onToggleNotifications(false) : turnOn())}
               />
             </span>
           </div>
+          {/* The live region is here before its words (a screen reader often skips one inserted with them). Not when
+              notifications are unsupported: nothing is asked then, and the row above stays the card's last. */}
+          {permission !== 'unsupported' && (
+            <div role="status" data-notify-said="">
+              {unanswered && (
+                <div className="ib-callout ib-in-card" data-notify-tried={unanswered}>
+                  <Icon name="info" />
+                  <span>{turnOnTriedText(unanswered, browser, address)}</span>
+                </div>
+              )}
+            </div>
+          )}
           {permission === 'denied' && (
             <div className="ib-callout ib-warn ib-in-card" data-notifications-blocked="">
               <Icon name="warn" />
@@ -522,58 +422,62 @@ function GeneralSection({
 /**
  * Whether Settings → Capabilities offers the System switch to everyone (approval "system-inbox", addendum 2026-11-08:
  * in 0.29 System stays off and hidden; it turns on only by config.json `inboxSystem: true`, for testing). False: the
- * row shows only while System is already on, so a tester who turned it on in config.json can turn it off here. Set it
+ * row shows only while System is already on, so a tester who turned it on in config.json can turn it off here. It is
+ * core's `INBOX_SYSTEM_SWITCH_SHOWN`, which also decides whether agents get System (`plannotator inbox capability`): set that
  * to true when System is announced.
  */
-export const SYSTEM_SETTINGS_ROW_VISIBLE = false;
+export const SYSTEM_SETTINGS_ROW_VISIBLE: boolean = INBOX_SYSTEM_SWITCH_SHOWN;
 
 /**
  * Capabilities (the owner, 2026-10-27): the switches that turn a whole
- * feature on or off, moved out of General. First the main ones, today the
- * Board (config.json `inboxBoard`, POST /api/inbox/settings `{ board: { on } }`),
- * then the Experimental group ("Experimental just needs to be within
- * Capabilities, under the main list"): each experimental feature's switch,
- * off unless turned on, locked while PLANNOTATOR_EXPERIMENTAL decides; today
- * decision mode. Same words as each had before.
+ * feature on or off, moved out of General. First the main ones: the Board
+ * (config.json `inboxBoard`, POST /api/inbox/settings `{ board: { on } }`),
+ * the Checklist, Decision mode (config.json `inboxDecisionMode`, on unless
+ * turned off, `{ decision_mode: { on } }`; the owner, 2026-11-24),
+ * Routines, Code review. Then the
+ * Experimental group ("Experimental just needs to be within Capabilities,
+ * under the main list"): Swarm (off unless turned on, locked while
+ * PLANNOTATOR_EXPERIMENTAL decides), Super threads, Float reply drafts. Last the
+ * Deprecated group (the owner, 2026-12-08): Grid (the same rules as Swarm),
+ * planned for removal and working as before.
  */
 function CapabilitiesSection({
   board,
   onToggleBoard,
   steps,
   onToggleSteps,
+  decisionMode,
+  onToggleDecisionMode,
   scheduled,
   onToggleScheduled,
   codeReview,
   onToggleCodeReview,
-  shape,
-  onToggleShape,
   system,
   onToggleSystem,
   systemProjects,
   chapterDiagrams,
   onToggleChapterDiagrams,
-  bro,
-  onToggleBro,
   floatDrafts,
   onToggleFloatDrafts,
   experimental,
   onToggleExperimental,
   experimentalHeading,
+  fullInbox,
 }: {
   board: { on: boolean } | null;
   onToggleBoard?: (next: boolean) => void;
   /** The checklist (thread steps, approval "inbox-thread-steps"), null on an Inbox without it. */
   steps: { on: boolean } | null;
   onToggleSteps?: (next: boolean) => void;
+  /** Decision mode, on unless turned off; null until the settings are read. */
+  decisionMode: { on: boolean; env?: false | null } | null;
+  onToggleDecisionMode?: (next: boolean) => void;
   /** Routines, null where the Inbox has no switch for them. */
   scheduled: { on: boolean; login?: 'added' | 'unavailable' } | null;
   onToggleScheduled?: (next: boolean) => void;
   /** Code review in the Inbox (approval "inbox-code-review-direction"), null on an Inbox without it. */
   codeReview: { on: boolean } | null;
   onToggleCodeReview?: (next: boolean) => void;
-  /** Shape (approval "shape-inbox-placement"), null on an Inbox without it. */
-  shape: { on: boolean } | null;
-  onToggleShape?: (next: boolean) => void;
   /** System (approval "system-inbox"): null unless Code review is on. */
   system: { on: boolean } | null;
   onToggleSystem?: (next: boolean) => void;
@@ -581,22 +485,21 @@ function CapabilitiesSection({
   /** Chapter diagrams: null unless Code review is on (the server sends it only then). */
   chapterDiagrams: { on: boolean } | null;
   onToggleChapterDiagrams?: (next: boolean) => void;
-  /** Bro mode (approval "bro-mode"), null on an Inbox without it. */
-  bro: { on: boolean } | null;
-  onToggleBro?: (next: boolean) => void;
   /** Floating reply drafts (approval "inbox-reply-floaters", off by default), null on an Inbox without the switch. */
   floatDrafts: { on: boolean } | null;
   onToggleFloatDrafts?: (next: boolean) => void;
   experimental: InboxExperimentalSettings | null;
-  onToggleExperimental?: (next: boolean) => void;
+  onToggleExperimental?: (next: boolean, feature?: ExperimentalSwitch) => void;
   /** The Experimental group's heading, where `#settings/experimental` lands. */
   experimentalHeading: RefObject<HTMLHeadingElement | null>;
+  /** Full Inbox and its switch (FullInboxRow.tsx): while it is off (code review only), no Code review, Board, Checklist or Routines row. */
+  fullInbox: Parameters<typeof useFullInboxRow>;
 }) {
-  const boardRow = board && onToggleBoard;
-  const stepsRow = steps && onToggleSteps;
-  const scheduledRow = scheduled && onToggleScheduled;
-  const codeReviewRow = codeReview && onToggleCodeReview;
-  const shapeRow = shape && onToggleShape;
+  const { reviewOnly, row: fullInboxRow } = useFullInboxRow(...fullInbox);
+  const boardRow = board && onToggleBoard && !reviewOnly;
+  const stepsRow = steps && onToggleSteps && !reviewOnly;
+  const scheduledRow = scheduled && onToggleScheduled && !reviewOnly;
+  const codeReviewRow = codeReview && onToggleCodeReview && !reviewOnly;
   // System's row (see SYSTEM_SETTINGS_ROW_VISIBLE): while hidden, it shows only once System is on, and then stays for
   // as long as Capabilities is open, so turning System off here does not pull the row out from under the click.
   const [systemRowSeen, setSystemRowSeen] = useState(false);
@@ -604,16 +507,16 @@ function CapabilitiesSection({
   const systemRow = system && onToggleSystem && codeReview?.on === true && (SYSTEM_SETTINGS_ROW_VISIBLE || system.on || systemRowSeen);
   // Chapter diagrams sits under Code review, as System does, and shows only while Code review is on.
   const chapterDiagramsRow = chapterDiagrams && onToggleChapterDiagrams && codeReview?.on === true;
-  // Bro mode sits in the Experimental group (the owner, 2026-11-08), so the group shows for it alone too.
-  const broRow = bro && onToggleBro;
   // Floating reply drafts (the owner, 2026-11-08): off by default, so its switch sits with the features still being tried.
   const floatRow = floatDrafts && onToggleFloatDrafts;
-  const decisionRow = experimental && onToggleExperimental;
+  const decisionRow = decisionMode && onToggleDecisionMode;
+  const gridRow = experimental?.grid && onToggleExperimental;
   return (
     <>
-      {(boardRow || stepsRow || scheduledRow || codeReviewRow || shapeRow) && (
+      {(fullInboxRow || boardRow || stepsRow || decisionRow || scheduledRow || codeReviewRow) && (
         <section className="ib-sgroup" data-settings-capabilities="" aria-label="Capabilities">
           <div className="ib-card">
+            {fullInboxRow}
             {boardRow && (
               <div className="ib-prow" data-settings-board="">
                 <span className="ib-txt">
@@ -636,11 +539,29 @@ function CapabilitiesSection({
                     Checklist
                   </span>
                   <span className="ib-desc">
-                    Your agents' plan for the work in a thread as a checklist, one step per line, under a button at the thread's foot. Off, agents are not offered a checklist and none shows; every checklist is kept. Agents pick this up in their next session.
+                    Your agents' plan for the work in a thread as a checklist, one step per line, under a button at the thread's foot. Off, no checklist shows; agents still keep theirs.
                   </span>
                 </span>
                 <span className="ib-ctl">
                   <Switch on={steps.on} labelledBy="ib-steps-label" onClick={() => onToggleSteps(!steps.on)} />
+                </span>
+              </div>
+            )}
+            {decisionRow && (
+              <div className="ib-prow" data-settings-decision-mode="">
+                <span className="ib-txt">
+                  <span className="ib-l" id="ib-decision-mode-label">
+                    Decision mode
+                  </span>
+                  <span className="ib-desc">
+                    {/* Locked while PLANNOTATOR_EXPERIMENTAL (`-decision-mode`) decides, as Grid's row is: words and switch alike. */}
+                    {decisionMode.env != null
+                      ? 'PLANNOTATOR_EXPERIMENTAL turns it off.'
+                      : "Answer a thread's questions one at a time in a focused window, from its open questions. Answers wait as drafts until you press Send."}
+                  </span>
+                </span>
+                <span className="ib-ctl">
+                  <Switch on={decisionMode.on} labelledBy="ib-decision-mode-label" disabled={decisionMode.env != null} onClick={() => onToggleDecisionMode(!decisionMode.on)} />
                 </span>
               </div>
             )}
@@ -705,68 +626,22 @@ function CapabilitiesSection({
                 )}
               </div>
             )}
-            {shapeRow && (
-              <div className="ib-prow" data-settings-shape="">
-                <span className="ib-txt">
-                  <span className="ib-l" id="ib-shape-label">
-                    Shape
-                  </span>
-                  <span className="ib-desc">
-                    Boards your agents draw and keep current: a picture of the work you can point at to change or ask. Type /shape in a reply to ask for one; it opens from the thread's header. Off, agents are not offered boards and none shows; every board is kept.
-                  </span>
-                </span>
-                <span className="ib-ctl">
-                  <Switch on={shape.on} labelledBy="ib-shape-label" onClick={() => onToggleShape(!shape.on)} />
-                </span>
-              </div>
-            )}
           </div>
         </section>
       )}
-      {(decisionRow || broRow || floatRow) && (
+      {(((experimental?.swarm || experimental?.thread_pane || experimental?.coordinator || experimental?.assistant || experimental?.super) && onToggleExperimental) || floatRow) && (
         <section className="ib-sgroup" data-settings-experimental="" aria-labelledby="ib-g-experimental">
           <h2 id="ib-g-experimental" ref={experimentalHeading} tabIndex={-1}>
             Experimental
           </h2>
           <p>Features still being tried. Each stays off until you turn it on.</p>
           <div className="ib-card">
-            {decisionRow && (
-              <div className="ib-prow" data-settings-decision-mode="">
-                <span className="ib-txt">
-                  <span className="ib-l" id="ib-decision-mode-label">
-                    Decision mode
-                  </span>
-                  <span className="ib-desc">
-                    {experimental.decision_mode.env !== null
-                      ? `PLANNOTATOR_EXPERIMENTAL turns it ${experimental.decision_mode.env ? 'on' : 'off'}.`
-                      : 'Answer what agents ask in a thread one decision at a time, from its open questions; each agent gets one reply.'}
-                  </span>
-                </span>
-                <span className="ib-ctl">
-                  <Switch
-                    on={experimental.decision_mode.on}
-                    labelledBy="ib-decision-mode-label"
-                    disabled={experimental.decision_mode.env !== null}
-                    onClick={() => onToggleExperimental(!experimental.decision_mode.on)}
-                  />
-                </span>
-              </div>
-            )}
-            {broRow && (
-              <div className="ib-prow" data-settings-bro="">
-                <span className="ib-txt">
-                  <span className="ib-l" id="ib-bro-label">
-                    Bro mode
-                  </span>
-                  <span className="ib-desc">
-                    Agents write to your Inbox in plain words. Applies to new agent sessions. In open Claude Code sessions, run <code>/reload-plugins plannotator</code>.
-                  </span>
-                </span>
-                <span className="ib-ctl">
-                  <Switch on={bro.on} labelledBy="ib-bro-label" onClick={() => onToggleBro(!bro.on)} />
-                </span>
-              </div>
-            )}
+            <SwarmSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <ThreadPaneSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
+            <AccountsSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
@@ -780,6 +655,30 @@ function CapabilitiesSection({
                 </span>
               </div>
             )}
+          </div>
+        </section>
+      )}
+      {/* The Inbox assistant (assistant/AssistantSettings.tsx): only while its experimental switch is on. */}
+      <AssistantSettings />
+      {gridRow && experimental?.grid && (
+        // Deprecated (the owner, 2026-12-08: "Grid should move to a deprecated experimental column"): the switches of
+        // features planned for removal, after Experimental. Grid works as before; only its row moved here.
+        <section className="ib-sgroup" data-settings-deprecated="" aria-labelledby="ib-g-deprecated">
+          <h2 id="ib-g-deprecated">Deprecated</h2>
+          <p>Planned for removal. Each keeps working until then.</p>
+          <div className="ib-card">
+            {/* Grid (approval "inbox-agent-grid"): its page in the sidebar while on; nothing of it while off. */}
+            <div className="ib-prow" data-settings-grid="">
+              <span className="ib-txt">
+                <span className="ib-l" id="ib-grid-label">Grid</span>
+                <span className="ib-desc">
+                  {experimental.grid.env !== null ? `PLANNOTATOR_EXPERIMENTAL turns it ${experimental.grid.env ? 'on' : 'off'}.` : 'A page in the sidebar with all your agents’ work: what needs you, what is moving, what landed and what was dropped.'}
+                </span>
+              </span>
+              <span className="ib-ctl">
+                <Switch on={experimental.grid.on} labelledBy="ib-grid-label" disabled={experimental.grid.env !== null} onClick={() => onToggleExperimental(!experimental.grid!.on, 'grid')} />
+              </span>
+            </div>
           </div>
         </section>
       )}
@@ -810,7 +709,7 @@ function AgentsSection({
     return (
       <>
         <section className="ib-sgroup" aria-label="Agents">
-          <AgentsSettings model={agents} onModel={onAgents} context={context} launch={settings.launch ?? null} />
+          <AgentsSettings model={agents} onModel={onAgents} context={context} launch={settings.launch ?? null} reviewOnly={reviewOnlyOf(settings)} />
         </section>
       </>
     );
@@ -914,10 +813,20 @@ function StoreTable({
         {shown.map((project) => {
           const isOpen = open === project.id;
           return [
-            <tr key={project.id} data-store-project={project.name}>
+            // The whole row opens and closes it; its Delete keeps its own click.
+            <tr
+              key={project.id}
+              data-store-project={project.name}
+              data-fold-row=""
+              onClick={(event) => {
+                if ((event.target as Element).closest('button')) return;
+                setOpen(isOpen ? null : project.id);
+              }}
+            >
               <td>
                 <button type="button" className="ib-fold" onClick={() => setOpen(isOpen ? null : project.id)} aria-expanded={isOpen}>
-                  <Icon name={isOpen ? 'chevD' : 'chevR'} size={13} /> {project.name}
+                  {project.name}
+                  <FoldChev open={isOpen} />
                 </button>
                 {/* Each folder keeps its own size and Delete: a project's Delete never reaches a combined project's threads. */}
                 {project.combined_into && <div className="ib-store-note">In {project.combined_into}</div>}
@@ -944,10 +853,11 @@ function StoreTable({
           ];
         })}
         {!showAll && rest.length > 0 && (
-          <tr>
+          <tr data-fold-row="" onClick={() => setShowAll(true)}>
             <td>
               <button type="button" className="ib-fold" onClick={() => setShowAll(true)}>
-                <Icon name="chevR" size={13} /> {plural(rest.length, 'more project')}
+                {plural(rest.length, 'more project')}
+                <FoldChev open={false} />
               </button>
             </td>
             <td className="ib-n ib-n-threads">{plural(rest.reduce((n, p) => n + p.threads.length, 0), 'thread')}</td>
@@ -961,11 +871,13 @@ function StoreTable({
 }
 
 const LEDE: Record<SettingsSection, string> = {
-  general: 'How the Inbox looks, and how it gets your attention.',
+  general: 'How the Inbox gets your attention.',
+  appearance: 'How the Inbox looks.',
   // Rows draws its own lede, with Undo and Reset beside it (RowsSettings.tsx).
   rows: '',
+  reviews: 'How a review reads, here and in code review. A change made in either holds in both.',
   agents: "How each agent on this computer reaches the Inbox and learns when to use it. A change applies to that agent's next session; sessions already running keep what they started with.",
-  'cloud-agents': 'An agent in the cloud or on a server, such as a Claude Code routine, Grok Bot, Muse, Hermes Agent or OpenClaw, that reads and writes across this Inbox.',
+  'cloud-agents': 'Agents that run on other machines: on your own cloud accounts, and ones you pair.',
   accounts: '',
   prompts: "What Plannotator tells your agents. A change applies to each agent's next session.",
   devices: 'Your phone, and browsers on your other devices.',
@@ -981,7 +893,7 @@ const LEDE: Record<SettingsSection, string> = {
 /**
  * Settings (design of record `.product/approved/inbox-settings-tabs/`,
  * Workspaces' SettingsFrame in the Inbox's scale): a focused page with
- * "← Inbox" on top, a section nav (General, Agents, Prompts, Devices,
+ * "← Inbox" on top, a section nav (General, Appearance, Agents, Prompts, Devices,
  * Capabilities, Archived, Storage, About) and one
  * section per page at `#settings/<section>`. On a phone, a list of the
  * sections, then one
@@ -1047,6 +959,7 @@ export function SettingsPage(props: SettingsPageProps) {
 
   // A new section takes focus to its heading, so a keyboard or screen reader starts at the top of it. Back to
   // a phone's list of sections ("‹ Settings"), focus goes to the row of the section just left.
+  const historyOpen = section === 'prompts' && props.agentDecisions === true;
   const lastSection = useRef<SettingsSection | null>(section);
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -1065,7 +978,7 @@ export function SettingsPage(props: SettingsPageProps) {
       return;
     }
     heading.current?.focus();
-  }, [section]);
+  }, [section, historyOpen]);
 
   // `#settings/experimental` (an old link): once the group is drawn (the settings may still be loading), bring it into
   // view and focus its heading, after the section's own heading took focus above. The landing is kept until it
@@ -1076,9 +989,8 @@ export function SettingsPage(props: SettingsPageProps) {
   if (props.landOnExperimental && !landAsked.current) landing.current = true;
   landAsked.current = props.landOnExperimental === true;
   if (section !== 'capabilities') landing.current = false;
-  const experimentalShown =
-    section === 'capabilities' &&
-    ((!!settings?.experimental && !!props.onToggleExperimental) || (!!settings?.bro && !!props.onToggleBro) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
+  // Grid's row is in the Deprecated group, so it does not draw the Experimental group.
+  const experimentalShown = section === 'capabilities' && ((!!(settings?.experimental?.swarm || settings?.experimental?.thread_pane || settings?.experimental?.coordinator) && !!props.onToggleExperimental) || (!!settings?.float_drafts && !!props.onToggleFloatDrafts));
   useEffect(() => {
     if (!landing.current || !experimentalShown || !experimentalHeading.current) return;
     landing.current = false;
@@ -1091,25 +1003,27 @@ export function SettingsPage(props: SettingsPageProps) {
   const experimental = settings?.experimental && props.onToggleExperimental ? settings.experimental : null;
   const board = settings?.board && props.onToggleBoard ? settings.board : null;
   const steps = settings?.steps && props.onToggleSteps ? settings.steps : null;
+  // Decision mode's row: only from an Inbox that has the switch (an older one keeps it under Experimental, unread here).
+  const decisionMode = settings?.decision_mode && props.onToggleDecisionMode ? settings.decision_mode : null;
   const scheduled = settings?.scheduled_threads && props.onToggleScheduled ? settings.scheduled_threads : null;
   const codeReview = settings?.code_review && props.onToggleCodeReview ? settings.code_review : null;
-  const shape = settings?.shape && props.onToggleShape ? settings.shape : null;
   const system = settings?.system && props.onToggleSystem ? settings.system : null;
   const chapterDiagrams = settings?.chapter_diagrams && props.onToggleChapterDiagrams ? settings.chapter_diagrams : null;
-  const bro = settings?.bro && props.onToggleBro ? settings.bro : null;
   const floatDrafts = settings?.float_drafts && props.onToggleFloatDrafts ? settings.float_drafts : null;
   // Machines shows while this Inbox can link one (its merged view names this machine); an older Inbox has no such page.
   const machines = props.machines ?? [];
   const linkedMachines = machines.filter((machine) => !machine.self);
   const voice = useVoiceSettings();
   const [look] = useListLook();
+  const reviewsShown = useReviewsShown(settings);
   const sections = SETTINGS_SECTIONS.filter(
-    (id) => (id !== 'capabilities' || board !== null || steps !== null || scheduled !== null || codeReview !== null || shape !== null || bro !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
+    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
   );
-  /** The phone's list of sections, in its groups: settings (Capabilities last of them), then your data and Plannotator. */
+  /** The phone's list of sections, in its groups: settings, then your data and Plannotator. */
+  const dataSection = (id: SettingsSection) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about';
   const phoneGroups: { label: string; ids: SettingsSection[] }[] = [
-    { label: 'Settings', ids: sections.filter((id) => SETTINGS_SECTIONS.indexOf(id) <= SETTINGS_SECTIONS.indexOf('capabilities')) },
-    { label: 'Your data and Plannotator', ids: sections.filter((id) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about') },
+    { label: 'Settings', ids: sections.filter((id) => !dataSection(id)) },
+    { label: 'Your data and Plannotator', ids: sections.filter(dataSection) },
   ].filter((group) => group.ids.length > 0);
 
   const devicesDot = devicesNeedAttention(phonesOn ? phones : null, settings?.tailscale);
@@ -1136,7 +1050,9 @@ export function SettingsPage(props: SettingsPageProps) {
   const value = (id: SettingsSection): string => {
     if (!settings) return '';
     switch (id) {
-      case 'general': {
+      case 'general':
+        return '';
+      case 'appearance': {
         const modeLabel = mode === 'system' ? 'Match system' : mode === 'light' ? 'Light' : 'Dark';
         // The palette on screen, unless both halves are still the default one.
         const shownPalette = palettes.pair[palettes.shown];
@@ -1156,6 +1072,7 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'rows':
         return rowsSummary(look);
       case 'accounts':
+      case 'reviews':
         return '';
       case 'prompts':
         return settings.prompts ? promptsSummary(settings.prompts) : '';
@@ -1174,10 +1091,10 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'about':
         return settings.version;
       case 'voice':
-        return !voice?.on ? 'Off' : voice.engine === 'api' ? 'API key' : 'Codex login';
+        return !voice?.on ? 'Off' : voice.engine === 'server' ? 'Own server' : voice.engine === 'api' ? 'API key' : 'Codex login';
       case 'capabilities': {
         // What is on, by name: "Off", "Board", "Decision mode", or "2 on".
-        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, codeReview?.on ? 'Code review' : null, experimental?.decision_mode.on ? 'Decision mode' : null].filter((name): name is string => name !== null);
+        const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null, experimental?.coordinator?.on ? 'Coordinators' : null].filter((name): name is string => name !== null);
         return on.length === 0 ? 'Off' : on.length === 1 ? on[0]! : `${on.length} on`;
       }
     }
@@ -1202,25 +1119,39 @@ export function SettingsPage(props: SettingsPageProps) {
           />
         );
         break;
+      case 'appearance':
+        body = <AppearanceSection settings={settings} />;
+        break;
       case 'rows':
-        body = <RowsSection phone={phone} onGeneral={() => onSection?.('general')} {...props.rowsPreview} />;
+        body = <RowsSection phone={phone} onAppearance={() => onSection?.('appearance')} {...props.rowsPreview} />;
+        break;
+      case 'reviews':
+        body = <ReviewsSection phone={phone} />;
         break;
       case 'agents':
         body = <AgentsSection settings={settings} context={context} onToggleTool={onToggleTool} agents={props.agents} onAgents={props.onAgents} />;
         break;
       case 'cloud-agents':
-        body = <CloudAgentsSection />;
+        body = (
+          <>
+            {cloudAgentsOnOf(settings) && <CloudAccountsSection />}
+            <CloudAgentsSection grouped={cloudAgentsOnOf(settings)} />
+          </>
+        );
         break;
       case 'accounts':
         body = (
           <>
-            <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
+            <AccountsSection machine={machines.find((machine) => machine.self)?.name} claude={settings.experimental?.accounts?.on === true} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
+            <PlannotatorAccountSettings />
           </>
         );
         break;
       case 'prompts':
-        body = settings.prompts ? (
+        body = historyOpen ? (
+          <AgentDecisions rules={settings.prompts?.rules} machines={machines} onPrompts={props.onPrompts} />
+        ) : settings.prompts ? (
           <PromptsSection prompts={settings.prompts} onPrompts={props.onPrompts} configFile={`${settings.data_dir}/config.json`} home={settings.home} />
         ) : (
           <div className="ib-card ib-sempty">
@@ -1243,7 +1174,7 @@ export function SettingsPage(props: SettingsPageProps) {
         );
         break;
       case 'machines':
-        body = <MachinesSection machines={machines} onChanged={() => props.onMachinesChanged?.()} onMachineUpdate={props.onMachineUpdate} />;
+        body = <MachinesSection machines={machines} onChanged={() => props.onMachinesChanged?.()} onMachineUpdate={props.onMachineUpdate} cookieHost={settings?.cookie_host ?? null} />;
         break;
       case 'archived':
         body = archived ?? (
@@ -1272,9 +1203,14 @@ export function SettingsPage(props: SettingsPageProps) {
                 )}
               </div>
             ) : store.projects.length > 0 ? (
-              <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
-                <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
-              </div>
+              <>
+                <div className={storeFade ? `ib-card ${storeFade}` : 'ib-card'}>
+                  <StoreTable store={store} onDeleteThread={onDeleteThread} onDeleteProject={onDeleteProject} />
+                </div>
+                <div className="ib-oldarc">
+                  <OldArchivedDelete phone={phone} storeKey={store} />
+                </div>
+              </>
             ) : (
               <div className={storeFade ? `ib-card ib-sempty ${storeFade}` : 'ib-card ib-sempty'}>
                 <Icon name="disk" />
@@ -1302,31 +1238,32 @@ export function SettingsPage(props: SettingsPageProps) {
         break;
       case 'capabilities':
         body =
-          (board && props.onToggleBoard) || steps || scheduled || codeReview || shape || bro || experimental ? (
+          (board && props.onToggleBoard) || steps || decisionMode || scheduled || codeReview || experimental ? (
+            <>
             <CapabilitiesSection
               board={board}
               onToggleBoard={props.onToggleBoard}
               steps={steps}
               onToggleSteps={props.onToggleSteps}
+              decisionMode={decisionMode}
+              onToggleDecisionMode={props.onToggleDecisionMode}
               scheduled={scheduled}
               onToggleScheduled={props.onToggleScheduled}
               codeReview={codeReview}
               onToggleCodeReview={props.onToggleCodeReview}
-              shape={shape}
-              onToggleShape={props.onToggleShape}
               system={system}
               onToggleSystem={props.onToggleSystem}
               systemProjects={props.systemProjects}
               chapterDiagrams={chapterDiagrams}
               onToggleChapterDiagrams={props.onToggleChapterDiagrams}
-              bro={bro}
-              onToggleBro={props.onToggleBro}
               floatDrafts={floatDrafts}
               onToggleFloatDrafts={props.onToggleFloatDrafts}
               experimental={experimental}
               onToggleExperimental={props.onToggleExperimental}
               experimentalHeading={experimentalHeading}
+              fullInbox={[settings?.full_inbox, props.onToggleFullInbox]}
             />
+            </>
           ) : (
             <div className="ib-card ib-sempty" data-settings-capabilities-none="">
               <Icon name="puzzle" />
@@ -1386,9 +1323,19 @@ export function SettingsPage(props: SettingsPageProps) {
       <div className="ib-spg" data-settings-section={section ?? 'general'}>
         {phone && (
           <div className="ib-sphead">
-            <a href="#settings" className="ib-pback" onClick={go(null)}>
-              <Icon name="chevL" /> Settings
-            </a>
+            {historyOpen ? (
+              <a href="#settings/prompts" className="ib-pback" onClick={event => {
+                if (!props.onBackToPrompts || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                event.preventDefault();
+                props.onBackToPrompts();
+              }}>
+                <Icon name="chevL" /> Prompts
+              </a>
+            ) : (
+              <a href="#settings" className="ib-pback" onClick={go(null)}>
+                <Icon name="chevL" /> Settings
+              </a>
+            )}
           </div>
         )}
         {section === 'cloud-agents' && settings ? (
@@ -1398,17 +1345,18 @@ export function SettingsPage(props: SettingsPageProps) {
             </h1>
             <CloudHowButton />
           </div>
-        ) : section === 'accounts' && settings ? (
-          // Accounts' Refresh reads every machine, so it sits by the page's title (approval "accounts-page").
+        ) : (section === 'accounts' || (section === 'agents' && !reviewOnlyOf(settings))) && settings ? (
+          // Accounts' Refresh reads every machine, so it sits by the page's title (approval "accounts-page"). Agents always has the
+          // sidebar's Connect agent pill there, the way back to it once the sidebar's is off; code review only draws neither.
           <div className="ib-spg-h">
             <h1 ref={heading} tabIndex={-1}>
               {SETTINGS_SECTION_LABEL[section]}
             </h1>
-            <AccountsRefresh />
+            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh claude={settings.experimental?.accounts?.on === true} />}
           </div>
         ) : (
           <h1 ref={heading} tabIndex={-1}>
-            {section ? SETTINGS_SECTION_LABEL[section] : 'General'}
+            {historyOpen ? 'Agent decisions' : section ? SETTINGS_SECTION_LABEL[section] : 'General'}
           </h1>
         )}
         {loadFailed ? (
@@ -1424,7 +1372,7 @@ export function SettingsPage(props: SettingsPageProps) {
           </>
         ) : (
           <>
-            {lede}
+            {!historyOpen && lede}
             {error && settings && (
               <div className="ib-callout ib-err" role="alert" data-settings-error="">
                 <Icon name="xCircle" />
@@ -1442,7 +1390,7 @@ export function SettingsPage(props: SettingsPageProps) {
       <div className="ib-sframe-in">
         {!phone && (
           <button type="button" className="ib-sback" onClick={onBack} data-settings-back="">
-            <Icon name="back" size={15} /> Inbox
+            <Icon name="back" size={15} /> {reviewOnlyOf(settings) ? 'Reviews' : 'Inbox'}
           </button>
         )}
         <div className="ib-scols">
@@ -1467,21 +1415,6 @@ export function SettingsPage(props: SettingsPageProps) {
           {page}
         </div>
       </div>
-    </div>
-  );
-}
-
-function LoadError({ error, onRetry }: { error: string | null; onRetry?: () => void }) {
-  return (
-    <div className="ib-callout ib-err" role="alert" data-settings-load-error="">
-      <Icon name="xCircle" />
-      <span>
-        <b>Settings did not load.</b> {error} It may have stopped: run <code>plannotator inbox</code>, then{' '}
-        <button type="button" className="ib-lnk" onClick={onRetry}>
-          Try again
-        </button>
-        .
-      </span>
     </div>
   );
 }

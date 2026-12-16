@@ -81,6 +81,10 @@ const stored = new Map<string, string>();
 let savedFetch: typeof fetch;
 const posted: { url: string; body: Record<string, unknown> }[] = [];
 let unlinkTold = true;
+/** The unlink answer's `door_kept` (false: an Inbox on this computer, owed nothing over the tailnet). */
+let unlinkDoorKept = true;
+/** The link answer's `both_ways` (false: the other Inbox could not reach this one, so one way). */
+let linkBothWays = true;
 let notices: OutboxView[] = [];
 
 beforeEach(() => {
@@ -89,6 +93,8 @@ beforeEach(() => {
   setStorageBackend({ getItem: (k) => stored.get(k) ?? null, setItem: (k, v) => void stored.set(k, v), removeItem: (k) => void stored.delete(k) });
   posted.length = 0;
   unlinkTold = true;
+  unlinkDoorKept = true;
+  linkBothWays = true;
   notices = [];
   savedFetch = globalThis.fetch;
   // Settings → Machines' writes: recorded, answered as the server does.
@@ -100,9 +106,9 @@ beforeEach(() => {
     posted.push({ url, body });
     if (url.endsWith('/machines/link')) {
       if (body.link === 'plannotator://link?v=1&old') return new Response(JSON.stringify({ error: 'This link code is no longer open. Make a new one on the other machine.', code: 'offer_expired' }), { status: 409 });
-      return new Response(JSON.stringify({ machine: machine(MAC, 'MacBook', 'online') }), { status: 201 });
+      return new Response(JSON.stringify({ machine: { ...machine(MAC, 'MacBook', 'online'), both_ways: linkBothWays } }), { status: 201 });
     }
-    if (url.includes('/unlink')) return new Response(JSON.stringify({ unlinked: { id: MAC, name: 'MacBook' }, told: unlinkTold }), { status: 200 });
+    if (url.includes('/unlink')) return new Response(JSON.stringify({ unlinked: { id: MAC, name: 'MacBook' }, told: unlinkTold, door_kept: !unlinkTold && unlinkDoorKept }), { status: 200 });
     return new Response('{}', { status: 200 });
   }) as typeof fetch;
 });
@@ -379,6 +385,48 @@ test.skipIf(!hasDom)('Settings → Machines: each machine with its state and ver
   expect(posted.map((p) => p.url)).toEqual([`/api/inbox/machines/${MAC}/unlink`]);
   expect(changed).toBe(1);
   expect(document.querySelector('[data-machine-unlinked]')!.textContent).toContain('MacBook could not be reached, so it drops the link the next time it is in touch');
+  expect(document.querySelector('[data-machine-unlinked]')!.textContent).toContain('stays reachable on your tailnet');
+});
+
+test.skipIf(!hasDom)('unlinking an Inbox on this computer that could not be told says nothing of the tailnet', async () => {
+  unlinkTold = false;
+  unlinkDoorKept = false;
+  mount(<MachinesSection machines={[machine(SELF, 'Studio', 'online'), machine(MAC, 'MacBook', 'offline')]} onChanged={noop} />);
+  const unlink = document.querySelector<HTMLButtonElement>('[data-machine-row] .ib-del-l')!;
+  act(() => unlink.click());
+  act(() => unlink.click());
+  await settle();
+  const note = document.querySelector('[data-machine-unlinked]')!.textContent!;
+  expect(note).toContain('MacBook could not be reached');
+  expect(note).not.toContain('tailnet');
+});
+
+test.skipIf(!hasDom)('a link the other Inbox could not complete back is said to be one way', async () => {
+  linkBothWays = false;
+  mount(<MachinesSection machines={[machine(SELF, 'Studio', 'online')]} onChanged={noop} />);
+  act(() => document.querySelector<HTMLButtonElement>('[data-machine-link]')!.click());
+  const form = document.querySelector('[data-machine-link-form]')!;
+  const type = (selector: string, value: string) => {
+    const input = form.querySelector<HTMLInputElement>(selector)!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  type('[data-machine-link-address]', 'localhost:59813');
+  type('[data-machine-link-digits]', '123456');
+  act(() => form.querySelector<HTMLButtonElement>('[data-machine-link-submit]')!.click());
+  await settle();
+  expect(document.querySelector('[data-machine-linked]')!.textContent).toContain('Linked with MacBook, one way: MacBook cannot reach this machine');
+});
+
+test.skipIf(!hasDom)('a refused address suggests localhost only on a page open on this computer', async () => {
+  const { linkErrorText } = await import('./components/Machines');
+  const { InboxApiError } = await import('./api');
+  const refused = new InboxApiError(422, 'validation_error', 'address: an https address on your tailnet.');
+  expect(linkErrorText(refused, true)).toContain('localhost:59813 on this computer');
+  expect(linkErrorText(refused, false)).toBe("Type the other machine's address on your tailnet, like mini.tail1234.ts.net:8443.");
 });
 
 test.skipIf(!hasDom)("Settings → Machines says why this machine is not on the tailnet when its door's port is held, as an alert", () => {
@@ -510,6 +558,96 @@ test.skipIf(!hasDom)('linking: a pasted link, or an address and six digits; only
   expect(posted.at(-1)!.body.link).toBeUndefined();
   expect(changed).toBe(1);
   expect(document.querySelector('[data-machine-linked]')!.textContent).toContain('Linked with MacBook');
+});
+
+test.skipIf(!hasDom)('a pasted code that carries no address (made without Tailscale) keeps the address field open, and both go', async () => {
+  mount(<MachinesSection machines={[machine(SELF, 'Studio', 'online')]} onChanged={noop} />);
+  act(() => document.querySelector<HTMLButtonElement>('[data-machine-link]')!.click());
+  const form = document.querySelector('[data-machine-link-form]')!;
+  const type = (selector: string, value: string) => {
+    const input = form.querySelector<HTMLInputElement>(selector)!;
+    act(() => {
+      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+      setter.call(input, value);
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+  };
+  const address = () => form.querySelector<HTMLInputElement>('[data-machine-link-address]')!;
+  // A code with its address: nothing to type.
+  type('[data-machine-link-code]', `plannotator://link?v=1&id=${MAC}&name=Laptop&tailnet=laptop.tail1234.ts.net%3A8443&secret=s&code=123456`);
+  expect(address().readOnly).toBe(true);
+  // A code without one: its address is typed beside it, and sent with it.
+  type('[data-machine-link-code]', `plannotator://link?v=1&id=${MAC}&name=Laptop&secret=s&code=123456`);
+  expect(address().readOnly).toBe(false);
+  expect(form.querySelector<HTMLInputElement>('[data-machine-link-digits]')!.readOnly).toBe(true);
+  type('[data-machine-link-address]', 'localhost:59813');
+  act(() => form.querySelector<HTMLButtonElement>('[data-machine-link-submit]')!.click());
+  await settle();
+  expect(posted.at(-1)).toEqual({ url: '/api/inbox/machines/link', body: expect.objectContaining({ link: expect.stringContaining('secret=s'), address: 'localhost:59813' }) });
+});
+
+test.skipIf(!hasDom)('"Show link code" without the tailnet still shows its six digits, with this page\'s own address on this computer', async () => {
+  const stub = globalThis.fetch;
+  const before = window.location.href;
+  const happy = (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith('/machines/offer')
+      ? new Response(JSON.stringify({ link: `plannotator://link?v=1&id=${SELF}&name=Studio&secret=s&code=482913`, code: '482913', expires_at: '2026-12-04T10:00:00.000Z', machine: { id: SELF, name: 'Studio' }, tailnet: null, tailnet_error: null }), { status: 201 })
+      : stub(input, init)) as typeof fetch;
+  try {
+    happy.setURL('http://localhost:59813/');
+    mount(<MachinesSection machines={[machine(SELF, 'Studio', 'online')]} onChanged={noop} />);
+    act(() => document.querySelector<HTMLButtonElement>('[data-machine-offer-start]')!.click());
+    await settle();
+    const here = document.querySelector('[data-machine-offer-here]')!;
+    expect([...here.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['localhost:59813', '482913']);
+    expect(document.querySelector('[data-machine-offer-tailnet]')).toBeNull();
+  } finally {
+    globalThis.fetch = stub;
+    happy.setURL(before);
+  }
+});
+
+test.skipIf(!hasDom)('"Show link code" where Tailscale failed: its card says so with this computer\'s address, and with nothing linked no standing callout', async () => {
+  const stub = globalThis.fetch;
+  const before = window.location.href;
+  const happy = (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM;
+  const failed = '`tailscale` CLI not found on PATH.';
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) =>
+    String(input).endsWith('/machines/offer')
+      ? new Response(JSON.stringify({ link: `plannotator://link?v=1&id=${SELF}&name=Laptop&secret=s&code=482913`, code: '482913', expires_at: '2026-12-04T10:00:00.000Z', machine: { id: SELF, name: 'Laptop' }, tailnet: null, tailnet_error: failed }), { status: 201 })
+      : stub(input, init)) as typeof fetch;
+  try {
+    happy.setURL('http://localhost:59813/');
+    // The server's self row with nothing linked keeps no reason after a failed publish (inbox-link-same-computer.test.ts).
+    mount(<MachinesSection machines={[machine(SELF, 'Laptop', 'online', { reason: null })]} onChanged={noop} />);
+    act(() => document.querySelector<HTMLButtonElement>('[data-machine-offer-start]')!.click());
+    await settle();
+    expect(document.querySelector('[data-machine-offer-tailnet]')!.textContent).toContain(failed);
+    expect([...document.querySelector('[data-machine-offer-here]')!.querySelectorAll('code')].map((c) => c.textContent)).toEqual(['localhost:59813', '482913']);
+    expect(document.querySelector('[data-machines-door-error]')).toBeNull();
+  } finally {
+    globalThis.fetch = stub;
+    happy.setURL(before);
+  }
+});
+
+test.skipIf(!hasDom)("this computer's address is the page's own loopback port, or the configured *.localhost name's, and none for any other name", async () => {
+  const { hereAddress, configuredLocalName } = await import('./components/Machines');
+  expect(hereAddress({ hostname: '127.0.0.1', port: '59813' })).toBe('localhost:59813');
+  expect(hereAddress({ hostname: 'localhost', port: '4100' })).toBe('localhost:4100');
+  expect(hereAddress({ hostname: 'studio.tail1234.ts.net', port: '' })).toBeNull();
+  // "Open Plannotator at plannotator.localhost" on: that name is this computer; another *.localhost (a proxy's) is not.
+  const on = configuredLocalName({ on: true, env: null, url_host: null });
+  expect(hereAddress({ hostname: 'plannotator.localhost', port: '4100' }, on)).toBe('localhost:4100');
+  expect(hereAddress({ hostname: 'plannotator.localhost', port: '4100' })).toBeNull();
+  expect(hereAddress({ hostname: 'harbor.localhost', port: '4100' }, on)).toBeNull();
+  // The name as the server resolves it: PLANNOTATOR_URL_HOST first, then config.json's urlHost; never a non-localhost name.
+  expect(configuredLocalName({ on: true, env: 'Dev.Localhost', url_host: null })).toBe('dev.localhost');
+  expect(configuredLocalName({ on: false, env: '', url_host: null })).toBeNull();
+  expect(configuredLocalName({ on: false, env: null, url_host: 'fern.localhost' })).toBe('fern.localhost');
+  expect(configuredLocalName({ on: false, env: null, url_host: 'studio.tail1234.ts.net' })).toBeNull();
+  expect(configuredLocalName({ on: false, env: null, url_host: null })).toBeNull();
 });
 
 test.skipIf(!hasDom)("the owner's page links and unlinks as on the computer", () => {

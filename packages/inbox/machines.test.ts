@@ -11,7 +11,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 import { idsIn, InboxApiError, inboxApi, type MachineView, type OutboxView } from './api';
-import { inboxUrl, isContested, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
+import { inboxUrl, isContested, isKnownLocal, machineOf, rememberMachine, resetMachineRoutes, setSelfMachine } from './inboxUrl';
 import { pinEnds, sameMachinePins } from './pins';
 import { filterMachineRows, machineCounts, machineProjectNames, machinesModel, machineTakes, outboxLine, rowSnoozes, threadAwayLine, threadOutbox, machineNotice, snoozeBlockedBy, awayLine } from './machines';
 
@@ -87,6 +87,85 @@ describe('linked', () => {
     expect(machineProjectNames({ projects, sidebar: projects, sections: [] }, model, false).get('prj_mac')).toBe('billing-svc');
   });
 
+  test('Computer names on projects on (the default): every other machine\'s project carries its machine, as before the switch', () => {
+    const projects = [
+      { id: 'prj_own', root: '/work/api', name: 'api' },
+      { id: 'prj_mac', root: '/work/api', name: 'api', machine: MAC },
+      { id: 'prj_named', root: '/work/tools', name: 'tools', display_name: 'Build tools', machine: MINI },
+      { id: 'prj_fern', root: '/work/fern-api', name: 'fern-api', machine: MAC },
+      { id: 'prj_harbor', root: '/work/harbor', name: 'harbor' },
+    ];
+    const input = { projects, sidebar: projects, sections: [] };
+    const want = { prj_own: 'api', prj_mac: 'api · MacBook', prj_named: 'Build tools · Mini', prj_fern: 'fern-api · MacBook', prj_harbor: 'harbor' };
+    expect(Object.fromEntries(machineProjectNames(input, model, true))).toEqual(want);
+    expect(Object.fromEntries(machineProjectNames(input, model, true, false))).toEqual(want);
+    // One machine's list (a machine filter) still drops the machine, on or off.
+    expect(machineProjectNames(input, model, false).get('prj_fern')).toBe('fern-api');
+    expect(machineProjectNames(input, model, false, true).get('prj_mac')).toBe('api');
+  });
+
+  test("off: a name only one project has reads bare, a renamed one too; one two projects share keeps each other machine's name", () => {
+    const projects = [
+      { id: 'prj_own', root: '/work/api', name: 'api' },
+      { id: 'prj_mac', root: '/work/api', name: 'api', machine: MAC },
+      { id: 'prj_named', root: '/work/tools', name: 'tools', display_name: 'Build tools', machine: MINI },
+      { id: 'prj_fern', root: '/work/fern-api', name: 'fern-api', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect(names.get('prj_named')).toBe('Build tools');
+    expect(names.get('prj_fern')).toBe('fern-api');
+    expect(names.get('prj_own')).toBe('api');
+    expect(names.get('prj_mac')).toBe('api · MacBook');
+    expect(projects[2]!.machine).toBe(MINI);
+  });
+
+  test('off: one name on two other machines: both keep their machine', () => {
+    const projects = [
+      { id: 'prj_mac', root: '/work/fern-api', name: 'fern-api', machine: MAC },
+      { id: 'prj_mini', root: '/srv/fern-api', name: 'fern-api', machine: MINI },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect([names.get('prj_mac'), names.get('prj_mini')]).toEqual(['fern-api · MacBook', 'fern-api · Mini']);
+  });
+
+  test('off: one name in two folders of one machine reads its parent folders, as before, and no machine', () => {
+    const projects = [
+      { id: 'prj_work', root: '/work/api', name: 'api', machine: MAC },
+      { id: 'prj_srv', root: '/srv/api', name: 'api', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect([names.get('prj_work'), names.get('prj_srv')]).toEqual(['api · work', 'api · srv']);
+  });
+
+  test('off, two on this machine and one on another: the other keeps its machine beside the folders that tell ours apart', () => {
+    const projects = [
+      { id: 'prj_work', root: '/work/api', name: 'api' },
+      { id: 'prj_srv', root: '/srv/api', name: 'api' },
+      { id: 'prj_mac', root: '/home/api', name: 'api', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect([names.get('prj_work'), names.get('prj_srv'), names.get('prj_mac')]).toEqual(['api · work', 'api · srv', 'api · MacBook']);
+  });
+
+  test('off, one linked machine: its projects read bare until a second project of that name shows, then it comes back', () => {
+    const one = machinesModel([machine(SELF, 'Studio', 'online'), machine(MAC, 'Laptop', 'online')]);
+    const theirs = { id: 'prj_mac', root: '/work/fern-api', name: 'fern-api', machine: MAC };
+    const ours = { id: 'prj_own', root: '/code/fern-api', name: 'fern-api' };
+    // Ours is known but not on screen (no sidebar entry, no row): no clash yet.
+    expect(machineProjectNames({ projects: [theirs, ours], sidebar: [theirs], sections: [] }, one, true, true).get('prj_mac')).toBe('fern-api');
+    const later = machineProjectNames({ projects: [theirs, ours], sidebar: [theirs, ours], sections: [] }, one, true, true);
+    expect([later.get('prj_mac'), later.get('prj_own')]).toEqual(['fern-api · Laptop', 'fern-api']);
+  });
+
+  test('off: names that differ only in case are the same name, as a folder clash reads them', () => {
+    const projects = [
+      { id: 'prj_own', root: '/work/fern-api', name: 'fern-api' },
+      { id: 'prj_mac', root: '/work/Fern-API', name: 'Fern-API', machine: MAC },
+    ];
+    const names = machineProjectNames({ projects, sidebar: projects, sections: [] }, model, true, true);
+    expect([names.get('prj_own'), names.get('prj_mac')]).toEqual(['fern-api', 'Fern-API · MacBook']);
+  });
+
   test('a machine filter keeps its rows (this machine: rows with no machine); Hide offline machines drops only the away ones', () => {
     expect(model.away).toEqual(new Set([MAC]));
     expect(ids(filterMachineRows(sections, model, MAC, false))).toEqual([['mac'], ['mac2']]);
@@ -158,6 +237,35 @@ describe('held answers', () => {
     expect(outboxLine(refused, online)).toEqual({ tone: 'failed', text: 'Not delivered: The question was already answered.' });
     expect(outboxLine({ ...refused, notice: { kind: 'may_have_been_delivered', at: 'x' } }, online)!.text).toBe('May have been delivered. Check on MacBook.');
     expect(outboxLine({ ...refused, dismissed: true }, online)).toBeNull();
+  });
+
+  // The owner's report (2026-12-10): Take back on a reply the other computer's agent already had read "Not delivered:
+  // The agent already has this message." A refusal that says it was delivered is no failure: no notice at all.
+  test('a take-back or Send now refused because the agent already has it says nothing, never "Not delivered"', () => {
+    for (const [route, code, error] of [
+      ['messages/msg_1/take-back', 'agent_has_it', 'The agent already has this message.'],
+      ['messages/msg_1/send-now', 'already_delivered', 'This message was already delivered.'],
+    ] as const) {
+      const refused = outbox('k4', route, 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error, code } });
+      expect(outboxLine(refused, online)).toBeNull();
+    }
+    // Any other refusal of a take-back still says why.
+    const other = outbox('k5', 'messages/msg_1/take-back', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'Only a message of words and files can be taken back.', code: 'cannot_take_back' } });
+    expect(outboxLine(other, online)!.text).toBe('Not delivered: Only a message of words and files can be taken back.');
+    // Another write refused with the same code (Send to another session, the target session already took it) keeps its notice.
+    const moved = outbox('k6', 'messages/msg_1/to', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'That session already took this message.', code: 'already_delivered' } });
+    expect(outboxLine(moved, online)!.text).toBe('Not delivered: That session already took this message.');
+  });
+
+  test('a pick refused because the question changed reads the approved line, by its code; any other code keeps its words', () => {
+    const laptop = machine(MAC, 'Laptop', 'online');
+    const raw = 'Question q-harbor1 changed since you read it (revision 1).';
+    const changed = outbox('k3', 'messages/msg_harbor/answers', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: raw, code: 'question_revision_conflict', current_revision: 1 } });
+    expect(outboxLine(changed, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
+    expect(outboxLine(changed, laptop)!.text).not.toMatch(/q-harbor1|revision/);
+    const other = { ...changed, answer: { error: raw, code: 'question_answered' } };
+    expect(outboxLine(other, laptop)).toEqual({ tone: 'failed', text: 'Not delivered: Question q-harbor1 changed since you read it (revision 1).' });
+    expect(outboxLine({ ...changed, dismissed: true }, laptop)).toBeNull();
   });
 
   test("a thread shows its own held words and failures, oldest first; not other threads', not a delivered one, not a read mark", () => {
@@ -242,6 +350,44 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
     project: { id: owner ? REMOTE_PROJECT : LOCAL_PROJECT, name: 'billing-svc' },
     ...(owner ? { machine: owner } : {}),
     ...extra,
+  });
+
+  test('a fresh tab learns the owner of the thread and its messages from the first read, before any list', async () => {
+    const message = 'msg_01KREMOTE0000000000000002';
+    const asked = await withFetch((url) => {
+      const remote = url.includes(REMOTE);
+      const response = json({ thread: { thread_id: remote ? REMOTE : LOCAL, messages: remote ? [{ id: message, body: 'Ready' }] : [] }, cursor: 1 });
+      if (remote) response.headers.set('X-Plannotator-Thread-Owner', MAC);
+      return response;
+    }, async () => {
+      for (const id of [REMOTE, LOCAL, REMOTE, LOCAL]) await inboxApi.thread(id);
+    });
+    expect(asked).toEqual([`/api/inbox/threads/${REMOTE}?machines=1`, `/api/inbox/threads/${LOCAL}?machines=1`, `/api/inbox/m/${MAC}/threads/${REMOTE}`, `/api/inbox/threads/${LOCAL}`]);
+    expect(machineOf(message)).toBe(MAC);
+    expect(isKnownLocal(REMOTE)).toBe(false);
+    expect(isKnownLocal(LOCAL)).toBe(true);
+  });
+
+  test('a linked chat and its workers still open there when their agents arrive outside the sidebar group', async () => {
+    const archived = 'msg_01KARCHIVED00000000000001';
+    const held = 'msg_01KHELD000000000000000001';
+    const model = {
+      ...listOf([ROW(REMOTE, MAC)]),
+      projects: [{ id: REMOTE_PROJECT, name: 'billing-svc', machine: MAC }],
+      coordinator_rows: [ROW(archived, MAC)],
+      agents: [{ agents: [] }, { machine: MAC, agents: [] }],
+      agents_more: {
+        [`${MAC}\nagent-1`]: { id: 'agent-1', first_thread: { id: REMOTE }, project: { id: REMOTE_PROJECT } },
+        '\nagent-2': { id: 'agent-2', first_thread: { id: held } },
+      },
+    };
+    await withFetch(() => json(model), () => inboxApi.list());
+    expect(machineOf(REMOTE)).toBe(MAC);
+    expect(machineOf(REMOTE_PROJECT)).toBe(MAC);
+    expect(machineOf(archived)).toBe(MAC);
+    // A first thread in the local group still belongs here, even if another machine later claims it.
+    rememberMachine([held], MAC);
+    expect(machineOf(held)).toBeNull();
   });
 
   test('a peer listing a local active id: the id stays local, and no later answer or frame from a linked machine claims it', async () => {
@@ -354,6 +500,33 @@ describe("thread ids: a linked machine never takes over this machine's", () => {
       expect((refused as InboxApiError).code).toBe('machine_conflict');
     });
   }
+
+  test("pinned artifacts: the reads ask every machine; a far pin's and a far Wall tile's thread, message and file go to its machine; a pin goes to the thread's machine", async () => {
+    const FAR_THREAD = 'msg_01KREMOTE00000000000000T';
+    const FAR_FILE = 'att_01KREMOTE00000000000000F';
+    const FAR_PIN_FILE = 'att_01KREMOTE00000000000000P';
+    const LOCAL_FILE = 'att_01KLOCAL000000000000000F';
+    const row = (thread: string, file: string, machine?: string) => ({ key: file, thread_id: thread, message_id: thread, project: { id: REMOTE_PROJECT }, attachment: { id: file }, ...(machine ? { machine } : {}) });
+    const asked = await withFetch(
+      (url) => json(url.includes('/artifact-pins') ? { pins: [{ key: FAR_PIN_FILE, thread_id: FAR_THREAD, pinned_at: '2026-11-20T10:00:00.000Z', machine: MAC }] } : { artifacts: [row(FAR_THREAD, FAR_FILE, MAC), row(LOCAL, LOCAL_FILE)], next_cursor: null, total: 2 }),
+      async () => {
+        await inboxApi.artifactPins();
+        await inboxApi.artifacts({ pinned: true });
+      },
+    );
+    expect(asked.map((url) => new URL(url, 'http://x').searchParams.get('machines'))).toEqual(['1', '1']);
+    for (const id of [FAR_THREAD, FAR_FILE, FAR_PIN_FILE]) expect(machineOf(id)).toBe(MAC);
+    expect(machineOf(LOCAL_FILE)).toBeNull();
+    expect(machineOf(LOCAL)).toBeNull();
+    const posts = await withFetch(
+      () => json({ pins: [] }),
+      async () => {
+        await inboxApi.setArtifactPinned(FAR_THREAD, FAR_FILE, true);
+        await inboxApi.setArtifactPinned(LOCAL, LOCAL_FILE, true);
+      },
+    );
+    expect(posts).toEqual([`/api/inbox/m/${MAC}/artifact-pins`, '/api/inbox/artifact-pins']);
+  });
 
   test('a forwarded answer teaches only its routed id fields, never any string under a key ending in _id', () => {
     const ids = idsIn({

@@ -17,6 +17,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 if (hasDom) {
@@ -158,12 +159,12 @@ test.skipIf(!hasDom)('the picker offers "From the project name" second, by the k
   key(icon, 'Enter');
   await until(() => radios().length > 0, 'the picker');
   expect(radios().slice(0, 3).map((r) => r.getAttribute('data-face-choice'))).toEqual(['agent', 'project', 'transparent']);
-  const choice = radios()[1]!;
+  const choice = document.querySelector<HTMLButtonElement>('[role="radio"][data-face-choice="project"]')!;
   expect([choice.getAttribute('aria-label'), choice.getAttribute('title'), choice.getAttribute('aria-checked')]).toEqual(['From the project name', 'From the project name', 'false']);
   expect(choice.querySelector('.ib-pf .ib-lm')!.textContent).toBe('OD');
   await until(() => document.activeElement === radios()[0], 'focus on the face shown');
   key(document.activeElement!, 'ArrowDown');
-  expect(document.activeElement).toBe(choice);
+  expectFocusOn(choice, '"From the project name"');
   key(choice, 'Enter');
   act(() => choice.click());
   await until(() => faces.agentFaceOf('ses_o') === 'project', 'the face kept');

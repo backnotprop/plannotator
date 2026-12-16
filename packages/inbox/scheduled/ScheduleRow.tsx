@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { usePhone } from '../phone';
 import type { InboxScheduledPreview, InboxScheduledSchedule } from '@plannotator/core/inbox-scheduled-types';
+import { inboxScheduleWordsForPerson } from '@plannotator/core/inbox-scheduled-words';
 import { Icon } from '../icons';
 import { nextRunLine } from './words';
 
@@ -24,6 +25,25 @@ const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Frida
 const two = (n: number) => String(n).padStart(2, '0');
 
 export const localZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+/**
+ * Tomorrow's date (YYYY-MM-DD) on the calendar of `tz`, the schedule's zone (this computer's unless the person picked
+ * another): the date there now, one calendar day on, never "24 hours from now" (a 23- or 25-hour day) or UTC's date.
+ */
+export function tomorrowIn(tz: string, now: Date = new Date()): string {
+  let y = now.getFullYear();
+  let m = now.getMonth() + 1;
+  let d = now.getDate();
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', { timeZone: tz, year: 'numeric', month: 'numeric', day: 'numeric' }).formatToParts(now);
+    const part = (type: Intl.DateTimeFormatPartTypes) => Number(parts.find((p) => p.type === type)?.value);
+    if ([part('year'), part('month'), part('day')].every(Number.isFinite)) [y, m, d] = [part('year'), part('month'), part('day')];
+  } catch {
+    // A zone this browser does not know: this computer's calendar.
+  }
+  const next = new Date(Date.UTC(y, m - 1, d + 1));
+  return `${next.getUTCFullYear()}-${two(next.getUTCMonth() + 1)}-${two(next.getUTCDate())}`;
+}
 
 /** The parts the row edits, read from a stored schedule. */
 export function scheduleParts(schedule: InboxScheduledSchedule) {
@@ -57,7 +77,7 @@ export function scheduleOf(kind: ScheduleKind, p: { hour: number; minute: number
     case 'weekly':
       return { cron: `${p.minute} ${p.hour} * * ${p.day}`, tz };
     case 'once': {
-      const date = p.date || new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+      const date = p.date || tomorrowIn(tz);
       return { at: `${date}T${two(p.hour)}:${two(p.minute)}`, tz };
     }
     case 'custom':
@@ -203,7 +223,7 @@ export function ScheduleRow({ schedule, preview, onChange }: { schedule: InboxSc
           {refused.error}
         </p>
       ) : (
-        parts.kind === 'custom' && preview?.ok && <p className="st-echo">{preview.schedule_words}</p>
+        parts.kind === 'custom' && preview?.ok && <p className="st-echo">{inboxScheduleWordsForPerson(schedule)}</p>
       )}
     </>
   );
