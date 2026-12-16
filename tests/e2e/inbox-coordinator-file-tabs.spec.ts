@@ -322,6 +322,11 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
         const observer = new MutationObserver(() => {
           if (tab.getAttribute('aria-selected') !== 'true') return;
           observer.disconnect();
+          // A click at the old row's position must not open it behind the file.
+          const row = tab.closest('.ib-co-dock')!.querySelector<HTMLElement>('[data-co-row]')!;
+          const bounds = row.getBoundingClientRect();
+          const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+          hit?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
           if (input === 'Escape') tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
           else tab.closest('[role="tablist"]')!.querySelector<HTMLElement>('[data-key="threads"]')!.click();
         });
@@ -329,7 +334,7 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
       }, input);
       await fileTab(page, 'chat').click();
       await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
-      await expect(dock(page).locator('[data-co-row]').first()).toBeVisible();
+      await expect(dock(page).locator('[data-co-row]').first()).toHaveAttribute('aria-expanded', 'false');
       await expect(fileTab(page, 'chat')).toBeVisible();
     }
     await fileTab(page, 'chat').click();

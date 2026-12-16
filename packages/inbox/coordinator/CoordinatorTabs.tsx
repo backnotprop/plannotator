@@ -64,12 +64,23 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
       window.removeEventListener('keydown', escape, true);
     };
   }, [pending]);
+  // The old panel is still painted under the selected file tab. It must
+  // not receive a press intended for the file while the route catches up.
+  useLayoutEffect(() => {
+    if (!pending) return;
+    const panel = document.getElementById(spaceTabPanelProps(props.idPrefix, active).id);
+    if (!panel || panel.inert) return;
+    panel.inert = true;
+    return () => { panel.inert = false; };
+  }, [pending, props.idPrefix, active]);
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
   const selected = pending ? key : active;
   return <SpaceTabs {...props} active={selected} tabs={dockTabs(shown, selected, capacity, details)}
     onOpen={id => {
       if (pending && id === key) return;
+      // Taking the press back is not a second press on Threads (scroll to top).
+      if (pending && id === active) return setPending(null);
       // Reopening a kept file can take a layout pass too. Keep the same
       // cancellation window as a fresh press until the route takes over.
       if (id === key && active !== key) {
