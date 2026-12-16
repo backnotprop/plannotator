@@ -2,10 +2,10 @@ import { useEffect } from 'react';
 
 /**
  * The first rows come with what sits above and beside them: the settings (the notifications line, the sidebar, the
- * header's words and count) and, with Decision mode, the "N decisions waiting" band. The list read and the settings
+ * header's words and count). The list read and the settings
  * read start together in the page's head (build/inbox-first-list.ts); the list's answer waits for the rest at most
  * FIRST_ROWS_WAIT_MS, so a slow or failed settings read never keeps rows off the screen (past it the rows draw
- * first, and move as the line and the band come).
+ * first, and move as the line comes).
  */
 export const FIRST_ROWS_WAIT_MS = 300;
 
@@ -28,7 +28,7 @@ export function firstRowsMayDraw(): Promise<void> {
   });
 }
 
-/** `settled`: what the first frame needs is drawn (settings read or failed, and the band's queue read when Decision mode is on). */
+/** `settled`: what the first frame needs is drawn (settings read or failed). */
 export function useFirstRows(settled: boolean): void {
   useEffect(() => {
     if (settled) ready();

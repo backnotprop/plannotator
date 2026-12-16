@@ -14,6 +14,7 @@ import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
+import { reasonOf } from './rowReason';
 import { StatusOnTop } from './statusOnTop';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
@@ -72,6 +73,11 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
     const canDecide = watch && decide?.available(line.id, id) && decide.open;
     return { id, q, canDecide };
   });
+  // The words over the row's details, when they are a waiting action item's: pressed, they open Decide on that one.
+  const reason = reasonOf(line);
+  const action = reason && watch && decide
+    ? held?.thread.messages.flatMap((m) => m.actions ?? []).find((q) => q.prompt === reason && pending(q) && decide.available(line.id, q.message_id + '/' + q.key))
+    : undefined;
   const first = cards.find((card) => card.canDecide) ?? cards[0];
   const thread = <OpenThread key="open" line={line} onOpen={() => open({ id: line.id })} />;
   // The two reads land separately. Keep each prompt and the one thread action keyed across both.
@@ -83,7 +89,8 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
     const showAction = canDecide || (paired && watch);
     history.push(
       <button key={id} type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
-        onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
+        aria-haspopup={canDecide ? 'dialog' : undefined}
+        onClick={(event) => canDecide ? canDecide(line.id, id, event.currentTarget) : open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
         <span dir="auto">{q.prompt}</span>
         {(!showAction || q.state === 'picked') && <span data-pending="" dir="auto">{answerOf(q)}</span>}
       </button>
@@ -103,6 +110,10 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
   }
   return (
     <>
+      {action && decide && (
+        <button type="button" className="ib-co-reason" dir="auto" aria-haspopup="dialog" data-co-decide-action={action.message_id + '/' + action.key}
+          onClick={(event) => decide.open(line.id, action.message_id + '/' + action.key, event.currentTarget)}>{reason}</button>
+      )}
       {notice}
       {history}
     </>

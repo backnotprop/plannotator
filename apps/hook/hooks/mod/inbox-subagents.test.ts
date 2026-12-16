@@ -49,7 +49,10 @@ describe('the feed', () => {
     feed.step('a1', { kind: 'turn_end' })
     await tick()
     expect(w.sent.length).toBe(1)
-    expect(await feed.who('a1')).toBeNull()
+    // A call it makes is still marked as a subagent's, without reading the list.
+    const reads = w.reads
+    expect(await feed.who('a2')).toEqual({ id: 'a2', name: 'Subagent' })
+    expect(w.reads).toBe(reads)
   })
 
   test('a hundred at work are one small event a second, and the list goes only when it changed', async () => {
@@ -143,7 +146,7 @@ describe('on the session’s connection', () => {
   }
   const SEND = { action: 'send_message', body: 'Found it.' }
 
-  test('a subagent’s call names it; the session’s own call, and any call while not asked, does not', async () => {
+  test('a subagent’s call names it, while not asked too; the session’s own call does not', async () => {
     const on = await linkWorld('run-1')
     expect(on.events[0]).toMatchObject({ session: 'sess-1', agents: [{ id: 'a1', name: 'Job 1', state: 'working' }] })
     await on.link.callTool(SEND, '/work', 'a1')
@@ -152,7 +155,7 @@ describe('on the session’s connection', () => {
     expect(on.calls.map((call) => call._meta?.[key])).toEqual([{ id: 'a1', name: 'Job 1' }, undefined])
     const off = await linkWorld(null)
     await off.link.callTool(SEND, '/work', 'a1')
-    expect([off.events.length, off.calls[0]!._meta?.[key]]).toEqual([0, undefined])
+    expect([off.events.length, off.calls[0]!._meta?.[key]]).toEqual([0, { id: 'a1', name: 'Subagent' }])
   })
 
   test('a reply for one subagent goes to it while the session works; one it cannot take goes to the session; orders are done once', async () => {

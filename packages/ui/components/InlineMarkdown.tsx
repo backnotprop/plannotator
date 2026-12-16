@@ -791,12 +791,16 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Raw HTML tags (utils/inlineHtmlTags): `<sub>` `<sup>` `<kbd>` `<mark>`
-    // draw as elements; a tag the sanitizer drops (`<iframe …>`, `<script>`)
-    // draws nothing, its words kept where they are prose. A bare `<iframe>`
-    // mention stays text. Never markup: React elements and text only.
+    // draw as elements, a void `<br>` as a line break; a tag the sanitizer
+    // drops (`<iframe …>`, `<script>`) draws nothing, its words kept where they
+    // are prose. A bare `<iframe>` mention stays text. Never markup: React
+    // elements and text only.
     const html = remaining[0] === '<' && !sourceLike ? matchInlineHtml(remaining, scan.htmlTag(at)) : null;
     if (html) {
-      if (html.kind !== 'drop') {
+      if (html.kind === 'void') {
+        // A `br` in its own place, as the highlighter expects: no wrapper around it.
+        parts.push(<br key={key++} />);
+      } else if (html.kind !== 'drop') {
         const inner = (
           <InlineMarkdown
             text={html.inner}
@@ -1058,8 +1062,10 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // Bold + italic: ***text***
-    match = remaining.match(/^\*\*\*([\s\S]+?)\*\*\*/);
+    // Bold + italic: ***text***. Asterisk emphasis opens only before a
+    // non-space and closes only after one, as on GitHub, so globs
+    // (`*.log and *.tmp`, `build/*`) and products (`a * b`) stay literal.
+    match = scan.asteriskEmphasis(at, 3);
     if (match) {
       parts.push(
         <strong key={key++} className="font-semibold">
@@ -1083,8 +1089,8 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // Bold: **text** ([\s\S]+? allows matching across hard line breaks)
-    match = remaining.match(/^\*\*([\s\S]+?)\*\*/);
+    // Bold: **text**, across hard line breaks too
+    match = scan.asteriskEmphasis(at, 2);
     if (match) {
       parts.push(
         <strong key={key++} className="font-semibold">
@@ -1107,7 +1113,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Italic: *text* or _text_ (avoid intraword underscores)
-    match = remaining.match(/^\*([\s\S]+?)\*/);
+    match = scan.asteriskEmphasis(at, 1);
     if (match) {
       parts.push(
         <em key={key++}>

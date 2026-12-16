@@ -12,7 +12,7 @@ import { act, type ReactNode } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAgent, InboxListRow, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
-import { coordinatorPlaceOf } from '../../shared/inbox/coordinator-groups';
+import { coordinatorPlaceOf, type CoordinatorGroupIn } from '../../shared/inbox/coordinator-groups';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 
@@ -72,16 +72,15 @@ const coordinator = (n: string, name: string, over: Partial<InboxCoordinator> = 
 const chatThread = (c: InboxCoordinator) =>
   ({ thread_id: c.thread_id, thread_name: 'Coordinator', subject: 'Keep the release week moving', messages: [{ id: c.thread_id, author: { kind: 'user' }, launch: { agent: 'claude-code' } }] }) as unknown as InboxThread;
 
-function line(id: string, over: Partial<GridThreadIn>): CoordinatorLine {
+function line(id: string, over: Partial<GridThreadIn>, stuck?: CoordinatorGroupIn['stuck']): CoordinatorLine {
   const thread: GridThreadIn = {
     id, name: id, machine: null, agent: { key: `a_${id}`, name: 'Codex', host: 'codex' }, agentState: 'working', agentHere: true, agentEndedAt: null,
     terminal: null, running: false, created_at: iso(60 * MIN), last_agent_at: iso(2 * MIN), section: 'quiet', waiting_since: null, prompt: null,
     open: 0, actions: 0, sent: null, session_ended: false, pulls: [], rowPull: null, steps: null, seen: null, nudge: null, hidden: false, ...over,
   };
   const row = { thread_id: id, thread_name: id, subject: id, last_at: iso(MIN), project: { id: 'prj_ledger', name: 'ledger' }, project_id: 'prj_ledger', questions: { open: 0 } } as unknown as InboxListRow;
-  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW), entry: { thread_id: id, how: 'started', from_message_id: null, added_at: iso(60 * MIN) } };
+  return { id, row, thread, machine: null, place: coordinatorPlaceOf(thread, NOW, { stuck }), entry: { thread_id: id, how: 'started', from_message_id: null, added_at: iso(60 * MIN) } };
 }
-const failing = { key: 'gh:o/r#9', label: '#9', state: 'open' as const, added_at: iso(30 * MIN), read_at: null, checks: 'failing' as const, review: null };
 function linesOf(lines: CoordinatorLine[]): CoordinatorLines {
   const order = ['needs_you', 'stuck', 'working', 'in_review', 'merged'] as const;
   return { lines, byId: new Map(lines.map((l) => [l.id, l])), groups: order.map((group) => ({ group, lines: lines.filter((l) => l.place.group === group) })).filter((g) => g.lines.length > 0) };
@@ -231,7 +230,7 @@ test.skipIf(!hasDom)('Recap opens the exact local or linked worker and puts new 
   // One answer leaves an existing decision. The other thread gets a replacement with no count change.
   local.entry.passed_up!.shift();
   linked.entry.passed_up = [decision('after')];
-  const failed = line('msg_c', { pulls: [failing] });
+  const failed = line('msg_c', {}, { why: 'Failed' });
   await visit(linesOf([local, linked, failed]));
   expect(host.querySelector('[data-co-recap-new]')?.getAttribute('data-co-recap-new')).toBe('2');
   for (const group of ['needs_you', 'stuck']) {
@@ -256,7 +255,7 @@ test.skipIf(!hasDom)('Recap opens the exact local or linked worker and puts new 
 test.skipIf(!hasDom)('the presence: greeting from its counts, the arc only while a pass runs, its messages under its name', async () => {
   const { CoordinatorPresence } = await import('./CoordinatorPresence');
   const { withCoordinator } = await import('./CoordinatorScreen');
-  const lines = linesOf([line('msg_a', { open: 1 }), line('msg_b', { open: 2 }), line('msg_c', { pulls: [failing] }), line('msg_d', { running: true })]);
+  const lines = linesOf([line('msg_a', { open: 1 }), line('msg_b', { open: 2 }), line('msg_c', {}, { why: 'Failed' }), line('msg_d', { running: true })]);
   const resting = coordinator('A2', 'Release week', { pass: { started_at: iso(10 * MIN), threads: 4, ended_at: iso(4 * MIN) }, summary: { text: '**msg_a** waits on you.', at: iso(60 * MIN) } });
   const host = await render(<CoordinatorPresence coordinator={resting} thread={chatThread(resting)} lines={lines} onOpen={() => {}} />);
   expect(host.querySelector('[data-co-greeting] b')?.textContent).toBe('2 things need you, and 1 is stuck.');
