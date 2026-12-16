@@ -1,5 +1,5 @@
 import { rexMarkWaits, type RexMarkKey } from './rexMarkArt';
-import { watchMarkMotion } from './motion';
+import { agentMotionStill, watchMarkMotion } from './motion';
 
 // The approved jelly curves, sampled at the original percentages. Each track is shared
 // by all copies. A browser Animation owns the clock, including negative start delays.
@@ -281,7 +281,7 @@ export function watchRexLoops(mark: HTMLElement, key: RexMarkKey, seed: { tempo:
   };
   const start = () => {
     clear();
-    if (motion?.matches || typeof layer.animate !== 'function') return;
+    if (motion?.matches || agentMotionStill()) return;
     if (key === 'working') play('arc', working, 1900);
     if (!rexMarkWaits(key)) return;
     play('jump', jump, 3300);
