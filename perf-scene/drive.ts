@@ -14,7 +14,8 @@ if (mode === "seed") {
   await client.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`)));
   const t = performance.now();
   for (let n = 0; n < THREADS; n++) {
-    const s = session(n % SESSIONS);
+    // Threads 0..449 from the 50 sessions that poll; 450..899 from 50 sessions that ended (never poll).
+    const s = n < THREADS / 2 ? session(n % SESSIONS) : session(SESSIONS + (n % SESSIONS));
     const body = n % 3 === 0
       ? `Finished part ${n} of the made-up work. One thing first:\n\n:::question\nShip part ${n} today?\n\n- [ ] Yes\n- [ ] No\n:::`
       : `Merged made-up change ${n}. CI is green. Nothing needs you here; see #${1000 + n}.`;
@@ -22,6 +23,13 @@ if (mode === "seed") {
       name: "send_message",
       arguments: { project_path: project, agent_session: s, agent_name: "Claude Code", agent_host: "claude-code", subject: `Made-up thread ${n} about a long title for the list`, body },
     })) as { isError?: boolean; content?: unknown };
+    const sent = (res as { structuredContent?: { message_id: string } }).structuredContent;
+    // The person's reply waits on most ended sessions' threads.
+    if (sent && n >= THREADS / 2 && n % 5 !== 0) {
+      const r = await fetch(`${base}/api/inbox/messages/${sent.message_id}/reply`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base, "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ idempotency_key: `r-${n}`, words: `Go ahead with part ${n}.`, serverSession: info.serverSession }) });
+      if (r.status !== 200 && n < THREADS / 2 + 10) console.log("reply", r.status, (await r.text()).slice(0, 200));
+      else await r.text();
+    }
     if (res.isError) {
       console.log("send failed", JSON.stringify(res.content).slice(0, 300));
       process.exit(1);
