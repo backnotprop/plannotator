@@ -102,8 +102,8 @@ export interface InboxCoordinatorStore {
   askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
-  /** Its choice about these items of Review, by their key, and the version it was said about (the newest choice counts); null takes the choice back. */
-  setReview(id: string, items: readonly Pick<InboxLookListed, "item" | "version">[], choice: Pick<InboxLookListed, "choice" | "why" | "holds"> | null, now?: Date): void;
+  /** Its choice about these items of Review, by their key, and the version it was said about (the newest choice counts); null takes the choice back. `was`: the key its choice until now is kept under. */
+  setReview(id: string, items: readonly (Pick<InboxLookListed, "item" | "version"> & { was?: string })[], choice: Pick<InboxLookListed, "choice" | "why" | "holds"> | null, now?: Date): void;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
@@ -696,9 +696,9 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     },
     setReview(id, items, choice, now = new Date()) {
       const c = live(id);
-      const rest = (c.review ?? []).filter((r) => !items.some((i) => i.item === r.item));
+      const rest = (c.review ?? []).filter((r) => !items.some((i) => i.item === r.item || i.was === r.item));
       const added = choice ? items.map(({ item, version }) => ({ item, version, ...choice, at: now.toISOString() })) : [];
-      const review = boundedReview([...rest, ...added]);
+      const review = boundedReview([...rest, ...added], now.toISOString(), (thread) => c.managed.some((m) => m.thread_id === thread && !m.released_at));
       if (review.length) c.review = review;
       else delete c.review;
       save();

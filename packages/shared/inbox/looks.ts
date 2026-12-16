@@ -115,7 +115,6 @@ export function ownLooks(store: InboxStore, threadIds: Iterable<string>, undoMs:
         id: newest.id, key, state,
         word: newest.mark?.word ?? null,
         title: newest.mark?.name ?? root.thread_name ?? subject ?? "",
-        ...(newest.mark?.name ? { named: true as const } : {}),
         at: newest.at,
         asked: sentBack ? { ...sentBack, thread_id: threadId, sent_back: true } : first ? { text: first, at: root.created_at, message_id: root.id, thread_id: threadId, sent_back: false } : null,
         ...(said ? { said } : {}),

@@ -15,6 +15,13 @@ test("past the cap what was left out goes first, and what waits for a yes goes l
   const kept = boundedReview([held, shown, ...left]).map((r) => r.item);
   expect(kept).toHaveLength(COORDINATOR_REVIEW_MAX);
   expect(kept.slice(0, 3)).toEqual(["held/", "shown/", "l2/"]);
+  // The one just made stays, also one left out behind a list full of shown things; a thread it let go gives way first.
+  const full = Array.from({ length: COORDINATOR_REVIEW_MAX }, (_, i) => ({ ...shown, item: `s${i}/`, at: at(i) }));
+  const now = { ...left[0]!, item: "now/", at: at(9999) };
+  const after = boundedReview([...full, now], now.at, (thread) => thread !== "s7").map((r) => r.item);
+  expect(after).toContain("now/");
+  expect(after).toContain("s0/");
+  expect(after).not.toContain("s7/");
 });
 
 test("a thread is out only when every merged pull request of it is", () => {

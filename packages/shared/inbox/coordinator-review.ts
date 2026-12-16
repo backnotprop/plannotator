@@ -11,11 +11,14 @@ export const COORDINATOR_REVIEW_OPS = ["add", "leave", "remove"] as const;
 /** The most choices kept: they travel with the record on every read. */
 export const COORDINATOR_REVIEW_MAX = 200;
 
-/** Within the cap: what was left out falls off first, then what is on the list, the oldest first; what waits for a yes last. */
-export function boundedReview(review: readonly InboxLookListed[]): InboxLookListed[] {
+/**
+ * Within the cap: choices about threads it let go fall off first (`has`: it holds the thread), then what was left out,
+ * then what is on the list, the oldest first; what waits for a yes last. The choices made just now (`at`) always stay.
+ */
+export function boundedReview(review: readonly InboxLookListed[], now: string | null = null, has: (threadId: string) => boolean = () => true): InboxLookListed[] {
   const over = review.length - COORDINATOR_REVIEW_MAX;
   if (over <= 0) return [...review];
-  const weight = (r: InboxLookListed) => (r.choice === "leave" ? 0 : r.holds ? 2 : 1);
+  const weight = (r: InboxLookListed) => (r.at === now ? 4 : !has(r.item.slice(0, r.item.indexOf("/"))) ? 0 : r.choice === "leave" ? 1 : r.holds ? 3 : 2);
   const off = new Set([...review].sort((a, b) => weight(a) - weight(b) || a.at.localeCompare(b.at)).slice(0, over));
   return review.filter((r) => !off.has(r));
 }
@@ -49,4 +52,15 @@ export const lookUnchosen = (item: InboxLookItem): boolean => !item.list && !ite
 export function lookRelease(releases: readonly (string | null)[] | undefined): string | null {
   if (!releases?.length || releases.includes(null)) return null;
   return releases.includes("next") ? "next" : [...releases].sort((a, b) => a!.localeCompare(b!, "en", { numeric: true })).at(-1)!;
+}
+
+/** The person's own words on what they sent back, newest first: the kinds of thing to show them again. */
+export function lookCorrections(items: readonly InboxLookItem[], since: string): { id: string; title: string; text: string; at: string }[] {
+  const once = new Map<string, { id: string; title: string; text: string; at: string }>();
+  for (const item of items) {
+    for (const v of [{ id: item.id, at: item.at, said: item.said ?? null }, ...item.earlier]) {
+      if (v.said && v.at >= since) once.set(v.id, { id: v.id, title: item.title, text: v.said, at: v.at });
+    }
+  }
+  return [...once.values()].sort((a, b) => b.at.localeCompare(a.at));
 }

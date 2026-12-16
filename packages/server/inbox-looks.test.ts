@@ -320,14 +320,17 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     expect(read.json.items.map((i: Json) => [i.id, i.said])).toEqual(expect.arrayContaining([[list, "Too dense."], [menu, undefined]]));
     expect(read.text).toContain("2 seen");
     expect(read.text).toContain("They said: Too dense.");
+    // What they corrected stands before the coordinator whenever it chooses; a mere look never does.
+    expect(read.json.corrected.map((one: Json) => [one.id, one.text])).toEqual([[list, "Too dense."]]);
 
     // A newer version stays listed and is new again; left out, it is off the list and not asked about.
     const next = await send(studio, "menu", { body: "Again.", reply_to: menu, look: "new" }, ["Menu"]);
     expect((await run(studio, { verb: "review", by })).json.text).toContain(`${next}  on the list  new to them`);
-    await run(studio, { verb: "review", op: "leave", threads: [menu], why: "Nothing to notice.", by });
+    await run(studio, { verb: "review", op: "leave", threads: [next], why: "Nothing to notice.", by });
     expect((await run(studio, { verb: "review", by })).json.json).toMatchObject({ on_list: [list], not_chosen: [] });
     // Left out was said of that version: the one after it is asked about.
     const third = await send(studio, "menu", { body: "Moved too.", reply_to: menu, look: "different" }, ["Menu"]);
+    expect((await run(studio, { verb: "review", op: "leave", threads: [next], why: "Nothing to notice.", by })).json.code).toBe("look_replaced");
     expect((await run(studio, { verb: "review", by })).json.json.not_chosen).toEqual([third]);
     // A thread it let go is off its list.
     await run(studio, { verb: "review", op: "add", threads: [third], why: "It moved.", by });
