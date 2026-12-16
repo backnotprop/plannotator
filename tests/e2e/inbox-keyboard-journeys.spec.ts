@@ -893,6 +893,9 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
   const compose = page.getByRole('dialog', { name: /New message/ });
   await page.keyboard.type('abc');
   await expect(compose).toBeHidden();
+  // A `/` inside words that go on is one of them.
+  await page.keyboard.type('a/b');
+  await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
   // Even unbound letters keep shortcuts quiet when typing outlasts the initial pause.
   await page.keyboard.type('xxxxxxc', { delay: 130 });
   await expect(compose).toBeHidden();
