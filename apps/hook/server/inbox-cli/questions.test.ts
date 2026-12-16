@@ -199,6 +199,32 @@ describe("questions and plans by command", () => {
     expect((await w.run("threads", ["show", "msg_t1", "--expand", "msg_long"])).stdout).toContain(long);
   });
 
+  test("a Replaces: line in --body that names a picked question, the caller's own or another agent's, is refused and nothing is sent", async () => {
+    const w = world(twoComputers());
+    const theirs = await w.run("questions", ["ask", "Billing", "--body", ":::question\nCSV or JSON?\nReplaces: msg_t2/q-other\n- [ ] CSV\n- [ ] JSON\n:::"]);
+    const own = await w.run("questions", ["replace", "msg_t1/q-mine", "--body", ":::question\nHow many now?\nReplaces: msg_t1/q-pick\n- [ ] 3\n- [ ] 5\n:::"]);
+    for (const r of [theirs, own]) {
+      expect([r.code, r.stdout]).toEqual([1, ""]);
+      expect(r.stderr).toStartWith("picked:");
+    }
+    expect(own.stderr).toContain("msg_t1/q-pick@2");
+    expect(w.calls).toEqual([]);
+  });
+
+  test("--sort blocking pages say when a question asked since the first page sorts before the mark; a mark from another order is refused", async () => {
+    const asks: Q[] = ["a", "b", "c"].map((k) => ({ key: `q-${k}`, prompt: `Ask ${k}?`, state: "open" }));
+    const threads: T[] = [{ id: "msg_s", name: "Sorted", machine: HERE, messages: asks.map((q, i) => ({ id: `msg_s${i}`, author: MINE, at: `2026-12-16T10:0${i}:00.000Z`, questions: [q] })) }];
+    const w = world(threads);
+    const first = JSON.parse((await w.run("questions", ["list", "--sort", "blocking", "--limit", "2"], true)).stdout);
+    threads[0]!.messages.push({ id: "msg_s9", author: MINE, at: "2099-01-01T00:00:00.000Z", questions: [{ key: "q-z", prompt: "Stops it?", state: "open", stopped: "Cannot go on." }] });
+    const last = await w.run("questions", ["list", "--sort", "blocking", "--after", first.next]);
+    expect(last.stdout).toContain("1 asked since your first page");
+    expect(last.stdout).not.toContain("msg_s9/q-z");
+    const other = await w.run("questions", ["list", "--after", first.next]);
+    expect([other.code, other.stdout]).toEqual([1, ""]);
+    expect(other.stderr).toStartWith("usage:");
+  });
+
   test("no verb answers a question, reopens one or starts a plan, for anyone: nothing is sent", async () => {
     const w = world(twoComputers(), { by: OTHER });
     for (const [noun, argv] of [["questions", ["answer", "msg_t1/q-mine", "Yes"]], ["questions", ["pick", "msg_t1/q-mine", "Yes"]], ["questions", ["reopen", "msg_m2/q-done"]], ["plans", ["start", "msg_t1"]], ["plans", ["send-back", "msg_t1"]]] as const) {

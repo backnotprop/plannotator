@@ -194,10 +194,25 @@ function ownOnly(ctx: Ctx<Target>, f: Found, verb: string): void {
  * A plain id on a question the person has picked and not sent: refused here, whatever the store or a linked computer's
  * older Inbox would do, since withdrawing or replacing it drops their pick. Named with its @<revision>, it is on purpose.
  */
-function keepsPick(f: Found & { revision: string | null }, verb: string): void {
+function keepsPick(ctx: Ctx<Target>, f: Found & { revision: string | null }, verb: string): void {
   if (f.revision !== null || f.question.state !== "picked") return;
   const s = questionShape(f);
-  refuse("picked", `${s.id} has the person's pick, not sent yet: ${answerWords(s) || "an answer"}. It still waits on them, and to ${verb} it drops that pick. Leave it, or reply in the thread; to ${verb} it on purpose, name it ${s.ref}. Nothing changed.`, "question");
+  refuse("picked", `${s.id} has the person's pick, not sent yet: ${answerWords(s) || "an answer"}. It still waits on them, and to ${verb} it drops that pick. Leave it, or add what you meant as a reply: ${ctx.self} inbox call send_message '{"reply_to":"${f.question.message_id}","body":"…"}'. To ${verb} it on purpose, name it ${s.ref}. Nothing changed.`, "question");
+}
+
+/**
+ * A `Replaces:` line in a block (`--body`) naming a picked question without its @<revision>: refused here too, so an
+ * older Inbox on a linked computer, which would replace it, never drops the pick (anyone's: the line may name any).
+ */
+async function replacesKeepPicks(ctx: Ctx<Target>, thread: ThreadRef, body: string): Promise<void> {
+  const refs = [...body.matchAll(/^[ \t]*Replaces:[ \t]*(.+)$/gm)].flatMap((m) => m[1]!.split(/[\s,]+/)).filter((r) => r && !r.includes("@"));
+  if (!refs.length) return;
+  const all = await questionsOfThread(ctx, thread);
+  for (const ref of refs) {
+    const [messageId, key] = ref.split("/");
+    const f = all.find((x) => x.question.message_id === messageId && (key ? x.question.key === key : true) && x.question.state === "picked");
+    if (f) keepsPick(ctx, { ...f, revision: null }, "replace");
+  }
 }
 
 /** A question block from the flags, or the markdown given whole with --body (`-` reads stdin). */
@@ -234,31 +249,41 @@ async function send(ctx: Ctx<Target>, thread: ThreadRef, args: Record<string, un
 
 const PAGE = 20;
 /**
- * A page after the mark the last page printed: each item's mark is its place in the order (`sortKey`), so an item
- * answered, withdrawn or asked between two pages moves nothing else: none is skipped or shown twice.
+ * A page after the mark the last page printed: each item's mark is its place in the order (`sortKey`, led by the order's
+ * letter), so an item answered, withdrawn or asked between two pages moves nothing else: none is skipped or shown twice.
+ * The mark also keeps when the first page was read: one asked since that sorts before the mark (a new question that
+ * stops its agent, under --sort blocking) is not on later pages, so the page counts it (`missed`) and says so.
  */
-function page<T>(all: T[], a: Parsed<Target>, sortKey: (item: T) => string): { items: T[]; next: string | null; left: number } {
+function page<T>(all: T[], a: Parsed<Target>, sortKey: (item: T) => string, askedAt: (item: T) => string | null): { items: T[]; next: string | null; left: number; missed: number } {
   const sorted = all.map((item) => ({ item, key: sortKey(item) })).sort((x, y) => (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
   const after = a.flags.get("--after");
   let from = 0;
+  let asOf = new Date().toISOString();
+  let missed = 0;
   if (typeof after === "string") {
-    const mark = Buffer.from(after, "base64url").toString("utf8");
-    if (!mark.includes("\u0000")) refuse("usage", `--after takes the mark a list printed after "more:", not ${after}.`);
-    from = sorted.findIndex((x) => x.key > mark);
+    const [since, mark] = Buffer.from(after, "base64url").toString("utf8").split("\u0001");
+    if (!since || !mark?.includes("\u0000")) refuse("usage", `--after takes the mark a list printed after "more:", not ${after}.`);
+    if (sorted.length && mark![0] !== sorted[0]!.key[0]) refuse("usage", "That --after mark is from a list in another order: list again with the same --sort, from the first page.");
+    asOf = since!;
+    from = sorted.findIndex((x) => x.key > mark!);
     if (from < 0) from = sorted.length;
+    missed = sorted.slice(0, from).filter((x) => (askedAt(x.item) ?? "") > asOf).length;
   }
   const limit = a.flags.has("--all") ? sorted.length : Math.max(1, Number(a.flags.get("--limit") ?? PAGE) || PAGE);
   const items = sorted.slice(from, from + limit);
   const more = from + limit < sorted.length;
-  return { items: items.map((x) => x.item), next: more ? Buffer.from(items.at(-1)!.key, "utf8").toString("base64url") : null, left: sorted.length - from - items.length };
+  return { items: items.map((x) => x.item), next: more ? Buffer.from(`${asOf}\u0001${items.at(-1)!.key}`, "utf8").toString("base64url") : null, left: sorted.length - from - items.length, missed };
 }
 
 /** A question's place: most blocking first with `--sort blocking` (stops the agent, holds up work, the rest), then by when it was asked. */
 const questionKey = (blocking: boolean) => (f: Found) => {
-  const urgency = !blocking ? "" : f.question.stopped ? "0" : (f.question.holds_up ?? []).length ? "1" : "2";
+  const urgency = !blocking ? "a" : f.question.stopped ? "b0" : (f.question.holds_up ?? []).length ? "b1" : "b2";
   return `${urgency}${f.message.created_at ?? ""}\u0000${f.question.message_id}/${String(f.question.position ?? 0).padStart(4, "0")}/${f.question.key}`;
 };
-const more = (left: number, next: string | null) => (next !== null ? [`${left} more: --after ${next}`] : []);
+const more = (left: number, next: string | null, missed: number) => [
+  ...(missed > 0 ? [`${missed} asked since your first page ${missed === 1 ? "sorts" : "sort"} before this one: list again from the first page to see ${missed === 1 ? "it" : "them"}.`] : []),
+  ...(next !== null ? [`${left} more: --after ${next}`] : []),
+];
 
 const LIST_FLAGS = ["--thread", "--project", "--state", "--limit", "--after", "--sort"];
 
@@ -270,7 +295,7 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
     refs: 0,
     flags: LIST_FLAGS,
     switches: ["--actions", "--questions", "--mine", "--all"],
-    help: "What waits on the person, every thread and computer, as Decide lists it, oldest first: questions and action items. Each line says when it stops its agent or holds up work; --sort blocking puts those first. With --thread, every one of that thread, answered too. States: open, picked (the person picked an answer and has not sent it: it still waits on them), sent, closed, superseded (replaced or withdrawn), answered_in_reply.",
+    help: "What waits on the person, every thread and computer, as Decide lists it, oldest first: questions and action items. Each line says when it stops its agent or holds up work; --sort blocking puts those first (what stops an agent, then what holds up work, then the rest, each oldest first; with none of those, the same order as without it). With --thread, every one of that thread, answered too. States: open, picked (the person picked an answer and has not sent it: it still waits on them), sent, closed, superseded (replaced or withdrawn), answered_in_reply.",
     example: "list --mine",
     run: async (a, ctx) => {
       const flag = (name: string) => (typeof a.flags.get(name) === "string" ? String(a.flags.get(name)) : null);
@@ -287,12 +312,12 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
         .filter((f) => !a.flags.has("--mine") || f.message.author.session === session);
       const sort = flag("--sort");
       if (sort !== null && sort !== "blocking") refuse("usage", `--sort takes blocking, not ${sort}.`);
-      const { items, next, left } = page(all, a, questionKey(sort === "blocking"));
-      const json = { questions: items.map(questionShape), total: all.length, next };
+      const { items, next, left, missed } = page(all, a, questionKey(sort === "blocking"), (f) => f.message.created_at ?? null);
+      const json = { questions: items.map(questionShape), total: all.length, next, ...(missed ? { missed } : {}) };
       if (all.length === 0) return { text: thread ? "No questions in that thread.\n" : "Nothing waits on the person.\n", json };
       const actions = all.filter((f) => f.question.kind === "action").length;
       const head = `${all.length - actions} ${all.length - actions === 1 ? "question" : "questions"}, ${actions} action ${actions === 1 ? "item" : "items"}${thread ? "" : " waiting on the person"}`;
-      return { text: `${[head, ...items.map(lineOf), ...more(left, next)].join("\n")}\n`, json };
+      return { text: `${[head, ...items.map(lineOf), ...more(left, next, missed)].join("\n")}\n`, json };
     },
   },
   {
@@ -338,7 +363,9 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
     run: async (a, ctx) => {
       const thread = a.refs[0]!.thread ?? refuse("thread_not_found", `No thread ${a.refs[0]!.id}: ask takes a thread's id or name ('${ctx.self} inbox threads list').`, "thread");
       if (!ctx.by || (typeof ctx.by.session !== "string" && typeof ctx.by.name !== "string")) refuse("who_unknown", "questions ask is an agent's, and this shell names none. Pass --session <host>:<id>. Nothing was sent.");
-      const { result, hint, ...wait } = await send(ctx, thread, { reply_to: thread.row.thread_id, body: await blockOf(a) }, a.flags.get("--key"));
+      const body = await blockOf(a);
+      await replacesKeepPicks(ctx, thread, body);
+      const { result, hint, ...wait } = await send(ctx, thread, { reply_to: thread.row.thread_id, body }, a.flags.get("--key"));
       const ids = (Array.isArray(result.questions) ? (result.questions as unknown[]) : []).map((q) => (typeof q === "string" ? q : String((q as { key?: unknown }).key))).map((key) => (key.includes("/") ? key : `${String(result.message_id)}/${key}`));
       return { text: `Asked in ${labelOf(thread)}: ${ids.join(", ") || String(result.message_id)}.\n${hint}`, json: { message_id: result.message_id ?? null, thread: { id: thread.row.thread_id, name: nameOf(thread) }, ...(ids.length ? { questions: ids } : {}) }, ...wait, subject: nameOf(thread) };
     },
@@ -352,14 +379,16 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
     flags: [...ASK_FLAGS, "--thread"],
     switches: ["--multi"],
     tool: "send_message",
-    help: "Replace your own question with a new one; the old one's state becomes superseded. One the person picked is refused unless named by its @<revision> (show prints it): that drops their pick. Else reply in the thread.",
+    help: "Replace your own question with a new one; the old one's state becomes superseded. One the person picked (here or in a Replaces: line of --body) is refused unless named by its @<revision> (show prints it): that drops their pick. To add to it instead: plannotator inbox call send_message '{\"reply_to\":\"<message id>\",\"body\":\"…\"}'.",
     example: 'replace msg_01JZ…/q-4f7db09f "How many retries before the dead-letter queue?" "3" "5"',
     check: (a) => askCheck(a),
     run: async (a, ctx) => {
       const f = await locate(ctx, a);
       ownOnly(ctx, f, "replace");
-      keepsPick(f, "replace");
-      const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body: await blockOf(a), supersedes: [a.refs[0]!.id] }, a.flags.get("--key"));
+      keepsPick(ctx, f, "replace");
+      const body = await blockOf(a);
+      await replacesKeepPicks(ctx, f.thread, body);
+      const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body, supersedes: [a.refs[0]!.id] }, a.flags.get("--key"));
       return { text: `Replaced ${f.question.message_id}/${f.question.key} with ${String(result.message_id)} in ${labelOf(f.thread)}.\n${hint}`, json: { message_id: result.message_id ?? null, replaced: questionShape(f).id, superseded: result.superseded ?? null }, ...wait, subject: f.question.prompt };
     },
   },
@@ -380,7 +409,7 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
       const id = questionShape(f).id;
       // Already superseded, sent or closed: nothing to withdraw, and nothing is written in the thread.
       if (f.question.state !== "open" && f.question.state !== "picked") return { text: `${id} is ${f.question.state} already: nothing changed.\n`, json: { changed: false, withdrawn: id, state: f.question.state } };
-      keepsPick(f, "withdraw");
+      keepsPick(ctx, f, "withdraw");
       const { result, hint, ...wait } = await send(ctx, f.thread, { reply_to: f.question.message_id, body: a.words.join(" "), supersedes: [a.refs[0]!.id] }, a.flags.get("--key"));
       return { text: `Withdrew ${id} in ${labelOf(f.thread)}: it is superseded now.\n`, json: { message_id: result.message_id ?? null, withdrawn: id, superseded: result.superseded ?? null }, ...wait, subject: f.question.prompt };
     },
@@ -480,11 +509,11 @@ export const PLAN_COMMANDS: readonly Command<Target>[] = [
         .filter((p) => !project || p.thread.row.project.name.toLowerCase() === project || p.thread.row.project.id === flag("--project"))
         .filter((p) => !flag("--state") || p.shape.state === flag("--state"))
         .filter((p) => !a.flags.has("--mine") || p.shape.asked_by.session === session);
-      const { items, next, left } = page(all, a, (p) => `${p.shape.asked_at ?? ""}\u0000${p.shape.id}`);
-      const json = { plans: items.map((p) => p.shape), total: all.length, next };
+      const { items, next, left, missed } = page(all, a, (p) => `p${p.shape.asked_at ?? ""}\u0000${p.shape.id}`, (p) => p.shape.asked_at);
+      const json = { plans: items.map((p) => p.shape), total: all.length, next, ...(missed ? { missed } : {}) };
       if (all.length === 0) return { text: thread ? "No plans in that thread.\n" : "No plan waits on the person.\n", json };
       const lines = items.map((p) => `${p.shape.id}  v${p.shape.version} ${verdictWords(p.shape)}  "${one(p.shape.summary ?? p.shape.steps[0] ?? "", 60)}"  (${one(labelOf(p.thread), 40)}, ${p.shape.steps.length} steps)`.slice(0, 159));
-      return { text: `${[`${all.length} ${all.length === 1 ? "plan" : "plans"}${thread ? "" : " waiting on the person"}`, ...lines, ...more(left, next)].join("\n")}\n`, json };
+      return { text: `${[`${all.length} ${all.length === 1 ? "plan" : "plans"}${thread ? "" : " waiting on the person"}`, ...lines, ...more(left, next, missed)].join("\n")}\n`, json };
     },
   },
   {

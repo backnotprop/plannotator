@@ -31,8 +31,8 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "No command answers, picks or reopens a question, or marks an action item for the person: that is theirs alone.",
       "replace, withdraw and done take only what your own session asked, or what the person's Re-ask handed to your session.",
       "A picked question (the person picked an answer and has not sent it) still waits on them: leave it.",
-      "The person answers another agent's question on its card. If they answer it in your chat, pass their words on with send_message",
-      "  in that question's thread (reply_to its message id); never answer it for them.",
+      "The person answers another agent's question on its card. If they answer it in your chat, pass their words on in that question's thread:",
+      "  plannotator inbox call send_message '{\"reply_to\":\"<its message id>\",\"body\":\"<their words>\"}'. Never answer it for them.",
     ],
     shape:
       "list answers { questions: [question, …], total, next } (next: the mark for --after, or null); show answers { question }.\n  A question is { id, ref, kind, prompt, context, choices, recommendation, why, pictures, stopped, holds_up, state, answer, picked_by,\n  asked_by, asked_at, replaced_by, thread, computer }: ref is <id>@<revision>, the name that withdraws or replaces it on purpose once\n  the person picked it; stopped, what its agent cannot go on without (or null); holds_up, the work it holds up; asked_at, when it was\n  asked; replaced_by, the question or message that superseded it (or null)",
