@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { statusLineOf } from '../../shared/inbox/coordinator';
 import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import type { MachinePlace } from './machinePlaces';
 import { Icon } from '../icons';
@@ -38,7 +39,7 @@ interface PeekProps {
 /** In the open details and the row’s accessible name: why it waits or is stuck, when its status line does not say it. */
 function reasonOf(line: CoordinatorLine): string | null {
   const why = line.place.group === 'needs_you' || line.place.group === 'stuck' ? line.place.why : null;
-  return why !== (line.entry.status_line?.text ?? null) ? why : null;
+  return why !== (statusLineOf(line.entry)?.text ?? null) ? why : null;
 }
 
 type Worker = CoordinatorLine | SubagentLine;
@@ -56,7 +57,7 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
 
 const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, links, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; links: AskLinks; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
-  const status = line.entry.status_line?.text ?? null;
+  const status = statusLineOf(line.entry)?.text ?? null;
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
   const progress = useRowSteps(line.id, count, peekOpen);

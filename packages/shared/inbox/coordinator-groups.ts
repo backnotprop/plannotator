@@ -80,10 +80,11 @@ export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: Coordina
   const steps = t.steps && t.steps.total > 0 ? { done: Math.min(t.steps.done, t.steps.total), total: t.steps.total } : null;
   const base = { steps, pr: line.pr, at: line.at };
   if (line.group === "you") return { ...base, group: "needs_you", mark: "question", why: line.ask };
-  if (extra.stepsWaiting) return { ...base, group: "needs_you", mark: "question", why: "Waiting on you" };
+  // Marked done, only a question or an action item (above) is still the person's: a step left waiting is not.
+  if (extra.stepsWaiting && !extra.done) return { ...base, group: "needs_you", mark: "question", why: "Waiting on you" };
   // A merged phase isn't the end of a checklist. Keep the PR label, but place the
   // remaining work by the agent's activity, including a stopped or stale worker.
-  const unfinished = line.group === "land" && steps && steps.done < steps.total;
+  const unfinished = !extra.done && line.group === "land" && steps && steps.done < steps.total;
   if (unfinished) {
     line = lineOf({ ...t, pulls: [] }, now);
     base.at = line.at;
@@ -91,7 +92,7 @@ export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: Coordina
   if (line.group === "land") return { ...base, group: "merged", mark: extra.release ? "shipped" : "merged", why: null };
   // Marked done, then written to again: under Working while its agent works on it, back under Done when it stops (the
   // owner, 2026-12-14). A run line says only that its session is busy, so `current` says it is this thread's work.
-  if (extra.done && !unfinished) return extra.current && (t.running || t.agentState === "working") ? { ...base, group: "working", mark: "working", why: null } : { ...base, group: "done", mark: "done", why: null };
+  if (extra.done) return extra.current && (t.running || t.agentState === "working") ? { ...base, group: "working", mark: "working", why: null } : { ...base, group: "done", mark: "done", why: null };
   if (extra.stuck) return { ...base, group: "stuck", mark: "stuck", why: extra.stuck.why };
   // A PR open for review waits on its reviewers, not on its agent: in review however quiet the agent is, or gone.
   if (line.pull?.state === "open") return { ...base, group: "in_review", mark: "review", why: null };

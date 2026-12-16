@@ -8,6 +8,7 @@
  * `release` is null; the Inbox keeps how far a look reached (a seq), not when it happened, so "seen" is the time of
  * the newest message the person had seen.
  */
+import { statusLineOf } from "./coordinator";
 import type { InboxAgent, InboxCloudFacts, InboxRun, InboxRunsIn, InboxListRow, InboxMessageWire, InboxQuestion, InboxSteps, InboxThread, InboxThreadPullsSummaryItem } from "@plannotator/core/inbox-types";
 import { inboxRowArchived, inboxRunsInWords, isInboxCoordinatorPick, isInboxCoordinatorReply, isInboxNote } from "@plannotator/core/inbox-types";
 import { lookBoundary } from "@plannotator/core/inbox-folding";
@@ -235,6 +236,7 @@ export function threadOf(t: CoordinatorThreadIn, now: number) {
   const list = t.steps?.steps ?? [];
   // The checklist itself, else the row's counts (a thread read only from its row).
   const counted = t.row?.steps_progress;
+  const line = statusLineOf(t.entry);
   return {
     id: t.entry.thread_id,
     name: threadName(t),
@@ -256,7 +258,7 @@ export function threadOf(t: CoordinatorThreadIn, now: number) {
         return { id: questionId(q), prompt: q.prompt, state: q.state, asked, age: since(asked, now), choices: (q.choices ?? []).map((choice) => choice.label), recommended: q.recommendation ?? null, since_asked: sinceAsked(t, asked ? Date.parse(asked) : now) };
       }),
     last_activity: lastActivity(t),
-    line: t.entry.status_line ? { text: t.entry.status_line.text, set: t.entry.status_line.at } : null,
+    line: line ? { text: line.text, set: line.at } : null,
   };
 }
 export type CoordinatorThreadOut = ReturnType<typeof threadOf>;

@@ -3,6 +3,7 @@ import { expect, test } from 'bun:test';
 import type { InboxAgent, InboxAgentsGroup, InboxListRow, InboxListSection, InboxRun, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { stateOf, stuckThreadsOf, type CoordinatorThreadIn } from '../../shared/inbox/coordinator-view';
+import { statusLineOf } from '../../shared/inbox/coordinator';
 import { machinesModel } from '../machines';
 import { machinePlaces } from './machinePlaces';
 import { coordinatorLinesOf, panelGroups } from './useCoordinatorLines';
@@ -245,4 +246,25 @@ test("the window's Stuck is the command's, number and threads: 2026-12-15, the w
   const groups = panelGroups(coordinatorLinesOf(c, { sections: [{ id: 'quiet', threads: reads.map((t) => t.row!) }] as unknown as InboxListSection[], groups: [{ agents, total: agents.length, ended_today: 0 }], machines: machinesModel(undefined), labels: {} }, now));
   expect(groups.find((g) => g.group === 'stuck')?.lines.map((l) => l.id)).toEqual(reads.filter((t) => stateOf(t, now) === 'stuck').map((t) => t.entry.thread_id));
   expect(groups.find((g) => g.group === 'quiet')?.lines).toHaveLength(2);
+});
+
+test('a thread marked done stands under Done, unread, a step left waiting, its PR merged with steps open, on a linked computer too; only a question or an action item brings it back', () => {
+  const machines = machinesModel([{ id: 'studio', name: 'Studio', self: true }, { id: 'mini', name: 'Mac mini', self: false, state: 'online' }] as never);
+  const left = { unread: true, unread_count: 1, steps_waiting: true, steps_progress: { done: 1, total: 3, doing: null, at: at(5) } };
+  const merged = { pulls: { count: 1, headline: { key: 'gh:o/r#1', state: 'merged' }, items: [{ key: 'gh:o/r#1', state: 'merged', added_at: at(1), read_at: at(6) }] } };
+  for (const machine of ['studio', 'mini']) {
+    const groupOf = (over: Record<string, unknown>, done = true) =>
+      panelGroups(coordinatorLinesOf({ ...coordinator, says_now: true, managed: [{ ...coordinator.managed[0]!, done_at: done ? at(6) : undefined }] }, { sections: [{ id: 'new', threads: [row('msg_a', { machine, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
+    expect(groupOf(left, false)).toEqual(['needs_you']);
+    expect(groupOf(left)).toEqual(['done']);
+    expect(groupOf({ ...left, ...merged })).toEqual(['done']);
+    expect(groupOf({ ...left, questions: { open: 1, prompt: 'Which?' } })).toEqual(['needs_you']);
+    expect(groupOf({ ...left, questions: { open: 1, actions: 1, prompt: null } })).toEqual(['needs_you']);
+  }
+});
+
+test("a done thread's old status line no longer speaks for it", () => {
+  const status_line = { text: 'Turned down; taking its changes back out', at: at(3) };
+  expect(statusLineOf({ status_line })).toEqual(status_line);
+  expect(statusLineOf({ status_line, done_at: at(6) })).toBeNull();
 });
