@@ -102,8 +102,12 @@ export function isBareRemovalAsk(verdict: unknown): boolean {
  * The parts a several-parts ask lists, when one of them runs `rm` or `rmdir`
  * and no rule, hook, setting or plugin stands on the verdict; else null. Such
  * an ask may be the removal check's alone: `partsAreRemovalAsks` settles it.
+ * `command`: the call's own command. The list joins its parts with ", ", so a
+ * command holding ", " anywhere could have a part cut in pieces, each checked
+ * alone: such a command keeps its prompt (null), and so does one not given.
  */
-export function removalAskParts(verdict: unknown): string[] | null {
+export function removalAskParts(verdict: unknown, command: unknown): string[] | null {
+  if (typeof command !== 'string' || command.includes(', ')) return null
   if (!verdict || typeof verdict !== 'object') return null
   const v = verdict as Record<string, unknown>
   if (v.decision !== 'ask' || v.rule || v.hook || v.setting || v.plugin || typeof v.reason !== 'string') return null
@@ -386,11 +390,11 @@ export class RemovalAsks {
     private readonly ttlMs: number = REMOVAL_ASK_TTL_MS,
   ) {}
 
-  /** Keep what `tool.check` decided for a call (the newest wins; at most 64 are kept, each for `ttlMs`). */
-  note(key: string | null, verdict: unknown): void {
+  /** Keep what `tool.check` decided for a call, its `command` (the newest wins; at most 64 are kept, each for `ttlMs`). */
+  note(key: string | null, verdict: unknown, command: unknown): void {
     if (key === null) return
     this.verdicts.delete(key)
-    this.verdicts.set(key, { bare: isBareRemovalAsk(verdict), parts: removalAskParts(verdict), at: this.now() })
+    this.verdicts.set(key, { bare: isBareRemovalAsk(verdict), parts: removalAskParts(verdict, command), at: this.now() })
     if (this.verdicts.size > 64) this.verdicts.delete(this.verdicts.keys().next().value as string)
   }
 

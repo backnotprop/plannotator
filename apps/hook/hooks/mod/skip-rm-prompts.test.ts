@@ -137,18 +137,21 @@ async function removalPrompt(options: {
   inbox?: Inbox
   /** What the PermissionRequest hooks beneath answer (default: the dialog's stand-in, BENEATH). */
   beneath?: () => unknown
+  /** The call's command (default `COMMAND`). */
+  command?: string
 }) {
+  const command = options.command ?? COMMAND
   const hooks = await freshHooks(`skip-rm-${fresh++}`)
   const env = { ...(options.variable === undefined ? {} : { CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS: options.variable }), ...options.env }
   const $ = engine({ env, settings: options.settings, flag: options.flag, settingsThrows: options.settingsThrows, ran: options.ran, partVerdict: options.partVerdict, files: options.files, inbox: options.inbox })
   for (const { hook } of hooks('session.start', {})) await hook($, { isInteractive: true }, async () => ({ cwd: '/w/proj' }))
   if (!options.skipCheck) {
-    const check = { tool: 'Bash', input: { command: COMMAND }, tool_use_id: 'toolu_1', ...(options.agentId ? { agentId: options.agentId } : {}) }
+    const check = { tool: 'Bash', input: { command }, tool_use_id: 'toolu_1', ...(options.agentId ? { agentId: options.agentId } : {}) }
     for (const { hook } of hooks('tool.check', check)) await hook($, check, async () => options.verdict ?? RM_ASK)
   }
   const prompt = {
     tool_name: 'Bash',
-    tool_input: { command: COMMAND, description: 'clean the logs' },
+    tool_input: { command, description: 'clean the logs' },
     permission_mode: options.mode ?? 'bypassPermissions',
     ...(options.agentId ? { agent_id: options.agentId, agent_type: 'general-purpose' } : {}),
   }
@@ -317,18 +320,30 @@ describe('a removal inside a command of several parts', () => {
   // pieces that are each checked alone, and a piece that does not parse reads as the removal check's.
   test('keeps its prompt when a listed part holds a quote, a substitution or a line break', async () => {
     for (const verdict of [parts('rm -rf t/logs/*', 'echo "x, y" > ~/.bashrc'), parts("rm -rf t/*/*", "printf 'a, b'"), parts('rm -rf t/*/*', 'echo $(date)'), parts('rm -rf t/*/*', 'echo `date`'), parts('rm -rf t/*/*', 'cat <<E\nx\nE')]) {
-      expect(removalAskParts(verdict)).toBeNull()
+      expect(removalAskParts(verdict, COMMAND)).toBeNull()
       expect(await removalPrompt({ variable: '1', verdict, partVerdict: perPart })).toEqual(BENEATH)
     }
   })
 
-  // A part holding ", " with none of those characters still splits (`echo {a, b}`), and a piece that does not parse
-  // gets Claude Code's "can't be sure" ask, a removal-check wording. On a part of a list it says nothing of a removal.
+  // A part holding ", " with none of those characters still splits in the list (`echo {a, b}`, `ls a, b`), and each
+  // piece, checked alone, may be allowed: the call's own command holding ", " keeps the prompt before any piece is checked.
+  test('keeps its prompt when the command holds ", ", even when every listed piece is allowed by itself', async () => {
+    for (const [command, verdict] of [
+      ['rm -rf t/logs/*/*; ls a, b', parts('rm -rf t/logs/*/*', 'ls a', 'b')],
+      ['rm -rf t/logs/*/*; echo {a, b}', parts('rm -rf t/logs/*/*', 'echo {a', 'b}')],
+    ] as const) {
+      expect(removalAskParts(verdict, command)).toBeNull()
+      expect(await removalPrompt({ variable: '1', command, verdict, partVerdict: perPart })).toEqual(BENEATH)
+    }
+    // The same list for a command without ", " is answered: only the comma keeps it.
+    expect(await removalPrompt({ variable: '1', command: 'rm -rf t/logs/*/*; ls a; ls b', verdict: parts('rm -rf t/logs/*/*', 'ls a', 'ls b'), partVerdict: perPart })).toEqual(ALLOWED)
+    expect(removalAskParts(parts('rm -rf t/logs/*/*', 'ls a'), undefined), 'no command given').toBeNull()
+  })
+
+  // A piece that does not parse gets Claude Code's "can't be sure" ask, a removal-check wording. On a part of a list it
+  // says nothing of a removal.
   test("keeps its prompt when a part, asked by itself, gets the removal check's \"can't be sure\" ask", async () => {
     const PARSE = { decision: 'ask', reason: "Claude Code can't be sure it read this command the way the shell will, so it can't rule out a dangerous removal. This requires explicit approval." }
-    const verdict = parts('rm -rf t/logs/*/*', 'echo {a', 'b}')
-    expect(removalAskParts(verdict)).toEqual(['rm -rf t/logs/*/*', 'echo {a', 'b}'])
-    expect(await removalPrompt({ variable: '1', verdict, partVerdict: (command) => (command.startsWith('rm') ? perPart(command) : PARSE) })).toEqual(BENEATH)
     expect(await removalPrompt({ variable: '1', verdict: CD_RM, partVerdict: (command) => (command.startsWith('rm') ? PARSE : perPart(command)) })).toEqual(BENEATH)
   })
 
@@ -357,8 +372,8 @@ describe('a removal inside a command of several parts', () => {
     for (const extra of [{ hook: 'PreToolUse' }, { rule: 'Bash(rm *)' }, { plugin: 'safety-net' }, { setting: 'permissions.blockReadsOutsideWorkingDirectories' }]) {
       expect(await removalPrompt({ variable: '1', verdict: { ...CD_RM, ...extra }, partVerdict: perPart })).toEqual(BENEATH)
     }
-    expect(removalAskParts({ decision: 'ask', reason: 'This Bash command contains multiple operations that require approval' })).toBeNull()
-    expect(removalAskParts({ decision: 'deny', reason: CD_RM.reason })).toBeNull()
+    expect(removalAskParts({ decision: 'ask', reason: 'This Bash command contains multiple operations that require approval' }, COMMAND)).toBeNull()
+    expect(removalAskParts({ decision: 'deny', reason: CD_RM.reason }, COMMAND)).toBeNull()
   })
 
   test('changes nothing without the variable, outside bypass mode, or beside a rule or a PermissionRequest hook', async () => {
@@ -487,14 +502,14 @@ describe("a call's verdict is read by its own prompt only", () => {
 
   test('once', () => {
     const asks = new RemovalAsks()
-    asks.note(removalAskKey(undefined, input), RM_ASK)
+    asks.note(removalAskKey(undefined, input), RM_ASK, input.command)
     expect(asks.take(removalAskKey(undefined, input))).toBe(true)
     expect(asks.take(removalAskKey(undefined, input))).toBe(false)
   })
 
   test("in its own loop: a subagent's verdict never answers the main loop's prompt or another subagent's", () => {
     const asks = new RemovalAsks()
-    asks.note(removalAskKey('agent-7', input), RM_ASK)
+    asks.note(removalAskKey('agent-7', input), RM_ASK, input.command)
     expect(asks.take(removalAskKey(undefined, input))).toBe(false)
     expect(asks.take(removalAskKey('agent-8', input)), 'another subagent').toBe(false)
     expect(asks.take(removalAskKey('agent-7', input))).toBe(true)
@@ -503,11 +518,11 @@ describe("a call's verdict is read by its own prompt only", () => {
   test('within a few seconds', () => {
     let now = 0
     const asks = new RemovalAsks(() => now)
-    asks.note(removalAskKey(undefined, input), RM_ASK)
+    asks.note(removalAskKey(undefined, input), RM_ASK, input.command)
     now = REMOVAL_ASK_TTL_MS + 1
     expect(asks.take(removalAskKey(undefined, input))).toBe(false)
     now = 0
-    asks.note(removalAskKey(undefined, input), RM_ASK)
+    asks.note(removalAskKey(undefined, input), RM_ASK, input.command)
     now = REMOVAL_ASK_TTL_MS - 1
     expect(asks.take(removalAskKey(undefined, input))).toBe(true)
   })

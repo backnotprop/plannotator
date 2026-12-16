@@ -1811,7 +1811,7 @@ export function register(on: On) {
   on('tool.check', { tool: SHELL_TOOL }, async ($: Engine, e: any, next: Next) => {
     const verdict = await next(e)
     if (!allowed || typeof e.tool_use_id !== 'string') return verdict
-    removalAsks.note(removalAskKey(e.agentId, e.input), verdict)
+    removalAsks.note(removalAskKey(e.agentId, e.input), verdict, e.input?.command)
     // A permission prompt for this Bash call (terminal-prompts.ts): the verdict is read, never changed.
     const watching = mod
     if (verdict?.decision === 'ask' && watching && !watching.isDisposed && !answeredByUs(e)) await watching.onToolAsked(e.tool_use_id, typeof e.agentId === 'string' ? e.agentId : undefined).catch(() => undefined)
