@@ -12,6 +12,7 @@ import { Tip } from '../components/Tip';
 import { AgentMark, type AgentMarkPicks } from './AgentMark';
 import { GOGGLES_FRAME, GOGGLES_LENSES, GOGGLES_MOUTH } from './goggles';
 import { agentPlaceOf } from './places';
+import { CompactMenuItems } from '../compactMock';
 import { agentFacts, agentHostName, agentRowName, agentsGroups, isCloudAgent, type AgentEntry } from './model';
 import { showInRex, useRexShowNote } from '../data/actions/rexShow';
 import { rexMarkWords, shownMarkOf } from './rexMark';
@@ -301,6 +302,7 @@ const AgentRow = memo(
             Reset name
           </Menu.Item>
         )}
+        <CompactMenuItems sidebar />
         {onShowInRex && (
           <Menu.Item className="ib-pmi" label="Show in Rex" onClick={() => act('rex')} data-agent-action="rex">
             <Icon name="terminal" size={15} />
