@@ -6,14 +6,13 @@ import { commentsEmptyHint } from './commentsEmptyHint';
 import { useFileQuestions } from '../ask/useFileQuestions';
 import {
   formatInboxVideoTime,
-  inboxAttachmentKindLabel,
   inboxVideoMeta,
   readInboxVideoTime,
   type InboxAnnotationRecord,
   type InboxAttachmentState,
   type InboxProjectRepo,
 } from '@plannotator/core/inbox-types';
-import { CodeFileView } from '../lazyParts';
+import { CodeFileView, SheetAttachmentView } from '../lazyParts';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import { ImageResolverContext, type ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
@@ -50,7 +49,7 @@ import {
   compareVideoTimes,
   relocateCodeRange,
 } from '../attachments';
-import { whenTime, formatBytes } from '../format';
+import { whenTime } from '../format';
 export { relocateCodeRange };
 import { useFileRefLinks } from '../mentionLinks';
 import { inboxMarkdownImageBase } from '../images';
@@ -64,6 +63,9 @@ import { FIRST_NOTE, LAST_NOTE, stepAnnouncement, stepIndexOf, stepKeyIntent, ty
 import { Icon } from '../icons';
 import { useHeldWrite } from './heldWrite';
 import { FileName } from './FileName';
+import { DownloadCard } from './DownloadCard';
+import { useSheetAttachment } from './sheetRead';
+import type { SheetViewerHandle } from '@plannotator/ui/components/sheet/SheetViewer';
 import type { RowSave } from '../heldRowComment';
 import { claimedBox, useHeldFileComments } from '../heldFileComment';
 import { useReopenWatch } from './reopenWatch';
@@ -360,6 +362,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const annotating = armed && !props.readOnly;
   const [scope, setScope] = useState<AnnotationScope>('all');
   const viewerRef = useRef<ViewerHandle>(null);
+  /** A spreadsheet's viewer, for the comment being written as the file closes, and a kept one opened again. */
+  const sheetRef = useRef<SheetViewerHandle>(null);
   const [scrollViewport, setScrollViewport] = useState<HTMLDivElement | null>(null);
   const pictures = useCommentPictures(), pagePorts = useAttachmentPagePorts(attachment, props.attachments, props.fromPerson); // `views`: an agent's page acts, and draws its message's pictures
   const suggestion = source.suggestion?.(attachment) ?? null;
@@ -371,6 +375,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     (src) => source.markdownImage?.(src) ?? { kind: 'src', src: /^(https?:|data:|blob:)/i.test(src) ? src : getImageSrc(src, imageBaseDir) },
     [imageBaseDir, source],
   );
+
+  // A spreadsheet reads its bytes from the download route (sheetRead.ts); a refusal is the Download card.
+  const workbook = useSheetAttachment(kind === 'spreadsheet' ? source.downloadUrl(attachment, effectiveVersion) : null, attachment, setError);
 
   const [sectionRef, narrowPane] = useNarrowerThan<HTMLElement>(FOLD_PANEL_BELOW, false);
   useFileFocus(sectionRef, attachment.id, props.focusRequest);
@@ -475,7 +482,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       window.visualViewport?.removeEventListener('resize', remeasure);
     };
   }, [full, attachment.id]);
-  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge;
+  const isDownload = kind === 'pdf' || kind === 'file' || tooLarge || workbook.refusal !== null;
   const annotationVersion = view?.version ?? (effectiveVersion === 'sent' ? attachment.sent_sha256 : 'current');
   // The panel lists the thread's other files too, each under its own name (record 2.4).
   const documents = useMemo(() => {
@@ -814,7 +821,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const bodyRef = useRef<HTMLDivElement>(null);
   /** The controls a drag down fades (the dock, the caption, the size bar, the comment box), found once when it starts. */
   const dismissFades = useRef<HTMLElement[]>([]);
-  const swipeMode = fileSwipeMode(kind, tooLarge);
+  const swipeMode = fileSwipeMode(kind, tooLarge || workbook.refusal !== null);
   // An image (approval "inbox-image-swipe"): a zoomed image or a panorama pans to its edge first, the next image
   // peeks in beside it, and a drag down closes, even with one file.
   const imageEdges = useRef<ImageSwipeEdges | null>(null);
@@ -1703,7 +1710,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const readComposers = (): FileCommentDraft[] => {
     if (readOnlyRef.current) return [];
     const read: FileCommentDraft[] = [];
-    const peek = isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? null);
+    const peek = isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? sheetRef.current?.peekComment() ?? null);
     const box = [...document.querySelectorAll<HTMLTextAreaElement>('[data-comment-popover] textarea')].find((area) => ownsBox(area) && area.value.trim() !== '');
     if (box) {
       const lines = isCodeRef.current ? codeLines.current : null;
@@ -1864,7 +1871,8 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const reopenNow = () => {
     const draft = reopenNext.current;
     // The file's own text, not the last file's (the view is reset just after a step).
-    if (!draft || !view || view.attachment.id !== attachment.id) return;
+    // A spreadsheet has no text view: its viewer says when it is drawn (`onReady`).
+    if (!draft || (kind !== 'spreadsheet' && (!view || view.attachment.id !== attachment.id))) return;
     reopenNext.current = null;
     const { annotation } = draft;
     const key = draftKeyRef.current;
@@ -1877,6 +1885,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       reopening.current = reopening.current.filter((entry) => entry.draft !== draft);
       waiting.current = [...waiting.current, draft];
     };
+    if (kind === 'spreadsheet') {
+      if (!sheetRef.current) return void (reopenNext.current = draft);
+      trackReopen(draft, popoverShown);
+      return void sheetRef.current.reopenComment(annotation, missing);
+    }
+    if (!view) return;
     const range = isCode ? codeRangeOf(annotation) : null;
     if (range) {
       // The lines it was on, where they are now (the file may have changed since): never other code under the words.
@@ -1937,7 +1951,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
     const onInput = (event: Event) => {
       const area = event.target;
       if (!(area instanceof HTMLTextAreaElement) || !area.closest('[data-comment-popover]')) return;
-      live.current = { area, anchor: isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? null) };
+      live.current = { area, anchor: isCodeRef.current ? null : (viewerRef.current?.peekComment?.() ?? sheetRef.current?.peekComment() ?? null) };
     };
     document.addEventListener('input', onInput, true);
     return () => document.removeEventListener('input', onInput, true);
@@ -2542,27 +2556,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               onNotice={props.onToast}
             />
           )}
-          {isDownload && (
-            <div className="ib-docscroll" data-download-card="">
-              <div className="ib-att-t ib-dlcard">
-                <span className="ib-fi">
-                  <Icon name={kind === 'pdf' ? 'doc' : 'cube'} size={18} />
-                </span>
-                <span className="ib-att-text">
-                  <FileName name={attachment.name} className="ib-nm" wrap />
-                  <span className="ib-kd">
-                    {inboxAttachmentKindLabel(attachment.kind, attachment.name, attachment.media_type)}, {formatBytes(attachment.current?.size ?? attachment.size)}. {tooLarge ? 'It is too large to show here; download it to open it.' : 'Plannotator does not show this kind of file; download it to open it.'}
-                  </span>
-                </span>
-                {source.writes && (
-                  <a className="ib-btn ib-pri" href={source.downloadUrl(attachment, effectiveVersion)} download={attachment.name}>
-                    <Icon name="download" size={14} />
-                    Download
-                  </a>
-                )}
-              </div>
-            </div>
+          {workbook.bytes && !workbook.refusal && (
+            // `onReady`: drawn, so a comment kept as the file closed opens on its cells again.
+            <SheetAttachmentView ref={sheetRef} bytes={workbook.bytes} annotations={annotations} selectedId={selectedId} onSelect={setSelectedId} onAdd={save} onRestoreReport={reportUnanchored}
+              readOnly={props.readOnly} onRefused={workbook.refuse} mentionSource={props.mentionSource} allowImages={pictures} draftScope={`${attachment.id}:${draftVersion}`} onReady={() => reopenInViewerRef.current()} />
           )}
+          {isDownload && <DownloadCard attachment={attachment} pdf={kind === 'pdf'} tooLarge={tooLarge} sheetRefusal={workbook.refusal} href={source.writes ? source.downloadUrl(attachment, effectiveVersion) : null} />}
           {view && isCode && (
             <div className="ib-codeview" data-code-view="">
               {/* The code's top row: Copy file first (approval "inbox-copy-file"), then how to comment. */}

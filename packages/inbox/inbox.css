@@ -2637,6 +2637,15 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
    the whole layer above the chrome while it is open, so it still covers the
    toolstrip and the bar like a dialog should. */
 .ib-docscroll, .ib-codeview { isolation: isolate; }
+/* A spreadsheet fills the file area and scrolls inside its own grid (SheetViewer): the column stretches it to the
+   area's width, so the grid starts at its left edge (row numbers and column A), and its tabs stay in view below it. */
+.ib-docscroll.ib-sheetview { overflow: hidden; align-items: stretch; }
+.ib-sheetview > [data-sheet-viewer] { flex: 1 1 0; min-height: 0; min-width: 0; }
+/* The sheet's tabs run along the pane's bottom edge, where a desktop toast sits: while a spreadsheet is open the
+   toast rises above them (a phone's toast keeps its own place). */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .pn-inbox:has([data-sheet-view]) .ib-toast { bottom: 64px; }
+}
 .ib-docscroll:has([data-popout]) { z-index: 7; }
 /* The file area is a stacking context of its own in Side by side too (fold, full screen and phones set their
    own below), so the contents rail (z 20 inside it) stays under the pane's stepping bar and its list. While a

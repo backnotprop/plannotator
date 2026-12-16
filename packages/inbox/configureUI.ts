@@ -6,6 +6,7 @@ import { configurePlannotatorUI } from '@plannotator/ui/configure';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
+import { setSheetParser, sheetParserFromWorker } from '@plannotator/ui/utils/sheet';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
@@ -106,3 +107,6 @@ setExcalidrawDrawing(() => {
   (window as unknown as { EXCALIDRAW_ASSET_PATH?: string }).EXCALIDRAW_ASSET_PATH = '/assets/excalidraw/';
   return import('./excalidrawDrawing').then((mod) => mod.drawExcalidraw);
 });
+// An attached `.xlsx` or `.xlsm` file opens as its sheets (SheetViewer): each file is read in its own worker, loaded
+// only then, stopped when it answers or after ten seconds. Formulas are shown, never run; links are never fetched.
+setSheetParser(() => import('./sheet.worker?worker&inline').then((module) => sheetParserFromWorker(() => new module.default())));

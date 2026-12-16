@@ -77,6 +77,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/question-scenarios.ts',
   'packages/core/review-threads.ts',
   'packages/core/shape.ts',
+  'packages/core/spreadsheet-file.ts',
   'packages/core/text-cut.ts',
   'packages/core/ulid.ts',
   'packages/shared/inbox/devices.ts',

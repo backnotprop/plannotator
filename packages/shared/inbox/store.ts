@@ -175,6 +175,7 @@ import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3T
 import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
 import { DIAGRAM_ANCHOR_EXPECTATION, parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
+import { parseSheetAnchor, SHEET_ANCHOR_EXPECTATION, SHEET_BLOCK_ID } from "@plannotator/core/sheet-anchor";
 import { parseHtmlBlockAnchor } from "@plannotator/core/html-block-anchor";
 import {
   INBOX_ANNOTATION_CURRENT,
@@ -187,7 +188,8 @@ import {
   INBOX_MESSAGE_COMMENT_TEXT_MAX,
   isInboxAnnotationId,
   isInboxAnnotationVersion,
-  isInboxAnnotatableKind,
+  isInboxAnnotatableAttachment,
+  isInboxSpreadsheetAttachment,
   isInboxTimedKind,
   INBOX_VIDEO_BLOCK_ID,
   readInboxAttachmentKind,
@@ -7771,8 +7773,8 @@ export class InboxStore {
   saveAnnotation(input: { attachment_id: string; version: unknown; annotation: unknown }): InboxAnnotationRecord {
     const hit = this.attachment(input.attachment_id);
     if (!hit) throw new InboxError("attachment_not_found", `No attachment ${input.attachment_id}.`);
-    // A PDF and a plain file are downloads: there is nothing in the window to comment on.
-    if (!isInboxAnnotatableKind(hit.attachment.kind)) {
+    // A PDF and a plain file are downloads: there is nothing in the window to comment on (a spreadsheet is shown as its sheets).
+    if (!isInboxAnnotatableAttachment(hit.attachment.kind, hit.attachment.name)) {
       throw new InboxError("annotation_not_allowed", `annotation: ${hit.attachment.name} is offered as a download; it takes no annotations.`, { field: "attachment_id" });
     }
     if (!isInboxAnnotationVersion(input.version)) {
@@ -7795,6 +7797,15 @@ export class InboxStore {
       }
       if (readInboxVideoTime(annotation) === null) {
         throw new InboxError("validation_error", "annotation.inboxVideo.time: the moment in seconds from the start (a number, 0 or more).", { field: "annotation.inboxVideo" });
+      }
+    }
+    // A comment on a spreadsheet is on cells: `blockId: "sheet"` and a `sheetAnchor` naming the sheet and the range.
+    if (isInboxSpreadsheetAttachment(hit.attachment.kind, hit.attachment.name)) {
+      if ((annotation as Record<string, unknown>).blockId !== SHEET_BLOCK_ID) {
+        throw new InboxError("validation_error", `annotation.blockId: "${SHEET_BLOCK_ID}" on a spreadsheet.`, { field: "annotation.blockId" });
+      }
+      if (parseSheetAnchor((annotation as Record<string, unknown>).sheetAnchor) === null) {
+        throw new InboxError("validation_error", `annotation.sheetAnchor: ${SHEET_ANCHOR_EXPECTATION}`, { field: "annotation.sheetAnchor" });
       }
     }
     if (this.closedByArchive(hit.message)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");

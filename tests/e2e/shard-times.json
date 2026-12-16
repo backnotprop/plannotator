@@ -47,6 +47,7 @@
   "inbox-ask-window.spec.ts": 26,
   "inbox-attachment-approval.spec.ts": 4,
   "inbox-attachment-hover.spec.ts": 23,
+  "inbox-attachment-spreadsheet.spec.ts": 8,
   "inbox-attachment-stepping.spec.ts": 13,
   "inbox-attachments-kinds.spec.ts": 19,
   "inbox-attachments.spec.ts": 48,

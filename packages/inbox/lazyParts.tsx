@@ -12,13 +12,14 @@
  * loaded renders at once, never through Suspense.
  */
 
-import { lazy, Suspense, useEffect, useMemo, useState, type ComponentType, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react';
 import { LazyBlockBoundary } from '@plannotator/ui/components/LazyBlockBoundary';
 import { diffDrawReady, diffLanguages, diffReadyNow } from './threadDrawReady';
 import { loadSemDiffAdvert, semDiffAdvertNow } from './semDiffAdvert';
 import { reviewAnalysisRead, reviewAnalysisReadNow } from './reviewAnalysis';
 import { ReviewImagesContext } from './reviewImages';
 import type { CodeFileViewProps } from '@plannotator/ui/components/CodeFilePopout';
+import type SheetAttachmentViewType from './components/SheetAttachment';
 import type { GuideReaderImages } from './guide/types';
 
 type Loaded<P> = { default: ComponentType<P> };
@@ -129,6 +130,24 @@ export function CodeFileView(props: CodeFileViewProps) {
   return (
     <PanePart onFailed={CodeFilePart.retry}>
       <CodeFilePart.Part {...props} />
+    </PanePart>
+  );
+}
+
+// An attached spreadsheet's sheets (components/SheetAttachment.tsx): the viewer and its grid load with the first
+// spreadsheet opened; the workbook reader is a worker of its own (configureUI.ts).
+type SheetAttachmentViewProps = ComponentProps<typeof SheetAttachmentViewType>;
+const SheetViewPart = lazyPart<SheetAttachmentViewProps>(() => import('./components/SheetAttachment'));
+
+/** Starts loading the sheets' chunk (the pane calls it as it fetches a spreadsheet's bytes); a failure is the view's. */
+export const sheetViewReady = (): void => {
+  SheetViewPart.preload().catch(() => {});
+};
+
+export function SheetAttachmentView(props: SheetAttachmentViewProps) {
+  return (
+    <PanePart onFailed={SheetViewPart.retry}>
+      <SheetViewPart.Part {...props} />
     </PanePart>
   );
 }

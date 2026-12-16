@@ -35,6 +35,7 @@
 
 import { diagramRenderKindForPath, isAnnotatableDocPath, isDotenvFileName } from "./annotatable";
 import { CODE_FILE_REGEX } from "./code-file";
+import { isSpreadsheetName } from "./spreadsheet-file";
 import { ulid } from "./inbox-types";
 
 /**
@@ -74,6 +75,19 @@ export function isInboxTimedKind(kind: unknown): boolean {
 export function isInboxAnnotatableKind(kind: unknown): boolean {
   const k = readInboxAttachmentKind(kind);
   return k !== "pdf" && k !== "file";
+}
+
+/**
+ * Whether the person can comment on this attachment: every viewer kind, and a spreadsheet (`.xlsx`, `.xlsm`), which
+ * is stored as a plain `file` but shown as its sheets and commented on by cell (`sheetAnchor`).
+ */
+export function isInboxAnnotatableAttachment(kind: unknown, name: string): boolean {
+  return isInboxAnnotatableKind(kind) || isInboxSpreadsheetAttachment(kind, name);
+}
+
+/** A plain `file` the window shows as a spreadsheet: an `.xlsx` or `.xlsm` name. */
+export function isInboxSpreadsheetAttachment(kind: unknown, name: string): boolean {
+  return readInboxAttachmentKind(kind) === "file" && isSpreadsheetName(name.trim());
 }
 
 /** A root ID names a logical drawing, independently of its current title or filename. */
@@ -431,7 +445,7 @@ const MEDIA_LABELS: Record<string, string> = {
   "audio/webm": "WebM",
 };
 
-/** The kind as a tile names it: "Markdown", "HTML", "PNG image", "PDF", "ZIP file". An unknown kind reads as a file. */
+/** The kind as a tile names it: "Markdown", "HTML", "PNG image", "PDF", "Spreadsheet", "ZIP file". An unknown kind reads as a file. */
 export function inboxAttachmentKindLabel(kind: InboxAttachmentKind | string, name: string, mediaType?: string): string {
   const ext = /\.([A-Za-z0-9]+)$/.exec(name)?.[1];
   switch (readInboxAttachmentKind(kind)) {
@@ -465,6 +479,8 @@ export function inboxAttachmentKindLabel(kind: InboxAttachmentKind | string, nam
     case "pdf":
       return "PDF";
     default:
+      // An `.xlsx` or `.xlsm` file is a spreadsheet wherever it is named: its tile, the Download card, Artifacts.
+      if (isInboxSpreadsheetAttachment(kind, name)) return "Spreadsheet";
       return ext ? `${ext.toUpperCase()} file` : "File";
   }
 }

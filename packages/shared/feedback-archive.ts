@@ -50,6 +50,7 @@ import { join } from "path";
 import { parseDiagramAnchor, type DiagramAnchor } from "@plannotator/core/diagram-anchor";
 import { parseImageRegion, type ImageRegion } from "@plannotator/core/image-region";
 import { parseQuestionAnswer, type QuestionAnswer } from "@plannotator/core/question-block";
+import { parseSheetAnchor, type SheetAnchor } from "@plannotator/core/sheet-anchor";
 import { getPlannotatorDataDir } from "./data-dir";
 import { extractDirName, extractRepoName, sanitizeTag } from "./project";
 
@@ -212,6 +213,10 @@ export interface FeedbackAnnotationRecord {
    *  same `parseImageRegion` the export runs. Additive per the field
    *  contract above; absent for every other annotation kind. */
   imageRegion?: ImageRegion;
+  /** A comment on spreadsheet cells: the sheet, the range, the
+   *  top-left cell's text, its labels and formula, validated by the same
+   *  `parseSheetAnchor` the grid runs. Additive; absent for every other kind. */
+  sheetAnchor?: SheetAnchor;
   /** The reviewer's answer to a `:::question` block (the annotation's
    *  `questionAnswer`): picked choice labels, "Other" or free text, note,
    *  skipped, plus the question's key and prompt. Validated and capped by
@@ -384,6 +389,8 @@ function normalizeAnnotation(raw: unknown): FeedbackAnnotationRecord {
   if (diagramAnchor !== null) record.diagramAnchor = diagramAnchor;
   const imageRegion = a.imageRegion === undefined ? null : parseImageRegion(a.imageRegion);
   if (imageRegion !== null) record.imageRegion = imageRegion;
+  const sheetAnchor = a.sheetAnchor === undefined ? null : parseSheetAnchor(a.sheetAnchor);
+  if (sheetAnchor !== null) record.sheetAnchor = sheetAnchor;
   const questionAnswer = a.questionAnswer === undefined ? null : parseQuestionAnswer(a.questionAnswer);
   if (questionAnswer !== null) record.questionAnswer = questionAnswer;
   if (a.isQuickLabel === true) {

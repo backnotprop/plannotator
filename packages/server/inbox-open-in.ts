@@ -63,7 +63,7 @@ import { readFileCapped } from "@plannotator/shared/repo-file";
 import { sniffImageContentType } from "@plannotator/shared/review-image";
 import { sniffInboxVideo } from "@plannotator/shared/inbox/video";
 import type { FileHandle } from "node:fs/promises";
-import { INBOX_UPLOAD_MAX_BYTES, INBOX_VIEW_MAX_BYTES, inboxAttachmentKind, inboxAttachmentNameRefusal, isInboxAnnotatableKind, isInboxTextKind } from "@plannotator/core/inbox-types";
+import { INBOX_UPLOAD_MAX_BYTES, INBOX_VIEW_MAX_BYTES, inboxAttachmentKind, inboxAttachmentNameRefusal, isInboxAnnotatableAttachment, isInboxTextKind } from "@plannotator/core/inbox-types";
 import { byteRangeResponse, decideByteRange } from "./inbox-byte-range";
 import { INBOX_MESSAGE_IMAGE_CSP } from "@plannotator/shared/inbox/message-images";
 import { isShapeProjectPath } from "@plannotator/core/shape";
@@ -646,7 +646,7 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     }
     const held = attachedTo(scope, file.path);
     if (!held) {
-      if (!isInboxAnnotatableKind(file.kind)) throw new InboxError("annotation_not_allowed", `${body.path} takes no comments here.`, { field: "path" });
+      if (!isInboxAnnotatableAttachment(file.kind, file.path)) throw new InboxError("annotation_not_allowed", `${body.path} takes no comments here.`, { field: "path" });
       if (file.size > INBOX_UPLOAD_MAX_BYTES) throw new InboxError("validation_error", `${body.path} is too large to attach.`, { field: "path" });
     }
     const [recorded] = held ? [null] : await recordInboxAttachments(store.dir, [file.path], { base: dirname(file.path), at: new Date().toISOString() });
