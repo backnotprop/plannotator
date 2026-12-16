@@ -7306,6 +7306,12 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
     --ib-st-ink: linear-gradient(var(--muted-foreground), var(--muted-foreground));
     -webkit-text-fill-color: transparent;
   }
+  /* Full-screen phone dialogs hide the foot. Let the sheet finish fading in before
+     pausing, and resume as it closes. The moving strip inherits the name's state. */
+  :root:has(dialog:is(.ib-sp, .ib-cp)[data-phone][open]) .ib-st-name[data-steps-live],
+  .ib-st-line[data-phone][data-popup-open][data-steps-settled] .ib-st-name[data-steps-live] {
+    animation-play-state: paused;
+  }
   @supports (-webkit-mask-clip: text) {
     .ib-st-name[data-steps-live] { position: relative; }
     .ib-st-name[data-steps-live]::before {

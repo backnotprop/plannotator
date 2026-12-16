@@ -316,6 +316,11 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   await expect.poll(motion).toBe('paused');
   await page.evaluate(() => window.dispatchEvent(new Event('focus')));
   await expect.poll(motion).toBe('running');
+  // A wrapped name just touches the bottom of the visible line, as in a narrow coordinator footer.
+  await name.evaluate((el) => { el.style.translate = '0 100%'; });
+  await expect.poll(motion).toBe('paused');
+  await name.evaluate((el) => { el.style.translate = ''; });
+  await expect.poll(motion).toBe('running');
   await name.evaluate((el) => { el.style.translate = '0 200vh'; });
   await expect.poll(motion).toBe('paused');
   await name.evaluate((el) => { el.style.translate = ''; });
@@ -325,6 +330,21 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
     await expect.poll(motion).toBeUndefined();
   } finally {
     await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
+  // A phone sheet and full-screen Search both cover a name that still intersects the viewport.
+  await page.setViewportSize({ width: 390, height: 844 });
+  try {
+    await button.click();
+    await expect.poll(motion).toBe('paused');
+    await page.locator('[data-steps-close]').click();
+    await expect.poll(motion).toBe('running');
+    await page.keyboard.press('/');
+    await expect(page.locator('dialog.ib-sp[open]')).toBeVisible();
+    await expect.poll(motion).toBe('paused');
+    await page.locator('[data-search-cancel]').click();
+    await expect.poll(motion).toBe('running');
+  } finally {
+    await page.setViewportSize({ width: 1440, height: 900 });
   }
   // Read on Laptop, through the forward: Studio's own Steps switch is off.
   expect(requests).toContain(`GET /api/inbox/m/${laptop.id}/threads/${far.harbor.thread}/steps`);

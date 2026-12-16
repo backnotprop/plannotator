@@ -69,9 +69,11 @@ function watchShimmer(name: HTMLSpanElement | null) {
     name.style.animationPlayState = visible && pageAttentive() ? '' : 'paused';
   };
   const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
-    visible = entries[entries.length - 1]!.isIntersecting;
+    // The name can wrap onto a clipped second line. Touching the edge counts as
+    // intersecting in Chromium, so observe the transition to positive area too.
+    visible = entries[entries.length - 1]!.intersectionRatio > 0;
     sync();
-  });
+  }, { threshold: Number.EPSILON });
   observer?.observe(name);
   window.addEventListener('blur', pause);
   window.addEventListener('focus', sync);
@@ -155,6 +157,7 @@ export function StepsButton({ work, lists, phone, onWaiting, boardCard = null, a
     <Popover.Root
       open={open}
       modal={phone}
+      onOpenChangeComplete={(shown) => trigger.current?.toggleAttribute('data-steps-settled', shown)}
       onOpenChange={(next) => {
         if (next) jumped.current = false;
         setOpen(next);
