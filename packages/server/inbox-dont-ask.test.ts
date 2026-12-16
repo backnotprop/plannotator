@@ -14,6 +14,7 @@ import type { InboxPromptHost, InboxPromptsChange } from "@plannotator/core/inbo
 import { loadConfig, type PlannotatorConfig } from "@plannotator/shared/config";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_ADD_RULE_ALREADY, INBOX_ADD_RULE_NO_SESSION, INBOX_ADD_RULE_NO_SUCH_RULE, INBOX_ADD_RULE_REFUSED } from "@plannotator/shared/inbox/dont-ask";
+import { inboxRuleLongNote } from "@plannotator/shared/inbox/dont-ask";
 import { createInboxDontAsk } from "./inbox-dont-ask";
 import { saveInboxPromptsChange } from "./inbox-prompts";
 
@@ -109,6 +110,25 @@ describe("the tick", () => {
 });
 
 describe("add_rule", () => {
+  const words = ["harbor", "ledger", "copper", "violet", "orange", "marble", "tunnel", "garden", "silver", "pepper", "rocket", "meadow", "canyon", "falcon", "pillar", "lantern", "bucket", "saddle", "walnut", "cobalt", "hammer", "ribbon", "quartz", "beacon"];
+  test("a long rule is saved with a nudge to shorten it; a full list names the two most alike; nothing is dropped", async () => {
+    const long = "When you start agents for drawing or research, always put them on boat by default, because this computer is busy and boat has room.";
+    const w = world({ rules: { shared: "Be brief.\nMerge when green." } });
+    const saved = await w.dontAsk.addByAgent({ rule: long, agent_session: "ses-charlie" });
+    expect(saved.note).toBe(inboxRuleLongNote(long));
+    expect((await w.dontAsk.addByAgent({ rule: "Ship on Fridays.", agent_session: "ses-charlie" })).note ?? null).toBeNull();
+    // Past 25 rules: still saved, and the answer names the pair that could be one.
+    const many = ["harbor", "ledger", "copper", "violet", "orange", "marble", "tunnel", "garden", "silver", "pepper", "rocket", "meadow", "canyon", "falcon", "pillar", "lantern", "bucket", "saddle", "walnut", "cobalt", "hammer", "ribbon", "quartz", "beacon"].map((word) => `Keep ${word} tidy.`);
+    const full = world({ rules: { shared: [...many, "Put drawing agents on boat by default."].join("\n") } });
+    const last = await full.dontAsk.addByAgent({ rule: "Put research agents on boat by default.", agent_session: "ses-charlie" });
+    expect(last.note).toStartWith("Saved. Their rules are more than every agent should carry.");
+    const long2 = world({ rules: { shared: Array.from({ length: 20 }, (_, n) => `${"x".repeat(100)} ${words[n]}.`).join("\n") } });
+    expect((await long2.dontAsk.addByAgent({ rule: "Ship on Fridays.", agent_session: "ses-charlie" })).note).toStartWith("Saved. Their rules are more than every agent should carry.");
+    expect(last.note).toContain('"Put drawing agents on boat by default." and "Put research agents on boat by default.": add_rule');
+    expect(full.memory.config.prompts.inbox.rules).toContain("Keep harbor tidy.");
+    expect(full.memory.config.prompts.inbox.rules).toContain("Put research agents on boat by default.");
+  });
+
   async function asked() {
     const w = world();
     w.pick();

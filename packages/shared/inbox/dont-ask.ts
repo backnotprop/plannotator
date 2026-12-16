@@ -18,7 +18,47 @@ export const INBOX_ADD_RULE_DESCRIPTION =
   "Save one short rule to the person's rules for every agent: what they told you they want from now on, or how they keep deciding the same kind of question. When it came from a pattern you noticed, tell them once that you saved it; they can remove it in Settings.";
 
 /** The `rule` field's description. */
-export const INBOX_ADD_RULE_FIELD = "One line, in your words.";
+export const INBOX_ADD_RULE_FIELD = "One short line, under about 120 characters: the person's intent, no explanation unless it is a real nuance.";
+
+/** A rule longer than this gets a nudge to shorten it (it is saved anyway). */
+export const INBOX_RULE_LONG_CHARS = 120;
+/** Past either, the answer names two rules that could be one (nothing is dropped). */
+export const INBOX_RULES_MAX_CHARS = 2000;
+export const INBOX_RULES_MAX_COUNT = 25;
+
+/** A saved rule over INBOX_RULE_LONG_CHARS. */
+export const inboxRuleLongNote = (rule: string) =>
+  `Saved, but it is long (${rule.length} characters) and every agent reads it. Shorten it to the intent: add_rule { replaces: ${JSON.stringify(rule)}, rule: "<shorter>" }.`;
+
+/** The list past INBOX_RULES_MAX_CHARS or INBOX_RULES_MAX_COUNT, with the two rules most alike. */
+export const inboxRulesFullNote = (pair: readonly [string, string]) =>
+  `Saved. Their rules are more than every agent should carry. Merge two that say much the same, ${JSON.stringify(pair[0])} and ${JSON.stringify(pair[1])}: add_rule { replaces: "<one>", rule: "<both in one line>" }, then remove the other with an empty rule.`;
+
+const ALIKE_SKIP = new Set(["the", "and", "for", "you", "your", "with", "that", "this", "when", "what", "they", "them", "then", "from", "only", "never", "into", "once", "line", "about"]);
+const wordsOf = (rule: string) => new Set(rule.toLowerCase().split(/[^\p{L}\p{N}]+/u).filter((word) => word.length >= 3 && !ALIKE_SKIP.has(word)));
+
+/** The two rules that share the most words (Jaccard); null with fewer than two. */
+export function inboxRulesMostAlike(rules: readonly string[]): [string, string] | null {
+  let best: { pair: [string, string]; score: number } | null = null;
+  const sets = rules.map(wordsOf);
+  for (let i = 0; i < rules.length; i += 1) {
+    for (let j = i + 1; j < rules.length; j += 1) {
+      const a = sets[i]!, b = sets[j]!;
+      const shared = [...a].filter((word) => b.has(word)).length;
+      const score = shared / Math.max(1, a.size + b.size - shared);
+      if (!best || score > best.score) best = { pair: [rules[i]!, rules[j]!], score };
+    }
+  }
+  return best?.pair ?? null;
+}
+
+/** What add_rule adds under "Saved": the list over its limits, else the rule too long, else nothing. */
+export function inboxRuleSavedNote(rule: string, list: readonly string[]): string | null {
+  const chars = list.join("\n").length;
+  const pair = chars > INBOX_RULES_MAX_CHARS || list.length > INBOX_RULES_MAX_COUNT ? inboxRulesMostAlike(list) : null;
+  if (pair) return inboxRulesFullNote(pair);
+  return rule.length > INBOX_RULE_LONG_CHARS ? inboxRuleLongNote(rule) : null;
+}
 
 /** The `reply_to` field's description. */
 export const INBOX_ADD_RULE_REPLY_TO_FIELD = "The id of the person's message it came from (their words or their answers), when it came from the Inbox.";
