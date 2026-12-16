@@ -141,7 +141,8 @@ describe("agents by command, on two linked computers", () => {
       expect(inboxLastSent(there.store.thread(startedId)!.messages)).toBeNull();
       const made = workspaces();
       const again = await command(here, startArgs);
-      expect([again.code, again.json?.replayed, again.json?.thread?.id]).toEqual([0, true, startedId]);
+      expect([again.code, again.json?.thread?.id]).toEqual([0, startedId]);
+      expect(there.store.thread(startedId)!.messages.filter((m) => m.launch)).toHaveLength(1);
       expect(workspaces()).toBe(made);
     }
 
