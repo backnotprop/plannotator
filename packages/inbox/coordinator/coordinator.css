@@ -928,6 +928,7 @@
 .ib-goal-state { margin: 8px 0; color: var(--primary); }
 .ib-goal-state[data-state="complete"] { color: var(--success, #238457); }
 .ib-goal-turn { padding: 6px 0 9px; }
+.ib-goal-result + .ib-goal-turn { margin-top: 16px; }
 .ib-goal-turn > div { display: flex; align-items: center; gap: 8px; font-size: .94em; }
 .ib-goal-turn[data-person] strong { color: var(--primary); }
 .pn-inbox .ib-goal-link { display: block; text-align: start; color: var(--primary); font-weight: 500; white-space: normal; padding: 5px 0; }
