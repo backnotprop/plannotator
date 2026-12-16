@@ -40,7 +40,7 @@ interface ScreenProps {
   open: (thread: string) => void;
 }
 
-type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
+type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeaderKey' | 'speakerNames' | 'tagSeam' | 'onToast' | 'coordinatorChat' | 'showSubagents' | 'filePress' | 'fileHost' | 'fileStacked' | 'run' | 'questionsExtra' | 'onPaneFocus' | 'covered' | 'parked' | 'landing' | 'onLanded' | 'artifacts' | 'onArtifacts' | 'file' | 'onOpenFile' | 'namedFile' | 'onOpenNamedFile' | 'headLine'>;
 
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
 
@@ -58,6 +58,7 @@ const openedHandled = new Map<string, string>();
 
 export interface ChatFileTabs {
   tools?: (node: HTMLDivElement | null) => void;
+  press?: React.RefObject<ThreadPaneProps['filePress'] | null>;
   mount?: (node: HTMLDivElement | null) => void;
   tab: ChatFile | null;
   open: boolean;
@@ -90,6 +91,11 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const fileKey = fileNow ? JSON.stringify(fileNow) : refNow ? `ref:${JSON.stringify(refNow)}` : '';
   const [seenFile, setSeenFile] = useState('');
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
+  const press = useRef<ThreadPaneProps['filePress'] | null>(null);
+  const pressFile = useCallback((name: string, open: () => void) => {
+    if (press.current) press.current(name, open);
+    else open();
+  }, []);
   const [fileHost, setFileHost] = useState<HTMLDivElement | null>(null);
   const [chatFileTab, setChatFileTab] = useState<ChatFileState>(() => previousChatFile(dockOwner));
   const [showWorkers, setShowWorkers] = useState(0);
@@ -280,7 +286,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   };
   const props = { coordinator, thread, phone, open: (id: string) => show({ id }) };
   const chatFile: ChatFileTabs = {
-    mount: setFileHost, tools: setTools,
+    mount: setFileHost, tools: setTools, press,
     tab: chatFileTab.state === 'none' ? null : chatFileTab,
     open: chatFileTab.state === 'open',
     show: () => {
@@ -329,7 +335,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
                 notice, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
                 // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
                 coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
-                fileHost, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
+                fileHost, filePress: narrow || covered ? undefined : pressFile, fileStacked: narrow && pane.props.fileStacked, onPaneFocus: () => { setWorkerFocus(false); setShowSide(false); },
                 questionsExtra,
                 landing: landingAsk ? { messageId: landingAsk, questionKey: null, terms: [] } : pane.props.landing,
                 onLanded: landingAsk ? () => setAskMessage(null) : pane.props.onLanded,
