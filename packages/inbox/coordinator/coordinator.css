@@ -329,6 +329,10 @@
   border-inline-start: 1px solid var(--ib-hair); font-size: var(--ib-fs-13, 13px);
 }
 .ib-co-dock[data-compact] { flex: 1; width: auto; border: 0; }
+/* Threads and an open file each keep their own width (CoordinatorDockEdge.tsx): the panel eases between them. */
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-dock[data-co-ease] { transition: width 200ms cubic-bezier(0.23, 1, 0.32, 1); }
+}
 /* Beside the chat the panel has the Inbox sidebar's resize edge (CoordinatorDockEdge.tsx): the dragged width, never
    leaving the chat less than its 480 px. The edge sits on the panel's left border, its grab area inside the panel. */
 .ib-co-dockedge { position: absolute; top: 0; bottom: 0; left: 0; z-index: 12; display: flex; }
