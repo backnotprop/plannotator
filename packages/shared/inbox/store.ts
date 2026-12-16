@@ -10585,6 +10585,12 @@ export class InboxStore {
     if (!sent) return;
     this.correctionsSent.delete(key);
     const list = this.stepsOf(reply.thread_id, session);
+    if (list) this.acknowledgeStepCorrections(list.id, sent);
+  }
+
+  /** A wake and a tool answer both tell the agent. Only release what those words covered, on the latest list. */
+  acknowledgeStepCorrections(id: string, sent: StepCorrection[]): void {
+    const list = this.stepsById.get(id);
     if (!list) return;
     const history = this.stepHistory(list);
     if (!history.some((c) => sent.includes(c))) return;

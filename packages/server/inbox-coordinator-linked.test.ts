@@ -74,7 +74,8 @@ function lineTo(target: () => string): Line {
       for (const name of ["host", "content-length", "accept-encoding"]) headers.delete(name);
       const body = req.method === "GET" || req.method === "HEAD" ? undefined : await req.arrayBuffer();
       const send = (signal?: AbortSignal) => fetch(`${target()}${url.pathname}${url.search}`, { method: req.method, headers, body, redirect: "manual", signal, decompress: false } as RequestInit);
-      const start = url.pathname.endsWith("/coordinator-linked") && !!body && new TextDecoder().decode(body).includes('"verb":"start"');
+      const command = url.pathname.endsWith("/coordinator-linked") && body ? new TextDecoder().decode(body) : "";
+      const start = command.includes('"verb":"start"');
       if (start && line.start === "lose the answer") {
         await (await send()).arrayBuffer();
         return new Response("", { status: 502 });
@@ -88,8 +89,10 @@ function lineTo(target: () => string): Line {
           };
         });
       }
-      if (line.older && body && new TextDecoder().decode(body).includes('"op":"pass"')) return Response.json({ pass: ((await (await fetch(`${target()}${url.pathname}`, { method: "POST", headers, body })).json()) as Json).pass });
-      if (line.beforeCommand && body && new TextDecoder().decode(body).includes('"op":"command"')) return await fetch(`${target()}${url.pathname}`, { method: "POST", headers, body: JSON.stringify({ op: "nothing it knows" }) });
+      // A named read has no pass. An older Inbox doesn't recognize the steps verb.
+      if (line.older && command.includes('"op":"command"') && command.includes('"verb":"steps"') && !command.includes('"acts":true')) return Response.json({ code: "validation_error", field: "verb" }, { status: 422 });
+      if (line.older && command.includes('"op":"pass"')) return Response.json({ pass: ((await (await fetch(`${target()}${url.pathname}`, { method: "POST", headers, body })).json()) as Json).pass });
+      if (line.beforeCommand && command.includes('"op":"command"')) return await fetch(`${target()}${url.pathname}`, { method: "POST", headers, body: JSON.stringify({ op: "nothing it knows" }) });
       return await send(req.signal).catch(() => new Response("", { status: 502 }));
     },
   });
@@ -515,7 +518,12 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await command(here, list)).json.checklists[0].steps.map((s: Json) => s.status)).toEqual(["done", "done"]);
       expect(words(there)).toBe(before);
       expect((await messages()).some((m) => m.body.includes(why))).toBe(false);
-      // The fake writes the words it received into an existing transcript.
+      // The tool answer explained this correction. The worker can disagree immediately.
+      await update("done");
+      expect((await command(here, list)).text).toContain("[waiting]");
+      const later = "The changelog is public.";
+      expect((await command(here, { ...fix, why: later })).json.changed).toBe(1);
+      // The fake writes the next turn to the transcript. Only the unheard correction belongs there.
       const dir = join(there.w.dataDir, "agents-home", ".claude", "projects", there.project.root.replace(/[^A-Za-z0-9]/g, "-"));
       mkdirSync(dir, { recursive: true });
       const transcript = join(dir, `${worker.agent_session}.jsonl`);
@@ -523,7 +531,8 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await command(here, { verb: "tell", thread, text: "Check again." })).status).toBe(200);
       await waitFor("the next turn", async () => words(there) > before);
       const wake = await waitFor("the worker reads the words", async () => readFileSync(transcript, "utf8"));
-      for (const word of ["Desk", step, why]) expect(wake).toContain(word);
+      for (const word of ["Desk", step, later]) expect(wake).toContain(word);
+      expect(wake).not.toContain(why);
       await update("done");
       expect((await command(here, list)).text).toContain("[waiting]");
       await command(here, { verb: "done", thread });
@@ -531,6 +540,56 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await command(here, { verb: "show", thread })).text).toContain(step);
     }
   }, 120_000);
+
+  test("a finished thread stays readable when an older computer cannot send its steps", async () => {
+    for (const [here, there] of pairs()) {
+      const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Finished", body: "Check." })).json;
+      expect((await command(here, { verb: "done", thread })).status).toBe(200);
+      const line = lines.get(there.id)!;
+      line.older = true;
+      try {
+        const shown = await command(here, { verb: "show", thread });
+        expect(shown.status).toBe(200);
+        expect(shown.json).toMatchObject({ id: thread, state: "done", computer: there.name, steps_unavailable: true });
+        expect(shown.text).toContain(there.name);
+        expect((await command(here, { verb: "steps", thread })).code).toBe("machine_needs_update");
+      } finally {
+        line.older = false;
+      }
+    }
+  }, 60_000);
+
+  test("steps --of reads without a session and credits only an agent's correction, locally and across the link", async () => {
+    for (const [here, there] of pairs()) {
+      const session = "ses-checklist";
+      const { thread } = await agentThread(there, join(there.w.root, "named-list"), session);
+      const step = "Publish";
+      await mcp(there, { agent_session: session, thread_id: thread, steps: [{ step, status: "waiting" }] }, "steps");
+      await command(there, { verb: "adopt", thread });
+      const list = { verb: "steps", thread, of: there.coordinator };
+      const activity = async () => ((await command(there, { verb: "coordinators", of: there.coordinator })).json.activity as Json[]).filter((a) => a.thread === thread);
+      for (const from of [here, there]) {
+        const before = await activity();
+        const fix = { ...list, steps: [step], as: from === here ? "doing" : "done", why: "Release checked." };
+        expect((await command(from, list, "")).status).toBe(200);
+        expect((await command(from, fix, "")).code).toBe("session_unknown");
+        if (from === here) {
+          const line = lines.get(there.id)!;
+          line.older = true;
+          try {
+            expect((await command(from, list, "")).code).toBe("machine_needs_update");
+            expect((await command(from, fix, "ses-helper")).code).toBe("machine_needs_update");
+          } finally {
+            line.older = false;
+          }
+        }
+        expect(await activity()).toEqual(before);
+        expect((await command(from, fix, "ses-helper")).status).toBe(200);
+        expect((await command(from, list, "")).json.checklists[0].steps[0].status).toBe(fix.as);
+        expect((await activity())[0]!.by).toContain(from === here ? here.name : "Claude Code");
+      }
+    }
+  }, 60_000);
 
   test("all checklists have names, ambiguous or missing steps change nothing, and a released thread is off limits", async () => {
     for (const here of all) {
@@ -551,13 +610,14 @@ describe("a coordinator's agents on a linked computer", () => {
       }
       expect((await command(here, fix)).error).toContain("--to");
       expect((await command(here, { ...fix, to: "Claude Code 3" })).status).toBe(422);
-      expect((await command(here, { ...fix, of: here.coordinator }, "ses-first")).code).toBe("only_itself");
       expect((await command(here, { ...fix, steps: ["Read", "Missing"] })).status).toBe(422);
       expect((await command(here, list)).text).not.toContain("[dropped]");
       expect((await command(here, { ...fix, to: "Claude Code 2" })).status).toBe(200);
       expect(await send("ses-second", "Write")).toContain(why);
       expect((await command(here, list)).json.checklists.map((l: Json) => l.steps[0].status).sort()).toEqual(["dropped", "waiting"]);
       expect(await mcp(here, { thread_id: thread, agent_session: "ses-first" }, "read_thread")).toContain(why);
+      await send("ses-second", "Write");
+      expect((await command(here, list)).json.checklists.map((l: Json) => l.steps[0].status)).toEqual(["waiting", "waiting"]);
       const several = await command(here, { ...fix, steps: ["Read", "Write"], as: "doing" });
       expect(several.json.changed).toBe(2);
       expect(several.json.checklists.map((l: Json) => l.steps[1].status)).toEqual(["doing", "doing"]);
@@ -874,11 +934,17 @@ describe("a coordinator's agents on a linked computer", () => {
 
   test("a computer that is away: the start is refused and never happens later", async () => {
     const [here, there] = pairs()[0]!;
+    const { thread } = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Finished before disconnect", body: "Check." })).json;
+    await waitFor("worker's answer", async () => ((await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[]).some((m) => m.author.kind === "agent"));
+    expect((await command(here, { verb: "done", thread })).status).toBe(200);
     const count = there.fake.starts().length;
     await stopInbox(there.w);
     await waitFor("away", async () => !(await online(here, there)));
     const refused = await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Later", body: "Later." });
     expect(refused).toMatchObject({ status: 503, code: "machine_offline" });
+    const shown = await command(here, { verb: "show", thread });
+    expect(shown.json).toMatchObject({ id: thread, state: "done", computer: there.name, away: true, steps_unavailable: true });
+    expect(shown.text).toContain(there.name);
     // Its threads there stay on the list, as they last were, and say so.
     const threads = (await command(here, { verb: "list" })).json.threads as Json[];
     expect(threads.find((t) => t.name === "Cents")).toMatchObject({ computer: there.name, away: true, agent: { host: "claude-code" } });

@@ -171,6 +171,7 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         const saved = steps.length === 0 ? (changed ? "Cleared your steps" : "No steps to clear") : changed ? "Steps saved" : "Steps unchanged";
         const verb = record?.kept ? `${keptWords(record.kept)} ${saved}` : saved;
         const progress = steps.length > 0 ? `: ${stepsProgressText({ steps })}` : "";
+        if (record?.kept) context.store.acknowledgeStepCorrections(record.id, record.kept);
         return okComplete(`${verb} in thread ${threadId}${progress}. Nothing was sent to the person.`, {
           thread_id: threadId,
           changed,

@@ -82,6 +82,20 @@ describe("thread steps", () => {
     expect(write(after, OTHER, "waiting").record?.kept?.[0]?.why).toContain("Wait for Monday.");
   });
 
+  test("a tool answer releases only the explained step, even across a restart", () => {
+    const { store, thread, open } = world();
+    const steps = (upload: string, publish: string) => [{ step: "Upload", status: upload }, { step: "Publish", status: publish }];
+    const list = { agent: AGENT, thread_id: thread };
+    store.setThreadSteps({ ...list, steps: steps("waiting", "waiting") });
+    store.setThreadSteps({ ...list, steps: steps("done", "done"), correction: { by: "Release", why: "Shipped." } });
+    const receipt = store.setThreadSteps({ ...list, steps: steps("waiting", "done") }).record!;
+    expect(receipt.kept?.map((c) => c.step)).toEqual(["Upload"]);
+    store.acknowledgeStepCorrections(receipt.id, receipt.kept!);
+    const next = open().setThreadSteps({ ...list, steps: steps("waiting", "waiting") }).record!;
+    expect(next.steps.map((s) => s.status)).toEqual(["waiting", "done"]);
+    expect(next.kept?.map((c) => c.step)).toEqual(["Publish"]);
+  });
+
   test("a list writes one steps line and moves nothing the person sees: sections, rows, unread, pending replies", () => {
     const { store, thread } = world();
     const person = store.sendMessage({ project_id: store.message(thread)!.project_id, author: { kind: "person" }, body: "Go ahead.", reply_to: thread }).message.id;

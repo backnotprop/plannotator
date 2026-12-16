@@ -619,9 +619,6 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         return { text: (page.ok && !page.first ? shown : [head, ...wrote, settingsText(settings, deps.projects), ...clears, ...shown]).join("\n"), json };
       }
       let entry = liveEntry(c, ask.thread!);
-      const on = entry ? (deps.computerOf?.(entry) ?? null) : null;
-      const away = on?.away ? { away: true } : {};
-      const awayText = on?.away ? `\n${on.name} is away now; this is how it last was.` : "";
       if (!entry) {
         // `show --any`: another thread on this computer, read only.
         const done = ask.verb === "show" ? c.managed.find((m) => m.thread_id === ask.thread && !m.released_at) : undefined;
@@ -630,6 +627,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         if (!done && !deps.thread(ask.thread!)) throw new InboxError("thread_not_found", `${ask.thread} is not a thread on this computer.`);
         entry = done ?? { thread_id: ask.thread!, how: "adopted", from_message_id: null, added_at: new Date(t).toISOString() };
       }
+      const on = deps.computerOf?.(entry);
+      const away = on?.away ? { away: true } : {};
+      const awayText = on?.away ? `\n${on.name} is away now; this is how it last was.` : "";
       const held = read(entry);
       const place = held.owner ? await deps.place?.(entry.thread_id, held.owner) : undefined;
       const one = held.agent ? held : { ...held, agent: place?.agent ?? null };
@@ -651,12 +651,19 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const mine = c.managed.some((m) => m.thread_id === entry.thread_id && !m.released_at);
       // Done threads no longer travel in the watch's readings. Fetch their lists on demand.
       let checklists = deps.checklists?.read(entry.thread_id);
+      let stepsUnavailable = false;
       if (entry.machine && entry.done_at && deps.far) {
-        const result = await linkedSteps(entry, c, {});
-        checklists = (result.json as { checklists: CoordinatorChecklist[] }).checklists;
+        try {
+          const result = await linkedSteps(entry, c, {});
+          checklists = (result.json as { checklists: CoordinatorChecklist[] }).checklists;
+        } catch {
+          // The thread and any last reading still make sense without a fresh checklist.
+          stepsUnavailable = true;
+        }
       }
-      const json = { ...shown, checklists, agent: { name, ...shown.agent }, ...(on ? { computer: on.name } : {}), others, you_run_in, passed_up: passedUpOf(one), ...(mine ? {} : { yours: false }), ...away };
-      return { text: `${showText(json)}${awayText}`, json };
+      const json = { ...shown, checklists, ...(stepsUnavailable ? { steps_unavailable: true } : {}), agent: { name, ...shown.agent }, ...(on ? { computer: on.name } : {}), others, you_run_in, passed_up: passedUpOf(one), ...(mine ? {} : { yours: false }), ...away };
+      const missing = stepsUnavailable && !on?.away ? `\n${on?.name ?? "The linked computer"} did not return current steps.` : "";
+      return { text: `${showText(json)}${awayText}${missing}`, json };
     }
     if (ask.verb === "status") {
       managedEntry(ask.thread!);
@@ -1003,14 +1010,14 @@ const runsWords = (a: { runs_in: string | null; machine: string | null }) => `${
 const cloudText = (cloud: ReturnType<typeof showOf>["cloud"], now = Date.now()): string[] =>
   cloud ? [...cloudFactsLines(cloud, now), ...(cloud.trouble ? [`last trouble: ${ghostQuoted(cloud.trouble.words)} (${ageWords(now - Date.parse(cloud.trouble.at))} ago)`] : [])] : [];
 
-function showText(s: ReturnType<typeof showOf> & { checklists?: CoordinatorChecklist[]; agent: { name: string | null }; others: readonly string[]; passed_up: readonly PassedUpNow[] }): string {
+function showText(s: ReturnType<typeof showOf> & { checklists?: CoordinatorChecklist[]; steps_unavailable?: boolean; agent: { name: string | null }; others: readonly string[]; passed_up: readonly PassedUpNow[] }): string {
   return [
     `${s.id} · ${s.name} · ${s.state}${s.quiet ? " [quiet]" : ""} · ${s.how}`,
     `agent: ${s.agent.name ? `${ghostQuoted(s.agent.name)}, ` : ""}${s.agent.host ?? "not known"}, ${runsWords(s.agent)}, session ${s.agent.session ?? "not known"}, ${s.agent.doing ?? "not known"}${s.agent.blocked_on ? ` on ${s.agent.blocked_on}` : ""}`,
     ...cloudText(s.cloud),
     s.others.length ? `also in it: ${s.others.map(ghostQuoted).join(", ")} (tell --to)` : null,
     s.project ? `project: ${s.project}` : null,
-    s.checklists?.length ? checklistText(s.checklists) : s.steps ? `steps ${s.steps.done}/${s.steps.total}: ${s.steps.list.map((x) => `[${x.state}] ${x.text}`).join("; ")}` : "steps: none",
+    s.checklists?.length ? checklistText(s.checklists) : s.steps ? `steps ${s.steps.done}/${s.steps.total}: ${s.steps.list.map((x) => `[${x.state}] ${x.text}`).join("; ")}` : s.steps_unavailable ? "steps: unavailable" : "steps: none",
     ...s.prs.map((p) => `pr ${p.ref} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}${p.review ? `, review ${p.review}` : ""}${p.merged_at ? `, merged ${p.merged_at}` : ""}, release: none known`),
     ...s.questions.map((q) => `question ${q.id} ${q.state}${q.age ? ` ${q.age}` : ""}: ${q.prompt} (since asked: ${q.since_asked.steps_done} steps done, ${q.since_asked.messages} messages${q.since_asked.prs.length ? `, ${q.since_asked.prs.join(", ")}` : ""})${q.choices.length ? `\n  choices: ${q.choices.map((choice) => `"${choice}"`).join(", ")}${q.recommended ? `; its agent recommends "${q.recommended}"` : ""}` : ""}`),
     ...s.passed_up.map(passedUpLine),
