@@ -314,7 +314,8 @@ test('the current command opens first and updates without scrolling a reader awa
   fake.configure({ steps, hold: true, open: ['writing'] });
   await expect(small.locator('[data-current] .ib-rsl-detail')).toContainText('Last word.');
   await expect(list.locator('li').first()).toContainText('Last word.');
-  await expect.poll(relativeTop).toBeCloseTo(before, 0);
+  // Within a pixel: a half-pixel from rounding is not the reader moved away.
+  await expect.poll(async () => Math.abs((await relativeTop()) - before)).toBeLessThanOrEqual(1);
   expect(await small.evaluate(el => el.scrollTop)).toBe(0);
   await list.evaluate(el => { el.scrollTop = 0; });
   fake.configure({ steps, hold: true, open: ['writing', 'finish'] });
