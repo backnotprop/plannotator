@@ -82,6 +82,8 @@ import {
   type SessionChip,
 } from './model';
 import { EndScreen, agentLabel, chipSend } from './EndScreen';
+import { watchCommentWrites } from '../commentSaves';
+import { carriedComments } from '../coordinator/passedUpComments';
 import { SENT_SHOWN_MS, noteOpenOn, singleOf } from './singleDecision';
 import { skipCloses } from '../data/actions/picks';
 import { newUuid } from '../uuid';
@@ -600,12 +602,18 @@ export function DecisionMode(props: DecisionModeProps) {
       const reply = draft.draft !== null && draft.draft !== undefined;
       // The thread's own row is the fresh count; an older Inbox without it falls back to the list's row.
       const comments = (model.row !== undefined ? model.row?.unsent?.comments : rowsRef.current.get(first.thread.id)?.unsent?.comments) ?? 0;
-      if (reply || comments > 0) {
+      const { thread } = model;
+      const targets = groupSendTargets(thread, first.session.key, only);
+      // The comments on these questions go with their answers, as the thread's Send takes them (passedUpComments.ts);
+      // others waiting in the thread, or a reply's words, send from the thread.
+      const watch = watchCommentWrites();
+      const writes = await watch.settled();
+      watch.stop();
+      const carried = await Promise.all(targets.map((target) => carriedComments(thread, target.message.id, target.questions.map((q) => q.key), writes)));
+      if (reply || comments > carried.reduce((n, c) => n + c.records.length, 0)) {
         setSend(key, { kind: 'draft' });
         return 'draft';
       }
-      const { thread } = model;
-      const targets = groupSendTargets(thread, first.session.key, only);
       if (targets.length === 0) {
         // Sent from the thread meanwhile: nothing left here.
         setSend(key, before.kind === 'sent' ? before : { kind: 'waiting' });
@@ -616,7 +624,7 @@ export function DecisionMode(props: DecisionModeProps) {
       /** Replies held for the linked computer the thread lives on, by outbox key: its chip says so until they land. */
       const held: string[] = [];
       replies = { went: 0, of: targets.length };
-      for (const target of targets) {
+      for (const [at, target] of targets.entries()) {
         const keyId = `${key}\u0002${target.message.id}`;
         const contents: SentContents = { value: target.message.id, answers: answersOf(target) };
         const last = sendContents.current.get(keyId);
@@ -635,6 +643,7 @@ export function DecisionMode(props: DecisionModeProps) {
           ...(target.skip.length > 0 ? { skip: target.skip } : {}),
           // The session's Done and Can't do it waiting in the thread's draft go with its answers, as picks do.
           ...(target.actions.length > 0 ? { actions: target.actions } : {}),
+          ...carried[at]!.input,
         });
         const created = (result.reply as { created_at?: unknown } | null)?.created_at;
         if (typeof created === 'string') sentAt = created;
@@ -1082,7 +1091,7 @@ export function DecisionMode(props: DecisionModeProps) {
       if (q?.state === 'picked' && q.picked_at) return `Picked ${whenTime(q.picked_at)} · in your draft`;
       return null;
     };
-    return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor, threadMessages: held.thread.messages };
+    return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor, threadMessages: held.thread.messages, thread: held.thread };
   };
 
   /** A picture choice's zoom: the viewer over that question's choices, each named by its choice, on the one zoomed. */

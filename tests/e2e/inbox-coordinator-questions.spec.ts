@@ -72,7 +72,7 @@ function machine(name: string): Machine {
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   markTourDecided(dataDir);
   const config = join(dataDir, 'config.json');
-  writeFileSync(config, JSON.stringify({ ...(existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : {}), inboxLaunch: { enabled: true } }));
+  writeFileSync(config, JSON.stringify({ ...(existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : {}), inboxLaunch: { enabled: true }, theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14 }));
   return {
     name, root, dataDir, fake, id: '', url: '',
     env: {
@@ -625,7 +625,12 @@ test('a passed-up card brings the pictures and the page its message shows above 
 /** Drag over `words` on a passed-up card with the real mouse: the selection bar opens over them. */
 async function selectOnCard(page: Page, a: Asked, words: string): Promise<void> {
   await card(page, a).scrollIntoViewIfNeeded();
-  const box = await card(page, a).evaluate((root, needle) => {
+  await selectIn(page, card(page, a), words);
+}
+
+/** Drag over `words` inside `within` with the real mouse. */
+async function selectIn(page: Page, within: Locator, words: string): Promise<void> {
+  const box = await within.evaluate((root, needle) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const at = node.textContent?.indexOf(needle) ?? -1;
@@ -926,6 +931,88 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await expect(send).toBeEnabled();
       await send.click();
       await expect.poll(async () => JSON.stringify(await questionOf(pick)), { timeout: 20_000 }).toMatch(/(?=.*"state":"sent")(?=.*the support team)/);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+// The person, 2026-12-16: "I cannot select and annotate them ... Why can't I select and annotate like the existing
+// production components we have elsewhere?" A question's words and its choices' words take comments wherever its card
+// is: in its thread, in Decide and on a passed-up card in a coordinator's chat. The comment goes with that place's Send.
+for (const from of ['laptop', 'studio'] as const) {
+  test(`12. selecting a question's words opens the selection bar, and the comment goes with the Send, on ${from}: thread, Decide, passed-up card`, async ({ browser }) => {
+    const r = await round([]);
+    const home = from === 'studio' ? studio : laptop;
+    const ask = async (name: string) => {
+      const m = await say(`ses-select-${name}-${from}`, `Spring banner, ${name}, ${from}`, question('Put the banner over the shop header this Friday?', 'Yes, this Friday', 'Wait for the newsletter'));
+      await r.verb({ verb: 'adopt', thread: m.thread_id });
+      await r.verb({ verb: 'pass-up', item: `${m.message_id}/${m.questions![0]!.key}` });
+      return { m, a: { thread: m.thread_id, message: m.message_id, key: m.questions![0]!.key, prompt: '' } as Asked };
+    };
+    const places = [await ask('thread'), await ask('decide'), await ask('chat')];
+    const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+    await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    const bar = page.locator('.annotation-toolbar');
+    const comment = async (within: Locator, words: string, text: string, name: string) => {
+      await selectIn(page, within, words);
+      await expect(bar, `the selection bar over "${words}"`).toBeVisible({ timeout: 10_000 });
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(shots, `12-${name}-${from}.png`) });
+      await bar.getByRole('button', { name: 'Comment' }).click();
+      await page.locator('[data-comment-popover] textarea').last().fill(text);
+      await page.locator('[data-comment-popover] textarea').last().press('ControlOrMeta+Enter');
+      await expect(page.locator('[data-comment-popover]')).toHaveCount(0);
+    };
+    const replyOf = async (thread: string) => (await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${thread}`)).thread.messages.filter((m) => m.author.kind === 'person').map((m) => m.body).join('\n');
+    const pick = (within: Locator) => within.locator('label[data-question-option]', { hasText: 'Yes, this Friday' }).click();
+    mkdirSync(shots, { recursive: true });
+    try {
+      // 1. In its thread.
+      const [t, d, c] = places as [typeof places[number], typeof places[number], typeof places[number]];
+      await open(page, home, t.m.thread_id);
+      await page.mouse.move(950, 500, { steps: 4 });
+      const inThread = page.locator(`section.ib-pane [data-message-id="${t.m.message_id}"] fieldset[data-question-key]`).first();
+      await comment(inThread, 'shop header', 'Only on the home page.', 'thread');
+      await selectIn(page, inThread, 'newsletter');
+      await expect(bar, 'the bar over a choice').toBeVisible();
+      await page.keyboard.press('Escape');
+      await pick(inThread);
+      await page.locator('section.ib-pane .ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+      await expect.poll(() => replyOf(t.a.thread), { timeout: 20_000 }).toContain('Only on the home page.');
+
+      // 2. In Decide, opened from its thread.
+      await open(page, home, d.m.thread_id);
+      await page.mouse.move(950, 500, { steps: 4 });
+      await page.locator('section.ib-pane [data-open-questions]').click();
+      await page.locator('[data-thread-decide]').click();
+      const inDecide = page.locator('[data-decision-mode] [data-decision-card]');
+      await expect(inDecide).toBeVisible({ timeout: 15_000 });
+      await comment(inDecide, 'shop header', 'Only on the home page, Decide.', 'decide');
+      await selectIn(page, inDecide, 'newsletter');
+      await expect(bar, 'the bar over a choice in Decide').toBeVisible();
+      await page.keyboard.press('Escape');
+      await inDecide.getByRole('button', { name: 'Add note' }).click();
+      await pick(inDecide);
+      await page.locator('[data-decision-mode] [data-decision-send]').click();
+      await expect.poll(() => replyOf(d.a.thread), { timeout: 20_000 }).toContain('Only on the home page, Decide.');
+
+      // 3. On its passed-up card in the coordinator's chat.
+      await open(page, home, r.chat);
+      await page.mouse.move(950, 500, { steps: 4 });
+      const inChat = card(page, c.a);
+      await expect(inChat.locator('fieldset[data-question-key]')).toBeVisible({ timeout: 20_000 });
+      await inChat.scrollIntoViewIfNeeded();
+      await comment(inChat.locator('fieldset[data-question-key]'), 'shop header', 'Only on the home page, chat.', 'chat');
+      await selectIn(page, inChat.locator('fieldset[data-question-key]'), 'newsletter');
+      await expect(bar, 'the bar over a choice on the card').toBeVisible();
+      await page.keyboard.press('Escape');
+      await pick(inChat);
+      await inChat.locator('[data-co-passed-up-send]').click();
+      await expect.poll(() => replyOf(c.a.thread), { timeout: 20_000 }).toContain('Only on the home page, chat.');
       expect(errors).toEqual([]);
     } finally {
       await context.close();
