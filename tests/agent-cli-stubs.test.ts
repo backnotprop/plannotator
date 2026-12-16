@@ -138,6 +138,7 @@ describe("a bun test's child PATH (tests/helpers/agent-cli-guard.ts)", () => {
  */
 const OWN_FAKES = new Set([
   "inbox-first-run.spec.ts",
+  "inbox-codex-reachable-machines.spec.ts",
   "inbox-tailnet-owner.spec.ts",
   "inbox.spec.ts",
   "voice-inbox.ts",

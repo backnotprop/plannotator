@@ -4,6 +4,7 @@ import { Readable } from "node:stream";
 
 import { isAIEndpointPath } from "../generated/ai/endpoints.ts";
 import { resolveCommandFromWhichOutput } from "../generated/ai/providers/command-path.ts";
+import { findCodexCli } from "../generated/codex-cli.ts";
 import type { SessionBridge } from "../generated/ai/session-bridge.ts";
 import type { PullSessionBridgeConfig } from "../generated/ai/session-bridge-pull.ts";
 import { isLoopbackHostHeader } from "../generated/loopback-host.ts";
@@ -101,7 +102,8 @@ export async function createPiAIRuntime(options: CreatePiAIRuntimeOptions = {}):
 
 			try {
 				await import("../generated/ai/providers/codex-app-server.ts");
-				const codexPath = whichCmd("codex");
+				// On PATH, else the ChatGPT or Codex app's own CLI (its `app-server` is what those apps run).
+				const codexPath = findCodexCli(whichCmd("codex"));
 				if (codexPath) {
 					const provider = await ai.createProvider({
 						type: "codex-sdk",
