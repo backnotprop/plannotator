@@ -82,7 +82,7 @@ test('compact mock pictures', async ({ browser }) => {
   await claude.send({ project_path: harbor, subject: 'Berth schedule import', body: 'Started on the berth schedule import. The old CSV has three date formats; I am reading all three.' });
   const first = await claude.send({ project_path: harbor, subject: 'Webhook retries back off', body: 'Moved the webhook retries onto the queue, with backoff from 2 s up to 5 min.\n\nBob Tully\'s load test passes at 400 requests a second. Next: the dead-letter view.' }, { wakes: true });
   const thread = first.thread_id as string;
-  await claude.send({ project_path: harbor, thread, body: 'The dead-letter view is in: each failed delivery with its last error and a **Replay** button. Charlie Dunn wanted replays capped at 50 a minute, so they are.\n\nWorking on the alert when the dead-letter count passes 100.' }, { wakes: true });
+  await claude.send({ project_path: harbor, reply_to: first.message_id as string, body: 'The dead-letter view is in: each failed delivery with its last error and a **Replay** button. Charlie Dunn wanted replays capped at 50 a minute, so they are.\n\nWorking on the alert when the dead-letter count passes 100.' }, { wakes: true });
 
   const at = `${url}#thread=${thread}`;
   const idle = { state: 'idle', pct: 87, agent: 'Claude Code' };
