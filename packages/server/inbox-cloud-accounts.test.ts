@@ -123,6 +123,7 @@ test("no included starts left is not no starts: the price of the next one, and a
   const paid = await room({ nextStartDollars: 0.03 });
   expect(paid).toContain("the included starts are used up and each further one costs $0.03; start agents there first");
   expect(paid).not.toContain("0 included");
+  expect(await room({ nextStartDollars: 0.004 })).toContain("each further one costs less than $0.01");
   for (const refused of [{ nextStartDollars: null }, { canStart: false, nextStartDollars: null }, { canStart: false }]) {
     expect(await room(refused)).toBe("boat (stand-in): 3 of 100 machines running, boat starts no more machines for now; start agents elsewhere until it does.");
   }
