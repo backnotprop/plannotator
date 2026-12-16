@@ -691,7 +691,7 @@ test('the coordinator opens a picture by its path: on a computer its tab opens a
     await page.goto(`${url}#thread=${chat}`);
     await expect(dock(page)).toBeVisible({ timeout: 30_000 });
     // The person is in the chat: the agent's open does not take their focus.
-    const here = chatPane(page).getByRole('button', { name: 'Recap' });
+    const here = chatPane(page).getByRole('textbox').first();
     await here.focus();
     const answer = await coordinator({ verb: 'open', path: join(folder, 'design', 'hero.png') });
     expect(answer.text).toMatch(/^Opened hero\.png in the tabs beside your chat\./);
