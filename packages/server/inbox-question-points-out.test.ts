@@ -18,7 +18,7 @@ test("the real cases: a question that points at what stands above or below it", 
   expect(words(SHOTS + ask("Is this how a coordinator should start?", "A yes means I finish it like these pictures, on the phone too."))).toEqual(["Is this how a coordinator should start?"]);
   expect(words(SHOTS + ask("Build the new start?", "A yes means I finish it like these pictures."))).toEqual(["like these pictures"]);
   expect(words(SHOTS + ask("Ship the steps panel?", "The panel opens as shown above."))).toEqual(["shown above"]);
-  expect(words(ask("Keep the new card?", "It reads as in the second screenshot.") + "\n\n" + SHOTS)).toEqual(["in the second screenshot"]);
+  expect(words(ask("Keep the new card?", "It reads as in the second screenshot.") + "\n\n" + SHOTS)).toEqual(["as in the second screenshot"]);
   // A film or a page is a thing to look at too.
   expect(words("The film: [checklist](checklist-review.mp4)\n\n" + ask("Does this look the same to you?"))).toEqual(["Does this look the same to you?"]);
   expect(words("[Click through it](First-message.html)\n\n" + ask("Finish it like this?"))).toEqual(["like this"]);
