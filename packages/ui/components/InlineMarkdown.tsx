@@ -1062,10 +1062,8 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // Bold + italic: ***text***. Asterisk emphasis opens only before a
-    // non-space and closes only after one, as on GitHub, so globs
-    // (`*.log and *.tmp`, `build/*`) and products (`a * b`) stay literal.
-    match = scan.asteriskEmphasis(at, 3);
+    // Bold + italic: ***text***
+    match = remaining.match(/^\*\*\*([\s\S]+?)\*\*\*/);
     if (match) {
       parts.push(
         <strong key={key++} className="font-semibold">
@@ -1089,8 +1087,8 @@ export const InlineMarkdown: React.FC<{
       continue;
     }
 
-    // Bold: **text**, across hard line breaks too
-    match = scan.asteriskEmphasis(at, 2);
+    // Bold: **text** ([\s\S]+? allows matching across hard line breaks)
+    match = remaining.match(/^\*\*([\s\S]+?)\*\*/);
     if (match) {
       parts.push(
         <strong key={key++} className="font-semibold">
@@ -1113,7 +1111,7 @@ export const InlineMarkdown: React.FC<{
     }
 
     // Italic: *text* or _text_ (avoid intraword underscores)
-    match = scan.asteriskEmphasis(at, 1);
+    match = remaining.match(/^\*([\s\S]+?)\*/);
     if (match) {
       parts.push(
         <em key={key++}>
