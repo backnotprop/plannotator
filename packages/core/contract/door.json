@@ -1396,6 +1396,56 @@
       "relay": true
     },
     {
+      "name": "GET looks",
+      "method": "GET",
+      "path": "looks",
+      "params": [],
+      "call": "getLooks",
+      "window": "/api/inbox/looks",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST looks",
+      "method": "POST",
+      "path": "looks",
+      "params": [],
+      "call": "postLooks",
+      "window": "/api/inbox/looks",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST messages/:id/look",
+      "method": "POST",
+      "path": "messages/{message}/look",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageLook",
+      "window": "/api/inbox/messages/{message}/look",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/action",
       "method": "POST",
       "path": "messages/{message}/action",
@@ -2832,6 +2882,42 @@
       "kind": "read",
       "write": null,
       "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET threads/:id/subagents",
+      "method": "GET",
+      "path": "threads/{thread}/subagents",
+      "params": [
+        "thread"
+      ],
+      "call": "getThreadSubagents",
+      "window": "/api/inbox/threads/{thread}/subagents",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST threads/:id/subagents/stop",
+      "method": "POST",
+      "path": "threads/{thread}/subagents/stop",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadSubagentsStop",
+      "window": "/api/inbox/threads/{thread}/subagents/stop",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
       "answer": "json",
       "range": false,
       "relay": true

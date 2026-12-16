@@ -300,6 +300,40 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
   }, 60_000);
 
+  test("a coordinator looks up how an agent on boat is, here and from a linked computer, and boat is asked nothing for it", async () => {
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Say how you are FACTS1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, "FACTS1");
+    await waitFor("it may sleep", () => boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine)!.ttlSeconds === 600, 10_000);
+    const coordinatorOn = async (m: Machine) => {
+      const session = `ses-facts-${m.name}`;
+      const folder = m.server.store.ensureProject({ name: `facts-${m.name}`, root: m.data });
+      await fetch(`${at(m)}${INBOX_BRIDGE_POLL_PATH}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${m.server.token}` }, body: JSON.stringify({ session, host: "claude-code", project_path: m.data, waitMs: 0 }) });
+      const { message: chat } = m.server.store.startPersonThread({ project_id: folder.id, body: "Watch them.", to: { host: "claude-code", session }, idempotency_key: `facts-${m.name}` });
+      expect((await windowPost(m, "/api/inbox/coordinators", { thread_id: chat.id, name: `Facts ${m.name}` })).status).toBe(200);
+      return async (body: Json) => {
+        const res = await fetch(`${at(m)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session }, ...body }) });
+        return { status: res.status, ...((await res.json()) as { text: string; json: Json }) };
+      };
+    };
+    const [here, there] = [await coordinatorOn(studio), await coordinatorOn(laptop)];
+    await waitFor("Laptop knows the thread", async () => (await there({ verb: "follow", threads: [thread_id] })).status === 200, 20_000);
+    const calls = boat.calls.length;
+    for (const show of [() => here({ verb: "show", thread: thread_id, any: true }), () => there({ verb: "show", thread: thread_id })]) {
+      const shown = await waitFor("its state", async () => {
+        const one = await show();
+        return one.status === 200 && one.json.cloud ? one : null;
+      }, 20_000);
+      expect(shown.json.cloud).toMatchObject({ machine: { state: "awake" }, conversation: { tokens: 68_000, window: 272_000 } });
+      expect(shown.text).toContain("conversation: 25% full, 68,000 of 272,000 tokens");
+      expect(shown.text).toContain("machine: awake");
+    }
+    expect(boat.calls.length).toBe(calls);
+    // The window's own list says how full it is, as of an agent here.
+    const agent = ((await getJson(studio, "/api/inbox/threads")).agents as Json[]).flatMap((g) => g.agents as Json[]).find((a) => a.launch?.thread_id === thread_id);
+    expect(agent?.context).toBe(25);
+  }, 90_000);
+
   test("Try again after a failed start goes to boat again", async () => {
     // Codex isn't there on the machine either: the start fails, and its line offers Try again.
     fake.set({ gone: true });

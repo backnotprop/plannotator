@@ -14,6 +14,7 @@
  * Browser-safe and dependency-free apart from core's own question model.
  */
 
+import type { InboxLooked, InboxLookMark } from "./inbox-looks";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewResolved } from "./review-threads";
 import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
@@ -755,6 +756,10 @@ export interface InboxMessage {
    * drops its entry. Absent on every other message and on older records. Additive.
    */
   removed?: InboxRemoval[] | null;
+  /** On an agent's message: what it shows is what the person gets (send_message's `look`; inbox-looks.ts). Additive. */
+  look?: InboxLookMark;
+  /** On that message: the person said it looks good (Review). Null once taken back. Additive. */
+  looked?: InboxLooked | null;
   /** On a root: each finished move of one of the thread's agents to boat or back (`InboxAgentMove`). Additive. */
   moves?: InboxAgentMove[] | null;
   /** The sender's idempotency key, when one was given. */
@@ -1277,6 +1282,11 @@ export interface InboxMessage {
    * never see it (they read the body).
    */
   skill_reaction?: InboxSkillReaction;
+  /**
+   * On a person's reply written to one subagent of the session it goes to (experimental switch `subagents`,
+   * inbox-subagents.md): the session's connection hands it to that subagent alone.
+   */
+  for_subagent?: { id: string; name: string };
   /**
    * "Sent from the page" (experimental `views`, #4904): the person's actions in the page of the agent message this
    * row answers (`reply_to`), in order, each the page's envelope (core artifact-action.ts) with when it came and the
@@ -4735,8 +4745,12 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * A window offers Side on a linked machine's thread only with it.
  * `super`: its door answers its super threads while its switch is on (`super…`, server inbox-super-door.ts), for the
  * sidebar group's merged read (inbox-super-machines.ts).
+ * `subagents`: its door answers a linked machine's window a thread's Claude Code subagents (`threads/:id/subagents`),
+ * and its stream says `subagents` when a thread's moved (docs/agent-guides/inbox-subagents.md). While its own switch is
+ * off the door answers 404 and nothing is said.
+ * `looks`: its door answers Review's items and takes Looks good on them (server inbox-looks.ts, docs/agent-guides/inbox-review.md).
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";
@@ -4746,6 +4760,8 @@ export const INBOX_RULES_MARK: InboxLinkedMark = "rules";
 export const INBOX_RUN_STEPS_MARK: InboxLinkedMark = "run-steps";
 /** The mark of an Inbox whose door serves a linked machine's window the side chat of its threads (`side-chat` above). */
 export const INBOX_SIDE_CHAT_MARK: InboxLinkedMark = "side-chat";
+/** The mark of an Inbox whose door serves a linked machine's window a thread's subagents (`subagents` above). */
+export const INBOX_SUBAGENTS_MARK: InboxLinkedMark = "subagents";
 /** Whether a linked machine's list marks say it takes `mark` (none known: it does not). */
 export const inboxMarksHave = (marks: readonly string[] | null | undefined, mark: InboxLinkedMark): boolean => marks?.includes(mark) === true;
 
@@ -4922,6 +4938,21 @@ export interface InboxComposeProject {
 }
 
 /**
+ * What is known of an agent in the cloud from messages that came anyway; nobody was asked for it
+ * (packages/server/inbox-cloud-facts.ts).
+ */
+export interface InboxCloudFacts {
+  /** Its machine. `reckoned`: asleep by the clock, as the time it stays up was over; boat doesn't say when it happens. */
+  machine?: { state: "awake" | "asleep" | "waking" | "gone"; since: string; reckoned?: true };
+  /** How much its conversation holds, and how much it can (null: not said), as of `at`. */
+  conversation?: { tokens: number; window: number | null; at: string };
+  /** Its commits that came into the person's folder. */
+  work?: { commits: number; last_at: string };
+  /** Work of its that is not there: still on its machine, waiting to go into the folder, or kept beside the person's own. */
+  not_here?: ("machine" | "waits" | "beside")[];
+}
+
+/**
  * One agent of a machine, as the list model names it for the sidebar's Agents section (`GET /api/inbox/threads`'
  * `agents`; packages/server/inbox-agents-list.ts) and the list's Agents view. An agent is a live session, a session
  * that owns a thread waiting on the person (ended or not), a session that ended in the last seven days
@@ -4992,6 +5023,8 @@ export interface InboxAgent {
    * machine's own place in the machine graph. `machine`: boat's id for it; null while it is being made. Additive.
    */
   boat?: { machine: string | null };
+  /** What is known of it in the cloud without asking it (`InboxCloudFacts`). On a coordinator's and a linked machine's reads of one thread only. Additive. */
+  cloud?: InboxCloudFacts;
   /** Moved to the person's boat account, or on its way there or back (`InboxAgentMoved`). Absent: here. Additive. */
   moved?: InboxAgentMoved;
   /**

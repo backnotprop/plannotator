@@ -50,7 +50,7 @@ import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type 
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorLimitNews } from "@plannotator/shared/inbox/coordinator-limits";
-import { coordinatorItemSettled, coordinatorItemsOf } from "@plannotator/shared/inbox/coordinator-item-read";
+import { coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
@@ -92,6 +92,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   ownStop?: (threadId: string) => boolean;
   /** A thread on a linked computer: when this one heard of something dated `at` there (inbox-coordinator-linked.ts). Null: its own date. */
   heardAt?: (threadId: string, at: number) => number | null;
+  /** The subagents of the thread's agent that ended lately, here or on its linked computer (inbox-subagent-ends.ts). Absent: none. */
+  subagentEnds?: (threadId: string) => readonly CoordinatorSubagentEnd[];
   /** The person took the thread over with a session of their own (`launch.rootRun(…).taken_over`). */
   takenOver: (threadId: string) => boolean;
   /** The session that owns a thread now (`store.threadOwner`). */
@@ -700,7 +702,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const from = follows.get(id);
       if (from === undefined && deps.takenOver(id)) continue;
       if (from === undefined && (upgraded || !wasOf(c, t))) past.add(id);
-      found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message) }));
+      found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message), subagentEnds: deps.subagentEnds?.(id) }));
     }
     items.add(c.id, found, (item) => (item.at <= (follows.get(item.thread) ?? 0) ? "handled" : !past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
     const limits = coordinatorLimitNews(threads.filter((t) => !follows.has(t.entry.thread_id) && !deps.takenOver(t.entry.thread_id)), items.find(c.id, { kind: "limit" }), at, { told: (item) => item.state !== "new" || item.n <= items.known(c.id), nameOf: deps.machineName });

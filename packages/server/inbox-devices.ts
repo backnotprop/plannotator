@@ -371,6 +371,10 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // `to`: Send to another session (7.41), a person message no session took yet. `ack`: 👍 Looks good and its Undo (7.56).
   // `reask`: Re-ask, the agent asks its open questions again in one message (7.61).
   { method: "POST", route: /^messages\/([^/]+)\/(picks|reply|resolve|to|ack|send-now|take-back|reask|reopen)$/, window: (m) => `/api/inbox/messages/${m[1]}/${m[2]}` },
+  // Review (mark `looks`, inbox-looks.ts): the items here, and the person's Looks good on one or on all of them.
+  { method: "GET", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
+  { method: "POST", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
+  { method: "POST", route: /^messages\/([^/]+)\/look$/, window: (m) => `/api/inbox/messages/${m[1]}/look`, machineOnly: true },
   // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): a linked machine's window
   // records it on this Inbox's thread. Phones draw no html blocks yet.
   { method: "POST", route: /^messages\/([^/]+)\/action$/, window: (m) => `/api/inbox/messages/${m[1]}/action`, machineOnly: true },
@@ -501,6 +505,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // Inbox's stream to it carries their steps alone (a read: in memory, the whole set each time, never logged).
   { method: "GET", route: /^launch\/steps-watch$/, window: () => "/api/inbox/launch/steps-watch", machineOnly: true },
   { method: "GET", route: /^launch\/([^/]+)\/steps$/, window: (m) => `/api/inbox/launch/${m[1]}/steps`, machineOnly: true },
+  // A thread's Claude Code subagents for a linked machine's window (mark `subagents`, inbox-subagents.md), and its Stop. Writing to one is a reply.
+  { method: "GET", route: /^threads\/([^/]+)\/subagents$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents`, machineOnly: true },
+  { method: "POST", route: /^threads\/([^/]+)\/subagents\/stop$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents/stop`, machineOnly: true },
   // A thread's side chat for a linked machine's window (mark `side-chat`, inbox-machine-ask.ts): the chats, a thread's
   // chat, a question, what was seen, Stop, and Ask AI's session routes, whose answer streams. `live`: never recorded.
   { method: "GET", route: /^ask$/, window: () => "/api/inbox/ask", machineOnly: true },

@@ -155,3 +155,11 @@ test("an Inbox that stopped while a question waited rings for it when it starts 
 test("the environment can only shorten the minute", () => {
   expect([undefined, "0", "500", "999999999", "soon"].map((value) => inboxAlertHoldMs({ PLANNOTATOR_INBOX_ALERT_HOLD_MS: value }))).toEqual([MINUTE, 0, 500, MINUTE, MINUTE]);
 });
+
+// What regresses: tests that start their Inbox with their own environment wait a minute for a row; or a real Inbox with a
+// relay of its own on this computer loses the hold.
+test("an Inbox on the tests' closed relay holds nothing unless told to; any other holds the minute, a relay on this computer included", () => {
+  const hold = (PLANNOTATOR_RELAY_URL?: string, PLANNOTATOR_INBOX_ALERT_HOLD_MS?: string) => inboxAlertHoldMs({ PLANNOTATOR_RELAY_URL, PLANNOTATOR_INBOX_ALERT_HOLD_MS });
+  expect([hold("http://127.0.0.1:9"), hold("http://127.0.0.1:9", "500")]).toEqual([0, 500]);
+  expect([hold(), hold("https://relay.plannotator.ai"), hold("http://127.0.0.1:8787"), hold("http://localhost:9000")]).toEqual([MINUTE, MINUTE, MINUTE, MINUTE]);
+});

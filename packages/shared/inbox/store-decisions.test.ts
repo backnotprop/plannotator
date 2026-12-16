@@ -152,6 +152,14 @@ describe("openDecisions", () => {
     expect(store.questionsOf(m.id)[0]!.state).toBe("picked");
   });
 
+  test("a staged action still needs Send, even after Decide reloads", () => {
+    const { store, project } = open();
+    const m = store.sendMessage({ project_id: project.id, author: AGENTS[0]!, body: block("Approve the deploy", [], "action") }).message;
+    const key = store.questionsOf(m.id)[0]!.key;
+    store.markAction(m.id, key, { outcome: "done", staged: true });
+    expect(store.openDecisions().map(d => d.id)).toEqual([`${m.id}/${key}`]);
+  });
+
   test("lists action items, and the message's files as references", () => {
     const { store, project } = open();
     const m = store.sendMessage({ project_id: project.id, author: AGENTS[0]!, body: `Before.\n\n${block("Approve the 2FA prompt", ["Where: https://example.com"], "action")}` }).message;

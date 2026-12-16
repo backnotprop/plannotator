@@ -11,7 +11,7 @@
 import { useDiagramQuestionRoutes } from '../ask/DiagramThreadScope';
 import { diagramPartActions } from '../ask/diagramPartActions';
 import { useSideButton } from '../ask/sideButton';
-import { FileTools } from '../coordinator/fileTools';
+import { FileTools, useFileFocus } from '../coordinator/fileTools';
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
@@ -155,9 +155,7 @@ function ReferencedFile({
   }, [threadId, key, inspect]);
 
   const sectionRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    sectionRef.current?.focus({ preventScroll: true });
-  }, [key]);
+  useFileFocus(sectionRef, fileRef.path, key);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;

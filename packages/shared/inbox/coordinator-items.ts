@@ -11,7 +11,7 @@
  */
 import { inboxPrefsOf, noInboxPrefs, type CoordinatorInboxPrefs } from "./coordinator-inbox-prefs";
 
-export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "passing", "merged", "opened", "answered", "person", "machine", "limit", "message", "back", "reminder"] as const;
+export const COORDINATOR_ITEM_KINDS = ["blocked", "question", "failed", "stopped", "finished", "report", "silent", "stale", "checks", "passing", "merged", "opened", "answered", "person", "machine", "limit", "message", "back", "reminder", "subagent"] as const;
 export type CoordinatorItemKind = (typeof COORDINATOR_ITEM_KINDS)[number];
 export const COORDINATOR_ITEM_STATES = ["new", "seen", "handled"] as const;
 export type CoordinatorItemState = (typeof COORDINATOR_ITEM_STATES)[number];
@@ -41,7 +41,7 @@ export interface CoordinatorItem {
   said?: string;
   /** The message `said` is from. */
   message?: string;
-  /** `message`: all of what was written to the coordinator, line breaks kept. It is nowhere else. */
+  /** `message`: all of what was written to the coordinator; `subagent`: what it handed back. Line breaks kept. It is nowhere else. */
   words?: string;
   state: CoordinatorItemState;
   /** When it was handled, in ms. */
