@@ -10,7 +10,7 @@ import {
   type InboxCloudWakeItem,
 } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxSentFromLine, type InboxMessage } from "@plannotator/core/inbox-types";
-import { assistantRelayBody, assistantRelayNotice, coordinatorAnswerNotice, coordinatorMadeByNotice, coordinatorPlanNotice, coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
+import { assistantRelayBody, assistantRelayNotice, coordinatorAnswerNotice, coordinatorPlanNotice, coordinatorStartNotice, coordinatorTellNotice } from "@plannotator/shared/inbox/coordinator-words";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { hasCloudWake, type InboxCloudAgent, type InboxCloudAgents, type InboxCloudWakeAgent } from "./inbox-cloud-agents";
 import { postCloudWebhook } from "./inbox-cloud-post";
@@ -28,7 +28,6 @@ function coordinatorNoticeOf(item: InboxMessage): string | null {
   const note = item.coordinator_note;
   // The person's assistant passing their words on (inbox-assistant-relay.ts): its own notice, by the pairing's name.
   if (note?.kind === "assistant") return assistantRelayNotice(note.name || "an assistant");
-  if (note?.kind === "made") return coordinatorMadeByNotice(note.name || "an agent");
   if (note?.kind !== "start" && note?.kind !== "send" && note?.kind !== "tell" && note?.kind !== "answer" && note?.kind !== "plan") return null;
   const host = note.host && Object.hasOwn(INBOX_HOST_NAMES, note.host) ? INBOX_HOST_NAMES[note.host]! : "an agent";
   if (note.kind === "answer") return coordinatorAnswerNotice(host);
