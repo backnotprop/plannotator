@@ -15,6 +15,7 @@ import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-ty
 import { pageMissed } from '../../thread/pagePress';
 import { pickWords } from '../../components/ReplacedQuestion';
 import { Icon } from '../../icons';
+import { useViewsOn } from '../../views/viewsOn';
 import '../SentFeedback/sentFeedback.css';
 
 const NONE: ReadonlySet<string> = new Set();
@@ -50,8 +51,12 @@ export function pageAnsweredKeys(blocks: readonly Block[], questions: readonly I
   return keys;
 }
 
-/** The fold of one message's page-answered questions: `line` draws a folded one, else undefined (its card). */
-export function usePageQuestionFold(message: InboxMessageWire, blocks: readonly Block[], on: boolean, answers: ReadonlyMap<string, QuestionAnswer> | undefined) {
+/**
+ * The fold of one message's page-answered questions: `line` draws a folded one, else undefined (its card). Only an
+ * agent's message with `views` on (its page's presses answer), and never in a one-question view (`fold` false).
+ */
+export function usePageQuestionFold(message: InboxMessageWire, blocks: readonly Block[], fold: boolean, answers: ReadonlyMap<string, QuestionAnswer> | undefined) {
+  const on = useViewsOn() && fold && message.author.kind === 'agent';
   const questions = message.questions;
   const keys = useMemo(() => (on ? pageAnsweredKeys(blocks, questions ?? []) : NONE), [on, blocks, questions]);
   const [opened, setOpened] = useState<ReadonlySet<string>>(NONE);

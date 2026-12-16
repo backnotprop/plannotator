@@ -178,8 +178,8 @@ const answerArticle = (page: Page) => page.locator('[data-message-article]', { h
 const settled = (on: Page) => on.evaluate(() => Promise.all(document.getAnimations().filter((motion) => motion.effect?.getTiming().iterations !== Infinity).map((motion) => motion.finished.catch(() => {}))));
 async function shot(page: Page, name: string, hover?: ReturnType<Page['locator']>): Promise<void> {
   // Away from the left edge, where a closed sidebar peeks out under the pointer; or on the line whose arrow it shows.
+  await page.mouse.move(1000, 2);
   if (hover) await hover.hover();
-  else await page.mouse.move(1000, 2);
   await settled(page);
   await page.screenshot({ path: join(shots, name) });
 }
@@ -283,17 +283,6 @@ test("1. Laptop's page pressed in Studio's window: one line for the question, la
   await shot(dark, 'r7-dark.png');
   await dark.context().close();
 
-  // A phone: the same line above the pictures.
-  const phone = await context.browser()!.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-  const onPhone = await phone.newPage();
-  onPhone.on('pageerror', (error) => errors.push(error.message));
-  await onPhone.goto(`${studio.url}#thread=${far.thread}`);
-  await expect(foldIn(onPhone, far.message)).toContainText('Night ferry', { timeout: 15_000 });
-  await expect(frameIn(onPhone, far.message).getByRole('button', { name: 'Lighthouse' })).toBeVisible({ timeout: 15_000 });
-  await toTop(foldIn(onPhone, far.message));
-  await settled(onPhone);
-  await onPhone.screenshot({ path: join(shots, 'r7-phone.png') });
-  await phone.close();
   await page.close();
   expect(errors).toEqual([]);
 });
@@ -385,5 +374,16 @@ test('5. A hundred pictures: one line for the question above them', async () => 
   await expect(cardsIn(page, far.message)).toHaveCount(0);
   await shot(page, 'r7-hundred.png');
   await page.close();
+
+  // A phone: the same line above the pictures.
+  const phone = await context.browser()!.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  const onPhone = await phone.newPage();
+  onPhone.on('pageerror', (error) => errors.push(error.message));
+  await onPhone.goto(`${studio.url}#thread=${far.thread}`);
+  await expect(foldIn(onPhone, far.message)).toHaveText(question, { timeout: 15_000 });
+  await expect(frameIn(onPhone, far.message).getByRole('button', { name: 'Take 1', exact: true })).toBeVisible({ timeout: 15_000 });
+  await settled(onPhone);
+  await onPhone.screenshot({ path: join(shots, 'r7-phone.png') });
+  await phone.close();
   expect(errors).toEqual([]);
 });

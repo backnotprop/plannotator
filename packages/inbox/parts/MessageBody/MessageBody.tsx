@@ -33,7 +33,6 @@ import { sentPartViewer } from './sentPartViewer';
 import { useBodyText } from './useBodyText';
 import { useBodyImages } from './useBodyImages';
 import { usePageQuestionFold } from './pageQuestions';
-import { useViewsOn } from '../../views/viewsOn';
 import { PictureRetry } from './PictureRetry';
 import { useBodyLinks } from './useBodyLinks';
 import { useFileRefs } from './useFileRefs';
@@ -124,8 +123,7 @@ export function MessageBody({
   // Hover cards for issue, PR and MR links in the body (ui RefHoverCard).
   const refCard = useRefHoverCards(bodyRef);
   const { refsOn, openFileRefRef } = useFileRefs({ message, projectRoot, onOpenFileRef, onOpenAttachment });
-  // A question its page answers starts folded to one line (pageQuestions.tsx); never in the one-question views.
-  const pageFold = usePageQuestionFold(message, blocks, useViewsOn() && message.author.kind === 'agent' && !onlyQuestion, answers);
+  const pageFold = usePageQuestionFold(message, blocks, !onlyQuestion, answers); // A question its page answers: one line.
   const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenUncapturedImage, openFileRefRef, onPageFailed: pageFold.folds ? pageFold.onPageFailed : undefined });
   // A code span's hover reads on the message's own machine, under its Code review switch (one set with this
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.

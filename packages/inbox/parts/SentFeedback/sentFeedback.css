@@ -44,4 +44,4 @@
 .ib-pq .ib-sf-row { align-items: center; }
 .ib-pq-ask { flex: 0 1 auto; min-width: 0; overflow-wrap: anywhere; color: var(--foreground); font-weight: 500; unicode-bidi: plaintext; }
 .ib-pq .ib-pq-words { flex: 0 1 auto; white-space: normal; overflow-wrap: anywhere; }
-.ib-pq .ib-fold-chev { margin-inline-start: auto; }
+.pn-inbox .ib-pq .ib-fold-chev { margin-inline-start: auto; }
