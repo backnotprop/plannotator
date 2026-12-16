@@ -79,6 +79,7 @@ import { INBOX_QWEN_TRUST_ON_CONNECT, QWEN_TRUST_REVOKED_REASON, ensureQwenTrust
 import { addJsonMember, removeJsonMember } from "./json-edit";
 import { HERMES_PLUGIN_INSTALL, HERMES_WAKE_GRANT, HERMES_WAKE_SETTING, HERMES_WAKE_UNDO_LINE } from "@plannotator/core/inbox-hermes";
 import { hermesFound, hermesPluginInstalled, hermesWakeGranted } from "./inbox-hermes";
+import { findCodexCli } from "@plannotator/shared/codex-cli";
 import {
   agentFileContains,
   describeFsError,
@@ -116,7 +117,7 @@ export interface AgentEnvironment {
   readonly platform: NodeJS.Platform;
   readonly homeDir: string;
   readonly env: Readonly<Record<string, string | undefined>>;
-  /** The absolute path of `command` on the environment's PATH, or null. */
+  /** The absolute path of `command` on the environment's PATH, or null; `codex`: else an app's own Codex CLI (packages/shared/codex-cli.ts). */
   which(command: string): string | null;
   /**
    * Run argv with no stdin, the environment's env, killed (with its process
@@ -150,7 +151,8 @@ export function createAgentEnvironmentFor(input: {
 }): AgentEnvironment {
   const { env, platform } = input;
   // Windows names PATH in any case (`Path`): the lookup reads it by any spelling.
-  const which = (command: string) => Bun.which(command, { PATH: envPathOf(env, platform) ?? "" });
+  const onPath = (command: string) => Bun.which(command, { PATH: envPathOf(env, platform) ?? "" });
+  const which = (command: string) => (command === "codex" ? findCodexCli(onPath(command), platform, input.homeDir) : onPath(command));
   return {
     platform,
     homeDir: input.homeDir,
