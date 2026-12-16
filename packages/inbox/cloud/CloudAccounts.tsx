@@ -14,7 +14,7 @@ import { CopyBox } from './CloudSetup';
 const NAME: Record<InboxCloudProvider, string> = { boat: 'boat', conductor: 'Conductor' };
 const WHAT: Record<InboxCloudProvider, string> = {
   boat: 'It can start machines, and use or delete any on your boat account. Agents there get all that your default boat environment holds, its sign-ins and secrets too.',
-  conductor: 'A Conductor key can do anything your Conductor account can.',
+  conductor: 'Conductor names no limits for its keys, so treat one like your whole account. Agents there get the variables and agent sign-ins you set in Conductor, secrets too.',
 };
 const MAKE_KEY: Record<InboxCloudProvider, string> = {
   boat: 'https://boat.dev/dashboard?tab=api-keys',
