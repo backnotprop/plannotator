@@ -11,6 +11,7 @@ const results = {}; // label -> metric -> [values]
 const push = (label, metric, v) => { ((results[label] ??= {})[metric] ??= []).push(v); };
 const ms = () => Number(process.hrtime.bigint()) / 1e6;
 let port = 21000;
+const TURNED_ON = "turned-on";
 
 function sandbox() {
   const root = fs.mkdtempSync("/tmp/sz-");
@@ -72,7 +73,7 @@ async function pageRun(browser, label, bin, kind) {
   const p = port++;
   const env = { ...sb.env, PLANNOTATOR_PORT: String(p) };
   let pid = 0, child = null, url = `http://127.0.0.1:${p}/`;
-  const t0 = ms();
+  let t0 = ms();
   if (kind === "plan") {
     fs.writeFileSync(path.join(sb.root, "plan.md"), "# Plan\n\nSome text for the plan page.\n\n```ts\nconst a = 1;\n```\n\n- one\n- two\n");
     child = spawn(bin, ["annotate", path.join(sb.root, "plan.md")], { env, cwd: sb.root, stdio: "ignore" });
@@ -85,6 +86,11 @@ async function pageRun(browser, label, bin, kind) {
     child = spawn(bin, ["review"], { env, cwd: repo, stdio: "ignore" });
     pid = child.pid;
   } else {
+    // The Inbox is on once its tour was decided (tests/helpers/tour-decided.ts); not timed.
+    fs.writeFileSync(path.join(sb.data, "config.json"), JSON.stringify({ inboxTour: { version: 1, seen_at: null, finished_at: null, skipped_at: "2026-10-24T00:00:00.000Z", notify_again: false } }));
+    fs.mkdirSync(path.join(sb.data, "inbox"), { recursive: true });
+    fs.writeFileSync(path.join(sb.data, "inbox", TURNED_ON), JSON.stringify({ on: true, by: "command", at: new Date().toISOString() }) + "\n");
+    t0 = ms();
     const r = spawnSync(bin, ["inbox", "--background"], { env, cwd: sb.root, encoding: "utf8", timeout: 60000 });
     url = (r.stdout || "").trim().split("\n").pop();
     pid = pidWithData(sb.data);
