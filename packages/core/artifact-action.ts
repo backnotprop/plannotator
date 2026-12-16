@@ -14,7 +14,7 @@
 
 // The guard's wire names live with the guard (frame-guard.ts), which imports nothing: the Inbox's build config loads
 // it through ui's bridge script under plain Node.
-export { ARTIFACT_ACK_MESSAGE, ARTIFACT_ACTION_MESSAGE, ARTIFACT_FOCUS_MESSAGE, PAGE_FILE_MESSAGE, PAGE_FILES_MESSAGE } from "./frame-guard";
+export { ARTIFACT_ACK_MESSAGE, ARTIFACT_ACTION_MESSAGE, ARTIFACT_AWAY_MESSAGE, ARTIFACT_FOCUS_MESSAGE, PAGE_FILE_MESSAGE, PAGE_FILES_MESSAGE } from "./frame-guard";
 
 /** What a host answers for an action: it landed (`queued`: it waits for the machine that owns it), or why not. */
 export type ArtifactActionResult = { ok: true; reason?: "queued"; answered?: ArtifactAnswered } | { ok: false; reason: string };

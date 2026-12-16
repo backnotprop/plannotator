@@ -4,9 +4,11 @@
  * frame, while it has the person's focus) is the rule; the host adds two things:
  * - it answers every action on the port, whether it landed (`plannotator-ack` in the page);
  * - it tells the guard when the person pressed Tab in the host, so focus their Tab brings in is theirs and a
- *   keyboard-only person acts there with no extra step (the guard cannot tell that from the page's own focus()).
+ *   keyboard-only person acts there with no extra step (the guard cannot tell that from the page's own focus());
+ * - it tells every other frame when the person presses a pointer or focus moves anywhere else in the window, so what
+ *   they had chosen there is not theirs once they left, whether or not the browser blurred that frame.
  */
-import { ARTIFACT_ACK_MESSAGE, ARTIFACT_FOCUS_MESSAGE, PAGE_FILE_MESSAGE, PAGE_FILES_MESSAGE, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
+import { ARTIFACT_ACK_MESSAGE, ARTIFACT_AWAY_MESSAGE, ARTIFACT_FOCUS_MESSAGE, PAGE_FILE_MESSAGE, PAGE_FILES_MESSAGE, type ArtifactAction, type ArtifactActionResult } from '@plannotator/core/artifact-action';
 
 /** A host's callback for a page's action: what it answers goes back to the page (nothing: it landed). */
 export type ArtifactActionHandler = (action: ArtifactAction, frame: HTMLIFrameElement) => Promise<ArtifactActionResult> | ArtifactActionResult | void;
@@ -47,10 +49,24 @@ function watchTab(): void {
     },
     true,
   );
+  // The person left a frame for something else in this window: every other frame hears it, with the time.
+  const away = (target: EventTarget | null) => {
+    const at = Date.now();
+    for (const [frame, port] of tabPorts) {
+      if (frame === target) continue;
+      try {
+        port.postMessage({ type: ARTIFACT_AWAY_MESSAGE, at });
+      } catch {
+        // Closed with its frame.
+      }
+    }
+  };
+  document.addEventListener('pointerdown', (event) => away(event.target), true);
   document.addEventListener(
     'focusin',
     (event) => {
       if (!(event.target instanceof HTMLIFrameElement)) tab = null;
+      away(event.target);
     },
     true,
   );

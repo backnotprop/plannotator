@@ -637,6 +637,43 @@ describe.if(hasDom)('the frame guard with actions on', () => {
     ]);
   });
 
+  test("the host's word that the person left ends their choice with no blur: the page's focus back answers nothing, their next press does", async () => {
+    const el = (id: string) => document.getElementById(id)! as HTMLElement;
+    document.body.innerHTML = `<form><input id="txt"><button id="sub" data-pn-action="send" data-pn-answers='${JSON.stringify(PICK)}'>Send</button></form>`;
+    const pointInto = () => {
+      fire(el('txt'), 'pointerdown', true);
+      land(el('txt'));
+    };
+    const enter = () => {
+      fire(el('txt'), 'keydown', true, { key: 'Enter' });
+      fire(el('sub'), 'click', true);
+    };
+    const away = async (at: number) => {
+      port!.postMessage({ type: 'plannotator-bridge-away', at });
+      await settle();
+    };
+    // Chosen by their click; they press in the Inbox (no blur reaches the frame); the page focuses the field again.
+    pointInto();
+    await away(Date.now() + 5);
+    land(el('txt'));
+    enter();
+    await settle();
+    // Their own press on the field again: theirs.
+    pointInto();
+    enter();
+    await settle();
+    // A word of leaving sent before their latest press here is stale.
+    pointInto();
+    await away(Date.now() - 1000);
+    enter();
+    await settle();
+    expect(sent.map((m) => [m.label, m.answers ?? null, m.unanswered ?? null])).toEqual([
+      ['Send', null, 'moved'],
+      ['Send', PICK, null],
+      ['Send', PICK, null],
+    ]);
+  });
+
   test("answers set in the click count only for a step the person saw: a Next renamed Send, a Continue with no input since, a control answering for itself never do", async () => {
     pointIn();
     const late = (el: HTMLElement, rename?: string) => el.addEventListener('click', () => {

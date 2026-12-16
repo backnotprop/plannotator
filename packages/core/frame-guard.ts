@@ -69,6 +69,14 @@ export const ARTIFACT_ACK_MESSAGE = "plannotator-bridge-action-ack";
 export const ARTIFACT_FOCUS_MESSAGE = "plannotator-bridge-focus";
 
 /**
+ * Host to guard: `{ type, at }`, the person pressed a pointer or moved focus somewhere else in the host window (another
+ * frame included) at `at` (Date.now()). What they had chosen in the page is theirs no more, until their next pointer
+ * press in it or their Tab into it: so focus the page takes back after they left counts for nothing, whether or not
+ * the browser blurred the frame (Playwright's Firefox does not).
+ */
+export const ARTIFACT_AWAY_MESSAGE = "plannotator-bridge-away";
+
+/**
  * Host to guard, once per load (files on): `{ type, files: [{ name, width?, height? }] }`, the pictures of the page's
  * own message, by name. A page names one in an `<img src>` (`harbor-001.png`).
  */
@@ -179,6 +187,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     var ACTION = '${ARTIFACT_ACTION_MESSAGE}';
     var ACK = '${ARTIFACT_ACK_MESSAGE}';
     var FOCUS = '${ARTIFACT_FOCUS_MESSAGE}';
+    var AWAY = '${ARTIFACT_AWAY_MESSAGE}';
     var typeOf = getterOf(Event.prototype, 'type');
     var preventedOf = getterOf(Event.prototype, 'defaultPrevented');
     var preventDefault = callOf(Event.prototype.preventDefault);
@@ -238,7 +247,10 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     // Focus came in with the Tab: at or after its keydown (the host's clock; one machine, one clock), and soon after.
     var cameWithTab = function() { return focusAt >= tabAt - 2 && focusAt - tabAt <= TAB_MS; };
     // A pointer press or focus leaving settles held keys too: they were not shown to be the person's, so they go.
-    var pointed = function(e) { if (e.isTrusted) { drop(); mine = true; holding = false; } };
+    // When the person last pressed in this frame (a pointer or a key), on the host's clock: a host's word that they
+    // left, sent before it, is stale.
+    var pressClock = -1e9;
+    var pointed = function(e) { if (e.isTrusted) { drop(); mine = true; holding = false; pressClock = clock(); } };
     listen(window, 'pointerdown', pointed, true);
     listen(window, 'mousedown', pointed, true);
     // Leaving ends the focus a Tab brought: that Tab's word, here or still on its way, counts for nothing after it.
@@ -306,6 +318,15 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
       try { d = dataOf(m); } catch (ex) { d = m.data; }
       if (!d || typeof d !== 'object') return;
       if (takeFiles !== null && takeFiles(d)) return;
+      if (d.type === AWAY) {
+        var left = typeof d.at === 'number' && d.at === d.at ? d.at : clock();
+        // A press in this frame after the host's word was sent is newer: the person came back.
+        if (pressClock > left) return;
+        chosen = null; byLabel = null; pending = null; recent = null; entering = null; entered = null; tabbedIn = false;
+        tabAt = -1e9;
+        if (left > blurAt) blurAt = left;
+        return;
+      }
       if (d.type === FOCUS) {
         var at = typeof d.at === 'number' && d.at === d.at ? d.at : clock();
         if (blurAt >= at - 2) return;
@@ -430,7 +451,9 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     //   its release), on that element, made by the browser: no other event of the page still being dispatched (a
     //   page's focus() runs inside one of them). A group's roving item is the page's own focus(), so any item of it.
     // - Focus landing anywhere else drops the guess; focus leaving chosen ends it, and a script bringing focus back
-    //   never restores it. Only the frame's window losing focus and getting it back on that same element does.
+    //   never restores it. Only the frame's window losing focus and getting it back on that same element does, and
+    //   not once the host said the person pressed or focused something else in its window (AWAY): then only their
+    //   next pointer press here or their Tab in.
     // - At the key press the element must be drawn where the person sees it (seeable below).
     var chosen = null;
     var startFrom = null;
@@ -795,6 +818,7 @@ export const LINK_GUARD_FUNCTION = `(function(inlineKey, actions, files) {
     listen(window, 'click', released, true);
     listen(window, 'keydown', function(e) {
       if (!e.isTrusted) return;
+      pressClock = clock();
       var k = keyOf(e);
       guess(null);
       if (k === 'Tab') {
