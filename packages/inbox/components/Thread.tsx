@@ -98,7 +98,7 @@ import { VoiceRecoveryActions } from '../thread/VoiceRecoveryActions';
 import { LATE_VOICE_MISSED, useLateVoiceMiss } from '../lateVoice';
 import { replyBoxSetAside } from '../floaters/model';
 import { inboxReplyDraftPage, landInReplyDraft, replySendStarts, uploadsGone, uploadsWent, type ReplyBoxTook, type ReplyDraftFiles } from '../replyDraft';
-import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost } from '../machineDrafts';
+import { keepsReplyDraft, lostDraftFilesOf, replyDraftHost, useChatUploader } from '../machineDrafts';
 import { createTypedSaves, isTypedChange } from '../typedAnswers';
 import { saveOverConflicts } from '../pickConflict';
 import { usePageLeave } from '../pageLeave';
@@ -460,7 +460,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         onPasted: (names) => announce(attachedAnnouncement(names)),
         onAlready: (name) => announce(`${name} is already in your reply`),
         onPutBack: () => announce('The pasted text is back in your reply.'),
-        machine: machine?.id ?? null,
+        machine: machine?.id ?? null, uploader: useChatUploader(coordinatorChat, machine?.id ?? null),
         setText: (text) => changeReply(text, true),
         // The thread pane goes while files upload (a phone's Back): they land in the draft all the same.
         onUnmountUploads: keepsReplyDraft(thread.thread_id) ? (uploads) => landLater(threadRef.current.thread_id, uploads) : undefined,
@@ -4404,7 +4404,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     [reuseOffered, resolved, allFiles, box.open, reuseHeld],
   );
   const stepsProps: StepsButtonProps = {
-    lists: stepLists,
+    lists: stepLists, chat: coordinatorChat,
     phone,
     onWaiting: (list) => {
       const target = stepsWaitTarget(list.agent.session ?? null, openQ.questions, openActions, (id) => { const author = thread.messages.find((m) => m.id === id)?.author; return author?.kind === 'agent' ? (author.session ?? null) : null; });
@@ -5203,7 +5203,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           </div>
         )}
         {work.strip({ ...stepsProps, pending: chatSend, run: footWork ? shownRun : null,
-          session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot })}
+          session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot, empty: coordinatorChat && !resolved ? <div className="ib-work-room" aria-hidden="true" /> : null })}
         {nextChat.choice}
         {listHome && box.open && (
           <ReplyBox

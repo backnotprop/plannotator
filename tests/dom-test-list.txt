@@ -36,6 +36,7 @@ packages/ui/components/RegionBoundary.test.tsx
 packages/ui/components/inbox-thread/PlaceBadge.dom.test.tsx
 packages/ui/components/inbox-thread/SnoozeMenu.test.tsx
 packages/ui/components/plan-card/PlanCardView.test.tsx
+packages/ui/components/inbox-thread/reply/replyCaret.dom.test.ts
 packages/ui/components/inbox-thread/reply/recipients/ReplyBoxRecipients.test.tsx
 packages/ui/components/inbox-thread/field/ComposerFieldBase.dom.test.tsx
 packages/ui/components/inbox-thread/reply/useReplyComposer.dom.test.tsx
@@ -113,6 +114,7 @@ packages/ui/components/HostTitle.dom.test.tsx
 packages/ui/components/RefHoverCard.dom.test.tsx
 packages/inbox/images.test.tsx
 packages/inbox/parts/MessageBody/cloudPictures.test.tsx
+packages/inbox/parts/ChatWork.test.tsx
 packages/inbox/parts/WorkLine.test.tsx
 packages/inbox/cloudContextMedia.test.tsx
 packages/inbox/inlineImages.test.tsx
