@@ -9,14 +9,25 @@
  */
 import { useState } from 'react';
 import type { RecipientHandOff } from '@plannotator/ui/components/inbox-thread/reply';
+import type { InboxThread } from '@plannotator/core/inbox-types';
+import { inboxHandoffOwner } from '@plannotator/core/inbox-words-target';
 import type { TagMode } from '../api';
-import type { TagOption } from '../tags';
+import { activeHandoff, type TagOption } from '../tags';
 
 export function useHandOffPick(typedTags: readonly string[], typedMode: TagMode) {
   const [picked, set] = useState<string | null>(null);
   // An `@` typed meanwhile is the line's own Ask, Add or Hand off: the pick waits under it, never dropping the tag.
   const to = typedTags.length === 0 ? picked : null;
   return { to, set, taggedIds: to ? [to] : typedTags, tagMode: (to ? 'handoff' : typedMode) as TagMode };
+}
+
+/**
+ * The session a hand-off gave the thread to, before or after it writes: the thread's owner for tags and the "to" list,
+ * so a second hand-off can go back to the former owner (the thread's last writer) and never to the one that has it.
+ */
+export function handedTo(thread: InboxThread): string | null {
+  const held = activeHandoff(thread);
+  return held ? (inboxHandoffOwner(held)?.session ?? null) : null;
 }
 
 /** Whether a session can take the thread: live, woken, not its owner (here, or on a linked computer that reaches it). */

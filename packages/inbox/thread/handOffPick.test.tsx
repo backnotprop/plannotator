@@ -273,7 +273,20 @@ test.skipIf(!hasDom)('a phone: the row\'s ⋯ has "Hand off this thread", an add
 
 test.skipIf(!hasDom)('a coordinator\'s chat: no Hand off on any row (its replies keep no tags, so a hand-off would send nothing to anyone)', async () => {
   await openReply(false, '', { coordinatorChat: true, tagSeam: (options: { owner: boolean }[]) => options.filter((o) => !o.owner) });
-  await openList();
-  expect(q('[data-recipient-row="ses_claude"]')).not.toBeNull();
+  await until(() => q('[data-recipient-chip]') !== null, 'the chip');
+  await click(q('[data-recipient-chip]'));
+  await until(() => q('[data-recipient-row="ses_claude"]') !== null, 'the rows');
   expect(handRows()).toEqual([]);
+});
+
+test.skipIf(!hasDom)('a computer: handed off and the new agent has not written yet: Hand off goes back to the former one, never to the one that has it', async () => {
+  const handed = { ...agentMessage('msg_01M4H9AAAAAAAAAAAAAAAAAAAA', { kind: 'person' } as InboxMessageWire['author'], 47), body: '', to: { host: 'claude-code', session: 'ses_fern' }, handoff: { from: { host: 'pi', session: 'ses_pi' }, settled_at: '2026-11-01T10:47:10.000Z' }, tags: [{ host: 'claude-code', session: 'ses_fern', wakes: true, mode: 'handoff' }] } as unknown as InboxMessageWire;
+  const thread = TWO_AGENTS();
+  await openReply(false, '', { thread: { ...thread, messages: [...thread.messages, handed] } });
+  await openList();
+  expect(handRows()).toContain('ses_pi');
+  expect(handRows()).not.toContain('ses_fern');
+  await click(q('[data-recipient-hand="ses_pi"]'));
+  await send();
+  expect(replyPost().body.tags).toEqual([handTag('ses_pi')]);
 });
