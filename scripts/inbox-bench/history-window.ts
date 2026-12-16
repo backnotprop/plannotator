@@ -239,23 +239,27 @@ async function contextsChanged<T>(label: string, action: () => Promise<T>): Prom
   return result;
 }
 
-/** The frames of an action, from its start, every 200 ms for `forMs` (BENCH_FRAMES). */
+/** The frames of an action (BENCH_FRAMES): a screencast from its start, the first frame at or after every 200 ms. */
 async function framed<T>(label: string, forMs: number, action: () => Promise<T>): Promise<T> {
   if (!framing) return action();
   const start = Date.now();
-  let done = false;
-  const shots = (async () => {
-    for (let at = 0; at <= forMs; at += 200) {
-      const wait = start + at - Date.now();
-      if (wait > 0) await sleep(wait);
-      const { data } = await page.call("Page.captureScreenshot", { format: "jpeg", quality: 55 });
-      console.log("FRAME", label, Date.now() - start, data);
-    }
-  })();
+  const frames: { at: number; data: string }[] = [];
+  const stop = page.listen((method, params) => {
+    if (method !== "Page.screencastFrame") return;
+    frames.push({ at: Math.round(params.metadata.timestamp * 1000 - start), data: params.data });
+    void page.call("Page.screencastFrameAck", { sessionId: params.sessionId }).catch(() => {});
+  });
+  await page.call("Page.startScreencast", { format: "jpeg", quality: 55, everyNthFrame: 1 });
   const result = await action();
-  done = true;
-  await shots;
-  void done;
+  const left = start + forMs - Date.now();
+  if (left > 0) await sleep(left);
+  await page.call("Page.stopScreencast").catch(() => {});
+  stop();
+  // A screencast sends a frame only when something changed: each mark shows the last frame before it.
+  for (let at = 0, i = -1; at <= forMs; at += 200) {
+    while (i + 1 < frames.length && frames[i + 1]!.at <= at) i++;
+    if (i >= 0) console.log("FRAME", label, at, frames[i]!.data);
+  }
   return result;
 }
 
