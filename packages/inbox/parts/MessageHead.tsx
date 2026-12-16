@@ -18,6 +18,8 @@ export type MessageHeadData = {
   message: InboxMessageWire;
   coordinatorReply?: boolean;
   phone: boolean;
+  /** No face on this head: the thread's title carries its one agent's (thread/soleFace.ts). */
+  faceOff?: boolean;
   one: boolean;
   isNew: boolean;
   revealed: boolean;
@@ -51,9 +53,11 @@ export type MessageHeadData = {
  * words) the coordinator's face; the person's the reply arrow. In a coordinator's chat its agent's status mark is on
  * the chat's top face instead (coordinator/statusOnTop.ts).
  */
-export function HeadMark({ message }: { message: InboxMessageWire }) {
+export function HeadMark({ message, off }: { message: InboxMessageWire; off?: boolean }) {
   const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
   const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
+  // Its box kept empty (inbox.css `[data-face-off]`): the name stays where it was, and a later face moves nothing.
+  if (off) return <span className="ib-mk ib-big" data-face-off="" aria-hidden="true" />;
   if (own) return <OwnStartTile name={own} />;
   if (message.author.kind === 'agent') {
     const mark = <AuthorMark author={message.author} big noStatus={onTop} />;
@@ -103,7 +107,7 @@ export function drawMessageHead(d: MessageHeadData) {
               )}
               {/* Only its icon's hover target takes the pointer here (inbox.css): a press on it folds, as the row's does. */}
               <span className="ib-a11y-skip" onClick={one ? undefined : toggle}>
-                <HeadMark message={message} />
+                <HeadMark message={message} off={d.faceOff} />
               </span>
               <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
                 {d.nameMenu ? (

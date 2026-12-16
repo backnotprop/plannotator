@@ -5,7 +5,7 @@ import { useCoordinatorChatName } from '../coordinator/coordinatorStore';
 import { HeadMark } from '../parts/HeadMark';
 import { ThreadNameField } from './ThreadNameField';
 import { useThreadRenaming } from './threadRename';
-import { TitleFace, titleFaceAuthor, titleFaceLook } from './TitleFace';
+import { TitleFace, titleFaceAuthor } from './TitleFace';
 
 type TitleThread = Parameters<typeof HeadMark>[0]['thread'] & { messages?: Parameters<typeof titleFaceAuthor>[0] };
 
@@ -52,10 +52,9 @@ export function ThreadBarTitle({ thread, name, heading }: { thread: TitleThread;
   // A press into a pane beside the active one only makes that pane active (paneKeeper.tsx); a click after opens the title.
   const quiet = useRef(false);
   // The reply's agent's face before the title (thread/TitleFace.tsx); a coordinator's chat draws its own.
-  const look = coordinator ? 'off' : titleFaceLook();
-  const faceOf = look === 'off' ? null : titleFaceAuthor(thread.messages);
-  const face = faceOf && look !== 'off' ? <TitleFace author={faceOf} look={look} /> : null;
-  const tface = look === 'off' ? undefined : look;
+  const faceOf = coordinator ? null : titleFaceAuthor(thread.messages);
+  const face = faceOf ? <TitleFace author={faceOf} /> : null;
+  const tface = face ? '' : undefined;
   if (renaming) {
     return (
       <>
