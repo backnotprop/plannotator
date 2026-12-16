@@ -135,10 +135,11 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 - \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
 - \`ask <key> --details <text | ->\` is the description of an ask: what the person wants, in their own words; what was decided; what is left. Every ask has one, also the small ones: the person reads it by pointing at the ask, and you pick the work up from it alone after a restart. Write it when you log the ask and again each time something is decided or done, in plain words, not file names. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
 - \`ask <key> --keep "<why>"\` keeps a goal open that a batch named, with one sentence on why ("Waits for the release."). It is named again when something new happens there.
+- \`ask <key> --pause "<why>"\` pauses a goal the person put on hold, with one sentence on why ("After Team accounts."). The person sees it as paused, and it is not named to check. Any \`--state\` resumes it.
 - \`ask <key> --into <other key>\` folds a goal into the one it repeats: its threads and description go over, with the person's words, and it leaves the list. Only into a goal still open or in progress.
-- \`ask <key> --unfold\` undoes the last \`--into\` on this goal: the folded goal comes back as it was, and this one gets its threads and description back.
+- \`ask <key> --unfold\` undoes the last \`--into\` on this goal: the folded goal comes back as it was, in its place, and this goal gives back only what the fold brought; what you added since stays.
 - \`asks --check\` lists the goals that look settled now, and why.
-- \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete.
+- \`ask <key> --remove\` takes an entry off the list. Use it only for one that was never work, such as a question that got logged. Finished work stays: mark it complete. Not on a goal that holds folded ones: unfold them first.
 - \`asks\` lists the keys, states, message IDs, names and linked threads, with \`[details]\` on each ask that has them. Check it after a restart and reuse the same key for updates.
 - \`asks <key>\` shows one ask in full: its details, its threads and the person's message. After a restart, read each unfinished ask marked \`[details]\` this way before you act on it: what you knew is there.
 
@@ -336,6 +337,7 @@ plannotator inbox coordinator ask <key> [--from <message> --name <work>] [--stat
 plannotator inbox coordinator ask <key> --keep "<why>"
 plannotator inbox coordinator ask <key> --into <other key>
 plannotator inbox coordinator ask <key> --unfold
+plannotator inbox coordinator ask <key> --pause "<why>"
 plannotator inbox coordinator ask <key> --remove
 plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>] | --check]
 plannotator inbox coordinator inbox [--kind <kind>] [--project <name>] [--text <words>] [--state new|seen|handled|snoozed|unfollowed] [--thread <thread>] [--after <id>]
