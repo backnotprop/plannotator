@@ -232,6 +232,9 @@ test('a linked thread a fresh load opened: where it goes, and search', async ({ 
         const box = present ? await r.boundingBox() : null;
         const rank = await p.evaluate((id) => [...document.querySelectorAll('.ib-lbody [data-thread-id]')].findIndex((e) => e.getAttribute('data-thread-id') === id), target);
         note(`${stamp} ${view} ${phone ? 'phone' : 'computer'}: target in DOM=${present} visible=${await r.isVisible().catch(() => false)} rank=${rank} top=${box?.y ?? null}`);
+        // The picture shows where the thread is, or where it would be: the Quiet band.
+        if (present) await r.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        else await p.locator('.ib-lbody [data-section-id="quiet"]').first().evaluate((el) => el.scrollIntoView({ block: 'end' })).catch(() => {});
         await shot(p, `${stamp}-${view}-${phone ? 'phone' : 'computer'}`);
         await p.context().close();
       }
