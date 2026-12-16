@@ -59,10 +59,12 @@ export const inboxThreadShortcuts = defineShortcutScope({
       // The reply box's and compose's own keydown (Thread.tsx, ComposeDialog.tsx) match this binding, and so does
       // Thread.tsx's handler for the closed foot's Send (from any focus in the thread), the full-screen composer's card,
       // the Reviews stack view's Reply box (pulls/PullsPage.tsx), and a PR's new thread (pulls/PullThreadStart.tsx).
+      // A coordinator's chat also sends on a plain Enter from its box, as Ask does (`isSendEnter`): the box's own key,
+      // not a binding here, since a registered Enter would act from anywhere in the thread.
       description: 'Send',
       bindings: ['Mod+Enter'],
       section: 'Thread',
-      hint: 'Anywhere in an open thread where Send shows (your picks, a note, the reply box), in a new message, and in a pull request’s Reply under Reviews. Not while a menu or dialog is open.',
+      hint: 'Anywhere in an open thread where Send shows (your picks, a note, the reply box), in a new message, and in a pull request’s Reply under Reviews. In a coordinator’s chat Enter sends from its box too. Not while a menu or dialog is open.',
       preventDefault: true,
       displayOrder: 1,
     },

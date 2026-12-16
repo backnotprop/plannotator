@@ -1356,7 +1356,7 @@ export const inboxApi = {
        * named by the `updated_at` they were saved as ('' when not known), or holding exactly these
        * words; a newer, different draft from another window stays.
        */
-      clear_draft?: string;
+      clear_draft?: string; /** `/ship` (thread/shipCommand.ts): the thread's Inbox puts the instruction after the words and the thread ships. */ ship_it?: true;
       /** The person's verdict on the review this message carries (Approve / Send feedback in the review's header; Code review on). */
       review_verdict?: 'approved' | 'changes_requested';
       /** The owning Inbox writes the quote lead the agent reads. */

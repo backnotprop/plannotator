@@ -164,10 +164,12 @@ export class SubagentFeed {
     this.stale = true
   }
 
-  /** Who `id` is, for a call it makes. Null while the Inbox does not ask for subagents. */
-  async who(id: string): Promise<{ id: string; name: string } | null> {
-    if (!this.on) return null
-    if (!this.known.some((agent) => agent.id === id)) await this.readList()
+  /**
+   * Who `id` is, for a call it makes. Said whether or not the Inbox asks for subagents: what is only for the session
+   * itself (its changed rules) must not go to a subagent. Its name is read only while the Inbox asks.
+   */
+  async who(id: string): Promise<{ id: string; name: string }> {
+    if (this.on && !this.known.some((agent) => agent.id === id)) await this.readList()
     return { id, name: this.known.find((agent) => agent.id === id)?.name ?? 'Subagent' }
   }
 
