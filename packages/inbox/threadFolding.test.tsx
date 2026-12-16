@@ -244,8 +244,8 @@ test.skipIf(!hasDom)('read messages fold to lines; the new, the last and one hol
   expect(el.querySelector('[data-middle-fold]')!.textContent).toBe('Show 3 earlier');
   expect(el.querySelector('[data-fold-all]')).toBeNull();
   expect(el.querySelector('[data-new-divider]')!.textContent).toBe('New since you looked');
+  // New is said by the line alone: no badge beside the time (the owner, 2026-12-16).
   expect(article(el, 'msg_A4')!.hasAttribute('data-new')).toBe(true);
-  expect(article(el, 'msg_A4')!.querySelector('.ib-newtag')!.textContent).toBe('New');
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('7 messages');
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('1 new since you looked');
   expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
@@ -399,7 +399,7 @@ test.skipIf(!hasDom)('the thread opens at the divider with the last read line ab
   const read = await render(seven({ lookAt: 15 }));
   const readBody = read.querySelector<HTMLElement>('.ib-pbody')!;
   expect(read.querySelector('[data-new-divider]')).toBeNull();
-  expect(read.querySelector('.ib-newtag')).toBeNull();
+  expect(read.querySelector('[data-new]')).toBeNull();
   expect(read.querySelector('[data-thread-meta]')!.textContent).not.toContain('new since you looked');
   expect(readBody.scrollHeight).toBeLessThanOrEqual(readBody.clientHeight);
   expect(readBody.scrollTop).toBe(0);
@@ -596,7 +596,7 @@ test.skipIf(!hasDom)('a one-message thread looks as it always did: no fold butto
   expect(el.querySelector('[data-fold-head]')).toBeNull();
   expect(el.querySelector('[data-expand-all]')).toBeNull();
   expect(el.querySelector('[data-thread-meta]')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   expect(el.querySelector('[data-new-pill]')).toBeNull();
   expect(el.querySelector('.ib-pbody')!.classList.contains('ib-folding')).toBe(false);
   // The same head row as every other message (inbox-polish, item 5), with nothing to fold.
@@ -641,7 +641,7 @@ test.skipIf(!hasDom)('a reply the person sends during the visit is a look: every
   answered.messages.push(message('msg_P4', PERSON, 16, 'On main and release tags.'));
   act(() => root!.render(pane(answered, 13)));
   expect(el.querySelector('[data-message-article][data-new]')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   expect(el.querySelector('[data-new-divider]')).toBeNull();
   expect(el.querySelector('[data-new-pill]')).toBeNull();
   expect(el.querySelector('[data-thread-meta]')!.textContent).not.toContain('new since you looked');
@@ -650,7 +650,7 @@ test.skipIf(!hasDom)('a reply the person sends during the visit is a look: every
   act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
   expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
   expect(el.querySelector('.ib-fl-unread')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   // The agent writes again after the reply: that one is new.
   act(() => root!.render(pane({ ...answered, messages: [...answered.messages, message('msg_A5', AGENT, 18, 'Done.')] }, 13)));
   expect([...el.querySelectorAll('[data-message-article][data-new]')].map((a) => a.getAttribute('data-message-article'))).toEqual(['msg_A5']);
@@ -1269,7 +1269,7 @@ test.skipIf(!hasDom)('past 20 new, the thread opens on its newest 20; the older 
   expect(shown(el)).toEqual([`${ROOT}:line`, 'msg_N1:line', 'msg_N2:line', 'divider', ...range(3, 12).map((i) => `${N(i)}:line`), ...range(13, 32).map((i) => `${N(i)}:open`)]);
   for (const i of range(3, 12)) {
     expect(article(el, N(i))!.hasAttribute('data-new')).toBe(true);
-    expect(article(el, N(i))!.querySelector('.ib-newtag')?.textContent).toBe('New');
+    expect(article(el, N(i))!.hasAttribute('data-new')).toBe(true);
   }
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('30 new since you looked');
 

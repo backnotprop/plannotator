@@ -163,7 +163,6 @@ export function drawMessageHead(d: MessageHeadData) {
             </>
           )}
           <span className="ib-fl-tm">
-            {isNew && <span className="ib-newtag">New</span>}
             {d.coordinatorReply !== 'first' && stamp}
             {d.live && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
               <Tip content="Reply">
