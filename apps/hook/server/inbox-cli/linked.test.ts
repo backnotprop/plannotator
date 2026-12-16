@@ -325,8 +325,8 @@ describe("threads and projects by command, on two linked computers", () => {
       }
       expect(removal(mine.thread)).toBeUndefined();
       expect(b.store.priorities().threads.some((e) => e.thread_id === mine.thread)).toBe(false);
-      await done(["threads", "remove-agent", mine.thread, "ses_b-mine"], {}, true);
-      await done(["threads", "priority", mine.thread], {}, true);
+      await done(["threads", "remove-agent", mine.thread, "ses_b-mine"], { person: true }, true);
+      await done(["threads", "priority", mine.thread], { person: true }, true);
       await waitFor("the person's removal on B", () => removal(mine.thread), 20_000);
       expect(removal(mine.thread)!.by).toBeUndefined();
       await waitFor("the person's Priority on B", () => b.store.priorities().threads.find((e) => e.thread_id === mine.thread), 20_000);

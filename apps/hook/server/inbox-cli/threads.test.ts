@@ -113,9 +113,9 @@ describe("threads by command", () => {
     }
     expect(older.sent.filter((s) => s.body)).toEqual([]);
     // The person at a terminal names no one: it goes as their own change, as the window's does.
-    const person = world(threads, { farMarks: ["priority", "remove-agent"], by: {} });
+    const person = world(threads, { farMarks: ["priority", "remove-agent"], by: { person: true } });
     expect((await person.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
-    expect(person.sent.at(-1)).toMatchObject({ path: `/api/inbox/m/${FAR}/threads/msg_far/remove-agent`, body: { session: "ses_hooks", by: {} } });
+    expect(person.sent.at(-1)).toMatchObject({ path: `/api/inbox/m/${FAR}/threads/msg_far/remove-agent`, body: { session: "ses_hooks", by: { person: true } } });
     // One that records it takes the agent's.
     const current = world(threads, { farMarks: ["priority", "remove-agent", "command-by"] });
     expect((await current.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
@@ -123,9 +123,9 @@ describe("threads by command", () => {
 
   test("the person's rename at a terminal is theirs, not an agent's; every rename carries the name it saw", async () => {
     const threads: T[] = [{ thread_id: "msg_a", subject: "Old", thread_name: "Old name", machine: HERE }];
-    const w = world(threads, { by: {} });
+    const w = world(threads, { by: { person: true } });
     expect((await w.run(["rename", "msg_a", "New"])).code).toBe(0);
-    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", by: {} });
+    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", by: { person: true } });
   });
 
   test("a change to a linked computer that is away says first that it waits, and its JSON never says it is done", async () => {
