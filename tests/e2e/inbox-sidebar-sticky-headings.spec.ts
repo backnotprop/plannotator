@@ -4,7 +4,8 @@
  * real Chromium against the compiled binary under a temp HOME and data dir, with enough projects and stars to scroll:
  * a heading stuck at the top is opaque on the sidebar's ground with its hairline; all the way down and back, two
  * headings never overlap, a heading leaving is pushed by the next, and the stuck heading's line and the header's line
- * never show at once; a heading pressed while stuck folds its section and stays at the top. When everything fits,
+ * never show at once; a heading pressed (or reached by Shift+Tab and Enter) while stuck folds its section and stays at the top,
+ * in Safari's engine too. When everything fits,
  * nothing sticks and no line shows (the spacing itself: inbox-sidebar-spacing.spec.ts). Nothing scrolls sideways; a
  * row Shift+Tab reaches comes out below the stuck heading, never under it; the scrollbar's strip is clear of the
  * sidebar's resize edge, so pressing and dragging there never resizes or closes the sidebar; and dark mode keeps the
@@ -164,6 +165,40 @@ const sweep = (page: Page, scope: string, places: number[] | 'all') =>
     { selector: scope, places },
   );
 
+const headTop = (page: Page, scope: string, name: string) =>
+  page.evaluate(({ selector, name }) => {
+    const scroll = document.querySelector(`${selector} .ib-sidescroll`)!;
+    const row = scroll.querySelector(`.ib-secrow:has([data-sidebar-section="${name}"])`)!;
+    return Math.round(row.getBoundingClientRect().top - scroll.getBoundingClientRect().top);
+  }, { selector: scope, name });
+
+/** Scrolls `extra` px past the top of a section's block: its heading stuck, its rows under it. */
+async function stuckIn(page: Page, scope: string, name: string, extra: number): Promise<void> {
+  const into = await page.evaluate(({ selector, name, extra }) => {
+    const scroll = document.querySelector<HTMLElement>(`${selector} .ib-sidescroll`)!;
+    const block = scroll.querySelector(`.ib-secrow:has([data-sidebar-section="${name}"])`)!.parentElement!;
+    return Math.round(block.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop + extra);
+  }, { selector: scope, name, extra });
+  const { frames } = await sweep(page, scope, [into]);
+  expect(frames[0]!.heads.find((head) => head.name === name)!.stuck).toBe(true);
+}
+
+/**
+ * Presses a heading where a person would. Not Playwright's own click: that first scrolls the element into view, and
+ * Safari's engine does so even for a stuck heading in plain sight, which no press of a person's does.
+ */
+async function press(page: Page, scope: string, name: string, expanded: 'true' | 'false'): Promise<void> {
+  const heading = page.locator(`${scope} [data-sidebar-section="${name}"]`);
+  const box = (await heading.boundingBox())!;
+  await page.mouse.click(box.x + 30, box.y + 12);
+  await expect(heading).toHaveAttribute('aria-expanded', expanded);
+}
+
+// Safari's engine runs the fold cases (tagged @webkit); every other case runs in Chromium only.
+test.beforeEach(({ browserName }, info) => {
+  test.skip(browserName !== 'chromium' && !info.tags.includes('@webkit'), 'the chromium project only');
+});
+
 for (const [device, phone] of [['computer', false], ['phone', true]] as const) {
   test(`${device}: a heading stays at the top, opaque with its hairline, while its rows pass under it`, async () => {
     const { page } = world;
@@ -224,28 +259,53 @@ for (const [device, phone] of [['computer', false], ['phone', true]] as const) {
     expect(pushed).toBeGreaterThan(0);
   });
 
-  test(`${device}: a heading pressed while stuck folds its section and stays at the top`, async () => {
+  test(`${device}: a heading pressed while stuck folds its section and stays at the top, and opens it again in place`, { tag: '@webkit' }, async () => {
     const { page } = world;
     const scope = await open(phone);
-    // Down into Starred, 60 px past its heading: its heading stuck, its rows under it.
-    const into = await page.evaluate((selector) => {
-      const scroll = document.querySelector<HTMLElement>(`${selector} .ib-sidescroll`)!;
-      const block = document.querySelector(`${selector} .ib-sidescroll .ib-secrow:has([data-sidebar-section="pinned"])`)!.parentElement!;
-      return Math.round(block.getBoundingClientRect().top - scroll.getBoundingClientRect().top + scroll.scrollTop + 60);
-    }, scope);
-    const { frames } = await sweep(page, scope, [into]);
-    const starred = frames[0]!.heads.find((head) => head.name === 'pinned')!;
-    expect(starred.stuck).toBe(true);
-    const heading = page.locator(`${scope} [data-sidebar-section="pinned"]`);
-    await heading.click({ position: { x: 30, y: 12 } });
-    await expect(heading).toHaveAttribute('aria-expanded', 'false');
+    await stuckIn(page, scope, 'pinned', 60);
+    await press(page, scope, 'pinned', 'false');
+    await expect.poll(() => headTop(page, scope, 'pinned')).toBe(0);
+    await press(page, scope, 'pinned', 'true');
+    await expect.poll(() => headTop(page, scope, 'pinned')).toBe(0);
+  });
+
+  test(`${device}: a stuck heading reached by Shift+Tab does not move, and Enter folds its section in place`, { tag: '@webkit' }, async () => {
+    const { page } = world;
+    const scope = await open(phone);
+    await stuckIn(page, scope, 'pinned', 60);
+    await page.evaluate((selector) => document.querySelector<HTMLElement>(`${selector} .ib-pins button`)!.focus({ preventScroll: true }), scope);
+    await page.keyboard.press('Shift+Tab');
+    await expect(page.locator(`${scope} [data-sidebar-section="pinned"]`)).toBeFocused();
+    expect(await headTop(page, scope, 'pinned')).toBe(0);
+    await page.keyboard.press('Enter');
+    await expect(page.locator(`${scope} [data-sidebar-section="pinned"]`)).toHaveAttribute('aria-expanded', 'false');
+    await expect.poll(() => headTop(page, scope, 'pinned')).toBe(0);
+    await page.keyboard.press('Enter');
+    await expect(page.locator(`${scope} [data-sidebar-section="pinned"]`)).toHaveAttribute('aria-expanded', 'true');
+    await expect.poll(() => headTop(page, scope, 'pinned')).toBe(0);
+  });
+
+  test(`${device}: Projects, with sections above it, folds in place, and at the very end the list ends where it can`, { tag: '@webkit' }, async () => {
+    const { page } = world;
+    let scope = await open(phone);
+    await stuckIn(page, scope, 'projects', 60);
+    await press(page, scope, 'projects', 'false');
+    await expect.poll(() => headTop(page, scope, 'projects')).toBe(0);
+    await press(page, scope, 'projects', 'true');
+    // At the very end: the shorter list cannot hold the heading at the top, so it ends at its end with the heading on it.
+    scope = await open(phone);
+    const { max } = await sweep(page, scope, [0]);
+    expect((await sweep(page, scope, [max])).frames[0]!.heads.find((head) => head.name === 'projects')!.stuck).toBe(true);
+    await press(page, scope, 'projects', 'false');
     await expect
       .poll(() => page.evaluate((selector) => {
-        const scroll = document.querySelector(`${selector} .ib-sidescroll`)!;
-        const row = document.querySelector(`${selector} .ib-sidescroll .ib-secrow:has([data-sidebar-section="pinned"])`)!;
-        return Math.round(row.getBoundingClientRect().top - scroll.getBoundingClientRect().top);
+        const scroll = document.querySelector<HTMLElement>(`${selector} .ib-sidescroll`)!;
+        const row = scroll.querySelector('.ib-secrow:has([data-sidebar-section="projects"])')!;
+        const top = Math.round(row.getBoundingClientRect().top - scroll.getBoundingClientRect().top);
+        return top === 0 || scroll.scrollTop >= scroll.scrollHeight - scroll.clientHeight - 1;
       }, scope))
-      .toBe(0);
+      .toBe(true);
+    await press(page, scope, 'projects', 'true');
   });
 
   test(`${device}: nothing scrolls sideways, at rest or with a heading stuck`, async () => {
