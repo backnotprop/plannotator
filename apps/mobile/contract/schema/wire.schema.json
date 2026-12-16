@@ -10269,6 +10269,25 @@
             "type": "string"
           }
         },
+        "message_window": {
+          "type": "object",
+          "properties": {
+            "start": {
+              "type": "number"
+            },
+            "total": {
+              "type": "integer"
+            },
+            "gap": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "start",
+            "total"
+          ],
+          "additionalProperties": true
+        },
         "messages": {
           "type": "array",
           "items": {
