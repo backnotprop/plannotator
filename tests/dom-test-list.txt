@@ -306,6 +306,7 @@ packages/inbox/replyFollowVoice.test.tsx
 packages/inbox/replyQuote.test.tsx
 packages/inbox/phoneComposer.test.tsx
 packages/inbox/thread/replyAddAgent.test.tsx
+packages/inbox/thread/handOffPick.test.tsx
 packages/inbox/thread/soleFace.test.tsx
 packages/inbox/compose.test.tsx
 packages/inbox/decisionAsk.test.tsx
@@ -382,6 +383,7 @@ packages/inbox/reactionSkillList.test.tsx
 packages/inbox/replyHoldTray.test.tsx
 packages/inbox/reactEveryMessage.test.tsx
 packages/inbox/actionChecklist.test.tsx
+packages/inbox/actionCommandRun.test.tsx
 packages/inbox/keyboardKeys.test.tsx
 packages/inbox/keyGuardsPageQueries.test.tsx
 packages/ui/shortcuts/runtime.guardCalls.test.tsx
@@ -481,6 +483,7 @@ packages/inbox/listNewPill.test.tsx
 packages/inbox/showLight.test.tsx
 packages/inbox/holdView.test.tsx
 packages/inbox/holdViewRowBoxes.test.tsx
+packages/inbox/data/actions/straightInShow.test.tsx
 packages/inbox/projectSort.test.tsx
 packages/inbox/tagSort.test.tsx
 packages/inbox/updateStuck.test.tsx
@@ -1000,6 +1003,7 @@ packages/inbox/pulls/pullReviewGlobalComments.test.tsx
 packages/inbox/pulls/pullReviewKept.test.tsx
 packages/inbox/pulls/openStays.test.tsx
 packages/inbox/app/reviewViewKept.test.tsx
+packages/inbox/app/heldTip.test.tsx
 packages/inbox/pulls/pullReviewCommentsToggle.test.tsx
 packages/review-editor/components/SelectionChooser.test.tsx
 packages/inbox/lazyChunkFailure.test.tsx
@@ -1330,4 +1334,5 @@ packages/ui/components/html-viewer/pageFilesGuard.test.ts
 packages/inbox/liveAgainWins.test.tsx
 packages/inbox/views/pageDrawnFold.test.tsx
 packages/inbox/newMessageProjectSkills.test.tsx
+packages/inbox/guide/reviewKeysChapters.test.tsx
 packages/inbox/simpleIntroKeys.test.tsx

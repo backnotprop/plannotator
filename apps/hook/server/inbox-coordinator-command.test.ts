@@ -9,7 +9,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
-import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
+import { parseCoordinatorCommand, runInboxCoordinatorCommand, TAKES } from "./inbox-coordinator-command";
+import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
 
 describe("parse", () => {
   test("an ask takes a stable key, a source on creation and the three request states", () => {
@@ -404,5 +405,16 @@ describe("run", () => {
     const help = harness();
     expect(await runInboxCoordinatorCommand(["coordinators", "--help"], help.deps)).toBe(0);
     expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
+  });
+});
+
+describe("the goal commands' help", () => {
+  // Ops, 2026-12-16: --pause went in without a line in the help. A flag the help never names is one no coordinator uses.
+  test("names every flag that ask and asks take, in its list of commands", () => {
+    const list = INBOX_COORDINATOR_HELP.split("## Commands and flags")[1]!.split("\n");
+    for (const verb of ["ask", "asks"] as const) {
+      const lines = list.filter((line) => line.startsWith(`plannotator inbox coordinator ${verb} `));
+      expect(TAKES[verb].filter((flag) => !lines.some((line) => line.includes(flag)))).toEqual([]);
+    }
   });
 });
