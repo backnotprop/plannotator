@@ -940,6 +940,55 @@ describe("parseMarkdownToBlocks — heading rule (CommonMark ATX)", () => {
   });
 });
 
+describe("parseMarkdownToBlocks — setext headings (CommonMark)", () => {
+  const types = (md: string) => parseMarkdownToBlocks(md).map((b) => [b.type, b.content, b.level ?? 0]);
+
+  test("a line of `=` under text makes it a level 1 heading", () => {
+    expect(types("Title\n=====\n\nbody")).toEqual([["heading", "Title", 1], ["paragraph", "body", 0]]);
+    expect(types("Title\n=")).toEqual([["heading", "Title", 1]]);
+  });
+
+  test("a line of `-` under text makes it a level 2 heading, not text and a rule", () => {
+    expect(types("intro\n\nSub\n---\nmore")).toEqual([
+      ["paragraph", "intro", 0],
+      ["heading", "Sub", 2],
+      ["paragraph", "more", 0],
+    ]);
+    expect(types("Sub\n-")).toEqual([["heading", "Sub", 2]]);
+  });
+
+  test("every line of the paragraph above becomes the heading", () => {
+    expect(types("Two\nlines\n===")).toEqual([["heading", "Two\nlines", 1]]);
+  });
+
+  test("up to three spaces before the underline and trailing spaces are allowed", () => {
+    expect(types("Title\n   ===  ")).toEqual([["heading", "Title", 1]]);
+    expect(types("Title\n    ===")).toEqual([["paragraph", "Title\n    ===", 0]]);
+  });
+
+  test("`---` with nothing above it, or after a blank line, is still a rule", () => {
+    expect(types("---")).toEqual([["hr", "", 0]]);
+    expect(types("text\n\n---")).toEqual([["paragraph", "text", 0], ["hr", "", 0]]);
+    expect(types("# Head\n---")).toEqual([["heading", "Head", 1], ["hr", "", 0]]);
+    expect(types("- item\n---")).toEqual([["list-item", "item", 0], ["hr", "", 0]]);
+  });
+
+  test("`- - -` and `***` under text are rules, not underlines", () => {
+    expect(types("text\n- - -")).toEqual([["paragraph", "text", 0], ["hr", "", 0]]);
+    expect(types("text\n***")).toEqual([["paragraph", "text", 0], ["hr", "", 0]]);
+  });
+
+  test("`=` with nothing above it is text", () => {
+    expect(types("===")).toEqual([["paragraph", "===", 0]]);
+    expect(types("text\n\n===")).toEqual([["paragraph", "text", 0], ["paragraph", "===", 0]]);
+  });
+
+  test("the heading starts on the line of its text", () => {
+    const blocks = parseMarkdownToBlocks("intro\n\nSub\n---\nmore");
+    expect(blocks.map((b) => b.startLine)).toEqual([1, 3, 5]);
+  });
+});
+
 describe("parseMarkdownToBlocks — horizontal rules (CommonMark thematic break)", () => {
   const types = (md: string) => parseMarkdownToBlocks(md).map((b) => b.type);
 

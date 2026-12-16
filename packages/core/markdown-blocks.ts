@@ -348,6 +348,9 @@ export function extractFrontmatter(markdown: string): { frontmatter: Frontmatter
 /** The most blank lines `keepBlankLines` keeps before a paragraph: a paste of hundreds does not push the text off screen. */
 const MAX_KEPT_BLANK_LINES = 10;
 
+/** A setext heading underline: up to three spaces, then only `=` or only `-`. */
+const SETEXT_UNDERLINE_RE = /^ {0,3}(=+|-+)[ \t]*$/;
+
 export interface ParseMarkdownOptions {
   /**
    * Strip a leading `--- ... ---` pair as frontmatter (default true).
@@ -566,6 +569,24 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
         note.lines.push(line);
         continue;
       }
+    }
+
+    // Setext headings: a line of only `=` (level 1) or only `-` (level 2)
+    // right under paragraph text makes that text a heading, as on GitHub. It
+    // comes before the rule check so `Title\n---` is a heading, not text and
+    // a rule; with no text above it, `---` is still a rule.
+    const setext = buffer.length > 0 && !note ? SETEXT_UNDERLINE_RE.exec(line) : null;
+    if (setext) {
+      blocks.push({
+        id: `block-${currentId++}`,
+        type: 'heading',
+        content: buffer.map((text) => text.trim()).join('\n'),
+        level: setext[1][0] === '=' ? 1 : 2,
+        order: currentId,
+        startLine: bufferStartLine
+      });
+      buffer = [];
+      continue;
     }
 
     // Headings: one to six `#` followed by a space or the end of the line
