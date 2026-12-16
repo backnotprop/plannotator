@@ -64,7 +64,7 @@ export function VoiceIntro({ phone, onTurnOn, onKeep }: { phone: boolean; onTurn
       <div className="ib-lo-text">
         <h2 id="ib-vo-title">Talk instead of typing</h2>
         <p id="ib-vo-desc">Hold the microphone in a reply box, or tap it, and speak. Your words land in the box, and nothing goes out until you press Send.</p>
-        <p className="ib-vo-route">{ownServer ? voiceRoute(ownServer) : 'Your audio goes to OpenAI through your ChatGPT login in Codex. This route isn’t an official OpenAI API, so it can stop working without notice.'}</p>
+        <p className="ib-vo-route">{ownServer ? voiceRoute(ownServer, voice?.server_unencrypted) : 'Your audio goes to OpenAI through your ChatGPT login in Codex. This route isn’t an official OpenAI API, so it can stop working without notice.'}</p>
       </div>
       <div className="ib-lo-sw">
         <label className="ib-lo-opt" htmlFor={base}>

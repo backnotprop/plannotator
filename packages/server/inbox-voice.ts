@@ -245,6 +245,11 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
     const { host, hostname } = new URL(at.base);
     return !onThisComputer(hostname) ? host : `${host} on ${via === "tailnet" ? options.computerName() : "this computer"}`;
   };
+  /** Plain http to another computer: the person's choice, said on the page. */
+  const unencrypted = (at: Extract<VoiceEndpoint, { kind: "custom" }>) => {
+    const { protocol, hostname } = new URL(at.base);
+    return protocol === "http:" && !onThisComputer(hostname);
+  };
   const writeKey = (file: string, lines: string[]) => {
     mkdirSync(join(dataDir, "inbox"), { recursive: true, mode: 0o700 });
     const target = join(dataDir, file);
@@ -455,7 +460,11 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
         key: openaiKeyState(),
         computer: via === "tailnet" ? options.computerName() : null,
         intro_due: introDue() && introAudienceOpen(),
-        ...(at.kind === "custom" ? { api_server: serverName(at, via), server_address: String(address).trim(), server_key: serverKeyState(at) } : at.kind === "invalid" ? { api_address_invalid: true } : {}),
+        ...(at.kind === "custom"
+          ? { api_server: serverName(at, via), server_address: String(address).trim(), server_key: serverKeyState(at), ...(unencrypted(at) ? { server_unencrypted: true } : {}) }
+          : at.kind === "invalid"
+            ? { api_address_invalid: true }
+            : {}),
       };
     },
 

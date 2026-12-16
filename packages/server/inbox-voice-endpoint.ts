@@ -5,12 +5,13 @@
  * `inboxVoice.apiModel` (config only).
  *
  * The rules, so audio and a key go only where the person said:
- *  - https to any host; plain http only to this computer (`localhost`, 127.0.0.0/8, `[::1]`). No user name or
- *    password, query or fragment. Anything else is refused, never replaced by OpenAI: voice is then not ready.
+ *  - http or https to any host (plain http to another computer is the person's choice: Settings says it goes
+ *    unencrypted). No user name or password, query or fragment. Anything else is refused, never replaced by OpenAI:
+ *    voice is then not ready.
  *  - The own server's key is its own file, kept with the address it was pasted for, and goes only there. The OpenAI
  *    key and `OPENAI_API_KEY` go only to OpenAI (inbox-voice.ts).
  */
-export type VoiceAddressProblem = "unparsed" | "credentials" | "extra" | "plain";
+export type VoiceAddressProblem = "unparsed" | "credentials" | "extra";
 export type VoiceAddress = { ok: true; base: string; url: string } | { ok: false; problem: VoiceAddressProblem };
 export type VoiceEndpoint = { kind: "none" } | { kind: "custom"; base: string; url: string } | { kind: "invalid" };
 
@@ -19,7 +20,6 @@ export const VOICE_ADDRESS_PROBLEM: Record<VoiceAddressProblem, string> = {
   unparsed: "That isn’t a web address.",
   credentials: "Leave out the user name and password. A key goes in Key.",
   extra: "Leave out the part after ? or #.",
-  plain: "Use https, or http to this computer only.",
 };
 
 const TRANSCRIPTIONS = "/audio/transcriptions";
@@ -32,10 +32,9 @@ export function onThisComputer(hostname: string): boolean {
 export function checkVoiceAddress(raw: string): VoiceAddress {
   const text = raw.trim();
   const parsed = text.length <= 2048 && URL.canParse(text) ? new URL(text) : null;
-  if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return { ok: false, problem: parsed ? "plain" : "unparsed" };
+  if (!parsed || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) return { ok: false, problem: "unparsed" };
   if (parsed.username || parsed.password) return { ok: false, problem: "credentials" };
   if (parsed.search || parsed.hash || text.includes("?") || text.includes("#")) return { ok: false, problem: "extra" };
-  if (parsed.protocol === "http:" && !onThisComputer(parsed.hostname)) return { ok: false, problem: "plain" };
   const path = parsed.pathname.replace(/\/+$/, "");
   // An address with no path is the server itself: OpenAI-compatible servers answer under /v1.
   const base = `${parsed.origin}${path.endsWith(TRANSCRIPTIONS) ? path.slice(0, -TRANSCRIPTIONS.length) : path || "/v1"}`;

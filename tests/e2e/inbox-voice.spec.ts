@@ -2316,7 +2316,7 @@ test('the own server: Settings and the mic error name that server, an invalid ad
   await micNote('voice-address-mic-down', 'offline', 'Could not reach 127.0.0.1:9 on this computer. Retry to finish this recording.');
 
   // An address voice can't use: Settings says so where the server is named, and a press sends nothing anywhere.
-  setUrl('http://192.168.7.40:8000/v1');
+  setUrl('https://speech.example.com/v1?key=made-up');
   const invalid = 'Your server’s address isn’t valid, so voice is off until it’s fixed.';
   await settingsShot('voice-address-settings-invalid', [invalid]);
   await expect(transcription.locator('[data-voice-route]')).not.toContainText('OpenAI');

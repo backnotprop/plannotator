@@ -571,20 +571,19 @@ describe("the own server", () => {
     ];
     const answers: { status: number; error?: string }[] = [];
     try {
-      for (const wrong of ["not an address sekrit-0", "https://ada:sekrit-1@speech.example.com/v1", "https://speech.example.com/v1?key=sekrit-2", "http://192.168.1.20:8000/v1", "ftp://speech.example.com/v1"]) {
+      for (const wrong of ["not an address sekrit-0", "https://ada:sekrit-1@speech.example.com/v1", "https://speech.example.com/v1?key=sekrit-2", "ftp://speech.example.com/v1"]) {
         const answer = await address(w, wrong);
         answers.push({ status: answer.status, ...((await answer.json()) as { error?: string }) });
       }
     } finally {
       for (const spy of spies) spy.mockRestore();
     }
-    expect(answers.map((a) => a.status)).toEqual([422, 422, 422, 422, 422]);
+    expect(answers.map((a) => a.status)).toEqual([422, 422, 422, 422]);
     expect(answers.map((a) => a.error)).toEqual([
       "That isn’t a web address.",
       "Leave out the user name and password. A key goes in Key.",
       "Leave out the part after ? or #.",
-      "Use https, or http to this computer only.",
-      "Use https, or http to this computer only.",
+      "That isn’t a web address.",
     ]);
     expect([...written, readFileSync(join(w.dataDir, "config.json"), "utf8")].join("\n")).not.toContain("sekrit");
     expect((await w.settings()).voice.server_address).toBeUndefined();
@@ -601,6 +600,9 @@ describe("the own server", () => {
     expect((await w.settings()).voice.server_address).toBeUndefined();
     const saved = (await (await address(w, "http://localhost:8000")).json()) as { voice: Record<string, unknown> };
     expect(saved.voice).toMatchObject({ engine: "server", server_address: "http://localhost:8000", api_server: "localhost:8000 on this computer" });
+    // Plain http to another computer is the person's choice: taken, and said as unencrypted; https is not.
+    expect(((await (await address(w, "http://192.168.1.20:8000")).json()) as { voice: Record<string, unknown> }).voice).toMatchObject({ api_server: "192.168.1.20:8000", server_unencrypted: true });
+    expect(((await (await address(w, "https://speech.example.com/v1")).json()) as { voice: Record<string, unknown> }).voice.server_unencrypted).toBeUndefined();
     expect(((await (await address(w, null)).json()) as { voice: Record<string, unknown> }).voice.server_address).toBeUndefined();
   });
 

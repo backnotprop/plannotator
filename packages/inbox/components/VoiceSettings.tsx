@@ -220,7 +220,7 @@ function ServerAddress() {
 function engineLine(engine: InboxVoiceEngine, voice: NonNullable<ReturnType<typeof useVoiceSettings>>): string {
   if (engine === 'codex') return `${ROUTE_LINE} ${TERMS_LINE}`;
   if (engine === 'api') return 'Your audio goes to OpenAI’s public speech-to-text API under your own key. OpenAI bills your API account for each minute of audio.';
-  if (voice.api_server) return voiceRoute(voice.api_server);
+  if (voice.api_server) return voiceRoute(voice.api_server, voice.server_unencrypted);
   return voice.api_address_invalid ? voiceNoServer(voice) : 'Your recordings go to the server you name below.';
 }
 

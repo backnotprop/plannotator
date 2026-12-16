@@ -90,7 +90,7 @@ export function voiceService(current: InboxVoiceSettings | null): string | null 
 }
 
 /** Where recordings go with an own address (`api_server`): Settings and the announcement say it in these words. */
-export const voiceRoute = (server: string) => `Your recordings go to ${server}.`;
+export const voiceRoute = (server: string, unencrypted = false) => `Your recordings go to ${server}${unencrypted ? ', unencrypted' : ''}.`;
 
 /** Said where the own server is named while it has no usable address. */
 export const voiceNoServer = (current: InboxVoiceSettings | null) =>

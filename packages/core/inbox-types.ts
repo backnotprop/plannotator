@@ -5625,6 +5625,8 @@ export interface InboxVoiceSettings {
    * or for a loopback address "127.0.0.1:8000 on this computer", or the computer's name over the tailnet).
    */
   api_server?: string;
+  /** The own server is plain http to another computer: the page says the recordings go unencrypted. */
+  server_unencrypted?: boolean;
   /** The own server's address as saved, for its field. */
   server_address?: string;
   /** The own server's key, apart from `key` (OpenAI's): only the last 4. */
