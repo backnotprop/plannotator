@@ -257,7 +257,7 @@ export function createInboxCompose(options: {
           from,
           // A coordinator's start is not the person's pick in New message: their saved model and effort stay.
           // On boat it works on a branch of its own: a coordinator runs several in one repository.
-          ...(coordinatorNote ? { keepLastChoice: true, ownBranch: true } : {}),
+          ...(coordinatorNote ? { keepLastChoice: true, ownBranch: true, ...(typeof body.start_at === "string" ? { startAt: body.start_at.trim() } : {}) } : {}),
         })
       : null;
     // An own start's agent: its session comes with its pairing, made only after every check below.
@@ -399,8 +399,8 @@ export function createInboxCompose(options: {
   };
 
   /** A launched thread's Send answer: `launch: { id, state }` (the run line says the rest). */
-  const launchAnswer = (message: { launch?: { id: string; error?: unknown; boat_branch?: string } }) =>
-    message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting", ...(message.launch.boat_branch ? { branch: message.launch.boat_branch } : {}) } } : {};
+  const launchAnswer = (message: { launch?: { id: string; error?: unknown; boat_branch?: string; boat_from?: { says: string } } }) =>
+    message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting", ...(message.launch.boat_branch ? { branch: message.launch.boat_branch } : {}), ...(message.launch.boat_from ? { starts_from: message.launch.boat_from.says } : {}) } } : {};
 
   /** "Send to another session": a message no session took yet, to a live session of its thread's project. */
   const readdress = (messageId: string, body: Record<string, unknown>): Response => {

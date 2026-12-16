@@ -307,6 +307,15 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const { id, boat_branch: branch } = launchOf(thread);
     expect(branch).toMatch(/^boat-rounding-[a-z0-9]{4}$/);
     expect(started.json.json.branch).toBe(branch);
+    // The answer says which commit it starts from; another one can be named, and one nobody has starts nothing.
+    const base = git(project.root, "git rev-parse HEAD").slice(0, 10);
+    expect(started.json.text).toContain(`It starts from ${base}, the checkout's last commit.`);
+    const threads = studio.server.store.listRows().length;
+    const nowhere = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat", from: "nowhere" });
+    expect(nowhere.json.error).toContain("no branch or commit nowhere");
+    const option = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat", from: "--upload-pack=x" });
+    expect(option.json.error).toContain("no branch or commit --upload-pack=x");
+    expect(studio.server.store.listRows().length).toBe(threads);
     expect(fake.turnTexts().find((text) => text.includes("COORD1"))).toContain(`\`${branch}\``);
     const there = join(boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine)!.home, "ledger");
     expect(git(there, "git symbolic-ref --short HEAD && ls")).toBe(`${branch}\na.txt`);

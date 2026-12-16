@@ -34,7 +34,7 @@
  * The thread says where the work is whenever it isn't simply in the folder: waiting here, or beside the person's version.
  *
  * **A branch of its own** (`BoatPlace.branch`; the owner's coordinators, 2026-12-15: several agents in one checkout
- * overwrote each other). The agent starts from the checkout's last commit, without what is uncommitted there, and is told
+ * overwrote each other). The agent starts from one commit (`boatFrom`), without what is uncommitted in the checkout, and is told
  * to commit what it hands over. Its commits come back as that branch, through the same parcels; the person's folder, its
  * files, index and current branch are never read or written for it (`landOwn`). What it did not commit is kept at
  * `refs/plannotator/uncommitted/<launch>`. A folder that is no repository, or has no commit yet, works as without one.
@@ -700,6 +700,76 @@ function bringScript(o: { w: string; d: string; mode: Mode; format: string; expe
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
+// where an agent with a branch of its own starts
+
+/** A fetch of many commits takes a while; a coordinator's command waits 30 s for its answer. */
+const FETCH_MS = 20_000;
+const fetches = new Map<string, Promise<boolean>>();
+/** `origin`'s branch as it is there now, into the person's `origin/<branch>` alone. False: it did not come (no network, no sign-in, no such branch). One fetch for all who start at once. */
+function fetchBranch(folder: string, branch: string): Promise<boolean> {
+  const key = `${folder}\0${branch}`;
+  let going = fetches.get(key);
+  if (!going) {
+    going = (async () => {
+      const run = Bun.spawn(["git", ...SAFE, "-C", folder, "fetch", "-q", "--no-tags", "--no-recurse-submodules", "--no-write-fetch-head", "origin", `+refs/heads/${branch}:refs/remotes/origin/${branch}`], {
+        env: { ...baseEnv(), GCM_INTERACTIVE: "never", SSH_ASKPASS_REQUIRE: "never" },
+        stdin: "ignore",
+        stdout: "ignore",
+        stderr: "ignore",
+        // Its own group: a sign-in helper it waits for ends with it.
+        detached: process.platform !== "win32",
+        windowsHide: true,
+      });
+      const late = setTimeout(() => {
+        try {
+          process.kill(process.platform === "win32" ? run.pid : -run.pid, "SIGKILL"); // inbox-guard: own child (this fetch)
+        } catch {
+          // It just ended.
+        }
+      }, FETCH_MS);
+      return (await run.exited.finally(() => clearTimeout(late))) === 0;
+    })()
+      .catch(() => false)
+      .finally(() => fetches.delete(key));
+    fetches.set(key, going);
+  }
+  return going;
+}
+
+/**
+ * The commit an agent with a branch of its own starts from, and that in words (2026-12-16: one worked on a checkout 2349
+ * commits behind and nobody saw it). The newest of `origin`'s own branch while the checkout has nothing that one lacks;
+ * else the checkout's last commit, which then says how far behind it is. `named`: that branch or commit instead.
+ * Null: not a repository with a commit, or nothing has that name.
+ */
+export async function boatFrom(folder: string, named: string | null): Promise<{ commit: string; says: string } | null> {
+  if ((await repoOf(folder)).mode !== "git") return null;
+  const at = async (ref: string) => (await git(["-C", folder, "rev-parse", "-q", "--verify", `${ref}^{commit}`], { ok: [1, 128] }).catch(() => "")) || null;
+  const there = async (name: string) => (await at(`refs/remotes/origin/${name}`)) !== null;
+  const main = /^origin\/(.+)$/.exec(await git(["-C", folder, "symbolic-ref", "-q", "--short", "refs/remotes/origin/HEAD"], { ok: [1, 128] }).catch(() => ""))?.[1] ?? ((await there("main")) ? "main" : (await there("master")) ? "master" : null);
+  const fresh = main !== null && (await fetchBranch(folder, main));
+  const tip = main && (await at(`refs/remotes/origin/${main}`));
+  const tipName = fresh ? `the newest origin/${main}` : `origin/${main} as this computer last had it`;
+  const said = async (commit: string, what: string | null) => {
+    const behind = tip && commit !== tip ? Number(await git(["-C", folder, "rev-list", "--count", `${commit}..${tip}`]).catch(() => "0")) : 0;
+    return { commit, says: `${commit.slice(0, 10)}${what ? `, ${what}` : ""}${behind ? `, ${behind} commit${behind === 1 ? "" : "s"} behind ${tipName}` : ""}` };
+  };
+  if (named !== null) {
+    const remote = /^origin\/(.+)$/.exec(named)?.[1];
+    if (remote && remote !== main) await fetchBranch(folder, remote);
+    const commit = await at(named);
+    if (commit) return said(commit, commit.startsWith(named.toLowerCase()) ? null : remote && remote === main ? tipName : named);
+    // Only `origin` has it.
+    const only = !remote && (await fetchBranch(folder, named)) ? await at(`refs/remotes/origin/${named}`) : null;
+    return only ? said(only, `origin/${named}`) : null;
+  }
+  const head = await at("HEAD");
+  if (!head) return null;
+  const older = !!tip && (await spawnGit(["-C", folder, "merge-base", "--is-ancestor", head, tip], { ok: [1, 128] })).code === 0;
+  return older ? said(tip, tipName) : said(head, "the checkout's last commit");
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
 
 /** One at a time per launch: its sends and brings follow one another. */
 const queues = new Map<string, Promise<unknown>>();
@@ -1339,7 +1409,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
 
   /**
    * Where an agent with a branch of its own starts: its machine lost, at its own last state, uncommitted files included,
-   * whatever happened here since; else at the checkout's last commit. Null: there is none yet.
+   * whatever happened here since; else where its start said (`boatFrom`), or at the checkout's last commit. Null: there is none yet.
    */
   const ownStart = async (ours: Folder, place: BoatPlace, found: WorkState | null): Promise<Side | null> => {
     const branch = place.branch!;
@@ -1350,7 +1420,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       if (found.left) await ours.person(["update-ref", besideRef(place, "uncommitted"), leftRef(place)]);
       return { head: found.took, branch, tree: await ours.treeOf(found.took) };
     }
-    const head = (await ours.person(["rev-parse", "-q", "--verify", "HEAD^{commit}"], { ok: [1] })) || null;
+    const head = place.from?.commit ?? ((await ours.person(["rev-parse", "-q", "--verify", "HEAD^{commit}"], { ok: [1] })) || null);
     return head ? { head, branch, tree: await ours.treeOf(head) } : null;
   };
   /** The `.env`s a project ignores: an agent that misses something misses these first. */
@@ -1399,7 +1469,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     const said: string[] = [];
     if (own)
       said.push(
-        `You work on a branch of your own, \`${own}\`${again ? ". This is a new machine, with your work as it last came back from the one before. " : ", made from the last commit of the project's checkout. Changes there that were not committed are not here. "}` +
+        `You work on a branch of your own, \`${own}\`${again ? ". This is a new machine, with your work as it last came back from the one before. " : `, made from ${place.from?.says ?? "the last commit of the project's checkout"}. Changes in the checkout that were not committed are not here. `}` +
           `Commit what you hand over: after each turn your commits come back to that repository as this branch. Nothing of yours goes into the checkout itself, and what you leave uncommitted reaches nobody.`,
       );
     if (refused) said.push(`This machine has no sign-in that may push to ${refused}, or fetch there what is private. Say what has to be pushed or merged, and somebody with access does it.`);
