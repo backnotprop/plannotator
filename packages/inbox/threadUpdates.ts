@@ -1,4 +1,5 @@
 import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
+import { threadReadUrl, threadUrl } from './inboxUrl';
 
 type Read = ThreadModel & {
   message_stamp?: string;
@@ -49,4 +50,11 @@ export function createThreadReader() {
     }
     return model;
   };
+}
+
+const read = createThreadReader();
+
+/** A cold read can discover a linked owner. Cache the result under that owner's URL. */
+export function readThread(threadId: string, get: (url: string) => Promise<ThreadModel>) {
+  return read(threadReadUrl(threadId), get, () => threadUrl(threadId));
 }
