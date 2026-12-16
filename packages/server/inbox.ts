@@ -292,6 +292,7 @@ import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedI
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
 import { createLinearKey } from "./inbox-linear-key";
+import { inboxLineByOf } from "./inbox-line-by";
 import { INBOX_CLOUD_MOVE_OFFERED } from "@plannotator/core/inbox-cloud-accounts";
 import { createCloudAccounts } from "./inbox-cloud-accounts";
 import { boatAccount, boatMachine } from "./inbox-boat-machine";
@@ -2589,7 +2590,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const mine = counted.filter((row) => row.project.id === project.id);
       const archived = mine.filter((row) => inboxRowArchived(row)).length;
       // The projects combined into this one: a link to one opens this project. Additive, and only when there are any.
-      const combined = store.combinedInto(project.id).map(({ id, name, root }) => ({ id, name, root }));
+      // Each with its own threads and given name, so a command speaks of it as itself.
+      const combined = store.combinedInto(project.id).map(({ id, name, root, display_name }) => ({ id, name, root, ...(display_name ? { display_name } : {}), threads: counted.filter((row) => row.project_id === id).length }));
       // A snoozed thread is listed (its project stays, for the band) and not unread (nothing shows until it is back).
       const unread = mine.filter((row) => row.unread && !inboxRowSnoozed(row)).length;
       // When its letter mark's picture was set (Set icon… → Your own…), additive: the window's key for the picture.
@@ -8522,6 +8524,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     });
   };
 
+  /** Who made a project change (inbox-line-by.ts): the caller's words, and the computer this server knows it came from. A phone is the person. */
+  const lineByOf = (req: Request, body: Record<string, unknown>) => {
+    const door = fromDeviceDoor.get(req);
+    if (door && door.platform !== MACHINE_PLATFORM) return undefined;
+    return inboxLineByOf(body.by, door ? (machines?.machineOfDevice(door.device_id)?.name ?? door.name ?? "a linked computer") : (phones?.machineDoor.computerName() ?? null));
+  };
+
   const readBody = async (req: Request): Promise<Record<string, unknown>> => {
     try {
       const value = await req.json();
@@ -11451,8 +11460,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // The project menu's Rename… and Reset name: `{ name: string | null }`
       // sets or clears the project's `display_name` (store.renameProject). The
-      // same guards as every window write. Not on the phone's door, and never
-      // an agent's (no MCP action); a linked machine's window through the door.
+      // same guards as every window write. Not on the phone's door. An agent
+      // renames by command (`plannotator inbox projects rename`), and its `by`
+      // is kept on the line; a linked machine's window through the door.
       const projectNameMatch = /^\/api\/inbox\/projects\/([A-Za-z0-9_]+)\/name$/.exec(path);
       if (projectNameMatch) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -11463,8 +11473,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!("name" in body) || (body.name !== null && typeof body.name !== "string")) {
           throw new InboxError("validation_error", "name: the project's new name, or null to go back to its folder's name.", { field: "name" });
         }
-        store.renameProject(projectId, body.name as string | null);
-        return json({ project: projectFolders().find((p) => p.id === projectId) ?? null });
+        const by = lineByOf(req, body);
+        store.renameProject(projectId, body.name as string | null, by);
+        // A project combined into another is shown inside it: the one the person sees.
+        const shown = store.canonicalProjectId(projectId);
+        return json({ project: projectFolders().find((p) => p.id === shown) ?? null, ...(by ? { by } : {}) });
       }
 
       // A project's letter-mark picture (approval "inbox-letter-marks"; inbox-project-pictures.ts). GET: the picture
@@ -11550,9 +11563,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!("into" in body) || (body.into !== null && !isInboxId("prj", body.into))) {
           throw new InboxError("validation_error", "into: the project to combine into, or null to undo a combine.", { field: "into" });
         }
-        store.combineProject(projectId, body.into as string | null);
+        const by = lineByOf(req, body);
+        store.combineProject(projectId, body.into as string | null, by);
         const shown = store.canonicalProjectId(projectId);
-        return json({ project: projectFolders().find((p) => p.id === shown) ?? null });
+        return json({ project: projectFolders().find((p) => p.id === shown) ?? null, ...(by ? { by } : {}) });
       }
 
       // The project menu (design record "inbox-project-menu"): Mark all as
@@ -12153,6 +12167,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   attachmentRoutes = createInboxAttachmentRoutes({
     store,
     serverSession,
+    lineByOf,
     readBody,
     streamIdleMs: options.streamIdleMs,
     scheduleImageCapture: imageCapture.schedule,
