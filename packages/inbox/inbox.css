@@ -3632,9 +3632,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 @media (prefers-reduced-motion: reduce) {
   .ib-hatts:not([hidden]) { animation: none; }
 }
-/* "New": a word in a tinted pill, never only a colour */
-.ib-newtag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 6px; background: color-mix(in oklch, var(--primary) 15%, transparent); color: var(--primary); font-size: var(--ib-fs-11-5, 11.5px); font-weight: 650; letter-spacing: 0.01em; white-space: nowrap; flex: none; }
-.ib-newtag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 /* A message's head row (design record "inbox-polish", item 5): folded or open, one row with the mark, the
    sender, a third column, what the message holds, and the time, so opening a message moves nothing the person
    clicked. Folded, the whole row is the fold button and the third column is a one-line snippet. Open, it is
