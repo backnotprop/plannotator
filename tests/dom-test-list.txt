@@ -1330,4 +1330,5 @@ packages/ui/components/html-viewer/pageFilesGuard.test.ts
 packages/inbox/liveAgainWins.test.tsx
 packages/inbox/views/pageDrawnFold.test.tsx
 packages/inbox/newMessageProjectSkills.test.tsx
+packages/inbox/guide/reviewKeysChapters.test.tsx
 packages/inbox/simpleIntroKeys.test.tsx
