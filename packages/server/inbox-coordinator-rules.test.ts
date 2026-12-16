@@ -173,6 +173,24 @@ test("an older connection, whose wakes never show the rules paragraph, still rea
   expect(await wakes(COORD)).not.toContain("Their ids and folders");
 });
 
+test("an older connection, whose wakes never show the rules paragraph, still reads them under each wake it gets as the coordinator", async () => {
+  const OLD = "ses-old-rules";
+  await wakes(OLD, undefined, false);
+  const oldChat = server.store.startPersonThread({ project_id: project, body: "Look after the site.", to: { host: "claude-code", session: OLD }, idempotency_key: "old-rules-chat" }).message.id;
+  expect((await post("/api/inbox/coordinators", { serverSession: server.serverSession, thread_id: oldChat, name: "Site week" }, window_())).status).toBe(200);
+  await wakes(OLD, undefined, false);
+  for (const words of ["Status?", "And the footer?", "Done yet?"]) {
+    say(oldChat, words);
+    const got = await wakes(OLD, undefined, false);
+    expect(got).toContain(words);
+    expect(got.split("A coordinator never codes").length - 1).toBe(1);
+    expect(got).not.toContain("Only for coordinators");
+  }
+  // A connection whose wakes show the paragraph is not given them again under each wake.
+  say(chat, "Next?");
+  expect(await wakes(COORD)).not.toContain("A coordinator never codes");
+});
+
 test("stopped, it is told they no longer apply, and a note that waited for the coordinator goes to nobody", async () => {
   server.store.tellAsCoordinator(chat, { body: "[Threads you coordinate now: 1 stuck.]", to: { host: "claude-code", session: COORD }, coordinator_note: { coordinator, name: "Release week", host: "claude-code", kind: "watch" } });
   expect(server.store.pendingReplies(COORD).map((m) => m.body)).toEqual(["[Threads you coordinate now: 1 stuck.]"]);

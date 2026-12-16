@@ -256,6 +256,10 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
       if (typeof since === "string" && Number.isFinite(Date.parse(since))) sinceBy.set(session, since);
       met(session, host);
     },
+    /** Whether `session`'s wakes never show the rules paragraph (an older connection said so): its coordinator rules and setup then go under each wake (inbox.ts). */
+    wakesHide(session: string): boolean {
+      return carriesBy.get(session) === false;
+    },
     /**
      * A cloud wake's rules, after their lead ("" when none): every wake carries them, as each cloud run starts fresh.
      * Its tool results in that run then carry only a change made after the wake.
@@ -288,10 +292,6 @@ export function createRulesTold(loadConfig: () => unknown, options: RulesToldOpt
      * the ones it knows. `cloud`: a cloud agent, which knows no rules at its first contact. `tier`: an MCP tool call's
      * client, which read the rules in its MCP instructions.
      */
-    /** Whether `session`'s wakes never show the rules paragraph (an older connection said so): its setup then goes under each recap. */
-    wakesHide(session: string): boolean {
-      return carriesBy.get(session) === false;
-    },
     /** A note just written to `session` that holds its setup page's words (the made note, a setup change's note): given. */
     setupCarried(session: string, body: string): void {
       const setup = options.coordinatorSetup?.(session) ?? null;
