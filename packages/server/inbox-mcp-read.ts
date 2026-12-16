@@ -514,7 +514,7 @@ function addressee(message: InboxMessageWire, caller: string | null, names?: Ses
 
 /** The pictures a message's text shows, by the path that opens them here, where the text itself doesn't give it (one an agent on boat sent by its name there). */
 function picturesField(message: InboxMessageWire): Pick<AgentMessage, "pictures"> {
-  const pictures = (message.inline_images ?? []).filter((image) => image.ref !== image.path).map((image) => ({ ref: image.ref, kind: image.kind, size: image.size, path: image.path }));
+  const pictures = (message.inline_images ?? []).filter((image) => image.ref !== (image.named_path ?? image.path)).map((image) => ({ ref: image.ref, kind: image.kind, size: image.size, path: image.path }));
   return pictures.length ? { pictures } : {};
 }
 
