@@ -3058,10 +3058,11 @@ export function inboxWakeText(
   // Handed this thread: it is this session's now; read it first.
   if (command.handoff && typeof command.handoff === 'object') {
     const from = wakeName(command.handoff.from) || 'another agent'
-    // None of the person's words (the Inbox's own "still open" line is not theirs): no reply to promise.
+    // None of the person's words: their words come first, and the Inbox's own paragraphs (the "still open" line, the
+    // side-thread hint) follow them, so an empty first paragraph is no note.
     const stillOpen = (command.context as { still_open_line?: unknown } | undefined)?.still_open_line
-    if ((typeof stillOpen === 'string' && stillOpen !== '' ? body.replace(stillOpen, '') : body).trim() === '') {
-      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body}` : ''}${closing}`
+    if ((typeof stillOpen === 'string' && stillOpen !== '' ? body.replace(stillOpen, '') : body).split('\n\n')[0]!.trim() === '') {
+      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body.trim()}` : ''}${closing}`
     }
     return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
   }

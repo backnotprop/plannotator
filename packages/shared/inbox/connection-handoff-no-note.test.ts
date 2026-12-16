@@ -30,6 +30,14 @@ test("handed a thread with only the Inbox's still-open line: still no note, and 
   expect(text).toContain(`\n\n${line}\n\n`);
 });
 
+test("handed a thread with only the Inbox's side-thread hint after no words: no note, and the hint stays", () => {
+  const hint = "Another agent works in this thread too.";
+  const text = inboxWakeText({ ...base, body: `\n\n${hint}`, handoff: { from: "Claude Code" } });
+  expect(text.split("\n")[1]).toBe(INBOX_HANDOFF_NO_NOTE_INSTRUCTION);
+  expect(text).toContain(`]\n\n${hint}\n\n`);
+  expect(inboxWakeText({ ...base, body: `Yours now.\n\n${hint}`, handoff: { from: "Claude Code" } }).split("\n")[1]).toBe(INBOX_HANDOFF_INSTRUCTION);
+});
+
 test("handed a thread with words: the reply follows, verbatim", () => {
   const text = inboxWakeText({ ...base, body: "Take the gateway side this week.", handoff: { from: "Claude Code" } });
   expect(text.split("\n")[1]).toBe(INBOX_HANDOFF_INSTRUCTION);
