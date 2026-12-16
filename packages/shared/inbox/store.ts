@@ -6404,18 +6404,23 @@ export class InboxStore {
       const moved = target.revision === null ? undefined : records.find((r) => r.revision !== target.revision);
       if (moved) {
         const state = inboxQuestionState(moved, resolved);
+        // Only what the record shows: who picked, or what state it is in now (a cleared pick, a take-back or a reopened
+        // card leaves it open with a newer revision, said as "it has changed").
+        const who = isInboxCoordinatorPick(moved.picked_by) ? "the person's coordinator" : "the person";
         const did =
           state === "picked"
-            ? "the person has picked an answer to it"
-            : state === "sent" || state === "answered_in_reply"
-              ? "the person has answered it"
-              : state === "open"
-                ? "the person has changed it"
-                : state === "superseded"
-                  ? "it was replaced"
-                  : "it was closed";
+            ? `${who} has picked an answer to it`
+            : state === "sent"
+              ? `${who} has answered it`
+              : state === "answered_in_reply"
+                ? "it was marked answered in the person's reply"
+                : state === "open"
+                  ? "it has changed"
+                  : state === "superseded"
+                    ? "it was replaced"
+                    : "it was closed";
         problems.push(
-          `${where} ${ref}: ${did} since you asked, so it was not replaced (that could lose the person's answer). Send what you meant to add as a reply in this thread instead: reply_to ${target.message_id}, without supersedes.`,
+          `${where} ${ref}: ${did} since you asked, so it was not replaced (that could lose an answer). Send what you meant to add as a reply in this thread instead: reply_to ${target.message_id}, without supersedes.`,
         );
         continue;
       }

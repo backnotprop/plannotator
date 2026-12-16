@@ -498,3 +498,18 @@ describe("`<key>@<revision>`: replaced only while the person has not touched it 
     expect(refusal(() => resend(world, `${world.first.id}@0`)).message).toContain("is not an id");
   });
 });
+
+describe("`@<revision>`: the refusal claims only what the record shows", () => {
+  test("a pick taken back leaves it open at a newer revision: refused, as changed, never as picked", () => {
+    const world = setup();
+    const { store, first, q1 } = world;
+    store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Retry with the same idempotency key") }]);
+    store.savePicks(first.id, [{ key: q1.key, revision: 1, answer: null }]);
+    expect(store.questionsOf(first.id)[0]!.state).toBe("open");
+    const error = refusal(() =>
+      store.sendMessage({ project_id: first.project_id, author: AGENT, body: queueBlock(), reply_to: first.id, supersedes: [`${first.id}/${q1.key}@0`] }),
+    );
+    expect(error.message).toContain(": it has changed since you asked");
+    expect(error.message).not.toContain("picked");
+  });
+});
