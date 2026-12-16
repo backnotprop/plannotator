@@ -368,6 +368,9 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/resolve": "set",
   "POST messages/:id/to": "set",
   "POST messages/:id/ack": "set",
+  // Review's Looks good (mark `looks`): a state on the message; a second copy changes nothing.
+  "POST messages/:id/look": "set",
+  "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
   // The saved line's Resume: a launch put on the saved reply there; a second copy finds it under way and starts nothing.
@@ -427,6 +430,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST launch/:id/retry": "set",
   "POST launch/:id/trust": "set",
   "POST launch/:id/delete": "set",
+  // Stop on a subagent there (inbox-subagents.md): held for later, it would end work nobody meant to stop by then.
+  "POST threads/:id/subagents/stop": "now",
   // Show in Rex for an agent on another machine (inbox-rex-far.ts): a press that moves Rex's app now; held for later it
   // would move it when nobody asked.
   "POST rex/show": "now",

@@ -11,6 +11,8 @@
  * MCP tools share them. See schema.ts for the layout.
  */
 
+import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
+import { lookShipFate, lookShipKey, lookShips, lookShipStanding, threadLooks } from "./looks";
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
 import { appendFileSync, chmodSync, closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, readSync, rmSync, statSync } from "node:fs";
 import { join } from "node:path";
@@ -365,6 +367,8 @@ export interface InboxSendInput {
    * left as it is (`InboxSendResult.skipped`).
    */
   supersedes?: readonly string[] | null;
+  /** The agent's word on the pictures it shows (send_message's `look`, read by `readInboxLook`). */
+  look?: InboxLookMark | null;
   /**
    * Action items (`:::action` blocks) of the same thread the agent saw done by
    * itself: `<message id>` (each open action item of it) or `<message id>/<key>`.
@@ -524,6 +528,8 @@ export interface InboxReplyInput {
    * a typed `/<skill>` reply's; nothing here changes them. Anything but one emoji and a skill name is a `422`.
    */
   skill_reaction?: unknown;
+  /** The subagent of the recipient session this reply is for, as the server resolved it: never from a request's body. */
+  for_subagent?: { id: string; name: string };
   /**
    * Nudge pressed on a stale line of Grid (approval "inbox-agent-grid", round 4): `{ quiet_from }`, kept on the reply
    * (`InboxMessage.nudge`). The words are the window's; nothing here changes them. Anything else is a `422`.
@@ -3470,7 +3476,7 @@ export class InboxStore {
   /**
    * Decision mode's projection (approval "inbox-decision-mode", brief §10):
    * every question and action item that waits on the person (core's
-   * `inboxQuestionWaitsOnPerson`) in a live agent message, across threads, in
+   * `inboxQuestionWaitsOnPerson`) plus staged marks awaiting Send, across threads, in
    * queue order. What a waiting Re-ask note lists is left out, since the
    * agent is about to ask it again (per note, so a thread where one session
    * was asked to re-ask still shows another session's questions); a thread
@@ -3491,7 +3497,9 @@ export class InboxStore {
         for (const question of this.questionsOf(message.id)) {
           // A listed question the person picked since still waits for their Send (as the list's rule 2a reads it).
           const reask = question.state === "open" && reasked.has(`${message.id}/${question.key}`);
-          if (inboxQuestionWaitsOnPerson(question) && !reask) waiting.push({ message, question });
+          // A staged Done or Can't do it still needs Send. A mark in the automatic Undo window does not.
+          const staged = !question.orphaned && question.state === "picked" && inboxActionInDraft(question);
+          if (!reask && (inboxQuestionWaitsOnPerson(question) || staged)) waiting.push({ message, question });
         }
       }
       if (waiting.length === 0) continue;
@@ -4396,6 +4404,64 @@ export class InboxStore {
   }
 
   /**
+   * Review's Looks good on an agent's message, or its Undo (docs/agent-guides/inbox-review.md). Unlike 👍 it takes no
+   * notice of open questions and marks nothing read. With something left to merge the agent is told once the Undo
+   * window passed (`settleLooks`); otherwise nothing is sent and nobody is woken. Refused on a version that was replaced.
+   */
+  markLook(messageId: string, good: boolean): InboxLooked | null {
+    const message = this.messages.get(messageId);
+    if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
+    const look = threadLooks(this, message.thread_id).find((l) => l.newest.id === messageId || l.earlier.some((e) => e.message.id === messageId));
+    if (!look) throw new InboxError("validation_error", "This message shows nothing to review.");
+    if (look.newest.id !== messageId) throw new InboxError("look_replaced", "A newer version took its place.", { message_id: look.newest.id });
+    const now = look.state === "good" ? (message.looked ?? null) : null;
+    if (good === !!now) return now;
+    if (now?.note_id) throw new InboxError("look_sent", "Its agent was told already.");
+    const at = this.stamp();
+    const looked: InboxLooked | null = good ? { at, ...(lookShips(this, message.thread_id) ? { ship: true as const, note_id: null } : {}) } : null;
+    this.appendMessage({ ...message, looked }, at);
+    return looked;
+  }
+
+  /** Looks good still inside its Undo window, or a stop interrupted it there. */
+  looksPending(): boolean {
+    for (const { looked } of this.messages.values()) if (looked?.ship && !looked.note_id) return true;
+    return false;
+  }
+
+  /** The person's replies in a thread that carried comments on its files. */
+  repliesWithComments(threadId: string): Set<string> {
+    const out = new Set<string>();
+    for (const r of this.annotations.values()) if (r.thread_id === threadId && r.removed_at === null && r.sent_reply_id !== null) out.add(r.sent_reply_id);
+    return out;
+  }
+
+  /**
+   * Tells the agent of each unmerged look the person said is good, once its Undo window (`afterMs`) passed: the
+   * person's reply, once until the agent writes again (`lookShipStanding`), and only while it still stands (`lookShipFate`).
+   */
+  settleLooks(afterMs: number): void {
+    const now = this.now().getTime();
+    for (const message of [...this.messages.values()]) {
+      const looked = message.looked;
+      if (!looked?.ship || looked.note_id || Date.parse(looked.at) + afterMs > now) continue;
+      // Merged, or the thread archived, inside the window: nothing is left to say.
+      if (!lookShips(this, message.thread_id)) {
+        const at = this.stamp();
+        this.appendMessage({ ...message, looked: { at: looked.at } }, at);
+        continue;
+      }
+      const fate = lookShipFate(this, message);
+      if (fate !== "tell") {
+        this.appendMessage({ ...message, looked: fate === "keep" ? { at: looked.at } : null }, this.stamp());
+        continue;
+      }
+      const note = lookShipStanding(this, message.thread_id) ?? this.sendReply(message.id, { words: INBOX_LOOK_SHIP_WORDS, questions: [], idempotency_key: lookShipKey(message.id, looked.at) }).reply.id;
+      this.appendMessage({ ...this.messages.get(message.id)!, looked: { ...looked, note_id: note } }, this.stamp());
+    }
+  }
+
+  /**
    * Whether the note carrying a 👍 still stands for it: the message it marks
    * still carries that ack. A 👍 taken back (Undo, the pressed button, Move
    * back) leaves its note in the log, never delivered.
@@ -5070,6 +5136,11 @@ export class InboxStore {
         // A Grid nudge reads as its words to an agent: the mark is the window's.
         if (message.nudge) {
           const { nudge: _nudge, ...rest } = out;
+          out = rest as InboxMessageWire;
+        }
+        // Looks good reaches an agent as the person's reply once its Undo is over; the mark is the window's.
+        if (message.looked !== undefined) {
+          const { looked: _looked, ...rest } = out;
           out = rest as InboxMessageWire;
         }
         if (message.ack !== undefined) {
@@ -5758,6 +5829,7 @@ export class InboxStore {
       ...(input.inline_images !== undefined ? { inline_images: input.inline_images.map((image) => ({ ...image, sent_at: at })) } : {}),
       ...(input.live_sites && input.live_sites.length > 0 ? { live_sites: input.live_sites.map((site) => ({ ...site, opened_at: at })) } : {}),
       ...(input.picture_it && input.attachments?.some((attachment) => attachment.id === input.picture_it!.attachment_id) ? { picture_it: input.picture_it } : {}),
+      ...(input.look ? { look: input.look } : {}),
       ...(input.guide ? { guide: input.guide } : {}),
       ...(basePath ? { base_path: basePath } : {}),
       // Only into another project's thread: a send that landed in its own project (or one combined with it) is from there.
@@ -6884,6 +6956,7 @@ export class InboxStore {
       ...(input.review_anchor ? { review_anchor: input.review_anchor } : {}),
       ...(input.review_batch ? { review_batch: input.review_batch } : {}),
       ...(skillReaction ? { skill_reaction: skillReaction } : {}),
+      ...(input.for_subagent ? { for_subagent: input.for_subagent } : {}),
       ...(nudge ? { nudge } : {}),
       // Their own words apart from what the Send added, for the window to draw as they are (never what an agent reads).
       // A skills block a client put in the words (Picture it, Guided review, a branch review's ask) is the Send's too:
@@ -10265,7 +10338,7 @@ export class InboxStore {
    * a comments-only reply's row line). Inside `buildRows`, from one index of every sent comment built on first need
    * (`rowCommentWords`), so a list of comments-only rows reads the records once, not once per row.
    */
-  private sentCommentWords(threadId: string, replyId: string): string[] {
+  sentCommentWords(threadId: string, replyId: string): string[] {
     if (this.rowCommentWords !== undefined) {
       this.rowCommentWords ??= this.sentCommentWordsByReply();
       return this.rowCommentWords.get(replyId) ?? [];
@@ -10435,6 +10508,26 @@ export class InboxStore {
       }
     }
     return false;
+  }
+
+  /**
+   * The one subagent of `session` this reply is for: the one the person wrote it to, the one whose message they quoted,
+   * or the one that asked every question it answers. Null: it is the session's own.
+   */
+  subagentOf(reply: InboxMessage, session: string): { id: string; name: string } | null {
+    if (reply.author.kind !== "person" || reply.ack_of || reply.reask?.length) return null;
+    if (reply.for_subagent) return reply.for_subagent;
+    const by = (message: InboxMessage | undefined) => (message?.author.kind === "agent" && message.author.session === session ? (message.author.subagent ?? null) : null);
+    let found: { id: string; name: string } | null = null;
+    for (const member of this.threadMessages(reply.thread_id)) {
+      for (const id of this.messageQuestions.get(member.id) ?? []) {
+        if (this.questions.get(id)?.sent_reply_id !== reply.id) continue;
+        const one = by(member);
+        if (!one || (found && found.id !== one.id)) return null;
+        found = one;
+      }
+    }
+    return found ?? (reply.quote ? by(this.messages.get(reply.quote.of)) : null);
   }
 
   /** Every session's list that holds steps, in threads that still exist (Tidy reads them). */

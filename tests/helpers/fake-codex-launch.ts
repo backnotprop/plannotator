@@ -215,6 +215,7 @@ function finish(turn, status) {
   if (state().limitsUpdate) send({ method: "account/rateLimits/updated", params: { rateLimits: state().limitsUpdate } });
   const failure = { message: failTurn, ...(state().usageLimit ? { codexErrorInfo: "usageLimitExceeded" } : {}) };
   if (status === "failed") send({ method: "error", params: { threadId: thread, turnId: turn.id, willRetry: false, error: failure } });
+  send({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn.id, tokenUsage: { last: { totalTokens: 68000 }, total: { totalTokens: 900000 }, modelContextWindow: 272000 } } });
   send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? failure : null } } });
   const next = waiting.shift();
   if (next) runTurn(next);

@@ -54,6 +54,9 @@ export interface ReplyComposerWiringView<Slots = ReplyComposerSlotsOf<ReplyDraft
   sendingWords: boolean;
   /** A separate buffer for a message begun before the prior Send settles. */
   nextText?: ReplyBoxText;
+  /** A host with a second draft can accept that draft while the first POST is out. */
+  sendNext?: () => void;
+  nextFiles?: ReadonlySet<string>;
   slots: Slots;
   recipients?: ReplyBoxRecipients;
   voice?: Voice;

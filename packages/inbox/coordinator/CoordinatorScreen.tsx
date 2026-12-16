@@ -1,10 +1,10 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
-import { FileTools } from './fileTools';
+import { isEditableTarget } from '../shortcuts/guards';
+import { AgentFile, FileTools } from './fileTools';
 import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
-import type { OpenFileRef } from '../components/ReferencedFilePane';
 import { backTo } from '../history';
 import { readRoute } from '../app/route';
 import { hashOf, writeRoute } from '../app/writeRoute';
@@ -21,7 +21,7 @@ import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
 import { draftAnswerWords } from '../components/ReplyAnswers';
 import { WorkerLinks } from './workerLinks';
 import { StatusOnTop } from './statusOnTop';
-import { fileNameIn, type CoordinatorFile, type CoordinatorFileTab } from './coordinatorFiles';
+import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
 
 /** The heading opens the recap drawn with the notice's existing worker data. */
 export const RecapContext = createContext<{ open: boolean; setOpen: (open: boolean) => void } | null>(null);
@@ -45,28 +45,21 @@ type PaneProps = Pick<ThreadPaneProps, 'notice' | 'sketchHeader' | 'sketchHeader
 export type WorkerTarget = { id: string; messageId?: string; questionKey?: string; file?: CoordinatorFile; fileName?: string };
 
 /** The chat's file tab: none; open (the route's `file` or `ref`, in front); behind (closed by another tab coming to the front, its tab kept). */
-type ChatFile = CoordinatorFileTab | { ref: OpenFileRef; name: string };
 type ChatFileState = { state: 'none' } | ({ state: 'open' | 'behind' } & ChatFile);
+
+function previousChatFile(id?: string): ChatFileState {
+  const tab = id && tabsByCoordinator.get(id)?.chat;
+  return tab ? { ...tab, state: 'behind' } : { state: 'none' };
+}
 
 /** What `open` opened is opened once per `at`, in this window; one older than this when first seen (a reload) is not. */
 const OPENED_FRESH_MS = 2 * 60_000;
 const openedHandled = new Map<string, string>();
 
-/** The viewers focus themselves as they open; an agent's open hands focus back to wherever the person had it. */
-function keepFocus(): void {
-  const before = document.activeElement;
-  if (!(before instanceof HTMLElement) || before === document.body) return;
-  const back = (event: FocusEvent) => {
-    if (event.target instanceof Element && event.target.closest('.ib-view, .ib-co-tabs') && before.isConnected) before.focus({ preventScroll: true });
-  };
-  document.addEventListener('focusin', back);
-  setTimeout(() => document.removeEventListener('focusin', back), 1500);
-}
-
 export interface ChatFileTabs {
   tools?: (node: HTMLDivElement | null) => void;
   mount?: (node: HTMLDivElement | null) => void;
-  tab: { name: string } | null;
+  tab: ChatFile | null;
   open: boolean;
   show: () => void;
   remove: () => void;
@@ -78,7 +71,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const coordinator = coordinatorOfChat(useCoordinators(), thread.thread_id);
   const scope = usePaneScope();
   const away = scope.paneId === MAIN_PANE && pane.props.parked;
-  const [owner, setOwner] = useState(coordinator?.id);
+  const dockOwner = away ? undefined : coordinator?.id;
+  const [owner, setOwner] = useState(dockOwner);
   const [compact, setCompact] = useState(phone);
   const [showSide, setShowSide] = useState(false);
   const [askMessage, setAskMessage] = useState<string | null>(null);
@@ -97,9 +91,10 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const [seenFile, setSeenFile] = useState('');
   const [tools, setTools] = useState<HTMLDivElement | null>(null);
   const [fileHost, setFileHost] = useState<HTMLDivElement | null>(null);
-  const [chatFileTab, setChatFileTab] = useState<ChatFileState>({ state: 'none' });
+  const [chatFileTab, setChatFileTab] = useState<ChatFileState>(() => previousChatFile(dockOwner));
   const [showWorkers, setShowWorkers] = useState(0);
-  const [phoneOpened, setPhoneOpened] = useState<InboxCoordinatorOpened | null>(null);
+  const [agentFile, setAgentFile] = useState<string | null>(null);
+  const [pendingOpen, setPendingOpen] = useState<InboxCoordinatorOpened | null>(null);
   const latest = useRef({ file: fileNow, ref: refNow, onOpenFile: pane.props.onOpenFile, onOpenNamedFile: pane.props.onOpenNamedFile });
   latest.current = { file: fileNow, ref: refNow, onOpenFile: pane.props.onOpenFile, onOpenNamedFile: pane.props.onOpenNamedFile };
   const closeChatFile = useCallback((next: 'behind' | 'none') => {
@@ -109,8 +104,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     if (file) onOpenFile?.(null);
     else onOpenNamedFile?.(null);
   }, []);
-  if (fileKey !== seenFile) {
+  if (!away && fileKey !== seenFile) {
     setSeenFile(fileKey);
+    if (!fileKey) setAgentFile(null);
     if (fileNow || refNow) {
       const said = coordinator?.opened?.name;
       const named = fileNow ? fileNameIn(thread, fileNow.id) : refNow!.path.split(/[\\/]/).pop() || refNow!.path;
@@ -120,7 +116,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       setShowSide(true);
       setTarget(null);
       setWorkerFocus(false);
-      setPhoneOpened(null);
+      setPendingOpen(null);
     } else if (chatFileTab.state === 'open') setChatFileTab({ state: 'none' });
   }
   const chat = phone && coordinator && !away ? thread.thread_id : null;
@@ -141,7 +137,8 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const show = useCallback((next: WorkerTarget | null) => {
     if (chat && readRoute().thread === chat) showPhoneTabs(chat, next, !!(latest.current.file || latest.current.ref));
     closeChatFile('behind');
-    setPhoneOpened(null);
+    setPendingOpen(null);
+    setAgentFile(null);
     setTarget(next);
     setShowSide(true);
     setWorkerFocus(next !== null);
@@ -150,7 +147,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const showQuiet = (next: WorkerTarget) => {
     if (phone) return show(next); // A tap on View opens a phone screen.
     closeChatFile('behind');
-    setPhoneOpened(null);
+    setPendingOpen(null);
     setTarget(next);
     setShowSide(true);
   };
@@ -173,7 +170,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     if (!coordinator || !opened || !scope.active || openedHandled.get(coordinator.id) === opened.at) return;
     openedHandled.set(coordinator.id, opened.at);
     if (!(Date.now() - Date.parse(opened.at) <= OPENED_FRESH_MS)) return;
-    if (phone) setPhoneOpened(opened);
+    if (phone) setPendingOpen(opened);
     else {
       // The address restores an open file. A recent agent request must not
       // reopen a file the person already dismissed before reloading.
@@ -184,30 +181,39 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           sessionStorage.setItem(key, opened.at);
         } catch { /* The in-memory receipt still covers this visit. */ }
       }
-      keepFocus();
+      // A tab switch hides the worker (or goal) editor. Let the person choose
+      // when to leave it, just as when the dock would cover the whole chat.
+      const active = document.activeElement;
+      if (isEditableTarget(active) && (compact || fileHost?.closest('.ib-co-dock')?.contains(active))) {
+        setPendingOpen(opened);
+        return;
+      }
+      const { what } = opened;
+      setAgentFile(what.kind === 'path' ? what.path : what.kind === 'file' ? what.attachment_id : null);
       revealLatest.current(opened);
     }
   }, [coordinator?.id, opened?.at, scope.active]); // eslint-disable-line react-hooks/exhaustive-deps
-  // Leaving the workspace closes its worker tabs, even when the chat itself stays parked.
-  if (owner !== coordinator?.id || (away && (target || showSide || wideTabs || chatFileTab.state !== 'none'))) {
-    setOwner(coordinator?.id);
+  // Park the live panels. A returning file is a background tab unless the
+  // address itself opens it. Closing a tab updates the saved set immediately.
+  if (owner !== dockOwner) {
+    setOwner(dockOwner);
     setShowSide(false);
     setTarget(null);
     setAskMessage(null);
-    if (owner !== coordinator?.id) {
-      setSpeakers(null);
-      setOnTop(null);
-    }
+    setSpeakers(null);
+    setOnTop(null);
     setWorkerFocus(false);
-    setChatFileTab({ state: 'none' });
-    setPhoneOpened(null);
+    setChatFileTab(previousChatFile(dockOwner));
+    setPendingOpen(null);
     setSeenFile('');
+    setAgentFile(null);
     setWideTabs(false);
   }
   // Keep the transcript at the same React position, without the header, notice
   // (including its native Recap dialog), worker projections or dock off the page.
   if (!coordinator || away) return (
     <PassedUpAnswersProvider value={answers}>
+    <AgentFile.Provider value={null}>
     <StatusOnTop.Provider value={null}>
       <CoordinatorRecap>
         <PaneScopeContext.Provider value={scope}>
@@ -217,6 +223,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
       </CoordinatorRecap>
       {null}
     </StatusOnTop.Provider>
+    </AgentFile.Provider>
     </PassedUpAnswersProvider>
   );
   const narrow = phone || compact;
@@ -283,12 +290,13 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     },
     remove: () => (fileNow || refNow ? closeChatFile('none') : setChatFileTab({ state: 'none' })),
   };
-  const headLine = phoneOpened ? (
+  const headLine = pendingOpen ? (
     <p className="ib-co-opened" data-co-opened="">
-      <span dir="auto">{phoneOpened.name}</span> is open ·{' '}
+      <span dir="auto">{pendingOpen.name}</span> is open ·{' '}
       <button type="button" className="ib-co-opened-view" onClick={() => {
-        setPhoneOpened(null);
-        reveal(phoneOpened);
+        setPendingOpen(null);
+        setAgentFile(null);
+        reveal(pendingOpen);
       }}>View</button>
     </p>
   ) : pane.props.headLine;
@@ -310,6 +318,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   );
   return (
     <PassedUpAnswersProvider value={answers}>
+    <AgentFile.Provider value={agentFile}>
     <StatusOnTop.Provider value={onTop}>
       <CoordinatorRecap owner={coordinator.id}>
         {/* The file lives in the dock but keeps its owning thread’s keys, even when the chat is covered. */}
@@ -335,6 +344,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
           showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />
       </CoordinatorBoundary>
     </StatusOnTop.Provider>
+    </AgentFile.Provider>
     </PassedUpAnswersProvider>
   );
 }

@@ -21,7 +21,7 @@ import { answerForChat, answerForWorker, asTextChoices, QUESTIONS_ALIKE, questio
 import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { INBOX_PERSON, type InboxReplyInput, type InboxStore } from "@plannotator/shared/inbox/store";
-import { inboxUploadAttachments, inboxUploadFromAttachment } from "@plannotator/shared/inbox/uploads";
+import { inboxUploadAttachments, inboxUploadFromAttachment, removeInboxAttachmentFiles } from "@plannotator/shared/inbox/uploads";
 import type { InboxCoordinatorStore } from "./inbox-coordinators";
 import type { OutboxFile } from "./inbox-outbox-files";
 import type { OutboxEntry } from "./inbox-outbox";
@@ -84,6 +84,13 @@ export interface StandInDeps {
 /** How long a press of Take back waits for a linked computer. */
 const TAKE_BACK_WAIT_MS = 6000;
 const neverLanded = (entry: OutboxEntry) => entry.state === "cancelled" || entry.state === "refused" || entry.state === "dropped" || (entry.state === "queued" && !entry.left);
+
+/** The reply a delivered answer made on its computer, and the key its take-back goes under. */
+const replyOf = (entry: OutboxEntry): string | null => {
+  const reply = (entry.answer as { reply?: { id?: unknown } } | null)?.reply?.id;
+  return typeof reply === "string" ? reply : null;
+};
+const backKey = (held: string) => `${held}-back`;
 
 const refused = (words: string, code = "stand_in_refused") => new InboxError(code, words, { field: "body" });
 const waits = (q: Pick<InboxQuestion, "state">) => q.state === "open" || q.state === "picked";
@@ -244,6 +251,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     const answer = q.answer;
     if (!answer || passing.has(id)) return;
     passing.add(id);
+    let moved = false;
     try {
       const files = await filesOf(answer, q.sent_reply_id);
       const images = files.flatMap((file) => {
@@ -270,6 +278,11 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
         return;
       }
       const attachments = files.length ? await inboxUploadAttachments(store.dir, files.map((file) => file.upload), passed.at) : [];
+      // Taken back while its files were copied: it goes nowhere, and what the question is now is looked at next.
+      const own = questionParts(id)!;
+      const live = store.questionsOf(own.message).find((x) => x.key === own.key);
+      moved = live?.state !== "sent" || live.revision !== q.revision || live.stand_in?.question !== standIn.question;
+      if (moved) return removeInboxAttachmentFiles(store.dir, attachments);
       const to = deps.givenTo(worker.message);
       const sent = store.sendReply(worker.message.id, { idempotency_key: key, words, questions: questions(images.length ? { ...rest, images } : rest), ...(attachments.length ? { attachments } : {}), ...(to ? { to } : {}) });
       store.setStandIn(id, { ...standIn, passed: { ...passed, reply: sent.reply.id } });
@@ -278,6 +291,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
       log(`the answer to ${id} did not reach ${standIn.question}: ${error instanceof Error ? error.message : String(error)}`);
     } finally {
       passing.delete(id);
+      if (moved) later();
     }
   };
 
@@ -304,6 +318,13 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     const held = standIn.passed?.held ? deps.held(standIn.passed.held) : null;
     if (held && (held.state === "refused" || held.state === "dropped") && worker !== null && worker !== "gone" && waits(worker.q) && keyOf(id, q, worker.q, false) !== standIn.passed!.held) {
       return void store.setStandIn(id, { ...standIn, passed: null });
+    }
+    // Take back there landed after the press stopped waiting for it: the agent has no answer, so this card is open too.
+    const back = held?.state === "delivered" && q.state === "sent" ? deps.held(backKey(standIn.passed!.held!)) : null;
+    const gaveUp = back?.state === "delivered" ? replyOf(held!) : null;
+    if (gaveUp) {
+      givenUp.set(standIn.passed!.held!, gaveUp);
+      return store.reopenStandIn(id);
     }
     const move = standInMove({ state: q.state, revision: q.revision, stand_in: standIn }, worker === null || worker === "gone" ? worker : worker.q);
     if (!move) return;
@@ -350,9 +371,9 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
         if (q.sent_reply_id !== message.id || !machine || !thread_id || !passed?.held) continue;
         const entry = deps.held(passed.held);
         if (!entry || neverLanded(entry)) continue;
-        const reply = entry.state === "delivered" ? (entry.answer as { reply?: { id?: unknown } } | null)?.reply?.id : null;
-        if (typeof reply !== "string") throw new InboxError("cannot_take_back", STAND_IN_WORDS.notBack);
-        const key = `${passed.held}-back`;
+        const reply = entry.state === "delivered" ? replyOf(entry) : null;
+        if (!reply) throw new InboxError("cannot_take_back", STAND_IN_WORDS.notBack);
+        const key = backKey(passed.held);
         const back = await deps.hold(machine, `messages/${reply}/take-back`, { idempotency_key: key }, thread_id, [], TAKE_BACK_WAIT_MS);
         if (back?.state === "delivered") {
           givenUp.set(passed.held, reply);

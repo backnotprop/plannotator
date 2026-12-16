@@ -78,7 +78,19 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps -- runs when the box opens, closes, goes or comes back, never on a thread change alone
   }, [open, away, persistent]);
+  // A button that disappears or disables itself on click drops focus to the page.
+  // Keep the keyboard up through the press. When a pick had focus, give it to
+  // the editor inside this same gesture, never on a late network response.
+  const keepCaret = (event: MouseEvent<HTMLElement>) => {
+    if (!shown || event.button !== 0 || !(event.target instanceof Element)) return;
+    const button = event.target.closest('button');
+    if (!button || button.disabled || button.closest('.ib-pane') !== sectionRef.current) return;
+    if (!button.hasAttribute('data-take-back') && !((persistent || back) && button.matches('.ib-pfoot [data-reply-send]'))) return;
+    if (event.type === 'mousedown') event.preventDefault();
+    else textRef.current?.focus({ preventScroll: true });
+  };
   return {
+    caretEvents: { onMouseDownCapture: keepCaret, onClickCapture: keepCaret },
     away,
     shown,
     /**
@@ -100,7 +112,7 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
      * Send never reaches what took its place, such as Archive. A press anywhere else always counts, and so does one on
      * Reply or a reopened Send in that very place, unless the browser says it is a double click (`detail` 2).
      */
-    onFootClick: (event: MouseEvent) => {
+    onFootClick: (event: MouseEvent, freshDraft: boolean) => {
       if (event.detail === 0) return;
       const last = lastClick.current;
       const click = { x: event.clientX, y: event.clientY, at: performance.now() };
@@ -109,7 +121,10 @@ export function useBoxAway({ persistent, threadId, open, mine, earlier, textRef,
       // A chat never closes. Stop can still replace Send under a second click.
       // A fresh Send (including an immediate retry) must still work.
       const onReply = target?.closest('[data-reply-send], [data-reply-button]');
-      if (same && (event.detail > 1 || !onReply)) event.stopPropagation();
+      // A phone can keep counting taps after the person filled the next draft.
+      // Only that draft can bypass the double click check, and only on Send.
+      const nextSend = freshDraft && target?.closest('[data-reply-send]');
+      if (same && !nextSend && (event.detail > 1 || !onReply)) event.stopPropagation();
       else {
         lastClick.current = click;
         if (persistent && onReply) leftAt.current = click.at;
