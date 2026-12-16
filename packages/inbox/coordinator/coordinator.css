@@ -63,7 +63,7 @@
   display: flex; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 8px; text-align: left;
   font: inherit; border: 0; border-radius: 6px; color: var(--foreground); background: none; cursor: pointer;
 }
-.ib-co-askrow:is(:hover, :focus-visible, [data-selected]) { background: var(--co-step, var(--ib-sel)); }
+.ib-co-askrow:is(:hover, [data-selected]) { background: var(--co-step, var(--ib-sel)); }
 .ib-co-askrow:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-co-askrow > .pn-space-icon { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
 .ib-co-askrow[data-state="in-progress"] > .pn-space-icon { color: var(--primary); }
@@ -79,8 +79,8 @@
 .ib-co-asktip-name { font-weight: 600; }
 .ib-co-asktip-text { margin-top: 4px; white-space: pre-wrap; }
 
-/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks; under the pointer
-   or focus, one side lights what it links on the other and the rest of that side steps back. */
+/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks. Pointing at a
+   row changes that row alone, here in CSS (the person, 2026-12-15). */
 .ib-co-askn {
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
@@ -99,13 +99,6 @@
 @media (max-width: 767px), (pointer: coarse) {
   .pn-inbox .ib-co-asks [data-co-stuck-asks] { height: 44px; }
 }
-:is(.ib-co-row, .ib-co-askrow)[data-co-linked] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
-.ib-co-row:is(:hover, [data-co-hover]) .ib-co-askn { color: var(--primary-foreground); background: var(--primary); }
-.ib-co-side[data-co-thread-links] .ib-co-askrow:not([data-co-linked]),
-.ib-co-side[data-co-ask-links] .ib-co-row:not([data-co-linked]) { opacity: 0.45; }
-@media (prefers-reduced-motion: no-preference) {
-  .ib-co-askrow, .ib-co-side .ib-co-row { transition: opacity 120ms ease-out; }
-}
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
 .pn-inbox [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) [data-message-article].ib-q-target {
@@ -118,8 +111,8 @@
 
 /* A row's own look (`.ib-co-row`, its marks, its drop-down) is in inbox.css, "Worker rows": threads draw it too. */
 
-/* Linked both ways (coordinatorFocus.ts): a background step. Pointed at: the list's fading fill. */
-:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):is(:hover, [data-co-hover]) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+/* Under the mouse: a background step. Pointed at by the coordinator (coordinatorFocus.ts): the list's fading fill. */
+:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):hover { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 :is(.ib-co-row, .ib-co-tline, .ib-co-since-l):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 @media (prefers-reduced-motion: no-preference) {
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="a"] { animation: ib-rws-flash-a 1.6s ease-out; }
@@ -426,7 +419,10 @@
 .ib-co-panel .ib-co-steps { width: auto; min-width: 36px; }
 /* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
 .ib-co-reason { color: var(--muted-foreground); overflow-wrap: anywhere; margin-bottom: 6px; }
-.ib-co-peek:has(.ib-co-question[data-repeats-reason]) .ib-co-reason { display: none; }
+.ib-co-peek:has(.ib-co-question[data-repeats-reason], button.ib-co-reason) > div.ib-co-reason { display: none; }
+/* A waiting action item's words, pressed to decide it: the text stays where the plain line had it. */
+button.ib-co-reason { display: block; max-width: 100%; margin: -3px -6px 3px; padding: 3px 6px; border: 0; border-radius: 5px; background: none; font: inherit; line-height: inherit; text-align: start; cursor: pointer; }
+button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
 .ib-co-question:hover { background: var(--co-step); }
 .ib-co-question > span + span { color: var(--muted-foreground); }
@@ -558,6 +554,8 @@
    at 40 and its words at 62. Every peek line 20 px; the hairline only between two parts that are both there. */
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-row, .ib-co-question { min-height: 44px; }
+  /* The plain words too, so the row holds still when they become a button. */
+  .ib-co-row[data-co-group="needs_you"] + .ib-co-peek .ib-co-reason { display: grid; align-content: center; min-height: 44px; }
 }
 .ib-co-peek .ib-co-pk-steps { list-style: none; margin: 0; padding: 0; padding-inline-start: var(--co-open-pad); }
 .ib-co-pk { display: flex; align-items: center; gap: 6px; height: 20px; min-width: 0; line-height: 20px; }
@@ -973,9 +971,6 @@
 .ib-goal-worker, .ib-goal-choice { margin-block: 10px; font-weight: 400; }
 .ib-goal-options { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,175px),1fr)); }
 .ib-goal-options img { width: 100%; border-radius: 8px; margin-top: 5px; }
-.ib-goal-find { display: flex; gap: 6px; padding: 4px 8px; }
-.ib-goal-find input { flex: 1; min-width: 0; background: transparent; border: 1px solid var(--ib-hair); border-radius: 6px; padding: 5px 8px; }
-.ib-goal-find [aria-pressed=true] { background: var(--co-step); color: var(--primary); }
 .ib-goal-photo { color: var(--muted-foreground); flex: none; }
 .ib-goal-result > p { font-size: 1.06em; margin-block: 8px 12px; }
 .ib-goal-compare, .ib-goal-pictures { display: flex; gap: 10px; align-items: start; }

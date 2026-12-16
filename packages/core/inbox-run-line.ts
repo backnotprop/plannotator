@@ -297,7 +297,7 @@ export function inboxRunOf(e: InboxRunEvidence): InboxRun | null {
   // The person's Stop says stopped, even before the agent took its first message (a Rex tab closed by Stop).
   // An Orca chat that never reached the Inbox gets the plain words: its chat holds only the fixed first line, so the
   // cause to check is Plannotator's plugin in that folder (off, or older than the chat's poll field).
-  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
+  if (!e.seenLive && !hostStopped && e.stoppedByPersonAt === null) return line("failed", { cause: e.rex?.line !== undefined && !e.rex.unavailable && !e.rex.refused ? INBOX_RUN_REX_NOT_CONNECTED : e.t3?.started ? INBOX_RUN_T3_NOT_CONNECTED : e.launch.boat ? "Started on its boat machine, but the Inbox hears nothing from it." : `Started, but not connected to the Inbox. Is Plannotator's ${e.connector ?? "plugin"} on in that folder?`, ...(e.restartable === false ? { no_retry: true as const } : {}) });
   const byPerson = e.stoppedByPersonAt !== null;
   // Not the person's Stop: the host's own words, when it has some.
   return line("stopped", { stopped_by_person: byPerson, since: iso(e.stoppedByPersonAt), ...(!byPerson && e.stoppedNote ? { cause: e.stoppedNote } : {}), ...(e.heldAfterBoot && !byPerson ? { held: "may_run" as const } : {}) });
