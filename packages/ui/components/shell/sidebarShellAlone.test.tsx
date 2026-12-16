@@ -99,6 +99,8 @@ test.skipIf(!hasDom)("a host's renders leave the sidebar's context value as it w
       ),
     );
   render(true, 'first');
+  // Mounted: the shell has its container (a value of its own, once).
+  values.clear();
   render(true, 'second');
   render(true, 'third');
   expect(values.size).toBe(1);

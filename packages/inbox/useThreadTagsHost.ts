@@ -91,13 +91,10 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
   // Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`). Once used, always: the
   // Inbox's mark (`usedMark`) keeps it after the last tag goes, and this window keeps it once seen, so a first tick's
   // failed write (its tick taken back before the mark's read) never takes a list away while it is open.
-  // The open thread's row counts only while the list does not hold it (opened from search or a link): a listed one is
-  // read from the rows. So a switch between listed threads leaves the host as it was, and React does not look through
-  // the whole page for its readers on every thread opened.
-  const openOffList = useMemo(() => (openRow && !windowRows.some((r) => r.thread_id === openRow.thread_id) ? openRow : null), [openRow, windowRows]);
+  // The open thread's own tags count (a first tick shows there before the list read carries it); this is a yes or no.
   const usedNow = useMemo(
-    () => usedMark || (listTags !== null && tagsUsed(listTags, windowRows, tagsOfRow, { shown: tagsShown, open: openOffList ? tagsOfRow(openOffList) : undefined, projects: projects.map((p) => p.tags) })),
-    [usedMark, listTags, windowRows, tagsOfRow, tagsShown, openOffList, projects],
+    () => usedMark || (listTags !== null && tagsUsed(listTags, windowRows, tagsOfRow, { shown: tagsShown, open: openRow ? tagsOfRow(openRow) : undefined, projects: projects.map((p) => p.tags) })),
+    [usedMark, listTags, windowRows, tagsOfRow, tagsShown, openRow, projects],
   );
   const usedSeen = useRef(false);
   if (usedNow) usedSeen.current = true;
@@ -164,6 +161,10 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
       return null;
     }
   };
+  // `tagsOf` reads a thread's row from the list first, so the open thread's row is needed only while the list does not
+  // hold it (opened from search or a link). A switch between listed threads then leaves the host as it was: it is the
+  // value of a context over the whole page, and a new one makes React look through all of it for its readers.
+  const openOffList = useMemo(() => (openRow && !windowRows.some((r) => r.thread_id === openRow.thread_id) ? openRow : null), [openRow, windowRows]);
   const threadTagsHost = useMemo<ThreadTagsHost | null>(
     () =>
       listTags === null
