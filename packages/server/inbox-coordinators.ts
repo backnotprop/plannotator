@@ -111,6 +111,8 @@ export interface InboxCoordinatorStore {
   foldAsk(id: string, from: string, into: string, details: string | null, now?: Date): InboxCoordinatorAsk | null;
   /** `ask <key> --unfold`: the last fold on it undone; null: none to undo. The caller checks the folded goal's key is free. */
   unfoldAsk(id: string, key: string, now?: Date): { into: InboxCoordinatorAsk; back: InboxCoordinatorAsk } | null;
+  /** `ask <key> --pause "<why>"` (a why) or any `--state` after it (null): null when it has no ask by that key. */
+  pauseAsk(id: string, key: string, why: string | null, now?: Date): InboxCoordinatorAsk | null;
   /** A batch named these goals for these flags: one more time for the same flag, else the first. */
   nameAsks(id: string, named: readonly { key: string; fact: string }[], now?: Date): void;
   /** The summary; null clears it. Cut at its caps. */
@@ -674,6 +676,10 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         if (ask.result) current.result = ask.result;
         // Reopened: what it came to no longer holds (a completion by mistake).
         else if (current.state === "complete" && ask.state !== "complete") delete current.result;
+        if (ask.state === "complete" && current.state !== "complete") {
+          current.completed_at = now.toISOString();
+          delete current.paused;
+        } else if (ask.state !== "complete") delete current.completed_at;
         current.name = ask.name;
         current.state = ask.state;
         if (threads.length) current.threads = [...threads];
@@ -682,7 +688,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         return askOf(id, current);
       }
       const { threads, ...rest } = ask;
-      const added = { ...rest, ...(threads?.length ? { threads: [...threads] } : {}) };
+      const added = { ...rest, ...(threads?.length ? { threads: [...threads] } : {}), ...(rest.state === "complete" ? { completed_at: now.toISOString() } : {}) };
       asks.push(added);
       // None given: what an ask once removed under this key left behind is not this one's.
       keepDetails(id, ask.key, askDetailsText(details), now);
@@ -709,6 +715,17 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       item.kept = goalKeptWith(item.kept, keep);
       save();
       return askOf(id, item);
+    },
+    pauseAsk(id, key, why, now = new Date()) {
+      const c = live(id);
+      const ask = c.asks?.find((a) => a.key === key);
+      if (!ask) return null;
+      if (why === null) {
+        if (!ask.paused) return askOf(id, ask);
+        delete ask.paused;
+      } else ask.paused = { why, at: now.toISOString() };
+      save();
+      return askOf(id, ask);
     },
     foldAsk(id, fromKey, intoKey, details, now = new Date()) {
       const c = live(id);
