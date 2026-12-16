@@ -18,6 +18,7 @@
 
 import type { McpServer } from "@modelcontextprotocol/server";
 import * as z from "zod";
+import { parseInboxPlanBlock } from "@plannotator/core/inbox-actions";
 import { inboxStoredAgentName } from "@plannotator/core/inbox-format";
 import {
   INBOX_STEP_STATUSES,
@@ -79,6 +80,17 @@ export interface InboxStepsMcpContext {
 /** The author a call's filled fields name (the session keeps the list; a subagent its own, inbox-subagents.md). */
 export function stepsAgent(input: { agent_session?: string; agent_host?: string; agent_name?: string }, subagent?: { id: string; name: string } | null): InboxAuthor {
   return { kind: "agent", host: input.agent_host?.trim() || null, session: input.agent_session?.trim() || null, name: inboxStoredAgentName(input.agent_name), ...(subagent ? { subagent: { id: subagent.id, name: subagent.name } } : {}) };
+}
+
+/** Told to an agent whose list has a step `waiting` while nothing in the thread asks the person (the coordinator's words, 2026-12-16). */
+export const INBOX_STEPS_WAITING_ALONE_LINE =
+  "Only a question or an action item reaches the person. Send one, or set this step to todo and say in its note what it waits on.";
+/** That line, led by a space, or "": no step waits, or a question, an action item or a plan to Start is open in the thread. */
+export function waitingAloneLine(store: InboxStore, threadId: string, steps: readonly { status: string }[]): string {
+  if (!steps.some((step) => step.status === "waiting")) return "";
+  if ((store.listRow(threadId)?.questions.open ?? 0) > 0) return "";
+  const last = store.windowThread(threadId)?.messages.filter((m) => m.author.kind === "agent").at(-1);
+  return last && parseInboxPlanBlock(last.body) ? "" : ` ${INBOX_STEPS_WAITING_ALONE_LINE}`;
 }
 
 /** "2 of 5 done; doing: Replay the failures" for a list. */
@@ -172,7 +184,7 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         const verb = record?.kept ? `${keptWords(record.kept)} ${saved}` : saved;
         const progress = steps.length > 0 ? `: ${stepsProgressText({ steps })}` : "";
         if (record?.kept) context.store.acknowledgeStepCorrections(record.id, record.kept);
-        return okComplete(`${verb} in thread ${threadId}${progress}. Nothing was sent to the person.`, {
+        return okComplete(`${verb} in thread ${threadId}${progress}. Nothing was sent to the person.${waitingAloneLine(context.store, threadId, steps)}`, {
           thread_id: threadId,
           changed,
           ...(record?.kept ? { kept: record.kept } : {}),

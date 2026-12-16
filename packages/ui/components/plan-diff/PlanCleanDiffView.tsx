@@ -35,6 +35,7 @@ import { getImageSrc } from "../ImageThumbnail";
 import { isMermaidLanguage } from "../diagramLanguages";
 import { useLocalLinkMatch, useLocalLinkResolver } from "../LocalLinkContext";
 import { useHighlightCopy } from "../../utils/highlightCopy";
+import { inlineScan } from "../../utils/inlineScan";
 
 /**
  * Which version a rendered chunk comes from: 'old' for a removed block and
@@ -1137,6 +1138,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
   const resolveLocalLink = useLocalLinkResolver();
   const matchLocalLink = useLocalLinkMatch();
   const parts: React.ReactNode[] = [];
+  const scan = inlineScan(text);
   let remaining = text;
   let key = 0;
   let previousChar = "";
@@ -1171,8 +1173,10 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
       continue;
     }
 
-    // Bold: **text** ([\s\S]+? allows matching across hard line breaks)
-    match = remaining.match(/^\*\*([\s\S]+?)\*\*/);
+    // Bold: **text**, across hard line breaks too. Asterisks pair as in the
+    // plan (opening before a non-space, closing after one), so globs
+    // (`build/*`) and products (`a * b`) stay literal.
+    match = scan.asteriskEmphasis(text.length - remaining.length, 2);
     if (match) {
       parts.push(
         <strong key={key++} className="font-semibold">
@@ -1185,7 +1189,7 @@ const InlineMarkdown: React.FC<{ text: string }> = ({ text }) => {
     }
 
     // Italic: *text* or _text_ (avoid intraword underscores)
-    match = remaining.match(/^\*([\s\S]+?)\*/);
+    match = scan.asteriskEmphasis(text.length - remaining.length, 1);
     if (match) {
       parts.push(<em key={key++}><InlineMarkdown text={match[1]} /></em>);
       remaining = remaining.slice(match[0].length);

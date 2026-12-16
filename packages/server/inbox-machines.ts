@@ -1442,6 +1442,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         return offline();
       }
     }
+    // `/ship` on that machine's thread is a press, sent while that machine is there, as Ship it's route is (inbox-outbox.ts).
+    if (REPLY_ROUTE.test(route) && body.ship_it === true && peer.state !== "online") return offline();
     // Rule 11: a reply held for another machine says what the person saw, so a late one is refused there.
     if (REPLY_ROUTE.test(route) && (typeof body.seen_through_seq !== "number" || !Number.isSafeInteger(body.seen_through_seq))) {
       throw new InboxError("validation_error", "seen_through_seq: a reply to another machine carries the newest seq of the thread the person saw.", { field: "seen_through_seq" });
