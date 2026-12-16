@@ -47,10 +47,22 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   useImperativeHandle(press, () => (name: string, open: () => void) => setPending({ name, open, href: window.location.href }), []);
   useLayoutEffect(() => {
     if (!pending) return;
-    return afterPaint(() => {
+    const cancel = afterPaint(() => {
       setPending(null);
       if (window.location.href === pending.href) pending.open();
     });
+    // Escape before the file is up takes the press back. Without this it would reach the thread and close the chat.
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      event.stopImmediatePropagation();
+      setPending(null);
+    };
+    window.addEventListener('keydown', escape, true);
+    return () => {
+      cancel();
+      window.removeEventListener('keydown', escape, true);
+    };
   }, [pending]);
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
