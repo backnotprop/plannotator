@@ -120,7 +120,7 @@ const ASKS: [string, string, string][] = [
   ['icon', "Choose the coordinator's icon", 'open'],
   ['tabs', 'Artifacts in tabs in 0.29.32', 'complete'],
 ];
-/** From the person's second, later message: above the first one's among the unfinished, and among the done. */
+/** From the person's second, later message: above the first one's among the in progress, and among the done. */
 const LATER_ASKS: typeof ASKS = [
   ['asks-order', 'Newest asks at the top', 'in-progress'],
   ['chevrons', 'No arrows on the left', 'complete'],
@@ -247,9 +247,10 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
 
 async function asksReadAsRows(page: Page): Promise<void> {
   const asks = page.locator('[data-co-ask]');
-  // Unfinished on top, then done; in each, the later message's requests before the earlier one's.
+  // The person's order (goalOrder.ts): not started, then in progress, then shipped; in each, the later message's requests
+  // before the earlier one's.
   const newest = [...LATER_ASKS, ...ASKS];
-  const listed = [...newest.filter(([, , state]) => state !== 'complete'), ...newest.filter(([, , state]) => state === 'complete')];
+  const listed = (['open', 'in-progress', 'complete'] as const).flatMap((kind) => newest.filter(([, , state]) => state === kind));
   await expect(asks).toHaveCount(listed.length);
   expect(await asks.evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(listed.map(([key]) => key));
   // A one-line worker row's height (Done's rows have no second line).
