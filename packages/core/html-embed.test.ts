@@ -59,6 +59,23 @@ describe("a view's declaration and policy", () => {
     expect(embedViewSources(html)).toEqual(expected);
   });
 
+  const META = '<meta name="plannotator-view" content="https://a.example">';
+  test.each<{ name: string; html: string; expected: string[] | null }>([
+    { name: "in a whole document's head", html: `<!doctype html><html lang="en"><head><title>T</title>${META}</head><body><p>page</p></body></html>`, expected: ["https://a.example"] },
+    { name: "first in a fragment, after a comment, a style and a script", html: `<!-- chart --><style>p{color:red}</style><script>var a = "<p>";</script>${META}<p>page</p>`, expected: ["https://a.example"] },
+    { name: "in the document the Inbox builds", html: buildEmbedDocument(`${META}<p>page</p>`), expected: ["https://a.example"] },
+    { name: "in the annotatable document, whose head closes before the page", html: buildEmbedDocument(`${META}<p>page</p>`, { closeHead: true }), expected: ["https://a.example"] },
+    { name: "after a body element", html: `<p>page</p>${META}`, expected: null },
+    { name: "after text", html: `Chart ${META}`, expected: null },
+    { name: "after the body tag", html: `<html><head></head><body>${META}</body></html>`, expected: null },
+    { name: "quoted in a script's string", html: `<script>const sample = '${META}';</script><p>page</p>`, expected: null },
+    { name: "inside a comment", html: `<!-- ${META} --><p>page</p>`, expected: null },
+    { name: "inside a template", html: `<template>${META}</template><p>page</p>`, expected: null },
+    { name: "under a data-name attribute", html: '<meta data-name="plannotator-view" content="https://a.example">', expected: null },
+  ])("the tag counts only in the head: $name", ({ html, expected }) => {
+    expect(embedViewSources(html)).toEqual(expected);
+  });
+
   test("at most 8 hosts are kept, in order", () => {
     const hosts = Array.from({ length: 12 }, (_, i) => `https://h${i}.example`);
     expect(embedViewSources(tag(hosts.join(" ")))).toEqual(hosts.slice(0, 8));

@@ -20,6 +20,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { EMBED_BOOTSTRAP, EMBED_MAX_BYTES, EMBED_RESPONSE_CSP, embedViewResponseCsp, embedViewSources } from "@plannotator/core/html-embed";
+import { ARTIFACT_ACTION_MESSAGE } from "@plannotator/core/artifact-action";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { createInboxEmbeds, embedIdOf, inboxEmbedHeaders } from "./inbox-embeds";
@@ -226,8 +227,24 @@ describe("views: a page that declares one, under the experimental switch", () =>
       const url = new URL(`http://127.0.0.1/api/inbox/embeds/${embedIdOf(html)}`);
       return (await embeds.route(new Request(url), url))!;
     };
-    return { keep, page };
+    const keyed = async (html: string) => {
+      const url = new URL(`http://127.0.0.1/api/inbox/embeds/${embedIdOf(html)}?__pnk=${"a".repeat(32)}`);
+      return (await embeds.route(new Request(url), url))!;
+    };
+    return { keep, page, keyed };
   }
+
+  test.each<{ name: string; html: string; csp: string }>([
+    { name: "a declaring page is locked", html: VIEW, csp: embedViewResponseCsp(["https://cdn.jsdelivr.net", "https://unpkg.com"]) },
+    { name: "a page without the tag stays open to the web", html: PLAIN, csp: EMBED_RESPONSE_CSP },
+  ])("switch on, the keyed load that takes actions: $name", async ({ html, csp }) => {
+    const { keep, keyed } = store({ value: true });
+    await keep(html);
+    const res = await keyed(html);
+    expect(res.headers.get("content-security-policy")).toBe(csp);
+    expect(res.headers.get("cache-control")).toBe("no-store");
+    expect(await res.text()).toContain(ARTIFACT_ACTION_MESSAGE);
+  });
 
   test("switch off: the embed's own policy and view null, never cached", async () => {
     const { keep, page } = store({ value: false });

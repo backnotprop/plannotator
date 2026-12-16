@@ -138,7 +138,7 @@ export function createInboxEmbeds(options: {
     // A load the window keyed (`__pnk`) while `views` is on: the frame guard first, so the page may send actions. Its
     // address is new for every load, so it is never cached; the plain address stays the plain page.
     if (url.searchParams.has(LINK_KEY_PARAM) && viewsOn()) {
-      return new Response(req.method === "HEAD" ? null : withEmbedActions(page), { headers: { ...inboxEmbedHeaders(framers), "Cache-Control": "no-store" } });
+      return new Response(req.method === "HEAD" ? null : withEmbedActions(page), { headers: { ...inboxEmbedHeaders(framers, declared.get(id) ?? null, true), "Cache-Control": "no-store" } });
     }
     return new Response(req.method === "HEAD" ? null : page, { headers: inboxEmbedHeaders(framers, declared.get(id) ?? null, viewsOn()) });
   };
