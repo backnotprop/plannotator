@@ -1,0 +1,10 @@
+#!/bin/sh
+# Stand-in Codex CLI: the first queue fails for a passing reason, later ones say the thread is gone.
+case "$1" in
+  --version) echo "codex-cli 9.0.0" ;;
+  queue)
+    n=$(cat "$SCENE_Q" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "$SCENE_Q"
+    if [ "$n" -eq 1 ]; then echo "error: the app server is busy" >&2; exit 2; fi
+    echo "Error: thread not found" >&2; exit 1 ;;
+  *) exit 0 ;;
+esac
