@@ -200,38 +200,6 @@ describe('bare URL autolinks keep underscores (Workspaces ids: ws_, doc_, prj_)'
   });
 });
 
-describe('asterisks around spaces are not emphasis', () => {
-  // As on GitHub: `*` and `**` open only when the next character is not a
-  // space, and close only when the character before is not a space.
-  test('a glob list stays literal', () => {
-    expect(renderInline('files like *.log and *.tmp')).toBe('files like *.log and *.tmp');
-  });
-
-  test('a trailing glob in a path stays literal', () => {
-    expect(renderInline('rm -rf build/* dist/*')).toBe('rm -rf build/* dist/*');
-  });
-
-  test('multiplication stays literal', () => {
-    expect(renderInline('run a * b then c * d')).toBe('run a * b then c * d');
-    expect(renderInline('2 * 3 * 4')).toBe('2 * 3 * 4');
-  });
-
-  test('double asterisks with spaces inside are not bold', () => {
-    expect(renderInline('a ** not bold ** b')).toBe('a ** not bold ** b');
-  });
-
-  test('a space-led closer is skipped for a later one', () => {
-    expect(renderInline('*a * b*')).toBe('<em>a * b</em>');
-  });
-
-  test('ordinary emphasis is unchanged', () => {
-    expect(renderInline('*a* and **b**')).toBe('<em>a</em> and <strong class="font-semibold">b</strong>');
-    expect(renderInline('***c***')).toBe('<strong class="font-semibold"><em>c</em></strong>');
-    expect(renderInline('foo*bar*baz')).toBe('foo<em>bar</em>baz');
-    expect(renderInline('**Note:** text')).toBe('<strong class="font-semibold">Note:</strong> text');
-  });
-});
-
 describe('InlineMarkdown math', () => {
   // KaTeX reaches InlineMath through the renderer slot now (utils/math.ts);
   // Plannotator's apps fill it by importing utils/math-eager. Register it

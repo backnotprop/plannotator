@@ -359,6 +359,19 @@ const MAX_KEPT_BLANK_LINES = 10;
 /** A setext heading underline: up to three spaces, then only `=` or only `-`. */
 const SETEXT_UNDERLINE_RE = /^ {0,3}(=+|-+)[ \t]*$/;
 
+/** A line that ends like a sentence (`.` `!` `?` `:` `;` `,`, also before a closing quote, bracket or emphasis mark). */
+const SENTENCE_END_RE = /[.!?:;,]["'\u2019\u201d\u00bb)\]}*_~]*$/;
+
+/**
+ * Whether paragraph lines over a setext underline become a heading. `===`
+ * always does. `---` does only under one short title line: a sentence, a
+ * paragraph of several lines or a line holding `|` stays a paragraph over a
+ * divider, as plans written with `---` between sections expect.
+ */
+const isSetextHeading = (buffer: string[], underline: string): boolean =>
+  underline[0] === '=' ||
+  (buffer.length === 1 && !buffer[0].includes('|') && !SENTENCE_END_RE.test(buffer[0].trimEnd()));
+
 export interface ParseMarkdownOptions {
   /**
    * Strip a leading `--- ... ---` pair as frontmatter (default true).
@@ -580,11 +593,12 @@ const parseBlocks = (markdown: string, options: ParseMarkdownOptions | undefined
     }
 
     // Setext headings: a line of only `=` (level 1) or only `-` (level 2)
-    // right under paragraph text makes that text a heading, as on GitHub. It
-    // comes before the rule check so `Title\n---` is a heading, not text and
-    // a rule; with no text above it, `---` is still a rule.
+    // right under paragraph text makes that text a heading (`isSetextHeading`
+    // says when `-` does). It comes before the rule check so `Title\n---` is
+    // a heading, not text and a rule; with no text above it, `---` is still a
+    // rule.
     const setext = buffer.length > 0 && !note ? SETEXT_UNDERLINE_RE.exec(line) : null;
-    if (setext) {
+    if (setext && isSetextHeading(buffer, setext[1])) {
       blocks.push({
         id: `block-${currentId++}`,
         type: 'heading',
