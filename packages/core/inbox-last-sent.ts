@@ -16,6 +16,7 @@
 import { cutAtWord, firstWords, inboxBeforeSendSections, replyWords } from './inbox-folding';
 import { inboxPlanDidWords, withoutInboxActionsSection } from './inbox-actions';
 import { INBOX_ROW_PREVIEW_MAX } from './inbox-row-preview';
+import { artifactPageWords } from './artifact-action';
 import { isInboxActionReport, isInboxCoordinatorReply, isInboxNote, isInboxRunDivider, type InboxMessage, type InboxRowLastSent } from './inbox-types';
 
 export type { InboxRowLastSent };
@@ -46,12 +47,15 @@ export type InboxSentComments = () => readonly string[];
  * the person's words (a reply that only comments on the agent's message or a picture). With neither, the files it
  * carried. Never "You:" (everything the view shows is the person's).
  */
-export function inboxLastSentText(message: Pick<InboxMessage, 'body' | 'attachments' | 'reask' | 'plan_result'>, comments: InboxSentComments = () => []): string {
+export function inboxLastSentText(message: Pick<InboxMessage, 'body' | 'attachments' | 'reask' | 'plan_result'> & Partial<Pick<InboxMessage, 'page_actions' | 'pressed_in_page'>>, comments: InboxSentComments = () => []): string {
   const reasked = message.reask?.length ?? 0;
   if (reasked > 0) return reasked === 1 ? 'Asked to re-ask the open question' : `Asked to re-ask ${reasked} open questions in one message`;
   // A plan card's Start or Send back: what the person did (inbox-plan-block.ts), never the lead the agent reads.
   const planDid = inboxPlanDidWords(message);
   if (planDid) return planDid;
+  // "Sent from the page" (its row, or an answer pressed in the page): what was pressed, as the list row says it.
+  const pageWords = artifactPageWords(message);
+  if (pageWords) return cutAtWord(pageWords, INBOX_ROW_PREVIEW_MAX);
   const [first = '', ...rest] = message.body.split(/\r?\n/);
   const lead = LEAD.test(first.trim()) ? first.trim() : null;
   const body = lead ? rest.join('\n') : message.body;

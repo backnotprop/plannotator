@@ -17,6 +17,7 @@ import { parseInboxRunBlocks, parseInboxSecretBlocks } from './inbox-run-blocks'
 import { skillReactionText } from './inbox-skill-reaction';
 import { inboxPlanDidWords } from './inbox-plan-block';
 import { INBOX_ACTIONS_HEADING } from './inbox-actions';
+import { artifactPageWords } from './artifact-action';
 import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, INBOX_PULL_FEEDBACK_TITLE_LINE } from './inbox-review';
 import { codeFenceCloseIndex } from './markdown-structure';
 
@@ -325,6 +326,10 @@ export function foldSnippet(
     // A plan card's Start or Send back: what the person did, not the lead line the agent reads (inbox-plan-block.ts).
     const planDid = inboxPlanDidWords(message);
     if (planDid) return { kind: 'words', text: planDid };
+    // "Sent from the page" (its row, or an answer pressed in the page): what was pressed, as the list row says it
+    // (artifact-action.ts), never the agent's lead line.
+    const pageWords = artifactPageWords(message);
+    if (pageWords) return { kind: 'words', text: words(pageWords) };
     // A skill emoji's reply reads as the words "🦃 /bro" (inbox-skill-reaction.ts).
     const said = skillReactionText(message) ?? words(replyWords(message.body));
     if (said) return { kind: 'words', text: said };

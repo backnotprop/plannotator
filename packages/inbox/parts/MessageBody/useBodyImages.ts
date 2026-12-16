@@ -29,7 +29,8 @@ export function useBodyImages({
   onOpenOptionSet,
   onOpenUncapturedImage,
   openFileRefRef,
-}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
+  onPageFailed,
+}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef; onPageFailed?: () => void }) {
   // The body's images go through a host resolver that names the same URL ui's
   // default would (the window's resolver, `inboxImageSrcResolver`), only so ui
   // draws an image the Inbox refuses (403 image_hidden, 404) as its alt text in
@@ -53,8 +54,9 @@ export function useBodyImages({
       frameUrl: inboxEmbedUrl,
       author: embedAuthor,
       ...(viewsOn ? { onArtifactAction: (action, _frame, block) => postArtifactAction(messageId, action, htmlBlockPlace(blocksRef.current, block)), pageFiles: pageFilesOf(attachments) } : {}),
+      ...(onPageFailed ? { onFailed: onPageFailed } : {}),
     }),
-    [embedAuthor, viewsOn, messageId, attachments],
+    [embedAuthor, viewsOn, messageId, attachments, onPageFailed],
   );
   // A captured picture wider than a message draws it is loaded as a smaller copy (`?w=`), laid out at its own
   // width: the browser decodes the copy, not a 3840-wide screenshot (a heavy thread's tab died of them). A click

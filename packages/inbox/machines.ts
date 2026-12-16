@@ -218,9 +218,12 @@ export function outboxTarget(entry: Pick<OutboxView, 'route'>): { kind: 'message
   return match ? { kind: match[1] === 'messages' ? 'message' : 'thread', id: match[2]! } : null;
 }
 
-/** Writes that carry the person's words (a reply, a re-ask, a message to the thread): the ones a thread shows waiting. */
+/**
+ * Writes that carry the person's words (a reply, a re-ask, a message to the thread, a press in an agent's page that
+ * answers as a reply does): the ones a thread shows waiting.
+ */
 export function outboxCarriesWords(entry: Pick<OutboxView, 'route'>): boolean {
-  return /^messages\/[^/]+\/(reply|reask)$/.test(entry.route) || /^threads\/[^/]+\/message$/.test(entry.route);
+  return /^messages\/[^/]+\/(reply|reask|action)$/.test(entry.route) || /^threads\/[^/]+\/message$/.test(entry.route);
 }
 
 /**

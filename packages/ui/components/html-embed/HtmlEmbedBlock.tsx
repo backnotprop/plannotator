@@ -36,6 +36,7 @@ import {
   embedIdFromUrl,
   embedThemeMessage,
   readEmbedMessage,
+  EMBED_ANSWERS_MAX_HEIGHT,
   type EmbedMode,
   type EmbedTheme,
 } from '@plannotator/core/html-embed';
@@ -75,6 +76,8 @@ export interface HtmlEmbedHost {
   onArtifactAction?(action: ArtifactAction, frame: HTMLIFrameElement, block: Block): Promise<ArtifactActionResult> | ArtifactActionResult | void;
   /** With `onArtifactAction`: the pictures of the block's message, which its page draws by name (artifactPort.ts). */
   pageFiles?: PageFiles;
+  /** The page could not be drawn (its code shows instead). */
+  onFailed?(): void;
 }
 
 /** What a host that takes comments on a block's elements gives the block (`HtmlEmbedHost.annotate`). */
@@ -185,6 +188,8 @@ export function useEmbedMessages(
     onReady?: () => void;
     /** The key of the load the host started, and where its actions go: the guard's one offer with it is taken. */
     actions?: { key: string; onAction: ArtifactActionHandler; files?: PageFiles };
+    /** The tallest the page may report itself (EMBED_MAX_HEIGHT when absent). */
+    maxHeight?: number;
   },
 ): void {
   const frameOfRef = useRef(frameOf);
@@ -202,7 +207,7 @@ export function useEmbedMessages(
         attachActionPort(event, frame, handlersRef, taken);
         return;
       }
-      const message = readEmbedMessage(event.data);
+      const message = readEmbedMessage(event.data, handlersRef.current.maxHeight);
       if (!message) return;
       if (!spoke.current) {
         spoke.current = true;
@@ -271,11 +276,13 @@ function EmbedFrame({
   onReady,
   onAction,
   files,
+  maxHeight,
 }: {
   url: string;
   theme: EmbedTheme;
   mode: EmbedMode;
   title: string;
+  maxHeight?: number;
   height?: number;
   onHeight?: (height: number) => void;
   onEscape: (frame: HTMLIFrameElement | null) => void;
@@ -293,7 +300,7 @@ function EmbedFrame({
   const [src] = useState(() => (key ? withLinkKey(url, key, window.location.href) : url) + embedFragment(theme, mode));
   const handlers = useRef({ onLoaded });
   handlers.current = { onLoaded };
-  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady, actions: key && onAction ? { key, onAction, files } : undefined });
+  useEmbedMessages(() => ref.current, { onHeight, onEscape, onReady, maxHeight, actions: key && onAction ? { key, onAction, files } : undefined });
 
   useEffect(() => {
     if (loaded.current) ref.current?.contentWindow?.postMessage(embedThemeMessage(theme), '*');
@@ -500,6 +507,10 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
     setPhase((now) => (now === 'loading' ? 'ready' : now));
   }, []);
 
+  useEffect(() => {
+    if (phase === 'failed') hostRef.current.onFailed?.();
+  }, [phase]);
+
   // A page that never speaks (the frame was refused, or the Inbox lost it): its code instead.
   useEffect(() => {
     if (phase !== 'loading' || url === null) return;
@@ -522,7 +533,10 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
   }, []);
   const escapePage = big ? escapeBig : escapeInline;
 
-  const clipped = !big && !expanded && height !== undefined && height > EMBED_CLIP_PX;
+  // A page that can answer the agent's questions (its source names `data-pn-answers`, and the host takes its presses:
+  // the Inbox's `views`) is drawn whole from the start, so its Send is never under the clip. Every other page as before.
+  const answersPage = onAction !== undefined && block.content.includes('data-pn-answers');
+  const clipped = !big && !expanded && !answersPage && height !== undefined && height > EMBED_CLIP_PX;
   const title = host.author ? `HTML from ${host.author}` : 'HTML page';
   const caption = host.author ? `From ${host.author}. It runs in a sandbox and can load from the web.` : 'It runs in a sandbox and can load from the web.';
   const live = !showCode && url !== null;
@@ -618,6 +632,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
                 theme={theme}
                 mode="inline"
                 title={title}
+                maxHeight={answersPage ? EMBED_ANSWERS_MAX_HEIGHT : undefined}
                 height={height}
                 onHeight={setHeight}
                 onEscape={escapePage}
@@ -635,7 +650,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
               <button
                 type="button"
                 data-html-embed-more=""
-                className="rounded-full border border-border bg-background px-3.5 py-1 text-xs font-medium text-foreground shadow-sm hover:bg-muted"
+                className="whitespace-nowrap rounded-full border border-border bg-background px-3.5 py-1 text-xs font-medium text-foreground shadow-sm hover:bg-muted"
                 onClick={() => setExpanded(true)}
               >
                 Show more
@@ -649,7 +664,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
           type="button"
           data-html-embed-code=""
           aria-pressed={showCode}
-          className={`rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground ${showCode ? 'bg-muted text-foreground' : ''}`}
+          className={`shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground ${showCode ? 'bg-muted text-foreground' : ''}`}
           onClick={() => setShowCode((value) => !value)}
         >
           Code
@@ -663,7 +678,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
               data-html-embed-annotate=""
               aria-pressed={penOn}
               disabled={!live}
-              className={`rounded px-1.5 py-[3px] disabled:pointer-events-none disabled:opacity-50 max-sm:-my-2 max-sm:px-2.5 max-sm:py-2.5 ${penOn ? 'bg-primary text-primary-foreground' : 'hover:bg-muted hover:text-foreground'}`}
+              className={`shrink-0 rounded px-1.5 py-[3px] disabled:pointer-events-none disabled:opacity-50 max-sm:-my-2 max-sm:px-2.5 max-sm:py-2.5 ${penOn ? 'bg-primary text-primary-foreground' : 'hover:bg-muted hover:text-foreground'}`}
               onClick={() => {
                 setRefused(false);
                 setArmed((value) => !value);
@@ -702,11 +717,14 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
       <figcaption data-html-embed-caption="" className="mt-1 flex items-center gap-1 text-xs text-muted-foreground">
         <Code aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
         <HostTitle title={caption}>
-          <span className="truncate">HTML · sandboxed</span>
+          {/* The words give way first: on a phone only "HTML", then cut; the tools after it never wrap. */}
+          <span data-html-embed-label="" className="min-w-0 truncate">
+            HTML<span className="max-sm:hidden"> · sandboxed</span>
+          </span>
         </HostTitle>
         <span className="flex-1" />
         {expanded && !showCode && (
-          <button type="button" className="rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground" onClick={() => setExpanded(false)}>
+          <button type="button" className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground" onClick={() => setExpanded(false)}>
             Show less
           </button>
         )}
@@ -715,7 +733,7 @@ export function HtmlEmbedBlock({ block, host, open, commentsReadOnly = false }: 
           type="button"
           data-html-embed-full=""
           disabled={url === null || showCode}
-          className="rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
+          className="shrink-0 whitespace-nowrap rounded px-1.5 py-0.5 hover:bg-muted hover:text-foreground disabled:pointer-events-none disabled:opacity-50"
           onClick={() => setFull(true)}
         >
           Full screen

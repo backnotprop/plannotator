@@ -277,10 +277,12 @@ describe('held answers', () => {
         outbox('k-done', 'messages/msg_1/reask', 'delivered'),
         outbox('k-other', 'messages/msg_9/reply', 'queued'),
         outbox('k-fail', 'messages/msg_1/reply', 'refused', { notice: { kind: 'refused', at: 'x' }, queued_at: '2026-10-30T10:40:00.000Z' }),
+        // A press in the agent's page, held while that computer sleeps: it waits as a reply does.
+        outbox('k-press', 'messages/msg_1/action', 'queued', { queued_at: '2026-10-30T10:46:00.000Z' }),
       ].map((e) => [e.key, e]),
     );
     const shown = threadOutbox(entries, { thread_id: 'thr_1', messages: [{ id: 'msg_1' }] });
-    expect(shown.map((e) => e.key)).toEqual(['k-fail', 'k-msg', 'k-reply']);
+    expect(shown.map((e) => e.key)).toEqual(['k-fail', 'k-msg', 'k-reply', 'k-press']);
   });
 });
 

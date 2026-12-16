@@ -14,7 +14,8 @@
  * once the burst has been quiet for PAGE_ACTIONS_QUIET_MS (the store's `settlePageActions`), so one wake per burst.
  */
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
-import { readArtifactAction, type ArtifactAction } from "@plannotator/core/artifact-action";
+import { readArtifactAction, type ArtifactAction, type ArtifactAnswered } from "@plannotator/core/artifact-action";
+import { answerForPress } from "./inbox-artifact-answers";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
@@ -28,8 +29,23 @@ const ACTION_ROUTE = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/action$/;
  * What an accepted action does in the Inbox: today its "Sent from the page" row, which wakes the agent once per burst.
  * The one place a later slice widens what a page's press may map onto; the page's envelope never changes for it.
  */
-export function applyArtifactAction(store: InboxStore, messageId: string, action: ArtifactAction, block?: number): { row: InboxMessage; replayed: boolean } {
-  return store.recordPageAction(messageId, action, block);
+export function applyArtifactAction(store: InboxStore, messageId: string, action: ArtifactAction, block?: number, sentFrom?: unknown): { row: InboxMessage; replayed: boolean } {
+  // A press that answers (or whose control changed under it, which then answers nothing and says why) is a row of its
+  // own, never folded into a burst; a retry replays its first stamp.
+  const answering = !!action.answers || !!action.unanswered;
+  const recorded = store.recordPageAction(messageId, action, block, { alone: answering });
+  if (!answering) return recorded;
+  // A retry replays the first stamp; one whose row has none (the Inbox stopped before writing it) answers now, once:
+  // the answer's `page-<id>` key keeps it to one.
+  if (recorded.replayed && recorded.row.page_actions?.actions.find((a) => a.id === action.id)?.answered) return recorded;
+  let answered: ArtifactAnswered;
+  try {
+    answered = answerForPress(store, store.message(messageId)!, action, recorded.row.id, sentFrom);
+  } catch (error) {
+    process.stderr.write(`Inbox: a page's answer was not written: ${error instanceof Error ? error.message : String(error)}\n`);
+    answered = { missed: "not_allowed" };
+  }
+  return { row: store.stampPageAction(recorded.row.id, action.id, answered), replayed: recorded.replayed };
 }
 
 export function createInboxArtifactActions(deps: {
@@ -67,7 +83,8 @@ export function createInboxArtifactActions(deps: {
   // A burst a stop interrupted goes to its agent once quiet.
   settle();
 
-  const route = async (req: Request, path: string): Promise<Response | null> => {
+  /** `sentFrom`: where the person pressed, for the answer a press writes (as their card's Send records it). */
+  const route = async (req: Request, path: string, sentFrom?: (body: Record<string, unknown>) => unknown): Promise<Response | null> => {
     const match = ACTION_ROUTE.exec(path);
     if (!match || !deps.on()) return null;
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
@@ -75,10 +92,10 @@ export function createInboxArtifactActions(deps: {
     if (checkServerSession(body, deps.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     if (!deps.personsPress(req, body)) return json({ error: "A page's action is the person's press in a window.", code: "window_only" }, 403);
     const action = readArtifactAction(body);
-    if (!action) throw new InboxError("validation_error", "An action: { v: 1, id: act_<32 hex>, action, value?, label, gesture }.", { field: "action" });
+    if (!action) throw new InboxError("validation_error", "An action: { v: 1, id: act_<32 hex>, action, value?, label, gesture, answers?, unanswered? }.", { field: "action" });
     // The html block of the message pressed in (the window knows it; the page does not say): kept with the action.
     const block = typeof body.block === "number" && Number.isInteger(body.block) && body.block > 0 ? body.block : undefined;
-    const { row, replayed } = applyArtifactAction(store, match[1]!, action, block);
+    const { row, replayed } = applyArtifactAction(store, match[1]!, action, block, action.answers ? sentFrom?.(body) : undefined);
     if (!replayed) settleLater();
     return json({ message: row, replayed });
   };

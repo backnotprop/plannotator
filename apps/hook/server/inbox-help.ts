@@ -48,6 +48,7 @@ import { createAgentEnvironment, displayPath, type AgentEnvironment } from "@pla
 import { noteTarget } from "@plannotator/server/inbox-agent-notes";
 import { INBOX_COORDINATORS_HELP_SECTION } from "./inbox-coordinators-help";
 import { INBOX_SWARM_HELP_SECTION } from "./inbox-swarm-command";
+import { INBOX_PAGE_ANSWERS_HELP_SECTION, withPagePictures } from "./inbox-page-answers-help";
 import { INBOX_AGENT_LABELS, INBOX_NOTE_AGENT_IDS, INBOX_NOTE_AUTO_AGENT_IDS } from "@plannotator/core/inbox-types";
 
 export type InboxMcpToolName = (typeof INBOX_MCP_TOOLS)[number];
@@ -344,6 +345,8 @@ export interface InboxHelpOptions {
   swarm?: boolean;
   /** Coordinators are on (experimental `coordinator`). Off (the default), the guide says nothing of them. */
   coordinators?: boolean;
+  /** Pages that answer questions are on (experimental `views`). Off (the default), the guide says nothing of them. */
+  views?: boolean;
   /** This computer's agent words (`inboxAgentWords(config)`, read by the caller). Absent: the full Inbox's. */
   words?: InboxAgentWords;
 }
@@ -352,7 +355,7 @@ export function inboxHelpPlatform(platform: NodeJS.Platform = process.platform):
   return platform === "win32" ? "windows" : platform === "darwin" ? "mac" : "linux";
 }
 
-function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false): string[] {
+function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, branchReviews = false, views = false): string[] {
   const guide = TOOL_GUIDE[name];
   // send_message's `steps` field exists whenever the steps action does (not while code review only).
   const withSteps = steps && name === "send_message";
@@ -363,7 +366,8 @@ function toolBlock(name: InboxMcpToolName, steps = false, codeReview = false, br
   const extra = [...(withSteps ? ["steps"] : []), ...(withBranch ? ["branch"] : []), ...(withReview ? ["review", "walkthrough"] : [])];
   const args = guide.args.length > 0 ? [`Arguments: ${[...guide.args, ...extra].map(code).join(", ")}.`, ""] : [];
   const lines = [
-    ...guide.lines,
+    // `views`: a page draws its message's attached pictures by name, so the picture rules name that exception.
+    ...(views && name === "send_message" ? withPagePictures(guide.lines) : guide.lines),
     ...(withSteps ? ["- `steps`: your steps in the thread this message lands in, sent with it (see steps)."] : []),
     ...(withBranch ? [`- \`branch\`: ${INBOX_BRANCH_FIELD_DESCRIPTION}`] : []),
     ...(withReview ? [`- \`review\`: ${INBOX_REVIEW_FIELD_DESCRIPTION}`, `- \`walkthrough\`: ${INBOX_WALKTHROUGH_FIELD_DESCRIPTION}`] : []),
@@ -484,7 +488,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     // Every tool this Inbox serves (`card` only while the Board is on and INBOX_CARD_ACTION_ON lets it ship).
     // `steps` for every agent but one while code review only.
-    ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews)),
+    ...inboxServedTools({ board, steps, scheduled }).flatMap((name) => toolBlock(name, steps, codeReview, branchReviews, options.views === true)),
     "## Threads",
     "",
     "Where send_message (and submit_guide) puts a message; the first rule that applies wins:",
@@ -667,6 +671,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     // Swarm (experimental): only while it is on, so no other agent carries its words.
     ...(options.swarm === true ? [...INBOX_SWARM_HELP_SECTION, ""] : []),
     ...(options.coordinators === true ? [...INBOX_COORDINATORS_HELP_SECTION, ""] : []),
+    ...(options.views === true ? [...INBOX_PAGE_ANSWERS_HELP_SECTION, ""] : []),
     "## Scripting the Inbox",
     "",
     "When you have many Inbox calls to make, a tidy above all, put them in one script instead of making them one tool call at a time. Each call's whole result stays in your context; a script keeps only what it prints.",

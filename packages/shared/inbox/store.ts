@@ -45,7 +45,7 @@ import {
   type ParsedInboxQuestion,
 } from "@plannotator/core/inbox-questions";
 import type { InboxPictureItPage } from "@plannotator/core/picture-it-page";
-import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction } from "@plannotator/core/artifact-action";
+import { artifactActionsAgentText, sameArtifactAction, type ArtifactAction, type ArtifactAnswered, type ArtifactPressedInPage } from "@plannotator/core/artifact-action";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { inboxAlertWaits } from "./do-it";
 import { inboxStoredSkips, inboxSupersedeSkipState, type InboxStoredMessage, type InboxSupersedeSkip } from "./supersede-skips";
@@ -448,6 +448,8 @@ export interface InboxReplyInput {
   viewing?: unknown;
   /** Where the person wrote it, as the server told it from the request (`InboxMessage.sent_from`); absent from this computer. */
   sent_from?: InboxSentFrom | null;
+  /** Written by a press in an agent's page, never from a request's body (`InboxMessage.pressed_in_page`). */
+  pressed_in_page?: ArtifactPressedInPage;
   /** From the thread's canvas (the server checks and words it: inbox-canvas.ts `replySketch`). */
   sketch?: InboxReplySketch;
   /** The Inbox assistant put it here (server inbox-assistant-router.ts): never from a request's body. */
@@ -4984,7 +4986,7 @@ export class InboxStore {
    * While the thread's newest message is this message's row still in its burst (not settled), the action joins it;
    * else a new row. Nobody is handed a row until `settlePageActions` settles it.
    */
-  recordPageAction(messageId: string, action: ArtifactAction, block?: number): { row: InboxMessage; replayed: boolean } {
+  recordPageAction(messageId: string, action: ArtifactAction, block?: number, options: { alone?: boolean } = {}): { row: InboxMessage; replayed: boolean } {
     const message = this.targetMessage(messageId);
     // Only an agent's page, and never a launched session's permission prompt (its hook waits on that one question).
     if (message.author.kind !== "agent" || isInboxPermissionSession(message.author.session)) {
@@ -5006,7 +5008,8 @@ export class InboxStore {
     // The burst still going on this message: the thread's newest line, not yet settled or taken back.
     const lastId = this.threadMembers.get(message.thread_id)?.at(-1);
     const last = lastId ? this.messages.get(lastId) : undefined;
-    const open = last?.page_actions && !last.page_actions.settled_at && !last.taken_back_at && last.reply_to === message.id ? last : null;
+    // `alone` (a press that answers): never folded into a burst.
+    const open = !options.alone && last?.page_actions && !last.page_actions.settled_at && !last.taken_back_at && last.reply_to === message.id ? last : null;
     if (open) {
       // One more action on the row: its line carries only that action (`added`), so a burst writes each action once.
       // The agent's words are written once, when the burst settles.
@@ -5045,6 +5048,44 @@ export class InboxStore {
       out.push(settled);
     }
     return out;
+  }
+
+  /**
+   * A press that named `answers` (a row of its own, `recordPageAction`'s `alone`): what the Inbox stamped on it (the
+   * person's answer it wrote, or why none), and the row settled at once, so its agent is handed it with that answer.
+   */
+  stampPageAction(rowId: string, actionId: string, answered: ArtifactAnswered): InboxMessage {
+    const row = this.messages.get(rowId);
+    const page = row?.page_actions;
+    if (!row || !page) throw new InboxError("message_not_found", `No page row ${rowId}.`);
+    const actions = page.actions.map((a) => (a.id === actionId ? { ...a, answered } : a));
+    const at = this.stamp();
+    const settled: InboxMessage = { ...row, body: artifactActionsAgentText(row.reply_to ?? "", actions), page_actions: { actions, settled_at: page.settled_at ?? at }, ...this.pressTakenBack(row, actions, at) };
+    this.appendMessage(settled, at);
+    return this.messages.get(rowId)!;
+  }
+
+  /**
+   * A press's row whose every press wrote an answer the person took back says nothing more: it goes with them (no
+   * Take back left on it, nothing handed to the agent). One an agent already has stays, saying "taken back".
+   */
+  private pressTakenBack(row: InboxMessage, actions: readonly { answered?: ArtifactAnswered }[], at: string): { taken_back_at?: string } {
+    const gone = actions.length > 0 && actions.every((a) => a.answered && "message" in a.answered && a.answered.taken_back_at);
+    return gone && !row.taken_back_at && !this.heldBy(row) && !this.handover.holder(row) ? { taken_back_at: at } : {};
+  }
+
+  /**
+   * The person took back an answer a page's press wrote (`replyId`): the press's row stops saying it answered
+   * (`answered.taken_back_at`), so the row follows the answer, here and on every window that reads this thread.
+   */
+  private pageAnswerTakenBack(threadId: string, replyId: string, at: string): void {
+    for (const id of this.threadMembers.get(threadId) ?? []) {
+      const row = this.messages.get(id);
+      const page = row?.page_actions;
+      if (!row || !page || !page.actions.some((a) => a.answered && "message" in a.answered && a.answered.message === replyId && !a.answered.taken_back_at)) continue;
+      const actions = page.actions.map((a) => (a.answered && "message" in a.answered && a.answered.message === replyId ? { ...a, answered: { ...a.answered, taken_back_at: at } } : a));
+      this.appendMessage({ ...row, page_actions: { ...page, actions }, ...this.pressTakenBack(row, actions, at) }, at);
+    }
   }
 
   /** How long until the next open burst of page actions is quiet for `afterMs` (null: none open). */
@@ -6955,6 +6996,7 @@ export class InboxStore {
       ...(planReply ? { plan_result: { ...planReply.result, at } } : {}),
       ...(viewing ? { viewing } : {}),
       ...(input.sent_from ? { sent_from: input.sent_from } : {}),
+      ...(input.pressed_in_page ? { pressed_in_page: { label: input.pressed_in_page.label, row: input.pressed_in_page.row } } : {}),
       ...(input.sketch ? { sketch: input.sketch } : {}),
       ...(input.routed_by ? { routed_by: input.routed_by } : {}),
       ...(input.coordinator_note ? { coordinator_note: input.coordinator_note } : {}),
@@ -9292,6 +9334,8 @@ export class InboxStore {
     // a start between the two writes reads them unsent too (repairUnsentAnswers).
     const carried = [...this.questions.values()].filter((record) => record.sent_reply_id === message.id);
     this.appendMessage(taken, at);
+    // A page's press that wrote this answer: its row says it was taken back.
+    if (message.author.kind === "person") this.pageAnswerTakenBack(message.thread_id, message.id, at);
     // Once the reply's line landed it is taken back: a record whose line failed reads now as the next start reads
     // it (repairUnsentAnswers), so the take-back goes on and its words come back to the box.
     try {

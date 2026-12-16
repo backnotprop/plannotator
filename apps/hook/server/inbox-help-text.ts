@@ -36,6 +36,7 @@ export function inboxHelpText(command: readonly string[], topic?: string | null,
     words: inboxAgentWords(config),
     swarm: resolveExperimental(config, "swarm"),
     coordinators: resolveExperimental(config, "coordinator"),
+    views: resolveExperimental(config, "views"),
     agentEnvironment: options.agentEnvironment,
   });
 }

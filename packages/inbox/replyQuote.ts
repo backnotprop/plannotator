@@ -9,6 +9,7 @@
 
 import { agentWhenTime } from '@plannotator/core/inbox-format';
 import { inboxReplyQuoteExcerpt } from '@plannotator/core/inbox-reply-quote';
+import { artifactPageWords } from '@plannotator/core/artifact-action';
 import type { InboxMessageWire, InboxReplyQuote } from '@plannotator/core/inbox-types';
 import { diagramPartQuoteShown } from './ask/diagramPartQuote';
 
@@ -31,10 +32,13 @@ const SELECTED_MAX = 20_000;
  * The quote's text as its line shows it: a diagram's part as "Part · Drawing" (its words, ids and file, go to the
  * agent: ask/diagramPartQuote.ts), the selected words in quotes, else the message's first words.
  */
-export function quoteLineText(message: Pick<InboxMessageWire, 'author' | 'body'>, words: string | undefined): string {
+export function quoteLineText(message: Pick<InboxMessageWire, 'author' | 'body'> & Partial<Pick<InboxMessageWire, 'page_actions' | 'pressed_in_page'>>, words: string | undefined): string {
   const part = words === undefined ? null : diagramPartQuoteShown(words);
   if (part) return part;
   if (words !== undefined) return `“${words.replace(/\s+/g, ' ').trim()}”`;
+  // A press in an agent's page: what was pressed, as the list row says it, never the agent's lead line.
+  const pageWords = artifactPageWords(message);
+  if (pageWords) return pageWords;
   return inboxReplyQuoteExcerpt(message);
 }
 

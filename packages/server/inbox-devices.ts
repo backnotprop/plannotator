@@ -375,9 +375,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^messages\/([^/]+)\/look$/, window: (m) => `/api/inbox/messages/${m[1]}/look`, machineOnly: true },
-  // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): a linked machine's window
-  // records it on this Inbox's thread. Phones draw no html blocks yet.
-  { method: "POST", route: /^messages\/([^/]+)\/action$/, window: (m) => `/api/inbox/messages/${m[1]}/action`, machineOnly: true },
+  // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`), and what it answers in
+  // that thread: a linked machine's window or a phone records it on this Inbox's thread.
+  { method: "POST", route: /^messages\/([^/]+)\/action$/, window: (m) => `/api/inbox/messages/${m[1]}/action` },
   // "Don't ask again" on this Inbox's threads' cards, from a paired phone or a linked machine's window (mark `rules`):
   // the person's rules are one list on both (inbox-rules-shared.ts).
   { method: "POST", route: /^messages\/([^/]+)\/questions\/([^/]+)\/dont-ask$/, window: (m) => `/api/inbox/messages/${m[1]}/questions/${m[2]}/dont-ask` },

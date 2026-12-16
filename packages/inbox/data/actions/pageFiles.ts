@@ -31,7 +31,7 @@ export function pageFilesOf(attachments: readonly Picture[] | undefined): PageFi
   }
   if (byName.size === 0) return undefined;
   return {
-    list: [...byName].map(([name, picture]) => ({ name, width: picture.width, height: picture.height })),
+    list: [...byName].map(([name, picture]) => ({ name, width: picture.width, height: picture.height, copies: picture.width && hasCopies(picture) ? VIEWER_COPY_WIDTHS.filter((copy) => copy < picture.width!) : [] })),
     keyOf(name, px) {
       const picture = byName.get(name);
       return picture ? `${picture.id}:${pageFileCopyWidth(picture, px) ?? 'whole'}` : `?${name}`;

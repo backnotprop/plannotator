@@ -1,5 +1,5 @@
 /** MessageBody's cards (parts/MessageBody/MessageBody.tsx). */
-import { useCallback, useContext, useMemo, useRef } from 'react';
+import { useCallback, useContext, useMemo, useRef, type ReactNode } from 'react';
 import type { Block } from '@plannotator/ui/types';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
@@ -37,11 +37,14 @@ export function useQuestionCards({
   noteAtLine,
   notesRef,
   refRepo,
+  pageLine,
 }: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'onReopenSkip' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
   blocks: Block[];
   noteAtLine: ReadonlyMap<number, InboxNoteBlock>;
   notesRef: { readonly current: MessageBodyProps['contextNotes'] };
   refRepo: { display: string; host?: string } | null;
+  /** A question a page in this message answers, folded to its line (pageQuestions.tsx); undefined: its card. */
+  pageLine?: (key: string) => ReactNode | undefined;
 }) {
   // The host's callbacks are new on every render of the thread. A closure here that React keeps (an effect, a
   // memoized callback, a listener) holds this render's scope, so none names them directly: they are read through
@@ -64,9 +67,9 @@ export function useQuestionCards({
   const replacesRef = useRef(renderReplacesLine);
   replacesRef.current = renderReplacesLine;
   const questionCard = useCallback(
-    (question: IndexedQuestion) => replacedRef.current?.(question.question.key, question.number),
-    // A new identity when the questions change, so a card that was just replaced redraws.
-    [message.questions],
+    (question: IndexedQuestion) => replacedRef.current?.(question.question.key, question.number) ?? pageLine?.(question.question.key),
+    // A new identity when the questions change, so a card that was just replaced redraws; and when a fold opens.
+    [message.questions, pageLine],
   );
   const belowPrompt = useCallback(
     (question: IndexedQuestion) => replacesRef.current?.(question.question.key) ?? null,

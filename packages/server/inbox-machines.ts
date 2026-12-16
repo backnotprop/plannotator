@@ -28,6 +28,7 @@
 import { FAR_READ_MAX_BYTES } from "./inbox-far-read-cap";
 import type { AgentOwes, InboxAgentClosed } from "./inbox-agent-close";
 import { inboxPeerAgentsGroup } from "./inbox-agents-list";
+import { ARTIFACT_ACTIONS_TITLE } from "@plannotator/core/artifact-action";
 import { INBOX_LINKED_MARKS, INBOX_RUN_STEPS_MARK, inboxRunsInChecked, inboxPullUrlOfKey, inboxRowArchived, isInboxId, type InboxAgent, type InboxAgentsGroup, type InboxCardWire, type InboxInitiative, type InboxListRow, type InboxReplyDraftRow, type InboxMachineAccountsRead, type InboxMachineAntigravityUsage, type InboxMachineCodexAccountsRead, type InboxLimitReset, type InboxMachineOpenCodeUsage, type InboxSentFrom, type InboxTagColours } from "@plannotator/core/inbox-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
@@ -446,6 +447,7 @@ export interface OutboxView {
 }
 
 const VIEWED_ROUTE = /^messages\/[^/]+\/guide\/viewed$/;
+const PAGE_ACTION_ROUTE = /^messages\/[^/]+\/action$/;
 const viewedOf = (entry: OutboxEntry): OutboxView["viewed"] =>
   VIEWED_ROUTE.test(entry.route) && typeof entry.body.path === "string" && typeof entry.body.viewed === "boolean" ? { path: entry.body.path, viewed: entry.body.viewed } : null;
 
@@ -456,7 +458,9 @@ const wordsOf = (entry: OutboxEntry): string | null => {
   const { body } = entry;
   // An agent's answer in a thread there (inbox-mcp-far-reply.ts) holds send_message's arguments: its words are theirs.
   const args = entry.route === FAR_AGENT_REPLY_ROUTE && body.args && typeof body.args === "object" ? (body.args as Record<string, unknown>) : null;
-  const words = args ? (typeof args.body === "string" ? args.body : null) : typeof body.words === "string" ? body.words : typeof body.body === "string" ? body.body : null;
+  // A press in an agent's page there (its control's words): what the thread draws for it once it lands.
+  const pressed = PAGE_ACTION_ROUTE.test(entry.route) && typeof body.label === "string" && typeof body.action === "string" ? `${ARTIFACT_ACTIONS_TITLE}: ${body.label || body.action}` : null;
+  const words = pressed ?? (args ? (typeof args.body === "string" ? args.body : null) : typeof body.words === "string" ? body.words : typeof body.body === "string" ? body.body : null);
   if (words === null) return null;
   // A reply draft lost with its link is there to be copied whole ("Not sent"): its card shows the start of it.
   if (MACHINE_DRAFT_ROUTE.test(entry.route)) return words;
