@@ -21,7 +21,7 @@ export interface InboxRunSteps {
 }
 
 export function latestRunStep(steps: InboxRunStep[]) {
-  return steps.findLast(step => step.end === undefined) ?? steps.at(-1);
+  return steps.filter(step => step.end === undefined).pop() ?? steps[steps.length - 1];
 }
 
 export const INBOX_RUN_STEPS_KEPT = 40;

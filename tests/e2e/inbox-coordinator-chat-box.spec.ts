@@ -102,6 +102,7 @@ async function open(browser: Browser, phone = false, record = false): Promise<Pa
     ...(record && film ? { recordVideo: { dir: join(shotsDir, 'film'), size: { width: 1900, height: 1100 } } } : {}),
   });
   contexts.push(context);
+  await context.route('**/voice/status*', (route) => route.fulfill({ json: { state: 'ready', plan: null } }));
   return context.newPage();
 }
 
@@ -143,8 +144,9 @@ async function chatIn(browser: Browser, here: Machine, there: Machine, phone = f
   await expect(pane.locator('article.ib-message').last()).toBeVisible({ timeout: 30_000 });
   await expect(fieldOf(pane)).toBeVisible({ timeout: 30_000 });
   if (!phone) {
-    const toggle = pane.locator('.ib-co-navtoggle');
-    if (await toggle.isVisible().catch(() => false)) await toggle.click();
+    const side = page.locator('.ib-side').first();
+    if (await side.isVisible()) await pane.locator('.ib-co-navtoggle').click();
+    await expect(side).toBeHidden();
     const hide = pane.getByRole('button', { name: 'Hide Threads' });
     if (await hide.isVisible().catch(() => false)) await hide.click();
   }
@@ -354,7 +356,7 @@ test('on a computer six times slower, typing, pasting and Send answer at once', 
   for (const letter of 'Make it flip one thing at a time') await time('typed', () => page.keyboard.press(letter === ' ' ? 'Space' : letter));
   await time('pasted', () => paste(pane, [{ name: 'image.png', type: 'image/png', b64 }]));
   await page.waitForTimeout(1500);
-  await time('sent', () => page.keyboard.press('Enter'));
+  await time('sent', () => page.keyboard.press('Control+Enter'));
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 1 });
   const typed = [...took.typed!].sort((a, b) => a - b);
   console.log(`chat box, 6x slower: typed median ${typed[typed.length >> 1]} ms, worst ${typed.at(-1)} ms; pasted ${took.pasted} ms; sent ${took.sent} ms`);
@@ -364,4 +366,18 @@ test('on a computer six times slower, typing, pasting and Send answer at once', 
   await expect(lineOf(pane)).toBeVisible({ timeout: 30_000 });
   studio.fake.configure({ open: ['go', 'end'], hold: false });
   await expect(lineOf(pane)).toHaveCount(0, { timeout: 30_000 });
+});
+
+test('with a second agent in the chat, who the message goes to stands in the box, over the words', async ({ browser }) => {
+  await tell(studio, { reply_to: studio.chat, agent_session: 'ses-helper', agent_host: 'claude-code', body: 'I looked at the usage page too. The account it counts is the right one.' });
+  const { page, pane } = await chatIn(browser, studio, studio);
+  const box = pane.locator('.ib-pfoot .ib-rbox');
+  const to = box.locator('.ib-chat-context');
+  await expect(to).toContainText(/to/i);
+  expect((await to.boundingBox())!.y).toBeLessThan((await fieldOf(pane).boundingBox())!.y);
+  await shoot(page, '9-two-agents');
+  await fieldOf(pane).click();
+  await page.keyboard.insertText('Thank you both. Please check the phone as well.');
+  await page.waitForTimeout(400);
+  await shoot(page, '10-two-agents-words');
 });

@@ -56,3 +56,7 @@ export function replyFeed(messages: InboxMessageWire[], sends: SendDrawn[]) {
   }
   return feed;
 }
+
+/** The threads a pane's Sends are out of, as React state: the same set when nothing changes. */
+export const withOne = (all: ReadonlySet<string>, one: string): ReadonlySet<string> => (all.has(one) ? all : new Set([...all, one]));
+export const without = (all: ReadonlySet<string>, one: string): ReadonlySet<string> => (all.has(one) ? new Set([...all].filter((other) => other !== one)) : all);
