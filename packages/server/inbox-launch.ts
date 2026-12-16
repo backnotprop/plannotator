@@ -111,7 +111,7 @@ import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { claudeWithBoat, createClaudeBoatLaunchHost } from "./inbox-launch-claude-boat";
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
-import { BoatNotLinked, type LaunchBoat } from "./inbox-launch-boat";
+import { boatBranch, BoatNotLinked, type LaunchBoat } from "./inbox-launch-boat";
 import { createConductorLaunchHost, type ConductorHostOptions } from "./inbox-launch-conductor";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
@@ -3243,7 +3243,7 @@ ${result.text}`);
      */
     async prepare(
       target: InboxLaunchTarget,
-      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean },
+      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean; ownBranch?: boolean },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = offeredHost(target.agent);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
@@ -3440,7 +3440,7 @@ ${result.text}`);
         ...("resume" in target && target.resume ? { adopted_session: target.resume } : {}),
         ...(input.from ? { from: { machine: input.from.machine, name: input.from.name } } : {}),
         // Its process runs on a boat machine; the thread and every record stay here. Kept by every restart of this launch.
-        ...(onBoat ? { boat: true as const } : {}),
+        ...(onBoat ? { boat: true as const, ...(input.ownBranch ? { boat_branch: boatBranch(input.name, id) } : {}) } : {}),
         // Start new agents in Rex (or this message's "Starts in"): asked for now, decided at the start (Rex may not be here then), wherever the Send
         // came from (this computer's window, a phone, the tailnet, a linked machine). A routine's run (`background`)
         // always runs in the background: no new tab per run.

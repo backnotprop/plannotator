@@ -253,7 +253,8 @@ export function createInboxCompose(options: {
           resolveProject: options.resolveProject,
           from,
           // A coordinator's start is not the person's pick in New message: their saved model and effort stay.
-          ...(coordinatorNote ? { keepLastChoice: true } : {}),
+          // On boat it works on a branch of its own: a coordinator runs several in one repository.
+          ...(coordinatorNote ? { keepLastChoice: true, ownBranch: true } : {}),
         })
       : null;
     // An own start's agent: its session comes with its pairing, made only after every check below.
@@ -395,8 +396,8 @@ export function createInboxCompose(options: {
   };
 
   /** A launched thread's Send answer: `launch: { id, state }` (the run line says the rest). */
-  const launchAnswer = (message: { launch?: { id: string; error?: unknown } }) =>
-    message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting" } } : {};
+  const launchAnswer = (message: { launch?: { id: string; error?: unknown; boat_branch?: string } }) =>
+    message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting", ...(message.launch.boat_branch ? { branch: message.launch.boat_branch } : {}) } } : {};
 
   /** "Send to another session": a message no session took yet, to a live session of its thread's project. */
   const readdress = (messageId: string, body: Record<string, unknown>): Response => {
@@ -568,7 +569,7 @@ export function createInboxCompose(options: {
    * A coordinator's `start` (inbox-coordinator-run.ts): New message's own Send with a new session in To, from this
    * computer, marked as the coordinator's. Answers what the Send answers.
    */
-  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>, from: InboxLaunchFrom | null = null) => (await startThread(body, from, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string } }>;
+  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>, from: InboxLaunchFrom | null = null) => (await startThread(body, from, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string; branch?: string } }>;
 
   /**
    * The Inbox assistant's placing (inbox-assistant-router.ts): New message's own Send from this computer, the person's

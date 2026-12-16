@@ -33,6 +33,12 @@
  *
  * The thread says where the work is whenever it isn't simply in the folder: waiting here, or beside the person's version.
  *
+ * **A branch of its own** (`BoatPlace.branch`; the owner's coordinators, 2026-12-15: several agents in one checkout
+ * overwrote each other). The agent starts from the checkout's last commit, without what is uncommitted there, and is told
+ * to commit what it hands over. Its commits come back as that branch, through the same parcels; the person's folder, its
+ * files, index and current branch are never read or written for it (`landOwn`). What it did not commit is kept at
+ * `refs/plannotator/uncommitted/<launch>`. A folder that is no repository, or has no commit yet, works as without one.
+ *
  * Nothing that comes back runs here: packs are checked (`index-pack --strict` refuses a `.git` path), every write to the
  * folder goes through git's own checkout (no path through a symlink), and every git command here runs without hooks or
  * fsmonitor. Of the person's config only their name, email and remotes go there, a remote without any login in it: the
@@ -110,7 +116,15 @@ interface WorkState {
   sending?: WorkState;
   /** The files the thread was told of, that stay on the side they are on. */
   stayed?: string[];
+  /** The agent's own branch; `here.head` is then that branch as we last left it, and `here.tree` says nothing. */
+  own?: string;
+  /** With `own`: something of its that it did not commit is kept here. */
+  left?: true;
+  /** What the agent is told before its first turn; cleared once it had one. */
+  intro?: string | null;
 }
+/** Where what an agent with a branch of its own did not commit is kept, in the person's repository. */
+const leftRef = (place: BoatPlace) => `refs/plannotator/uncommitted/${place.launchId}`;
 
 export interface LaunchBoatWorkOptions {
   /** A launch's machine (tests: a stand-in). */
@@ -984,6 +998,7 @@ function landingOf(options: LandingOptions) {
         there: { ...M },
         pending,
         note: null,
+        intro: null,
         kept: Math.max(st.kept, n),
         landing: null,
       });
@@ -991,6 +1006,53 @@ function landingOf(options: LandingOptions) {
       return;
     }
     throw lastError instanceof Error ? lastError : new Error("The agent's work could not come into the folder.");
+  }
+
+  /**
+   * The same for an agent with a branch of its own: its commits are that branch here, whatever it calls the one it is on,
+   * also when it rewrote them. A branch someone here moved elsewhere meanwhile stays theirs; the agent's is kept beside it.
+   * Doing it again changes nothing.
+   */
+  async function landOwn(place: BoatPlace, ours: Folder, st: WorkState, M: Side & { wip: string }, strange: boolean): Promise<void> {
+    const ref = `refs/heads/${st.own!}`;
+    const cur = (await ours.person(["rev-parse", "-q", "--verify", `${ref}^{commit}`], { ok: [1] })) || null;
+    const follows = async (head: string) => (await spawnGit(["--git-dir", ours.dir, "merge-base", "--is-ancestor", head, M.head!], { ok: [1] })).code === 0;
+    const moved = !!M.head && M.head !== st.there.head;
+    const left = M.tree !== (await ours.treeOf(M.head));
+    let aside = strange || (moved && !!cur && cur !== st.here.head && !(await follows(cur)));
+    const wants = [moved ? M.head : null, left || aside ? M.wip : null].filter(isSha);
+    const put = async (shas: string[]) => {
+      const headNow = (await ours.person(["rev-parse", "-q", "--verify", "HEAD^{commit}"], { ok: [1] })) || null;
+      const list = await spawnGit(["--git-dir", ours.dir, "rev-list", "--objects", ...shas, "--not", ...[headNow, cur].filter(isSha)]);
+      if (list.out.length) await spawnGit(["-C", place.here, "index-pack", "--stdin"], { input: (await spawnGit(["--git-dir", ours.dir, "pack-objects", "-q", "--stdout"], { input: list.out })).out });
+    };
+    if (wants.length) await put(wants);
+    if (moved && !aside && cur !== M.head) {
+      // Checked out somewhere here, it moves as a merge there would, or not at all: never under somebody's files.
+      const at = cur ? await ours.person(["for-each-ref", "--format=%(worktreepath)", ref]) : "";
+      if (!at) await ours.person(["update-ref", "--create-reflog", "-m", "plannotator: the agent's commits", ref, M.head!, cur ?? "0".repeat(M.head!.length)]);
+      else if (!(await git(["-C", at, "merge", "--ff-only", "-q", M.head!]).then(() => true, () => false))) {
+        aside = true;
+        await put([M.wip]);
+      }
+    }
+    const n = aside ? (strange ? st.kept + 1 : Math.max(st.kept, 1)) : 0;
+    const keptRef = `refs/plannotator/kept/${place.launchId}/${n}`;
+    if (aside) await ours.person(["update-ref", "-m", "plannotator: the agent's version, kept", keptRef, M.wip]);
+    if (left) await ours.person(["update-ref", "-m", "plannotator: what the agent did not commit", leftRef(place), M.wip]);
+    else if (st.left) await ours.person(["update-ref", "-d", leftRef(place)]);
+    if (moved && !aside) options.came?.(place.launchId, Number(await ours.p(["rev-list", "--count", M.head!, ...(st.there.head ? [`^${st.there.head}`] : [])]).catch(() => 0)));
+    await hold(ours, place, { here: M.head ?? st.here.head });
+    const { left: _before, ...rest } = st;
+    save(place, { ...rest, here: { head: moved && !aside ? M.head : st.here.head, branch: st.own!, tree: M.tree }, there: { ...M }, ...(left ? { left: true as const } : {}), note: null, intro: null, landing: null, kept: Math.max(st.kept, n) });
+    if (aside)
+      options.say?.(
+        place,
+        `aside-${n}`,
+        strange
+          ? `What the agent had on boat did not start from the copy of ${place.here} it was given. Its version is kept in git, at \`${keptRef}\`.`
+          : `The branch \`${st.own}\` was changed on this computer too, so it stays as it is here. What the agent did on boat is kept in git, at \`${keptRef}\`.`,
+      );
   }
 
   /** Where the agent's version of a folder without git is kept here: no ref of the person's can hold it. */
@@ -1078,7 +1140,7 @@ function landingOf(options: LandingOptions) {
         const ours = await folderOf(place, st);
         await take(ours, readFileSync(cameFile(place, came.n, "pack")), came.M, [st.there.head, st.there.wip]).catch((error) => Promise.reject(error instanceof GitError ? new WorkBroken(`what came is not whole: ${reason(error)}`) : error));
         await hold(ours, place, { "there-wip": came.M.wip, ...(st.there.wip ? { "there-old": st.there.wip } : {}) });
-        await ours.alone(() => land(place, ours, st, came.M, came.strange));
+        await ours.alone(() => (st.own ? landOwn : land)(place, ours, st, came.M, came.strange));
       } catch (error) {
         throw error instanceof WorkKept ? error : new WorkKept(reason(error));
       }
@@ -1116,7 +1178,10 @@ function landingOf(options: LandingOptions) {
 
   const landing: BoatLanding = {
     waiting: (place) => waitingOf(place).length,
-    beside: (place) => !!load(place)?.pending,
+    beside: (place) => {
+      const st = load(place);
+      return !!st?.pending || !!st?.left;
+    },
     doubtful: (place) => waitingOf(place).some((came) => !came.checked),
     land: (place) =>
       serial(`place:${place.dir}`, async () => {
@@ -1142,6 +1207,7 @@ function landingOf(options: LandingOptions) {
         try {
           await landNow(place);
           if (!sayBeside(place, true)) sayIn(place, true);
+          if (load(place)?.left) options.say?.(place, "uncommitted", `What this agent did on boat and hadn't committed is kept in git in ${place.here}, at \`${leftRef(place)}\`.`, true);
         } catch (error) {
           // From the delete on, however long it waited for a living agent.
           const deleted = join(place.dir, "deleted-at");
@@ -1195,6 +1261,63 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     if (note.unlanded) said.push("Your commits could not go on the branch as they were, because it changed meanwhile: what they changed is in the folder, not committed.");
     return said.join(" ") || null;
   };
+  const tellOf = (st: Pick<WorkState, "note" | "intro">): string | null => [st.intro, wordsOf(st.note)].filter(Boolean).join("\n\n") || null;
+
+  /** Where an agent with a branch of its own starts: that branch as it came back last (its machine was lost), else the checkout's last commit. Null: none yet. */
+  const ownStart = async (ours: Folder, place: BoatPlace): Promise<Side | null> => {
+    const at = async (name: string) => (await ours.person(["rev-parse", "-q", "--verify", `${name}^{commit}`], { ok: [1] })) || null;
+    const head = (await at(`refs/heads/${place.branch}`)) ?? (await at("HEAD"));
+    if (!head) return null;
+    const left = await at(leftRef(place));
+    return { head, branch: place.branch!, tree: await ours.treeOf(left && (await at(`${leftRef(place)}^`)) === head ? left : head) };
+  };
+  /** The `.env`s a project ignores: an agent that misses something misses these first. */
+  const envsHere = async (ours: Folder, place: BoatPlace, tree: string) => {
+    const known = await entriesAt(ours, tree, ENVS);
+    return ENVS.filter((name) => !known.has(name) && existsSync(join(place.here, name)));
+  };
+
+  /**
+   * Whether the agent's machine could push to the project's `origin`, with whatever sign-in boat gave that machine: a dry
+   * run, which sends and changes nothing. The host it can't, or null: it can, there is none, or nobody could tell.
+   */
+  const refusedPush = async (place: BoatPlace): Promise<string | null> => {
+    const out = await options
+      .machine(place.machine)
+      .run(
+        [
+          `cd ${q(place.there)}`,
+          `u=$(git remote get-url origin 2>/dev/null) || exit 0`,
+          `t=""; command -v timeout >/dev/null && t="timeout 15"`,
+          `if e=$(GIT_TERMINAL_PROMPT=0 $t git -c core.hooksPath=/dev/null push --dry-run origin HEAD:refs/heads/plannotator-push-check 2>&1 </dev/null); then exit 0; fi`,
+          `printf '%s\\n%s\\n' "$u" "$e"`,
+        ].join("\n"),
+        30,
+      )
+      .catch(() => "");
+    const [url = "", ...said] = out.split("\n");
+    if (!/could not read (?:Username|Password)|Authentication failed|Permission .*denied|Permission denied|Repository not found|returned error: 40[13]/i.test(said.join("\n"))) return null;
+    const host = /^https?:\/\/([^/:]+)/.exec(url)?.[1] ?? "its remote";
+    return host === "github.com" ? "GitHub" : host;
+  };
+  /** What the agent is told once, before its first turn, and the thread when it can't push. */
+  const introOf = async (place: BoatPlace, own: string | null): Promise<string | null> => {
+    const refused = await refusedPush(place);
+    if (refused)
+      options.say?.(
+        place,
+        `push-${place.machine}`,
+        `This agent can't push to ${refused}: its boat machine has no sign-in that may. ${own ? `What it commits comes back to this computer as the branch \`${own}\`.` : "Its work comes back to your folder."}${refused === "GitHub" ? " To let agents push, connect GitHub on boat: https://boat.dev/dashboard?tab=environment" : ""}`,
+      );
+    const said: string[] = [];
+    if (own)
+      said.push(
+        `You work on a branch of your own, \`${own}\`, made from the last commit of the project's checkout. Changes there that were not committed are not here. ` +
+          `Commit what you hand over: after each turn your commits come back to that repository as this branch. Nothing of yours goes into the checkout itself, and what you leave uncommitted reaches nobody.`,
+      );
+    if (refused) said.push(`This machine can't push to ${refused}, and can't fetch there what is private. Don't try: say what has to be pushed or merged, and somebody with access does it.`);
+    return said.join("\n\n") || null;
+  };
 
   /** Says once which files stay on the side they are on for their name. */
   const sayStayed = (place: BoatPlace, told: string[], now: string[], where: "here" | "there"): string[] => {
@@ -1228,10 +1351,13 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     // A new machine in place of the one before has nothing of it: all of it goes, and nothing is taken for the agent's change.
     const st = found?.machine === place.machine ? found : null;
     const ours = await folderOf(place, st);
-    const now = await ours.now();
+    // Its folder there is its own from the first send on: nothing of the checkout here goes over it.
+    if (st?.own) return tellOf(st);
+    const start = !st && place.branch && ours.repo.mode === "git" && (!found || found.own) ? await ownStart(ours, place) : null;
+    const now = start ?? (await ours.now());
     if (st && !st.pending && !st.landing) {
       const inSync = st.here.tree === st.there.tree && st.here.branch === st.there.branch && st.here.head === st.there.head;
-      if (inSync && now.tree === st.here.tree && now.head === st.here.head && now.branch === st.here.branch) return wordsOf(st.note);
+      if (inSync && now.tree === st.here.tree && now.head === st.here.head && now.branch === st.here.branch) return tellOf(st);
     }
     const known = st ? [st.there.head, st.there.wip].filter(isSha) : [];
     // What a lost machine's agent still has to merge, for the new one.
@@ -1248,8 +1374,9 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     const pending = st ? st.pending : (found?.pending ?? found?.note ?? null);
     const n = pending?.n ?? 0;
     const kept = pending ? { dir: keptDir(place, n), tree: pending.tree, paths: [...(await entriesAt(ours, pending.tree, pending.files)).keys()] } : null;
-    const stayed = sayStayed(place, found?.stayed ?? [], await ours.stayed().catch(() => []), "here");
+    const stayed = sayStayed(place, found?.stayed ?? [], await (start ? envsHere(ours, place, now.tree) : ours.stayed()).catch(() => []), "here");
     const next: WorkState = {
+      ...(start ? { own: place.branch!, ...(now.tree === (await ours.treeOf(now.head)) ? {} : { left: true as const }) } : {}),
       v: 1,
       mode: ours.repo.mode,
       format: ours.repo.format,
@@ -1265,6 +1392,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
       kept: found?.kept ?? 0,
       landing: null,
       ...(stayed.length ? { stayed } : {}),
+      intro: st?.intro ?? null,
     };
     if (st) save(place, { ...st, sending: next });
     const answer = (
@@ -1278,7 +1406,12 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     if (answer !== "sent" && answer !== "already") throw new Error(`The work did not reach the agent's machine (${answer ?? "no answer"}).`);
     await hold(ours, place, { here: now.head, "here-tree": now.tree, "there-wip": wip });
     save(place, next);
-    return wordsOf(next.note);
+    // A machine new to it: what it can't do there is known before its first turn, not from a command that fails later.
+    if (!st && next.mode === "git" && now.head) {
+      next.intro = await introOf(place, next.own ?? null);
+      if (next.intro) save(place, next);
+    }
+    return tellOf(next);
   }
 
   async function remotesOf(ours: Folder): Promise<[string, string][]> {
@@ -1320,7 +1453,7 @@ export function createLaunchBoatWork(options: LaunchBoatWorkOptions): LaunchBoat
     if (stayed.length) st = { ...st, stayed };
     const word = out.map((l) => l.trim()).filter(Boolean).pop();
     if (word === "none" || word === "sending") return save(place, { ...st, ...(sending ? { sending } : {}) });
-    if (word === "same") return save(place, { ...st, note: null });
+    if (word === "same") return save(place, { ...st, note: null, intro: null });
     const field = (k: string) => {
       const line = out.find((l) => l.startsWith(`${k} `));
       return line === undefined ? null : line.slice(k.length + 1);

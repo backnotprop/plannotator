@@ -637,6 +637,118 @@ test("through the launch's own boat part: the code goes when it opens, and comes
   expect(boat.machines.has(machine)).toBe(false);
 }, 30_000);
 
+/** Everything a person could notice of their checkout: HEAD, branch, index, files. */
+const checkout = (dir: string) => ({ head: sh(dir, "git rev-parse HEAD"), branch: sh(dir, "git symbolic-ref --short HEAD"), index: personIndex(dir), files: listing(dir), status: sh(dir, "git status --porcelain -uall") });
+
+test("a branch of its own: two agents change one file in one checkout that others work in, and the checkout never moves", async () => {
+  const w = await world();
+  const here = project();
+  const before = checkout(here);
+  const [a, b] = [{ ...(await w.place(here)), branch: "boat/search-0001" }, { ...(await w.place(here)), branch: "boat/search-0002" }];
+  for (const p of [a, b]) expect(await w.work.send(p)).toContain(`\`${p.branch}\``);
+  // The last commit, clean: nobody's loose files are there.
+  expect(a.onBoat("git symbolic-ref --short HEAD; git status --porcelain")).toBe("boat/search-0001");
+  expect(readFileSync(join(a.there, "a.txt"), "utf8")).toBe("one\ntwo\n");
+  expect(existsSync(join(a.there, "untracked.txt"))).toBe(false);
+  // Told until it had its turn, and nothing more goes over, whatever changes here.
+  const asked = w.requests();
+  expect(await w.work.send(a)).toContain("Commit what you hand over");
+  expect(w.requests()).toBe(asked);
+
+  for (const p of [a, b]) p.onBoat(`printf 'by ${p.branch}\\n' > a.txt && git commit -qam 'Change a' && printf 'loose\\n' > loose.txt`);
+  for (const p of [a, b]) await w.work.bring(p);
+  expect(checkout(here)).toEqual(before);
+  for (const p of [a, b]) {
+    expect(sh(here, `git show ${p.branch}:a.txt`)).toBe(`by ${p.branch}`);
+    expect(sh(here, `git rev-parse ${p.branch}`)).toBe(p.onBoat("git rev-parse HEAD"));
+    expect(sh(here, `git show refs/plannotator/uncommitted/${p.launchId}:loose.txt`)).toBe("loose");
+    expect(w.work.landing!.beside(p)).toBe(true);
+  }
+  expect(sh(here, "git for-each-ref refs/plannotator/kept")).toBe("");
+  // Committed now: it is on the branch, and nothing is kept beside it any more. The words were for its first turn.
+  a.onBoat("git add -A && git commit -qm 'And the rest'");
+  expect(await w.work.send(a)).toBeNull();
+  await w.work.bring(a);
+  expect(sh(here, "git log --format=%s -3 boat/search-0001")).toBe("And the rest\nChange a\ntwo");
+  expect(sh(here, `git for-each-ref refs/plannotator/uncommitted/${a.launchId}`)).toBe("");
+  expect(w.work.landing!.beside(a)).toBe(false);
+  expect(checkout(here)).toEqual(before);
+});
+
+test("a branch of its own: rewritten there, merged and deleted here, checked out here, changed here", async () => {
+  const w = await world();
+  const here = project();
+  const p = { ...(await w.place(here)), branch: "boat/fix-0001" };
+  await w.work.send(p);
+  // No commit yet: no branch either.
+  await w.work.bring(p);
+  expect(sh(here, "git branch --list 'boat/*'")).toBe("");
+  p.onBoat("printf 'v1\\n' > new.txt && git add -A && git commit -qm v1");
+  await w.work.bring(p);
+  p.onBoat("printf 'v2\\n' > new.txt && git commit -qa --amend -m v2");
+  await w.work.bring(p);
+  expect(sh(here, "git log --format=%s -2 boat/fix-0001")).toBe("v2\ntwo");
+
+  // Done with and deleted here: it stays away until the agent commits again, also on a branch it named itself.
+  sh(here, "git branch -qD boat/fix-0001");
+  await w.work.bring(p);
+  expect(sh(here, "git branch --list 'boat/*'")).toBe("");
+  p.onBoat("git switch -qc its-own-name && printf 'v3\\n' > new.txt && git commit -qam v3");
+  await w.work.bring(p);
+  expect(sh(here, "git log --format=%s -1 boat/fix-0001")).toBe("v3");
+  expect(sh(here, "git branch --list its-own-name")).toBe("");
+
+  // Somebody here has it checked out: their files follow it.
+  const beside = join(temp("beside"), "wt");
+  sh(here, `git worktree add -q '${beside}' boat/fix-0001`);
+  p.onBoat("printf 'v4\\n' > new.txt && git commit -qam v4");
+  await w.work.bring(p);
+  expect(readFileSync(join(beside, "new.txt"), "utf8")).toBe("v4\n");
+  expect(sh(beside, "git status --porcelain")).toBe("");
+
+  // They commit on it: theirs stays, the agent's next work is kept beside it.
+  sh(beside, "printf 'here\\n' > here.txt && git add -A && git commit -qm here");
+  p.onBoat("printf 'v5\\n' > new.txt && git commit -qam v5");
+  await w.work.bring(p);
+  expect(sh(here, "git log --format=%s -2 boat/fix-0001")).toBe("here\nv4");
+  expect(sh(here, `git show refs/plannotator/kept/${p.launchId}/1:new.txt`)).toBe("v5");
+});
+
+test("a branch of its own: its machine is lost, and the new one goes on from its branch and what it had not committed", async () => {
+  const w = await world();
+  const here = project();
+  const p = { ...(await w.place(here)), branch: "boat/fix-0001" };
+  await w.work.send(p);
+  p.onBoat("printf 'done\\n' > new.txt && git add -A && git commit -qm done && printf 'half\\n' > half.txt");
+  await w.work.bring(p);
+  const other = await w.place(here);
+  const next = { ...p, machine: other.machine, there: other.there, onBoat: other.onBoat };
+  expect(await w.work.send(next)).toContain("`boat/fix-0001`");
+  expect(next.onBoat("git log --format=%s -1; git status --porcelain")).toBe("done\n?? half.txt");
+  next.onBoat("git add -A && git commit -qm 'the other half'");
+  await w.work.bring(next);
+  expect(sh(here, "git log --format=%s -2 boat/fix-0001")).toBe("the other half\ndone");
+});
+
+test("a machine that can't push: the agent and its thread hear it before the first turn; one nobody could ask says nothing", async () => {
+  const refusing = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response("", { status: 401, headers: { "WWW-Authenticate": "Basic" } }) });
+  cleanup.push(() => void refusing.stop(true));
+  const w = await world();
+  const said: string[] = [];
+  const work = createLaunchBoatWork({ machine: (id) => boatMachine(id, FAKE_BOAT_KEY, w.boat.fetch), say: (_place, _key, words) => void said.push(words) });
+  const here = project();
+  sh(here, `git remote add origin http://127.0.0.1:${refusing.port}/acme/ledger.git`);
+  const own = { ...(await w.place(here)), branch: "boat/fix-0001" };
+  expect(await work.send(own)).toContain("This machine can't push to 127.0.0.1");
+  expect(said.filter((words) => words.includes("can't push"))).toEqual(["This agent can't push to 127.0.0.1: its boat machine has no sign-in that may. What it commits comes back to this computer as the branch `boat/fix-0001`."]);
+  // In the person's folder it hears only that.
+  const words = await work.send(await w.place(here));
+  expect(words).toContain("can't push");
+  expect(words).not.toContain("branch of your own");
+  await refusing.stop(true);
+  expect(await work.send(await w.place(here))).toBeNull();
+});
+
 test("the remotes there: no login in them, ssh over https, and none that only this computer has", () => {
   const there = {
     "https://github.com/acme/ledger.git": "https://github.com/acme/ledger.git",

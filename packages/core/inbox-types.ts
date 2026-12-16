@@ -1868,6 +1868,8 @@ export interface InboxLaunchRecord {
   t3?: InboxLaunchT3;
   /** Its process runs on a machine of the person's boat account (server inbox-launch-boat.ts); all else is as here. */
   boat?: true;
+  /** With `boat`, started by a coordinator: the branch of its own it works on, which its commits come back as (server inbox-launch-boat-work.ts). */
+  boat_branch?: string;
   /**
    * Settings → Agents' "Start new agents in" said Orca when it was made (fixed at Send): the agent runs as a chat of
    * Orca (orca.dev) instead of in the background, and Orca owns it. Empty from Send on: it is an Orca start until it

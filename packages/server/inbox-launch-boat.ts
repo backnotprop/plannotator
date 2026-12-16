@@ -36,9 +36,15 @@ export interface BoatPlace {
   /** The key that made the machine (`boatKeyMark`). */
   key?: string;
   agent?: string;
+  /** The branch of its own its agent works on (`InboxLaunchRecord.boat_branch`). Absent: it works in the person's folder as it is. */
+  branch?: string;
   /** Its machine is deleted; what its agent did is all here. */
   gone?: true;
 }
+
+/** An agent's own branch, by its thread's name: the launch's last characters keep two of one name apart. */
+export const boatBranch = (name: string | null, launchId: string): string =>
+  `boat/${(name ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48).replace(/^-+|-+$/g, "") || "agent"}-${launchId.slice(-4).toLowerCase()}`;
 
 /** A key by a name that says nothing of it. */
 export const boatKeyMark = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 16);
@@ -83,7 +89,7 @@ export interface LaunchBoatTools {
   ended(launchId: string): void;
 }
 
-export type BoatLaunch = Pick<InboxLaunchRecord, "id" | "agent" | "folder">;
+export type BoatLaunch = Pick<InboxLaunchRecord, "id" | "agent" | "folder" | "boat_branch">;
 
 /** A launch's machine, up and with everything on it, ready for its agent to start. */
 export interface BoatSeat {
@@ -158,7 +164,7 @@ export function createLaunchBoat(options: {
   };
   const keep = (launch: BoatLaunch, machine: string): BoatPlace => {
     const there = `${options.home?.(machine) ?? BOAT_HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
-    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id), key: boatKeyMark(calls.key), agent: launch.agent };
+    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id), key: boatKeyMark(calls.key), agent: launch.agent, ...(launch.boat_branch ? { branch: launch.boat_branch } : {}) };
     writeAgentFileAtomic(fileOf(launch.id), JSON.stringify(place), 0o600);
     places.set(launch.id, place);
     options.placed?.(launch.id, machine);
@@ -269,7 +275,7 @@ export function createLaunchBoat(options: {
   const lost = (place: BoatPlace) => {
     late.delete(place.launchId);
     rmSync(owedFile(place.launchId), { force: true });
-    options.say?.(place, `lost-${place.machine}`, "The boat machine this agent worked on is gone, and what it did there since its work last came back is gone with it. With its next message it starts from your folder as it is now.");
+    options.say?.(place, `lost-${place.machine}`, "The boat machine this agent worked on is gone, and what it did there since its work last came back is gone with it. With its next message it starts from " + (place.branch ? "what came back last." : "your folder as it is now."));
   };
   const chase = async (): Promise<void> => {
     if (chasing) return;
