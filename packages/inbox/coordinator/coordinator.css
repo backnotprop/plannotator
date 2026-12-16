@@ -93,11 +93,11 @@
 }
 .ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
 .ib-co-ask-stuck + .ib-co-agent { margin-inline-start: 0; }
-.pn-inbox .ib-co-asks [data-co-stuck-asks], .pn-inbox .ib-co-tabs [data-co-jump-asks] { flex: none; white-space: nowrap; padding: 0 8px; }
+.pn-inbox .ib-co-asks [data-co-stuck-asks] { flex: none; white-space: nowrap; padding: 0 8px; }
 .pn-inbox .ib-co-asks .ib-co-btn[data-co-stuck-asks] { color: var(--co-amber); }
 .pn-inbox .ib-co-asks [data-co-stuck-asks][aria-pressed="true"] { background: var(--ib-sel); color: var(--foreground); }
 @media (max-width: 767px), (pointer: coarse) {
-  .pn-inbox .ib-co-asks [data-co-stuck-asks], .pn-inbox .ib-co-tabs [data-co-jump-asks] { height: 44px; }
+  .pn-inbox .ib-co-asks [data-co-stuck-asks] { height: 44px; }
 }
 :is(.ib-co-row, .ib-co-askrow)[data-co-linked] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
 .ib-co-row:is(:hover, [data-co-hover]) .ib-co-askn { color: var(--primary-foreground); background: var(--primary); }
