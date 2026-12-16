@@ -11407,7 +11407,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const threadId = removeAgentMatch[1]!;
         if (removeAgentMatch[2]) return json({ thread_id: threadId, removed: store.undoRemoveFromThread(threadId, session).removed ?? [] });
         // An agent's command (its `by`) is kept on the removal, so the thread says who removed it.
-        return json({ thread_id: threadId, removal: store.removeFromThread(threadId, session, lineByOf(req, body)).removal });
+        const by = lineByOf(req, body);
+        return json({ thread_id: threadId, removal: store.removeFromThread(threadId, session, by).removal, ...(by ? { by } : {}) });
       }
 
       // 👍 Looks good (design record "inbox-acknowledge"): silent, nothing sent and no

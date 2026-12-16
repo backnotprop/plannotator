@@ -265,12 +265,15 @@ export const PROJECT_COMMANDS: readonly Command[] = [
     words: "rest",
     switches: ["--reset"],
     route: { method: "POST", path: "projects/:id/name" },
-    help: "Rename a project as the window shows it; --reset goes back to its folder's name.",
+    help: "Rename a project as the window shows it; --reset goes back to its folder's name. A name another project there has is refused, with the command that combines the two.",
     example: 'rename docs-site "Marketing site"',
     check: (a) => ((a.words.length > 0) === a.flags.has("--reset") ? "rename takes a new name, or --reset." : null),
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
       const name = a.flags.has("--reset") ? null : a.words.join(" ");
+      // Another project of that computer already has the name: as the window's Rename…, which offers Combine, not two of one name.
+      const taken = name === null ? undefined : ctx.listed.find((other) => other.computer.id === ref.computer.id && other.folder.id !== ref.folder.id && other.folder.id !== ref.parent?.id && other.folder.name.toLowerCase() === name.toLowerCase());
+      if (taken) refuse("name_taken", `${called(taken)} (${taken.folder.id}) already has that name. To make them one: ${line(ctx, `combine ${ref.folder.id} --into ${taken.folder.id}`, ref)}. Or choose another name.`, "name");
       const now = after(ref, await ctx.post(ref, { name }));
       // An older Inbox answers no project for one combined into another: the name asked for is the one it has.
       return { text: `Renamed ${called(ref)} to ${now === ref ? (name ?? "its folder's name") : now.folder.name}.\n`, json: { project: shapeOf(now) }, undo: line(ctx, `rename ${ref.folder.id} ${nameBack(ref.folder)}`, ref) };
@@ -502,7 +505,13 @@ export const PROJECTS_KIND: Kind<Ref> = {
         }),
       )
     ).flat();
-    return { listed, silent };
+    if (silent.length === 0) return { listed, silent };
+    // A linked computer that is away: its projects as this Inbox last heard them, so a change to one waits for it
+    // (a rename) or is refused as away (a delete), never "no project".
+    const kept = await request("/api/inbox/projects?machines=1").catch(() => null);
+    const far = kept?.status === 200 ? ((kept.body?.projects as (Folder & { machine?: unknown })[] | undefined) ?? []) : [];
+    const heard = silent.flatMap((computer) => far.filter((folder) => folder.machine === computer.id).map((folder) => ({ folder: folder as Folder, computer })));
+    return { listed: [...listed, ...heard], silent: silent.filter((computer) => !heard.some((ref) => ref.computer === computer)) };
   },
   find: findProject,
   where: (ref) => ({ id: ref.folder.id, computer: ref.computer }),

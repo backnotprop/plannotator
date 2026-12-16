@@ -10,6 +10,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "<project> is its id (prj_…), the name the window shows, or its folder's name. A name that fits two is refused",
       "  with each as you can type it. A linked computer's project is '<name> on <computer>', or add --computer <name or id>;",
       "  every linked computer is asked unless --computer keeps to one.",
+      "  A change to a linked computer that is away waits and goes when it is back; a delete is refused until it is back.",
     ],
     shape: "A project is { id, name, root, threads, unread, archived, combined, part_of, computer }",
   },

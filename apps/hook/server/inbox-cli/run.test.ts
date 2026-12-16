@@ -24,7 +24,7 @@ interface P {
 function world(far: P[] = [], here: P[] = [
   { id: A, name: "docs", root: "/code/docs", threads: 2 },
   { id: B, name: "docs-site", root: "/code/docs-site", threads: 1 },
-]) {
+], away = false) {
   const sent: { path: string; body: Record<string, unknown> | null }[] = [];
   let archived: string[] = [];
   const view = (list: P[]) =>
@@ -40,6 +40,10 @@ function world(far: P[] = [], here: P[] = [
     sent.push({ path, body });
     if (path === "/api/inbox/machines") return Response.json({ self: "ibx_here", machines: [{ id: "ibx_here", name: "Studio", self: true }, ...(far.length ? [{ id: FAR, name: "Mini", self: false }] : [])] });
     if (path === "/api/inbox/projects") return Response.json({ projects: view(here) });
+    // Away: the forward cannot read its list, this Inbox keeps the last one; a write to it is held (as the outbox answers).
+    if (away && path === `/api/inbox/m/${FAR}/projects`) return Response.json({ error: "Mini is away.", code: "machine_offline" }, { status: 503 });
+    if (away && path === "/api/inbox/projects?machines=1") return Response.json({ projects: [...view(here), ...view(far).map((p) => ({ ...p, machine: FAR }))] });
+    if (away && path.startsWith(`/api/inbox/m/${FAR}/projects/`)) return Response.json({ outbox: { id: "obx_1" } }, { status: 202 });
     if (path === `/api/inbox/m/${FAR}/projects`) return Response.json({ projects: view(far) });
     if (path.startsWith(`/api/inbox/m/${FAR}/`)) return Response.json({ error: "Not a forwarded route.", code: "not_found" }, { status: 404 });
     if (path.startsWith("/api/inbox/tidy")) return Response.json({ combine: [] });
@@ -164,6 +168,23 @@ describe("projects by command", () => {
     expect(JSON.parse(json.stderr)).toMatchObject({ error: { code: "not_yet_linked" } });
     const nowhere = await w.run(["list", "--computer", "Laptop"]);
     expect(nowhere.stderr).toStartWith("computer_not_found:");
+  });
+
+  test("a rename to a name another project there has is refused with the combine that makes them one; nothing is sent", async () => {
+    const w = world();
+    const r = await w.run(["rename", "docs-site", "Docs"]);
+    expect([r.code, r.stdout]).toEqual([1, ""]);
+    expect(r.stderr).toStartWith("name_taken:");
+    expect(r.stderr).toContain(`plannotator inbox projects combine ${B} --into ${A}`);
+    expect(w.sent.some((s) => s.path.endsWith("/name"))).toBe(false);
+  });
+
+  test("a linked computer that is away: its project is still found by name, and a rename waits for it instead of 'no project'", async () => {
+    const w = world([{ id: C, name: "api", root: "/Users/x/api", threads: 1 }], undefined, true);
+    const r = await w.run(["rename", "api on Mini", "API"]);
+    expect([r.code, r.stderr]).toEqual([0, ""]);
+    expect(r.stdout).toStartWith("Waiting for Mini:");
+    expect(w.sent.at(-1)!.path).toBe(`/api/inbox/m/${FAR}/projects/${C}/name`);
   });
 
   test("delete says what it removed and offers no undo", async () => {
