@@ -189,7 +189,7 @@ export function createCloudAccounts(options: {
           // What the next start costs: 0 while the plan's starts last, then a price from the wallet; null once boat refuses it.
           const next = limits.nextStartDollars;
           if (limits.canStart === false || next === null) return `${name}: ${running ? `${running}, ` : ""}boat starts no more machines for now; start agents elsewhere until it does.`;
-          const paid = typeof next === "number" && next > 0 ? `each further one costs $${next.toFixed(2)}` : left === 0 ? "further ones are paid" : null;
+          const paid = typeof next === "number" && next > 0 ? `each further one costs ${next < 0.01 ? "less than $0.01" : `$${next.toFixed(2)}`}` : left === 0 ? "further ones are paid" : null;
           const parts = [running, paid ? `the included starts are used up and ${paid}` : typeof left === "number" ? `${left} included starts left today` : null].filter(Boolean);
           return `${name}: ${parts.length ? parts.join(", ") : "linked"}; ${BOAT_ON}.`;
         } catch (error) {
