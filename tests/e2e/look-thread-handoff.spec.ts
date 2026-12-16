@@ -75,7 +75,22 @@ async function collapseSidebar(page: Page): Promise<void> {
   await page.mouse.move(W.width / 2, W.height / 2);
 }
 
+/**
+ * The day sessions wrote through this harness's plain /mcp calls, so the Inbox lists them as MCP readers ("Not
+ * woken") once gone; a real Claude Code session that ended is simply not in the taggable list. Drop them from it, as
+ * it reads for the person's routine.
+ */
+async function endedAsReal(page: Page): Promise<void> {
+  await page.route(/\/api\/inbox\/threads\/[^/]+\/taggable/, async (route) => {
+    const response = await route.fetch();
+    const body = (await response.json()) as { sessions?: { session: string; kind?: string }[] };
+    if (Array.isArray(body.sessions)) body.sessions = body.sessions.filter((x) => !(x.session.startsWith('cc-harbor-day-') && x.session !== 'cc-harbor-day-14' && x.kind === 'mcp'));
+    await route.fulfill({ response, json: body });
+  });
+}
+
 async function openThread(page: Page): Promise<void> {
+  await endedAsReal(page);
   await page.goto(url);
   await page.locator('.pn-inbox .ib-main').waitFor();
   await page.waitForTimeout(600);
