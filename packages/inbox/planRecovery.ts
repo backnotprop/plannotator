@@ -34,7 +34,13 @@ export function recoveryGroups(rows: Iterable<InboxListRow>, self: string | null
 /** Wait for a quiet interval after the last delivery. A list refresh, a pin or a linked computer
  * catching up must not make a second announcement or replay yesterday's recoveries. */
 export function usePlanRecovery(rows: ReadonlyMap<string, InboxListRow>, self: string | null, readAccounts: () => void, announce: (line: string) => void) {
-  const { waiting, waves } = useMemo(() => recoveryGroups(rows.values(), self), [rows, self]);
+  const groups = useMemo(() => recoveryGroups(rows.values(), self), [rows, self]);
+  const { waves } = groups;
+  // The same counts keep the same map: it is the value of a context over the whole page, and a new one with every list
+  // change (a thread opened marks it seen) would make React look through all of it for the few readers.
+  const kept = useRef(groups.waiting);
+  if (!sameCounts(kept.current, groups.waiting)) kept.current = groups.waiting;
+  const waiting = kept.current;
   const opened = useRef(Date.now());
   const said = useRef(new Set<string>());
   const report = useRef(announce);
@@ -63,4 +69,10 @@ export function usePlanRecovery(rows: ReadonlyMap<string, InboxListRow>, self: s
     lastLimitWait.current = anyLimitWait;
   }, [anyLimitWait, readAccounts]);
   return waiting;
+}
+
+function sameCounts(a: ReadonlyMap<string, number>, b: ReadonlyMap<string, number>): boolean {
+  if (a.size !== b.size) return false;
+  for (const [key, n] of a) if (b.get(key) !== n) return false;
+  return true;
 }

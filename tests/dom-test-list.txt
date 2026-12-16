@@ -1327,3 +1327,4 @@ packages/ui/components/html-viewer/pageFilesGuard.test.ts
 packages/inbox/liveAgainWins.test.tsx
 packages/inbox/views/pageDrawnFold.test.tsx
 packages/inbox/settleStop.test.ts
+packages/inbox/waitingAgentsKept.test.tsx

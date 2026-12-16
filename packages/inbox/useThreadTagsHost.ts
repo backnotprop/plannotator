@@ -91,9 +91,13 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
   // Until the person uses tags, only the thread's ⋯ offers Add tag (threadTags.ts `tagsUsed`). Once used, always: the
   // Inbox's mark (`usedMark`) keeps it after the last tag goes, and this window keeps it once seen, so a first tick's
   // failed write (its tick taken back before the mark's read) never takes a list away while it is open.
+  // The open thread's row counts only while the list does not hold it (opened from search or a link): a listed one is
+  // read from the rows. So a switch between listed threads leaves the host as it was, and React does not look through
+  // the whole page for its readers on every thread opened.
+  const openOffList = useMemo(() => (openRow && !windowRows.some((r) => r.thread_id === openRow.thread_id) ? openRow : null), [openRow, windowRows]);
   const usedNow = useMemo(
-    () => usedMark || (listTags !== null && tagsUsed(listTags, windowRows, tagsOfRow, { shown: tagsShown, open: openRow ? tagsOfRow(openRow) : undefined, projects: projects.map((p) => p.tags) })),
-    [usedMark, listTags, windowRows, tagsOfRow, tagsShown, openRow, projects],
+    () => usedMark || (listTags !== null && tagsUsed(listTags, windowRows, tagsOfRow, { shown: tagsShown, open: openOffList ? tagsOfRow(openOffList) : undefined, projects: projects.map((p) => p.tags) })),
+    [usedMark, listTags, windowRows, tagsOfRow, tagsShown, openOffList, projects],
   );
   const usedSeen = useRef(false);
   if (usedNow) usedSeen.current = true;
@@ -166,7 +170,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
         ? null
         : {
             tags: listTags,
-            tagsOf: (threadId) => threadTagsHere(threadId, windowRows, openRow ?? null, machines, tagPatches),
+            tagsOf: (threadId) => threadTagsHere(threadId, windowRows, openOffList, machines, tagPatches),
             counts: tagCounts,
             can: (threadId) => canTagThread(threadId, windowRows, machines, machineOf(threadId)),
             set: (threadId, tag, on) => void setThreadTagRef.current(threadId, tag, on),
@@ -185,7 +189,7 @@ const [tagPatches, setTagPatches] = useState<ReadonlyMap<string, readonly string
             projects: projectTagsHost,
             ...(used ? {} : { unused: true }),
           },
-    [listTags, tagPatches, windowRows, openRow, tagCounts, machines, filterTag, tagsOfRow, tagsHere, filterTagsOfRow, projectTagsHost, used],
+    [listTags, tagPatches, windowRows, openOffList, tagCounts, machines, filterTag, tagsOfRow, tagsHere, filterTagsOfRow, projectTagsHost, used],
   );
   const setThreadTagRef = useRef(setThreadTag);
   setThreadTagRef.current = setThreadTag;

@@ -277,3 +277,22 @@ test.skipIf(!hasDom)('someone who already has tags sees no change: every surface
   expect('unused' in seen.host!).toBe(false);
   expect(await surfaces(seen)).toEqual(ALL_SHOWN);
 });
+
+test.skipIf(!hasDom)('opening another listed thread leaves the host as it was; a thread opened off the list still reads its own tags', () => {
+  // The host is the value of a context over the whole page: a new one with each thread opened makes React look through
+  // all of it for its readers.
+  const rows = [row('msg_a', 'harbor', [RELEASE.id]), row('msg_b', 'harbor')];
+  const projects = [project('harbor')];
+  const world: World = { tags: [RELEASE], rows, projects, openRow: rows[0] };
+  const seen = draw(world);
+  const first = seen.host;
+  redraw({ ...world, openRow: rows[1] }, seen);
+  expect(seen.host).toBe(first);
+  // Opened from search or a link: the list does not hold it, so its row is the open one's, tags and all.
+  const away = row('msg_far', 'harbor', [RELEASE.id]);
+  redraw({ ...world, openRow: away }, seen);
+  expect(seen.host).not.toBe(first);
+  expect(seen.host!.tagsOf('msg_far')).toEqual([RELEASE.id]);
+  redraw({ ...world, openRow: { ...away, tags: [] } }, seen);
+  expect(seen.host!.tagsOf('msg_far')).toEqual([]);
+});

@@ -75,3 +75,38 @@ test.skipIf(!hasDom)('a host that names a shortcut gets it', async () => {
   await wait(900);
   expect(s.hidden()).toBe(true);
 });
+
+test.skipIf(!hasDom)("a host's renders leave the sidebar's context value as it was, and its open/close reaches the host's latest handler", async () => {
+  const { useSidebar } = (await import('./index')) as typeof import('./index');
+  await loadShellAnimate();
+  // The value is a context over the whole page: a new one with every host render makes React look through all of it.
+  const values = new Set<unknown>();
+  function Reader() {
+    values.add(useSidebar());
+    return null;
+  }
+  const calls: string[] = [];
+  const host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  // The host passes a new handler each render, as the Inbox does.
+  const render = (open: boolean, name: string) =>
+    act(() =>
+      root!.render(
+        <SidebarShell open={open} onOpenChange={(next) => void calls.push(`${name}:${next}`)} toggleShortcut="b" navigation={<nav>Plans</nav>}>
+          <Reader />
+        </SidebarShell>,
+      ),
+    );
+  render(true, 'first');
+  render(true, 'second');
+  render(true, 'third');
+  expect(values.size).toBe(1);
+  pressModB();
+  expect(calls).toEqual(['third:false']);
+  // Its state really changing still gives a new value.
+  render(false, 'fourth');
+  expect(values.size).toBe(2);
+  pressModB();
+  expect(calls).toEqual(['third:false', 'fourth:true']);
+});
