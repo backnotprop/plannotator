@@ -11,10 +11,8 @@ import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThrea
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { inboxApi, type ThreadModel } from '../api';
-import { threadLinkAttachments } from '../artifacts';
 import { AnnotationsChip } from '../components/AnnotationsChip';
 import { CommentPictures } from '../commentPictures';
-import { DontAskCards } from '../components/DontAsk';
 import { useOtherFieldVoice } from '../components/FieldVoice';
 import { linkedMachineFacts } from '../inboxUrl';
 import { INBOX_PERMISSION_FULL } from '@plannotator/core/inbox-permission';
@@ -33,7 +31,10 @@ import { optionSetAddress, optionSetId } from '../optionSets';
 import { WorkerLinks } from './workerLinks';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
 import { answerWords } from '../decisions/model';
-import { MessageBody } from '../parts/MessageBody/MessageBody';
+import { MessageView } from '../parts/MessageView';
+import { drawMessageBody } from '../parts/MessageBodyView';
+import { QuestionGroupHead } from '../thread/QuestionGroupHead';
+import { passedUpActs, passedUpBodyData, type PassedUpWiring } from './passedUpBody';
 import { PlanCard } from '../plan/PlanCard';
 import type { PlanDecisionSwitch, SharedPlanThread } from '../plan/planShare';
 import { useCoordinatorMarks } from './coordinatorFocus';
@@ -90,23 +91,6 @@ function planReplyAt(thread: InboxThread, messageId: string, inWords: boolean): 
   return (inWords ? later.find((m) => !isInboxNote(m)) : later.find((m) => m.plan_result?.message_id === messageId))?.created_at ?? null;
 }
 
-function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
-  const author = message.author;
-  const name = agentName(author);
-  const threadName = line ? titleOf(line.row) : null;
-  return (
-    <div className="ib-co-pu-who">
-      <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
-      <span dir="auto">
-        {item.kind === 'plan' ? `${name}’s plan in ` : `${name} asks in `}
-        <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(item.thread_id)}>
-          {threadName ?? 'its thread'}
-        </button>
-      </span>
-    </div>
-  );
-}
-
 function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }: { message: InboxMessageWire; item: PassedUpItem; answer: string; at: string | null; skipped: InboxQuestion | null; onUndo: () => void; onOpen: Open; foldRef: { current: HTMLButtonElement | null } }) {
   const here = usePassedUpAnswersHere();
   const fold = (
@@ -135,9 +119,9 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
   );
 }
 
-function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; held: HeldThread; line: CoordinatorLine | null; onSent: () => void }) {
+function QuestionCard({ message, q, held, line, onSent, onOpen }: { message: InboxMessageWire; q: InboxQuestion; held: HeldThread; line: CoordinatorLine | null; onSent: () => void; onOpen: Open }) {
   const thread = held.thread;
-  // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
+  // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and its Send takes it.
   const here = usePassedUpAnswersHere();
   const openWorker = useContext(WorkerLinks);
   const id = `${message.id}/${q.key}`;
@@ -146,7 +130,6 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
   const sending = sendState === 'sending' || here.sending;
   const away = here.sentAway(id);
   const waits = here.lineOf(id);
-  const answers = useMemo(() => new Map(answer ? [[q.key, answer]] : []), [answer, q.key]);
   // A picture, film or page the card names opens beside the chat, in the thread's own file pane: a comment there is the thread's.
   const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view: 'side' } }) : undefined;
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -162,51 +145,45 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
     const sent = await here.send(q).catch(() => ({ left: true, uploading: undefined }));
     setSendState(sent.uploading ? 'uploading' : sent.left ? 'failed' : 'idle');
   };
-  const agent = agentName(message.author);
+  // The thread's own parts draw it; what they call is the chat's wiring (passedUpBody.ts).
+  const wire: PassedUpWiring = {
+    change: (next) => {
+      setSendState((now) => (now === 'sending' ? now : 'idle'));
+      here.change(q, next);
+    },
+    openFile: openFile ? (file) => openFile(file) : undefined,
+    openOptionSet: openWorker ? (_messageId, key, image, choice) => openWorker({
+      id: thread.thread_id, fileName: image.name,
+      file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
+    }) : undefined,
+    tryPrototype: () => setTrying(true),
+    openThread: () => onOpen(thread.thread_id),
+    comments: comments.body,
+  };
+  const acts = useRef(passedUpActs(q, wire));
+  acts.current = passedUpActs(q, wire);
+  const name = agentName(message.author);
+  const data = passedUpBodyData({ thread, message, q, answer, readOnly: sending || away, name, comments: sending || away ? null : comments.body, acts });
   const said = sendState === 'uploading' ? UPLOADING_LINE : sendState === 'failed' ? 'Couldn’t send. Try again.' : null;
+  const draft = answer && !away && sendState !== 'sending' ? (answer.skipped ? 'Draft · skipped' : 'Draft · 1 pick') : null;
   return (
-    <div ref={cardRef} className="ib-co-pu-card" data-co-passed-up-question={id}>
+    <div ref={cardRef} className="ib-qo-card ib-co-pu-card" data-co-passed-up-question={id}>
       <CommentPictures thread={thread.thread_id} records={comments.records}>
-        <DontAskCards message={message} on>
-          {voice.wrap(<MessageBody
-            message={message}
-            onlyQuestion={q.key}
-            projectRoot={thread.project.root}
-            repo={thread.project.repo ?? null}
-            readOnly={sending || away}
-            answers={answers}
-            onPick={(key, next) => {
-              if (key !== q.key) return;
-              setSendState((now) => (now === 'sending' ? now : 'idle'));
-              here.change(q, next);
-            }}
-            skipStays
-            footerFor={() => null}
-            onOpenOptionSet={openWorker ? (key, image, choice) => openWorker({
-              id: thread.thread_id, fileName: image.name,
-              file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
-            }) : undefined}
-            threadAttachments={threadLinkAttachments(thread.messages)}
-            onOpenInlineImage={openFile ? (image) => openFile(image) : undefined}
-            onOpenAttachment={(attachment) => openFile?.(attachment)}
-            onTryPrototype={() => setTrying(true)}
-            comments={sending || away ? undefined : comments.body}
-          />)}
-        </DontAskCards>
+        {voice.wrap(<MessageView data={data} draw={drawMessageBody} />)}
       </CommentPictures>
+      <div className="ib-co-pu-foot">
+          <button type="button" className="ib-btn ib-pri" disabled={(!answer && going === 0) || sending || away || voice.busy} onClick={() => void send()} data-co-passed-up-send="">
+            Send
+          </button>
+          {!away && <AnnotationsChip {...comments.chip} />}
+        <span className="ib-co-pu-to" dir="auto">
+          {waits ?? said ?? comments.line ?? draft}
+        </span>
+      </div>
       {trying && createPortal(
         <DecisionPrototype proto={{ messageId: message.id, key: q.key }} held={held} answers={answer} onPick={(next) => here.change(q, next)} onClose={() => setTrying(false)} />,
         cardRef.current?.closest('.pn-inbox') ?? document.body,
       )}
-      <div className="ib-co-pu-foot">
-        <button type="button" className="ib-btn ib-pri" disabled={(!answer && going === 0) || sending || away || voice.busy} onClick={() => void send()} data-co-passed-up-send="">
-          Send
-        </button>
-        {!away && <AnnotationsChip {...comments.chip} />}
-        <span className="ib-co-pu-to" dir="auto">
-          {waits ?? said ?? (comments.line ? comments.line : `Goes to ${agent}${line ? ` in ${titleOf(line.row)}` : ''}`)}
-        </span>
-      </div>
     </div>
   );
 }
@@ -288,10 +265,10 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
   const marks = useCoordinatorMarks(item.thread_id);
   const here = usePassedUpAnswersHere();
   const now = viewOf(item, held, failed);
-  // Skipped on its card just now: the card stays, its note and Send in reach, until its agent is told.
-  const view: View = now.kind === 'folded' && now.skipped && held && here.stays(item.id) ? { kind: 'waiting', held, message: now.message, q: now.skipped } : now;
+  // Skipped and its agent not told: the card stays, as in its thread (Unskip, a note, its Send).
+  const view: View = now.kind === 'folded' && now.skipped && held ? { kind: 'waiting', held, message: now.message, q: now.skipped } : now;
   const foldRef = useRef<HTMLButtonElement | null>(null);
-  const boxRef = useRef<HTMLDivElement | null>(null);
+  const boxRef = useRef<HTMLElement | null>(null);
   const hadFocus = useRef(false);
   const folded = view.kind === 'folded';
   useEffect(() => {
@@ -347,10 +324,13 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
       );
     case 'waiting':
       return (
-        <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="waiting" {...marks}>
-          <Who message={view.message} item={item} line={line} onOpen={onOpen} />
-          {item.permission ? <PermissionItem message={view.message} machine={item.machine} thread={view.held.thread} onSent={onSent} /> : view.q ? <QuestionCard message={view.message} q={view.q} held={view.held} line={line} onSent={noteFocus} /> : <PlanItem message={view.message} thread={view.held.thread} onOpen={onOpen} onSent={onSent} />}
-        </div>
+        <article ref={boxRef} className="ib-co-pu ib-qo-group" data-co-passed-up={item.id} data-co-passed-up-state="waiting" aria-label={`${agentName(view.message.author)}, ${whenTime(view.message.created_at)}`} {...marks}>
+          {/* The thread's own head over a card drawn alone (its "Only the questions"), naming the thread here. */}
+          <QuestionGroupHead message={view.message} shown={`${agentName(view.message.author)} · ${line ? titleOf(line.row) : 'its thread'}`} onJump={() => onOpen(item.thread_id)} />
+          <div className="ib-qo-cards">
+          {item.permission ? <PermissionItem message={view.message} machine={item.machine} thread={view.held.thread} onSent={onSent} /> : view.q ? <QuestionCard message={view.message} q={view.q} held={view.held} line={line} onSent={noteFocus} onOpen={onOpen} /> : <PlanItem message={view.message} thread={view.held.thread} onOpen={onOpen} onSent={onSent} />}
+          </div>
+        </article>
       );
   }
 }

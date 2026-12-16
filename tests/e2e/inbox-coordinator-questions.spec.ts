@@ -393,7 +393,7 @@ test("4. an agent's permission prompt is counted and a card in the chat at once,
   await w.close();
 });
 
-test('5. Skip on one device counts on every one and wakes no one; its card stays there for a note and Send; an Unskip right behind its Skip over the link holds', async () => {
+test('5. Skip on one device counts on every one and wakes no one; its card stays on every device for a note and Send, as in its thread; an Unskip right behind its Skip over the link holds', async () => {
   const r = await round(['The changelog']);
   const [a] = r.asked as [Asked];
   const w = await fresh();
@@ -401,27 +401,22 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
   await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   const skip = (page: Page) => card(page, a).getByRole('button', { name: 'Skip', exact: true });
-  const undo = (page: Page) => card(page, a).locator('[data-co-passed-up-undo]');
   const unskip = (page: Page) => card(page, a).getByRole('button', { name: 'Unskip', exact: true });
 
   await skip(w.far).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
-  for (const page of [w.here, w.phone]) {
-    await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
-    await expect(undo(page)).toBeVisible();
-  }
-  // Where it was pressed the card stays, to add a note or send it.
-  await expect(unskip(w.far)).toBeVisible();
+  // On every device the card stays, as in its thread: Unskip, a note, its Send.
+  for (const page of pages) await expect(unskip(page)).toBeVisible({ timeout: 15_000 });
   await expect(card(w.far, a).getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
   // It wakes no one: no reply in the agent's thread.
   const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
   expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(0);
-  await undo(w.phone).scrollIntoViewIfNeeded();
+  await unskip(w.phone).scrollIntoViewIfNeeded();
   await shot(w.phone, '5-skipped-phone');
   await shot(w.far, '5-skipped-studio');
 
-  await undo(w.phone).click();
+  await unskip(w.phone).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('open');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   for (const page of pages) await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'waiting', { timeout: 15_000 });

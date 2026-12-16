@@ -390,14 +390,14 @@ test.skipIf(!hasDom)('Unskip opens the question again, pressed after the Skip sa
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
 });
 
-test.skipIf(!hasDom)('a question skipped before this window opened is its folded line, whose Undo opens it again', async () => {
+test.skipIf(!hasDom)('a question skipped before this window opened is still its card, as in its thread, whose Unskip opens it again', async () => {
   const w = await world(1, { chatAsks: false });
   const q = w.state(0);
   w.store.savePicks(w.asked[0]!.id, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: [], skipped: true } }], { skipNow: true });
   await w.open();
-  await until(() => document.querySelector('[data-co-passed-up-undo]'));
-  expect(w.card(0)).toBeNull();
-  const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
+  await until(() => cardButton(w.card(0), 'Unskip'));
+  expect(document.querySelector('[data-co-passed-up-fold]')).toBeNull();
+  const undo = cardButton(w.card(0), 'Unskip')!;
   await act(async () => (undo.focus(), undo.click()));
   await until(() => w.state(0).state === 'open' && w.card(0));
   expect(w.state(0)).toMatchObject({ state: 'open', answer: null });

@@ -36,7 +36,6 @@ import { annotationOf, attachmentFeedback, attachmentImageUrl, fileCommentCounts
 import { withPictures } from '../commentPictureFiles';
 import { CommentPictures, questionUploading } from '../commentPictures';
 import { fileQuestionRecords, type FileQuestions } from '../fileQuestions';
-import { endedElsewhere } from '../parts/endedElsewhere';
 import { ArchivedFoot } from '../parts/ArchivedFoot';
 import { ThreadMeta } from '../parts/ThreadMeta';
 import { replyViewingOf } from '../replyViewing';
@@ -171,7 +170,7 @@ import {
 } from './ReplyRoute';
 import { ReaskNote } from './ReaskNote';
 import { CombineLeftNote } from './Tidy';
-import { reaskedIn, reaskNoteAgent, reaskOffered, reaskTargets, reaskTooltip } from '../reask';
+import { reaskNoteAgent, reaskOffered, reaskTargets, reaskTooltip } from '../reask';
 import { ChangedNotice, StaleGuard, replacedBy, replacementOf, type JumpTarget } from './ReplacedQuestion';
 import { ReplyBox } from './reply/ReplyBox';
 import { replyVoiceParts } from './reply/replyVoice';
@@ -194,6 +193,7 @@ import { actionSavesPending, actionSavesSettled } from '../actionSaves';
 import { failedCommentWrite, watchCommentWrites, withCommentWrites } from '../commentSaves';
 import { createPickQueue, keepSavedQuestions } from '../pickQueue';
 import { draftAnswersOf } from '../thread/draftAnswers';
+import { questionFooter } from '../thread/questionFooter';
 import { TagModeNote, TagNotes, useTagConnections, useTaggable } from './TagPicker';
 import {
   activeHandoff,
@@ -2585,22 +2585,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
 
   const footerFor = (message: InboxMessageWire) => (key: string): string | null => {
     const q = message.questions?.find((x) => x.key === key);
-    if (!q) return null;
-    const ended = endedElsewhere(q, !!thread.messages[0]?.moved_to);
-    if (ended) return ended;
-    if (q.state === 'sent') {
-      if (sendsDrawn.some(d => d.message.id === q.sent_reply_id)) return 'Sending…';
-      const at = sentAt(q.sent_reply_id);
-      // Skipped on its card, with "Skip them" on the Send (approval "inbox-explicit-skip") or carried by a later Send.
-      if (q.answer?.skipped) return (at ?? q.picked_at) ? `Skipped · ${whenTime((at ?? q.picked_at)!)}` : 'Skipped';
-      return at ? `Sent ${whenTime(at)}` : 'Sent';
-    }
-    if (q.state === 'picked' && q.picked_at) return `Picked ${whenTime(q.picked_at)} · in your draft`;
-    // Re-ask: the person asked the agent for it again; it stays open until the agent replaces it.
-    const reaskedBy = reaskedIn(thread.messages, message.id, q);
-    if (reaskedBy) return `Asked again ${whenTime(reaskedBy.created_at)}`;
-    return null;
+    return q ? questionFooter(thread.messages, message, q, (id) => sendsDrawn.some(d => d.message.id === id)) : null;
   };
+
 
   // What a Send carries: every picked, unsent answer, per message. A pick on a
   // superseded question is never one of them (its state is "superseded").

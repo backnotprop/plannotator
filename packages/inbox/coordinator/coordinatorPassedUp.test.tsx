@@ -155,14 +155,14 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
 
   const item = w.pane.querySelector<HTMLElement>(`[data-co-under="msg_say"] [data-co-passed-up="${id}"]`)!;
   expect(item).not.toBeNull();
-  expect(item.querySelector('.ib-co-pu-who')?.textContent).toBe('Codex asks in Ledger rounding bug');
+  // The thread's own head over a card drawn alone, naming the thread.
+  expect(item.querySelector('[data-qo-name]')?.textContent).toBe('Codex · Ledger rounding bug');
   const card = item.querySelector<HTMLElement>(`[data-co-passed-up-question="${id}"]`)!;
   expect(card.textContent).toContain('Which refunds should the fix correct?');
   expect(card.textContent).toContain('340 refunds since January are one cent off.');
   expect(card.textContent).not.toContain('Should the fix ship behind a flag?');
   const rows = [...card.querySelectorAll<HTMLLabelElement>('label[data-question-option]')];
   expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('Only new refunds'), expect.stringContaining('Everything since January')]);
-  expect(card.textContent).toContain('Goes to Codex in Ledger rounding bug');
   const send = () => item.querySelector<HTMLButtonElement>('[data-co-passed-up-send]');
   expect(send()!.disabled).toBe(true);
 
@@ -270,7 +270,7 @@ test.skipIf(!hasDom)('a passed-up plan is the thread\'s own plan card; Start ans
   const w = await world(PLAN, 'Resumable uploads');
   await w.render(w.coordinatorWith({ id: w.asked.id, kind: 'plan', why: null, prompt: 'Resumable uploads for large files.', from_message_id: 'msg_say', at: iso(MIN) }));
   const item = w.pane.querySelector<HTMLElement>(`[data-co-passed-up="${w.asked.id}"]`)!;
-  expect(item.querySelector('.ib-co-pu-who')?.textContent).toBe('Codex’s plan in Resumable uploads');
+  expect(item.querySelector('[data-qo-name]')?.textContent).toBe('Codex · Resumable uploads');
   const card = item.querySelector<HTMLElement>(`[data-co-passed-up-plan="${w.asked.id}"]`)!;
   expect(card.textContent).toContain('Split uploads into 8 MB chunks');
   const start = card.querySelector<HTMLButtonElement>('[data-plan-start]')!;
