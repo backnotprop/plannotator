@@ -3,7 +3,7 @@ import type { AttachmentView } from '../api';
 // A large viewer mount builds the served document and starts native layout.
 // Let an active burst of reply input finish first. A continuous writer still
 // gets the page, and the read itself starts immediately.
-export async function readChatPage(read: () => Promise<AttachmentView>, signal?: AbortSignal): Promise<AttachmentView> {
+export async function readChatPage<T extends Pick<AttachmentView, 'html'>>(read: () => Promise<T>, signal?: AbortSignal): Promise<T> {
   let last = -Infinity;
   const input = (event: Event) => {
     if (event.target instanceof Element && event.target.closest('[data-co-chat] .ib-rbox')) last = performance.now();
