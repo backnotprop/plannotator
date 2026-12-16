@@ -1742,7 +1742,7 @@ export const inboxApi = {
     ),
   saveVoice: (change: { on?: boolean; phones_only?: boolean; engine?: InboxVoiceEngine }) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/settings'), { voice: change }),
   /** Only on this computer; the answer never holds the key. Null removes it. `server`: the own server's key, never OpenAI's; saveVoiceAddress: its address (null removes it). */
-  saveVoiceKey: (key: string | null, server = false) => post<{ key: InboxVoiceKeyState }>(inboxUrl('/voice/key'), server ? { key, for: 'server' } : { key }), saveVoiceAddress: (address: string | null) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/voice/address'), { address }),
+  saveVoiceKey: (key: string | null, server = false, address?: string) => post<{ key: InboxVoiceKeyState }>(inboxUrl('/voice/key'), server ? { key, for: 'server', address } : { key }), saveVoiceAddress: (address: string | null) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/voice/address'), { address }),
   voiceStatus: (fresh: boolean) => get<InboxVoiceStatus>(inboxUrl('/voice/status', fresh ? 'fresh=1' : undefined)),
   /**
    * The clip, to the Inbox that serves this window: never a `machine`, so audio is never forwarded, even for a thread

@@ -10,6 +10,9 @@
  *    voice is then not ready.
  *  - The own server's key is its own file, kept with the address it was pasted for, and goes only there. The OpenAI
  *    key and `OPENAI_API_KEY` go only to OpenAI (inbox-voice.ts).
+ *  - A server on this computer or the private network is reached directly, never through a proxy from the environment
+ *    (Bun sends plain http through HTTP_PROXY, loopback included); another host may use the person's proxy.
+ *  - At most `VOICE_ANSWER_MAX_BYTES` of an answer is read; past that it is no transcript.
  */
 export type VoiceAddressProblem = "unparsed" | "credentials" | "extra";
 export type VoiceAddress = { ok: true; base: string; url: string } | { ok: false; problem: VoiceAddressProblem };
@@ -27,6 +30,48 @@ const warned = new Set<string>();
 
 export function onThisComputer(hostname: string): boolean {
   return hostname === "localhost" || hostname === "[::1]" || /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/.test(hostname);
+}
+
+/** This computer, or an address only the local or private network reaches (RFC 1918, link-local, CGNAT, ULA, `.local`). */
+export function onPrivateNetwork(hostname: string): boolean {
+  const host = hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  if (onThisComputer(hostname) || host === "::1" || host.endsWith(".local") || host.endsWith(".localhost")) return true;
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.\d{1,3}\.\d{1,3}$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    return a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254) || (a === 100 && b >= 64 && b <= 127);
+  }
+  return host.includes(":") && /^(f[cd]|fe[89ab])/.test(host);
+}
+
+/** The most of an answer read: a transcript is far smaller, and a bigger answer is never held in memory. */
+export const VOICE_ANSWER_MAX_BYTES = 5 * 1024 * 1024;
+
+/** The answer's body as text, or null past `max` bytes (the rest is never read) or when it breaks off. */
+export async function readCappedText(response: Response, max = VOICE_ANSWER_MAX_BYTES): Promise<string | null> {
+  try {
+    if (Number(response.headers.get("content-length")) > max) {
+      await response.body?.cancel();
+      return null;
+    }
+    if (!response.body) return "";
+    const reader = response.body.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) {
+        await reader.cancel();
+        return null;
+      }
+      chunks.push(value);
+    }
+    return new TextDecoder().decode(Buffer.concat(chunks));
+  } catch {
+    return null;
+  }
 }
 
 export function checkVoiceAddress(raw: string): VoiceAddress {

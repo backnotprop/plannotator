@@ -7,7 +7,7 @@
  * on the computer or over the tailnet's HTTPS.
  */
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
-import type { InboxVoiceEngine, InboxVoiceStatus } from '@plannotator/core/inbox-types';
+import type { InboxVoiceEngine, InboxVoiceSettings, InboxVoiceStatus } from '@plannotator/core/inbox-types';
 import { inboxApi } from '../api';
 import { Icon } from '../icons';
 import { adoptVoiceSettings, checkVoiceStatus, useVoiceSettings, useVoiceStatus, voiceNoServer, voiceRoute, voiceWhere } from '../voice';
@@ -82,8 +82,18 @@ function CodexStatus({ where, status, checking }: { where: string; status: Inbox
   );
 }
 
-/** `server`: the own server's key (optional, sent only there); otherwise OpenAI's, as before. */
-function ApiKey({ onError, server = false }: { onError: (message: string | null) => void; server?: boolean }) {
+/** The address typed in the field and not saved yet (null: none), and its save: the settings after, or null when refused. */
+interface TypedAddress {
+  typed: string | null;
+  commit: () => Promise<InboxVoiceSettings | null>;
+}
+
+/**
+ * `address`: the own server's key (optional, sent only there), tied to the address it is saved with; an address typed
+ * and not saved yet is saved first, in the same press. Otherwise OpenAI's, as before.
+ */
+function ApiKey({ onError, address }: { onError: (message: string | null) => void; address?: TypedAddress }) {
+  const server = address !== undefined;
   const voice = useVoiceSettings();
   const [replacing, setReplacing] = useState(false);
   const [typed, setTyped] = useState('');
@@ -94,8 +104,10 @@ function ApiKey({ onError, server = false }: { onError: (message: string | null)
     setSaving(true);
     onError(null);
     try {
-      const saved = await inboxApi.saveVoiceKey(next, server);
-      adoptVoiceSettings(server ? { ...voice, server_key: saved.key } : { ...voice, key: saved.key });
+      const at = address && next !== null ? await address.commit() : voice;
+      if (!at) return;
+      const saved = await inboxApi.saveVoiceKey(next, server, at.server_address);
+      adoptVoiceSettings(server ? { ...at, server_key: saved.key } : { ...at, key: saved.key });
       setReplacing(false);
       setTyped('');
     } catch (cause) {
@@ -148,7 +160,7 @@ function ApiKey({ onError, server = false }: { onError: (message: string | null)
         <span className="ib-desc">{server ? `Only if your server asks for one. Kept on ${voiceWhere(voice)}, sent only to this server.` : `Kept on ${voiceWhere(voice)}. It is never shown again or sent to any page.`}</span>
       </span>
       <span className="ib-ctl ib-vkeyctl">
-        <input id="ib-vkey" className="ib-vkey" type="password" autoComplete="new-password" spellCheck={false} placeholder={server ? 'Optional' : 'sk-…'} disabled={server && !voice?.api_server} value={typed} onChange={(event) => setTyped(event.target.value)} />
+        <input id="ib-vkey" className="ib-vkey" type="password" autoComplete="new-password" spellCheck={false} placeholder={server ? 'Optional' : 'sk-…'} disabled={server && !voice?.api_server && !address?.typed?.trim()} value={typed} onChange={(event) => setTyped(event.target.value)} />
         <button type="submit" className="ib-btn" disabled={saving || !typed.trim()}>
           Save
         </button>
@@ -157,26 +169,40 @@ function ApiKey({ onError, server = false }: { onError: (message: string | null)
   );
 }
 
-/** The own server's address. A wrong one says what is wrong under the field and saves nothing. */
-function ServerAddress() {
-  const voice = useVoiceSettings();
-  const saved = voice?.server_address ?? '';
+/** The own server's address field, its text kept by `VoiceSettings` so the key's Save can save it too. */
+function useTypedAddress(voice: InboxVoiceSettings | null | undefined) {
   const [typed, setTyped] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
+  const commit = async (): Promise<InboxVoiceSettings | null> => {
+    if (!voice) return null;
+    const text = (typed ?? '').trim();
+    if (typed === null || text === (voice.server_address ?? '')) return voice;
+    setProblem(null);
+    try {
+      const saved = (await inboxApi.saveVoiceAddress(text || null)).voice;
+      adoptVoiceSettings(saved);
+      setTyped(null);
+      return saved;
+    } catch (cause) {
+      setProblem(cause instanceof Error ? cause.message : 'The address was not saved.');
+      return null;
+    }
+  };
+  return { typed, setTyped, problem, setProblem, commit };
+}
+
+/** The own server's address. A wrong one says what is wrong under the field and saves nothing. */
+function ServerAddress({ field }: { field: ReturnType<typeof useTypedAddress> }) {
+  const voice = useVoiceSettings();
+  const saved = voice?.server_address ?? '';
+  const { typed, setTyped, problem, setProblem } = field;
   const [saving, setSaving] = useState(false);
   const value = typed ?? saved;
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setSaving(true);
-    setProblem(null);
-    try {
-      adoptVoiceSettings((await inboxApi.saveVoiceAddress(value.trim() || null)).voice);
-      setTyped(null);
-    } catch (cause) {
-      setProblem(cause instanceof Error ? cause.message : 'The address was not saved.');
-    } finally {
-      setSaving(false);
-    }
+    await field.commit();
+    setSaving(false);
   };
   return (
     <form className="ib-prow ib-vkeyrow" onSubmit={submit} data-voice-address="">
@@ -228,6 +254,7 @@ export function VoiceSettings() {
   const voice = useVoiceSettings();
   const { status, checking } = useVoiceStatus();
   const [error, setError] = useState<string | null>(null);
+  const addressField = useTypedAddress(voice);
   const on = voice?.on === true;
   const engine = voice?.engine ?? 'codex';
   const where = voiceWhere(voice);
@@ -319,8 +346,8 @@ export function VoiceSettings() {
               <ApiKey key="openai" onError={setError} />
             ) : (
               <>
-                <ServerAddress />
-                <ApiKey key="server" server onError={setError} />
+                <ServerAddress field={addressField} />
+                <ApiKey key="server" address={addressField} onError={setError} />
               </>
             )}
           </div>

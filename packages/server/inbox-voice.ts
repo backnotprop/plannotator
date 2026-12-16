@@ -41,10 +41,11 @@ import {
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { loadConfig, saveConfig, type PlannotatorConfig } from "@plannotator/shared/config";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { directFetchInit } from "@plannotator/shared/loopback-proxy";
 import { revealLoadId } from "@plannotator/shared/inbox/reveals";
 import { codexHome, type AgentEnvironment } from "./inbox-agents";
 import { codexCliCandidates } from "./inbox-codex-wake";
-import { checkVoiceAddress, onThisComputer, resolveVoiceEndpoint, resolveVoiceModel, VOICE_ADDRESS_PROBLEM, type VoiceEndpoint } from "./inbox-voice-endpoint";
+import { checkVoiceAddress, onPrivateNetwork, onThisComputer, readCappedText, resolveVoiceEndpoint, resolveVoiceModel, VOICE_ADDRESS_PROBLEM, type VoiceEndpoint } from "./inbox-voice-endpoint";
 
 /** ChatGPT's own transcription endpoint: undocumented. The route the owner chose knowing that. */
 export const VOICE_CHATGPT_URL = "https://chatgpt.com/backend-api/transcribe";
@@ -366,24 +367,38 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
     return loadConfig().inboxVoiceIntro?.shownAt === at;
   };
 
+  /** `address` (as the page sent it) names the server at `base`. */
+  const sameBase = (address: unknown, base: string): boolean => {
+    const checked = typeof address === "string" ? checkVoiceAddress(address) : null;
+    return checked?.ok === true && checked.base === base;
+  };
+
   // ── Transcribing ──
   const post = async (url: string, secret: string | null, form: FormData, signal: AbortSignal): Promise<Response | Outcome> => {
     try {
-      return await fetch(url, {
+      const init: RequestInit = {
         method: "POST",
         headers: { ...(secret ? { Authorization: `Bearer ${secret}` } : {}), "User-Agent": userAgent },
         body: form,
         // A redirect would carry the secret somewhere this code did not name.
         redirect: "manual",
         signal: AbortSignal.any([signal, AbortSignal.timeout(UPSTREAM_MS)]),
-      });
+      };
+      // Audio and key for a server here or on the private network never pass through a proxy.
+      return await fetch(url, onPrivateNetwork(new URL(url).hostname) ? directFetchInit(init) : init);
     } catch {
       return { ok: false, code: "voice_unreachable" };
     }
   };
   /** `transcript`: the answer must hold a `text` (the API's shape); anything else is no transcript, never "nothing heard". */
   const words = async (response: Response, transcript = false): Promise<Outcome> => {
-    const payload = (await response.json().catch(() => null)) as { text?: unknown } | null;
+    const raw = await readCappedText(response);
+    let payload: { text?: unknown } | null = null;
+    try {
+      payload = raw === null ? null : (JSON.parse(raw) as { text?: unknown } | null);
+    } catch {
+      // Not JSON: no transcript.
+    }
     if (payload === null || typeof payload !== "object" || (transcript && typeof payload.text !== "string")) return { ok: false, code: "voice_refused" };
     const text = typeof payload.text === "string" ? payload.text.trim() : "";
     return text ? { ok: true, text } : { ok: false, code: "voice_empty" };
@@ -541,6 +556,9 @@ export function createInboxVoice(options: InboxVoiceOptions): InboxVoice {
           throw new InboxError("validation_error", "key: that doesn't look like an API key.", { field: "key" });
         } else if (at && at.kind !== "custom") {
           throw new InboxError("validation_error", "key: save the server’s address first.", { field: "key" });
+        } else if (at && !sameBase(body.address, at.base)) {
+          // The key was typed for the address the page showed; the saved one changed since (another tab, another device).
+          throw new InboxError("validation_error", "key: the server’s address changed. Check it, then save the key again.", { field: "key" });
         } else {
           writeKey(server ? VOICE_SERVER_KEY_FILE : VOICE_KEY_FILE, at?.kind === "custom" ? [body.key.trim(), at.base] : [body.key.trim()]);
         }

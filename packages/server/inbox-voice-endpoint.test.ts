@@ -1,6 +1,6 @@
 /** Where voice's `api` engine posts for each way a person writes config.json `inboxVoice.apiUrl` (#3932). */
 import { describe, expect, test } from "bun:test";
-import { resolveVoiceEndpoint } from "./inbox-voice-endpoint";
+import { onPrivateNetwork, resolveVoiceEndpoint } from "./inbox-voice-endpoint";
 
 describe("an own address", () => {
   test.each([
@@ -16,4 +16,12 @@ describe("an own address", () => {
   ])("%s", (_name, raw, url) => {
     expect(resolveVoiceEndpoint(raw)).toMatchObject({ kind: "custom", url });
   });
+});
+
+test("this computer and the private network are reached directly; any other host may go through a proxy", () => {
+  const host = (url: string) => new URL(url).hostname;
+  const direct = ["http://localhost:8000", "http://127.0.0.1", "http://[::1]:8000", "http://10.1.2.3", "http://172.20.0.5", "http://192.168.1.20:8000", "http://169.254.1.1", "http://100.100.1.1", "http://[fd12::1]", "http://[fe80::1]", "http://speech.local"];
+  const elsewhere = ["https://speech.example.com", "http://8.8.8.8", "http://172.32.0.1", "http://100.128.0.1", "http://fd12.example.com", "http://[2001:db8::1]"];
+  expect(direct.filter((url) => !onPrivateNetwork(host(url)))).toEqual([]);
+  expect(elsewhere.filter((url) => onPrivateNetwork(host(url)))).toEqual([]);
 });

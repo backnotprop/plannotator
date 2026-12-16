@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { doorRouteNames } from "./inbox-devices";
 import { resolveVoiceEndpoint } from "./inbox-voice-endpoint";
+import { inboxOwnSecretRefusal } from "@plannotator/shared/inbox/own-secrets";
 import { doorWriteKind } from "./inbox-outbox";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -525,7 +526,7 @@ describe("the own server", () => {
     expect((await address(w, `${local.url}v1`)).status).toBe(200);
     // No key of its own: no Authorization at all, never the OpenAI key.
     expect(await body(await w.transcribe())).toEqual({ text: "Local." });
-    await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server" });
+    await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server", address: `${local.url}v1` });
     await w.transcribe();
     await w.turnOn({ engine: "api" });
     await w.transcribe();
@@ -550,7 +551,7 @@ describe("the own server", () => {
     const two = fakeEndpoint([ok("Two.")]);
     const w = await world({ openai, env: { OPENAI_API_KEY: "sk-from-the-environment" }, config: { inboxVoice: { on: true, engine: "server" } } });
     await address(w, one.url);
-    await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server" });
+    await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server", address: one.url });
     await w.transcribe();
     await address(w, two.url);
     expect((await w.settings()).voice.server_key).toEqual({ source: null, last4: null });
@@ -666,7 +667,7 @@ describe("the own server", () => {
     try {
       // No key sent: it wants one, it did not refuse one.
       expect(await say()).toMatchObject({ code: "voice_not_ready", reason: "nokey" });
-      await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server" });
+      await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server", address: `${local.url}v1/` });
       expect(await say()).toMatchObject({ code: "voice_key_refused" });
       // A 200 that isn't a transcript is no transcript, never "nothing heard".
       expect(await say()).toMatchObject({ code: "voice_refused" });
@@ -680,6 +681,87 @@ describe("the own server", () => {
     expect(openai.seen).toHaveLength(0);
     expect(JSON.stringify((await w.settings()).voice)).not.toContain(SERVER_KEY);
     expect([...answers, ...written].join("\n")).not.toContain(SERVER_KEY);
+  });
+
+  test("a key is kept only for the address it was typed for: saved since, another address refuses it", async () => {
+    const one = fakeEndpoint([ok("One.")]);
+    const two = fakeEndpoint([ok("Two.")]);
+    const w = await world({ config: { inboxVoice: { on: true, engine: "server" } } });
+    await address(w, one.url);
+    // A page still showing the earlier address: the key it typed is not tied to the one saved now.
+    await address(w, two.url);
+    const stale = await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server", address: one.url });
+    expect(stale.status).toBe(422);
+    expect(await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server" }).then((r) => r.status)).toBe(422);
+    expect((await w.settings()).voice.server_key).toEqual({ source: null, last4: null });
+    expect((await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server", address: two.url })).status).toBe(200);
+    await w.transcribe();
+    expect(auths(two.seen)).toEqual([`Bearer ${SERVER_KEY}`]);
+    expect(one.seen).toHaveLength(0);
+  });
+
+  test("every file voice keeps a key in is one no agent is handed (own-secrets.ts)", async () => {
+    const local = fakeEndpoint([ok("Local.")]);
+    const w = await world({ config: { inboxVoice: { on: true, engine: "server", serverUrl: local.url } } });
+    expect((await w.json("/api/inbox/voice/key", { key: KEY })).status).toBe(200);
+    expect((await w.json("/api/inbox/voice/key", { key: SERVER_KEY, for: "server", address: local.url })).status).toBe(200);
+    const files = readdirSync(w.dataDir, { recursive: true, encoding: "utf8" }).map((file) => join(w.dataDir, file)).filter((file) => statSync(file).isFile());
+    const holding = files.filter((file) => readFileSync(file).includes(KEY) || readFileSync(file).includes(SERVER_KEY));
+    expect(holding).toHaveLength(2);
+    expect(holding.filter((file) => inboxOwnSecretRefusal(file, [w.dataDir]) === null)).toEqual([]);
+  });
+
+  test("a server here or on the private network is reached directly, never through the environment's proxy; another host may use it", async () => {
+    const local = fakeEndpoint([ok("Local.")]);
+    // A proxy that passes this process's own calls to its Inbox on, and answers for the made-up host itself.
+    const proxied: string[] = [];
+    const proxy = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        proxied.push(req.url);
+        if (new URL(req.url).hostname !== "127.0.0.1") return Response.json({ text: "Through the proxy." });
+        return fetch(req.url, { method: req.method, headers: req.headers, body: req.method === "GET" ? undefined : await req.arrayBuffer(), proxy: false } as RequestInit);
+      },
+    });
+    upstreams.push(proxy);
+    const names = ["HTTP_PROXY", "http_proxy", "NO_PROXY", "no_proxy"] as const;
+    const before = names.map((name) => [name, process.env[name]] as const);
+    for (const name of names) delete process.env[name];
+    process.env.HTTP_PROXY = process.env.http_proxy = `http://127.0.0.1:${proxy.port}`;
+    try {
+      const w = await world({ config: { inboxVoice: { on: true, engine: "server", serverUrl: `${local.url}v1` } } });
+      expect(await body(await w.transcribe())).toEqual({ text: "Local." });
+      await address(w, "http://speech.example.test:8000/v1");
+      expect(await body(await w.transcribe())).toEqual({ text: "Through the proxy." });
+    } finally {
+      for (const [name, value] of before) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+      }
+    }
+    expect(local.seen).toHaveLength(1);
+    expect(proxied.filter((url) => url.includes("/audio/transcriptions"))).toEqual(["http://speech.example.test:8000/v1/audio/transcriptions"]);
+  });
+
+  test("an answer past 5 MB is never read whole: no transcript", async () => {
+    const MB = 1024 * 1024;
+    const huge = () => {
+      let sent = 0;
+      // No length up front: only reading stops it.
+      const stream = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const chunk = sent === 0 ? `{"text":"${"a".repeat(MB - 9)}` : sent >= 6 ? `"}` : "a".repeat(MB);
+          controller.enqueue(new TextEncoder().encode(chunk));
+          if (++sent > 6) controller.close();
+        },
+      });
+      return new Response(stream, { headers: { "Content-Type": "application/json" } });
+    };
+    const local = fakeEndpoint([huge, () => Response.json({ text: "Small." })]);
+    const w = await world({ config: { inboxVoice: { on: true, engine: "server", serverUrl: local.url } } });
+    expect(await body(await w.transcribe())).toMatchObject({ code: "voice_refused" });
+    expect(await body(await w.transcribe())).toEqual({ text: "Small." });
   });
 
   test("an address written wrong by hand is never used, never replaced by OpenAI, and its warning holds no secret", async () => {

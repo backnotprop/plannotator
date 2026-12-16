@@ -2250,6 +2250,22 @@ test.describe('the announcement', () => {
   });
 });
 
+test('the own server: a key typed under an address not saved yet saves both, in one press', async () => {
+  const w = await startWorld({ config: { inboxVoice: { on: true, engine: 'server' } } });
+  const context = await speech.newContext({ viewport: { width: 1900, height: 1000 } });
+  const page = await context.newPage();
+  await page.goto(`${w.url}#settings/voice`);
+  const transcription = page.locator('section[aria-labelledby="ib-g-voice-engine"]');
+  await expect(transcription).toBeVisible();
+  await page.locator('#ib-vaddr').fill(`http://127.0.0.1:${w.upstream}`);
+  await page.locator('#ib-vkey').fill('own-made-up-key-5e6f');
+  await page.locator('[data-voice-key="empty"] button[type="submit"]').click();
+  await expect(transcription).toContainText('Key saved, ending in 5e6f');
+  await expect(transcription).toContainText(`Your recordings go to 127.0.0.1:${w.upstream} on this computer.`);
+  expect(JSON.parse(readFileSync(join(w.dataDir, 'config.json'), 'utf8')).inboxVoice.serverUrl).toBe(`http://127.0.0.1:${w.upstream}`);
+  await context.close();
+});
+
 test('the own server: Settings and the mic error name that server, an invalid address says voice is off; the OpenAI key picked names OpenAI', async () => {
   const w = await startWorld({ config: { inboxVoice: { on: true, engine: 'api' } } });
   await setupPost(w, 'voice/key', { key: 'sk-test-made-up-9a1b' });
