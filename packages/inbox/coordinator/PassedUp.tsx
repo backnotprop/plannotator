@@ -130,8 +130,9 @@ function QuestionCard({ message, q, held, line, onSent, onOpen }: { message: Inb
   const sending = sendState === 'sending' || here.sending;
   const away = here.sentAway(id);
   const waits = here.lineOf(id);
-  // A picture, film or page the card names opens beside the chat, in the thread's own file pane: a comment there is the thread's.
-  const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view: 'side' } }) : undefined;
+  // A picture, film or page the card names opens as in its thread (fileView.ts: full screen with its Reply, unless the
+  // person chose side by side), in that thread's own viewer: a comment there is the thread's.
+  const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view: null } }) : undefined;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile });
   const [trying, setTrying] = useState(false);
