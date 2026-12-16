@@ -6,6 +6,7 @@ import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ReviewDraft } from './ReviewItem';
 import { useDecisionQueue } from '../decisions/useDecisionQueue';
+import { reviewGroups } from './reviewList';
 import { reviewViews } from './reviewActions';
 import { get } from '../api';
 import { inboxUrl, rememberMachine } from '../inboxUrl';
@@ -19,7 +20,7 @@ const emptyRows = new Map<string, InboxListRow>();
 const empty: InboxLookItem[] = [];
 const blank = (): ReviewDraft => ({ words: '', marks: [] });
 type Place = 'queue' | 'wall' | { key: string };
-const initial = () => ({ open: false, place: 'queue' as Place, drafts: new Map<string, ReviewDraft>() });
+const initial = () => ({ open: false, order: [] as string[], place: 'queue' as Place, drafts: new Map<string, ReviewDraft>() });
 
 export function useReview(coordinator: InboxCoordinator | null, chat: InboxThread, host?: ThreadSlotHost, parked = false) {
   const [enabled] = useState(reviewEnabled);
@@ -50,28 +51,28 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
     },
   });
   const items = result.data?.items ?? empty;
-  const groups = useMemo(() => {
-    return {
-      waiting: items.filter(i => i.state === 'waiting'),
-      finished: items.filter(i => i.state === 'finished'),
-      picked: items.filter(i => i.state === 'picked'),
-    };
-  }, [items]);
-  const count = questions + groups.waiting.length;
+  const groups = useMemo(() => reviewGroups(items), [items]);
+  const count = questions + groups.waiting.length + groups.fresh.length;
+  const shown = useMemo(() => {
+    const positions = new Map(session.order.map((key, i) => [key, i]));
+    const at = (item: InboxLookItem) => positions.get(item.key) ?? Infinity;
+    return [...groups.waiting, ...groups.fresh, ...groups.seen].sort((a,b) => at(a) - at(b));
+  }, [groups, session.order]);
   const { place } = session;
   const chosen = typeof place === 'object' ? items.find(i => i.key === place.key && i.state !== 'sent_back' && i.state !== 'good') : undefined;
   const deciding = !chosen && place !== 'wall' && (questions > 0 || (!queue.decisionQueue && !summary));
-  const current = chosen ?? (place === 'wall' || deciding ? undefined : groups.waiting[0]);
+  const current = chosen ?? (place === 'wall' || deciding ? undefined : groups.waiting[0] ?? groups.fresh[0]);
+  const strip = current && !shown.includes(current) ? groups.other.includes(current) ? groups.other : [current] : shown;
   // Hold the result being read, even when another question arrives or a replacement moves down the queue.
   const key = current?.key;
   useEffect(() => {
-    if (active && key && !chosen) set(s => ({ ...s, place: { key } }));
-  }, [active, key, chosen, place]);
+    if (active && key && !chosen) set(s => ({ ...s, place: { key }, order: shown.map(i => i.key) }));
+  }, [active, key, chosen, place, shown]);
   const change = (id: string, patch: Partial<ReviewDraft>) => set(s => ({
     ...s, drafts: new Map(s.drafts).set(id, { ...(s.drafts.get(id) ?? blank()), ...patch }),
   }));
   const show = (open: boolean, place?: Place) => {
-    set(s => ({ ...s, open, place: place ?? s.place }));
+    set(s => ({ ...s, open, place: place ?? s.place, order: open && !s.open ? shown.map(i => i.key) : s.order }));
     if (open && !active) void result.refetch();
   };
   const select = (item: InboxLookItem) => show(true, { key: item.key });
@@ -105,17 +106,13 @@ export function useReview(coordinator: InboxCoordinator | null, chat: InboxThrea
     return true;
   };
   return {
-    enabled: !!id, active, count, questions, deciding, cards, queue, groups, current, result, show, select, picture, captions: pictures?.captions ?? null,
+    enabled: !!id, active, count, questions, deciding, cards, queue, groups, strip, current, result, show, select, picture, captions: pictures?.captions ?? null,
     draft: current && session.drafts.get(current.id) || blank(), change,
-    restart: async () => {
-      await result.refetch();
-      set(s => ({ ...s, place: 'queue' }));
-    },
     complete: (item: InboxLookItem) => set(s => {
       const drafts = new Map(s.drafts);
       drafts.delete(item.id);
       if (s.place === 'wall' || (typeof s.place === 'object' && s.place.key !== item.key)) return { ...s, drafts };
-      return { ...s, drafts, place: item.state === 'waiting' ? 'queue' : 'wall' };
+      return { ...s, drafts, place: 'queue' };
     }),
   };
 }

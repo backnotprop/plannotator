@@ -1,9 +1,10 @@
+import { held } from './reviewList';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import type { InboxLookItem } from '@plannotator/core/inbox-looks';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { inboxApi, post } from '../api';
-import { messageUrl } from '../inboxUrl';
-import { attachmentFeedback } from '../attachments';
+import { inboxUrl, messageUrl } from '../inboxUrl';
+import { attachmentFeedback, imageCommentAnnotation } from '../attachments';
 import { releaseWords } from './GoalRelease';
 import { shortTime } from '../format';
 import { pullStateWord } from '../threadPulls/model';
@@ -27,14 +28,30 @@ export function present(item: InboxLookItem, files: InboxAttachmentState[], rele
     return file ? [{ file, label: v.label || file.name }] : [];
   });
   const pull = item.pulls[0];
-  const status = item.ships ? 'Ships when you say so.'
+  const ships = held(item);
+  const status = ships ? 'Ships when you say so.'
     : release ? releaseWords(release, undefined) : pull ? pullStateWord(pull.state) : item.state === 'picked' ? 'As you picked' : item.state === 'waiting' ? '' : 'Finished';
   return {
     id: item.id, title: item.title, words: item.asked?.text ?? '', time: item.asked && shortTime(item.asked.at) || undefined,
-    summary: item.line ?? '', status: [item.state === 'waiting' && (item.asked?.text ? 'Redone with your words.' : 'Redone.'), status].filter(Boolean).join(' '),
-    waiting: item.state === 'waiting', ships: item.ships, pictures,
+    summary: item.line ?? '', status, why: item.list?.why, agent: item.agent.name ?? undefined,
+    waiting: item.state === 'waiting', ships, pictures,
     start: Math.max(0, pictures.findIndex(p => p.file.id === first?.attachment_id)),
   };
+}
+
+export const markSeen = (id: string, seen = true) => post(messageUrl(id, '/look-seen'), { seen });
+
+export async function markAllSeen(items: InboxLookItem[]) {
+  const groups = new Map<string | undefined, string[]>();
+  for (const item of items) {
+    if (item.seen_at !== null || held(item)) continue;
+    const ids = groups.get(item.machine) ?? [];
+    ids.push(item.id);
+    groups.set(item.machine, ids);
+  }
+  const results = await Promise.allSettled([...groups].map(([machine, seen]) =>
+    post<{ done: string[]; skipped: string[] }>(inboxUrl('/looks', undefined, machine), { seen })));
+  return results.flatMap(result => result.status === 'fulfilled' ? result.value.done : []);
 }
 
 export const markGood = (id: string, good: boolean) => post(messageUrl(id, '/look'), { good });
@@ -46,13 +63,20 @@ export function feedbackSender() {
   return async (item: InboxLookItem, draft: ReviewDraft, files: InboxAttachmentState[]) => {
     const key = keys.get(draft) ?? newUuid();
     keys.set(draft, key);
-    const records = await Promise.all(draft.marks.map(async mark => {
+    const { point } = draft;
+    const words = draft.words.trim();
+    const picture = point && words && files.find(f => f.id === point.file);
+    if (point && words && !picture) throw new Error('The picture you commented on is unavailable.');
+    const marks = picture && point ? [...draft.marks, { file: picture.id, annotation: imageCommentAnnotation({
+      id: key, name: picture.name, text: words + ' (at ' + Math.round(point.x * 100) + '% across, ' + Math.round(point.y * 100) + '% down)',
+    }) }] : draft.marks;
+    const records = await Promise.all(marks.map(async mark => {
       const file = files.find(f => f.id === mark.file);
       if (!file) throw new Error('The marked picture is unavailable.');
       return (await inboxApi.saveAnnotation(file.id, file.sent_sha256, mark.annotation)).annotation;
     }));
     return inboxApi.reply(item.id, {
-      idempotency_key: key, words: draft.words.trim(), questions: [],
+      idempotency_key: key, words: picture ? '' : words, questions: [],
       ...(records.length ? { feedback: attachmentFeedback(records, files, new Map(), ''), annotation_ids: records.map(r => r.id) } : {}),
     });
   };

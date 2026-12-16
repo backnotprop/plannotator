@@ -13,14 +13,16 @@ import type { Review } from './useReview';
 import { ReviewItem } from './ReviewItem';
 import { ReviewWall } from './ReviewWall';
 import { questionSource, SourceLink } from './QuestionSource';
-import { feedbackSender, markGood, present } from './reviewActions';
+import { ReviewStrip } from './ReviewStrip';
+import { held } from './reviewList';
+import { feedbackSender, markAllSeen, markGood, markSeen, present } from './reviewActions';
 
 export function ReviewSwitch({ review }: { review: Review }) {
-  const count = review.count || review.groups.finished.length;
+  const { count } = review;
   return <div className="ib-flip" role="group" aria-label="Coordinator view">
     <button type="button" aria-pressed={!review.active} onClick={() => review.show(false)}>Chat</button>
     <button type="button" aria-pressed={review.active} onClick={() => review.show(true)}>
-      Review {!!count && <span data-quiet={!review.count || undefined}>{count}</span>}
+      Review {!!count && <span>{count}</span>}
     </button>
   </div>;
 }
@@ -35,7 +37,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
   const [send] = useState(feedbackSender);
   const [error, setError] = useState('');
   const [pending, setPending] = useState(false);
-  const [undo, setUndo] = useState<string | null>(null);
+  const [undo, setUndo] = useState<{ ship: string } | { seen: string[] } | null>(null);
   useEffect(() => {
     if (!undo) return;
     const timer = setTimeout(() => setUndo(null), 9500);
@@ -77,15 +79,21 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
     if (draft.words.trim() || draft.marks.length) {
       const sent = await send(current, draft, files.data);
       if (sent.held) setError('Reply queued until the other computer reconnects.');
-    } else if (current.ships) {
+    } else if (held(current)) {
       await markGood(current.id, true);
-      setUndo(current.id);
+      setUndo({ ship: current.id });
     } else return;
     await result.refetch();
     review.complete(current);
   });
   const wall = !current && !review.deciding;
-  const hasItems = !!(review.count || groups.finished.length || groups.picked.length);
+  const hasItems = !!(current || review.count || groups.seen.length || groups.other.length);
+  const step = (delta: 1 | -1) => {
+    if (!current || pending) return;
+    const next = review.strip[review.strip.indexOf(current) + delta];
+    if (next) review.select(next);
+    else if (delta > 0) show(true, 'wall');
+  };
   const full = (target: WorkerTarget) => { show(false); open(target); };
   if (!active) return null;
   return <section className="ib-review-window" aria-label="Review">
@@ -94,11 +102,13 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       <ReviewSwitch review={review} />
       <div className="ib-review-tools">
         {undo && <button type="button" className="ib-co-btn" disabled={pending} onClick={() => void write(async () => {
-          await markGood(undo, false); setUndo(null); await review.restart();
+          if ('ship' in undo) await markGood(undo.ship, false);
+          else await Promise.all(undo.seen.map(id => markSeen(id, false)));
+          setUndo(null); await result.refetch();
         })}>Undo</button>}
         {hasItems && <>
           <button type="button" className="ib-iconbtn" aria-label="One at a time" aria-pressed={!wall} onClick={() => {
-            if (!review.count && groups.finished.length) review.select(groups.finished[0]!);
+            if (!review.count && groups.seen.length) review.select(groups.seen[0]!);
             else show(true, 'queue');
           }}><svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></button>
           <button type="button" className="ib-iconbtn" aria-label="Wall" aria-pressed={wall} onClick={() => show(true, 'wall')}><Icon name="grid" size={18} /></button>
@@ -107,7 +117,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
     </header>
     {error && <p role="alert" className="ib-look-error">{error}</p>}
     {review.deciding && host.review ? <DecisionMode open start={questionPlace.current} globalQueue decisions={review.cards}
-      embedded={{ chat: thread.thread_id, later: () => groups.waiting.length ? review.select(groups.waiting[0]!) : show(true, 'wall'),
+      embedded={{ chat: thread.thread_id, later: () => review.strip.length ? review.select(review.strip[0]!) : show(true, 'wall'),
         source: (decision, body, flush) => {
           const own = decision.thread.id === thread.thread_id;
           const worker = own && questionSource({ coordinator, rows: host.review!.rows }, decision.question, body);
@@ -134,16 +144,26 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
       }}
       onClose={() => show(false)} /> : current ? (
         files.data ? <ReviewItem key={current.id} item={present(current, files.data, release.data ?? undefined)} draft={draft}
+          step={step} onSeen={current.seen_at === null ? () => {
+            void markSeen(current.id).then(() => result.refetch()).catch(() => setError('Could not mark this item as seen.'));
+          } : undefined}
           change={patch => review.change(current.id, patch)} pending={pending} send={answer}
           source={{ id: current.thread.id, messageId: current.id, name: current.thread.thread_name || current.thread.subject || current.title }}
           thread={() => full({ id: current.thread.id, messageId: current.id })} />
           : files.isError ? <button className="ib-co-btn" onClick={() => void files.refetch()}>Try loading pictures again</button> : <p role="status">Loading pictures…</p>
       ) : null}
+    {current && review.strip.length > 0 && <ReviewStrip review={review} step={step} />}
     {wall && (result.isError ? <button className="ib-co-btn" onClick={() => void result.refetch()}>Try loading Review again</button>
       : !result.data ? <p role="status">Loading…</p>
       : !hasItems && result.data.away.length ? <button className="ib-co-btn" onClick={() => void result.refetch()}>A linked computer is offline. Try again</button>
       : !hasItems ? <p className="ib-review-done" role="status">That’s everything.</p>
       : <ReviewWall {...groups} place={wallPlace.current}
+        markAll={pending ? undefined : () => void write(async () => {
+          const done = await markAllSeen(groups.fresh);
+          if (done.length) setUndo({ seen: done });
+          if (done.length < groups.fresh.length) setError('Some items could not be marked as seen. Try again.');
+          await result.refetch();
+        })}
         questions={review.questions} decide={() => show(true, 'queue')} open={id => review.select(result.data!.items.find(i => i.id === id)!)} />)}
   </section>;
 }

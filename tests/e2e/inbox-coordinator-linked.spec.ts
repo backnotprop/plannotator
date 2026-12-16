@@ -1068,6 +1068,11 @@ for (const phone of [false, true]) {
       const adopted = cli(owner, 'coordinator', 'adopt', id, '--session', session);
       expect(adopted.status, adopted.err).toBe(0);
     }
+    // A newly discovered result is not a request to review it.
+    const raw = (await read<{ items: {id:string}[] }>(owner, '/api/inbox/looks')).items;
+    expect(raw.some(item => item.id === finished)).toBe(true);
+    const add = cli(owner, 'coordinator', 'review', 'add', worker, finished, '--why', 'The position changed after the drawing.', '--session', session);
+    expect(add.status, add.err).toBe(0);
     const words = 'Keep the title on one line.';
     await pressOn(`/api/inbox/messages/${worker}/reply`, { words, idempotency_key: 'one-line' }, owner);
     await write(session + '-date', '', 'The title fits on one line.\n\n![Before](Before.png)\n\n![After](After.png)', worker);
@@ -1088,7 +1093,7 @@ for (const phone of [false, true]) {
       const chat = view.locator('[data-co-chat]');
       const review = view.locator('.ib-review-window');
       const toggle = chat.locator('.ib-flip button').last();
-      await expect(toggle).toHaveText(/Review\s*2/, { timeout: 30000 });
+      await expect(toggle).toHaveText(/Review\s*3/, { timeout: 30000 });
       const draft = chat.locator('.ib-rbox').getByRole('textbox').first();
       await draft.fill('Back to this');
       const saved = async () => (await read<{draft: {body:string} | null}>(owner, `/api/inbox/threads/${root}/draft`)).draft?.body;
@@ -1143,17 +1148,41 @@ for (const phone of [false, true]) {
       await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(120);
       await toggle.click();
       await expect(review.locator('.ib-look-foot')).toHaveCount(0);
-      await review.getByRole('button', { name: 'Suggest a change' }).click();
+      const seen = async () => (await read<{ items: {id:string; seen_at?:string | null}[] }>(owner, '/api/inbox/looks')).items;
+      await expect.poll(async () => (await seen()).find(i => i.id === finished)?.seen_at).toBeNull();
+      await expect(review.locator('.ib-look-why')).toHaveText('The position changed after the drawing.');
+      await expect(review.locator('.ib-flip button').last()).toHaveText(/Review\s*1/);
+      await review.getByRole('button', { name: 'Wall' }).click();
+      await review.getByRole('button', { name: 'Mark all as seen' }).click();
+      await expect.poll(async () => !!(await seen()).find(i => i.id === finished)?.seen_at).toBe(true);
+      await review.getByRole('button', { name: 'Undo' }).click();
+      await expect.poll(async () => (await seen()).find(i => i.id === finished)?.seen_at).toBeNull();
+      await review.locator('[data-review-tile]').filter({ hasText: 'Date beside the heading' }).click();
+      if (phone) {
+        const media = review.locator('.ib-look-media');
+        const finger = { identifier: 3, clientX: 310, clientY: 362 };
+        await media.dispatchEvent('touchstart', { touches: [finger] });
+        await media.dispatchEvent('touchend', { changedTouches: [{ ...finger, clientX: 85 }] });
+      } else await review.getByRole('button', { name: 'Next item' }).click();
+      await expect(review.locator('.ib-look-copy')).toContainText('Release notes');
+      await expect.poll(async () => !!(await seen()).find(i => i.id === finished)?.seen_at).toBe(true);
+      await expect(review.locator('.ib-flip button').last()).toHaveText('Review');
+      await review.getByRole('button', { name: 'Previous item' }).click();
+      await expect(review.locator('.ib-look-copy')).toContainText(words);
+      await review.getByRole('button', { name: 'Comment on After', exact: true }).click();
+      await expect(review.locator('.ib-look-pin')).toBeVisible();
       await expect(review.getByRole('textbox', { name: 'Feedback' })).toBeVisible();
       await review.getByRole('button', { name: 'Cancel' }).click();
+      await expect(review.locator('.ib-look-pin')).toHaveCount(0);
+      await expect(review.locator('.ib-look-foot')).toHaveCount(0);
       await review.getByRole('button', { name: 'Enlarge After' }).click();
       await review.getByPlaceholder('Comment on this image…').fill('Move this date up.');
       await review.getByRole('button', { name: 'Comment', exact: true }).click();
       await review.getByRole('button', { name: 'Close picture' }).click();
-      await expect(review.locator('.ib-look-go')).toHaveText('Send back');
+      await expect(review.locator('.ib-look-go')).toHaveText('Send');
       const note = 'Use a shorter month name.';
       await review.getByRole('textbox', { name: 'Feedback' }).fill(note);
-      await review.getByRole('button', { name: 'Send back' }).click();
+      await review.locator('.ib-look-go').click();
       await expect(review.locator('[data-review-tile]')).toHaveCount(1);
       const messages = async () => (await read<{ thread: { messages: { body: string }[] } }>(owner, `/api/inbox/threads/${worker}`)).thread.messages;
       const reply = (await messages()).at(-1)?.body;

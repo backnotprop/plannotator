@@ -197,6 +197,7 @@ export function WorkerGroup({ group, lines, children, point, revealDone }: Panel
 }
 
 interface ListProps {
+  review?: import('./useReview').Review;
   showWorkers?: number;
   coordinator: InboxCoordinator;
   lines: CoordinatorLines;
@@ -211,7 +212,7 @@ interface ListProps {
   history?: PeekProps['history'];
 }
 
-export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, onJumpToMessage, history }: ListProps) {
+export function CoordinatorList({ review, showWorkers, jumpToAsks, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, onJumpToMessage, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -281,6 +282,16 @@ export function CoordinatorList({ showWorkers, jumpToAsks, selectedPlace, coordi
             Threads this coordinator starts or takes on show here.
           </p>
         )}
+        {review && !search && !selectedPlace && (review.groups.waiting.length + review.groups.fresh.length > 0) &&
+          <section className="ib-co-group" aria-label="Review" data-co-group-of="review">
+            <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" onClick={() => review.show(true, 'wall')}>
+              Review <span className="ib-co-n">{review.groups.waiting.length + review.groups.fresh.length}</span>
+            </button></h3>
+            <ul>{[...review.groups.waiting, ...review.groups.fresh].slice(0, 6).map(item =>
+              <li key={item.key}><button type="button" className="ib-review-entry" title={item.list?.why} onClick={() => review.select(item)}>
+                <span aria-hidden="true" /><b dir="auto">{item.title}</b>
+              </button></li>)}</ul>
+          </section>}
         {groups.map(({ group, lines: inGroup }) => (
           <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={!!search || (highlight && !!subs?.some(s => s.place.group === 'done'))}>
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]} listed={links.threadsListed}>
