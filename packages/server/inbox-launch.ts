@@ -914,6 +914,7 @@ export function createInboxLaunch(options: {
       else latest.delete(threadId);
     }
     return latest;
+  };
   /** A launch's run line, with what the window's Trust folder reads (`owner`: the person who may trust it is asking). */
   const lineWithTrust = (root: InboxMessage, host: LaunchHost, owner: boolean): InboxRun | null => {
     const runLine = runOfRoot(root);
