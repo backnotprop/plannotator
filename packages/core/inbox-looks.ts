@@ -69,8 +69,8 @@ export interface InboxLookPull {
   state: InboxThreadPullState;
 }
 
-/** A coordinator's choice about one item: on the person's Review list (`show`), or left out on purpose (`leave`). */
-export const INBOX_LOOK_CHOICES = ["show", "leave"] as const;
+/** A coordinator's choice about one item: on the person's Review list (`show`), or left out on purpose (`skip`). */
+export const INBOX_LOOK_CHOICES = ["show", "skip"] as const;
 export type InboxLookChoice = (typeof INBOX_LOOK_CHOICES)[number];
 
 /**

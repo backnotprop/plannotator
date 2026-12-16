@@ -303,7 +303,7 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     const held = await send(studio, "held", { body: "Ready.", subject: "Held", look: "new" }, ["Held"]);
     expect((await run(studio, { verb: "adopt", thread: held, by })).status).toBe(200);
     pull(studio, held, 2, "open");
-    expect((await run(studio, { verb: "review", op: "leave", threads: [held], why: "No.", hold: true, by })).status).toBe(422);
+    expect((await run(studio, { verb: "review", op: "skip", threads: [held], why: "No.", hold: true, by })).status).toBe(422);
     await run(studio, { verb: "review", op: "add", threads: [held], why: "They asked to see it first.", hold: true, by });
     studio.store.markLooksSeen([held], true);
     expect((await run(studio, { verb: "review", by })).json.text).toContain("waits for their yes");
@@ -319,7 +319,7 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     const named = await send(studio, "shelf", { body: "It is in.", reply_to: one, look: "new", look_name: "The shelf" }, ["Shelf"]);
     expect(await listOf(studio, named)).toMatchObject({ holds: true });
     const two = await send(studio, "shelf", { body: "Something else.", reply_to: one }, ["Before", "After"]);
-    await run(studio, { verb: "review", op: "leave", threads: [two], why: "Small.", by });
+    await run(studio, { verb: "review", op: "skip", threads: [two], why: "Small.", by });
     expect(await listOf(studio, named)).toMatchObject({ holds: true });
     await run(studio, { verb: "review", op: "add", threads: [two], why: "Look at the edge.", by });
     const again = await send(studio, "shelf", { body: "Wider.", reply_to: one, look: "new", look_name: "The shelf" }, ["Shelf"]);
@@ -341,11 +341,11 @@ test("a coordinator keeps the Review list: what it chose, seen or not, their wor
     // A newer version stays listed and is new again; left out, it is off the list and not asked about.
     const next = await send(studio, "menu", { body: "Again.", reply_to: menu, look: "new" }, ["Menu"]);
     expect((await run(studio, { verb: "review", by })).json.text).toContain(`${next}  on the list  new to them`);
-    await run(studio, { verb: "review", op: "leave", threads: [next], why: "Nothing to notice.", by });
+    await run(studio, { verb: "review", op: "skip", threads: [next], why: "Nothing to notice.", by });
     expect((await run(studio, { verb: "review", by })).json.json).toMatchObject({ on_list: [list], not_chosen: [] });
     // Left out was said of that version: the one after it is asked about.
     const third = await send(studio, "menu", { body: "Moved too.", reply_to: menu, look: "different" }, ["Menu"]);
-    expect((await run(studio, { verb: "review", op: "leave", threads: [next], why: "Nothing to notice.", by })).json.code).toBe("look_replaced");
+    expect((await run(studio, { verb: "review", op: "skip", threads: [next], why: "Nothing to notice.", by })).json.code).toBe("look_replaced");
     expect((await run(studio, { verb: "review", by })).json.json.not_chosen).toEqual([third]);
     // A thread it let go is off its list.
     await run(studio, { verb: "review", op: "add", threads: [third], why: "It moved.", by });

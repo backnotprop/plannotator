@@ -104,7 +104,7 @@ export function joinLooks(parts: readonly OwnLooks[], only: ReadonlySet<string> 
   for (const r of parts.flatMap((part) => part.listed ?? [])) {
     const home = !of || of === r.coordinator ? homeOf(r) : undefined;
     // Left out is said of that version only: a newer one may be worth their eyes.
-    if (!home || (r.choice === "leave" && r.version !== home.id)) continue;
+    if (!home || (r.choice === "skip" && r.version !== home.id)) continue;
     const { coordinator, choice, why, at, holds } = r;
     if (!(listed.get(home.id) && listed.get(home.id)!.at > at)) listed.set(home.id, { coordinator, choice, why, at, ...(holds === true ? { holds } : {}) });
   }

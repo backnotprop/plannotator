@@ -11,7 +11,7 @@ test("past the cap what was left out goes first, and what waits for a yes goes l
   const at = (n: number) => new Date(1_800_000_000_000 + n * 1000).toISOString();
   const held = { item: "held/", version: "v", choice: "show" as const, why: "Asked.", at: at(0), holds: true as const };
   const shown = { item: "shown/", version: "v", choice: "show" as const, why: "New.", at: at(1) };
-  const left = Array.from({ length: COORDINATOR_REVIEW_MAX }, (_, i) => ({ item: `l${i}/`, version: "v", choice: "leave" as const, why: "Small.", at: at(i + 2) }));
+  const left = Array.from({ length: COORDINATOR_REVIEW_MAX }, (_, i) => ({ item: `l${i}/`, version: "v", choice: "skip" as const, why: "Small.", at: at(i + 2) }));
   const kept = boundedReview([held, shown, ...left]).map((r) => r.item);
   expect(kept).toHaveLength(COORDINATOR_REVIEW_MAX);
   expect(kept.slice(0, 3)).toEqual(["held/", "shown/", "l2/"]);
