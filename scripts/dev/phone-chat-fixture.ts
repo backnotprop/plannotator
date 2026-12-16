@@ -10,7 +10,7 @@ const store = InboxStore.open(dataDir);
 const coordinators = createInboxCoordinators(dataDir);
 const project = store.ensureProject({ name: "harbor", root });
 const agent = (session: string) => ({ kind: "agent" as const, host: "claude-code" as const, session, name: null });
-const LONG = "const release = await publishEverything({ channel: 'stable', notes: './docs/releases/2026-12-15-a-very-long-file-name.md', retries: 3, notify: ['desk', 'ops'] });";
+const LONG = "const release = await publishEverything({ channel: 'stable', notes: './notes/2026-12-15-a-very-long-file-name-for-a-release.md', retries: 3, notify: ['desk', 'ops'] });";
 const bodies = [
   (i: number) => `Note ${i}: the docs rebuild is in review and the release notes need one more pass before they ship.`,
   (i: number) => `Note ${i}. Three threads moved:\n\n- **Docs**: waiting on review, the author is back at four.\n- **Search**: merged, the index is rebuilding and takes about an hour.\n- **Billing**: one question is open, see its thread.\n\nNothing needs you now.`,
