@@ -11641,6 +11641,16 @@
         },
         "held": {
           "$ref": "#/$defs/OutboxView"
+        },
+        "ship_it": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxShipIt"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
