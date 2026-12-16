@@ -609,8 +609,8 @@ test('the agent command: a combine shows in an open window, and an undo from ano
   const combined = projects(['combine', ids.site, '--into', ids.docs], 'ses-combiner-0001', folders.site);
   expect(combined.stderr).toBe('');
   expect(combined.status).toBe(0);
-  expect(combined.stdout).toContain('Combined Marketing site into docs. To undo: ');
-  expect(combined.stdout).toContain(` inbox projects undo ${ids.site}`);
+  expect(combined.stdout).toContain('Combined Marketing site into docs.\nTo undo: ');
+  expect(combined.stdout).toContain(` inbox projects separate ${ids.site}`);
   // The window that was open follows, with nothing to reload.
   await expect(row(page, 'Marketing site')).toHaveCount(0);
   await expect.poll(() => rowProject(page, threads.site)).toBe('docs');
@@ -623,7 +623,7 @@ test('the agent command: a combine shows in an open window, and an undo from ano
   const undone = projects(['undo', ids.site], 'ses-undoer-0002', dirname(dataDir));
   expect(undone.stderr).toBe('');
   expect(undone.status).toBe(0);
-  expect(undone.stdout).toBe('Marketing site is its own project again.\n');
+  expect(undone.stdout).toMatch(/^Marketing site is its own project again\.\nTo undo: /);
   rememberInboxOf(dataDir);
   world.url = (JSON.parse(spawnSync(binary, ['inbox', 'status', '--json'], { env: world.env, encoding: 'utf8' }).stdout) as { url: string }).url.replace(/\/$/, '');
   await world.agent.close().catch(() => {});

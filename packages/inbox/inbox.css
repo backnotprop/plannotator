@@ -1215,9 +1215,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    least 96px (about nine characters) and the words track gives up its 124px, its words ending in "…" (they are in
    the tooltip), while the tiles and "+N" stay whole on one line and the columns right of the words stay in line. A
    track that can shrink fills up before the title's `1fr` grows, so with room the words keep their 124px and nothing
-   changes. Words with nothing else on the row to say them (Draft, Answered, Read …) have their track fit the words,
+   changes. Words with nothing else on the row to say them (Draft, Working …) have their track fit the words,
    up to 124px, so the title keeps what they do not use (they end on the column's right edge either way). Short of
-   room they keep 4.4em, "Answered" whole at any text size, and the title gives up the difference, down to 56px. Such
+   room they keep 4.4em, "Working" whole at any text size, and the title gives up the difference, down to 56px. Such
    a row's cell drops the size containment below: it would measure the words as nothing. An Undelivered pill has the
    clock before the time to say it waits, so its row keeps the title's 96px and the pill leaves at 72px or less
    (below) rather than shrink to a letter. Its empty cell then fills the column, so its tooltip stays under a resting
@@ -1270,14 +1270,11 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    one line that never spills. Short of room the preview gives way first, all the way, then the title; each
    ends in "…" (its tooltip shows it whole). The preview's shrink factor is a million, not a thousand: flex shares a
    shortfall by factor times width, so at a thousand the title still lost a fraction of a pixel whenever the preview
-   shrank, and Chrome drew an ellipsis on a title that fit (a 0.06 px cut). The guided review mark keeps only its
-   icon when the cell is narrow (under 300px). */
+   shrank, and Chrome drew an ellipsis on a title that fit (a 0.06 px cut). The guided review mark is its icon alone. */
 .ib-row .ib-subj { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; container-type: inline-size; }
 .ib-row .ib-title { flex: 0 1 auto; min-width: 0; font-size: var(--ib-fs-14-5, 14.5px); line-height: 1.35; letter-spacing: -0.006em; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-pv { flex: 0 1000000 auto; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-subj > .ib-att { flex: none; }
-@container (max-width: 300px) { .ib-row .ib-att .ib-att-l { display: none; } }
-.ib-nrow .ib-att .ib-att-l { display: none; }
 .ib-row .ib-c { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; }
 .ib-row .ib-t { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ib-row.ib-sent .ib-p, .ib-row.ib-sent .ib-title { color: var(--muted-foreground); font-weight: 400; }
@@ -1342,8 +1339,8 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-nrow .ib-l3 > .ib-att:not(:has(~ .ib-pinmark)) { margin-right: auto; }
 .ib-nrow .ib-l3 > :is(.ib-badge, .ib-c, .ib-pinmark, .ib-att) { flex: none; }
 /* The count in words (`CountWords`; approval "inbox-row-byline", option A, 2026-10-29): the short form, "Draft",
-   "Undelivered 14m", "Read", in a slot of at most 124px (a wide row's column) on every row, so it never takes the
-   subject's room. Longer words ("To Claude Code (another session)") end in "…"; the full words are the tooltip's
+   "Undelivered 14m", "Working", in a slot of at most 124px (a wide row's column) on every row, so it never takes the
+   subject's room. Longer words ("Waiting on bun run test:e2e · 8 min") end in "…"; the full words are the tooltip's
    and the row's name. */
 .ib-c.ib-cwords { display: inline-flex; justify-content: flex-end; align-items: center; max-width: 124px; min-width: 0; flex: none; }
 .ib-cwords > .ib-cs { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; white-space: nowrap; }
@@ -3365,7 +3362,9 @@ pre code.pn-code[data-keep-layout] {
 .pn-inbox .ib-ccard .ib-ta { flex: 1; min-width: 0; margin: 0; min-height: 34px; max-height: 160px; border: 0; border-radius: 8px; background: transparent; padding: 7px 8px; }
 .pn-inbox .ib-ccard .ib-ta:focus, .pn-inbox .ib-ccard .ib-ta:focus-visible { border: 0; box-shadow: none; }
 .pn-inbox .ib-ccard .ib-btn { flex: none; height: 34px; border-radius: 8px; }
-.pn-inbox .ib-ccard .ib-cbtn { gap: 6px; padding: 0 10px; border-color: transparent; background: transparent; color: var(--muted-foreground); }
+/* Mark up is its pencil alone, named for screen readers and in its tooltip (the person, 2026-12-16: "We don't need the
+   words mark up there. The pencil icon works best."): a square the paperclip's size. */
+.pn-inbox .ib-ccard .ib-cbtn { width: 34px; padding: 0; justify-content: center; border-color: transparent; background: transparent; color: var(--muted-foreground); }
 .pn-inbox .ib-ccard .ib-cbtn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-ccard .ib-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-ccard .ib-csave { padding: 0 12px; }
@@ -3530,7 +3529,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .pn-inbox .ib-vhead .ib-viewseg .ib-seg-o { padding-inline: 7px; }
   .ib-vhead [data-approval-decision] .md\:inline { display: none; }
   .ib-vidstage, .ib-imgcompose, .ib-docscroll { padding-inline: 10px; }
-  .ib-imgcompose .ib-ccard .ib-cbtn-l { display: none; }
   .pn-inbox .ib-imgcompose .ib-ccard .ib-btn { padding-inline: 7px; }
   .ib-vidcompose .ib-ccard { flex-wrap: wrap; }
   .pn-inbox .ib-vidcompose .ib-ccard .ib-crowfield { flex-basis: 100%; order: -1; }
@@ -3631,9 +3629,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 @media (prefers-reduced-motion: reduce) {
   .ib-hatts:not([hidden]) { animation: none; }
 }
-/* "New": a word in a tinted pill, never only a colour */
-.ib-newtag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 6px; background: color-mix(in oklch, var(--primary) 15%, transparent); color: var(--primary); font-size: var(--ib-fs-11-5, 11.5px); font-weight: 650; letter-spacing: 0.01em; white-space: nowrap; flex: none; }
-.ib-newtag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 /* A message's head row (design record "inbox-polish", item 5): folded or open, one row with the mark, the
    sender, a third column, what the message holds, and the time, so opening a message moves nothing the person
    clicked. Folded, the whole row is the fold button and the third column is a one-line snippet. Open, it is
@@ -4426,7 +4421,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .pn-inbox .ib-ccard .ib-btn { height: 44px; min-width: 44px; justify-content: center; }
   .pn-inbox .ib-ccard .ib-cbtn { width: 44px; padding: 0; }
   .pn-inbox .ib-imgcompose .ib-ccard .ib-cclip { width: 44px; height: 44px; }
-  .ib-ccard .ib-cbtn-l { display: none; }
   .ib-ccard .ib-markup, .pn-inbox .ib-kept .ib-kept-img { width: 44px; height: 44px; }
   .pn-inbox .ib-kept.ib-kept-wide .ib-kept-img { width: 56px; }
   /* the drawing's ×: an 18 px mark, a 44 px target */
@@ -9598,7 +9592,6 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 .pn-inbox .ib-fcomp .ib-ccard > .ib-ta { grid-area: field; width: 100%; min-width: 0; box-sizing: border-box; min-height: 52px; max-height: 30vh; padding: 12px 6px 6px; border: 0; background: transparent; box-shadow: none; resize: none; font-size: var(--ib-fs-14, 14px); line-height: 1.5; outline: none; field-sizing: content; }
 .ib-fcomp .ib-ccard > .ib-tipwrap:has(> .ib-cbtn) { grid-area: tools; }
 .pn-inbox .ib-fcomp .ib-ccard .ib-cbtn { height: 30px; width: 30px; margin: 0; padding: 0; justify-content: center; border: 0; background: none; color: var(--muted-foreground); }
-.pn-inbox .ib-fcomp .ib-cbtn-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ib-fcomp-cend { grid-area: end; display: inline-flex; align-items: center; }
 /* The comment button (the same as the comment card's, comment-card.css): the solid primary, squarer than Send's pill
    (8 px, 12 px on a phone), "Comment" and no icon. Empty, only its fill lightens (65% of the primary on the card). */
@@ -10482,6 +10475,8 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 /* Settings → Voice. */
 .ib-vpage-note { margin: 10px 0 0; font-size: var(--ib-fs-13, 13px); line-height: 1.5; color: var(--muted-foreground); }
 .ib-vkeyctl { flex: 0 1 300px; min-width: 0; }
+/* An own server: a home address with its port (http://192.168.1.20:8000) reads in full; its key field keeps the same edge. */
+[data-voice-address] .ib-vkeyctl, [data-voice-address] ~ .ib-vkeyrow .ib-vkeyctl { flex-basis: 340px; }
 .pn-inbox .ib-vkey { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--ib-line); border-radius: 7px; background: var(--background); color: var(--foreground); font-family: var(--font-mono); font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-vkey:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
@@ -14336,3 +14331,5 @@ dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14p
 .pn-inbox .ib-uo :is(button,a) {min-height:44px;}
 .pn-inbox .ib-uo-row :is(button,a) {grid-column:2;justify-self:start;}
 }
+.ib-vaddrctl { flex-wrap: wrap; }
+.ib-vaddr-err { flex-basis: 100%; contain: inline-size; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--destructive); }
