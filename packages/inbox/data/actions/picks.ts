@@ -1,5 +1,6 @@
 import { useMutation, type QueryClient } from '@tanstack/react-query';
 import { useInboxQueryClient } from '../client';
+import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../../api';
@@ -61,6 +62,13 @@ function takePress(client: QueryClient, save: PickSave): Press | undefined {
  */
 export function skipCloses(q: Pick<InboxQuestion, 'stopped'>, before: QuestionAnswer | null | undefined, answer: QuestionAnswer | null): boolean {
   return !!answer?.skipped && !before?.skipped && (!!q.stopped || !answer.note?.trim());
+}
+
+/** How a pick is saved: as a Skip that closes its question at once, as a change that opens a skipped one again, or plainly. */
+export function pickAs(q: InboxQuestion | null | undefined, before: QuestionAnswer | null | undefined, answer: QuestionAnswer | null, onCard: boolean): 'skip' | 'reopen' | undefined {
+  if (!q) return undefined;
+  if (onCard && skipCloses(q, before, answer)) return 'skip';
+  return inboxSkipUntold(q) ? 'reopen' : undefined;
 }
 
 /** What Undo on a card's Skip saves: the question opens again, keeping the note the person wrote with the skip. */
