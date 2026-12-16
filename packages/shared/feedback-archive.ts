@@ -333,12 +333,12 @@ function normalizeAnnotation(raw: unknown): FeedbackAnnotationRecord {
   if (type) record.type = type;
   const text = asString(a.text);
   if (text) record.text = text;
-  // A code-review comment made in a Markdown preview quotes rendered text.
-  const markdownPreview = typeof a.markdownPreview === "object" && a.markdownPreview !== null
-    ? (a.markdownPreview as Record<string, unknown>)
-    : undefined;
+  // A code-review comment made in a Markdown preview or on a guide's prose quotes rendered text.
+  const quoted = [a.markdownPreview, a.guideProse].find(
+    (anchor): anchor is Record<string, unknown> => typeof anchor === "object" && anchor !== null,
+  );
   const originalText = asString(a.originalText) ?? asString(a.selectedText) ?? asString(a.tokenText)
-    ?? asString(markdownPreview?.originalText);
+    ?? asString(quoted?.originalText);
   if (originalText) record.originalText = originalText;
   const file = asString(a.filePath) ?? asString(a.file);
   if (file) record.file = file;

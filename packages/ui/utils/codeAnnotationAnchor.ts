@@ -17,7 +17,7 @@
  * Pure; reads only the per-file patch text.
  */
 
-import type { DiffFile } from '@plannotator/core/diff-files';
+import { withBlankContextPrefixes, type DiffFile } from '@plannotator/core/diff-files';
 import type { CodeAnnotation } from '../types';
 
 /** Upper bound on recorded anchor text; larger selections record nothing. */
@@ -25,7 +25,8 @@ export const MAX_ANCHOR_TEXT_CHARS = 20_000;
 /** Lines of surrounding context recorded on each side of the anchor. */
 export const ANCHOR_CONTEXT_LINES = 2;
 
-const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)$/;
+// `.` stops at a CR, so a CRLF patch's header needs the optional `\r`.
+const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@ ?(.*)\r?$/;
 
 /** Every line of one side of a single file's patch, keyed by line number,
  *  plus the function-context text of the hunk header each line sits under
@@ -41,7 +42,8 @@ function patchSideLines(filePatch: string, side: 'old' | 'new'): Map<number, str
     lines.set(n, body);
     lines.hunkContext.set(n, context);
   };
-  for (const raw of filePatch.split('\n')) {
+  // A blank context row that lost its leading space is a row, as in the drawn diff.
+  for (const raw of withBlankContextPrefixes(filePatch).split('\n')) {
     const header = HUNK_HEADER.exec(raw);
     if (header) {
       oldLine = Number(header[1]);

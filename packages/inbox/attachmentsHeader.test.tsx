@@ -10,7 +10,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterAll, afterEach, beforeAll, beforeEach, expect, test } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, expect, setDefaultTimeout, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -53,6 +53,13 @@ function loopback(path: string, method = 'GET', body?: string): Promise<{ status
 }
 
 const TESTS = 6;
+
+/** How long one `until` waits for the real Inbox before it fails, naming what it waited for. */
+const UNTIL_MS = 8_000;
+// Every read goes to the Inbox in another process: one thread load takes 1-2 s on a CI runner, and a test here
+// waits on up to six conditions. Bun's 5 s default timed out a passing test on a loaded runner; this budget
+// sits above six full `until` waits, so a timeout is never the failure, a named `until` is.
+setDefaultTimeout(60_000);
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -122,10 +129,12 @@ async function settle(ms = 40) {
   }
 }
 
-/** Act until `check` holds (the window's reads go to another process), or fail after 5 s. */
+/** Act until `check` holds (the window's reads go to another process), or fail after UNTIL_MS. */
 async function until(check: () => boolean, what: string) {
-  for (let i = 0; i < 100; i++) {
+  const deadline = Date.now() + UNTIL_MS;
+  for (;;) {
     if (check()) return;
+    if (Date.now() > deadline) break;
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50));
     });

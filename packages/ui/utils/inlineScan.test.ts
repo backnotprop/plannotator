@@ -13,7 +13,7 @@ const reference = {
   emailAutolink: (rest: string) => rest.match(/^<([^@>\s]+@[^>\s]+)>/),
   wikiLink: (rest: string) => rest.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/),
   image: (rest: string) => rest.match(/^!\[([^\]]*)\]\(([^)]+)\)/),
-  underscoreEmphasis: (rest: string) => rest.match(/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?!\w)/),
+  underscoreEmphasis: (rest: string) => rest.match(/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?![\p{L}\p{M}\p{N}_])/u),
   htmlTag: (rest: string) => rest.match(/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?)(\/?)>/),
   imgTag: (rest: string) => rest.match(/^<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/i),
   hardBreak: (rest: string) => {
@@ -98,7 +98,7 @@ describe("inlineScan", () => {
       "Line one  \nline two\\\nline three   \n\nlast \\ \n end",
       "*bold* **strong** _em_ `code [x](y)` ~~gone~~ [**bold link**](u) and [a](b\nc) and [a](b\\\nc)",
       "<kbd>Ctrl</kbd> + <sub>2</sub> and a < b > c and <img src=x> and <a href=\"y\">z</a>",
-      "_a_ b_ and _x_y_ and snake_case_name and _a b_ and _ x_ and __init__ and (_em_) and _a_",
+      "_a_ b_ and _x_y_ and snake_case_name and ملف_البيانات_الرئيسي and données_utilisateur_id and _a b_ and _ x_ and __init__ and (_em_) and _a_",
       "[a]((b)) [a](b(c)d) [a](b(c) [a](b\\)c) [a\\](b) \\[a](b) [a](\\(b) [[a]](b)",
       "<a href=\"x>y\">z</a> <img src='a\"b' alt=\"c'd\"> <IMG\tsrc=x/> <br/> <br /> </ a> <a\n>x</a> <imgx> <img> <img src=\"open> end",
       "<kbd title='a > b'>K</kbd> <sub\r\n>2</sub> <h1 class=x>t</h1> <a2b>c</a2b> <1a> <a/ > <img src=\"data:image/png;base64,iVBOR\">",

@@ -82,7 +82,8 @@ export interface PlannotatorToolInput {
    */
   target?: string | string[]
   gate?: boolean
-  options?: { base?: string; markdown?: boolean }
+  /** guide (review only): a saved guide's id, the CLI's `review --guide <id>`. */
+  options?: { base?: string; markdown?: boolean; guide?: string }
   /**
    * annotate, review, last: serve the page over the user's tailnet (the CLI's
    * `--tailscale`). Only from a host that parses with `{ tailscale: true }`.
@@ -127,6 +128,7 @@ export const PLANNOTATOR_TOOL_INPUT_SCHEMA = {
       properties: {
         base: { type: 'string', description: 'review only: the branch or ref to compare against (git).' },
         markdown: { type: 'boolean', description: 'annotate only: convert an HTML file or URL to markdown before annotating.' },
+        guide: { type: 'string', description: 'review only: open the page on this saved guide (the id `plannotator guide import` printed).' },
       },
       additionalProperties: false,
     },
@@ -227,7 +229,7 @@ export function plannotatorSessionId(hex6: string): string {
 }
 
 const TOOL_KEYS = ['action', 'target', 'gate', 'options', 'session']
-const OPTION_KEYS = ['base', 'markdown']
+const OPTION_KEYS = ['base', 'markdown', 'guide']
 const ACTIONS: readonly PlannotatorToolAction[] = ['annotate', 'review', 'last', 'list', 'close']
 
 export type PlannotatorToolParse = { ok: true; input: PlannotatorToolInput } | { ok: false; error: string }
@@ -359,6 +361,13 @@ export function parsePlannotatorToolInput(value: unknown, parseOptions: Plannota
       if (options.markdown && action !== 'annotate') return fail('options.markdown is for action "annotate" only')
       if (options.markdown) parsed.markdown = true
     }
+    if (options.guide !== undefined) {
+      // Whether it names a guide saved for this review is the CLI's check at start.
+      if (action !== 'review') return fail('options.guide is for action "review" only')
+      const problem = checkWord('options.guide', options.guide)
+      if (problem) return fail(problem)
+      parsed.guide = (options.guide as string).trim()
+    }
     if (Object.keys(parsed).length > 0) input.options = parsed
   }
 
@@ -413,6 +422,7 @@ export function plannotatorToolArgs(input: PlannotatorToolInput): string[] {
       // CLI older than `review --gate` refuses the flag.
       return [
         ...(input.options?.base ? ['--base', input.options.base] : []),
+        ...(input.options?.guide ? ['--guide', input.options.guide] : []),
         ...(input.tailscale ? ['--tailscale'] : []),
         ...(input.cloudflareAccess ? ['--cloudflare-access'] : []),
         ...plannotatorToolTargets(input),
@@ -905,7 +915,7 @@ const COMMAND_ACTIONS: Record<string, PlannotatorToolAction> = {
  * represents: annotate `<target>` (or several targets that all read as file
  * paths, `looksLikeFilePath`, which become `target: [...]`, a review of
  * several files) plus `--gate` and `--markdown`; review `[target]` plus
- * `--base <ref>` and `--gate`; last with no arguments. `--json` is accepted
+ * `--base <ref>`, `--guide <id>` and `--gate`; last with no arguments. `--json` is accepted
  * and dropped (the decision arrives as a message, not on stdout). With
  * `{ tailscale: true }` (a host that publishes over the tailnet) `--tailscale`
  * on annotate, review and last becomes `tailscale: true`. The result passes
@@ -953,6 +963,11 @@ export function plannotatorCommandToToolInput(
       const value = rest[index + 1]
       if (value === undefined || value.startsWith('-')) return null
       options.base = value
+      index += 1
+    } else if (word === '--guide' && action === 'review') {
+      const value = rest[index + 1]
+      if (value === undefined || value.startsWith('-')) return null
+      options.guide = value
       index += 1
     } else return null
   }

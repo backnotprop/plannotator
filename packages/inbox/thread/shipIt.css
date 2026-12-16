@@ -1,0 +1,31 @@
+/* Ship it's state at the right of the Reply row (thread/ShipItFoot.tsx), drawn as the routine's mark there (scheduled.css .st-foot-mark). */
+.ib-shipit { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; margin-left: auto; margin-right: -8px; border: 0; border-radius: 7px; background: none; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; flex: none; min-width: 0; max-width: 100%; }
+/* Shipping or stuck: its words give way on a narrow foot (they end in "…"), never pushing past it. */
+span.ib-shipit { flex: 0 1 auto; }
+.ib-shipit svg.ib-ic { width: 14px; height: 14px; stroke-width: 1.7px; flex: none; }
+.ib-shipit-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; }
+.ib-shipit-words { overflow: hidden; text-overflow: ellipsis; max-width: 260px; }
+.ib-shipit[data-ship-it="on"] .ib-shipit-state { color: var(--foreground); }
+.ib-shipit[data-ship-it="on"] .ib-shp-g, .ib-shipit[data-ship-it="shipped"] .ib-shp-g { color: var(--ib-sea-600); }
+/* Stuck: the warning ink Ship's stuck rows use (pulls/ship.css). */
+.ib-shipit[data-ship-it="stuck"] .ib-shipit-state { color: var(--ib-sand-ink, var(--foreground)); }
+.ib-shipit-stop { border: 0; background: none; padding: 4px 6px; margin: 0 -6px; border-radius: 6px; font: inherit; color: var(--foreground); font-weight: 500; cursor: pointer; }
+.ib-shipit-stop:hover { background: var(--muted); }
+/* A Stop that failed: its reason at the foot's right (ShipItFoot's `failure`). */
+.ib-shipit-failed { display: inline-flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive, var(--foreground)); white-space: nowrap; }
+
+/* A phone's Ship it state (thread/ShipItPill.tsx): Reply, Looks good and it as one set. */
+.ib-shippill svg.ib-ic { width: 16px; height: 16px; stroke-width: 1.7px; flex: none; }
+.ib-shippill[data-ship-it="on"] .ib-shp-g { color: var(--ib-sea-600); }
+.pn-inbox .ib-btn.ib-shippill[data-ship-it="stuck"] { color: var(--ib-sand-ink, var(--foreground)); }
+/* Shipping or stuck with Looks good gone: Reply and the state share the row in halves. */
+.pn-inbox .ib-footbtns:has(> .ib-shippill):not(:has(> .ib-react)) > :is([data-reply-button], .ib-shippill) { flex: 1 1 0; justify-content: center; }
+/* A narrow phone (360): the three keep their words; the buttons and the gaps close up a little. */
+@media (max-width: 375px) {
+  .pn-inbox .ib-footbtns:has(> .ib-shippill) { gap: 6px; }
+  .pn-inbox .ib-footbtns:has(> .ib-shippill) > .ib-btn { padding-left: 11px; padding-right: 11px; gap: 6px; }
+}
+/* A failed Stop: its reason on its own line just above the buttons. */
+.pn-inbox .ib-footbtns > .ib-shipit-failed { order: -1; flex-basis: 100%; margin-left: 0; white-space: normal; }
+.ib-shippill-note { margin: 2px 12px 8px; font-size: var(--ib-fs-15, 15px); line-height: 1.45; color: var(--muted-foreground); overflow-wrap: anywhere; }
+.ib-shippill-list .ib-sheet-row { width: 100%; text-align: left; color: inherit; }

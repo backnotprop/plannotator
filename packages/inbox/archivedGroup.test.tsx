@@ -23,6 +23,14 @@ import * as format from './format';
 import { filterListSections, NO_LIST_FILTER } from './listFilter';
 import { withLiveTagPicks } from './listFilterTags';
 import { expectFocusOn } from '../../tests/helpers/focus';
+import { hover } from './testing/tooltip';
+
+/** The row draws its hover actions while the pointer is on it (rowParts.tsx `RowWithAction`): the pointer goes there first. */
+function pointAt(id: string) {
+  const wrap = document.querySelector(`[data-row="${id}"]`);
+  const row = wrap?.querySelector('[data-thread-id]') ?? wrap?.firstElementChild;
+  if (row) hover(row);
+}
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -313,6 +321,7 @@ test.skipIf(!hasDom)('Unarchive from the row takes it out at once, and the toast
   render();
   await switchOn();
   await openGroup();
+  pointAt('arc_0');
   const button = group()!.querySelector<HTMLButtonElement>('[data-row="arc_0"] [data-row-unarchive], [data-row-unarchive]')!;
   expect(button.getAttribute('aria-label')).toBe('Unarchive: Thread arc_0');
   act(() => button.click());
@@ -335,6 +344,7 @@ test.skipIf(!hasDom)('after Unarchive, keyboard focus goes to the next row, and 
   await switchOn();
   await openGroup();
   const unarchive = (id: string) => {
+    pointAt(id);
     const button = group()!.querySelector<HTMLElement>(`[data-row="${id}"] [data-row-unarchive]`)!;
     act(() => button.focus());
     act(() => button.click());
@@ -531,6 +541,7 @@ test.skipIf(!hasDom)("in the Agents view an archived row is the group's own row:
     await switchOn();
     await openGroup();
     const wrap = group()!.querySelector<HTMLElement>('[data-row="arc_0"]')!;
+    pointAt('arc_0');
     expect(wrap.querySelector('[data-row-unarchive]')?.getAttribute('aria-label')).toBe('Unarchive: Thread arc_0');
     expect(wrap.querySelector('.ib-lrow')).toBeNull();
     expect(wrap.textContent).not.toContain('Mark unread');

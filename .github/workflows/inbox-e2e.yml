@@ -20,29 +20,20 @@ name: Inbox window e2e
 # draft storage they share (annotate-*.spec.ts, plan-linked-doc-drafts.spec.ts)
 # have specs here too.
 #
-# When it runs (the owner, 2026-11-08 and 2026-12-01: "A short smoke run on
-# every push, and the full 16 parts only when a PR is marked ready to merge"):
-#  - On main, every two hours (`schedule`), only when main's head has had no
-#    full run yet: the head job (scripts/ci-e2e-main.ts head) skips the run
-#    quietly otherwise. A release dispatches it on its bump commit.
-#  - By hand (`workflow_dispatch`), on main or on a PR's branch.
-#  - On a PR, only once it is marked ready to merge: the `ci:e2e` label (or
-#    `ci:e2e-all`). A push alone never starts it. Adding the label starts a run;
-#    each later push to the still-labelled PR starts a new one and cancels the
-#    older (only the newest head's run survives); removing the label cancels
-#    the run in progress and starts nothing. Draft or not, the label decides.
-#    And only when the Inbox, the ui and the guide viewer it composes, the
-#    plan editor, the plan and annotate servers, the binary entry or the build
-#    could have changed. Every push to a PR runs the short smoke instead
-#    (browser-smoke.yml, which reads this path list, and e2e-slice.yml).
+# When it runs (the owner, 2026-12-10: "we need to merge direct to main
+# without heavy test loads. Those can run at interval on main and before
+# release"): only in the heavy run (heavy.yml), which calls it on main every 3
+# hours when main's head has had no heavy run yet, by hand (`gh workflow run
+# heavy.yml --ref <branch>`, also on a PR's branch), and which a release
+# requires green on its tagged commit. It never runs on a PR or a push, and no
+# label starts it. A manual run of this workflow alone still works.
 # The Pi servers are not listed: these specs drive only the compiled Bun
 # binary, and test.yml runs the Pi mirrors of the same scenarios.
 #
-# When a run on main is red, the blame job reruns only the failed spec files
-# on main's first-parent commits since the last green full run, finds the first
-# merge that turns them red, and writes it to the run summary and to the
-# `e2e-blame` artifact (blame.json: pr, sha, specs). It says so when it cannot
-# pin one PR (two breaks, or flaky). It never comments on a PR.
+# When a heavy run on main is red here, the hunt for the merge that turned it
+# red runs beside the heavy run, not in it (e2e-blame.yml, started when the
+# heavy run ends), from the failed spec files each failed shard records
+# (`e2e-failed-<shard>-<attempt>`). So this workflow ends when its shards end.
 #
 # The specs run as 16 parallel shards of whole spec files, balanced by
 # measured time (scripts/ci-e2e-shard.ts, tests/e2e/shard-times.json).
@@ -53,147 +44,35 @@ name: Inbox window e2e
 # full-size screenshots), so pictures loaded at full size, a JS heap or
 # listener count over budget, or a copy of the thread kept per read fails it.
 #
-# On a PR, a run whose own change is the same as an earlier run's (a merge of
-# main to pick up a fix or a quarantine after a red run, or a run cancelled
-# half way) leaves out the specs that passed there, at the same blob, and runs
-# the rest on as many shards as they need (the plan job,
-# scripts/ci-e2e-reuse.ts). A pass counts for a day from the run that really
-# ran the spec, and only with the same quarantine entries. The runs on main,
-# manual runs, PRs from forks and a PR with the `ci:e2e-all` label always run
-# every spec.
+# Every run runs every spec: the plan job (scripts/ci-e2e-reuse.ts) leaves
+# out specs that passed earlier only on a pull_request event, and this workflow
+# no longer runs on one.
 
 on:
+  # The heavy run (heavy.yml) calls it, with every other heavy suite: every spec.
+  workflow_call:
   # Manual runs on a branch, e.g. a stacked PR whose base is not main.
   workflow_dispatch:
-  pull_request:
-    branches:
-      - main
-    # `unlabeled`: removing `ci:e2e` cancels the PR's run (concurrency below).
-    types: [opened, synchronize, reopened, labeled, unlabeled]
-    paths:
-      - 'packages/inbox/**'
-      - 'apps/inbox/**'
-      - 'packages/server/inbox*'
-      - 'packages/server/ref-cards*'
-      - 'packages/shared/ref-cards*'
-      - 'packages/editor/**'
-      - 'packages/core/forge-ref*'
-      - 'packages/shared/inbox/**'
-      - 'packages/core/inbox*'
-      - 'packages/shared/config.ts'
-      - 'packages/shared/update-check.ts'
-      - 'packages/server/auto-update.ts'
-      - 'packages/server/html-assets.ts'
-      - 'packages/server/tailscale-serve.ts'
-      - 'packages/server/request-host-guard.ts'
-      - 'packages/server/index.ts'
-      - 'packages/server/annotate.ts'
-      - 'packages/shared/annotate*'
-      - 'packages/shared/draft.ts'
-      - 'packages/shared/review-draft.ts'
-      - 'packages/shared/doc-resolve.ts'
-      - 'packages/shared/tailscale.ts'
-      - 'packages/shared/html-assets.ts'
-      - 'packages/shared/html-assets-node.ts'
-      - 'packages/ui/**'
-      - 'packages/editor/**'
-      - 'packages/guide-viewer/**'
-      - 'packages/review-editor/**'
-      - 'packages/shared/repo-files.ts'
-      - 'packages/server/review*.ts'
-      - 'packages/server/guide/**'
-      - 'packages/core/guide*'
-      - 'apps/hook/server/index.ts'
-      - 'apps/hook/package.json'
-      - 'apps/hook/server/inbox*'
-      - 'build/**'
-      - 'packages/shared/packed-app.ts'
-      - 'build/pack-app.ts'
-      - 'apps/hook/vite.config.ts'
-      - 'apps/review/**'
-      - 'package.json'
-      - 'bun.lock'
-      - 'tests/e2e/**'
-      - 'tests/helpers/inbox-world.ts'
-      - 'tests/helpers/inbox-process.ts'
-      - 'tests/helpers/real-data-dir.ts'
-      - 'tests/helpers/hook-dist-stub.ts'
-      - 'tests/setup/sandbox-data-dir.ts'
-      - 'packages/shared/data-dir.ts'
-      - 'tests/helpers/pinned-phone.ts'
-      - 'scripts/inbox-sim.ts'
-      - 'scripts/inbox-large-store.ts'
-      - 'scripts/ci-e2e-shard.ts'
-      - 'scripts/ci-e2e-reuse.ts'
-      - 'apps/vscode-extension/src/guides/webview/**'
-      - 'apps/vscode-extension/src/guides/core/**'
-      - 'apps/vscode-extension/src/guides/webview-csp.ts'
-      - 'apps/vscode-extension/scripts/esbuild.config.ts'
-      - 'apps/vscode-extension/package.json'
-      - '.github/workflows/inbox-e2e.yml'
-  # Main is not run after every merge: every two hours, when its head moved
-  # (the head job), and a release dispatches it on main before the tag.
-  schedule:
-    - cron: "17 */2 * * *"
 
 permissions:
   contents: read
 
-# One run per PR: a newer push cancels the older run. Adding `ci:e2e` or
-# `ci:e2e-all` to a PR starts a run in the PR's group. Removing one of them,
-# when the PR has neither left, starts a run in the PR's group that skips every
-# job: it cancels the run in progress. Adding or removing any other label (or
-# removing one of the two while the other stays) starts a run that skips every
-# job; it gets a group of its own so it cannot cancel the real one. Scheduled
-# and manual runs each get a group of their own.
+# Each run (a heavy run's call or a manual run) has a group of its own.
 concurrency:
-  group: inbox-e2e-${{ github.event_name == 'pull_request' && (github.event.action == 'labeled' || github.event.action == 'unlabeled') && (github.event.label.name != 'ci:e2e' && github.event.label.name != 'ci:e2e-all' || github.event.action == 'unlabeled' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all'))) && format('run-{0}', github.run_id) || github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
+  group: inbox-e2e-run-${{ github.run_id }}
   cancel-in-progress: true
 
 jobs:
-  # A scheduled run only: has main's head had a full run yet (an earlier
-  # scheduled or manual run on it that ran its specs, or one still going)?
-  head:
-    name: Inbox window (has main's head had a full run?)
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-    outputs:
-      run: ${{ steps.head.outputs.run }}
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-
-      - name: Look for a full run of main's head
-        id: head
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: bun run scripts/ci-e2e-main.ts head
-
   # The apps are built once and shared with the shards; each shard compiles
   # the binary from them (a few seconds) with the flags release.yml uses.
   build:
     name: Inbox window (build the apps)
-    needs: [head]
-    # A scheduled run goes on unless the head job says main's head already had
-    # a full run (a failed lookup lets it go on); a manual run always; a PR only
-    # with `ci:e2e` or `ci:e2e-all`; on a label event only when one of those two
-    # was added, never when a label was removed.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.head.outputs.run != 'false' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       playwright: ${{ steps.playwright.outputs.version }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -213,7 +92,7 @@ jobs:
         run: bun run build:review && bun run build:hook
 
       - name: Keep the built apps for the shards
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: inbox-e2e-apps
           path: |
@@ -229,9 +108,6 @@ jobs:
   # failure here gives a full run, never a red one.
   plan:
     name: Inbox window (plan the shards)
-    needs: [head]
-    # The build job's condition.
-    if: ${{ !cancelled() && (github.event_name == 'schedule' && needs.head.outputs.run != 'false' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all'))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -241,7 +117,7 @@ jobs:
       count: ${{ steps.plan.outputs.count }}
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -256,11 +132,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          PR_LABELS: ${{ toJSON(github.event.pull_request.labels.*.name) }}
         run: bun run scripts/ci-e2e-reuse.ts plan
 
       - name: Keep the plan for the shards
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-plan
           path: .local/e2e-plan/plan.json
@@ -269,7 +144,7 @@ jobs:
 
       # The key and the specs this run left out, for the PR's next run.
       - name: Keep the reuse key
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-reuse-${{ github.run_attempt }}
           path: .local/e2e-plan/reuse.json
@@ -298,17 +173,14 @@ jobs:
   inbox-window-e2e:
     name: Inbox window (Playwright against the compiled binary, ${{ matrix.shard }}/${{ needs.plan.outputs.count }})
     needs: [build, plan]
-    # Explicit: the head job is skipped on PRs and manual runs, and a skipped
-    # job further up the chain would skip this one by default.
     if: ${{ !cancelled() && needs.build.result == 'success' && needs.plan.result == 'success' }}
     # The repo variable E2E_RUNNER picks the machine for the shards (e.g. a
     # Namespace label); unset, they run on GitHub's own ubuntu-24.04. Setting
-    # it moves them without a PR, and deleting it moves them back. A PR from a
-    # fork stays on ubuntu-24.04 whatever it says: a self-hosted runner must
-    # never run a fork's code, and once a fork PR has the `ci:e2e` label, every
-    # later push from its author would run there unreviewed. A PR a bot opened
-    # (the PR author's account type is Bot) stays on ubuntu-24.04 too: its freshly
-    # bumped packages run their install scripts unreviewed.
+    # it moves them without a PR, and deleting it moves them back. Only a heavy
+    # run or a manual run (both need write access) uses it; the pull_request
+    # terms below (a fork or a bot's PR stays on ubuntu-24.04: a self-hosted
+    # runner must never run unreviewed code) apply only if a PR trigger is
+    # ever added back.
     runs-on: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.type != 'Bot')) && vars.E2E_RUNNER || 'ubuntu-24.04' }}
     timeout-minutes: 30
     container:
@@ -320,7 +192,7 @@ jobs:
         shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -352,14 +224,9 @@ jobs:
           echo "$dir/bun-linux-x64" >> "$GITHUB_PATH"
           "$dir/bun-linux-x64/bun" --version
 
-      # Without the packages' install scripts: the image has no C++ toolchain,
-      # and node-pty (the agent terminal, which no spec drives) has no linux-x64
-      # prebuild, so it would compile from source. The repo's own postinstall
-      # (the fallback guide-viewer pin) still runs.
       - name: Install dependencies
         run: |
-          bun install --frozen-lockfile --ignore-scripts
-          bun run postinstall
+          bun install --frozen-lockfile
 
       # Code review's Go to Definition (review-explorer.spec.ts) searches with
       # ripgrep, which the image lacks: the release's static build, checked.
@@ -379,7 +246,7 @@ jobs:
           "$dir/rg" --version
 
       - name: Get the built apps
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: inbox-e2e-apps
           path: apps
@@ -390,11 +257,13 @@ jobs:
           --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
 
       - name: Get the shard plan
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-plan
           path: .local/e2e-plan
 
+      # A failed test runs once more (CI_RETRIES in scripts/ci-e2e-shard.ts); one
+      # that passes then is flaky: listed below, and the shard stays green.
       - name: Run the Inbox window proof (this shard's specs)
         env:
           SHARD: ${{ matrix.shard }}
@@ -403,13 +272,34 @@ jobs:
 
       # The update notices need a release-numbered binary (a 0.0.0-dev one has
       # no update control): the same build with 0.28.10, against a fake GitHub.
+      # Its report sits beside the shard's, so its flaky tests are listed too.
       - name: Run the update specs on a release-numbered binary
         if: matrix.shard == 1
         run: |
           bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json \
             --define '__CLI_VERSION__="0.28.10"' --outfile .local/plannotator-0.28.10
-          PLANNOTATOR_E2E_RELEASE_BINARY="$PWD/.local/plannotator-0.28.10" \
-            bunx playwright test -c tests/e2e/playwright.config.ts inbox-update-notice inbox-updates.spec
+          PLANNOTATOR_E2E_RELEASE_BINARY="$PWD/.local/plannotator-0.28.10" PLAYWRIGHT_JSON_OUTPUT_NAME="$PWD/.local/e2e-report/release.json" \
+            bunx playwright test -c tests/e2e/playwright.config.ts --reporter=list,json --retries=1 inbox-update-notice inbox-updates.spec
+
+      # The tests that failed and then passed on their retry, with their first
+      # error line, in this log and summary; the heavy run lists them all.
+      - name: List the flaky tests (passed on the second try)
+        if: ${{ !cancelled() }}
+        continue-on-error: true
+        env:
+          LABEL: shard-${{ matrix.shard }}
+        run: bun run scripts/e2e-flaky.ts record "$LABEL" .local/e2e-report ".local/e2e-flaky/$LABEL.json"
+
+      - name: Keep the flaky tests
+        if: ${{ !cancelled() }}
+        # A failed upload leaves no record; the heavy run names it as missing.
+        continue-on-error: true
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: e2e-flaky-shard-${{ matrix.shard }}-${{ github.run_attempt }}
+          path: .local/e2e-flaky/
+          if-no-files-found: ignore
+          retention-days: 7
 
       - name: Replay the phone door's contract exchanges and the Wi-Fi listener on the binary
         if: matrix.shard == 1
@@ -427,7 +317,7 @@ jobs:
 
       - name: Keep the passed specs
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-passed-${{ matrix.shard }}-${{ github.run_attempt }}
           path: .local/e2e-passed/passed.json
@@ -436,7 +326,7 @@ jobs:
 
       - name: Keep the screenshots
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: inbox-window-proof-${{ matrix.shard }}
           path: .local/proof/
@@ -447,7 +337,7 @@ jobs:
       # The pages are the specs' sandboxed Inboxes; the test step has no token.
       - name: Keep the failed tests' snapshots
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-failed-tests-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |
@@ -456,7 +346,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      # Off a PR: the spec files this shard failed, for the blame job.
+      # Off a PR: the spec files this shard failed, for the hunt (e2e-blame.yml).
       - name: Record the specs this shard failed
         if: failure() && github.event_name != 'pull_request'
         continue-on-error: true
@@ -467,95 +357,9 @@ jobs:
 
       - name: Keep the failed specs
         if: failure() && github.event_name != 'pull_request'
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-failed-${{ matrix.shard }}-${{ github.run_attempt }}
           path: .local/e2e-failed/
           if-no-files-found: ignore
           retention-days: 14
-
-  # A red run on main: which merge turned it red? Reruns only the failed spec
-  # files on main's first-parent commits since the last green full run, each
-  # built on this runner and run in the shards' Playwright image
-  # (scripts/ci-e2e-main.ts blame, scripts/ci-e2e-in-image.sh). The result goes
-  # to the run summary and to the e2e-blame artifact (blame.json). Read-only on
-  # GitHub: it never comments on a PR or opens an issue.
-  blame:
-    name: Inbox window (which merge turned main red?)
-    needs: [build, plan, inbox-window-e2e]
-    if: ${{ !cancelled() && github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.inbox-window-e2e.result == 'failure' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 180
-    permissions:
-      contents: read
-      actions: read
-      pull-requests: read
-    steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-
-      # Code review's Go to Definition (review-explorer.spec.ts) searches with
-      # ripgrep: the release's static build, checked, as on the shards.
-      - name: Install ripgrep
-        env:
-          RG_SHA256: 4cf9f2741e6c465ffdb7c26f38056a59e2a2544b51f7cc128ef28337eeae4d8e
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -eu
-          dir="$RUNNER_TEMP/rg"
-          tarball="$HOME/.cache/ci-tools/e2e/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz"
-          mkdir -p "$dir" "$(dirname "$tarball")"
-          [ -f "$tarball" ] || bash scripts/ci-fetch-release-asset.sh https://github.com/BurntSushi/ripgrep/releases/download/14.1.1/ripgrep-14.1.1-x86_64-unknown-linux-musl.tar.gz "$tarball"
-          echo "$RG_SHA256  $tarball" | sha256sum -c -
-          tar -xzf "$tarball" -C "$dir" --strip-components=1
-          echo "$dir" >> "$GITHUB_PATH"
-
-      # None when every failed shard died before it could record them: the
-      # blame then says it has nothing to rerun.
-      - name: Get the failed specs
-        continue-on-error: true
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
-        with:
-          pattern: e2e-failed-*-${{ github.run_attempt }}
-          path: .local/e2e-failed
-          merge-multiple: true
-
-      - name: Find the first merge that turns them red
-        env:
-          GH_TOKEN: ${{ github.token }}
-          E2E_FAILED_DIR: .local/e2e-failed
-          BLAME_OUT: .local/e2e-blame
-        run: bun run scripts/ci-e2e-main.ts blame
-
-      - name: Keep the blame
-        if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
-        with:
-          name: e2e-blame
-          path: .local/e2e-blame/blame.json
-          if-no-files-found: warn
-          retention-days: 30
-
-  # On a PR marked ready to merge (`ci:e2e`, `ci:e2e-all`). A skipped job
-  # counts as passed elsewhere, so this job passes only when every PR job above
-  # ran and succeeded. On a PR without the label it is skipped, never pending
-  # (main has no branch protection or required check, 2026-12-01).
-  full-ci:
-    name: Full CI (all green)
-    needs: [build, plan, inbox-window-e2e]
-    if: ${{ !cancelled() && github.event_name == 'pull_request' && (contains(github.event.pull_request.labels.*.name, 'ci:e2e') || contains(github.event.pull_request.labels.*.name, 'ci:e2e-all')) && (github.event.action != 'labeled' && github.event.action != 'unlabeled' || github.event.action == 'labeled' && (github.event.label.name == 'ci:e2e' || github.event.label.name == 'ci:e2e-all')) }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    steps:
-      - name: Every job above succeeded
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          jq -r 'to_entries[] | "\(.key): \(.value.result)"' <<< "$NEEDS"
-          jq -e 'all(.[]; .result == "success")' <<< "$NEEDS" > /dev/null

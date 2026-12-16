@@ -516,7 +516,8 @@ diffs-container {
 .call-flow-view-switch button:focus-visible,
 .call-flow-info:focus-visible,
 .call-flow-languages-trigger:focus-visible,
-.call-flow-raw button:focus-visible {
+.call-flow-raw button:focus-visible,
+.call-tree-filter:focus-visible {
   outline: 1px solid var(--ring);
   outline-offset: 2px;
 }
@@ -847,12 +848,14 @@ diffs-container {
 }
 
 /* The called name leads; the receiver and the arguments recede, and the
-   arguments truncate first. */
+   arguments truncate first. `pre`, not `nowrap`: each part is a flex item,
+   and a collapsing item drops the space at its edge, so the `new ` receiver
+   of `new Error()` drew as `newError()`. */
 .call-flow-signature {
   display: flex;
   min-width: 0;
   align-items: baseline;
-  white-space: nowrap;
+  white-space: pre;
 }
 .call-flow-signature-receiver {
   flex: 0 1 auto;

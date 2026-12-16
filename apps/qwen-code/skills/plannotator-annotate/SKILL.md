@@ -27,7 +27,7 @@ Plain `annotate` has no **Approve** button; it only supports feedback or closing
 Behavior:
 
 1. If annotations are returned, address them directly.
-2. If the session closes without feedback (the output is empty, or a JSON object with `"decision": "dismissed"`), acknowledge it in one sentence and stop. Do not begin any work: closing the session is not approval.
+2. If the session closes without feedback (the output is empty, or a JSON object with `"decision": "dismissed"`), acknowledge it in one sentence and stop. Do not begin any work: closing the session is not approval. If `closedBy` is `"tab"`, the review tab closed before the user decided: nothing was decided and their comments are saved. Ask whether to reopen it (the same command restores them); do not continue.
 3. In a `--gate` session, an approval may still carry notes — a `"decision": "approved"` result with a
    `"feedback"` field (without `--json`, an "Approved with Notes" message). Read those notes and carry them into subsequent work, but
    do not revise the document over them: they are guidance, not a change request.

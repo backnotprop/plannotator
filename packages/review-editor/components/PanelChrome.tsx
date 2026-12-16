@@ -75,7 +75,7 @@ const TOOL =
 const TOOL_PRESSED = "bg-[var(--sidebar-fill-strong)] text-foreground";
 
 const MENU_ITEM =
-  "flex w-full items-center gap-2 h-7 px-2 rounded-md text-[13px] text-foreground outline-none cursor-default select-none data-[highlighted]:bg-muted data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed";
+  "flex w-full items-center gap-2 h-7 px-2 rounded-md text-[13px] text-foreground outline-none cursor-default select-none data-[highlighted]:bg-foreground/8 data-[disabled]:opacity-40 data-[disabled]:cursor-not-allowed";
 
 export function copyDiffLabel(status: PanelControlsProps["copyRawDiffStatus"]): string {
   return status === "success" ? "Copied all diffs" : status === "error" ? "Could not copy all diffs" : "Copy all diffs";

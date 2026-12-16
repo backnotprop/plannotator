@@ -13,6 +13,7 @@ import { relativeTime, relativeWords } from '../relativeTime';
 import { forgeBody } from './descriptionLinks';
 import { ForgeMarkdown, PullDescription } from './PullDescription';
 import { Face } from './Face';
+import { clockTime } from '@plannotator/core/inbox-format';
 
 /**
  * The details of one PR, read again when `stamp` moves or `retry` asks (the server keeps them a minute); a failure says
@@ -412,7 +413,7 @@ export function PullDetails({ layer, description, headSha, data, failed, heldUnt
   const failedNote = failed && (
     <p className="ib-prd-none" role="status" data-pull-details-failed={heldUntil ? 'held' : ''}>
       {heldUntil
-        ? `${layer.host} asked to slow down.${canRetry ? '' : ` Try again after ${new Date(heldUntil).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}.`}`
+        ? `${layer.host} asked to slow down.${canRetry ? '' : ` Try again after ${clockTime(heldUntil)}.`}`
         : `${forge} did not answer about the ${descriptionUnread ? 'description, ' : ''}reviewers and checks.`}{' '}
       {canRetry && <button type="button" className="ib-prd-more" onClick={onRetry}>Try again</button>}
     </p>

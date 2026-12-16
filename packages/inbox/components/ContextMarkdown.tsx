@@ -11,8 +11,7 @@ import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
-import { isInboxCloudAuthor } from '@plannotator/core/inbox-cloud';
-import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, inboxMessageImageBase, type CloudMediaSender } from '../images';
+import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, type CloudMediaSender } from '../images';
 
 const noop = () => {};
 const NO_ANNOTATIONS: never[] = [];
@@ -46,7 +45,7 @@ export function ContextMarkdown({
   const blocks = useMemo(() => parseMarkdownToBlocks(markdown, { frontmatter: false }), [markdown]);
   const base = messageId ? inboxMessageImageBase(messageId) : undefined;
   const parent = useImageResolver();
-  const sentKey = sender ? `${isInboxCloudAuthor(sender.author)}:${sender.picturesOnly === true}\n${(sender.inline_images ?? []).map((image) => image.ref).join('\n')}` : '';
+  const sentKey = sender ? `${isCloudMediaSender(sender)}:${sender.picturesOnly === true}\n${(sender.inline_images ?? []).map((image) => image.ref).join('\n')}` : '';
   const resolveMedia = useMemo<ImageResolver>(() => (src) => {
     // Media a cloud agent named by a path it did not send: no request, its alt text only (the parent's answer too).
     if (sender && cloudMediaNotSent(sender, src)) return CLOUD_MEDIA_NOT_SENT;

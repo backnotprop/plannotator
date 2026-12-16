@@ -179,6 +179,25 @@ test('a computer: / in the image row and the video row lists the skills; the rep
     await expect(field).toHaveValue('/write-better ');
     await expect(pane.locator('[data-image-composer] [data-skill-ref-token="write-better"]')).toBeVisible();
     await expect(pane.locator('[data-image-composer] [data-skill-human-only-notice]')).toContainText('Includes skill instructions');
+    // Its chevron follows the words, and shows only while pointed at or on a keyboard's focus (the Inbox's fold rule).
+    const notice = pane.locator('[data-image-composer] [data-skill-human-only-notice] > summary');
+    const chev = notice.locator('svg');
+    await page.mouse.move(1, 1);
+    await expect(chev).toBeHidden();
+    await notice.hover();
+    await expect(chev).toBeVisible();
+    expect(await notice.evaluate((el) => {
+      const range = document.createRange();
+      range.selectNodeContents([...el.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent!.trim())!);
+      return el.querySelector('svg')!.getBoundingClientRect().left >= range.getBoundingClientRect().right;
+    })).toBe(true);
+    await page.mouse.move(1, 1);
+    await expect(chev).toBeHidden();
+    await page.keyboard.press('Tab');
+    for (let i = 0; i < 12 && !(await notice.evaluate((el) => el === document.activeElement)); i++) await page.keyboard.press('Tab');
+    await expect(notice).toBeFocused();
+    await expect(chev).toBeVisible();
+    await field.focus();
     await page.keyboard.type('the total line is cut off.');
     await shot(page, '2-image-chip');
     await pane.locator('[data-image-comment-save]').click();

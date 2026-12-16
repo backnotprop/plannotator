@@ -80,6 +80,14 @@ export function stepsName(agent: string, list: Pick<InboxStepsWire, 'steps'>): s
   return `${agent}'s checklist: ${done} of ${total} steps done`;
 }
 
+/**
+ * An ended session's list starts folded to its head while a live session keeps a list beside it, so the person
+ * sees the current one first (#4271). With no live list beside it, every list shows in full, as before.
+ */
+export function stepsListFolds(list: Pick<InboxStepsWire, 'presence'>, lists: readonly Pick<InboxStepsWire, 'presence'>[]): boolean {
+  return list.presence === 'ended' && lists.some((other) => other.presence !== 'ended');
+}
+
 /** Where "Waiting on you ›" goes: an open question, or else an open action item, of that session first. */
 export type StepsWaitTarget = { kind: 'question' | 'action'; messageId: string; key: string };
 
@@ -103,24 +111,6 @@ export function stepsWaitTarget(
 /** The class the presence gives a list and the foot's button: the spinner turns only while `working`. */
 export function presenceClass(presence: InboxStepsPresence): string {
   return `ib-st-${presence}`;
-}
-
-/**
- * The plan's mark (Linear's project progress): a ring, and the done share as a wedge inside it. On the foot's button
- * when no step is worked on or waits (fresh, all done), and on each list's head. `path` is null for none done; `full`
- * for all.
- */
-export function pieGeometry(done: number, total: number, size: number): { c: number; r: number; ri: number; path: string | null; full: boolean } {
-  const c = size / 2;
-  const r = c - 0.9;
-  const ri = r - 2;
-  const share = total > 0 ? Math.min(1, Math.max(0, done / total)) : 0;
-  if (share >= 1) return { c, r, ri, path: null, full: true };
-  if (share <= 0) return { c, r, ri, path: null, full: false };
-  const angle = share * 2 * Math.PI;
-  const x = c + ri * Math.sin(angle);
-  const y = c - ri * Math.cos(angle);
-  return { c, r, ri, path: `M${c} ${c}V${c - ri}A${ri} ${ri} 0 ${share > 0.5 ? 1 : 0} 1 ${x.toFixed(2)} ${y.toFixed(2)}Z`, full: false };
 }
 
 /**
@@ -163,10 +153,4 @@ export function stepsButtonSig(lists: readonly InboxStepsWire[], answeredSince: 
   const shown = stepsButtonList(lists, answeredSince);
   if (!shown) return '';
   return [shown.id, stepsCount(shown).text, stepsButtonMark(shown, answeredSince) ?? 'pie', shown.presence === 'ended' ? 'asof' : '', lists.length].join(':');
-}
-
-/** The waiting step the button's name adds ("; waiting on you: Pick the window"), while its list waits; else "". */
-export function stepsWaitingNameTail(list: Pick<InboxStepsWire, 'steps' | 'presence' | 'updated_at'>, answeredSince: StepsAnsweredSince = nobodyAnswered): string {
-  const step = stepsListWaits(list, answeredSince) ? list.steps.find((one) => one.status === 'waiting') : undefined;
-  return step ? `; waiting on you: ${step.step}` : '';
 }

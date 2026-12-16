@@ -229,10 +229,15 @@ const barsOf = (review: Locator, ref: LineRef) => review.locator(`${lineSelector
 /** The bars' card (one at a time). */
 const riskCard = () => page.locator('.ib-riskcard');
 
-/** A marked line's geometry, in the page's coordinates: its box, its text's boxes, the column's visible box, colours. */
+/**
+ * A marked line's geometry, in the page's coordinates: its box, its text's boxes, the column's visible box, colours.
+ * Playwright finds the line, then reads it: the diff may draw the line again in between, leaving a node out of the
+ * page. That throws, so read it inside `toPass`.
+ */
 async function lineGeometry(review: Locator, ref: LineRef) {
   const el = review.locator(lineSelector(ref)).first();
   return el.evaluate((node) => {
+    if (!node.isConnected) throw new Error('the line was drawn again');
     const rect = (r: DOMRect) => ({ x: r.x, y: r.y, width: r.width, height: r.height });
     // The code's ink: each character that draws something (a space at a wrap hangs past the line's edge, unseen).
     const text: ReturnType<typeof rect>[] = [];
@@ -326,13 +331,17 @@ async function expectNoOverlap(review: Locator, ref: LineRef, opts: { long: bool
   }
   expect(textRight()).toBeGreaterThan(mark.x); // it does reach the edge, the case this proves
   // The line's own column to its end (split columns scroll together: the other one would hold this one back).
-  await review.locator(lineSelector(ref)).first().evaluate((node) => {
-    const code = node.closest('[data-code]') as HTMLElement;
-    code.scrollLeft = code.scrollWidth;
-  });
-  await page.waitForTimeout(150);
-  const end = await lineGeometry(review, ref);
-  expect(end.scroll.left + end.scroll.client, 'the column is at its end').toBeGreaterThanOrEqual(end.scroll.width - 1);
+  let end!: Awaited<ReturnType<typeof lineGeometry>>;
+  await expect(async () => {
+    await review.locator(lineSelector(ref)).first().evaluate((node) => {
+      if (!node.isConnected) throw new Error('the line was drawn again');
+      const code = node.closest('[data-code]') as HTMLElement;
+      code.scrollLeft = code.scrollWidth;
+    });
+    await page.waitForTimeout(150);
+    end = await lineGeometry(review, ref);
+    expect(end.scroll.left + end.scroll.client, 'the column is at its end').toBeGreaterThanOrEqual(end.scroll.width - 1);
+  }).toPass({ timeout: 15_000 });
   const endMark = end.mark!;
   // Within 1px is "where the mark begins" (its bars start 6px further in).
   expect(Math.max(...end.text.map((r) => r.x + r.width)), 'scrolled to the end, the last character is clear of the mark').toBeLessThanOrEqual(endMark.x + 1);
@@ -645,7 +654,9 @@ test('light theme close-ups of both marks', async () => {
   }).toPass({ timeout: 15_000 });
   await page.waitForTimeout(300);
   await openCard(review, ref, ['Each retry charges the card twice.']);
-  g = await lineGeometry(review, ref);
+  await expect(async () => {
+    g = await lineGeometry(review, ref);
+  }).toPass({ timeout: 15_000 });
   const card = (await riskCard().boundingBox())!;
   const left = Math.min(card.x, g.visibleRight - 240) - 12;
   const top = g.line.y - g.lineHeight;

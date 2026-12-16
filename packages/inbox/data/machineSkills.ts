@@ -4,13 +4,11 @@
  * only on the machine whose thread it is pressed in: its block is composed from that machine's skill, and the text
  * travels in the reply's feedback as a typed `/skill` reply's does.
  */
-import { normalizeSkillContent } from '@plannotator/ui/utils/skillCatalog';
+import { normalizeSkillContent, SKILL_ROOT_IDS } from '@plannotator/ui/utils/skillCatalog';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { get } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import type { InboxSkillSources } from '../skills';
-
-const ROOTS = new Set(['claude', 'codex', 'universal', 'plannotator']);
 
 function entryOf(raw: unknown): SkillCatalogEntry | null {
   if (!raw || typeof raw !== 'object') return null;
@@ -18,7 +16,7 @@ function entryOf(raw: unknown): SkillCatalogEntry | null {
   if (typeof name !== 'string' || !name) return null;
   return {
     name,
-    root: typeof root === 'string' && ROOTS.has(root) ? (root as SkillCatalogEntry['root']) : 'universal',
+    root: SKILL_ROOT_IDS.find((id) => id === root) ?? 'universal',
     ...(typeof description === 'string' && description ? { description } : {}),
     humanOnly: humanOnly === true,
     ...(typeof dir === 'string' && dir ? { dir } : {}),

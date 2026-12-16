@@ -30,6 +30,7 @@ import { fitPhoneHead, SUBJECT_FLOOR } from './headFit';
 import { PHONE_QUERY } from './phone';
 import { sized, tooltipOf, unhover } from './testing/tooltip';
 import { reviewRowTitle, reviewViewOf, type ReviewView } from './pulls/reviewsModel';
+import { thread as askingThread } from './thread/questionsOnly.fixtures';
 
 const hasDom = typeof document !== 'undefined';
 const { ThreadPane } = (hasDom ? await import('./components/Thread') : {}) as typeof import('./components/Thread');
@@ -242,6 +243,20 @@ test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop an
   expect(head().querySelector('.ib-readbtn, [data-mark-read], [data-mark-unread], [data-thread-snooze]')).toBeNull();
 });
 
+test.skipIf(!hasDom)("a thread's pull requests button sits after its questions' switch, right before Artifacts (the owner, 2026-12-09), desktop and phone", async () => {
+  const withPull = { ...OPENED, pulls: { count: 1, headline: { key: 'harbor/harbor#12', state: 'open' } } } as InboxListRow;
+  for (const phone of [false, true]) {
+    await render(withPull, phone, askingThread());
+    await until(() => !!head().querySelector('[data-pr-button]') && !!head().querySelector('[data-questions-only-switch]'), 'the pull requests button and the questions switch');
+    const buttons = [...head().querySelectorAll('button')];
+    const artifacts = buttons.findIndex((el) => el.hasAttribute('data-artifacts-button'));
+    expect(buttons[artifacts - 1]!.hasAttribute('data-pr-button')).toBe(true);
+    expect(buttons[artifacts - 2]!.hasAttribute('data-questions-only-switch')).toBe(true);
+    act(() => root!.unmount());
+    host!.remove();
+  }
+});
+
 test.skipIf(!hasDom)('desktop ⋯: Mark read names E and Snooze names H for a screen reader (the keys did not move)', async () => {
   await render(WAITING);
   const menu = await openMore();
@@ -383,6 +398,7 @@ function layOutPhoneBar(width: number) {
     if (el.classList.contains('ib-pback')) return fit.includes('back') ? 44 : 4 + 22 + 40 + (fit.includes('tight') ? 6 : 10);
     if (el.classList.contains('ib-artbtn')) return fit.includes('count') ? 44 : 52;
     if (el.classList.contains('ib-phsubj')) return 0;
+    if (el.hasAttribute('data-co-head')) return 200;
     return 44;
   };
   const rects = () => {
@@ -431,6 +447,40 @@ for (const width of [320, 390]) {
     }
   });
 }
+
+// A coordinator's chat (coordinator/CoordinatorScreen.tsx): scrolled up, its face and name take the title's place in
+// the bar. The bar's width and the pane's own state do not change, so only `sketchHeaderKey` tells it to give way again.
+test.skipIf(!hasDom)("a phone: the bar gives way again when what its sketchHeader draws changes, the part swapped in as its subject", async () => {
+  await render(OPENED, true);
+  const pane = (up: boolean) => (
+    <ThreadPane
+      thread={THREAD}
+      sent={null}
+      onQuestions={() => {}}
+      onChanged={async () => {}}
+      onClose={() => {}}
+      file={null}
+      onOpenFile={() => {}}
+      onOpenGuide={() => {}}
+      row={OPENED}
+      onArtifacts={() => {}}
+      onFull={() => {}}
+      phone
+      sketchHeader={<>{up && <div className="ib-co-head" data-co-head="" data-fit-subject="" />}</>}
+      sketchHeaderKey={up ? 'coordinator' : ''}
+    />
+  );
+  act(() => root!.render(pane(false)));
+  layOutPhoneBar(390);
+  // Fitted at its width: nothing gives way.
+  act(() => root!.render(pane(false)));
+  expect(head().getAttribute('data-fit')).toBeNull();
+  // Swapped in, wider than the title's least room: the bar gives way for it, and it has room to be read.
+  act(() => root!.render(pane(true)));
+  expect(head().getAttribute('data-fit')).not.toBeNull();
+  expect(head().hasAttribute('data-subject-off')).toBe(false);
+  for (const undo of restore.splice(0).reverse()) undo();
+});
 
 /**
  * The bar's title (the owner, 2026-11-02): the thread's name by the list's rule (`threadChipName`), else the subject.

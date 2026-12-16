@@ -50,7 +50,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
@@ -70,17 +70,64 @@ jobs:
           RELEASE_TAG: ${{ github.ref_name }}
         run: node scripts/check-release-version.mjs --tag "$RELEASE_TAG"
 
+  # The heavy run (heavy.yml) passed on the tagged commit: the full unit and
+  # DOM lanes, the browser suites, Windows, the connection suites and DAST no
+  # longer run on a PR or a push to main, so a release requires them here.
+  # attest (so release) and npm-publish wait for it: without a green heavy run
+  # at this commit (on main, or dispatched on this tag) nothing is attested,
+  # released or published. A heavy run on the commit that is still going is
+  # waited for, up to an hour. Recovery: `gh workflow run heavy.yml --ref
+  # vX.Y.Z` (the tag itself, so it works when main has moved on), wait for it
+  # to pass, then "Re-run failed jobs" (scripts/ci-heavy.ts gate).
+  # A test-only fix (the owner, asked on 2026-12-14 "When a full run fails in
+  # one lane and the fix touches only test files, may I re-run just that lane
+  # and release?", answered "Yes"): when a full heavy run on an earlier commit
+  # failed in one lane only (one job) and every change since is a test file, a
+  # partial run on the tag (`-f lanes="<the failed job>"`) that re-runs that
+  # lane's suite green passes the gate too (scripts/release-gate-rerun.ts).
+  heavy-gate:
+    if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
+    runs-on: ubuntu-24.04
+    # The wait (60 minutes) and its last check.
+    timeout-minutes: 75
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # main's history: the test-only fix rule diffs the tag against the red run's commit.
+          fetch-depth: 0
+          filter: blob:none
+
+      - name: Install Bun 1.4.4 (authenticated download)
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/ci-install-bun.sh 1.4.4
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+          no-cache: true
+
+      - name: A heavy run passed on the tagged commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run scripts/ci-heavy.ts gate
+
   test:
     runs-on: ubuntu-24.04
-    # actions: read lists the Test runs on main for the reuse check below.
+    # actions: read lists the heavy runs on main for the reuse check below.
     permissions:
       contents: read
       actions: read
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # The reuse check walks the tag's history to main's passed Test runs.
+          # The reuse check walks the tag's history to main's passed heavy runs.
           fetch-depth: ${{ github.event_name == 'pull_request' && 1 || 0 }}
           persist-credentials: false
 
@@ -104,14 +151,14 @@ jobs:
       - name: Generate Pi extension shared copies
         run: bash apps/pi-extension/vendor.sh
 
-      # A release tag is the version bump on top of a main commit that the Test
-      # workflow already passed in full. When the nearest such commit in the
-      # tag's history differs from the tag only in the bump files (the version
-      # fields and the Feedback search index), the 40-minute `bun test` below
-      # is skipped and the reused run is linked in the log and the summary.
-      # Anything else, or any failure here, runs the full tests
-      # (scripts/release-test-reuse.ts).
-      - name: Reuse main's Test run for a version-only tag?
+      # A release tag is the version bump, on which a heavy run (heavy.yml:
+      # every unit and DOM lane in full) has passed. When the nearest commit
+      # in the tag's history with a passed heavy run on main differs from the
+      # tag only in the bump files (the version fields and the Feedback search
+      # index), the 40-minute `bun test` below is skipped and the reused run is
+      # linked in the log and the summary. Anything else, or any failure here,
+      # runs the full tests (scripts/release-test-reuse.ts).
+      - name: Reuse main's heavy run for a version-only tag?
         id: reuse
         if: github.event_name != 'pull_request'
         continue-on-error: true
@@ -122,10 +169,11 @@ jobs:
       - name: Type check
         run: bun run typecheck
 
-      # On a PR the Test workflow runs this same sweep (split into lanes), so
-      # the dry run skips its own copy and goes straight to the build. Tags and
-      # manual runs still test here before building, unless the step above
-      # reused main's passed Test run.
+      # On a PR the dry run skips its own copy and goes straight to the build:
+      # the PR's light Test run covers what the change affects, and the heavy
+      # run on main runs this whole sweep (split into lanes). Tags and manual
+      # runs still test here before building, unless the step above reused
+      # main's passed heavy run.
       - name: Run tests
         if: github.event_name != 'pull_request' && steps.reuse.outputs.reuse != 'true'
         run: bun test
@@ -153,7 +201,7 @@ jobs:
       contents: read
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -194,11 +242,11 @@ jobs:
           VERSION=$(jq -r .version package.json)
 
           # macOS ARM64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-darwin-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-arm64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-darwin-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-arm64
           sha256sum plannotator-darwin-arm64 > plannotator-darwin-arm64.sha256
 
           # macOS x64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-darwin-x64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-x64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-darwin-x64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-darwin-x64
           sha256sum plannotator-darwin-x64 > plannotator-darwin-x64.sha256
 
           # Linux x64 (baseline: CPUID-dispatched SIMD, so it still runs on
@@ -208,11 +256,11 @@ jobs:
           # byte-identical runtime, and the baseline target stays as the
           # explicit ask. Proven by the emulated-CPU gate in `smoke-binaries`,
           # which is itself proven by its AVX2 control.
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-linux-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-x64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-linux-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-x64
           sha256sum plannotator-linux-x64 > plannotator-linux-x64.sha256
 
           # Linux ARM64
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-linux-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-arm64
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-linux-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-linux-arm64
           sha256sum plannotator-linux-arm64 > plannotator-linux-arm64.sha256
 
           # Windows x64 (baseline, same pre-AVX2 rationale as Linux x64 above:
@@ -222,11 +270,11 @@ jobs:
           # Windows smoke leg, not by an old-CPU gate. macOS x64 deliberately
           # stays on the default target: every Mac that can run a supported
           # macOS is Haswell or newer.
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-x64.exe
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-windows-x64-baseline --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-x64.exe
           sha256sum plannotator-win32-x64.exe > plannotator-win32-x64.exe.sha256
 
           # Windows ARM64 (native, via bun-windows-arm64 — stable since Bun v1.3.10)
-          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --target=bun-windows-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-arm64.exe
+          bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --bytecode --format=esm --target=bun-windows-arm64 --define "__CLI_VERSION__=\"$VERSION\"" --define __PLANNOTATOR_RELEASE__=true --outfile plannotator-win32-arm64.exe
           sha256sum plannotator-win32-arm64.exe > plannotator-win32-arm64.exe.sha256
 
           # Paste service binaries. These keep reading a `.env` in the folder
@@ -269,7 +317,7 @@ jobs:
           bun scripts/check-bun-runtime-trust.ts "${binaries[@]}"
 
       - name: Upload artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: binaries
           path: |
@@ -283,7 +331,7 @@ jobs:
         run: bun scripts/page-digests.ts apps/hook/dist/index.html apps/hook/dist/review.html apps/hook/dist/inbox.html apps/hook/dist/diagram-engine/*.js | tee page-digests.txt
 
       - name: Upload embedded page digests
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: page-digests
           path: page-digests.txt
@@ -309,18 +357,18 @@ jobs:
             binary: plannotator-darwin-arm64
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           path: artifacts
 
       - name: Download embedded page digests
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: page-digests
           path: page-digests
@@ -562,85 +610,6 @@ jobs:
             echo "OK: ${label} responded on :${port}${endpoint}"
           }
 
-          smoke_test_agent_terminal() {
-            local port="19502"
-            local data_dir
-            data_dir="$(mktemp -d)"
-
-            PLANNOTATOR_DATA_DIR="$data_dir" "$BINARY" install-runtime agent-terminal
-
-            PLANNOTATOR_DATA_DIR="$data_dir" PLANNOTATOR_PORT="$port" "$BINARY" annotate README.md &
-            local pid=$!
-            local ok=0
-
-            for _ in $(seq 1 60); do
-              if curl -sf "http://127.0.0.1:${port}/api/plan" -o /dev/null 2>/dev/null; then
-                ok=1
-                break
-              fi
-              sleep 0.5
-            done
-
-            if [ "$ok" = "0" ]; then
-              kill "$pid" 2>/dev/null || true
-              wait "$pid" 2>/dev/null || true
-              echo "FAIL: plannotator annotate terminal did not respond on :${port}/api/plan"
-              exit 1
-            fi
-
-            local runtime_dir="${data_dir}/vendor/agent-terminal/webtui-0.1.0"
-            local smoke_script="${runtime_dir}/terminal-smoke.mjs"
-            cat > "$smoke_script" <<'NODE'
-          import WebSocket from "ws";
-
-          const base = process.env.PLANNOTATOR_SMOKE_URL;
-          const plan = await fetch(`${base}/api/plan`).then((res) => res.json());
-          const terminal = plan.agentTerminal;
-          if (!terminal?.enabled) {
-            throw new Error(`agent terminal disabled: ${JSON.stringify(terminal)}`);
-          }
-          if (!terminal.wsPath?.startsWith("/api/agent-terminal/pty/")) {
-            throw new Error(`agent terminal returned non-tokenized path: ${terminal.wsPath}`);
-          }
-
-          await new Promise((resolve, reject) => {
-            let ws;
-            const timer = setTimeout(() => {
-              ws?.close();
-              reject(new Error("timed out waiting for terminal response"));
-            }, 5000);
-            ws = new WebSocket(`${base.replace(/^http/, "ws")}${terminal.wsPath}`);
-            ws.on("open", () => {
-              ws.send(JSON.stringify({ type: "spawn", requestId: "missing-agent", options: {} }));
-            });
-            ws.on("message", (raw) => {
-              clearTimeout(timer);
-              ws.close();
-              const message = JSON.parse(String(raw));
-              if (message.type !== "error" || message.message !== "Agent terminal requires a built-in WebTUI agent.") {
-                reject(new Error(`unexpected terminal response: ${JSON.stringify(message)}`));
-                return;
-              }
-              resolve();
-            });
-            ws.on("error", (err) => {
-              clearTimeout(timer);
-              reject(err);
-            });
-          });
-          NODE
-
-            local result=0
-            (cd "$runtime_dir" && PLANNOTATOR_SMOKE_URL="http://127.0.0.1:${port}" node "$smoke_script") || result=$?
-            kill "$pid" 2>/dev/null || true
-            wait "$pid" 2>/dev/null || true
-            if [ "$result" != "0" ]; then
-              exit "$result"
-            fi
-
-            echo "OK: plannotator annotate terminal WebSocket reached sidecar"
-          }
-
           # 2. review: exercises server startup, bundled HTML, git diff, and HTTP.
           smoke_test_server "plannotator review" 19500 "/api/diff" \
             "$BINARY" review
@@ -649,10 +618,7 @@ jobs:
           smoke_test_server "plannotator annotate" 19501 "/api/plan" \
             "$BINARY" annotate README.md
 
-          # 4. terminal: exercises managed WebTUI runtime + compiled sidecar import.
-          smoke_test_agent_terminal
-
-          # 5. #1249 regression: env vars must load even when a cwd ancestor
+          # 4. #1249 regression: env vars must load even when a cwd ancestor
           # is unreadable (the OS-sandbox case: the project dir is granted but
           # an ancestor is not). Bun <= 1.3.11 loaded an EMPTY process.env
           # there, silently ignoring every PLANNOTATOR_* variable. The server
@@ -796,115 +762,11 @@ jobs:
             Write-Host "OK: $Label responded on :$Port$Endpoint"
           }
 
-          function Test-AgentTerminal {
-            $port = "19502"
-            $dataDir = Join-Path ([System.IO.Path]::GetTempPath()) "plannotator-terminal-$([System.Guid]::NewGuid().ToString('N'))"
-            New-Item -ItemType Directory -Force -Path $dataDir | Out-Null
-
-            $env:PLANNOTATOR_DATA_DIR = $dataDir
-            & $binary install-runtime agent-terminal
-            if ($LASTEXITCODE -ne 0) {
-              throw "FAIL: install-runtime agent-terminal failed"
-            }
-
-            $env:PLANNOTATOR_PORT = $port
-            $stdout = New-TemporaryFile
-            $stderr = New-TemporaryFile
-            $process = Start-Process `
-              -FilePath $binary `
-              -ArgumentList @("annotate", "README.md") `
-              -PassThru `
-              -NoNewWindow `
-              -RedirectStandardOutput $stdout `
-              -RedirectStandardError $stderr
-
-            try {
-              $ok = $false
-              for ($i = 0; $i -lt 60; $i++) {
-                try {
-                  Invoke-WebRequest -Uri "http://127.0.0.1:$Port/api/plan" -UseBasicParsing -TimeoutSec 1 | Out-Null
-                  $ok = $true
-                  break
-                } catch {
-                  if ($process.HasExited) {
-                    break
-                  }
-                  Start-Sleep -Milliseconds 500
-                }
-              }
-
-              if (-not $ok) {
-                throw "FAIL: plannotator annotate terminal did not respond on :$Port/api/plan"
-              }
-
-              $runtimeDir = Join-Path $dataDir "vendor\agent-terminal\webtui-0.1.0"
-              $smokeScript = Join-Path $runtimeDir "terminal-smoke.mjs"
-              Set-Content -Path $smokeScript -Encoding UTF8 -Value @'
-          import WebSocket from "ws";
-
-          const base = process.env.PLANNOTATOR_SMOKE_URL;
-          const plan = await fetch(`${base}/api/plan`).then((res) => res.json());
-          const terminal = plan.agentTerminal;
-          if (!terminal?.enabled) {
-            throw new Error(`agent terminal disabled: ${JSON.stringify(terminal)}`);
-          }
-          if (!terminal.wsPath?.startsWith("/api/agent-terminal/pty/")) {
-            throw new Error(`agent terminal returned non-tokenized path: ${terminal.wsPath}`);
-          }
-
-          await new Promise((resolve, reject) => {
-            let ws;
-            const timer = setTimeout(() => {
-              ws?.close();
-              reject(new Error("timed out waiting for terminal response"));
-            }, 5000);
-            ws = new WebSocket(`${base.replace(/^http/, "ws")}${terminal.wsPath}`);
-            ws.on("open", () => {
-              ws.send(JSON.stringify({ type: "spawn", requestId: "missing-agent", options: {} }));
-            });
-            ws.on("message", (raw) => {
-              clearTimeout(timer);
-              ws.close();
-              const message = JSON.parse(String(raw));
-              if (message.type !== "error" || message.message !== "Agent terminal requires a built-in WebTUI agent.") {
-                reject(new Error(`unexpected terminal response: ${JSON.stringify(message)}`));
-                return;
-              }
-              resolve();
-            });
-            ws.on("error", (err) => {
-              clearTimeout(timer);
-              reject(err);
-            });
-          });
-          '@
-              Push-Location $runtimeDir
-              try {
-                $env:PLANNOTATOR_SMOKE_URL = "http://127.0.0.1:$Port"
-                node $smokeScript
-              } finally {
-                Pop-Location
-                Remove-Item Env:\PLANNOTATOR_SMOKE_URL -ErrorAction SilentlyContinue
-              }
-              Write-Host "OK: plannotator annotate terminal WebSocket reached sidecar"
-            } finally {
-              if (-not $process.HasExited) {
-                Stop-Process -Id $process.Id -Force
-                Wait-Process -Id $process.Id -ErrorAction SilentlyContinue
-              }
-              Remove-Item Env:\PLANNOTATOR_PORT -ErrorAction SilentlyContinue
-              Remove-Item Env:\PLANNOTATOR_DATA_DIR -ErrorAction SilentlyContinue
-            }
-          }
-
           # 2. review: exercises server startup, bundled HTML, git diff, and HTTP.
           Test-PlannotatorServer "plannotator review" "19500" "/api/diff" @("review")
 
           # 3. annotate: exercises annotate server startup with a real file.
           Test-PlannotatorServer "plannotator annotate" "19501" "/api/plan" @("annotate", "README.md")
-
-          # 4. terminal: exercises managed WebTUI runtime + compiled sidecar import.
-          Test-AgentTerminal
 
       - name: Smoke-test uninstall lifecycle
         if: runner.os == 'Windows'
@@ -1081,7 +943,7 @@ jobs:
     name: Pi extension AI runtime (Windows)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -1130,12 +992,12 @@ jobs:
             artifact: plannotator-linux-x64
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           path: artifacts
@@ -1286,6 +1148,7 @@ jobs:
     # and adds the release-wide CycloneDX predicate for every shipped subject.
     needs:
       - release-eligibility
+      - heavy-gate
       - build
       - smoke-binaries
       - pi-extension-ai-runtime-windows
@@ -1301,27 +1164,27 @@ jobs:
 
     steps:
       - name: Download binaries
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           digest-mismatch: error
 
       - name: Download npm package subjects
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-packages
           path: npm-packages
           digest-mismatch: error
 
       - name: Download validated subject evidence
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-security-subjects
           path: release-security-subjects
           digest-mismatch: error
 
       - name: Download public release SBOM
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-sbom
           path: release-sbom
@@ -1331,7 +1194,7 @@ jobs:
         run: sha256sum --check --strict release-security-subjects/subject-checksums.sha256
 
       - name: Generate SLSA build provenance attestation
-        uses: actions/attest-build-provenance@0f67c3f4856b2e3261c31976d6725780e5e4c373 # v4.1.1
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: |
             plannotator-darwin-arm64
@@ -1412,7 +1275,7 @@ jobs:
             exit 1
           fi
           # One wait of about 35 minutes for both files, every 30 s, ending as
-          # soon as they answer. A tag that reuses main's Test run gets here
+          # soon as they answer. A tag that reuses main's heavy run gets here
           # about 10 minutes after the tag, and guides-show-deploy.yml can sit
           # in the runner queue longer than that before its ~6-minute deploy.
           deadline=$(( $(date +%s) + 35 * 60 ))
@@ -1452,18 +1315,18 @@ jobs:
       contents: write
 
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - name: Download artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           path: artifacts
 
       - name: Download release SBOM
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: release-sbom
           path: artifacts
@@ -1499,7 +1362,7 @@ jobs:
         # zizmor: ignore[superfluous-actions] The pinned action preserves the
         # existing release behavior. Owner: maintainers; reassess replacement
         # with gh by 2027-08-11.
-        uses: softprops/action-gh-release@718ea10b132b3b2eba29c1007bb80653f286566b # v3.0.1
+        uses: softprops/action-gh-release@8a0cd651e5b2365bd640854a3fa5dfc70e4875f3 # v3.0.4
         with:
           files: artifacts/*
           generate_release_notes: true
@@ -1520,7 +1383,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -1604,7 +1467,7 @@ jobs:
         run: bun pm pack --filename "$GITHUB_WORKSPACE/npm-packages/plannotator-openclaw.tgz"
 
       - name: Upload npm package artifacts
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: npm-packages
           path: npm-packages/*.tgz
@@ -1625,7 +1488,7 @@ jobs:
       version: ${{ steps.release-metadata.outputs.version }}
       sbom-name: ${{ steps.release-metadata.outputs.sbom-name }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -1644,14 +1507,14 @@ jobs:
           no-cache: true
 
       - name: Download binary subjects
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: binaries
           path: release-subjects
           digest-mismatch: error
 
       - name: Download npm package subjects
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-packages
           path: release-subjects/npm-packages
@@ -1672,7 +1535,7 @@ jobs:
         run: scripts/release-security/run-release-security.sh
 
       - name: Upload public release SBOM
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-sbom
           path: ${{ runner.temp }}/plannotator-release-security/public/*
@@ -1680,7 +1543,7 @@ jobs:
           retention-days: 7
 
       - name: Upload validated subject evidence
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-security-subjects
           path: |
@@ -1691,7 +1554,7 @@ jobs:
 
       - name: Preserve private scanner evidence
         if: ${{ always() }}
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release-security-evidence
           path: ${{ runner.temp }}/plannotator-release-security/evidence
@@ -1705,6 +1568,7 @@ jobs:
   npm-publish:
     needs:
       - release-eligibility
+      - heavy-gate
       - npm-package
       - release-security
       - viewer-pin-live
@@ -1718,6 +1582,14 @@ jobs:
       contents: read
       id-token: write
     steps:
+      # Only the publish script: it skips a version npm already has, so
+      # "Re-run failed jobs" finishes a release that stopped halfway.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/npm-publish-once.sh
+          sparse-checkout-cone-mode: false
+
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 24
@@ -1725,17 +1597,17 @@ jobs:
           registry-url: https://registry.npmjs.org
 
       - name: Download npm package artifacts
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: npm-packages
           path: npm-packages
           digest-mismatch: error
 
       - name: Publish @plannotator/opencode
-        run: npm publish ./npm-packages/plannotator-opencode.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-opencode.tgz --ignore-scripts --provenance --access public
 
       - name: Publish @plannotator/pi-extension
-        run: npm publish ./npm-packages/plannotator-pi-extension.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-pi-extension.tgz --ignore-scripts --provenance --access public
 
       # Last on purpose, and allowed to fail until npm trusted publishing is
       # set up for @plannotator/dsh (its first version is published by hand).
@@ -1747,11 +1619,11 @@ jobs:
       - name: Publish @plannotator/dsh
         continue-on-error: true
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-dsh.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-dsh.tgz --ignore-scripts --provenance --access public
 
       - name: Publish @plannotator/cline
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-cline.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-cline.tgz --ignore-scripts --provenance --access public
 
       # Lenient for the same reason as @plannotator/dsh above: allowed to fail
       # until npm trusted publishing is set up for @plannotator/openclaw (its
@@ -1759,4 +1631,4 @@ jobs:
       - name: Publish @plannotator/openclaw
         continue-on-error: true
         timeout-minutes: 10
-        run: npm publish ./npm-packages/plannotator-openclaw.tgz --ignore-scripts --provenance --access public
+        run: bash scripts/npm-publish-once.sh ./npm-packages/plannotator-openclaw.tgz --ignore-scripts --provenance --access public

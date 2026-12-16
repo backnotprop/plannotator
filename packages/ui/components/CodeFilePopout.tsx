@@ -640,6 +640,86 @@ export interface CodeFileViewProps {
    * (read from the box) if the view is taken away. Absent: nothing changes.
    */
   onComposerLines?: (lines: { lineStart: number; lineEnd: number; originalCode: string } | null) => void;
+  /**
+   * Opt-in: the host's content in a row under a line, after that line's comment cards, pushing the lines below
+   * down (a host's own comment card). The rows paint above the line numbers, so content placed up and left of its
+   * row lands in the gutter beside the line (a marker). New content redraws only its row; a line gaining or losing
+   * its row redraws no line of code. Absent: nothing changes.
+   */
+  lineWidgets?: readonly CodeLineWidget[];
+  /**
+   * Opt-in: a bar beside the line numbers and a tint over runs of lines, in a stylesheet of their own inside the
+   * file's shadow root, so a change never redraws the file. Where runs overlap, the later one's bar and tint win.
+   * Absent: nothing changes.
+   */
+  lineDecorations?: readonly CodeLineDecoration[];
+}
+
+/** `CodeFileViewProps.lineWidgets`: content under `line` (from 1). Several on one line share its row, in order. */
+export interface CodeLineWidget {
+  line: number;
+  content: React.ReactNode;
+  /** Keeps the content's state with it when widgets on its line come or go before it. Absent: its place. */
+  key?: string;
+}
+
+/** `CodeFileViewProps.lineDecorations`: CSS colours on lines `lineStart` to `lineEnd`. */
+export interface CodeLineDecoration {
+  lineStart: number;
+  lineEnd: number;
+  /** A 2 px bar at the line numbers' right edge, inset 2 px at the run's ends. */
+  bar?: string;
+  /** Laid over the lines and their numbers. */
+  tint?: string;
+}
+
+/** With `lineWidgets`: a row paints above the line numbers, so a widget can reach into the gutter beside its line. */
+const WIDGET_ROW_CSS = '[data-line-annotation]{z-index:4}\n';
+
+/** A row Pierre draws under a line: that line's comment cards, or the host's widgets. */
+type CodeRow = { comments: CodeAnnotation[] } | { widgetLine: number };
+
+const CSS_VALUE_UNSAFE = /[;{}<>\\]|\/\*/;
+
+/** The rules behind `lineDecorations`, one per decorated line. */
+export function lineDecorationCss(decorations: readonly CodeLineDecoration[] | undefined): string {
+  if (!decorations?.length) return '';
+  const bars = new Map<number, string>();
+  const tints = new Map<number, string>();
+  for (const { lineStart, lineEnd, bar, tint } of decorations) {
+    const from = Math.max(1, Math.floor(Math.min(lineStart, lineEnd)));
+    const to = Math.floor(Math.max(lineStart, lineEnd));
+    if (!Number.isFinite(from) || !Number.isFinite(to)) continue;
+    const okBar = bar && !CSS_VALUE_UNSAFE.test(bar) ? bar : null;
+    const okTint = tint && !CSS_VALUE_UNSAFE.test(tint) ? tint : null;
+    for (let line = from; line <= to; line++) {
+      if (okBar) bars.set(line, okBar);
+      if (okTint) tints.set(line, okTint);
+    }
+  }
+  const rules: string[] = [];
+  for (const line of new Set([...bars.keys(), ...tints.keys()])) {
+    const bar = bars.get(line);
+    const tint = tints.get(line);
+    const images: string[] = [];
+    const sizes: string[] = [];
+    const places: string[] = [];
+    if (bar) {
+      const top = bars.get(line - 1) === bar ? 0 : 2;
+      const bottom = bars.get(line + 1) === bar ? 0 : 2;
+      images.push(`linear-gradient(${bar},${bar})`);
+      sizes.push(`2px calc(100% - ${top + bottom}px)`);
+      places.push(`right 1px top ${top}px`);
+    }
+    if (tint) {
+      images.push(`linear-gradient(${tint},${tint})`);
+      sizes.push('100% 100%');
+      places.push('0 0');
+    }
+    rules.push(`[data-gutter] [data-column-number="${line}"]{background-image:${images.join(',')};background-size:${sizes.join(',')};background-position:${places.join(',')};background-repeat:no-repeat}`);
+    if (tint) rules.push(`[data-content] [data-line="${line}"]{background-image:linear-gradient(${tint},${tint})}`);
+  }
+  return rules.join('\n');
 }
 
 /** A token of a file drawn by `CodeFileView` (Pierre's token event, file mode). */
@@ -687,6 +767,8 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
   reopenComment,
   reopenEdit,
   onComposerLines,
+  lineWidgets,
+  lineDecorations,
 }) => {
   const { resolvedMode } = useTheme();
   const mode = resolvedMode ?? 'dark';
@@ -739,13 +821,26 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
   // TODO: add token-level annotation support (charStart/charEnd) — for now only line-scope
   const folds = commentMarkers === 'bubble';
   // Each annotation its own row, as always; in folds, one row per last line.
-  const lineAnnotations = useMemo((): LineAnnotation<CodeAnnotation[]>[] => {
+  // Widget rows are keyed by their lines alone: new content re-renders the row, never Pierre's file.
+  const widgetLines = useMemo(() => {
+    if (!lineWidgets?.length) return '';
+    const lines = new Set<number>();
+    for (const widget of lineWidgets) if (Number.isInteger(widget.line) && widget.line >= 1) lines.add(widget.line);
+    return [...lines].sort((a, b) => a - b).join(',');
+  }, [lineWidgets]);
+  const lineAnnotations = useMemo((): LineAnnotation<CodeRow>[] => {
     const lineScoped = annotations.filter((ann) => (ann.scope ?? 'line') === 'line');
-    if (!folds) return lineScoped.map((ann) => ({ lineNumber: ann.lineEnd, metadata: [ann] }));
+    const widgetRows = widgetLines ? widgetLines.split(',').map((n) => ({ lineNumber: Number(n), metadata: { widgetLine: Number(n) } })) : [];
+    if (!folds) return [...lineScoped.map((ann) => ({ lineNumber: ann.lineEnd, metadata: { comments: [ann] } })), ...widgetRows];
     const byLine = new Map<number, CodeAnnotation[]>();
     for (const ann of lineScoped) byLine.set(ann.lineEnd, [...(byLine.get(ann.lineEnd) ?? []), ann]);
-    return [...byLine].map(([lineNumber, group]) => ({ lineNumber, metadata: group }));
-  }, [annotations, folds]);
+    return [...[...byLine].map(([lineNumber, group]) => ({ lineNumber, metadata: { comments: group } })), ...widgetRows];
+  }, [annotations, folds, widgetLines]);
+  const widgetsByLine = useMemo(() => {
+    const byLine = new Map<number, CodeLineWidget[]>();
+    for (const widget of lineWidgets ?? []) byLine.set(widget.line, [...(byLine.get(widget.line) ?? []), widget]);
+    return byLine;
+  }, [lineWidgets]);
 
   // The lines whose folds are open. Choosing a comment (the panel, a link to it, a save) opens its fold.
   const foldStore = useMemo(createFoldStore, []);
@@ -959,9 +1054,21 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     selection.removeAllRanges();
   }, [onAddAnnotation, openCommentForRange]);
 
-  const renderAnnotation = useCallback((annotation: LineAnnotation<CodeAnnotation[]>) => {
-    const group = annotation.metadata;
-    if (!group || group.length === 0) return null;
+  const renderAnnotation = useCallback((annotation: LineAnnotation<CodeRow>) => {
+    const row = annotation.metadata;
+    if (!row) return null;
+    if ('widgetLine' in row) {
+      const widgets = widgetsByLine.get(row.widgetLine);
+      if (!widgets) return null;
+      // Pierre keys its rows by position: the line's own key keeps a row's state from moving to another line.
+      return (
+        <div key={`widget-${row.widgetLine}`} data-code-line-widget={row.widgetLine}>
+          {widgets.map((widget, index) => <React.Fragment key={widget.key ?? `#${index}`}>{widget.content}</React.Fragment>)}
+        </div>
+      );
+    }
+    const group = row.comments;
+    if (group.length === 0) return null;
     if (folds) {
       return (
         <CodeCommentFold
@@ -993,7 +1100,7 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
         reopenEdit={reopenEdit}
       />
     );
-  }, [commentCard, folds, foldStore, focusAfterLastDelete, onDeleteAnnotation, onEditAnnotation, onSelectAnnotation, reopenEdit, selectedAnnotationId, toggleFold]);
+  }, [commentCard, folds, foldStore, focusAfterLastDelete, onDeleteAnnotation, onEditAnnotation, onSelectAnnotation, reopenEdit, selectedAnnotationId, toggleFold, widgetsByLine]);
 
   const renderGutterUtility = useCallback((getHoveredLine: () => { lineNumber: number } | undefined) => {
     return (
@@ -1022,15 +1129,17 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
   // Pierre maps a press or a click inside an annotation row to the line above it (a line click, a selection): one in
   // a fold (its bubble, its card) is the fold's, never a new comment on that line.
   const pointerInFoldRef = useRef(false);
+  // Keyed on whether a host takes comments, not on its callback: a new option makes Pierre redraw the file.
+  const canAdd = !!onAddAnnotation;
   const handleLineSelectionEnd = useCallback((range: PierreSelectedLineRange | null) => {
-    if (!onAddAnnotation) return;
+    if (!canAdd) return;
     if (!range) return;
     if (pointerInFoldRef.current) return;
     if (range.start !== range.end) {
       suppressLineClickUntilRef.current = Date.now() + 300;
     }
     openCommentForRange({ start: range.start, end: range.end }, undefined, lastPointerRectRef.current ?? undefined);
-  }, [onAddAnnotation, openCommentForRange]);
+  }, [canAdd, openCommentForRange]);
 
   const tokenTargetOf = (props: { tokenText: string; tokenElement: HTMLElement; lineNumber: number; lineCharStart: number }): CodeFileTokenTarget => ({
     tokenText: props.tokenText,
@@ -1055,7 +1164,7 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     : {};
 
   const handleLineClick = useCallback((props: LineEventBaseProps & { event: PointerEvent }) => {
-    if (!onAddAnnotation) return;
+    if (!canAdd) return;
     if (Date.now() < suppressLineClickUntilRef.current) return;
     if (pointerInFoldRef.current || isInFold(props.event)) return;
     openCommentForRange(
@@ -1063,11 +1172,26 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
       undefined,
       props.lineElement.getBoundingClientRect(),
     );
-  }, [onAddAnnotation, openCommentForRange]);
+  }, [canAdd, openCommentForRange]);
 
   const themeCss = folds
     ? `${pierreTheme.css}${FOLD_ROW_CSS}${onAddAnnotation || lineAnnotations.length > 0 ? FOLD_GUTTER_CSS : ''}`
     : pierreTheme.css;
+
+  // Outside Pierre's options: a new `unsafeCSS` would redraw every line.
+  const hostCss = useMemo(
+    () => `${widgetLines ? WIDGET_ROW_CSS : ''}${lineDecorationCss(lineDecorations)}`,
+    [lineDecorations, widgetLines],
+  );
+  const hostSheetRef = useRef<CSSStyleSheet | null>(null);
+  useLayoutEffect(() => {
+    if (!hostCss && !hostSheetRef.current) return;
+    const root = fileAreaRef.current?.querySelector('diffs-container')?.shadowRoot;
+    if (!root || typeof CSSStyleSheet === 'undefined') return;
+    const sheet = (hostSheetRef.current ??= new CSSStyleSheet());
+    sheet.replaceSync(hostCss);
+    if (!root.adoptedStyleSheets.includes(sheet)) root.adoptedStyleSheets = [...root.adoptedStyleSheets, sheet];
+  }, [hostCss, filepath]);
 
   return (
     <>

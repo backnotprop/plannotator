@@ -14,7 +14,7 @@ import { isEarlyRunRefusal } from './early-run'
 import { PromptDropped, type Host, type HttpResult } from './host'
 import { inboxAgentProjectEnvValue, InboxLink, inboxSessionProjectEnvValue, sessionProjectFolder, type InboxAgentIdentity, type InboxLaunchReminder, type InboxOwnerAnswer } from './inbox'
 import { isAbsolutePath } from './paths'
-import { inboxCommandBriefing, type InboxPlace, type InboxToolInfo } from './inbox-contract'
+import { inboxCommandBriefing, type InboxSessionPlace, type InboxToolInfo } from './inbox-contract'
 import {
   aliveArgv,
   hostPidArgv,
@@ -345,12 +345,17 @@ export interface SessionInfo {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  /** When the conversation's context last started fresh (`InboxLinkOptions.contextSince`). */
+  contextSince?: () => string | null
+  planLimits?: () => Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]>
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
   /** The session ids this conversation continues, read for each Inbox poll (`InboxLinkOptions.continues`). */
-  continues?: () => Promise<readonly string[]>
+  continues?: (options?: { cached?: boolean }) => Promise<readonly string[]>
+  /** Which of those Claude Code itself handed over to it, read after them for each poll (`InboxLinkOptions.handedOver`). */
+  handedOver?: () => readonly string[]
   /** Where the session lives (a Rex pane), read for each Inbox poll (`InboxLinkOptions.place`). */
-  place?: () => Promise<InboxPlace | null>
+  place?: () => Promise<InboxSessionPlace | null>
   /** The Orca chat the session is, read for each Inbox poll (`InboxLinkOptions.orcaChat`). */
   orcaChat?: () => Promise<string | null>
   /** The Inbox reminder a launched session's first wake carries (`InboxLinkOptions.launchReminder`). */
@@ -412,22 +417,32 @@ export class PlannotatorMod {
    */
   private hostPid: number | null | undefined = undefined
   /** This session's connection to the Plannotator Inbox (the tool and the reply wake); null without one. */
-  readonly inbox: InboxLink | null
+  inbox: InboxLink | null = null
   /**
    * Plannotator reloads itself after an update (auto-reload.ts), told by the
    * Inbox link's polls; null without an Inbox link, or a host that cannot read
    * the prompt box or run a command.
    */
-  readonly autoReload: AutoReload | null
+  autoReload: AutoReload | null = null
 
   constructor(
     private readonly host: Host,
     readonly session: SessionInfo,
   ) {
     this.instanceId = host.randomHex(8)
+    if (session.inboxTools) this.linkInbox(session.inboxTools, { touch: !session.healed })
+  }
+
+  /**
+   * Connect this session to the Inbox: at construction when the Inbox was on at `session.start`, or later in a
+   * running session once the person turned the Inbox on here (register.ts `linkLateInbox`). Once per instance.
+   */
+  linkInbox(tools: readonly InboxToolInfo[], options: { touch: boolean } = { touch: true }): void {
+    if (this.inbox || this.disposed) return
+    const { host, session } = this
     const { readPrompt, runReload, loadedPlugin } = host
     this.autoReload =
-      session.inboxTools && readPrompt && runReload && loadedPlugin
+      readPrompt && runReload && loadedPlugin
         ? new AutoReload({
             sessionId: session.sessionId,
             now: () => host.now(),
@@ -446,42 +461,43 @@ export class PlannotatorMod {
             debug: (text) => host.debug(text),
           })
         : null
-    this.inbox = session.inboxTools
-      ? new InboxLink({
-          host,
-          dataDir: session.dataDir,
-          sessionId: session.sessionId,
-          tools: session.inboxTools,
-          isBusy: () => this.turns.busy,
-          blocked: (now) => this.prompts.kind(now),
-          // Send now goes into a running main turn, never into this session's own Ask question, and
-          // never into a turn another plugin's prompt started (that plugin may read its answer as its own).
-          steerableTurn: () => {
-            const turn = this.turns.runningTurn
-            return turn !== null && !this.turns.ownsTurn(turn) && !this.turns.isOtherPluginTurn(turn) ? turn : null
-          },
-          ...(session.cwd ? { cwd: session.cwd } : {}),
-          ...(session.root ? { root: session.root } : {}),
-          ...(session.label ? { label: session.label } : {}),
-          ...(session.title ? { title: session.title } : {}),
-          ...(session.model ? { model: session.model } : {}),
-          ...(session.effort ? { effort: session.effort } : {}),
-          ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
-          ...(session.firstStart ? { firstStart: session.firstStart } : {}),
-          ...(session.continues ? { continues: session.continues } : {}),
-          ...(session.place ? { place: session.place } : {}),
-          ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
-          instanceId: this.instanceId,
-          ...(session.inboxAs ? { agent: session.inboxAs } : {}),
-          ...(session.inboxWake === false ? { wake: false } : {}),
-          ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),
-          turns: this.turns,
-          ...(this.autoReload ? { reload: this.autoReload } : {}),
-          ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
-          ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
-        })
-      : null
-    this.inbox?.start({ touch: !session.healed })
+    this.inbox = new InboxLink({
+      host,
+      dataDir: session.dataDir,
+      sessionId: session.sessionId,
+      tools,
+      isBusy: () => this.turns.busy,
+      blocked: (now) => this.prompts.kind(now),
+      // Send now goes into a running main turn, never into this session's own Ask question, and
+      // never into a turn another plugin's prompt started (that plugin may read its answer as its own).
+      steerableTurn: () => {
+        const turn = this.turns.runningTurn
+        return turn !== null && !this.turns.ownsTurn(turn) && !this.turns.isOtherPluginTurn(turn) ? turn : null
+      },
+      ...(session.cwd ? { cwd: session.cwd } : {}),
+      ...(session.root ? { root: session.root } : {}),
+      ...(session.label ? { label: session.label } : {}),
+      ...(session.title ? { title: session.title } : {}),
+      ...(session.model ? { model: session.model } : {}),
+      ...(session.effort ? { effort: session.effort } : {}),
+      ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
+      ...(session.contextSince ? { contextSince: session.contextSince } : {}),
+      ...(session.planLimits ? { planLimits: session.planLimits } : {}),
+      ...(session.firstStart ? { firstStart: session.firstStart } : {}),
+      ...(session.continues ? { continues: session.continues } : {}),
+      ...(session.handedOver ? { handedOver: session.handedOver } : {}),
+      ...(session.place ? { place: session.place } : {}),
+      ...(session.orcaChat ? { orcaChat: session.orcaChat } : {}),
+      instanceId: this.instanceId,
+      ...(session.inboxAs ? { agent: session.inboxAs } : {}),
+      ...(session.inboxWake === false ? { wake: false } : {}),
+      ...(session.inboxOwner ? { owner: session.inboxOwner } : {}),
+      turns: this.turns,
+      ...(this.autoReload ? { reload: this.autoReload } : {}),
+      ...(session.launchReminder ? { launchReminder: session.launchReminder } : {}),
+      ...(session.owedSentence ? { owedSentence: session.owedSentence } : {}),
+    })
+    this.inbox.start(options)
   }
 
   /**

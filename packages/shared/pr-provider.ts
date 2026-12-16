@@ -33,6 +33,8 @@ export * from "./pr-types";
 export { entryMissingContent as glEntryMissingContent, parsePaginatedArray, reconstructPatch as reconstructGitlabPatch, type GitLabDiffEntry } from "./pr-gitlab";
 export { entryMissingContent as ghEntryMissingContent, reconstructGhPatch, type GitHubFileEntry } from "./pr-github";
 export { fetchBbPRCard } from "./pr-bitbucket";
+export { accountName as bbAccountName, BitbucketApiError, BitbucketTokenCommandError, BITBUCKET_TOKEN_COMMAND_TTL_MS, fetchBbAuthoredPulls, fetchBbOpenPulls, fetchBbViewer, forgetBitbucketCommandTokens, type BbAccount, type BbPullRequest } from "./pr-bitbucket";
+export { fetchFjPRCard } from "./pr-forgejo";
 
 // --- Provider contract ---
 
@@ -59,7 +61,8 @@ export interface PRProvider<R extends PRRef = PRRef> {
   ): Promise<PRReviewSubmissionResult>;
   /** Server-side per-file viewed state. Absent: no viewed sync. */
   fetchViewedFiles?(runtime: PRRuntime, ref: R): Promise<Record<string, boolean>>;
-  markFilesViewed?(runtime: PRRuntime, ref: R, prNodeId: string, filePaths: string[], viewed: boolean): Promise<void>;
+  /** Resolves with the files the platform did not change; throws when none changed. */
+  markFilesViewed?(runtime: PRRuntime, ref: R, prNodeId: string, filePaths: string[], viewed: boolean): Promise<{ failed: string[] }>;
   /** Stack discovery. Absent: the client falls back to a branch-inferred stack. */
   fetchStack?(runtime: PRRuntime, ref: R, metadata: PRMetadata): Promise<PRStackTree | null>;
   /** Recent PRs for the switcher. Absent: an empty list. */
@@ -264,9 +267,10 @@ export async function markPRFilesViewed(
   prNodeId: string,
   filePaths: string[],
   viewed: boolean,
-): Promise<void> {
+): Promise<{ failed: string[] }> {
   const provider = getPRProvider(ref);
   if (provider.markFilesViewed) return provider.markFilesViewed(runtimeFor(runtime, ref), ref, prNodeId, filePaths, viewed);
+  return { failed: [] };
 }
 
 /**

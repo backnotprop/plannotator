@@ -806,4 +806,21 @@ describe("the review's fixes: one-line messages bounded, the person's newest mes
     expect(w.server.store.cursor()).toBe(cursor);
     expect((await call(w.client, "search", { query: "backoff", project_path: fresh, all_projects: true })).structuredContent.total).toBe(1);
   });
+
+  test("read_thread participants excludes permission prompt (perm:) messages", async () => {
+    const w = await world();
+    const sent = (await call(w.client, "send_message", { project_path: w.project, body: "Starting work.", agent_session: "ses_main", agent_host: "claude-code", agent_name: "Claude Code" })).structuredContent;
+    const proj = w.server.store.projectByRoot(w.project)!;
+    w.server.store.sendMessage({
+      project_id: proj.id,
+      reply_to: sent.message_id,
+      permission: true,
+      author: { kind: "agent", host: "claude-code", session: "perm:ses_main", name: "Claude Code" },
+      body: ":::question\nClaude Code wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::",
+    });
+    const read = await call(w.client, "read_thread", { thread_id: sent.thread_id, agent_session: "ses_main" });
+    expect(read.structuredContent.thread.participants).toEqual([
+      { kind: "agent", name: "Claude Code", messages: 1, you: true },
+    ]);
+  });
 });

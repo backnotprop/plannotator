@@ -87,6 +87,8 @@ interface MiniOptions {
   tailscale?: TailscaleRunner;
   /** Where Mini's same-tailnet check reads the sandbox flag (default: this test's, where it is skipped). */
   tailnetCheckEnv?: Record<string, string | undefined>;
+  /** Where Mini's address checks read the sandbox flag (default: this test's, where loopback is taken from anywhere). */
+  addressCheckEnv?: Record<string, string | undefined>;
   /** The door as the coordinator sees it. */
   door?: (door: InboxMachineDoor) => InboxMachineDoor;
 }
@@ -135,6 +137,7 @@ async function mini(studioAnswers: Record<string, (body: Json) => Response> = {}
     computerName: () => "Mini",
     door: options.door ? options.door(devices.machineDoor) : devices.machineDoor,
     tailnetCheckEnv: options.tailnetCheckEnv,
+    addressCheckEnv: options.addressCheckEnv,
     readBody: async (req) => ((await req.json().catch(() => ({}))) ?? {}) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
     holds: () => false,
@@ -316,6 +319,24 @@ describe("an introduction, only between this person's own computers on this tail
     tailnet.readable = false;
     expect((await introduceTo(m, laptopCode(laptop.url))).status).toBe(201);
     expect(InboxLinks.open(m.dataDir).get(LAPTOP)?.device_id).toMatch(/^dev_/);
+  });
+
+  test("outside a test sandbox, a broker's loopback address is refused before anything leaves: the code's own, and one handed beside a code without one", async () => {
+    const m = await mini({}, { addressCheckEnv: {} });
+    const laptop = linkingLaptop(m);
+    expect(await introduceTo(m, laptopCode(laptop.url))).toMatchObject({ status: 409, body: { code: "validation_error" } });
+    const beside = await m.call(m.studioToken, "link-through-introduce", {
+      window: true,
+      body: { intro: `lt_${"a".repeat(32)}`, link: buildLinkOffer({ id: LAPTOP, name: "Laptop", tailnet: null, secret: "laptop-secret", code: null }), with: { id: LAPTOP, name: "Laptop" }, address: laptop.url, back: "http://127.0.0.1:9" },
+    });
+    expect(beside).toMatchObject({ status: 409, body: { code: "validation_error" } });
+    expect(laptop.seen).toEqual([]);
+    expect(InboxLinks.open(m.dataDir).get(LAPTOP)).toBeNull();
+    // A tailnet address that passes, with the broker's loopback way back: the way back is from elsewhere, refused.
+    const backOnly = await introduceTo(m, laptopCode("https://laptop.tail1234.ts.net:8443"));
+    expect(backOnly).toMatchObject({ status: 409, body: { code: "validation_error" } });
+    expect(String(backOnly.body.error)).toStartWith("back:");
+    expect(InboxLinks.open(m.dataDir).get(LAPTOP)).toBeNull();
   });
 
   test("Tailscale's own words decide: exact 64-bit owners, a name in any case, a tagged machine not refused, the test sandbox skipped", async () => {

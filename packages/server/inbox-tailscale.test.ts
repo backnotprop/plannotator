@@ -273,6 +273,43 @@ describe("Inbox over your tailnet", () => {
     expect(brotliDecompressSync(Buffer.from(await local.arrayBuffer())).toString("utf8")).toBe(entry);
   });
 
+  // The window's fonts and pictures are packed files (build/pack-inbox.ts), no longer data URLs in its page: a phone
+  // on the tailnet must get them too, as built (never recompressed), cached for good, and an open window from an
+  // older release gets this release's file of the same name rather than a 404.
+  test("the window's packed fonts and pictures go out through the tailnet as built, and an older release's name gets this release's file", async () => {
+    const dataDir = world({ inboxTailscale: true });
+    const ts = fakeTailscale();
+    const font = Buffer.from([0x77, 0x4f, 0x46, 0x32, 0x00, 0xff, 0x10]);
+    const picture = Buffer.from([0x52, 0x49, 0x46, 0x46, 0x02]);
+    const page = '<!doctype html><link rel="preload" as="font" type="font/woff2" crossorigin href="/assets/inter-latin-wght-normal-Dx4kXJAl.woff2">';
+    const inbox = await start(dataDir, ts.run, {
+      htmlContent: packApp(page, {
+        "/assets/inter-latin-wght-normal-Dx4kXJAl.woff2": { type: "font/woff2", base64: font.toString("base64") },
+        "/assets/tater-sidebar-2H6kayZj.webp": { type: "image/webp", base64: picture.toString("base64") },
+      }),
+    });
+    const listener = inbox.tailscale.listenerPort()!;
+    const raw = (path: string, dest: string) =>
+      fetch(`http://127.0.0.1:${listener}${path}`, {
+        headers: { Host: `${MAGIC}:${inbox.port}`, "Tailscale-User-Login": OWNER, "Accept-Encoding": "gzip, deflate, br", "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": dest === "font" ? "cors" : "no-cors", "Sec-Fetch-Dest": dest },
+        decompress: false,
+      } as RequestInit);
+    const answers: unknown[] = [];
+    for (const [path, dest, body] of [
+      ["/assets/inter-latin-wght-normal-Dx4kXJAl.woff2", "font", font],
+      ["/assets/tater-sidebar-2H6kayZj.webp", "image", picture],
+      ["/assets/inter-latin-wght-normal-0lderRel.woff2", "font", font],
+    ] as const) {
+      const r = await raw(path, dest);
+      answers.push([path, r.status, r.headers.get("content-type"), r.headers.get("content-encoding"), r.headers.get("cache-control"), Buffer.from(await r.arrayBuffer()).equals(body)]);
+    }
+    expect(answers).toEqual([
+      ["/assets/inter-latin-wght-normal-Dx4kXJAl.woff2", 200, "font/woff2", null, "public, max-age=31536000, immutable", true],
+      ["/assets/tater-sidebar-2H6kayZj.webp", 200, "image/webp", null, "public, max-age=31536000, immutable", true],
+      ["/assets/inter-latin-wght-normal-0lderRel.woff2", 200, "font/woff2", null, "no-cache", true],
+    ]);
+  });
+
   test("through the tailnet the connection surface is unreachable, even with the token and a loopback Host claim, and the window's guards still apply", async () => {
     const dataDir = world({ inboxTailscale: true });
     const ts = fakeTailscale();

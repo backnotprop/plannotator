@@ -178,9 +178,15 @@ describe('the host gets the Inbox\'s cascade', () => {
     expect(rules.map(keyed)).toEqual(expected);
   });
 
+  test('a host page gets the cancel of ui\'s colour fade for everything inside .pn-inbox', () => {
+    // inbox.css's `:where(.pn-inbox) *` has to ship as written: a hover in a thread lands at once in a host too.
+    expect(rules.filter(({ selector }) => selector === ':where(.pn-inbox) *').map(({ body }) => body)).toContain('transition-property:none');
+  });
+
   test('only a rule that ends on the page itself is dropped', () => {
     expect(generated.dropped.map(({ selector }) => selector).sort()).toEqual(
-      ['#root', ':root[data-ib-keyboard-pin]:has(.pn-inbox)', 'body', 'body:has(.pn-inbox)', 'html', 'html:has(.pn-inbox)'].sort(),
+      // Desktop's window-controls values sit on its page's root: a host draws its own.
+      ['#root', ':root[data-ib-keyboard-pin]:has(.pn-inbox)', 'body', 'body:has(.pn-inbox)', 'html', 'html:has(.pn-inbox)', 'html[data-desktop]', 'html[data-desktop="mac"]:not([data-fullscreen])'].sort(),
     );
   });
 });

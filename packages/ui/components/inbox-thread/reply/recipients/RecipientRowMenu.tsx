@@ -52,7 +52,7 @@ export function RecipientRowMenu({
       <Menu.Trigger ref={triggerRef} className={className} aria-label={words.recipientOptions(name)} data-recipient-more={session} onClick={stop}>
         <Icon name="dots" size={16} />
       </Menu.Trigger>
-      <Menu.Portal container={container ?? undefined}>
+      <Menu.Portal container={container ?? undefined} data-pn-portal="">
         {phone && <Menu.Backdrop className="ib-pm-scrim" onClick={stop} onPointerDown={stop} />}
         <Menu.Positioner className="ib-pm-pos ib-rpick-pm" side="bottom" align="end" sideOffset={4} data-phone={phone ? '' : undefined}>
           <Menu.Popup className="ib-pm" aria-label={name} data-recipient-menu={session} finalFocus={() => !toField.current} onClick={stop} onPointerDown={stop} onMouseDown={stop}>

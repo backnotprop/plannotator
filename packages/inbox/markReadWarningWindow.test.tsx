@@ -23,6 +23,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { resetListGroupsForTests } from './listGroups';
+import { hover } from './testing/tooltip';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxApp } = (hasDom ? await import('./App') : {}) as typeof import('./App');
@@ -182,7 +183,12 @@ async function moreItem(el: HTMLElement, selector: string): Promise<HTMLElement 
   return document.querySelector<HTMLElement>(`[data-thread-menu] ${selector}`);
 }
 
-const rowAction = (el: HTMLElement, threadId: string) => el.querySelector<HTMLButtonElement>(`[data-row="${threadId}"] [data-row-mark-read]`);
+/** The row's hover action, drawn while the pointer is on the row (rowParts.tsx `RowWithAction`): the pointer goes there first. */
+const rowAction = (el: HTMLElement, threadId: string, data = 'data-row-mark-read') => {
+  const row = el.querySelector(`[data-row="${threadId}"] [data-thread-id]`);
+  if (row) hover(row);
+  return el.querySelector<HTMLButtonElement>(`[data-row="${threadId}"] [${data}]`);
+};
 
 test.skipIf(!hasDom)('Mark read on a thread with questions asks first: Cancel writes nothing; Enter goes on as Mark read did', async () => {
   await warningOn();
@@ -194,7 +200,7 @@ test.skipIf(!hasDom)('Mark read on a thread with questions asks first: Cancel wr
   await until(() => warning() !== null, 'the warning');
   expect(warning()!.querySelector('h2')!.textContent).toBe('Set aside 2 open questions?');
   // The row is drawn as it was: opened, its questions still waiting, so its action is Mark unread (owner, 2026-11-25).
-  expect(el.querySelector(`[data-row="${ids.stopped}"] [data-row-mark-unread]`)).not.toBeNull();
+  expect(rowAction(el, ids.stopped, 'data-row-mark-unread')).not.toBeNull();
   act(() => warning()!.querySelector<HTMLButtonElement>('[data-mark-read-warning-cancel]')!.click());
   await settle();
   expect(warning()).toBeNull();

@@ -6,10 +6,10 @@
  * another tab's sidebar until a reload; a frame changing a switch it does not name; a malformed Board value applied.
  */
 import { describe, expect, test } from 'bun:test';
-import { dispatchInboxFrame, type InboxEventHandlers, type SettingsModel } from './api';
+import { dispatchInboxFrame, INBOX_EVENT_FRAMES, type InboxEventHandlers, type SettingsModel } from './api';
 import { namesCapability, withCapabilities } from './capabilities';
 
-type Held = Pick<SettingsModel, 'serverSession' | 'board' | 'steps' | 'bro' | 'float_drafts' | 'code_review' | 'system'>;
+type Held = Pick<SettingsModel, 'serverSession' | 'board' | 'steps' | 'float_drafts' | 'code_review' | 'system'>;
 
 /** What App's onCapabilities does with a frame: apply what it names, else read the settings again. */
 function hear(data: string, settings: Held): { settings: Held; reread: boolean } {
@@ -39,14 +39,14 @@ describe('event: capabilities', () => {
     expect(hear(JSON.stringify({ board: { on: false }, steps: { on: true } }), settings).settings.board).toEqual({ on: false });
   });
 
-  test('Bro mode turned on in another window: this window takes it, every other switch as it was', () => {
-    const { settings, reread } = hear(JSON.stringify({ bro: { on: true } }), { ...OFF, bro: { on: false } });
-    expect(reread).toBe(false);
-    expect(settings).toEqual({ ...OFF, bro: { on: true } });
+  test("Bro mode's old switch in a frame (gone since the writing style replaced it) is no switch here: nothing taken", () => {
+    const { settings, reread } = hear(JSON.stringify({ bro: { on: true } }), OFF);
+    expect(reread).toBe(true);
+    expect(settings).toEqual(OFF);
   });
 
   test('floating reply drafts turned on, then off, in another window: this window follows; a frame without it leaves it', () => {
-    const on = hear(JSON.stringify({ board: { on: false }, steps: { on: true }, bro: { on: false }, float_drafts: { on: true } }), { ...OFF, float_drafts: { on: false } });
+    const on = hear(JSON.stringify({ board: { on: false }, steps: { on: true }, float_drafts: { on: true } }), { ...OFF, float_drafts: { on: false } });
     expect(on.reread).toBe(false);
     expect(on.settings.float_drafts).toEqual({ on: true });
     expect(hear(JSON.stringify({ board: { on: false }, steps: { on: true }, float_drafts: { on: false } }), on.settings).settings.float_drafts).toEqual({ on: false });
@@ -120,5 +120,43 @@ describe('event: capabilities', () => {
     expect((on.settings as { experimental?: { swarm?: unknown } }).experimental?.swarm).toEqual({ on: true, env: null });
     const grid = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } } }), on.settings);
     expect((grid.settings as { experimental?: unknown }).experimental).toEqual({ ...off, grid: { on: true, env: null }, swarm: { on: true, env: null } });
+  });
+
+  test('Work and decisions turned in another window or on a linked computer: this window takes it on and off', () => {
+    const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null }, thread_pane: { on: false, env: null } };
+    const before = { ...OFF, experimental: off } as Held;
+    const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, thread_pane: { on: true, env: null } } }), before);
+    expect((on.settings as { experimental?: { thread_pane?: unknown } }).experimental?.thread_pane).toEqual({ on: true, env: null });
+    const back = hear(JSON.stringify({ board: { on: false }, experimental: off }), on.settings);
+    expect((back.settings as { experimental?: { thread_pane?: unknown } }).experimental?.thread_pane).toEqual({ on: false, env: null });
+  });
+
+  test('the coordinator switch rides in the settings (on while carried, off when a frame leaves it out); only its own frame reads the record again', async () => {
+    const off = { decision_mode: { on: false, env: null }, grid: { on: false, env: null }, swarm: { on: false, env: null } };
+    const before = { ...OFF, experimental: off } as Held;
+    const { coordinatorEvents } = await import('./coordinator/coordinatorEvents');
+    let reads = 0;
+    const stop = coordinatorEvents.subscribe(() => reads++);
+    try {
+      const on = hear(JSON.stringify({ board: { on: false }, experimental: { ...off, coordinator: { on: true, env: null } } }), before);
+      expect((on.settings as { experimental?: unknown }).experimental).toEqual({ ...off, coordinator: { on: true, env: null } });
+      // The settings decide whether the record is read (coordinatorStore.ts `setCoordinatorSwitch`): a switch frame reads nothing itself.
+      expect(reads).toBe(0);
+      const offAgain = hear(JSON.stringify({ board: { on: false }, experimental: off }), on.settings as Held);
+      expect((offAgain.settings as { experimental?: { coordinator?: unknown } }).experimental?.coordinator).toBeUndefined();
+      expect(INBOX_EVENT_FRAMES as readonly string[]).toContain('coordinators');
+      dispatchInboxFrame({ name: 'coordinators', data: '{}', id: null }, {} as InboxEventHandlers);
+      expect(reads).toBe(1);
+      // A change of the person's rules is asked for too, and reads them alone.
+      const { rulesEvents } = await import('./coordinator/coordinatorEvents');
+      let rules = 0;
+      const stopRules = rulesEvents.subscribe(() => rules++);
+      expect(INBOX_EVENT_FRAMES as readonly string[]).toContain('rules');
+      dispatchInboxFrame({ name: 'rules', data: '{}', id: null }, {} as InboxEventHandlers);
+      stopRules();
+      expect([rules, reads]).toEqual([1, 1]);
+    } finally {
+      stop();
+    }
   });
 });

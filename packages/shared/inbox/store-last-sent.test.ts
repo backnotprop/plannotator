@@ -1,5 +1,5 @@
 /**
- * "Show last sent": the person's latest send per thread on a real store in a temp dir (`InboxStore.personLastSent`,
+ * Last sent: the person's latest send per thread on a real store in a temp dir (`InboxStore.personLastSent`,
  * core inbox-last-sent.ts). Failures to catch: an agent's message, a 👍 (and the note that carries it) or a Re-ask's
  * absence moving the send; answers with no words read as nothing; a reply that only carries comments read as nothing
  * (then the window showed the agent's later words) or as the Inbox's feedback words; the newer of two sends not winning; a taken-back
@@ -85,6 +85,37 @@ describe("the person's last send in a thread", () => {
     clock.now = START + 5 * MIN;
     store.sendMessage({ project_id: asked.project_id, author: AGENT, reply_to: asked.id, body: "Agreed, and it is going: newest first." });
     expect(store.personLastSent(asked.thread_id)).toEqual({ at: at(START + MIN), text: "Newest first, please." });
+  });
+
+  test("a comments-only reply's row line is its comment, read from one index per list build; a newer one updates it", () => {
+    const { store, clock, ask } = setup();
+    const threads = [ask("A correction to the history table."), ask("The totals are rounded per line.")];
+    const feedback = "# Feedback on your messages\n\nThe following feedback is on the text of your messages in this thread, one section per message.\n\n---";
+    const commentOnly = (t: { id: string }, id: string, text: string) => {
+      store.saveMessageAnnotation(t.id, { id, blockId: "block-0", startOffset: 2, endOffset: 12, type: "COMMENT", text, originalText: "correction", createdA: 1 });
+      clock.now += MIN;
+      store.sendReply(t.id, { idempotency_key: id, feedback, annotation_ids: [id] });
+    };
+    commentOnly(threads[0]!, "ann-0", "Newest first, please.");
+    commentOnly(threads[1]!, "ann-1", "Round the total.");
+    const preview = (id: string) => store.listRows().find((row) => row.thread_id === id)?.latest_preview;
+    // One pass over the records for the whole list, not one per comments-only row.
+    const annotations = (store as unknown as { annotations: Map<string, unknown> }).annotations;
+    const values = annotations.values.bind(annotations);
+    let passes = 0;
+    annotations.values = () => (passes++, values());
+    try {
+      store.listRows();
+      expect(passes).toBe(1);
+    } finally {
+      annotations.values = values;
+    }
+    expect(preview(threads[0]!.thread_id)).toBe("You: Newest first, please.");
+    expect(preview(threads[1]!.thread_id)).toBe("You: Round the total.");
+    // A comment sent later in the same thread: the next list read has it (the index is built per read, never kept).
+    commentOnly(threads[0]!, "ann-2", "Drop the fax column.");
+    expect(preview(threads[0]!.thread_id)).toBe("You: Drop the fax column.");
+    expect(preview(threads[1]!.thread_id)).toBe("You: Round the total.");
   });
 
   test("a New message the person started is a send", () => {

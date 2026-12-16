@@ -94,7 +94,8 @@ describe("the agent door", () => {
       });
       expect([route, response.status, ((await response.json()) as { code: string }).code]).toEqual([route, 403, "agent_not_accepted_here"]);
     }
-    for (const tool of ["card", "steps", "messages/x/picks", "approve", "shell", "launch"]) {
+    // (`steps` is every agent's since 2026-12-04, a cloud agent's too: no longer refused here.)
+    for (const tool of ["card", "messages/x/picks", "approve", "shell", "launch"]) {
       const answer = await w.door(pairing.token, tool, {});
       expect([tool, answer.error?.split(":")[0]]).toEqual([tool, "tool_not_allowed"]);
     }

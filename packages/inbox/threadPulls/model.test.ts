@@ -59,15 +59,20 @@ const reviewedRows = (model: InboxPullsAnswer, key: string) => ({ rows: [{ revie
 const row = (n: number, state: InboxThreadPullState = 'open') => ({ pull: `github.com/acme/bundler-web#${n}`, state });
 
 describe('pullReviewLinks', () => {
-  test('a PR with a review thread: the thread, with the agent the launchpad names', () => {
+  test('a PR with a review thread: the thread, with the agent the launchpad names (its session: whose face its mark draws)', () => {
     const model = answer([pr(9802)], { 'github.com/acme/bundler-web#9802': link(REVIEW) });
     const linkOf = pullReviewLinks(model, reviewedRows(model, 'github.com/acme/bundler-web#9802'));
-    expect(linkOf(row(9802), HERE)).toEqual({ kind: 'thread', threadId: REVIEW, agent: { host: 'claude-code', name: 'Claude Code' } });
+    expect(linkOf(row(9802), HERE)).toEqual({ kind: 'thread', threadId: REVIEW, agent: { host: 'claude-code', session: 'ses_1', name: 'Claude Code' } });
   });
 
   test('an ended agent keeps its thread as the review thread', () => {
     const model = answer([pr(9802)], { 'github.com/acme/bundler-web#9802': link(REVIEW, { agent: { host: 'codex', session: 'ses_2', name: 'Night shift', ended: true } }) });
-    expect(pullReviewLinks(model, null)(row(9802), HERE)).toEqual({ kind: 'thread', threadId: REVIEW, agent: { host: 'codex', name: 'Night shift' } });
+    expect(pullReviewLinks(model, null)(row(9802), HERE)).toEqual({ kind: 'thread', threadId: REVIEW, agent: { host: 'codex', session: 'ses_2', name: 'Night shift' } });
+  });
+
+  test('an agent known by neither host nor name: the thread, with no agent (no "with An agent" mark)', () => {
+    const model = answer([pr(9802)], { 'github.com/acme/bundler-web#9802': link(REVIEW, { agent: { host: null, session: 'ses_3', name: '  ' } }) });
+    expect(pullReviewLinks(model, null)(row(9802), HERE)).toEqual({ kind: 'thread', threadId: REVIEW, agent: null });
   });
 
   test('no review thread yet: the PR\'s page in Reviews; a draft too', () => {

@@ -3,7 +3,7 @@
  * header's counts and the Merged view. Each test guards one rule the page's look depends on.
  */
 import { describe, expect, test } from 'bun:test';
-import { inboxPullStacks, type InboxPull } from '@plannotator/core/inbox-types';
+import { inboxPullMove, inboxPullStacks, type InboxPull } from '@plannotator/core/inbox-types';
 import { listProjectOf, routeOf } from '../app/route';
 import { hashOf } from '../app/writeRoute';
 import { boardInProject, boardProjectName, FOLD_OVER, foldsToStrip, matchesQuery, mergeOffered, mergedModel, needsYou, orderUnits, sheetModel, statusParts, statusWords, tileOpens, topFirst } from './sheetModel';
@@ -69,6 +69,15 @@ describe('needsYou (your turn)', () => {
     expect(needsYou(draft)).toBe('review');
     expect(statusWords(draft, NOW)).toBe('Draft · waits on your review');
   });
+});
+
+test('an approved Bitbucket PR (its checks never read) is "Approved", not ready to land, on the board and in Reviews; GitHub with no checks still is', () => {
+  const bitbucket = pr({ platform: 'bitbucket', host: 'bitbucket.org', mine: true, review: 'approved', checks: null, head_sha: null });
+  const github = pr({ mine: true, review: 'approved', checks: null });
+  expect(statusWords(bitbucket, NOW)).toBe('Approved');
+  expect(statusWords(github, NOW)).toBe('Approved · ready to land');
+  expect(inboxPullMove(bitbucket, false).move).toBe('waiting');
+  expect(inboxPullMove(github, false).move).toBe('ready');
 });
 
 test('"Waits on" names its reviewer as a person, so the pop-up and the stack page draw their face', () => {

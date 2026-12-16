@@ -1,5 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import React from 'react';
+import { parseSheet } from '../../ui/scripts/build-inbox-thread-css';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { CallFlowNode, CallFlowTree } from '@plannotator/shared/call-flow-types';
 import {
@@ -166,5 +169,68 @@ describe('Call Flow source selections', () => {
     expect(text).toContain('afterContext()');
     expect(text).not.toContain('deepContext()');
     expect(text).toContain('Show all context');
+  });
+});
+
+/**
+ * Paths draws a call as receiver / name / arguments, each its own item of a
+ * flex row. A flex item whose white space collapses drops the space at its
+ * edges, so `new Error()` (receiver `new `) drew as `newError()` while the
+ * Call tree, an inline run, drew it right. This reads the shipped stylesheet
+ * and draws each label as the browser would.
+ */
+describe('Call Flow Paths keeps the space after a keyword', () => {
+  const sheet = parseSheet(readFileSync(resolve(import.meta.dir, '../index.css'), 'utf8'));
+  const declOf = (selector: string, prop: string): string | undefined => {
+    let value: string | undefined;
+    sheet.walkRules((rule) => {
+      if (rule.parent?.type !== 'root' || !rule.selectors.map((s) => s.trim()).includes(selector)) return;
+      rule.walkDecls(prop, (decl) => { value = decl.value.trim(); });
+    });
+    return value;
+  };
+  const unescape = (html: string) => html
+    .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#x27;/g, "'").replace(/&amp;/g, '&');
+
+  /** Each signature in the markup, drawn: a flex item's edge spaces go unless its white space is preserved. */
+  function drawnSignatures(markup: string): string[] {
+    const flex = /^(inline-)?flex$/.test(declOf('.call-flow-signature', 'display') ?? '');
+    const inherited = declOf('.call-flow-signature', 'white-space') ?? 'normal';
+    return markup.split('<span class="call-flow-signature">').slice(1).map((chunk) => {
+      let drawn = '';
+      const parts = [...chunk.matchAll(/<span class="(call-flow-signature-(?:receiver|name|rest))">([^<]*)<\/span>/g)];
+      for (const [, cls, html] of parts) {
+        const text = unescape(html!);
+        const space = declOf(`.${cls}`, 'white-space') ?? inherited;
+        const keeps = /^(pre|pre-wrap|break-spaces)$/.test(space);
+        drawn += flex && !keeps ? text.trim() : text;
+      }
+      return drawn;
+    });
+  }
+
+  test('new, await, yield, typeof, delete and void calls draw as written', () => {
+    const labels = [
+      'new Error()',
+      'new Storage.Client(url)',
+      'await fetchUser(id)',
+      'await api.load(id)',
+      'yield take(effect)',
+      'typeof check(x)',
+      'delete cache.drop(key)',
+      'void flush()',
+    ];
+    const treeNode = node({
+      key: 'entry',
+      label: 'settle()',
+      children: labels.map((label, index) => node({ key: `call-${index}`, label, line: 50 + index })),
+    });
+    const markup = renderToStaticMarkup(React.createElement(CallFlowTreeView, {
+      trees: [callTree('settle()', treeNode)],
+      onOpenNode: () => {},
+    }));
+    const drawn = drawnSignatures(markup);
+
+    expect(drawn).toEqual(['settle()', ...labels]);
   });
 });

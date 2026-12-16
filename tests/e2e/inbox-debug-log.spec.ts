@@ -140,20 +140,31 @@ async function open(browser: Browser, world: Awaited<ReturnType<typeof inbox>>, 
   return { thread: sent.thread_id as string, page };
 }
 
-async function pick(page: Page, count: number, from = 0): Promise<void> {
+/**
+ * `saved`: wait for the server's answer to each pick. It adds the card's "Picked … · in your draft" line, which moves
+ * the cards below; a press on the next card while they move can miss. A pick the link cuts never gets that answer.
+ */
+async function pick(page: Page, count: number, from = 0, saved = true): Promise<void> {
   const cards = page.locator('fieldset[data-question-key]');
   for (let i = from; i < from + count; i += 1) {
     await cards.nth(i).locator('[data-question-option]').filter({ hasText: 'Yes' }).click();
     await expect(cards.nth(i).locator('input:checked')).toHaveCount(1);
+    if (saved) await expect(cards.nth(i).locator('[data-question-host-footer]')).toContainText('Picked');
   }
 }
 
+/**
+ * The file's whole lines. The server writes while this reads, so the last line may be cut off (no newline yet): it is
+ * left for the next read. Every whole line must be JSON: a malformed one still throws.
+ */
 const logOf = (dataDir: string): Line[] => {
   const path = join(dataDir, 'inbox', 'debug.log');
   if (!existsSync(path)) return [];
-  return readFileSync(path, 'utf8')
-    .trim()
+  const text = readFileSync(path, 'utf8');
+  return text
+    .slice(0, text.lastIndexOf('\n') + 1)
     .split('\n')
+    .filter((line) => line !== '')
     .map((line) => JSON.parse(line) as Line);
 };
 
@@ -273,7 +284,7 @@ test('a pick hung: the open request is the pick, and no reply was ever started',
     const { page } = await open(browser, world, `http://127.0.0.1:${link.port}/`);
     await pick(page, 7);
     link.cutAt('/picks HTTP/', false);
-    await pick(page, 1, 7);
+    await pick(page, 1, 7, false);
     await footSend(page).click();
     await expect(footSend(page)).toBeDisabled();
     await page.waitForTimeout(1_000);

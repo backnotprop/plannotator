@@ -228,7 +228,7 @@ function press(target: Element, key: string) {
 }
 const themePosts = () => posted.filter((body) => 'theme' in body).map((body) => body.theme);
 
-async function openColors(hash = '#settings') {
+async function openColors(hash = '#settings/appearance') {
   const el = await renderApp(hash);
   await until(() => el.querySelector('[data-settings-palettes]') !== null, 'the Colors row');
   return el;
@@ -260,7 +260,7 @@ test.skipIf(!hasDom)('picking a dark palette applies at once, posts only the dar
 
   // A fresh page: it adopts config.json again on its first settings read.
   resetInboxThemeForTests();
-  const again = await reload('#settings');
+  const again = await reload('#settings/appearance');
   await until(() => again.querySelector('[data-palette-summary]')?.textContent?.includes('Light: Adwaita') === true, 'the Colors row after a reload');
   expect(shownPalette()).toBe('tokyo-night');
   expect(tile(again, 'tokyo-night')?.checked).toBe(true);
@@ -312,10 +312,10 @@ test.skipIf(!hasDom)("a phone's list of sections says the mode and, once one is 
   startPage('dark');
   writeThemeOnDisk(undefined);
   const el = await renderApp('#settings');
-  const general = () => el.querySelector('[data-settings-link="general"] .ib-v')?.textContent;
-  await until(() => general() === 'Dark', 'the General row to say Dark');
+  const appearance = () => el.querySelector('[data-settings-link="appearance"] .ib-v')?.textContent;
+  await until(() => appearance() === 'Dark', 'the Appearance row to say Dark');
   act(() => configStore.set('themePair', { mode: 'dark', light: 'plannotator', dark: 'tokyo-night' }));
-  await until(() => general() === 'Dark · Tokyo Night', 'the General row to name the palette');
+  await until(() => appearance() === 'Dark · Tokyo Night', 'the Appearance row to name the palette');
 });
 
 test.skipIf(!hasDom)('the controls have names of their own: Colors, Light half / Dark half, and the palettes of the half shown', async () => {

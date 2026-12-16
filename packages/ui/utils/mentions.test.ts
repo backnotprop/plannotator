@@ -45,6 +45,8 @@ describe('mentionTrigger', () => {
   test('the query is lowercased and trimmed, and the caret bounds it', () => {
     // The caret, not the end of the text, is what the trigger reads.
     expect(mentionTrigger('hey @Mar cus and more', 'hey @Mar'.length)?.query).toBe('mar');
+    expect(mentionTrigger('مرحباً @مُحَمَّد', 'مرحباً @مُحَمَّد'.length)?.query).toBe('مُحَمَّد');
+    expect(mentionTrigger('bonjour @Élodie', 'bonjour @Élodie'.length)?.query).toBe('élodie');
   });
 });
 

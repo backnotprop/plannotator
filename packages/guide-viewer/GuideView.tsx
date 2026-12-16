@@ -2,7 +2,7 @@ import { createPortal } from 'react-dom';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { CodeGuideData, GuideSection } from '@plannotator/core/guide';
 import type { DiffFile } from './types';
-import { useGuideHost, type GuideFileScrollTarget, type GuideRevealLines } from './host';
+import { useGuideHost, type GuideChapterRevealTarget, type GuideFileScrollTarget, type GuideRevealLines } from './host';
 import { parseGuideLink } from '@plannotator/core/guide-links';
 import { renderInlineMarkdown, type GuideLinkRenderer } from './renderInlineMarkdown';
 import { GuideSectionCard } from './GuideSectionCard';
@@ -10,6 +10,7 @@ import { GuideOverview } from './GuideOverview';
 import { GUIDE_EAGER_MOUNT_MAX_FILES, GuideViewportProvider } from './GuideViewportManager';
 import { GuideGlobalCommentButton, GuideGlobalCommentList } from './GuideGlobalComments';
 import { GuideHeading } from './GuideHeading';
+import { CollapseAllKeepsPlace } from './CollapseAllKeepsPlace';
 
 interface GuideViewProps {
   guide: CodeGuideData;
@@ -40,9 +41,10 @@ interface GuideViewProps {
    */
   threadHeading?: boolean;
   /**
-   * Each file's box as tall as its diff (an estimate from the hunks' rows, then the height the renderer reports;
-   * capped as before). Opt-in for a host whose renderer reports it (the Inbox's AllFilesCodeView). Default: on in
-   * `bare`, off otherwise (the fixed estimate the review app, guides.show and VS Code use).
+   * Each file's box as tall as its diff (an estimate from the hunks' rows, then the height the renderer reports), with
+   * no scroller of its own: the page scrolls. Opt-in for a host whose renderer reports it (AllFilesCodeView: the Inbox
+   * and the review app pass it). Default: on in `bare`, off otherwise (the fixed estimate, at most 620 px with a
+   * scroller inside, that guides.show and VS Code use).
    */
   fitFileHeights?: boolean;
   /** Given the guide's root element, for a host's own listeners on it (the Inbox's link hover cards). */
@@ -129,7 +131,21 @@ export const GuideView: React.FC<GuideViewProps> = ({
   const externalRevealTarget: GuideFileScrollTarget | null = host.revealFile
     ? { filePath: host.revealFile.path, token: host.revealFile.token, ...(host.revealFile.lines ? { lines: host.revealFile.lines } : {}) }
     : null;
-  const revealTarget = externalRevealTarget ?? localRevealTarget;
+  const shownRevealTarget = externalRevealTarget ?? localRevealTarget;
+  // A search match's reveal (below) is marked `match` when it comes back, so that a file whose renderer is drawn
+  // already leaves the reader's place to that renderer's jump to the matched line (GuideFileCard).
+  const shownRevealKey = shownRevealTarget ? `${shownRevealTarget.token}:${shownRevealTarget.filePath}` : null;
+  const shownRevealKeyRef = useRef(shownRevealKey);
+  shownRevealKeyRef.current = shownRevealKey;
+  const searchRevealRef = useRef<{ path: string; after: string | null } | null>(null);
+  const matchRevealKeyRef = useRef<string | null>(null);
+  const searchReveal = searchRevealRef.current;
+  if (searchReveal && shownRevealKey !== searchReveal.after) {
+    searchRevealRef.current = null;
+    matchRevealKeyRef.current = shownRevealTarget?.filePath === searchReveal.path ? shownRevealKey : null;
+  }
+  const revealTarget =
+    shownRevealTarget && shownRevealKey === matchRevealKeyRef.current ? { ...shownRevealTarget, match: true } : shownRevealTarget;
 
   useEffect(() => {
     if (!revealTarget) return;
@@ -158,6 +174,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
   const activeSearchMatch = host.activeSearchMatch;
   useEffect(() => {
     if (!activeSearchMatch) return;
+    searchRevealRef.current = { path: activeSearchMatch.filePath, after: shownRevealKeyRef.current };
     handleRequestReveal(activeSearchMatch.filePath);
   }, [activeSearchMatch?.id, activeSearchMatch?.filePath, handleRequestReveal]);
 
@@ -170,16 +187,30 @@ export const GuideView: React.FC<GuideViewProps> = ({
     [resolved],
   );
   const viewRef = useRef<HTMLDivElement>(null);
+  // Every jump to a chapter (a `chapter:` link, a step, the host's chapters menu) unfolds it, files or none; a
+  // chapter folded by hand or by its Reviewed tick stays folded until the reader jumps to it.
+  const chapterJumpTokenRef = useRef(0);
+  const [chapterJump, setChapterJump] = useState<GuideChapterRevealTarget | null>(null);
+  const openChapter = useCallback((index: number) => {
+    chapterJumpTokenRef.current += 1;
+    setChapterJump({ index, token: chapterJumpTokenRef.current });
+  }, []);
+  useEffect(() => {
+    if (host.revealChapter) openChapter(host.revealChapter.index);
+    // Token identifies the jump; a re-render must not replay it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [host.revealChapter?.token]);
   const jumpToChapter = useCallback(
     (index: number) => {
-      const first = resolved.sectionFiles[index]?.[0];
+      openChapter(index);
+      const first = (index < guide.sections.length ? resolved.sectionFiles[index] : resolved.unplacedFiles)?.[0];
       if (first) {
         handleRequestReveal(first.path);
         return;
       }
       viewRef.current?.querySelector(`[data-guide-section="${index}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
     },
-    [resolved, handleRequestReveal],
+    [openChapter, guide.sections.length, resolved, handleRequestReveal],
   );
   const renderLink = useCallback<GuideLinkRenderer>(
     (href, label, key) => {
@@ -238,13 +269,9 @@ export const GuideView: React.FC<GuideViewProps> = ({
       const next = Math.min(Math.max(current + step, 0), chapterCount - 1);
       const first = (next < guide.sections.length ? resolved.sectionFiles[next] : resolved.unplacedFiles)?.[0];
       lastStepRef.current = { index: next, file: first?.path ?? effectiveFocusedFile };
-      if (first) {
-        handleRequestReveal(first.path);
-        return;
-      }
-      viewRef.current?.querySelector(`[data-guide-section="${next}"]`)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+      jumpToChapter(next);
     },
-    [chapterCount, effectiveFocusedFile, resolved, guide.sections.length, handleRequestReveal],
+    [chapterCount, effectiveFocusedFile, resolved, guide.sections.length, jumpToChapter],
   );
   useEffect(() => {
     if (!chapterStepRef) return;
@@ -357,6 +384,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
             onToggleReviewed={() => onToggleReviewed(index)}
             focusedFile={effectiveFocusedFile}
             revealTarget={revealTarget}
+            chapterJump={chapterJump}
             onActivate={onFocusFile}
             onRequestReveal={handleRequestReveal}
             renderLink={renderLink}
@@ -375,6 +403,7 @@ export const GuideView: React.FC<GuideViewProps> = ({
             numbered={false}
             focusedFile={effectiveFocusedFile}
             revealTarget={revealTarget}
+            chapterJump={chapterJump}
             onActivate={onFocusFile}
             onRequestReveal={handleRequestReveal}
             fitFileHeights={fit}
@@ -382,6 +411,8 @@ export const GuideView: React.FC<GuideViewProps> = ({
           />
         )}
       </div>
+      {/* After the chapters: it puts the place back once every file box below has taken its new height. */}
+      <CollapseAllKeepsPlace collapseAll={fit ? host.collapseAll : undefined} rootRef={viewRef} />
     </GuideViewportProvider>
   );
 };

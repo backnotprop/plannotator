@@ -398,6 +398,8 @@ export function targetFromElement(
     // diagram-anchor-graphviz.ts, paired by the renderer slot.
     case 'graphviz':
     case 'plannotator-diagram':
+    // Nor an Excalidraw drawing: its finder is excalidraw.ts.
+    case 'excalidraw':
       return null;
   }
 }

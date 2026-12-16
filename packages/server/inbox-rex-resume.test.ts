@@ -95,10 +95,11 @@ describe("whether a new tab may start", () => {
   const after = boot + INBOX_REX_RESUME_AFTER_BOOT_MS;
   const listed = (text: string | null) => async () => text;
 
-  test("too soon after the Inbox started, nothing is even listed: its connection may not have come back yet", async () => {
-    let reads = 0;
-    expect(await inboxRexResumeHeld({ session: ID, now: after - 1, bootAt: boot, listing: async () => (reads++, "") })).toBe("may_run");
-    expect(reads).toBe(0);
+  test("too soon after the Inbox started: held while any agent runs here (its connection may not have come back yet) or the listing failed; free when no agent runs at all", async () => {
+    expect(await inboxRexResumeHeld({ session: ID, now: after - 1, bootAt: boot, listing: listed("  1 0 /sbin/launchd\n 9 1 claude --resume\n") })).toBe("may_run");
+    expect(await inboxRexResumeHeld({ session: ID, now: after - 1, bootAt: boot, listing: listed(null) })).toBe("may_run");
+    expect(await inboxRexResumeHeld({ session: ID, now: after - 1, bootAt: boot, listing: listed("  1 0 /sbin/launchd\n 9 1 fake-agent\n"), programs: ["fake-agent"] })).toBe("may_run");
+    expect(await inboxRexResumeHeld({ session: ID, now: after - 1, bootAt: boot, listing: listed("  1 0 /sbin/launchd\n") })).toBeNull();
   });
 
   test("later: held while a process runs it or the listing failed; free when none does", async () => {

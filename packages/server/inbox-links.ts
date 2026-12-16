@@ -59,7 +59,7 @@ function isLink(value: unknown): value is InboxLinkRecord {
     isInboxId("ibx", l.id) &&
     typeof l.name === "string" &&
     typeof l.token === "string" &&
-    parseTransportSpec(l.transport) !== null &&
+    parseTransportSpec(l.transport, "kept") !== null &&
     (l.device_id === null || isInboxId("dev", l.device_id)) &&
     typeof l.linked_at === "string"
   );

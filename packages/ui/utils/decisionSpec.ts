@@ -105,16 +105,6 @@ export interface DecisionSpecInput {
   /** Does the runtime deliver feedback on approve? Gates every approve-carrying item. */
   approvalNotesSupported: boolean;
   /**
-   * M1 ruling: the session's feedback was already delivered through the
-   * annotate agent terminal, which is why `hasFeedback` reads false. The
-   * empty-flip state keeps its `Done` primary AND its transport (the outer
-   * agent's stdout consumer may never have seen the terminal delivery, so
-   * the full payload still posts) — only the copy changes, because "reviewed
-   * with no feedback" would be a lie in that state. Copy is free prose,
-   * NOT frozen.
-   */
-  feedbackDelivered?: boolean;
-  /**
    * PR6 (§3.4): presence selects the platform (PR/MR destination) arm — the
    * same DecisionSpec shape with NO composer and NO confirm items, ever:
    * every platform action opens the existing ReviewSubmissionDialog, whose
@@ -275,13 +265,7 @@ function buildEmptySpec(input: DecisionSpecInput, approvalFlow: boolean): Decisi
           id: 'primary',
           // Frozen copy (maintainer-approved): 'Done'.
           label: 'Done',
-          // M1 ruling: in the agent-terminal delivered state the transport is
-          // unchanged (the full payload still posts, because the outer agent
-          // on stdout may never have seen the terminal delivery), so the
-          // tooltip must not claim "no feedback". Free prose, NOT frozen.
-          title: input.feedbackDelivered
-            ? 'Finish: sends the session record (feedback already shared in the terminal)'
-            : 'Finish: records that you reviewed with no feedback',
+          title: 'Finish: records that you reviewed with no feedback',
           // Maintainer ruling (post-demo): Done without a gate is a positive
           // finish, NOT an approval — no success tone, no check icon, so it
           // can never be mistaken for the gate/review Approve.

@@ -6,6 +6,8 @@
  *   plannotator inbox --background  start it detached (no browser), print the
  *                                   URL, exit 0; what agents and the shim run
  *   plannotator inbox --no-open     run here without opening a browser
+ *   plannotator inbox --no-connect  with any of the person's runs: connect no
+ *                                   agent (Plannotator Desktop's start)
  *   plannotator inbox --open        open it in the browser, starting it
  *                                   detached first when it is not running;
  *                                   print the URL, exit 0 (never blocks: what
@@ -30,7 +32,7 @@
  *                                   the URL
  *   plannotator inbox link …        link this Inbox with another machine's,
  *   plannotator inbox unlink …      or remove the link (inbox-link-command.ts)
- *   plannotator inbox projects …    list, combine and undo (inbox-projects-command.ts)
+ *   plannotator inbox projects …    list, show, rename, archive, combine, delete … (inbox-projects-command.ts)
  *   plannotator inbox icon set …    hand an animated icon back ("Animate it"; inbox-icon-command.ts)
  *
  * The status, stop and restart commands follow rmohta's port
@@ -67,6 +69,7 @@ import {
   inboxOutOfReach,
   inboxStatus,
   InboxUnreachableError,
+  inboxPortMovedLine,
   readInboxRegistry,
   stopInbox,
   waitForInbox,
@@ -88,22 +91,28 @@ import { INBOX_LOGIN_ITEM_ENV, loginCommandWithin } from "@plannotator/server/in
 import { handToLaunchd, INBOX_LAUNCHD_LOG, INBOX_LAUNCHD_PLACED_ENV, inboxLaunchdHere, shouldHandToLaunchd, startInboxProcess, takeLaunchdOffer } from "@plannotator/server/inbox-launchd";
 import { INBOX_REX_SERVER_ENV, inboxRexServerSocket } from "@plannotator/server/inbox-rex-where";
 import { addInboxNote, inboxNoteBodyWith, inboxNotesDisabled, markNotesAsked, noteRulesConfig, sharedNoteRules } from "@plannotator/server/inbox-agent-notes";
-import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_LABELS, INBOX_AUTO_SEND_AFTER_MS, INBOX_NOTE_AGENT_IDS, INBOX_T3_THREAD_ENV, isT3ThreadId, type InboxConnectReport, type InboxNoteAgentId } from "@plannotator/core/inbox-types";
+import { t3UsableCommandOf } from "@plannotator/server/inbox-t3-local";
 import { withoutLinkTail } from "@plannotator/core";
 import { writeUrlQr } from "@plannotator/server/qr";
 import { shellLine } from "@plannotator/inbox/harnesses";
 import { getCliVersion, hasHelpFlag } from "./cli";
 import { agyPrintRunAbove } from "./inbox-antigravity-command";
-import { inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { inboxAntigravityStarted, inboxClaudeMcpSessionFromEnv, inboxHostSessionFromEnv, inboxPiParentReader, inboxQwenShimContext, inboxSessionProjectFromEnv, inboxT3EntryIdle, runInboxMcpShim } from "./inbox-mcp-shim";
+import { openInboxWindowOnce } from "./inbox-mcp-first-window";
 import { runPermissionHook } from "./inbox-permission-hook";
+import { runWaitingHook } from "./inbox-waiting-hook";
 import { runInboxLinkCommand } from "./inbox-link-command";
 import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from "./inbox-connection-command";
-import { runInboxProjectsCommand } from "./inbox-projects-command";
+import { runInboxTableCommand } from "./inbox-projects-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxStartTrace } from "./inbox-start-trace";
 import { inboxPairedRouteFetch } from "./inbox-call-command";
+import { commandCallerOf } from "./inbox-cli/caller";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
+import { detachedInboxArgv } from "./inbox-own-scope";
+import { keepServingThroughStrayRejections } from "./inbox-stray-rejection";
 import { loadConfig, saveConfig } from "@plannotator/shared/config";
 
 export const INBOX_LOG_FILE = "inbox.log";
@@ -132,13 +141,17 @@ export function selfCommand(): string[] {
   return [process.execPath];
 }
 
-/** Spawn `plannotator inbox --no-open` in its own session, output to inbox/inbox.log. Answers its pid. */
+/**
+ * Spawn `plannotator inbox --no-open` in its own session (on Linux outside a
+ * login session, its own systemd scope too: inbox-own-scope.ts), output to
+ * inbox/inbox.log. Answers the pid it spawned.
+ */
 function spawnDetachedInbox(dataDir: string, tailscale: boolean): number | undefined {
   const dir = inboxDir(dataDir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const log = openSync(join(dir, INBOX_LOG_FILE), "a", 0o600);
-  const [command, ...rest] = selfCommand();
-  const child = spawn(command!, [...rest, "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], {
+  const [command, ...args] = detachedInboxArgv([...selfCommand(), "inbox", "--no-open", ...(tailscale ? ["--tailscale"] : [])], dir);
+  const child = spawn(command!, args, {
     detached: true,
     // Never the starter's folder: a long-lived process would hold the agent's
     // project as its working directory (on Windows that blocks deleting or
@@ -176,6 +189,12 @@ const launchdFor = (dataDir: string) => inboxLaunchdHere(dataDir, loginCommandWi
  * that came with it. The Inbox outlives the agent, and its restarts, "Open
  * in" terminals and Codex wakes would otherwise hand them to the person's
  * real sessions. Without the marker, both switches pass through as before.
+ *
+ * Never the address for agents' links (`PLANNOTATOR_INBOX_PUBLIC_URL`): an
+ * agent's command can start this Inbox, and its environment (a project's
+ * agent settings) must not choose the host every agent then hands the person.
+ * config.json `inboxPublicUrl`, or the variable of an Inbox the person runs in
+ * the foreground, sets it.
  */
 export function detachedInboxEnv(env: Readonly<Record<string, string | undefined>>, dataDir: string): Record<string, string | undefined> {
   // Not the Rex pane it was started from (`withoutRexPane`): the Inbox outlives it, and its agents are not in it.
@@ -184,6 +203,7 @@ export function detachedInboxEnv(env: Readonly<Record<string, string | undefined
   // the Inbox's own name: only a socket on this computer, and never the pane's ids.
   const rexServer = inboxRexServerSocket(env.REX_SERVER);
   if (rexServer && !out[INBOX_REX_SERVER_ENV]) out[INBOX_REX_SERVER_ENV] = rexServer;
+  delete out.PLANNOTATOR_INBOX_PUBLIC_URL;
   if (isAskAiChild(env)) {
     delete out.PLANNOTATOR_ASK_AI_CHILD;
     delete out.PLANNOTATOR_INBOX_TOOL;
@@ -458,6 +478,8 @@ async function handOverAtStart(dataDir: string, start: ServeStart, run: { open: 
     process.exit(1);
   }
   process.stderr.write(`Plannotator Inbox: ${running.url}\n`);
+  const moved = inboxPortMovedLine(running);
+  if (moved) process.stderr.write(`${moved}\n`);
   if (run.open) await openBrowser(running.url);
   if (run.connect) await connectRunningInbox(running);
   process.exit(0);
@@ -550,6 +572,8 @@ async function serveInbox(dataDir: string, open: boolean, htmlContent: string | 
   } finally {
     release?.();
   }
+  // Serving now: a stray unhandled rejection goes to inbox.log and the Inbox keeps running (inbox-stray-rejection.ts).
+  keepServingThroughStrayRejections(join(inboxDir(dataDir), INBOX_LOG_FILE));
   trace.step("serving", { port: inbox.port });
   const shutdown = (code: number) => {
     inbox.stop();
@@ -843,7 +867,7 @@ export interface InboxCommandAssets {
   json?: boolean;
 }
 
-const OPEN_FLAGS = new Set(["--background", "--no-open", "--tailscale", "--notes"]);
+const OPEN_FLAGS = new Set(["--background", "--no-open", "--no-connect", "--tailscale", "--notes"]);
 
 export function inboxOpenTarget(words: readonly string[]): { off: "off" | "on" } | { thread: string } | null {
   const first = words.join(" ").trim().split(/\s+/)[0] ?? "";
@@ -860,6 +884,11 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
     if (args.length > 1) usageError(`Unknown inbox permission-hook option: ${args[1]}`);
     return runPermissionHook(dataDir);
   }
+  // Its Stop hook (inbox-waiting-hook.ts), the same way.
+  if (args[0] === "waiting-hook") {
+    if (args.length > 1) usageError(`Unknown inbox waiting-hook option: ${args[1]}`);
+    return runWaitingHook(dataDir);
+  }
   // Only a person's `plannotator inbox` connects agents, never a detached start.
   // An Inbox older than DETACHED_ENV (0.28.17 and before) spawns its detached
   // starts (its Restart into an updated binary, --background, a connection)
@@ -875,27 +904,33 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   const placed = process.env[INBOX_LAUNCHD_PLACED_ENV] === "1";
   delete process.env[DETACHED_ENV];
   delete process.env[INBOX_LAUNCHD_PLACED_ENV];
-  // PLANNOTATOR_INBOX_CONNECT=0 in this shell skips it, also on an Inbox an agent started.
-  const connect = !detached && !inboxConnectDisabled(process.env);
+  // PLANNOTATOR_INBOX_CONNECT=0 in this shell skips it, also on an Inbox an agent started; --no-connect skips it
+  // for this run only (Plannotator Desktop: agents connect one at a time, when the person asks).
+  const connect = !detached && !args.includes("--no-connect") && !inboxConnectDisabled(process.env);
 
   if (args[0] === "mcp") {
     // `--t3`: the entry the T3 Code setup adds (`plannotator t3 --help`). It lists its tools only inside a T3 thread.
     const unknown = args.slice(1).find((arg) => arg !== "--t3");
     if (unknown !== undefined) usageError(`Unknown inbox mcp option: ${unknown}`);
     assertTestHome();
+    const hostSession = inboxHostSessionFromEnv(process.env);
     await runInboxMcpShim({
       dataDir,
       cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
       ensureRunning: () => ensureInboxRunning(dataDir),
-      hostSession: inboxHostSessionFromEnv(process.env),
+      hostSession,
+      antigravityStarted: inboxAntigravityStarted(hostSession, process.env),
       claude: inboxClaudeMcpSessionFromEnv(process.env),
       sessionProject: inboxSessionProjectFromEnv(process.env),
       qwen: inboxQwenShimContext(process.env, homedir(), process.cwd(), process.ppid),
       piParent: inboxPiParentReader(dataDir),
       askAiChild: isAskAiChild(process.env),
       t3EntryIdle: inboxT3EntryIdle(args.includes("--t3"), process.env),
+      // Only inside a T3 thread: files and PATH, nothing run.
+      t3Here: isT3ThreadId(process.env[INBOX_T3_THREAD_ENV]) ? t3UsableCommandOf(createAgentEnvironment()) !== null : true,
       startOff: inboxStartsOff(process.env[INBOX_START_ENV]),
       agyPrint: () => agyPrintRunAbove(process.ppid),
+      chatAppStarted: (entry) => openInboxWindowOnce({ dataDir, url: entry.url, open: (url) => openBrowserDetached(url, { isRemote: isRemoteSession() }) }),
     });
     process.exit(0);
   }
@@ -933,15 +968,18 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
 
   // A paired cloud agent's machine (PLANNOTATOR_PAIRING) has no Inbox of its own: these reach the person's Inbox
   // through the agent door instead, and work as they do on that computer (inbox-call-command.ts `inboxPairedRouteFetch`).
-  const pairedRoute = (args[0] === "projects" || args[0] === "rows" || args[0] === "icon") && process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(dataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
+  const pairedRoute = (args[0] === "projects" || args[0] === "threads" || args[0] === "rows" || args[0] === "icon") && process.env.PLANNOTATOR_PAIRING && !isInboxTurnedOn(dataDir) ? inboxPairedRouteFetch({ env: process.env }) : null;
   if (pairedRoute && "code" in pairedRoute) {
     process.stderr.write(`${pairedRoute.code}: ${pairedRoute.message}\n`);
     process.exit(1);
   }
   const fetchRoute = pairedRoute ? { fetchRoute: pairedRoute } : {};
 
-  if (args[0] === "projects") {
-    process.exit(await runInboxProjectsCommand(args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
+  if (args[0] === "projects" || args[0] === "threads") {
+    // Who made a change (inbox-cli/caller.ts): an agent by its session or its shell's mark, the person at a terminal,
+    // else "from the command line". Through the door, the pairing's agent, named by the Inbox.
+    const caller = (session: string | null) => (pairedRoute ? { ok: true as const, by: null } : commandCallerOf(session, process.env, process.stdin.isTTY === true));
+    process.exit(await runInboxTableCommand(args[0], args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), caller, ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
   }
 
   if (args[0] === "rows") {
@@ -1012,6 +1050,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       if (target) thread = target.thread;
     }
     else if (arg === "--tailscale") tailscale = true;
+    else if (arg === "--no-connect") continue;
     else if (arg === "--notes") usageError("--notes goes first and alone: plannotator inbox --notes codex,gemini");
     else usageError(`Unknown inbox option: ${arg}`);
   }
@@ -1045,6 +1084,8 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
       // Stdout stays the local URL alone (agents read it); the tailnet goes to stderr.
       if (tailscale && (before.state === "running" || before.state === "busy")) await publishRunningInbox(entry);
       else reportTailnet(readInboxRegistry(dataDir)?.tailscale ?? entry.tailscale, tailscale);
+      const moved = inboxPortMovedLine(entry);
+      if (moved) process.stderr.write(`${moved}\n`);
       // --open <thread>: the window open on this computer shows the thread; with none open, a new one opens at it.
       let url = entry.url;
       let opened = false;

@@ -171,7 +171,10 @@ export function DiagramViewer({
   reopenComment,
 }: DiagramViewerProps) {
   const finder = diagramFinder(kind);
-  const familyOf = useCallback((svg: Element) => (kind === 'graphviz' ? ('graphviz' as const) : diagramFamilyOf(svg)), [kind]);
+  const familyOf = useCallback(
+    (svg: Element) => (kind === 'graphviz' ? ('graphviz' as const) : kind === 'excalidraw' ? ('excalidraw' as const) : diagramFamilyOf(svg)),
+    [kind],
+  );
   const hasPane = onSave !== undefined;
   const editable = hasPane && !readOnlySource;
 

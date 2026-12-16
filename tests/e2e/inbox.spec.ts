@@ -320,7 +320,9 @@ test('agents write three threads in two projects; the rows land in the six secti
   // The thread's name is the row's title (approval "list-rows-mail-icons").
   await expect(namedRow.locator('.ib-title')).toHaveText('refund-webhooks');
   await expect(page.locator('.ib-band')).toHaveText([/^Stopped on you\s*1$/, /^Holding up work\s*1$/, /^Waiting on you\s*1$/]);
+  // Three waiting threads, even though one of them has two questions.
   await expect(side(page).getByRole('button', { name: /^Inbox/ })).toContainText('3');
+  await expect(page.locator('[data-decide-nav], [data-decide-head], [data-decision-pill]')).toHaveCount(0);
   await expect(side(page).getByRole('button', { name: /^billing-svc(?: \d+)?$/ })).toContainText('2');
   await expect(side(page).getByRole('button', { name: /^docs-site(?: \d+)?$/ })).toContainText('1');
   await shot('1.1-list');
@@ -446,7 +448,8 @@ test('a pick is saved at once and the agent reads it through read_thread', async
       const count = rect(el.querySelector('.ib-c .ib-cs')!);
       const time = rect(el.querySelector('.ib-t')!);
       // A three-line row's count ends line 3 (approval "list-rows-mail-icons"), under the time: it must end inside that line.
-      const l2 = el.querySelector('.ib-l3');
+      // A row with no preview is two lines: the count ends the title's line instead.
+      const l2 = el.querySelector(':scope > .ib-l3, :scope > .ib-l2 > .ib-lend');
       const lineEnd = l2 ? Math.round(l2.getBoundingClientRect().right - count.right) : null;
       return { shape: el.className.split(' ')[0], list: document.querySelector('.ib-lbody')!.clientWidth, text: el.querySelector('.ib-c .ib-cs')!.textContent, full: el.querySelector('.ib-c')!.getAttribute('data-count-words'), gap: time.left - count.right, sameLine: Math.abs(count.top - time.top) < 4, lineEnd, last: l2 ? l2.lastElementChild === el.querySelector('.ib-c') : null };
     });
@@ -585,7 +588,7 @@ test('Settings: in sections; Settings → Agents switches apply to the next sess
   // A focused page (design of record inbox-settings-tabs): General first, the section nav beside it.
   await expect(page.getByRole('heading', { name: 'General', level: 1 })).toBeVisible();
   const nav = page.getByRole('navigation', { name: 'Settings sections' });
-  await expect(nav.getByRole('link')).toHaveText(['General', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Capabilities', 'Activity', 'Archived', 'Storage', 'About']);
+  await expect(nav.getByRole('link')).toHaveText(['General', 'Appearance', 'Capabilities', 'Rows', 'Agents', 'Prompts', 'Remote devices', 'Machines', 'Accounts', 'Voice', 'Activity', 'Archived', 'Storage', 'About']);
   await nav.getByRole('link', { name: 'Agents', exact: true }).click();
   await expect(page).toHaveURL(/#settings\/agents$/);
   await expect(nav.getByRole('link', { name: 'Agents', exact: true })).toHaveAttribute('aria-current', 'page');
@@ -660,7 +663,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   for (const a of [codexA, opencodeA]) await a!.send({ project_path: ops, reply_to: plain.thread_id, body: 'Joined.' });
   // One agent: the shortest run, beside the widest at a narrow width below.
   const solo = await claudeA!.send({ project_path: ops, thread: 'one-mark', subject: 'One agent', body: ask('One tile?') });
-  // The words that must stay (the longest, "Answered", on the widest run, and a draft) and the Undelivered pill, put
+  // The words that must stay (the longest, "Working", on the widest run, and a draft) and the Undelivered pill, put
   // on rows the server sent: each needs a live session or the reply box to arise for real (as inbox-row-badges.spec.ts does).
   const listRoute = '**/api/inbox/threads?archived=exclude*';
   await page.route(listRoute, async (route) => {
@@ -668,7 +671,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
     const response = await route.fetch({ url: route.request().url().replace(/&since=[^&]*/, '') });
     const model = (await response.json()) as { sections: { threads: Record<string, unknown>[] }[] };
     for (const row of model.sections.flatMap((s) => s.threads)) {
-      if (row.thread_id === trio.thread_id) row.answered_not_sent = true;
+      if (row.thread_id === trio.thread_id) row.run = 'working';
       if (row.thread_id === plain.thread_id) row.delivery = { kind: 'reply', state: 'queued', reason: 'working', send_now: false, message_id: 'msg_waiting', at: null, host: 'claude-code', name: 'Claude Code', waiting_since: new Date(Date.now() - 14 * 60_000).toISOString(), steerable: false, auto_send_at: null };
       if (row.thread_id === solo.thread_id) row.unsent = { reply_at: new Date().toISOString(), picks: 2, comments: 3 };
     }
@@ -770,7 +773,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   // The narrowest desktop windows (780, 768: a list of 500 to 512px), with and without the pin's column: the tiles and
   // "+N" stay whole on one line, its counts and time stay in line down the list, and nothing runs past the row. The
   // words column gives way first: a row without words that must stay keeps a 96px title, and the pill leaves at 72px
-  // or less, never a letter, the clock and the spoken words staying. "Draft" and "Answered" stay whole, whatever the
+  // or less, never a letter, the clock and the spoken words staying. "Draft" and "Working" stay whole, whatever the
   // run; that row's title gives way for them, only as far as they need, down to 56px.
   const narrowRows = async (label: string) => {
     for (const width of [780, 768]) {
@@ -820,11 +823,11 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         expect(r.marksTop, where).toBeGreaterThanOrEqual(r.rowTop);
         expect(r.marksBottom, where).toBeLessThanOrEqual(r.rowBottom);
       }
-      expect(rows.filter((r) => r.staying).map((r) => r.staying!.text).sort(), `${label} at ${width}`).toEqual(['Answered', 'Draft']);
+      expect(rows.filter((r) => r.staying).map((r) => r.staying!.text).sort(), `${label} at ${width}`).toEqual(['Draft', 'Working']);
       const waiting = rows.find((r) => r.id === plain.thread_id)!;
       expect(waiting.pillShown, `${label} at ${width}: the pill at ${waiting.wordsWidth}px`).toBe(waiting.wordsWidth > 72);
       expect(waiting.clock, `${label} at ${width}: the clock`).toBe(true);
-      expect(waiting.pillSpoken, `${label} at ${width}: the spoken words`).toMatch(/^Undelivered 1[345] min$/);
+      expect(waiting.pillSpoken, `${label} at ${width}: the spoken words`).toMatch(/^Waiting 1[345] minutes$/);
     }
   };
   await narrowRows('no pin');
@@ -843,7 +846,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
   await expect(page.locator('[data-pn-tooltip]:not([data-closed])')).toContainText(/Undelivered 1[345] min/);
   await page.mouse.move(5, 5);
   // A wide sidebar with the pin's column on: down to 496px the list keeps its wide rows with the words whole; under it
-  // the rows go three-line, so no column runs off. "Draft" and "Answered" are drawn whole either way.
+  // the rows go three-line, so no column runs off. "Draft" and "Working" are drawn whole either way.
   for (const [width, sidebarWidth, wide] of [[1000, 448, true], [1000, 520, false], [900, 448, false], [900, 520, false], [768, 520, false]] as const) {
     await page.context().addCookies([{ name: 'plannotator-inbox-sidebar-width', value: String(sidebarWidth), url: world.url }]);
     await page.setViewportSize({ width, height: 900 });
@@ -864,7 +867,7 @@ test("one project's list: three overlapping tiles, logos whole, with or without 
         };
       }),
     );
-    expect(rows.map((r) => r.words).filter(Boolean).sort(), where).toEqual(['Answered', 'Draft']);
+    expect(rows.map((r) => r.words).filter(Boolean).sort(), where).toEqual(['Draft', 'Working']);
     for (const r of rows) {
       expect(r.cut ?? false, `${where}: "${r.words}" is cut`).toBe(false);
       expect(r.blob, `${where}: a pill too small to read`).toBe(false);

@@ -4,6 +4,7 @@
  * Those are answered from the page's scroller, so Pierre's own windowing and anchoring run against the page, the
  * browser scrolls everything natively, and sticky headers stick to the page. No rows are positioned here.
  */
+import { endPagePlaceHold, pagePlaceHeld } from '@plannotator/guide-viewer/pagePlace';
 
 const FORWARDED_INTENT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const;
 
@@ -42,6 +43,8 @@ export function scrollWithPage(root: HTMLElement): PageScroll {
     const at = viewTop - rect.top;
     let from = at;
     if (performance.now() >= jumpUntil) {
+      // Whole file changing every box: one writer puts the page back (pagePlace.ts), and it brings CodeView up to date.
+      if (pagePlaceHeld(page)) return;
       // CodeView keeping its anchor. Wholly above the viewport, what holds the reader's place is the host keeping it for
       // a box that changes height there (GuideFileCard); past the last whole window CodeView sees `last`, not `at`, so
       // what it asks for is a move from there.
@@ -92,6 +95,7 @@ export function scrollWithPage(root: HTMLElement): PageScroll {
     page,
     expectJump: () => {
       jumpUntil = performance.now() + JUMP_MS;
+      endPagePlaceHold(page);
     },
     undo: () => {
       page.removeEventListener('scroll', follow);

@@ -4,18 +4,22 @@
  * popover, the phone's sheet and the Board's opened card. Read only: nothing here changes a step.
  */
 
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
+import { Fragment, useRef } from 'react';
 import type { InboxStepsWire } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, stepsListLabels, stepsName } from './model';
-import { StepGlyph, StepsPie } from './StepsMarks';
+import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, stepsListFolds, stepsListLabels, stepsName } from './model';
+import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
-export function StepsList({ list, onWaiting, now }: { list: InboxStepsWire; onWaiting?: (() => void) | null; now?: Date }) {
+type Work = { history: React.ReactNode; under?: { list: string; index: number } };
+export function StepsList({ list, onWaiting, now, work }: { work?: Work; list: Pick<InboxStepsWire, 'steps'> & { id?: string }; onWaiting?: (() => void) | null; now?: Date }) {
   return (
     <ul className="ib-sts" data-steps-list="">
       {list.steps.map((step, index) => {
         const meta = stepMeta(step, now);
         return (
-          <li key={`${index}:${step.step}`} className="ib-st-row" data-step-status={step.status} aria-label={`${step.step}, ${STEP_STATUS_WORDS[step.status]}${step.note && step.status !== 'done' ? `: ${step.note}` : ''}`}>
+          <Fragment key={`${index}:${step.step}`}>
+          <li className="ib-st-row" data-step-status={step.status} aria-label={`${step.step}, ${STEP_STATUS_WORDS[step.status]}${step.note && step.status !== 'done' ? `: ${step.note}` : ''}`}>
             <span className="ib-st-gl">
               <StepGlyph status={step.status} />
             </span>
@@ -43,6 +47,8 @@ export function StepsList({ list, onWaiting, now }: { list: InboxStepsWire; onWa
                 <span className="ib-st-m ib-st-wait">Waiting on you</span>
               ))}
           </li>
+          {work?.under && work.under.list === list.id && work.under.index === index && <li className="ib-work-under">{work.history}</li>}
+          </Fragment>
         );
       })}
     </ul>
@@ -61,6 +67,7 @@ export function StepsHead({
   now,
   headingId,
   heading = false,
+  fold,
 }: {
   list: InboxStepsWire;
   label: string;
@@ -71,12 +78,15 @@ export function StepsHead({
   headingId?: string;
   /** The label is a section heading (the opened card's, beside Threads and Links), not plain words. */
   heading?: boolean;
+  /** The head opens and folds its list (an ended session's beside a live one): the whole head is the button. */
+  fold?: { open: boolean; onToggle: () => void };
 }) {
   const { done, total, text } = stepsCount(list);
   const asOf = stepsAsOf(list, now);
-  const Label = heading ? 'h3' : 'span';
-  return (
-    <div className="ib-st-head" data-steps-head="">
+  // A heading cannot sit inside a button: a folding head keeps its label as words.
+  const Label = heading && !fold ? 'h3' : 'span';
+  const words = (
+    <>
       {/* An agent's name (`named`) can be cut: its title has it whole. "Checklist" never is, so it has none. */}
       <Label className="ib-st-lbl" id={headingId} title={named ? label : undefined} dir="auto">
         {label}
@@ -92,21 +102,46 @@ export function StepsHead({
           as of {asOf}
         </span>
       )}
+      {fold && <FoldChev open={fold.open} />}
       <span className="ib-st-grow" />
+    </>
+  );
+  return (
+    <div className="ib-st-head" data-steps-head="">
+      {fold ? (
+        <button type="button" className="ib-st-fold" aria-expanded={fold.open} data-fold-row="" data-steps-fold="" onClick={fold.onToggle}>
+          {words}
+        </button>
+      ) : (
+        words
+      )}
       {children}
     </div>
   );
 }
 
-/** Every shown list: one head and its rows each, in the server's order; one list reads "Checklist". */
+/** The ended lists the person opened or folded by hand (list id → open), kept by the caller past the popover's close. */
+export type StepsFolds = Readonly<Record<string, boolean>>;
+
+/**
+ * Every shown list: one head and its rows each, in the server's order; one list reads "Checklist". An ended
+ * session's list beside a live one starts folded to its head (`stepsListFolds`); its head opens it.
+ */
 export function StepsLists({
+  work,
   lists,
   onWaiting,
   headExtra,
   now,
   heading = false,
+  folds = {},
+  onFold,
 }: {
   lists: readonly InboxStepsWire[];
+  work?: Work;
+  folds?: StepsFolds;
+  /** The person opened (true) or folded a list; without it no list folds. */
+  onFold?: (listId: string, open: boolean) => void;
   /** "Waiting on you ›" for a list, or null where there is nowhere to go. */
   onWaiting?: (list: InboxStepsWire) => (() => void) | null;
   /** What sits at the right of the first head (the Board icon, a phone's close). */
@@ -117,16 +152,31 @@ export function StepsLists({
 }) {
   // Two sessions of one agent each get a number, so the person can tell the lists apart.
   const labels = stepsListLabels(lists);
+  // Whether each list started folded while this panel shows (it is drawn only while open): a session that ends, or
+  // starts, under the person's eyes leaves every list as it is until the panel opens again.
+  const started = useRef(new Map<string, boolean>()).current;
   return (
     <>
-      {lists.map((list, index) => (
-        <section key={list.id} className={`ib-st-group ${presenceClass(list.presence)}`} data-steps-group={list.agent.session ?? ''} data-presence={list.presence} aria-label={stepsName(labels[index]!, list)}>
-          <StepsHead list={list} label={lists.length > 1 ? labels[index]! : 'Checklist'} named={lists.length > 1} now={now} heading={heading}>
-            {index === 0 ? headExtra : null}
-          </StepsHead>
-          <StepsList list={list} onWaiting={onWaiting?.(list) ?? null} now={now} />
-        </section>
-      ))}
+      {lists.map((list, index) => {
+        if (!started.has(list.id)) started.set(list.id, stepsListFolds(list, lists));
+        const folding = !!onFold && (stepsListFolds(list, lists) || started.get(list.id)!);
+        const open = !folding || (folds[list.id] ?? !started.get(list.id));
+        return (
+          <section key={list.id} className={`ib-st-group ${presenceClass(list.presence)}`} data-steps-group={list.agent.session ?? ''} data-presence={list.presence} aria-label={stepsName(labels[index]!, list)}>
+            <StepsHead
+              list={list}
+              label={lists.length > 1 ? labels[index]! : 'Checklist'}
+              named={lists.length > 1}
+              now={now}
+              heading={heading}
+              fold={folding ? { open, onToggle: () => onFold?.(list.id, !open) } : undefined}
+            >
+              {index === 0 ? headExtra : null}
+            </StepsHead>
+            {open && <StepsList work={work} list={list} onWaiting={onWaiting?.(list) ?? null} now={now} />}
+          </section>
+        );
+      })}
     </>
   );
 }

@@ -6,6 +6,7 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { usePhone } from '../phone';
 import type { InboxScheduledPreview, InboxScheduledSchedule } from '@plannotator/core/inbox-scheduled-types';
+import { inboxScheduleWordsForPerson } from '@plannotator/core/inbox-scheduled-words';
 import { Icon } from '../icons';
 import { nextRunLine } from './words';
 
@@ -222,7 +223,7 @@ export function ScheduleRow({ schedule, preview, onChange }: { schedule: InboxSc
           {refused.error}
         </p>
       ) : (
-        parts.kind === 'custom' && preview?.ok && <p className="st-echo">{preview.schedule_words}</p>
+        parts.kind === 'custom' && preview?.ok && <p className="st-echo">{inboxScheduleWordsForPerson(schedule)}</p>
       )}
     </>
   );

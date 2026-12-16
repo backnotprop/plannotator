@@ -16,6 +16,7 @@ import { SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-t
 import { Icon, type IconName } from '../icons';
 import { bulkTargets, offersPicksReask, type BoxState, type BulkAction, type PickRules } from '../rowPicks';
 import type { BulkWrites } from '../bulkWrites';
+import type { GroupAction } from '../groupWrites';
 import { useToastAbove } from '../toastAbove';
 import { BulkTagList, useBulkTagsShown } from './BulkTags';
 import { TagIcon } from './InitiativePeek';
@@ -84,6 +85,7 @@ export interface PickActions {
   tidy?: (anchor: HTMLElement | null) => void;
   /** Combine… on the picks (two or more). */
   combine?: () => void;
+  group?: (kind: GroupAction) => void;
   /** Beside an open thread: the bar's Tidy… and Combine… are the ⋯'s first items. */
   narrow?: boolean;
 }
@@ -155,6 +157,19 @@ export function BulkItems({ act, onTags, skip }: { act: PickActions; onTags: () 
     <>
       {/* Mention 3 in reply (approval "inbox-drag-threads"): the picked rows, in the reply on screen. */}
       <MentionMenuItem rows={act.rows} phone={isPhone()} />
+      {act.group && act.rows.length > 0 && (
+        <>
+          <Menu.Item className="ib-pmi" label="Tell agents…" data-bulk-action="tell" onClick={() => act.group!('tell')}>
+            <Icon name="send" size={15} />
+            Tell agents…
+          </Menu.Item>
+          <Menu.Item className="ib-pmi" label="Stop agents" data-bulk-action="stop" onClick={() => act.group!('stop')}>
+            <Icon name="stop" size={15} />
+            Stop agents
+          </Menu.Item>
+          <Menu.Separator className="ib-pm-sep" />
+        </>
+      )}
       {shown.map(({ action, label: fixed, icon, iconClass }) => {
         // Hide names the PRs it takes: "Hide pull request", "Hide 4 pull requests"; Nudge the threads: "Nudge 2 threads".
         const label =

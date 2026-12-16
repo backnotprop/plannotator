@@ -24,17 +24,19 @@ import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-typ
 import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { Icon } from '../icons';
+import { foldedBand } from '../held';
 import { TITLE_FILTER_NONE, TITLE_FILTER_PLACEHOLDER, filterRowsByTitle, filterSectionsByTitle, titleWords } from '../listTitleFilter';
 import { closeTitleFilter, freshTitleFilter, setTitleFilterText, settleTitleFilter, useTitleFilter } from '../listTitleFilterStore';
 import { foldField, reducedMotion, travelToField } from './titleFilterMotion';
 import { LEAVE_MS, RETURN_MS, playListChange, shootList } from './titleFilterRows';
 import { matchCount, useSaidAfterPause } from './saidAfterPause';
+import { scrollListTo } from './phoneRowMount';
 
 /** The ×'s name. */
 const CLOSE_WORDS = 'Close filter';
 
-/** The list holds a row a person would read: one outside the folded Snoozed band, not archived. */
-const holdsRows = (sections: readonly InboxListSection[]) => sections.some((section) => section.id !== 'snoozed' && section.threads.some((row) => !inboxRowArchived(row)));
+/** The list holds a row a person would read: one outside the folded Snoozed and Done bands, not archived. */
+const holdsRows = (sections: readonly InboxListSection[]) => sections.some((section) => !foldedBand(section.id) && section.threads.some((row) => !inboxRowArchived(row)));
 
 /**
  * The list's sections and Archived group narrowed by what is typed, with the field to draw under the header and what
@@ -64,7 +66,8 @@ export function useTitleFilterList(sections: readonly InboxListSection[], archiv
       <b>{TITLE_FILTER_NONE}</b>
     </div>
   ) : null;
-  return { sections: shown, archived: archivedShown, field, empty };
+  // `query`: the words narrowing the rows ('' none), for a phone's list to keep its place (phoneRowMount.tsx).
+  return { sections: shown, archived: archivedShown, field, empty, query: typed ? query : '' };
 }
 
 function TitleFilterField({ text, place, words }: { text: string; place: string; words: string }) {
@@ -94,7 +97,7 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
     if (box.current) foldField(box.current, text);
     const scroll = flushSync(() => closeTitleFilter(place));
     // Drawn whole now: its scroll goes back (this list's own, if it opened here) before the next paint.
-    if (list && scroll !== null) list.scrollTop = scroll;
+    if (list && scroll !== null) scrollListTo(list, scroll);
     playListChange(shot, RETURN_MS);
   };
   return (
@@ -111,7 +114,7 @@ function TitleFilterField({ text, place, words }: { text: string; place: string;
               const shot = shootList(list);
               flushSync(() => setTitleFilterText(event.currentTarget.value));
               // The matches start at the list's top.
-              if (list) list.scrollTop = 0;
+              if (list) scrollListTo(list, 0);
               playListChange(shot, LEAVE_MS);
             }}
             onKeyDown={(event) => {

@@ -4,6 +4,7 @@
 // colour, "author · time", the quoted text and the comment. Moved out of
 // AnnotationPanel.tsx unchanged; AnnotationPanel re-exports them.
 import React from 'react';
+import { dayDate } from '@plannotator/core/inbox-format';
 import { AnnotationType, type Annotation, type CodeAnnotation } from '../types';
 import { getCommentCardLayout, type BylineWho } from '../utils/commentCardPolicy';
 import { HostTitle } from './HostTitle';
@@ -56,12 +57,7 @@ export function formatAnnotationTime(ts: number): string {
   if (days < 7) return `${days}d`;
 
   // An older date names its year: "Oct 20" alone reads as this October.
-  const date = new Date(ts);
-  const thisYear = date.getFullYear() === new Date(now).getFullYear();
-  return date.toLocaleDateString(
-    undefined,
-    thisYear ? { month: 'short', day: 'numeric' } : { month: 'short', day: 'numeric', year: 'numeric' },
-  );
+  return dayDate(ts, new Date(now));
 }
 
 /**

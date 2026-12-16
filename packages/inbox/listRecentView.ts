@@ -1,10 +1,11 @@
 /**
  * Recent activity as a view of the list, not a filter (the owner, 2026-11-26: "it's just a new sort view… just show me
  * what the recent threads are in a sorted order, but an easy way to exit out of it, too… I wouldn't want it to be a
- * permanent filter"; design A of the mocks: a slim bar above the list with Done, RecentViewBar.tsx).
+ * permanent filter"; design A of the mocks: a slim bar above the list with Done, since 2026-12-04 the views' bar,
+ * components/ViewSwitchBar.tsx).
  *
- * - Turned on from the filter menu's "Recent activity" row (ListFilter.tsx: no count; the menu closes). The row is
- *   ticked while the view is on, and picking it then leaves the view as the bar's Done does.
+ * - Turned on as one of the list's three views (listViewSwitch.ts: the funnel's hover list, the views' bar, the filter
+ *   menu's "Recent activity" row, no count, ticked while on). Picking it while on leaves the view as Done does.
  * - While on, the list is the threads the person acted in during the last `RECENT_ACTIVITY_HOURS` hours, newest
  *   first by that act (listFilterRecent.ts: the rule, the order and how it holds), within whatever the filter's real
  *   picks keep. The folded Snoozed band is not the view's: its rows and count stay the filter's.
@@ -20,6 +21,8 @@
 import { useEffect, useSyncExternalStore } from 'react';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import { rowRecentlyActed } from './listFilterRecent';
+import { foldedBand } from './held';
+import { countListSort } from './listUsage';
 
 /** The list the view was turned on in (its place: the sidebar's project, machine, agent and tag), or null: off. */
 let shownIn: string | null = null;
@@ -41,10 +44,12 @@ export function showRecentView(place: string): void {
   if (shownIn === place) return;
   shownIn = place;
   turns += 1;
+  // The anonymous usage totals (listUsage.ts): this order was used today.
+  countListSort('recent');
   emit();
 }
 
-/** This turn of the view (RecentViewBar.tsx: announced once per turn). */
+/** This turn of the view (components/ListViewSaid.tsx: announced once per turn). */
 export function recentViewTurn(): number {
   return turns;
 }
@@ -77,8 +82,8 @@ export function useRecentViewLeaves(place: string | null): void {
 
 /**
  * The list with the view on: of `kept` (what the filter's picks keep of `listed`), only the threads acted in lately,
- * then `held` (listFilterRecent.ts `heldRecentRows`: which rows the list holds until it settles). The Snoozed band keeps
- * the filter's rows, so its count is never the view's. `now`: the clock at the last whole sort (`RecentActivity.at`).
+ * then `held` (listFilterRecent.ts `heldRecentRows`: which rows the list holds until it settles). The folded Snoozed and
+ * Done bands keep the filter's rows, so their counts are never the view's. `now`: the clock at the last whole sort (`RecentActivity.at`).
  */
 export function recentViewSections(
   listed: readonly InboxListSection[],
@@ -86,8 +91,8 @@ export function recentViewSections(
   held: (listed: readonly InboxListSection[], kept: InboxListSection[], now: number) => InboxListSection[],
   now: number,
 ): InboxListSection[] {
-  const recent = kept.map((section) => (section.id === 'snoozed' ? section : { ...section, threads: section.threads.filter((row) => rowRecentlyActed(row, now)) }));
-  return held(listed, recent, now).map((section, i) => (section.id === 'snoozed' ? kept[i]! : section));
+  const recent = kept.map((section) => (foldedBand(section.id) ? section : { ...section, threads: section.threads.filter((row) => rowRecentlyActed(row, now)) }));
+  return held(listed, recent, now).map((section, i) => (foldedBand(section.id) ? kept[i]! : section));
 }
 
 /** Tests only: a fresh page. */

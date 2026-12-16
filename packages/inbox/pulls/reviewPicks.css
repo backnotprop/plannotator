@@ -24,9 +24,9 @@
 /* An open group's box, over its heading's left in the rows' box column; its label then starts where the titles do. */
 .ib-prlist[data-reviews-picking] .ib-rvr-grp { position: relative; }
 .ib-rvr-grp > .ib-pick-box { position: absolute; left: var(--ib-rvr-pad, 12px); top: 6px; z-index: 3; width: 15px; height: 15px; }
-.ib-rvr-grp:has(> .ib-pick-box) > .ib-rvr-gl { padding-left: calc(var(--ib-rvr-pad, 12px) + 24px); }
+.ib-rvr-grp:has(> .ib-pick-box) > .ib-rvr-gl,
 .pn-inbox .ib-rvr-grp:has(> .ib-pick-box) > .ib-pr-foldbtn,
-.ib-rvr-grp:has(> .ib-pick-box) > .ib-pr-foldhead > .ib-pr-foldbtn { padding-left: calc(var(--ib-rvr-pad, 12px) + 21px); }
+.ib-rvr-grp:has(> .ib-pick-box) > .ib-pr-foldhead > .ib-pr-foldbtn { padding-left: calc(var(--ib-rvr-pad, 12px) + 24px); }
 
 /* The bar: the list header's place and height, one row ("4", Docket, Approve, Merge, ⋯, Done). */
 .ib-prlist .ib-lhead.ib-rvpick { position: relative; gap: 6px; }
@@ -58,3 +58,10 @@
 .ib-rvpick-sheet > .ib-rvpick-note { position: static; padding: 4px 6px 6px; box-shadow: none; background: none; }
 .ib-rvpick-tools { display: flex; gap: 6px; }
 .ib-rvpick-sheet > .ib-prs-merging { padding: 14px 8px; text-align: center; }
+
+/* A row a Merge from the picks just took (pulls/mergedHere.ts, mergedTurn.ts): a hint of the merged ink over its pill
+   as its icon turns, fading in 600 ms, a row answered with others a beat behind them (`--ib-merged-delay`). Only a
+   colour fades, so reduced motion keeps it (as `ib-lit`); hover and the selection paint over it. */
+@keyframes ib-merged-tint { from { background-color: color-mix(in oklch, var(--ib-merged-ink) 14%, transparent); } to { background-color: transparent; } }
+.ib-nrow.ib-prrow[data-merged-here]::before,
+.ib-mrow.ib-prrow[data-merged-here] { animation: ib-merged-tint 600ms ease-out var(--ib-merged-delay, 0ms) backwards; }

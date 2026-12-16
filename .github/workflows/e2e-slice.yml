@@ -1,7 +1,9 @@
 name: Browser slice
 
-# The browser specs a PR can break (issue #3455): every non-draft PR runs a
-# small slice of tests/e2e/*.spec.ts, about ten minutes, with no label. The
+# The browser specs a branch can break (issue #3455), run BY HAND only since
+# the light tier (2026-12-10; the heavy run, heavy.yml, runs every spec on main
+# every 3 hours and before a release): a small slice of tests/e2e/*.spec.ts,
+# about ten minutes. The
 # plan job picks it (scripts/e2e-slice.ts, rules in tests/e2e/slice-rules.ts):
 # the spec files the PR edits, the specs on an `e2e:` line in the PR body, then
 # the specs its changed paths map to, shortest first, within a budget of
@@ -9,15 +11,8 @@ name: Browser slice
 # and the changed paths no rule matches, go to the run summary; neither fails
 # the run. The specs Browser smoke runs on every PR (SMOKE_SPECS) are left out.
 #
-# The whole suite still runs on main every two hours and on a release
-# (inbox-e2e.yml), and on a PR once it is marked ready to merge (the `ci:e2e`
-# or `ci:e2e-all` label); this workflow does not read labels.
-#
-# The slice runs when a PR is ready for review: a draft runs the plan only (its
-# summary shows the slice), and marking it ready (`ready_for_review`) starts
-# the shards. The Test workflow's unit and DOM lanes follow the same rule on a
-# draft (test.yml, the draft-lanes trial). An empty slice (a docs-only PR)
-# skips the shards, so the run is green in seconds.
+# An empty slice (a docs-only branch) skips the shards, so the run is green in
+# seconds. This workflow reads no labels.
 #
 # Each shard is one job, as in browser-smoke.yml: the apps and the binary are
 # built on the runner while the Playwright image is pulled, then the shard's
@@ -28,23 +23,20 @@ name: Browser slice
 # retried once; one that passes on the retry passes the shard and is named in
 # the summary.
 #
-# Forks: the jobs run on GitHub's own ubuntu-24.04, never on the E2E_RUNNER
-# machines (a self-hosted runner must never run a fork's code, see
-# inbox-e2e.yml), with a read-only token and no secrets, on `pull_request`
-# (never `pull_request_target`), so a fork's code never runs with secrets.
+# Only someone with write access can start it (workflow_dispatch), with a
+# read-only token and no secrets.
 
 on:
-  pull_request:
-    branches:
-      - main
-    types: [opened, synchronize, reopened, ready_for_review]
-
+  # By hand only, on a PR's branch (`gh workflow run e2e-slice.yml --ref
+  # <branch>`): it diffs the branch against main. It no longer runs on a PR
+  # (the light tier); the heavy run (heavy.yml) runs the whole suite instead.
+  workflow_dispatch:
 permissions:
   contents: read
 
-# One run per PR: a newer push cancels the older run.
+# One run per branch: a newer manual run cancels the older one.
 concurrency:
-  group: e2e-slice-pr-${{ github.event.pull_request.number }}
+  group: e2e-slice-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -62,7 +54,7 @@ jobs:
     steps:
       # Full history without blobs, for the PR's merge base; the specs and
       # their times are read from the checked-out merge commit.
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
@@ -76,11 +68,10 @@ jobs:
         id: plan
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
-          PR_DRAFT: ${{ github.event.pull_request.draft }}
         run: bun run scripts/e2e-slice.ts plan
 
       - name: Keep the plan for the shards
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-slice-plan-${{ github.run_attempt }}
           path: |
@@ -92,7 +83,9 @@ jobs:
   slice:
     name: Browser slice (${{ matrix.shard }}/${{ needs.plan.outputs.count }})
     needs: [plan]
-    if: ${{ needs.plan.outputs.count != '0' && !github.event.pull_request.draft }}
+    # No draft gate: this runs only by hand, where the event has no PR (a draft
+    # read from it is always empty, and an event's copy of a PR can be stale).
+    if: ${{ needs.plan.outputs.count != '0' }}
     runs-on: ubuntu-24.04
     # From the plan (shardTimeout in scripts/e2e-slice.ts): 5 minutes of setup
     # and build, 3 for the update specs' release pass, and 2.5 x the longest
@@ -105,7 +98,7 @@ jobs:
       matrix:
         shard: ${{ fromJSON(needs.plan.outputs.matrix) }}
     steps:
-      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
@@ -157,7 +150,7 @@ jobs:
           echo "$dir" >> "$GITHUB_PATH"
 
       - name: Get the slice plan
-        uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8.0.1
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: e2e-slice-plan-${{ needs.plan.outputs.attempt }}
           path: .local/e2e-slice
@@ -177,7 +170,7 @@ jobs:
 
       - name: Keep the screenshots
         if: always()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-slice-proof-${{ matrix.shard }}-${{ github.run_attempt }}
           path: .local/proof/
@@ -187,7 +180,7 @@ jobs:
       # A failed test's page as Playwright left it, as the full run keeps it.
       - name: Keep the failed tests' snapshots
         if: failure()
-        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: e2e-slice-failed-tests-${{ matrix.shard }}-${{ github.run_attempt }}
           path: |

@@ -6,7 +6,7 @@
  *  - a lane in the script but missing from the workflow's matrix (its files
  *    never run), or a matrix entry the script does not know;
  *  - the plain shards losing a bunfig.toml ignore pattern (a CLI
- *    `--path-ignore-patterns` replaces bunfig's, so the e2e and relay specs
+ *    `--path-ignore-patterns` replaces bunfig's, so the e2e specs
  *    would run where they cannot pass) or not leaving out a heavy file;
  *  - a heavy file that is gone, listed twice, or inside an ignored folder;
  *  - the DOM list naming a missing or repeated file, or a file the workflow
@@ -88,6 +88,15 @@ describe('Test workflow lanes', () => {
     }
   });
 
+  test('the installer tests (about 4.5 min alone) run in a heavy lane, and that lane gets PowerShell on a self-hosted machine', () => {
+    const lane = Object.entries(HEAVY_LANES).find(([, list]) => list.includes('scripts/install.test.ts'))?.[0];
+    expect(lane, 'scripts/install.test.ts in HEAVY_LANES').toBeDefined();
+    const jobs = (Bun.YAML.parse(workflow) as { jobs: Record<string, { steps?: { name?: string; if?: string }[] }> }).jobs;
+    const pwsh = (jobs.unit?.steps ?? []).filter((step) => /PowerShell/.test(step.name ?? ''));
+    expect(pwsh.length).toBe(2);
+    for (const step of pwsh) expect(step.if, step.name).toContain(`matrix.lane == '${lane}'`);
+  });
+
   test('the DOM list names existing files once each, none the workflow runs in its own process', () => {
     const list = domList();
     expect(list.length).toBeGreaterThan(300);
@@ -116,6 +125,10 @@ describe('Test workflow lanes', () => {
       expect(run!.args.slice(2)).toEqual(['./a.test.ts', './b.test.ts']);
     }
     expect(laneRuns('unit-3', affected), 'a shard past the plan runs nothing').toEqual([]);
+    // A light plan may have more unit lanes than the full sweep: its last one runs, one past it is refused.
+    const wide = { files, shards: UNIT_SHARDS + 2 };
+    expect(laneRuns(`unit-${UNIT_SHARDS + 2}`, wide)[0]!.args[1]).toBe(`--shard=${UNIT_SHARDS + 2}/${UNIT_SHARDS + 2}`);
+    expect(() => laneRuns(`unit-${UNIT_SHARDS + 3}`, wide)).toThrow(/unknown lane/);
     expect(laneRuns('heavy-mod', affected).map((r) => r.args)).toEqual([['test', `./${heavy}`]]);
     expect(laneRuns('heavy-agents', affected)).toEqual([]);
     const [dom] = laneRuns('dom-1', { files: ['c.test.tsx'], shards: 1 });
@@ -154,6 +167,11 @@ describe('a runaway lane fails like a test, naming its file', () => {
     expect(run.out).toContain('::error::lane t: stopped because it printed more than 200 lines');
     expect(run.out).toContain('while running packages/b/two.test.tsx');
     expect(run.out.split('\n').length).toBeLessThan(400);
+  });
+
+  test("on GitHub Actions Bun heads each file with ::group::, and the stop still names the file", async () => {
+    const run = await watch("console.log('::group::apps/a/one.test.ts:'); console.log('::endgroup::'); console.log('::group::scripts/two.test.ts:'); for (;;) console.log('x');");
+    expect(run.out).toContain('it printed more than 200 lines (a failing expect printing a whole object?) while running scripts/two.test.ts');
   });
 
   test('a hung run whose leaked process holds the pipes is stopped at the deadline and still ends', async () => {

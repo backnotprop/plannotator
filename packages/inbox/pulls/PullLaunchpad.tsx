@@ -1,7 +1,7 @@
 import { useId, useRef, type ReactNode, type RefObject } from 'react';
 import { usePhoneHeadFit } from '../headFit';
-import { useInboxTextSize } from '../textSize';
-import type { InboxPull, InboxPullLink, InboxPullStack } from '@plannotator/core/inbox-types';
+import { useInboxTypeKey } from '../inboxFont';
+import { inboxPullSizeKnown, type InboxPull, type InboxPullLink, type InboxPullStack } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { Icon } from '../icons';
 import { RefMarkIcon } from '../board/RefMark';
@@ -63,7 +63,7 @@ export function PullBar({ stack, pr, phone, stacked, onClose, onHide, onToast }:
   const forge = forgeName(stack);
   const repo = stack.host === 'github.com' ? stack.repo : `${stack.host}/${stack.repo}`;
   const bar = useRef<HTMLDivElement>(null);
-  usePhoneHeadFit(bar, phone, [stacked, inboxPullLabel(pr), repo, useInboxTextSize()].join('|'));
+  usePhoneHeadFit(bar, phone, [stacked, inboxPullLabel(pr), repo, useInboxTypeKey()].join('|'));
   return (
     <div ref={bar} className="ib-pr-bar ib-lp-bar">
       <PullPaneBack phone={phone} stacked={stacked} onClose={onClose} />
@@ -179,10 +179,14 @@ export function PullLaunchpad({
                 <code className="ib-lp-base">{pr.base}</code>
               </Tip>
             </span>
-            <span className="ib-lp-size">
-              <span className="ib-add">+{formatCount(pr.additions)}</span> <span className="ib-del">−{formatCount(pr.deletions)}</span>
-            </span>
-            <span>{plural(pr.files, 'file')}</span>
+            {inboxPullSizeKnown(pr) && (
+              <>
+                <span className="ib-lp-size">
+                  <span className="ib-add">+{formatCount(pr.additions)}</span> <span className="ib-del">−{formatCount(pr.deletions)}</span>
+                </span>
+                <span>{plural(pr.files, 'file')}</span>
+              </>
+            )}
             {checks && (
               <span className="ib-lp-checks" data-checks={pr.checks}>
                 {checks}
