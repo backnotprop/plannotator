@@ -20,17 +20,15 @@ export interface OtherFieldVoice {
   wrap: (cards: ReactNode) => ReactNode;
 }
 
-/** Under another Send's fields (a passed-up card's Send in its coordinator's chat), that one waits for these too. */
+/** One per Send: a passed-up card's, inside its coordinator's chat, holds back that card alone. */
 export function useOtherFieldVoice(off = false): OtherFieldVoice {
-  const outer = useContext(QuestionVoiceBusy);
   const fields = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
   const report = useCallback((id: string, running: boolean) => {
     if (running) fields.current.add(id);
     else fields.current.delete(id);
     setBusy(fields.current.size > 0);
-    outer?.(id, running);
-  }, [outer]);
+  }, []);
   return useMemo(() => ({
     busy,
     busyNow: () => fields.current.size > 0,

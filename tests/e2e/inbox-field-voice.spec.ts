@@ -13,7 +13,7 @@ async function machine(name: string) {
   const root = inboxScratch('field-voice-');
   const env = { ...scratchEnv(root), PATH: '/usr/bin:/bin', PLANNOTATOR_MACHINE_NAME: name, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_UPDATE_CHECK: '0' };
   const config = join(env.PLANNOTATOR_DATA_DIR, 'config.json');
-  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), experimental: { decisionMode: true, spaces: true }, inboxVoice: { on: true }, inboxTour: { version: 2, skipped_at: '2026-06-01T00:00:00Z' } }));
+  writeFileSync(config, JSON.stringify({ ...JSON.parse(readFileSync(config, 'utf8')), experimental: { decisionMode: true }, inboxVoice: { on: true }, inboxTour: { version: 2, skipped_at: '2026-06-01T00:00:00Z' } }));
   const cli = (...args: string[]) => execFileSync(binary, ['inbox', ...args], { cwd: root, env, encoding: 'utf8' }).trim();
   const url = cli('--background');
   rememberInboxOf(env.PLANNOTATOR_DATA_DIR);
@@ -140,43 +140,6 @@ for (const phone of [false, true]) {
       }).toMatch(/(?=[\s\S]*Ask the support team)(?=[\s\S]*retryOnce)/);
     } finally {
       await context.close(); await left.agent.close(); await right.agent.close(); await removeInboxScratch();
-    }
-  });
-}
-
-for (const phone of [false, true]) {
-  test(`${phone ? 'phone' : 'desktop'}: a question in a space takes its answer by voice, and Answer waits for the words`, async ({ browser }) => {
-    const one = await machine('Left');
-    const context = await browser.newContext({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 }, hasTouch: phone, colorScheme: 'dark' });
-    try {
-      const call = async (name: string, args: Record<string, unknown>) => {
-        const res = await fetch(new URL('/mcp', one.url), { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' }, body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { agent_host: 'claude-code', agent_session: 'ses-space', ...args } } }) });
-        const text = await res.text();
-        return JSON.parse((JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { content: { text: string }[] } }).result.content[0]!.text) as { id: string };
-      };
-      const { id } = await call('create_space', { title: 'Passkeys for sign-in', summary: 'Replace email codes with passkeys.' });
-      await call('ask_question', { spaceId: id, prompt: 'Keep SMS codes as a fallback?', choices: [{ id: 'keep', label: 'Keep them' }, { id: 'drop', label: 'Drop them' }] });
-      const page = await context.newPage();
-      const speech = await fakeSpeech(page);
-      await page.goto(`${one.url}#spaces=${id}`);
-      const card = page.locator('fieldset[data-question-key]:visible').first();
-      await expect(card).toBeVisible({ timeout: 20_000 });
-      await card.getByRole('button', { name: 'Add note' }).click();
-      const fields = card.locator('textarea');
-      await expect(fields).toHaveCount(2);
-      for (const field of await fields.all()) await expect(micOf(field)).toBeVisible();
-      mkdirSync(shots, { recursive: true });
-      await page.screenshot({ path: join(shots, `${phone ? 'phone' : 'desktop'}-space.png`) });
-      await fields.last().fill('Ask');
-      const answer = card.getByRole('button', { name: 'Answer', exact: true });
-      await expect(answer).toBeEnabled();
-      await speech.take(fields.last());
-      await expect(answer).toBeDisabled();
-      await speech.finish();
-      await expect(fields.last()).toHaveValue('Ask the support team');
-      await expect(answer).toBeEnabled();
-    } finally {
-      await context.close(); await one.agent.close(); await removeInboxScratch();
     }
   });
 }

@@ -857,7 +857,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 // The person, 2026-12-16, from the phone: "Why in the decision question cards, on the input for optional or other
 // answer, is the microphone missing?" The note and the free text never had one, nor any field of a passed-up card.
 for (const from of ['laptop', 'studio', 'phone'] as const) {
-  test(`11. every answer field has its mic on ${from}: in the thread, in Decide and on a passed-up card, whose Send and the chat's wait for the words`, async ({ browser }) => {
+  test(`11. every answer field has its mic on ${from}: in the thread, in Decide and on a passed-up card, whose Send waits for the words`, async ({ browser }) => {
     const r = await round([]);
     const asks = await say(`ses-mic-${from}`, `Spring banner ${from}`, [
       ':::question', 'When should the spring banner go up?', '', 'It sits over the shop header until the end of April.', '', '- [ ] This Friday', '- [ ] With the newsletter on Monday', '', 'Recommended: This Friday', ':::', '',
@@ -916,18 +916,18 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await mics(card(page, words), 1, 'card-words');
       await mics(card(page, pick), 2, 'card');
 
-      // Said into the note: no Send goes while the words are on their way, the card's or the chat's.
+      // Said into the note: its card's Send waits while the words are on their way.
       await choice(page, pick, 'This Friday').locator('input[data-question-control]').click();
       const note = card(page, pick).locator('textarea').last();
-      const sends = [card(page, pick).locator('[data-co-passed-up-send]'), pane(page, r.chat).locator('.ib-pfoot button.ib-pri:visible').last()];
-      for (const send of sends) await expect(send).toBeEnabled();
+      const send = card(page, pick).locator('[data-co-passed-up-send]');
+      await expect(send).toBeEnabled();
       await speech.take(note);
-      for (const send of sends) await expect(send).toBeDisabled();
+      await expect(send).toBeDisabled();
       await page.screenshot({ path: join(shots, `11-saying-${from}.png`) });
       await speech.finish();
       await expect(note).toHaveValue('the support team');
-      await expect(sends[0]!).toBeEnabled();
-      await sends[0]!.click();
+      await expect(send).toBeEnabled();
+      await send.click();
       await expect.poll(async () => JSON.stringify(await questionOf(pick)), { timeout: 20_000 }).toMatch(/(?=.*"state":"sent")(?=.*the support team)/);
       expect(errors).toEqual([]);
     } finally {

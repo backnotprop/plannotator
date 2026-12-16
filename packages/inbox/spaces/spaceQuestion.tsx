@@ -9,7 +9,6 @@ import { useMemo } from 'react';
 import { indexQuestionBlocks, type QuestionAnswer } from '@plannotator/core/question-block';
 import { parseMarkdownToBlocks } from '@plannotator/core/markdown-blocks';
 import { QuestionBlock } from '@plannotator/ui/components/blocks/QuestionBlock';
-import { useOtherFieldVoice } from '../components/FieldVoice';
 
 export interface AskedQuestion {
   questionId: string;
@@ -47,9 +46,8 @@ export function answeredEvent(q: AskedQuestion, answer: QuestionAnswer): { type:
 
 export function SpaceQuestionCard({ question, onAnswer }: { question: AskedQuestion; onAnswer: (event: NonNullable<ReturnType<typeof answeredEvent>>) => Promise<unknown> }) {
   const indexed = useMemo(() => indexQuestionBlocks(parseMarkdownToBlocks(questionSource(question)))[0], [question]);
-  const voice = useOtherFieldVoice();
   if (!indexed) return null;
-  return voice.wrap(
+  return (
     <QuestionBlock
       blockId={indexed.blockId}
       indexed={indexed}
@@ -59,6 +57,6 @@ export function SpaceQuestionCard({ question, onAnswer }: { question: AskedQuest
         const event = answer && answeredEvent(question, answer);
         return event ? onAnswer(event) : undefined;
       }}
-    />,
+    />
   );
 }

@@ -5,7 +5,7 @@
  * after every take has ended, two takes at once read as one (the first to end turning Send back on while the second
  * runs), and a pane kept off the page (parked) still offering a mic in its Other fields.
  *
- * Also a Send inside another's chat (a passed-up card): the chat's Send going while that card's words are on their way.
+ * Also a passed-up card's take inside its coordinator's chat: it holds back that card's Send, never the chat's.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -70,7 +70,7 @@ test.skipIf(!hasDom)('a parked pane offers no mic in its Other fields; a live on
   expect(seen!.tools).not.toBeNull();
 });
 
-test.skipIf(!hasDom)('a Send around a card with its own Send waits for that card’s take too', async () => {
+test.skipIf(!hasDom)('a card with its own Send waits for its take alone; the chat around it does not', async () => {
   let outer: OtherFieldVoice | null = null;
   function Chat() {
     const voice = useOtherFieldVoice();
@@ -83,7 +83,7 @@ test.skipIf(!hasDom)('a Send around a card with its own Send waits for that card
   await act(async () => root!.render(<Chat />));
   await act(async () => seen!.report!('note', true));
   expect(seen!.voice.busyNow()).toBe(true);
-  expect(outer!.busyNow()).toBe(true);
-  await act(async () => seen!.report!('note', false));
   expect(outer!.busyNow()).toBe(false);
+  await act(async () => seen!.report!('note', false));
+  expect(seen!.voice.busyNow()).toBe(false);
 });
