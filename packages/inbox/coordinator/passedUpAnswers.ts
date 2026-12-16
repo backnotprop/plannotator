@@ -23,7 +23,7 @@ import { usePageLeave } from '../pageLeave';
 import { questionUploading } from '../questionUploads';
 import { useWindowOutbox } from '../windowOutbox';
 import { readCoordinators } from './coordinatorStore';
-import { carriedComments, type CarriedComments } from './passedUpComments';
+import { carriedComments } from './passedUpComments';
 import { PASSED_UP_READ_MS, unanswered, type PassedUpItem } from './passedUpItems';
 
 /** `left`: it did not go and stays picked, with its comments. */
