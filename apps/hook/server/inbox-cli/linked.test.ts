@@ -308,6 +308,11 @@ describe("threads and projects by command, on two linked computers", () => {
         return { code, stdout: out.join(""), stderr: err.join("") };
       };
       const codex = { host: "codex", session: "ses-cli", name: "Codex" };
+      const done = async (argv: string[], by: Record<string, string | true>, older = false) => {
+        const r = await run(argv, by, older);
+        expect([r.code, r.stderr]).toEqual([0, ""]);
+        return r;
+      };
       const removal = (id: string) => (b.store.message(id)?.removed ?? []).at(-1);
 
       // An older B: an agent's removal and Priority add are refused, nothing written there; the person's own goes, as theirs.
@@ -318,15 +323,15 @@ describe("threads and projects by command, on two linked computers", () => {
       }
       expect(removal(mine.thread)).toBeUndefined();
       expect(b.store.priorities().threads.some((e) => e.thread_id === mine.thread)).toBe(false);
-      expect((await run(["threads", "remove-agent", mine.thread, "ses_b-mine"], {}, true)).code).toBe(0);
-      expect((await run(["threads", "priority", mine.thread], {}, true)).code).toBe(0);
+      await done(["threads", "remove-agent", mine.thread, "ses_b-mine"], {}, true);
+      await done(["threads", "priority", mine.thread], {}, true);
       await waitFor("the person's removal on B", () => removal(mine.thread), 20_000);
       expect(removal(mine.thread)!.by).toBeUndefined();
       await waitFor("the person's Priority on B", () => b.store.priorities().threads.find((e) => e.thread_id === mine.thread), 20_000);
       expect(b.store.priorities().threads.find((e) => e.thread_id === mine.thread)!.by).toBeUndefined();
 
       // A shell no one can be told from: recorded as that, with the computer it ran on, never as the person.
-      expect((await run(["threads", "remove-agent", shell.thread, "ses_b-shell"], { terminal: true })).code).toBe(0);
+      await done(["threads", "remove-agent", shell.thread, "ses_b-shell"], { terminal: true });
       await waitFor("the shell's removal on B", () => removal(shell.thread), 20_000);
       expect(removal(shell.thread)!.by).toMatchObject({ terminal: true });
       expect(typeof removal(shell.thread)!.by!.computer).toBe("string");
@@ -334,9 +339,9 @@ describe("threads and projects by command, on two linked computers", () => {
       // B away: a rename waits; meanwhile the person renames the thread there, and gives another project the name asked for.
       b.stop();
       await waitFor("B offline on A", async () => ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.state === "offline", 30_000);
-      const heldThread = await run(["threads", "rename", renamed.thread, "From", "A"], codex);
+      const heldThread = await done(["threads", "rename", renamed.thread, "From", "A"], codex);
       expect(JSON.parse(heldThread.stdout).waiting_for).toBeTruthy();
-      const heldProject = await run(["projects", "rename", taken.project, "Shared"], codex);
+      const heldProject = await done(["projects", "rename", taken.project, "Shared"], codex);
       expect(JSON.parse(heldProject.stdout).waiting_for).toBeTruthy();
       b.store.renameThread(renamed.thread, "Typed on B");
       b.store.renameProject(other.project, "Shared");

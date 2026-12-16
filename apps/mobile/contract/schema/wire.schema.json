@@ -5056,6 +5056,10 @@
         "paired": {
           "type": "boolean",
           "const": true
+        },
+        "terminal": {
+          "type": "boolean",
+          "const": true
         }
       },
       "additionalProperties": true,

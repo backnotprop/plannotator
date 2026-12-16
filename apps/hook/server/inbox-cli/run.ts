@@ -8,7 +8,7 @@
 
 import type { InboxTidyCombine } from "@plannotator/core/inbox-types";
 import type { InboxRouteFetch } from "../inbox-route-fetch";
-import { ALIASES, type Answer, namesAgent, baseOf, type Command, type Computer, type Ctx, type Done, type Kind, type Parsed, type Refusal, Refused, refuse } from "./commands";
+import { ALIASES, type Answer, baseOf, type Command, type Computer, type Ctx, type Done, type Kind, namesAgent, type Parsed, type Refusal, Refused, refuse } from "./commands";
 import { nounPage } from "./help";
 import { COMMANDS, KINDS } from "./table";
 
@@ -201,8 +201,8 @@ function tooOldFor(command: { noun: string; verb: string }, computer: Computer, 
   const heldRename = command.verb === "rename" && !computer.self && computer.online === false;
   if (!agents && !heldRename) return null;
   const where = computer.self ? "this computer" : (computer.name ?? "that computer");
-  const why = agents ? "it would record this as the person's own change" : "a rename kept until it is back could write over a name given there since";
-  return { code: "update_needed", message: `Plannotator on ${where} is too old to record who did this: ${why}. Nothing changed. Update Plannotator on ${where}, then run it again.` };
+  const why = agents ? "it cannot record who made a change, so this would show as the person's own" : "a rename kept until it is back could write over a name given there since";
+  return { code: "update_needed", message: `Plannotator on ${where} is too old for this: ${why}. Nothing changed. Update Plannotator on ${where}, then run it again.` };
 }
 
 /** The route's refusal in plain words; a linked computer's forward that does not take the write yet says so. */
