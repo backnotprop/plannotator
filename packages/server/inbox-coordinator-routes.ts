@@ -69,6 +69,8 @@ export interface InboxCoordinatorRoutesOptions {
   stopped?: (threadId: string) => boolean;
   /** Whether a thread's agent failed now (the same run line). Absent: none read as failed. */
   failed?: (threadId: string) => boolean;
+  /** Its held threads that are stuck now, each with why (coordinator-stuck.ts). Absent: not known, so the window reads `failed_threads`. */
+  stuck?: (c: InboxCoordinator) => Record<string, string | null>;
   /** The watch's word that a coordinator's own session is not running while urgent news waits (coordinator-wake.ts). Absent: never. */
   notRunning?: (id: string) => CoordinatorNotRunning | null;
   /** The person's Restart of a coordinator's own session; throws an `InboxError` when it could not. Absent: refused. */
@@ -182,7 +184,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     const seen = options.brought?.(view(c)) ?? view(c);
     // Projects deleted since are no longer ticked: the window has no row for one.
     const settings = seen.settings ? { settings: { ...seen.settings, ...(Array.isArray(seen.settings.looks_after) ? { looks_after: seen.settings.looks_after.filter(options.projectExists) } : {}), ...(seen.settings.opens ? { opens: seen.settings.opens.filter(options.projectExists) } : {}), ...(seen.settings.linked ? { linked: seen.settings.linked.filter((one) => isLinked(one.machine)) } : {}) } } : {};
-    return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(earlier.length > 0 ? { chat_sessions: earlier } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
+    return { ...seen, ...settings, ...(stopped.length > 0 ? { stopped_threads: stopped } : {}), ...(failed.length > 0 ? { failed_threads: failed } : {}), ...(options.stuck && !c.ended_at ? { stuck_threads: options.stuck(c) } : {}), ...(notRunning ? { not_running: notRunning } : {}), ...(agent ? { chat_agent: { session: agent.session, host: agent.host } } : {}), ...(earlier.length > 0 ? { chat_sessions: earlier } : {}), ...(options.root(c.thread_id)?.project_id ? { sits_in: options.root(c.thread_id)!.project_id! } : {}), ...(switching ? { switching } : {}) };
   };
 
   const turns = new Map<string, Promise<void>>();

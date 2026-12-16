@@ -35,6 +35,8 @@ export const COORDINATOR_ID_RE = /^coo_[0-9A-HJKMNP-TV-Z]{26}$/;
 export const isLiveCoordinator = (coordinator: InboxCoordinator): boolean => !coordinator.ended_at;
 
 export const isLiveEntry = (entry: InboxCoordinatorThread): boolean => !entry.done_at && !entry.released_at;
+/** The coordinator's line on a thread, while it speaks for it: marked done, it can no longer be changed, so it is not shown. */
+export const statusLineOf = (entry: Pick<InboxCoordinatorThread, "done_at" | "status_line">) => (entry.done_at ? null : (entry.status_line ?? null));
 
 /** The coordinator, not ended, whose chat is this thread. */
 export function coordinatorOfChat(coordinators: readonly InboxCoordinator[], threadId: string): InboxCoordinator | null {
