@@ -152,6 +152,32 @@ describe("what a lock screen may offer", () => {
     expect(subject).toContain("+2 lines");
   });
 
+  test.each([
+    "git log --author ada && rm -rf ~/work",
+    "git log --author=ada && rm -rf ~/work",
+    "grep -Hn todo src/a.ts; rm -rf src",
+    "git add -p README.md",
+    "node tools/wipe.js --user-data ./x",
+    "bun run --cwd packages/server test:a-very-long-name-of-a-script-that-goes-on-and-on",
+  ])("ordinary command flags keep the rest of the phone title visible: %s", (command) => {
+    const start = command.length > 60 ? command.slice(0, 59) + "…" : command;
+    expect(permission("Bash", { command })).toStartWith(start);
+  });
+
+  test.each([
+    ["mysql -u root -pmade-up -e 'drop table x'", "drop table x"],
+    ["mysql -p'made-up password' -e status", "-e status"],
+    ["sshpass -p made-up ssh host", "ssh host"],
+    ['sshpass -p "made-up token" ssh host', "ssh host"],
+    ["API_KEY=made-up node tools/wipe.js", "node tools/wipe.js"],
+    ["curl 'https://x.example/a?token=made-up' && rm -rf dist", "rm -rf dist"],
+    ["curl -H 'Authorization: Bearer made-up' x && rm -rf work", "rm -rf work"],
+  ])("the phone keeps the command after a bounded credential: %s", (command, next) => {
+    const title = permission("Bash", { command });
+    expect(title).not.toContain("made");
+    expect(title).toContain(next);
+  });
+
   test("the phone drops URL secrets, preserves filenames, and leaves safe commands unaltered", () => {
     const url = permission("WebFetch", { url: "https://ada:pass@x.example/page?q=secret#key" });
     expect(url).toContain("https://x.example/page");

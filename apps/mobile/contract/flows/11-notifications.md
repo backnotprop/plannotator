@@ -31,7 +31,7 @@ Differs from the window: everything. The window notifies only while a page is op
 - [notify-05] One ordinary open single-choice question with one to four choices: each choice is an action, Recommended marked. Apple shows at most four actions. (packages/server/inbox-relay.ts:704; packages/server/inbox-relay.ts:706)
 - [notify-06] A free-text question: "Reply" with a text field. phone differs: a lock-screen action, which the window has no twin for (phone only)
 - [notify-07] Several questions, or pictures: "Answer" (it opens the answer sheet) and "Reply". phone differs: lock-screen actions, which the window has no twin for (phone only)
-- [notify-08] A permission notification shows the target in the title and opens the thread. It never offers lock-screen answers, even when the device is unlocked. (packages/core/inbox-push.ts:168; packages/core/inbox-push.ts:221)
+- [notify-08] A permission notification shows the target in the title and opens the thread. It never offers lock-screen answers, even when the device is unlocked. (packages/core/inbox-push.ts:198; packages/core/inbox-push.ts:252)
 - [notify-09] A guided review: Open and Mark read. phone differs: these lock-screen actions are the app's own; the push carries the review's message (packages/server/inbox-relay.ts:692)
 - [notify-10] A failed turn sends no push: the Inbox pushes only messages that ask. The window's open page notifies it; the app shows it on the thread's run line with Try again. (packages/server/inbox-relay.ts:681; packages/inbox/notify.ts:84; packages/inbox/components/RunLine.tsx:217)
 - [notify-11] An answer from the lock screen does not open the app. The app adds nothing to the phone's own unlock. phone differs: a lock-screen answer, which the window has no twin for (phone only)
