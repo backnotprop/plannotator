@@ -49,7 +49,7 @@
   .pn-inbox .ib-goal-asked, .pn-inbox a.ib-goal-release { min-height: 44px; }
   .pn-inbox a.ib-goal-release { margin-top: 0; }
   .pn-inbox .ib-goal-link { min-height: 46px; align-items: flex-start; padding-block: 11px; }
-  .ib-goal-link > :is(svg, .pn-space-mark, .ib-goal-mark) { margin-top: 3px; }
+  .ib-goal-link > :is(svg, .ib-goal-mark), .ib-goal-link > .pn-space-mark > svg { margin-top: 3px; }
   .ib-goal-link > span[dir] { white-space: normal; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .ib-goal-link em { line-height: 22px; }
 }

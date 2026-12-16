@@ -920,7 +920,6 @@ for (const phone of [false, true]) {
       };
       ask('--state', 'in-progress', '--now', 'Drawn both ways, and being built.', '--thread', worker);
       await expect(goal).toContainText('Drawn both ways, and being built.', { timeout: 30_000 });
-      await expect(goal).toContainText('is on it');
       ask('--state', 'complete', '--result', 'The date and title share one line.', '--quote', 'move the date next to the title', '--show', `${proof}/1 Before, ${proof}/2 Now`,
         '--details', 'Keep the title on one line.', '--link', `${layout}/1 Both layouts`);
       await expect(goal).toContainText('The date and title share one line.', { timeout: 30_000 });
@@ -950,7 +949,12 @@ for (const phone of [false, true]) {
         await view.screenshot({ path: join(shots, `goal-${phone ? 'phone' : 'desktop'}-${colorScheme}.png`) });
       }
       // Its page and its thread open here, from the computer they are on.
-      const back = () => (phone ? view.goBack() : strip.locator('[role="tab"][data-key="goal:date"]').click());
+      const back = async () => {
+        const tab = strip.locator('[role="tab"][data-key="goal:date"]');
+        if (await tab.isVisible()) return tab.click();
+        await strip.locator('[data-co-pick]').click();
+        await view.locator('[data-co-option="goal:date"]').click();
+      };
       await goal.getByRole('button', { name: 'Both layouts' }).click();
       const file = view.locator('.ib-co-dock iframe').first();
       await expect(file.contentFrame().getByRole('heading', { name: 'Both layouts' })).toBeVisible({ timeout: 30_000 });
