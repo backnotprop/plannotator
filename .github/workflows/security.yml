@@ -76,7 +76,9 @@ jobs:
       # reads as "not a draft" (more scanning, not less).
       - name: Is the PR a draft now (read live, not from the event)
         id: draft
-        if: github.event_name == 'pull_request'
+        # A ready_for_review event is ready by definition: no read, so a stale
+        # answer can never skip the scans that marking ready starts.
+        if: github.event_name == 'pull_request' && github.event.action != 'ready_for_review'
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}

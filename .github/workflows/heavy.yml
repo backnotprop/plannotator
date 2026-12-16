@@ -118,12 +118,13 @@ jobs:
           LANES: ${{ inputs.lanes }}
         run: bun run scripts/ci-heavy.ts pick
 
-  # The apps (review, hook, the Inbox window), built once for every suite that
-  # compiles the binary or serves the pages from them: each downloads this
+  # The apps (review, hook, the Inbox window), built once for the suites that
+  # compile the binary or serve the pages from them: each downloads this
   # artifact (its `apps` input) instead of building them again. The browser
-  # suite (inbox-e2e.yml) and Windows keep their own: the browser build runs
-  # beside its shard plan on the run's critical path, so waiting for this job
-  # would make the whole run longer. It runs whenever the suites can (a
+  # suite (inbox-e2e.yml) keeps its own: its build runs beside its shard plan
+  # on the run's critical path, so waiting for this job would make the whole
+  # run longer. Test keeps its own too: only its OpenCode 2 job builds the
+  # apps, and its plan, Checks and lanes must not wait for this job. It runs whenever the suites can (a
   # partial run too), so a heavy run never has it skipped.
   apps:
     name: Heavy (build the apps once)
@@ -164,15 +165,13 @@ jobs:
   # partial run a suite runs only when the pick job picked it.
   test:
     name: Test
-    needs: [head, pick, apps]
+    needs: [head, pick]
     if: ${{ !cancelled() && needs.head.outputs.run != 'false' && (!inputs.lanes || contains(fromJSON(needs.pick.outputs.suites || '[]'), 'test')) }}
     permissions:
       contents: read
       actions: read
       pull-requests: read
     uses: ./.github/workflows/test.yml
-    with:
-      apps: heavy-apps
 
   inbox-e2e:
     name: Inbox window e2e

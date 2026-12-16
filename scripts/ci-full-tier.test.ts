@@ -192,7 +192,9 @@ describe('CI tiers', () => {
         [{ event_name: 'workflow_dispatch' }, { head: { outputs: {} }, pick: { outputs: { suites: '["windows"]' } } }, true],
       ] as const) expect(Boolean(evaluate(apps!.if!, { github, needs })), JSON.stringify(needs)).toBe(runs);
       const handed = Object.entries(suites).filter(([, job]) => (job as { with?: Record<string, string> }).with?.apps === 'heavy-apps');
-      expect(handed.map(([id]) => id).sort()).toEqual(['browser-smoke', 'dast', 'inbox-claude-code', 'inbox-login-session', 'inbox-pi', 'relay', 'test']);
+      // Not Test: only its OpenCode 2 job builds the apps, and its plan, Checks and lanes must not wait for them.
+      expect(handed.map(([id]) => id).sort()).toEqual(['browser-smoke', 'dast', 'inbox-claude-code', 'inbox-login-session', 'inbox-pi', 'relay']);
+      expect(needsOf(suites.test!)).not.toContain('apps');
       for (const [id, job] of handed) {
         expect(needsOf(job), id).toContain('apps');
         const steps = Object.values(workflow(job.uses!.replace('./.github/workflows/', '')).jobs).flatMap((j) => j.steps ?? []);
@@ -296,7 +298,7 @@ describe('CI tiers', () => {
 
       test(`${file}: the draft state is read live from the API, first; anything but "true" (false, an error, garbage) is not a draft`, () => {
         expect(wf.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
-        expect(draftStep.if).toBe("github.event_name == 'pull_request'");
+        expect(draftStep.if).toBe("github.event_name == 'pull_request' && github.event.action != 'ready_for_review'");
         expect(steps.indexOf(draftStep), "before checkout: none of the PR's code has run").toBe(0);
         expect(gate.permissions?.['pull-requests']).toBe('read');
         expect(liveDraft(draftStep, 'true')).toEqual({ output: 'draft=true', args: 'api repos/acme/widgets/pulls/7 --jq .draft' });
@@ -306,21 +308,23 @@ describe('CI tiers', () => {
       });
 
       test(`${file}: a draft runs nothing past the draft read and says so; a ready PR, main and manual runs run every job`, () => {
-        // [name, event, the draft step's output (undefined: skipped or no answer), do the jobs run?]
+        // [name, event, what the API would answer (undefined: no answer), do the jobs run?]
         const cases: [string, Record<string, unknown>, string | undefined, boolean][] = [
           ['draft opened', prEvent('opened', { draft: true }), 'true', false],
           ['push to a draft', prEvent('synchronize', { draft: true }), 'true', false],
           ['draft marked ready', prEvent('ready_for_review'), 'false', true],
+          // Marking ready is never read from the API: a stale "still a draft" answer would skip the one run it starts.
+          ['draft marked ready, the API still says draft', prEvent('ready_for_review'), 'true', true],
           ['push to a ready PR', prEvent('synchronize'), 'false', true],
           ['PR opened ready', prEvent('opened'), 'false', true],
           // 2026-12-10 (#4858): pushed to a draft, marked ready 3 s later; the push's run (its event still saying draft) cancelled the ready run.
           ['push event says draft, the PR is ready now', prEvent('synchronize', { draft: true }), 'false', true],
-          ['ready event, converted back to draft since', prEvent('ready_for_review'), 'true', false],
           ['event says draft, the live read gave nothing', prEvent('synchronize', { draft: true }), undefined, true],
           ['push to main', { event_name: 'push', run_id: 1, event: {} }, undefined, true],
         ];
         for (const [name, github, live, run] of cases) {
-          const stepCtx = { draft: { outputs: live === undefined ? {} : { draft: live } } };
+          const reads = Boolean(evaluate(draftStep.if!, { github }));
+          const stepCtx = { draft: { outputs: live === undefined || !reads ? {} : { draft: live } } };
           // The gate job's own steps: on a draft only the draft read and its notice run.
           const ran = steps.filter((step) => step.if === undefined || Boolean(evaluate(step.if, { github, steps: stepCtx })));
           if (run) expect(ran.length, `${name}: ${gateId} plans`).toBeGreaterThan(2);
