@@ -351,6 +351,11 @@ function makeDriver(body: RefObject<HTMLElement | null>) {
   const schedule = () => {
     if (frame || timer || !(now.on || (now.fill && !filled))) return;
     if (!now.on) {
+      // Every row drawn already (a list of a screen or two): done now, no task.
+      if (!undrawn()) {
+        filled = true;
+        return;
+      }
       timer = setTimeout(() => {
         timer = 0;
         step(AHEAD);

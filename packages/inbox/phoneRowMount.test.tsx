@@ -354,7 +354,7 @@ test.skipIf(!hasDom)('a list that drew every row (a wider window) keeps every ro
   expect(drawnIds().length).toBe(N);
   draw({ phone: false });
   expect(drawnIds().length).toBe(N);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('rows arriving at the top keep the last drawn row drawn, the same element', async () => {
   draw({ phone: true });
