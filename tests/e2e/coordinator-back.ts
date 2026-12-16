@@ -8,13 +8,7 @@ export async function backToCoordinator(page: Page, worker?: string) {
   if (!phone) await expect(page.locator('.ib-co-dock')).toBeVisible();
   const destination = page.url();
   const previous = await body.elementHandle();
-  // Let the chat receive the scroll before a phone's immediate hash change hides it.
-  const scroll = await body.evaluate(async (el) => {
-    const top = Math.min(80, el.scrollHeight - el.clientHeight);
-    el.scrollTop = top;
-    await new Promise<void>(resolve => requestAnimationFrame(() => resolve()));
-    return top;
-  });
+  const scroll = await body.evaluate((el) => (el.scrollTop = Math.min(80, el.scrollHeight - el.clientHeight)));
   if (worker) {
     await page.evaluate((id) => { location.hash = 'thread=' + id; }, worker);
     await expect(page.locator(`section.ib-pane[data-thread-id="${worker}"]`)).toBeVisible();
