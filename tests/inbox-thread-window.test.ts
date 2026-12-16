@@ -22,7 +22,7 @@ function caughtUp(total = 1000): ThreadModel {
 test("a caught-up chat keeps its true root, newest 24 and the full gap count", () => {
   const read = caughtUp();
   const part = firstThreadWindow(read)!;
-  expect(part.message_window).toEqual({ start: 976, total: 1000 });
+  expect(part.message_window).toMatchObject({ start: 976, total: 1000 });
   expect(part.messages[0]).toBe(read.thread.messages[0]!);
   expect(part.messages.slice(1)).toEqual(read.thread.messages.slice(-24));
   expect(JSON.stringify(part).length).toBeLessThan(JSON.stringify(read.thread).length / 20);
@@ -78,4 +78,43 @@ test("the first linked read learns its owner, then history uses a full read and 
   expect((await read(path, get)).thread.messages).toHaveLength(80);
   await read(path, get, () => path, { newest: 24 });
   expect(urls).toEqual([cold + "&newest=24", path, path + "?known_messages=all"]);
+});
+
+test("a background read keeps the same gap, even if delivery changed, or supplies complete history", () => {
+  const read = caughtUp(80);
+  const gap = firstThreadWindow(read)!.message_window!.gap!;
+  expect(gap).toBeTruthy();
+  const latest = read.thread.messages.at(-1)!;
+  latest.body = "Updated status";
+  const refreshed = firstThreadWindow(read, gap)!;
+  expect(refreshed.messages.at(-1)?.body).toBe("Updated status");
+  expect(refreshed.message_window?.gap).toBe(gap);
+
+  // Same size and same edge IDs, but a different message in the middle.
+  read.thread.messages[12]!.id = "replacement";
+  expect(firstThreadWindow(read, gap)).toBeNull();
+  expect(firstThreadWindow(caughtUp(81), gap)).toBeNull();
+  expect(firstThreadWindow({ ...caughtUp(80), serverSession: "restarted" }, gap)).toBeNull();
+  expect(firstThreadWindow(caughtUp(80), "")).toBeNull();
+  const action = caughtUp(80);
+  action.thread.messages[11]!.body = ":::secret\nEXAMPLE_KEY\n:::";
+  expect(firstThreadWindow(action, gap)).toBeNull();
+});
+
+test("a refresh asks for the previous gap only, never a new window or a partial patch base", async () => {
+  const full = caughtUp(80);
+  const part = firstThreadWindow(full)!;
+  const read = createThreadReader();
+  const path = "/m/owner/threads/m0";
+  const urls: string[] = [];
+  const get = async (url: string) => {
+    urls.push(url);
+    return url.includes("known_gap") ? { ...full, thread: part } : full;
+  };
+  const refreshed = await read(path, get, undefined, { refresh: part.message_window! });
+  expect(refreshed.thread.messages).toHaveLength(25);
+  const history = await read(path, get);
+  expect(history.thread.messages).toHaveLength(80);
+  await read(path, get, undefined, { refresh: { start: 56, total: 80 } });
+  expect(urls).toEqual([path + "?known_gap=" + part.message_window!.gap, path, path]);
 });

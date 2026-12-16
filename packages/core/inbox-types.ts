@@ -3246,8 +3246,9 @@ export interface InboxThread {
    */
   pull_keys?: string[];
   /** Opt-in first read only. Root at [0], then the suffix starting at zero-based
-   * `start` in the full `total` messages. A plain read restores the gap. */
-  message_window?: { start: number; total: number };
+   * `start` in the full `total` messages. `gap` lets a background read keep
+   * the same omission. A plain read restores the entire history. */
+  message_window?: { start: number; total: number; gap?: string };
   messages: InboxMessageWire[];
 }
 

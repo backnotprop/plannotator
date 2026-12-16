@@ -1,7 +1,15 @@
 import type { ThreadModel } from '@plannotator/core/inbox-wire-models';
 import { threadReadUrl, threadUrl } from './inboxUrl';
 
-export type ThreadReadOptions = { newest: 24 };
+export type ThreadReadOptions = { newest: 24 } | { refresh: NonNullable<ThreadModel['thread']['message_window']> };
+
+function threadQuery(base: Snapshot | undefined, options?: ThreadReadOptions): string {
+  if (base) return 'known_messages=' + encodeURIComponent(base.stamp);
+  if (!options) return '';
+  if ('newest' in options) return options.newest === 24 ? 'newest=24' : '';
+  // A peer without gap support will return full history. Never ask for a moving suffix here.
+  return options.refresh.gap ? 'known_gap=' + encodeURIComponent(options.refresh.gap) : '';
+}
 
 type Read = ThreadModel & {
   message_stamp?: string;
@@ -35,7 +43,7 @@ export function createThreadReader() {
     // A cold ?machines=1 lookup must learn the thread's owner before asking for patches.
     const base = recent.get(path);
     // A warm base already gives us the entire history for the cost of a patch.
-    const query = base ? 'known_messages=' + encodeURIComponent(base.stamp) : options?.newest === 24 ? 'newest=24' : '';
+    const query = threadQuery(base, options);
     const read = await get(query ? path + (path.includes('?') ? '&' : '?') + query : path);
     const { message_stamp, message_patch, ...model } = read;
     if (model.thread.message_window) return model;

@@ -7,7 +7,7 @@ import type { ThreadModel } from "@plannotator/core/inbox-wire-models";
  * always safe, including when something arrived after the list was drawn.
  * The pane opts in only for a plain coordinator open without a landing target.
  */
-export function firstThreadWindow(read: ThreadModel): InboxThread | null {
+export function firstThreadWindow(read: ThreadModel, previousGap: string | null = null): InboxThread | null {
   const { thread, row } = read;
   const { messages } = thread;
   const total = messages.length;
@@ -38,7 +38,11 @@ export function firstThreadWindow(read: ThreadModel): InboxThread | null {
     if (m.launch || m.coordinator_note?.kind === "switch") return null;
     if (m.questions?.some((q) => q.state === "open" || q.state === "picked" || (q.sent_reply_id && ids.has(q.sent_reply_id)))) return null;
   }
-  const slice = { ...thread, messages: kept, message_window: { start, total } };
+  // No state to evict. A refresh may leave out the exact same IDs in the
+  // same order, under the same root and up to the same first kept message.
+  const gap = Bun.SHA256.hash(JSON.stringify([read.serverSession, messages.slice(0, start + 1).map((m) => m.id)]), "hex");
+  if (previousGap !== null && previousGap !== gap) return null;
+  const slice = { ...thread, messages: kept, message_window: { start, total, gap } };
   if (lookBoundary(slice) !== boundary || lastNonNote(kept) !== lastNonNote(messages)) return null;
   if (inboxWordsMessage(messages, () => false) !== inboxWordsMessage(kept, () => false)) return null;
   return slice;

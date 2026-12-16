@@ -146,9 +146,13 @@ describe("the device door's answers compressed, read through a linked machine's 
       const machine = cold.headers.get("X-Plannotator-Thread-Owner");
       expect(machine).toBeTruthy();
       const part = (await cold.json()) as Json;
-      expect(part.thread.message_window).toEqual({ start: 26, total: 50 });
+      expect(part.thread.message_window).toMatchObject({ start: 26, total: 50 });
       expect(part.message_stamp).toBeUndefined();
       const path = `${at(viewer)}/api/inbox/m/${machine}/threads/${id}`;
+      const refresh = path + "?known_gap=" + part.thread.message_window.gap;
+      const same = (await (await fetch(refresh)).json()) as Json;
+      expect(same.thread.message_window).toEqual(part.thread.message_window);
+      expect(same.thread.messages).toHaveLength(25);
       const full = (await (await fetch(path)).json()) as Json;
       expect(full.thread.messages).toHaveLength(50);
       expect(full.thread.message_window).toBeUndefined();
@@ -157,6 +161,10 @@ describe("the device door's answers compressed, read through a linked machine's 
       const unread = (await (await fetch(path + "?newest=24")).json()) as Json;
       expect(unread.thread.messages).toHaveLength(51);
       expect(unread.thread.messages.at(-1).id).toBe(latest.id);
+      owner.store.markSeen(id);
+      const shifted = (await (await fetch(refresh)).json()) as Json;
+      expect(shifted.thread.messages).toHaveLength(51);
+      expect(shifted.thread.message_window).toBeUndefined();
     }
   }, 30_000);
 });
