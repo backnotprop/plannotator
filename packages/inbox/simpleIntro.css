@@ -12,7 +12,7 @@ dialog.ib-dlg.ib-sx { width: min(800px, calc(100vw - 32px)); }
 .ib-sx-pic { --s: 0.66; position: relative; display: block; height: 210px; overflow: hidden; border-radius: 10px; background: var(--background); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 85%, transparent); }
 .ib-sx-frame { position: absolute; left: 0; top: 0; display: flex; width: calc(100% / var(--s)); height: calc(100% / var(--s)); transform: scale(var(--s)); transform-origin: 0 0; text-align: left; pointer-events: none; animation: ib-sx-swap 220ms ease-out; }
 @keyframes ib-sx-swap { from { opacity: 0.35; } }
-@media (prefers-reduced-motion: reduce) { .ib-sx-frame { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .ib-sx-frame, .ib-sx-pbar { animation: none; } .ib-sx-pick .ib-sx-pic, .ib-sx-dot, .ib-sx-f { transition: none; } }
 .ib-sx-frame::after { content: ""; position: absolute; inset: auto 0 0; height: 22%; background: linear-gradient(to bottom, transparent, var(--background)); }
 .ib-sx .ib-sx-frame .ib-listcol.ib-lo-list { position: relative; inset: auto; visibility: visible; flex: 1; width: auto; height: 100%; border-right: 0; background: var(--background); }
 .ib-sx-frame .ib-lbody { overflow: hidden; padding-top: 4px; }
@@ -41,7 +41,8 @@ dialog.ib-dlg.ib-sx { width: min(800px, calc(100vw - 32px)); }
 .ib-sx-pick:focus-visible, .ib-sx-f:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
 
 /* Simple list's filters, under its picture: the funnel's names and icons, live counts; pointing at one shows it. */
-.ib-sx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0; width: calc(50% - 9px); margin-top: 6px; padding-left: 12px; color: var(--muted-foreground); }
+/* Its first icon lines up with the words above it (`.ib-sx-oline`, 21 px in), past the filter's own 4 px. */
+.ib-sx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0; width: calc(50% - 9px); margin-top: 6px; padding-left: 17px; color: var(--muted-foreground); }
 .ib-sx-filters[data-col="2"] { margin-left: auto; }
 .ib-sx-f { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--ib-fs-12, 12px); white-space: nowrap; cursor: default; transition: color 140ms ease; }
 .ib-sx-f .ib-sx-n { font-variant-numeric: tabular-nums; opacity: 0.8; }
@@ -56,8 +57,10 @@ dialog.ib-dlg.ib-sx { width: min(800px, calc(100vw - 32px)); }
   .ib-sx-phone .ib-sx-row { gap: 12px; }
   .ib-sx-phone .ib-sx-pic { --s: 0.5; height: 150px; }
   .ib-sx-phone .ib-sx-pick .ib-sx-oname { flex-wrap: wrap; row-gap: 2px; white-space: nowrap; }
-  .ib-sx-phone .ib-sx-filters { width: auto; margin: 8px 0 0; padding-left: 0; flex-wrap: nowrap; }
-  .ib-sx-phone .ib-sx-filters[data-col="2"] { justify-content: flex-end; }
+  /* A phone: Simple list first, the line starts under its words; second, the line is wider than the column, so it ends
+     where the picture ends. */
+  .ib-sx-phone .ib-sx-filters { width: auto; margin: 8px 0 0; padding-left: 17px; flex-wrap: nowrap; }
+  .ib-sx-phone .ib-sx-filters[data-col="2"] { justify-content: flex-end; padding-left: 0; margin-right: -4px; }
   .ib-sx-phone .ib-sx-f { min-height: 36px; padding: 0 4px; }
 }
 

@@ -576,7 +576,9 @@ describe("Simple list's dialogs: each once per Inbox, never two on one day", () 
   const quiet = { inboxBoard: false, inboxSteps: false, inboxBro: false, inboxCodeReview: false };
 
   test('"A lot of threads?" comes to someone who saw "Try Simple list?", once, on a later day; the plain one never after it', async () => {
-    const w = await world({ simpleIntro: "open", threads: 101, config: { ...quiet, inboxReveals: { smart_suggest: { shownAt: twoDaysAgo() } } } });
+    // The store's total is no gate (the page counts the open threads), and an arming 20 days old has not retired it.
+    const armed = { waitingSince: { deep_inbox: new Date(Date.now() - 20 * DAY).toISOString() } };
+    const w = await world({ simpleIntro: "open", threads: 5, config: { ...quiet, inboxReveals: { smart_suggest: { shownAt: twoDaysAgo() }, ...armed } } });
     expect((await w.settings()).reveal.ahead).toContain("deep_inbox");
     expect((await w.claim("deep_inbox", "deep-key-1")).show).toBe(true);
     // Spent: another page, tab or computer never gets it again.

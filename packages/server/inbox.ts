@@ -4043,8 +4043,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /**
    * The Inbox's start view (packages/inbox/simpleIntro.ts), stamped once, the first time this version runs: Simple list
    * for an Inbox never used before, Smart groups for one already in use. Every browser and phone of it reads the same.
+   * A release build writes it, as the other start-time stamps here; a dev build writes nothing at start and reads it
+   * from this start (`listStart`).
    */
-  if (loadConfig().inboxListStart === undefined) saveConfig({ inboxListStart: usedBefore ? "grouped" : "list" });
+  if (normalizeStableVersion(version) !== null && loadConfig().inboxListStart === undefined) saveConfig({ inboxListStart: usedBefore ? "grouped" : "list" });
+  const listStart = (): "list" | "grouped" => loadConfig().inboxListStart ?? (usedBefore ? "grouped" : "list");
   if (normalizeStableVersion(version) !== null && loadConfig().inboxReveals?.tab_icon === undefined && !isFaviconStyle(loadConfig().favicon)) {
     const at = new Date().toISOString();
     saveConfig({ inboxReveals: { ...loadConfig().inboxReveals, tab_icon: usedBefore ? { dueAt: at } : { freshAt: at } } });
@@ -5001,7 +5004,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       setup: reviewOnly.words().notes && revealLineFree("setup", state, now),
       line: snoozeIntroRelease,
       // The view a browser that picked none draws (`inboxListStart`; packages/inbox/listView.ts).
-      list_start: loadConfig().inboxListStart ?? "grouped",
+      list_start: listStart(),
       // How long until a date can change the line (reveals.ts `revealAgainAt`: the gap's end, a Not now's, a tenure),
       // null when none can: a page left loaded asks again once, then, and keeps no other timer for the line.
       // With `next` and the `ahead` offers waiting from this read on (`revealNow` has just kept them), so the end of

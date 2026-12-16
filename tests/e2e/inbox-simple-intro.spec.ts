@@ -47,7 +47,7 @@ function compileReleaseBinary(): string {
   return out;
 }
 
-function template(mode: 'new' | 'deep') {
+function template(mode: 'new' | 'deep' | 'huge') {
   if (templates[mode]) return templates[mode]!;
   const dir = join(scratch, `tpl-${mode}`);
   mkdirSync(join(dir, 'data'), { recursive: true });
@@ -99,7 +99,7 @@ const yesterday = () => new Date(Date.now() - DAY - 3600_000).toISOString();
 /** The deep Inbox: the plain suggestion seen yesterday, so the deep one is what is left. */
 const DEEP_REVEALS = () => ({ smart_suggest: { shownAt: yesterday() }, lastShownAt: yesterday(), dayShownAt: yesterday() });
 
-async function world(mode: 'new' | 'deep', start: 'list' | 'grouped', reveals: Record<string, unknown> = {}) {
+async function world(mode: 'new' | 'deep' | 'huge', start: 'list' | 'grouped', reveals: Record<string, unknown> = {}) {
   const tpl = template(mode);
   const root = join(scratch, `w${++worlds}`);
   cpSync(tpl.dir, root, { recursive: true });
@@ -112,7 +112,7 @@ async function world(mode: 'new' | 'deep', start: 'list' | 'grouped', reveals: R
   return { url: started.stdout.trim(), ids: tpl.ids, root };
 }
 
-type Opts = { phone?: boolean; view?: string; video?: string };
+type Opts = { phone?: boolean; view?: string; video?: string; realClock?: boolean };
 async function open(browser: Browser, url: string, o: Opts = {}) {
   const viewport = o.phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
   const ctx = await browser.newContext({
@@ -125,11 +125,11 @@ async function open(browser: Browser, url: string, o: Opts = {}) {
   // The e2e fixture picks Smart groups for a browser with no view cookie: "none" is a browser that picked nothing.
   const cookies = [{ name: 'plannotator-inbox-sidebar-open', value: 'false' }, { name: 'plannotator-inbox-list-view', value: o.view ?? 'none' }];
   await ctx.addCookies(cookies.map((c) => ({ ...c, url: new URL(url).origin })));
-  await ctx.clock.install();
+  if (!o.realClock) await ctx.clock.install();
   const page = await ctx.newPage();
   await page.goto(url);
   await expect(page.locator('.ib-lbody [data-thread-id]').first()).toBeVisible({ timeout: 30_000 });
-  await page.clock.fastForward(5_000);
+  if (!o.realClock) await page.clock.fastForward(5_000);
   return page;
 }
 
@@ -370,4 +370,52 @@ test('pictures and the film (PLANNOTATOR_SIMPLE_INTRO_SHOTS)', async ({ browser,
   const video = page.video()!;
   await page.context().close();
   writeFileSync(join(SHOTS, 'film.json'), JSON.stringify({ file: await video.path(), dialogAt: shownAt }));
+});
+
+/**
+ * The deep dialog's cost with a big list (PLANNOTATOR_SIMPLE_INTRO_PERF, Chromium): on the page's real clock, the long
+ * task that mounts the dialog and the frames dropped while it opens and tours its filters, for 130 and 3,000 threads.
+ * The long task holds the whole open (the previews included), so it bounds what the previews add. Printed as JSON.
+ */
+test('the deep dialog with 3,000 threads: time to open, dropped frames (PLANNOTATOR_SIMPLE_INTRO_PERF)', async ({ browser, browserName }) => {
+  test.skip(browserName !== 'chromium' || !process.env.PLANNOTATOR_SIMPLE_INTRO_PERF, 'measured only on request, in Chromium');
+  test.setTimeout(900_000);
+  for (const mode of ['deep', 'huge'] as const) {
+    const w = await world(mode, 'grouped', DEEP_REVEALS());
+    const page = await open(browser, w.url, { realClock: true });
+    await page.evaluate(() => {
+      const g = window as unknown as { __sx: { long: number[][]; frames: number[][]; openedAt: number } };
+      g.__sx = { long: [], frames: [], openedAt: 0 };
+      new PerformanceObserver((list) => {
+        for (const e of list.getEntries()) g.__sx.long.push([e.startTime, e.duration]);
+      }).observe({ type: 'longtask', buffered: true });
+      let last = performance.now();
+      const tick = (t: number) => {
+        g.__sx.frames.push([last, t - last]);
+        last = t;
+        requestAnimationFrame(tick);
+      };
+      requestAnimationFrame(tick);
+      new MutationObserver(() => {
+        if (!g.__sx.openedAt && document.querySelector('[data-dialog="deep-inbox"]')) g.__sx.openedAt = performance.now();
+      }).observe(document.body, { childList: true, subtree: true });
+    });
+    await page.waitForTimeout(62_000);
+    await page.locator('.ib-lbody [data-thread-id]').nth(3).click();
+    await expect(page.locator('section.ib-pane')).toBeVisible();
+    await page.waitForTimeout(3_000);
+    await page.locator('button[aria-label="Close the thread"]').first().click();
+    await expect(page.locator(DEEP)).toBeVisible({ timeout: 90_000 });
+    // The tour at rest (about 8 s), then still.
+    await page.waitForTimeout(10_000);
+    const m = await page.evaluate(() => {
+      const g = (window as unknown as { __sx: { long: number[][]; frames: number[][]; openedAt: number } }).__sx;
+      const at = g.openedAt;
+      const open = g.long.filter(([s, d]) => s <= at + 1 && s + d >= at - 1).map(([, d]) => Math.round(d));
+      const after = g.frames.filter(([s]) => s >= at - 50 && s <= at + 10_000);
+      return { rows: document.querySelectorAll('.ib-lbody [data-thread-id]').length, openLongTaskMs: open, longTasksAfterOpen: g.long.filter(([s]) => s >= at - 50 && s <= at + 10_000).map(([, d]) => Math.round(d)), frames: after.length, droppedOver33ms: after.filter(([, d]) => d > 33.4).length, worstFrameMs: Math.round(Math.max(0, ...after.map(([, d]) => d))) };
+    });
+    console.log(`SIMPLE_INTRO_PERF ${mode} ${JSON.stringify(m)}`);
+    await page.context().close();
+  }
 });

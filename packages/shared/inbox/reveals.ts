@@ -76,6 +76,8 @@ export interface RevealEntry {
    * the view choice, whose "who" (the view in use, a cookie of each browser) only the page can see. Only for `offer`.
    */
   ahead?: boolean;
+  /** An offer that never retires (`revealRetired`): it waits for its moment however long that takes ("A lot of threads?"). */
+  waits?: boolean;
   /** First use must be on an earlier local calendar day (`revealDay`): from the second day of use. */
   laterDay?: boolean;
   /**
@@ -202,9 +204,10 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // Simple list?" (`smart_suggest`) for someone on Smart groups. `ahead`: only the page sees the browser's view.
   { id: "simple_intro", kind: "offer", tenureMs: 0, minThreads: 3, ahead: true, enabled: true },
   { id: "smart_suggest", kind: "offer", tenureMs: 0, minThreads: 5, ahead: true, enabled: true },
-  // "A lot of threads?" (`deep_inbox`): over 100 open threads on Smart groups (the page counts them; the store's threads
-  // are its first need), also after `smart_suggest`, never on the day of another of these (packages/server/inbox.ts).
-  { id: "deep_inbox", kind: "offer", tenureMs: 0, minThreads: 101, ahead: true, enabled: true },
+  // "A lot of threads?" (`deep_inbox`): over 100 open threads on Smart groups, as the list shows them (the page counts
+  // them, a linked computer's too; the store's total holds archived ones, so no `minThreads`), whenever that comes:
+  // `waits`, it never retires. Also after `smart_suggest`, never on the day of another of these (packages/server/inbox.ts).
+  { id: "deep_inbox", kind: "offer", tenureMs: 0, minThreads: 0, ahead: true, waits: true, enabled: true },
   // 4. "Choose how your list looks", "Rows" (approval "inbox-rows-dialog"; q-2c590791: "It's when they have more
   // threads, that's the point"): due for everyone, fresh installs too, once the machine holds five threads.
   { id: "list_intro", kind: "update", tenureMs: 0, minThreads: 5, enabled: true },
@@ -388,8 +391,8 @@ export function revealLineFree(kind: "setup" | "spaced", state: RevealState, now
 }
 
 /** The offer has been next so long without its moment that it retires. An update-day dialog never retires. */
-export function revealRetired(entry: Pick<RevealEntry, "id" | "kind">, state: Pick<RevealState, "waitingSince">, now: Date): boolean {
-  if (entry.kind !== "offer") return false;
+export function revealRetired(entry: Pick<RevealEntry, "id" | "kind" | "waits">, state: Pick<RevealState, "waitingSince">, now: Date): boolean {
+  if (entry.kind !== "offer" || entry.waits) return false;
   const since = time(state.waitingSince?.[entry.id]);
   return since !== null && now.getTime() - since >= REVEAL_RETIRE_MS;
 }
@@ -490,7 +493,8 @@ export function revealMayClaim(id: RevealId, state: RevealState, now: Date, tabl
       (asideToday === null || revealDay(asideToday) !== revealDay(now.getTime())) &&
       !table.some((other) => other.aside && other.id !== entry.id && other.enabled && state.open[other.id] === true) &&
       !revealFresh(state, now, table) &&
-      revealAhead(state, now, table).length === 0
+      // An offer that `waits` stands ahead for good (only the page sees its moment): it does not keep the tip away.
+      revealAhead(state, now, table).every((id) => table.find((other) => other.id === id)?.waits)
     );
   }
   return revealNext(state, now, table) === id || revealAhead(state, now, table).includes(id);
@@ -537,7 +541,7 @@ export function revealAgainAt(state: RevealState, now: Date, table: readonly Rev
       }
     }
     after(state.waitingSince?.[entry.id], REVEAL_PATIENCE_MS);
-    if (entry.kind === "offer") after(state.waitingSince?.[entry.id], REVEAL_RETIRE_MS);
+    if (entry.kind === "offer" && !entry.waits) after(state.waitingSince?.[entry.id], REVEAL_RETIRE_MS);
   }
   const ahead = moments.filter((at): at is number => at !== null && at > now.getTime());
   return ahead.length === 0 ? null : Math.min(...ahead);

@@ -35,6 +35,13 @@ describe("Simple list's dialogs: who", () => {
     expect(openThreadCount(sections)).toBe(100);
   });
 
+  test('A lot of threads?: 3,000 archived and 20 open never get it; 101 open, a linked computer\'s rows among them, do', () => {
+    const archived = section('quiet', 3000, { resolved_at: '2026-12-01T00:00:00Z' });
+    expect(simpleIntroFor('deep_inbox', 'grouped', null, 'grouped', openThreadCount([section('waiting', 20), archived]))).toBe(false);
+    const far = section('new', 41, { machine: 'ibx_other' } as Partial<InboxListRow>);
+    expect(simpleIntroFor('deep_inbox', 'grouped', null, 'grouped', openThreadCount([section('waiting', 60), far, archived]))).toBe(true);
+  });
+
   test('a preview holds what its view shows: Not seen only the unseen, Last sent only threads the person wrote in, newest sent first', () => {
     const sections = [{ id: 'new', label: 'New', threads: [row('a', { unread: true }), row('b', { last_sent: { at: '2026-12-10T00:00:00Z', text: 'x' } } as Partial<InboxListRow>), row('c', { last_sent: { at: '2026-12-12T00:00:00Z', text: 'y' } } as Partial<InboxListRow>)] }, section('snoozed', 2, { unread: true })] as unknown as InboxListSection[];
     expect(previewRows(sections, 'notSeen', Date.now()).flat!.map((r) => r.row.thread_id)).toEqual(['a']);

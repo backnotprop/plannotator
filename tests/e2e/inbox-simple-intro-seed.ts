@@ -1,8 +1,9 @@
 /**
  * The event log of an Inbox for tests/e2e/inbox-simple-intro.spec.ts (run with bun, before the Inbox starts):
- *   bun tests/e2e/inbox-simple-intro-seed.ts <data dir> <projects dir> new|deep
+ *   bun tests/e2e/inbox-simple-intro-seed.ts <data dir> <projects dir> new|deep|huge
  * "new": ten threads over a few hours, a plan, a permission, a stopped question. "deep": 130 threads over six days in
  * three projects, long titles, pull requests on many, about four in ten never looked at, some the person wrote in.
+ * "huge": the same, 3,000 threads (the dialog's cost with a big list).
  * Prints the ids the spec reads as JSON.
  */
 import { mkdirSync } from 'node:fs';
@@ -12,9 +13,10 @@ import { inboxPermissionQuestion } from '../../packages/core/inbox-permission';
 import { parseInboxThreadPullRef, type InboxThreadPullRef } from '../../packages/core/inbox-types';
 
 const [dataDir, src, mode] = process.argv.slice(2) as [string, string, string];
-if (!dataDir || !src || (mode !== 'new' && mode !== 'deep')) throw new Error('usage: inbox-simple-intro-seed.ts <data dir> <projects dir> new|deep');
-let at = Date.now() - (mode === 'deep' ? 6 : 1) * 24 * 60 * 60 * 1000;
-const step = mode === 'deep' ? 15 * 60_000 : 9 * 60_000;
+if (!dataDir || !src || (mode !== 'new' && mode !== 'deep' && mode !== 'huge')) throw new Error('usage: inbox-simple-intro-seed.ts <data dir> <projects dir> new|deep|huge');
+const THREADS = mode === 'huge' ? 3000 : 130;
+let at = Date.now() - (mode === 'new' ? 1 : 6) * 24 * 60 * 60 * 1000;
+const step = mode === 'new' ? 9 * 60_000 : mode === 'deep' ? 15 * 60_000 : 2 * 60_000;
 const store = InboxStore.open(dataDir, { now: () => new Date((at += step)) });
 const projects = new Map<string, string>();
 const project = (name: string) => {
@@ -77,7 +79,7 @@ if (mode === 'new') {
     'Ada Novak asked whether the staging certificate can rotate before Monday',
     'Answered the lint warnings the new rule set raised in the docs site',
   ];
-  for (let i = 0; i < 130; i++) {
+  for (let i = 0; i < THREADS; i++) {
     const kind: Kind = i % 11 === 3 ? 'question' : 'plain';
     const pulls = i % 3 === 0 ? [300 + i] : i % 5 === 1 ? [300 + i, 301 + i] : [];
     send(P[i % 3]!, H[i % 2]!, S[i % S.length]!, kind, i % 10 < 6, i % 9 === 0 ? 'Thanks, looks good. Ship it after the batch.' : undefined, pulls);

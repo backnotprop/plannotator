@@ -9,7 +9,7 @@
  * only switches the view. At rest the picture goes through them once, slowly, then stands still (never under reduced
  * motion). One main button and one quiet one. Escape and a click outside change nothing. No keyboard shortcut.
  */
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
 import { Icon } from '../icons';
 import { readListLook } from '../listLook';
 import { chosenListView, EXPERIMENTAL_MARK, setListStart, type ListView } from '../listView';
@@ -19,6 +19,7 @@ import { prefersReducedMotion } from '../settle';
 import { introShown, noteIntroShown, openThreadCount, previewRows, simpleIntroFor, type ListStart, type PreviewKind, type PreviewRows, type SimpleIntroId } from '../simpleIntro';
 import type { InboxListSection } from '@plannotator/core/inbox-types';
 import type { ListFilterSource } from './ListFilter';
+import { pageHeading } from './CodeReviewOffer';
 import { PreviewList } from './ListLookIntro';
 import { Modal } from './Updates';
 import '../simpleIntro.css';
@@ -115,16 +116,26 @@ export function SimpleIntroDialog(props: DialogProps) {
   const order = kind === 'first' ? (['list', 'grouped'] as const) : (['grouped', 'list'] as const);
   const listColumn = order.indexOf('list') + 1;
   const hover = (key: ListViewKey | null) => (event: PointerEvent) => event.pointerType === 'mouse' && show(key);
+  // The two views are one tab stop, the arrow keys moving the pick between them, as a radio group's do.
+  const row = useRef<HTMLDivElement>(null);
+  const arrow = (event: KeyboardEvent) => {
+    const step = event.key === 'ArrowRight' || event.key === 'ArrowDown' ? 1 : event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 0;
+    if (step === 0) return;
+    event.preventDefault();
+    const next = order[(order.indexOf(pick) + step + order.length) % order.length]!;
+    setPick(next);
+    row.current?.querySelector<HTMLElement>(`[data-simple-intro-view="${next}"]`)?.focus();
+  };
   return (
-    <Modal labelledBy={`${id}-title`} describedBy={`${id}-line`} testId={kind === 'deep' ? 'deep-inbox' : 'simple-intro'} onClose={props.onClose} ownKeys initialFocus={`#${id}-title`} className={`ib-sx ib-sx-k-${kind}${phone ? ' ib-sx-phone' : ''}`}>
+    <Modal labelledBy={`${id}-title`} describedBy={`${id}-line`} testId={kind === 'deep' ? 'deep-inbox' : 'simple-intro'} onClose={props.onClose} ownKeys initialFocus={`#${id}-title`} fallbackFocus={pageHeading} className={`ib-sx ib-sx-k-${kind}${phone ? ' ib-sx-phone' : ''}`}>
       <div className="ib-sx-head">
         <h2 id={`${id}-title`} tabIndex={-1}>{words.title}</h2>
         <p id={`${id}-line`}>{words.line}</p>
       </div>
       <div className="ib-sx-pics">
-        <div className="ib-sx-row" role="radiogroup" aria-labelledby={`${id}-title`}>
+        <div className="ib-sx-row" role="radiogroup" aria-labelledby={`${id}-title`} ref={row} onKeyDown={arrow}>
           {order.map((view) => (
-            <button key={view} type="button" role="radio" aria-checked={pick === view} className="ib-sx-pick" data-on={pick === view ? '' : undefined} onClick={() => setPick(view)} data-simple-intro-view={view}>
+            <button key={view} type="button" role="radio" aria-checked={pick === view} tabIndex={pick === view ? 0 : -1} className="ib-sx-pick" data-on={pick === view ? '' : undefined} onClick={() => setPick(view)} data-simple-intro-view={view}>
               {view === 'list' ? <Live rows={rowsOf(peek ?? 'simple')} names={names} shown={peek ?? 'all'} /> : <Live rows={rowsOf('smart')} names={names} shown="smart" />}
               <span className="ib-sx-oname">
                 <span className="ib-sx-dot" aria-hidden="true" />

@@ -245,7 +245,10 @@ test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows
   await quiet.click();
   await openMenu(page);
   const radios = page.locator('[data-tidy-menu-popup] [role="menuitemradio"]');
-  await expect(radios).toHaveText(['Smart groups', 'Simple list', 'Agents']);
+  await expect(radios.locator('.ib-pmi-l')).toHaveText(['Smart groups', 'Simple list', 'Agents']);
+  // Smart groups carries the Experimental tag, the other two none.
+  await expect(radios.nth(0).locator('[data-list-view-experimental]')).toHaveText('Experimental');
+  await expect(page.locator('[data-tidy-menu-popup] [data-list-view-experimental]')).toHaveCount(1);
   await expect(radios.nth(0)).toHaveAttribute('aria-checked', 'true');
   await page.mouse.move(1300, 400);
   await page.waitForTimeout(200);
