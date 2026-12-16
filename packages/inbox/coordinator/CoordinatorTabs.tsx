@@ -3,6 +3,7 @@ import { RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { ThreadSlotHost } from '../thread/slotHost';
+import { startTransition, useOptimistic } from 'react';
 import { tabDetails } from '../similarNames';
 import { titleOf } from '../components/rowParts';
 import { Arrows12, ArrowsContract12, Pierre } from '@plannotator/ui/components/space/pierre';
@@ -191,14 +192,21 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     const line = lines.byId.get(key);
     return line ? [{ id: key, name: titleOf(line.row), project: line.row.project?.name }] : [];
   }));
-  const active = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
+  const selectedTab = chatOpen ? `${FILE}chat` : id && fileOf ? `${FILE}${id}` : (id ?? THREADS);
+  const [active, select] = useOptimistic(selectedTab);
   const openTab = (key: string) => {
     if (key === THREADS) {
       // Return from the Asks section in one press. Returning from a worker tab keeps the list's place.
       if (active === THREADS) dock.current?.querySelector('.ib-co-scroll')?.scrollTo?.({ top: 0 });
       return show(null);
     }
-    if (key === `${FILE}chat`) return chatFile?.show();
+    if (key === `${FILE}chat`) {
+      // Select the tab first. Revealing a large document may take a layout pass.
+      return startTransition(() => {
+        select(key);
+        chatFile?.show();
+      });
+    }
     if (key.startsWith(FILE)) {
       const owner = key.slice(FILE.length);
       const file = workerFiles.get(owner);
