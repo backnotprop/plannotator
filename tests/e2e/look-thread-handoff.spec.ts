@@ -86,8 +86,8 @@ async function openThread(page: Page): Promise<void> {
   await expect(pane.locator('h2.ib-subject')).toBeVisible();
   if (page.viewportSize()!.width > 900) {
     await collapseSidebar(page);
-    const toggle = page.getByRole('button', { name: 'Toggle Sidebar' }).first();
-    if ((await pane.boundingBox())!.x > 100 && (await toggle.isVisible())) await toggle.click();
+    const hide = page.getByRole('button', { name: 'Hide', exact: true }).first();
+    if (await hide.isVisible().catch(() => false)) await hide.click().catch(() => {});
     await page.waitForTimeout(500);
     await page.mouse.move(W.width / 2, W.height / 2);
   }
@@ -167,7 +167,8 @@ test.beforeAll(async () => {
   });
   await new Promise((r) => setTimeout(r, 1500));
   for (const end of ends) end();
-  await new Promise((r) => setTimeout(r, 2500));
+  // A session reads ended 30 s after its last poll (INBOX_SESSION_LIVE_MS).
+  await new Promise((r) => setTimeout(r, 34_000));
   // Every live session polled once.
   for (let i = 0; i < 100; i += 1) {
     const res = (await (await fetch(`${url}/api/inbox/threads/${threadId}/taggable`)).json()) as { sessions: { session: string }[] };
