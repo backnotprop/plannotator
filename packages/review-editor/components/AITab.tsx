@@ -184,38 +184,41 @@ export const AITab: React.FC<AITabProps> = ({
 
   // Follow the latest answer as it streams: while its end is in view, a
   // growing answer keeps it there. Scrolling up away from its end releases
-  // that; scrolling back to it, or asking a new question, takes it up again.
-  // The follow is instant, as in ChatTranscript: a smooth one's own scroll
-  // events would read as the reader scrolling away.
+  // that; scrolling back down to it, or asking a new question, takes it up
+  // again. The follow is instant and only ever scrolls down, so its own
+  // scroll events cannot read as the reader leaving.
   const latestMessage = messages[messages.length - 1];
   const latestResponseText = latestMessage?.response.text ?? '';
   const latestId = latestMessage?.question.id;
   const followingRef = useRef(true);
   const followedIdRef = useRef(latestId);
+  const lastScrollTopRef = useRef(0);
   const latestBlock = () =>
     latestId === undefined ? null : scrollRef.current?.querySelector(`[data-question-id="${CSS.escape(latestId)}"]`) ?? null;
   // How far the latest answer's end is below the transcript's visible bottom.
   const endBelow = (block: Element, pane: Element) => block.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
-  const lastScrollTopRef = useRef(0);
   const handleTranscriptScroll = (event: React.UIEvent<HTMLElement>) => {
     const pane = event.currentTarget;
-    const down = pane.scrollTop > lastScrollTopRef.current;
+    const up = pane.scrollTop < lastScrollTopRef.current;
     lastScrollTopRef.current = pane.scrollTop;
     const block = latestBlock();
-    // At its end: within a line, or a few on the way down (the answer grows
-    // while an animated scroll is under way, so it can land a little short).
-    if (block) followingRef.current = endBelow(block, pane) < (down ? 80 : 24);
+    // Up: released as soon as the end leaves the view. Down: taken up again
+    // within a few lines of it, as an animated scroll lands a little short of
+    // a growing answer.
+    if (block) followingRef.current = up ? endBelow(block, pane) <= 0 : endBelow(block, pane) < 80;
   };
   useEffect(() => {
     const block = latestBlock();
     const pane = scrollRef.current?.parentElement;
     if (!block || !pane) return;
-    if (latestId !== followedIdRef.current) {
+    const isNew = latestId !== followedIdRef.current;
+    if (isNew) {
       followedIdRef.current = latestId;
       followingRef.current = true;
+    }
+    if (isNew || (followingRef.current && endBelow(block, pane) > 0)) {
       block.scrollIntoView({ block: 'end' });
-    } else if (followingRef.current && endBelow(block, pane) > 0) {
-      block.scrollIntoView({ block: 'end' });
+      lastScrollTopRef.current = pane.scrollTop;
     }
   }, [latestId, latestResponseText, messages.length]);
 

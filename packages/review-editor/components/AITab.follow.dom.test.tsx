@@ -56,6 +56,7 @@ function scrollTo(scrollTop: number): void {
   top = scrollTop;
   const block = [...host!.querySelectorAll<HTMLElement>('[data-question-id]')].at(-1)!;
   const pane = block.closest<HTMLElement>('[style*="overflow"]')!;
+  Object.defineProperty(pane, 'scrollTop', { value: top, configurable: true });
   pane.getBoundingClientRect = () => ({ top: 0, bottom: 300 }) as DOMRect;
   block.getBoundingClientRect = () => ({ top: 0, bottom: end - top }) as DOMRect;
   act(() => { pane.dispatchEvent(new Event('scroll')); });
