@@ -1886,14 +1886,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       waiting.current = [...waiting.current, draft];
     };
     if (kind === 'spreadsheet') {
-      const sheet = sheetRef.current;
-      if (!sheet) {
-        reopenNext.current = draft;
-        return;
-      }
+      if (!sheetRef.current) return void (reopenNext.current = draft);
       trackReopen(draft, popoverShown);
-      sheet.reopenComment(annotation, missing);
-      return;
+      return void sheetRef.current.reopenComment(annotation, missing);
     }
     if (!view) return;
     const range = isCode ? codeRangeOf(annotation) : null;
@@ -2562,22 +2557,9 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
             />
           )}
           {workbook.bytes && !workbook.refusal && (
-            <SheetAttachmentView
-              ref={sheetRef}
-              bytes={workbook.bytes}
-              annotations={annotations}
-              selectedId={selectedId}
-              onSelect={setSelectedId}
-              onAdd={save}
-              onRestoreReport={reportUnanchored}
-              readOnly={props.readOnly}
-              onRefused={workbook.refuse}
-              mentionSource={props.mentionSource}
-              allowImages={pictures}
-              draftScope={`${attachment.id}:${draftVersion}`}
-              // Drawn: a comment kept as the file closed opens on its cells again.
-              onReady={() => reopenInViewerRef.current()}
-            />
+            // `onReady`: drawn, so a comment kept as the file closed opens on its cells again.
+            <SheetAttachmentView ref={sheetRef} bytes={workbook.bytes} annotations={annotations} selectedId={selectedId} onSelect={setSelectedId} onAdd={save} onRestoreReport={reportUnanchored}
+              readOnly={props.readOnly} onRefused={workbook.refuse} mentionSource={props.mentionSource} allowImages={pictures} draftScope={`${attachment.id}:${draftVersion}`} onReady={() => reopenInViewerRef.current()} />
           )}
           {isDownload && <DownloadCard attachment={attachment} pdf={kind === 'pdf'} tooLarge={tooLarge} sheetRefusal={workbook.refusal} href={source.writes ? source.downloadUrl(attachment, effectiveVersion) : null} />}
           {view && isCode && (
