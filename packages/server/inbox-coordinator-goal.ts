@@ -9,7 +9,7 @@ import { inboxThreadPullRefOfKey, inboxThreadPullText, type InboxThreadPullState
 import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorAskLink, InboxCoordinatorAskPicture } from "@plannotator/shared/inbox/coordinator-types";
 import { cleanLine } from "@plannotator/shared/inbox/coordinator-fields";
 import { GOAL_LINKS_MAX, GOAL_NOW_MAX, GOAL_PICTURE_NAME_MAX, GOAL_PICTURES_MAX, GOAL_QUOTE_MAX, goalLinkKey, goalLinkRef, goalOwnThreads, goalShowRefs, isPullNumber, isQuoteOf } from "@plannotator/shared/inbox/coordinator-goal-links";
-import { InboxError } from "@plannotator/shared/inbox/store";
+import { InboxError } from "@plannotator/shared/inbox/schema";
 
 export interface GoalReads {
   thread: (threadId: string) => InboxThread | null;

@@ -264,7 +264,7 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
             Threads this coordinator starts or takes on show here.
           </p>
         )}
-        {review && !search && !selectedPlace && (review.groups.waiting.length + review.groups.fresh.length > 0) &&
+        {review && !selectedPlace && (review.groups.waiting.length + review.groups.fresh.length > 0) &&
           <section className="ib-co-group" aria-label="Review" data-co-group-of="review">
             <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" onClick={() => review.show(true, 'wall')}>
               Review <span className="ib-co-n">{review.groups.waiting.length + review.groups.fresh.length}</span>

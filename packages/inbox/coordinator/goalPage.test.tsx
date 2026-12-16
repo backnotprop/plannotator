@@ -56,7 +56,7 @@ async function page(goal: Partial<InboxCoordinatorAsk>, rows: InboxListRow[], ot
   document.body.appendChild(host);
   root = createRoot(host);
   await act(async () => root!.render(<QueryClientProvider client={client}>
-    <GoalPage coordinator={{ id: 'co', managed: [], asks: [ask, ...others] } as unknown as InboxCoordinator} goal={ask} chat={chat} lines={{ byId } as CoordinatorLines} active
+    <GoalPage coordinator={{ id: 'co', managed: [], asks: [ask, ...others] } as unknown as InboxCoordinator} goal={ask} chat={chat} lines={{ byId } as unknown as CoordinatorLines} active
       jump={(id) => jumped.push(id)} open={(target) => opened.push(target)} />
   </QueryClientProvider>));
   await act(async () => { await new Promise((done) => setTimeout(done, 0)); });

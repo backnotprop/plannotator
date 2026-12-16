@@ -32,7 +32,7 @@ interface Props {
   open: (target: WorkerTarget) => void;
 }
 
-const NO_ROWS: ReadonlyMap<string, never> = new Map();
+const NO_ROWS: ReadonlyMap<string, never> = new Map<string, never>();
 
 /** Its pictures. A result kept before `--show` took names has the pictures' ids alone, in the chat. */
 function picturesOf(goal: InboxCoordinatorAsk, chat: InboxThread): InboxCoordinatorAskPicture[] {
