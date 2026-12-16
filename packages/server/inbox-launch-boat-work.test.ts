@@ -1136,3 +1136,52 @@ test("new files above 100 MB: the largest folders stay, small ones and all that 
   expect([existsSync(join(here, "mocks [1]/a/one.png")), existsSync(join(here, "mocks [1]/late.txt")), existsSync(join(here, "made.bin"))]).toEqual([true, true, true]);
   expect(said.filter((words) => words.includes("100 MB"))).toHaveLength(1);
 }, 90_000);
+
+test("new files above 100 MB, one by one: added later, one film beside code, cleaned out, renamed here, and a folder without git read from inside it", async () => {
+  const w = await world();
+  const said: string[] = [];
+  const work = createLaunchBoatWork({ machine: (id) => boatMachine(id, FAKE_BOAT_KEY, w.boat.fetch), landing: createBoatLanding({}), say: (_place, _key, words) => void said.push(words) });
+  const big = (dir: string, path: string, mb: number) => sh(dir, `mkdir -p "$(dirname '${path}')" && truncate -s ${mb}m '${path}'`);
+  const here = project();
+  big(here, "assets/film.mov", 130);
+  sh(here, "git add assets && git commit -qm assets");
+  const p = await w.place(here);
+  const there = (path: string) => existsSync(join(p.there, path));
+  await work.send(p);
+  expect(there("assets/film.mov")).toBe(true);
+
+  // Added after the first message, with nothing else changed: it stays, and both hear it, once.
+  big(here, "clip.mov", 130);
+  expect(await work.send(p)).toContain("clip.mov");
+  expect(said.filter((words) => words.includes("clip.mov"))).toHaveLength(1);
+  await work.bring(p);
+  expect(await work.send(p)).toBeNull();
+
+  // One film in a new folder: only the film stays. A folder of many pictures stays whole, until it is cleaned out.
+  big(here, "app/raw/film.mov", 200);
+  sh(here, "mkdir -p app/src && printf 'code\\n' > app/src/main.ts");
+  for (const n of [1, 2, 3, 4]) big(here, `shots/${n}.png`, 40);
+  sh(here, "printf 'list\\n' > shots/list.txt");
+  await work.send(p);
+  expect([there("app/src/main.ts"), there("app/raw"), there("shots")]).toEqual([true, false, false]);
+  sh(here, "rm shots/*.png");
+  await work.send(p);
+  expect(there("shots/list.txt")).toBe(true);
+
+  // What is tracked and only renamed here is there already: it is not taken away.
+  sh(here, "mv assets media");
+  await work.send(p);
+  expect([there("media/film.mov"), there("assets")]).toEqual([true, false]);
+
+  // Without git, the Inbox running in a folder inside it: the rest goes, and the words name the way that is left.
+  const plain = temp("plain");
+  sh(plain, "mkdir -p in/side && printf 'a\\n' > top.txt && printf 'b\\n' > in/side/b.txt");
+  big(plain, "large.bin", 130);
+  const was = process.cwd();
+  process.chdir(join(plain, "in"));
+  cleanup.push(() => process.chdir(was));
+  const q = await w.place(plain);
+  await work.send(q);
+  expect(Object.keys(listing(q.there)).sort()).toEqual(["in/side/b.txt", "top.txt"]);
+  expect(said.at(-1)).toMatch(/large\.bin.*attach/);
+}, 90_000);

@@ -719,7 +719,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         if (missed.length) note("files", missedWords(missed));
         if (local?.unknown) note("unknown", "This computer doesn't know what GitHub has of this folder, so changes you have only here did not go along. Conductor works from what is on GitHub: push them, then tell it to pull.");
         if (local?.stayed.length) note("stayed", stayedWords(local.stayed, "here"));
-        if (local?.large?.size) note("large", largeWords(local.large, false));
+        if (local?.large?.size) note("large", largeWords(local.large, ""));
         if (wentNot) say(launch.id, made.sessionId, started, `Your changes here that aren't on GitHub yet could not be sent to Conductor (${local!.files} ${local!.files === 1 ? "file" : "files"}). It works without them. Push them, then tell it to pull.`, `conductor-changes-${launch.id}`);
         if (deleted(launch.id)) return gone();
         return { ok: true as const, session: made.sessionId, ref: made.sessionId };
