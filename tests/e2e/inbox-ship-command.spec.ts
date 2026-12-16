@@ -257,7 +257,9 @@ test('6. a file attached to a /ship reply reaches the agent with the words and t
 });
 
 test('7. shipping already, /ship alone sends nothing and stays in the box; stuck, the same Send ships it again', async () => {
-  await openThread(studio, studioThread);
+  // A shipping thread sits in Quiet, folded: opened by its address.
+  await page.goto(`${studio.url}#thread=${studioThread}`);
+  await expect(foot(page)).toBeVisible();
   const before = (await messages(studio, studioThread)).filter((x) => x.author.kind === 'person').length;
   await openReply();
   await page.keyboard.type('/ship '); // the space ends the name, so the list closes
