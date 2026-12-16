@@ -4300,7 +4300,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
 
   const worker = useContext(WorkerHeader), soleFace = useSoleFace(thread, coordinatorChat || !!worker);
   const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
-  const headRef = useThreadHeadFit(headSig, phone, !!worker);
+  const headRef = useThreadHeadFit(headSig, phone, !!worker, thread.thread_id);
 
   /** What a message's body draws from (parts/MessageBodyView.tsx); `only`: one question's card (the questions view). */
   const bodyData = (message: InboxMessageWire, name: string, only?: string): MessageBodyData => {

@@ -140,10 +140,25 @@ function draw(head: HTMLElement, fit: readonly PhoneHeadStep[]): void {
  * fits (none does: the last), then hides the subject when it has no room to be
  * read. Returns the way drawn; null where there is no layout (a test DOM, a hidden pane).
  */
-export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null {
-  if (head.getBoundingClientRect().width <= 0) return null;
+/** Whether the face beside the title was drawn, decided once per width (`fitPhoneHead`). */
+const faceKept = new WeakMap<HTMLElement, { width: number; shown: boolean }>();
+/** Another thread in the same bar: its face is decided afresh. */
+export const forgetFace = (head: HTMLElement) => void faceKept.delete(head);
+
+/**
+ * `faceWait`: the bar is still filling (controls that come a moment later): the face is not drawn yet. Once it is
+ * drawn it stays; once the bar settled without it, it does not come later. Only a new width decides again.
+ */
+export function fitPhoneHead(head: HTMLElement, faceWait = false): readonly PhoneHeadStep[] | null {
+  const width = Math.round(head.getBoundingClientRect().width);
+  if (width <= 0) return null;
   head.removeAttribute('data-subject-off');
-  const fits = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null, head.querySelector(':scope > [data-title-face]') !== null);
+  const all = headFitsFor(head.querySelector('[data-thread-pane-button]') !== null, head.querySelector('[data-questions-only-switch]') !== null, head.querySelector(':scope > [data-title-face]') !== null);
+  const withFace = all.filter((fit) => fit.includes('face'));
+  const hidden: readonly (readonly PhoneHeadStep[])[] = withFace.length ? [['face'], ...withFace] : all;
+  const kept = faceKept.get(head);
+  const decided = kept?.width === width ? kept : null;
+  const fits = faceWait ? hidden : decided ? (decided.shown ? [...all.filter((fit) => !fit.includes('face')), ...hidden] : hidden) : all;
   const tryEach = (withSubject: boolean) =>
     fits.find((candidate) => {
       draw(head, candidate);
@@ -153,6 +168,7 @@ export function fitPhoneHead(head: HTMLElement): readonly PhoneHeadStep[] | null
   // No way leaves the subject room: it is not drawn, and the controls keep the most they can ("Inbox" whole).
   const fit = tryEach(true) ?? tryEach(false) ?? fits[fits.length - 1]!;
   draw(head, fit);
+  if (!faceWait && !decided && withFace.length) faceKept.set(head, { width, shown: !fit.includes('face') });
   const subject = subjectOf(head);
   head.toggleAttribute('data-subject-off', subject !== null && !subjectHasRoom(subject.getBoundingClientRect().width, floorOf(subject)));
   return fit;
