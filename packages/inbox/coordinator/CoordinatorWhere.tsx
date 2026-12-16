@@ -1,5 +1,6 @@
 /** The welcome and "Where it starts agents" share the choices on the coordinator's own computer. */
 import { useEffect, useState } from 'react';
+import { QUESTION_FIELD } from '@plannotator/ui/components/blocks/QuestionBlock';
 import type { InboxCloudLinked, InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
 import { get } from '../api';
 import { CloudAccountMark } from '../cloud/accountMarks';
@@ -114,7 +115,7 @@ function CloudRule({ rule, setup, change }: { rule: string; setup?: boolean; cha
   return (
     <div className="ib-wc-rule">
       <input
-        className="ib-wc-field"
+        className={QUESTION_FIELD}
         aria-label="Rules for cloud agents"
         placeholder="Any rules for cloud agents?"
         value={draft ?? rule}

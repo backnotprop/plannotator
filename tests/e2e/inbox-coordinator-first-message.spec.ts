@@ -8,6 +8,7 @@
  *  2. Two Inboxes linked both ways: an agent that was already at work is made a coordinator on one computer, and the
  *     person answers its card from the other. Its record and its chat have the answer; both windows show it settled.
  *
+ * Pictures, the whole window: .local/proof/coordinator-first-message (PLANNOTATOR_FIRST_MESSAGE_SHOTS).
  * Made-up projects and people only. Build the binary first (see inbox.spec.ts).
  */
 import { devices, expect, test, type Locator, type Page } from './inbox-test';
@@ -22,6 +23,7 @@ import { markTourDecided } from '../helpers/tour-decided';
 import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(__dirname, '../../.local/plannotator'));
+const shots = resolve(process.env.PLANNOTATOR_FIRST_MESSAGE_SHOTS ?? join(__dirname, '../../.local/proof/coordinator-first-message'));
 const CLOSED = 'http://127.0.0.1:9';
 const RULES = 'Never let CI be the bottleneck.';
 
@@ -79,6 +81,13 @@ const feed = (page: Page) => pane(page).locator('article.ib-message').evaluateAl
 const card = (page: Page): Locator => pane(page).locator('[data-co-first]');
 const quiet = (on: ReturnType<typeof inbox>) => on.press('/api/inbox/settings', { notifications: { dismissed: true } });
 
+async function shot(page: Page, name: string) {
+  mkdirSync(shots, { recursive: true });
+  await page.mouse.move(1250, 800).catch(() => {});
+  await page.waitForTimeout(400);
+  await page.screenshot({ path: join(shots, `${name}.png`) });
+}
+
 test.afterAll(async () => removeInboxScratch());
 
 async function newCoordinator(page: Page) {
@@ -98,20 +107,23 @@ for (const phone of [false, true]) {
       const on = inbox('Studio');
       await quiet(on);
       await on.say('ses-other', { subject: 'Search keeps its place', body: 'It does now.' });
-      const context = await browser.newContext(phone ? devices['iPhone 15'] : { viewport: { width: 1900, height: 1000 } });
+      const context = await browser.newContext(phone ? { ...devices['iPhone 15'], colorScheme: 'dark' as const } : { viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' as const });
       const page = await context.newPage();
+      const name = `${phone ? 'phone' : 'desktop'}-${goal ? 'goal' : 'no-goal'}`;
       const errors: string[] = [];
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto(on.url);
       await page.locator('[data-thread-id]').first().waitFor();
       const dialog = await newCoordinator(page);
       if (goal) await dialog.locator('textarea').fill(goal);
+      await shot(page, `${name}-1-new-message`);
       on.fake.configure(goal ? { workMs: 300, body: 'On it.' } : { workMs: 300, silent: true });
       await dialog.locator('[data-compose-send]').click();
       await expect(card(page)).toBeVisible({ timeout: 30_000 });
       await expect(card(page).getByRole('checkbox').first()).toBeVisible({ timeout: 30_000 });
       if (goal) await expect(pane(page).getByText('On it.')).toBeVisible({ timeout: 40_000 });
       expect(await feed(page)).toEqual(goal ? ['person', 'card', 'agent'] : ['card']);
+      await shot(page, `${name}-2-first-message`);
       const { id, thread_id } = (await on.coordinators())[0]!;
       // The words an agent is started with are never drawn as the person's, in the chat or the list.
       const start = (await on.messages(thread_id))[0]!;
@@ -127,6 +139,7 @@ for (const phone of [false, true]) {
       expect(await feed(page)).toEqual([...(goal ? ['person', 'card', 'agent'] : ['card']), 'person', 'agent']);
       expect((await on.coordinators()).find((c) => c.id === id)).toMatchObject({ welcome: 'done', instructions: { text: RULES } });
       expect((await on.messages(thread_id)).filter((m) => m.author.kind === 'person' && m.body === RULES)).toHaveLength(1);
+      await shot(page, `${name}-3-answered`);
       await page.reload();
       await expect(card(page).locator('[data-welcome-open]')).toBeVisible({ timeout: 30_000 });
       expect(errors).toEqual([]);
@@ -147,7 +160,7 @@ test('an agent already at work, made a coordinator on one computer, is answered 
     const made = (await owner.press('/api/inbox/coordinators', { thread_id: chat })).coordinator;
     expect(made.welcome).toBe('pending');
     await owner.say(session, { reply_to: message_id, body: 'Going on with the third.' });
-    const context = await browser.newContext(phone ? devices['iPhone 15'] : { viewport: { width: 1900, height: 1000 } });
+    const context = await browser.newContext(phone ? { ...devices['iPhone 15'], colorScheme: 'dark' as const } : { viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' as const });
     const page = await context.newPage();
     await page.goto(reader.url);
     await page.locator(`.ib-lbody [data-thread-id="${chat}"]`).click({ timeout: 40_000 });
@@ -155,6 +168,7 @@ test('an agent already at work, made a coordinator on one computer, is answered 
     // Where it became a coordinator: after what was said before, above what came since.
     expect(await feed(page)).toEqual(['agent', 'agent', 'card', 'agent']);
     await card(page).locator('textarea').fill(RULES);
+    await shot(page, `${phone ? 'phone' : 'desktop'}-linked-running-agent`);
     await pane(page).locator('[data-reply-send]').click();
     await expect(card(page).locator('[data-co-welcome]')).toHaveAttribute('data-co-welcome', 'settled', { timeout: 30_000 });
     await expect.poll(async () => (await owner.messages(chat)).filter((m) => m.author.kind === 'person' && m.body === RULES).length, { timeout: 30_000 }).toBe(1);

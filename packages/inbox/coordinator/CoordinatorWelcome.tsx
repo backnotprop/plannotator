@@ -1,5 +1,6 @@
 /** The Inbox draws this first message. Edits belong to the same fields as Instructions and setup. */
 import { useState } from 'react';
+import { QUESTION_FIELD } from '@plannotator/ui/components/blocks/QuestionBlock';
 import { COORDINATOR_CAPS } from '../../shared/inbox/coordinator-fields';
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
@@ -55,7 +56,7 @@ export function CoordinatorWelcome({ tot = 'release-captain', goal = 'none', set
           <label className="ib-wc-instructions">
             <span className="ib-wc-label">Anything else I should know?</span>
             <textarea
-              className="ib-wc-field"
+              className={`${QUESTION_FIELD} ib-wc-field`}
               rows={2}
               dir="auto"
               maxLength={COORDINATOR_CAPS.instructions}

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Icon } from '../icons';
+import { PickMark } from '../components/PickBar';
 import type { WelcomeValue } from './welcomeValue';
 
 export interface ChoiceProps {
@@ -18,7 +18,7 @@ export function WelcomeTick({ checked, label, onToggle, children }: {
 }) {
   return (
     <button type="button" role="checkbox" aria-checked={checked} aria-label={label} className="ib-wc-tick" onClick={onToggle}>
-      <span aria-hidden="true" className="ib-wc-box">{checked === true && <Icon name="check" size={14} />}</span>
+      <PickMark on={checked === true} some={checked === 'mixed'} />
       {children}
     </button>
   );
