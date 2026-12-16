@@ -222,14 +222,15 @@ export type CoordinatorSwitchTo = { session: string } | { launch: { agent: strin
 /** The person's writes. Each throws the route's `InboxApiError` on a refusal. */
 export const coordinatorWrites = {
   created,
-  welcome: (id: string, before: import('./welcomeValue').WelcomeValue, next: import('./welcomeValue').WelcomeValue, finish: boolean) =>
+  welcome: (id: string, before: import('./welcomeValue').WelcomeValue, next: import('./welcomeValue').WelcomeValue) =>
     write(`/coordinators/${id}/settings`, {
       settings: {
         ...(next.workers !== before.workers ? { workers: next.workers ?? null } : {}),
         ...(next.cloud !== before.cloud ? { cloud: next.cloud ?? null } : {}),
       },
       ...(next.instructions !== before.instructions ? { instructions: next.instructions || null } : {}),
-      ...(finish ? { welcome: 'done', with_message: true } : {}),
+      welcome: 'done',
+      with_message: true,
     }),
   make: (threadId: string, scope?: 'all' | 'ticked', linked?: readonly CoordinatorLinkedProject[]) => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}), ...(linked?.length ? { linked } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),

@@ -27,6 +27,7 @@ import type { PassedUpItem } from './passedUpItems';
 import { CoordinatorFace, CoordinatorTitle, CoordinatorPresence as RecapBody, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { chatAgentHost } from './CoordinatorStillFace';
 import { WelcomeMessage } from './WelcomeMessage';
+import type { FirstGoal } from './CoordinatorWelcome';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { CoordinatorSwitching } from './CoordinatorAgent';
@@ -163,7 +164,7 @@ export function CoordinatorNotice({ coordinator, thread, phone, open, onSpeakers
 }
 
 /** Its first message, in the feed where the thread became a coordinator's chat. */
-export function CoordinatorFirst({ coordinator, thread, goal }: { coordinator: InboxCoordinator; thread: InboxThread; goal: boolean }) {
+export function CoordinatorFirst({ coordinator, thread, goal }: { coordinator: InboxCoordinator; thread: InboxThread; goal: FirstGoal }) {
   return <WelcomeMessage key={coordinator.id} coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} name={coordinatorName(coordinator, thread)} goal={goal} />;
 }
 

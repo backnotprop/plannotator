@@ -3,7 +3,7 @@
 import { isEditableTarget } from '../shortcuts/guards';
 import { AgentFile, FileTools } from './fileTools';
 import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
-import type { InboxThread } from '@plannotator/core/inbox-types';
+import { isInboxNoGoalStart, type InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
 import { backTo } from '../history';
 import { readRoute } from '../app/route';
@@ -14,7 +14,6 @@ import { PaneScopeContext, usePaneScope } from '../panes/scope';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import type { ThreadPaneProps } from '../thread/paneProps';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
-import { COORDINATOR_NO_GOAL } from '../../shared/inbox/coordinator';
 import { useCoordinatorTags } from './coordinatorTags';
 import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorFirstPart, CoordinatorNoticePart, CoordinatorPassedUpPart, CoordinatorSidePart } from './coordinatorLazy';
 import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
@@ -330,13 +329,16 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   );
   // Its first message sits where the thread became a coordinator's chat: after the goal, or first when there is none yet.
   const messages = thread.messages;
-  const noGoal = messages[0]?.body === COORDINATOR_NO_GOAL;
+  const noGoal = !!messages[0] && isInboxNoGoalStart(messages[0]);
+  // Made by the Send that wrote its first message, or later, in a chat that was already going. (The chat may have been
+  // read with only its newest messages, so how many came before does not say it.)
+  const withGoal = !!messages[0] && Date.parse(coordinator.created_at) - Date.parse(messages[0].created_at) < 5_000;
   const firstCard = coordinator.welcome ? {
     after: (messages.findLast((m) => m.created_at <= coordinator.created_at) ?? messages[0])?.id,
     hides: noGoal ? messages[0]!.id : null,
     card: (
       <CoordinatorBoundary key="co-first" retry={CoordinatorFirstPart.retry}>
-        <CoordinatorFirstPart.Part coordinator={coordinator} thread={thread} goal={!noGoal} />
+        <CoordinatorFirstPart.Part coordinator={coordinator} thread={thread} goal={noGoal ? 'none' : withGoal ? 'sent' : 'chat'} />
       </CoordinatorBoundary>
     ),
   } : undefined;

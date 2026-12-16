@@ -379,6 +379,11 @@ export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefin
   return typeof picker?.id === "string" && picker.id.startsWith("coo_");
 }
 
+/** The root of a coordinator started with no goal (server inbox-compose.ts): the Inbox's words to its agent, never drawn. */
+export function isInboxNoGoalStart(message: { reply_to?: string | null; author: { kind: string }; own_words?: string }): boolean {
+  return !message.reply_to && message.author.kind === "person" && message.own_words === "";
+}
+
 type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
 
 /** A switch of a coordinator's agent that moved nothing (yet): the new agent still starting, or the switch cancelled. */
@@ -1182,6 +1187,7 @@ export interface InboxMessage {
    * Send added (the answers, the still-open line, the action items, the comments' feedback, a quote's lead). Stored
    * so the window draws the words without cutting the body; served on `GET /api/inbox/threads/:id` only, never in
    * what an agent reads (the body is what agents get, unchanged). Absent from older replies: the window cuts the body.
+   * On a root, only "": a coordinator started with no goal, whose body is the Inbox's and is never drawn.
    */
   own_words?: string;
   /**

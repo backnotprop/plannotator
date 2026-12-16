@@ -9,7 +9,7 @@ import { WelcomeTick, type ChoiceProps } from './WelcomeTick';
 
 const PLACE = { boat: 'boat', conductor: 'Conductor' } as const;
 
-export function CloudChoices({ value, onChange, machine = null, setup, onOpenCloud }: ChoiceProps) {
+export function CloudChoices({ value, onChange, machine = null, setup }: ChoiceProps) {
   const on = useCloudAgentsOn();
   const reachable = on && (!machine || hasMachineMark(machine, 'cloud-linked'));
   const url = inboxUrl('/cloud-accounts/linked', undefined, machine);
@@ -34,8 +34,6 @@ export function CloudChoices({ value, onChange, machine = null, setup, onOpenClo
         I see you don’t have cloud set up. If you did, I could use boat or Conductor.{' '}
         {machine ? (
           <>Set them up in Settings → Cloud agents on {linkedMachineFacts(machine)?.name ?? 'the linked computer'}.</>
-        ) : onOpenCloud ? (
-          <button type="button" className="ib-wc-link" onClick={onOpenCloud}>Set up cloud agents</button>
         ) : (
           <a className="ib-wc-link" href="#settings/cloud-agents">Set up cloud agents</a>
         )}

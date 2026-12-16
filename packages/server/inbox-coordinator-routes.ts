@@ -221,7 +221,7 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
     // Its agent already a live coordinator's agent: refused as held (makeRefusal), never a second chat for one session.
     const twice = makeRefusal(options.coordinators.list(), threadId, {
       session,
-      of: (c) => options.owner?.(c.thread_id)?.session ?? (c.welcome === "done" ? options.root(c.thread_id)?.to?.session : undefined),
+      of: (c) => options.owner?.(c.thread_id)?.session ?? (c.welcome ? options.root(c.thread_id)?.to?.session : undefined),
     });
     if (twice) {
       const { code, message, ...details } = twice;
@@ -233,7 +233,8 @@ export function createInboxCoordinatorRoutes(options: InboxCoordinatorRoutesOpti
       ...(ticked.length ? (scope === "ticked" ? { looks_after: ticked } : { opens: ticked }) : {}),
       ...(linked?.length ? { linked } : {}),
     };
-    const made = options.coordinators.make({ thread_id: threadId, name, settings, instructions, welcome: "pending" });
+    // Its first message asks for the choices, unless this Send brought them (an older draft or window).
+    const made = options.coordinators.make({ thread_id: threadId, name, settings, instructions, welcome: Object.keys((body.welcome ?? {}) as object).length ? "done" : "pending" });
     // The record is saved: a note that cannot be written must not turn the make into a failure the window would retry.
     try {
       options.onMade?.(made);

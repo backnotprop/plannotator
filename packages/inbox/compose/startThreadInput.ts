@@ -1,9 +1,11 @@
-import type { InboxLaunchAgent, InboxLaunchTrust, InboxReviewChanges, InboxStartIn, InboxStartPlace } from '@plannotator/core/inbox-types';
+import type { InboxDraft, InboxLaunchAgent, InboxLaunchTrust, InboxReviewChanges, InboxStartIn, InboxStartPlace } from '@plannotator/core/inbox-types';
 import type { CoordinatorLinkedProject } from '../../shared/inbox/coordinator-types';
 
 /** What compose sends: a new thread to one live session. */
 export interface StartThreadInput {
   coordinator?: {
+    /** Only from a draft of an earlier version, whose New coordinator asked for them. */
+    welcome?: InboxDraft['coordinator_welcome'];
     looks_after?: 'all' | 'ticked';
     linked?: readonly CoordinatorLinkedProject[];
   };

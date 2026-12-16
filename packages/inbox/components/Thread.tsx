@@ -468,6 +468,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** A press of Send (the box's, the foot's, full screen's, the route choice's, the replaced pick's): once, through the controller. */
   const pressSend = (options: SendOptions = {}) => {
     pressOptions.current = options;
+    // A coordinator's first message, changed, with nothing in the box: what they changed is their message.
+    const changed = coordinatorChat ? pendingWelcome.get(thread.thread_id)?.words : undefined;
+    if (changed && !boxWords()) replyText.set(changed);
     const going = replyComposer.handle.send();
     pressOptions.current = {};
     return going;
@@ -4441,10 +4444,6 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   });
   // Its first message, changed: that alone can be sent, as the person's own words (WelcomeMessage.tsx).
   const welcomeWords = useWelcomeWords(thread.thread_id);
-  const sendWelcome = () => {
-    if (welcomeWords && !hasWords) replyText.set(welcomeWords);
-    return pressSend();
-  };
   // A file takes the action slot even during upload. Send waits for it.
   const chatReady = !!welcomeWords || waiting || sendCarries || replyFiles.files.length > 0 || skipping || !!planThread.sendWord;
   const chatStop = footWork && !!launchMenu?.stop && !chatReady && !voice.busy && !sending && !passedSending;
@@ -4458,7 +4457,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       answers={(nextChat.field ? next.picks.size : draftAnswers.length) + (welcomeWords ? 1 : 0)} hasWords={nextChat.field ? nextChat.typed : hasWords}
       sending={sending && !next.send}
       disabled={(nextChat.showingNext && !next.send) || voice.busy || voice.others.busy || passedSending}
-      onSend={() => void sendWelcome()}
+      onSend={() => void pressSend()}
       onFinish={voice.session.stop}
     />
   );

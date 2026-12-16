@@ -22,25 +22,26 @@ if (typeof document !== 'undefined' && !document.getElementById('ib-welcome-styl
   document.head.appendChild(style);
 }
 
+/** What is above it: nothing yet, the goal it started with, or a chat that was already going. */
+export type FirstGoal = 'none' | 'sent' | 'chat';
+const GOAL: Record<FirstGoal, string> = { none: 'Tell me your goal. ', sent: 'I’m on your goal. ', chat: '' };
+
 interface WelcomeProps extends Omit<ChoiceProps, 'setup'> {
   tot?: CoordinatorTot;
-  /** The person's goal is above it: the coordinator is already on it. */
-  goal?: boolean;
+  goal?: FirstGoal;
   /** Answered: its choices in one line, with Change. */
   settled?: boolean;
   onEdit?: () => void;
   error?: string | null;
 }
 
-export function CoordinatorWelcome({ tot = 'release-captain', goal, settled, error, onEdit, ...choices }: WelcomeProps) {
+export function CoordinatorWelcome({ tot = 'release-captain', goal = 'none', settled, error, onEdit, ...choices }: WelcomeProps) {
   return (
     <section className="ib-wc" data-co-welcome={settled ? 'settled' : 'open'}>
       <div className="ib-wc-hello">
         <img width={44} height={44} src={TOT_ART[tot]} alt="" draggable={false} />
         <h2>Hi, I’m your coordinator.</h2>
-        <p>{goal
-          ? 'I’m on your goal. I’ll start agents, give each one a thread beside this chat and keep you posted.'
-          : 'Tell me your goal. I’ll start agents, give each one a thread beside this chat and keep you posted.'}</p>
+        <p>{GOAL[goal]}I’ll start agents, give each one a thread beside this chat and keep you posted.</p>
       </div>
       {settled ? (
         <div className="ib-wc-card ib-wc-settled">

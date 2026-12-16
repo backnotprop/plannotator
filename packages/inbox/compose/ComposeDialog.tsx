@@ -133,6 +133,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const box = request.review ?? null;
   const keepsDrafts = (transport?.drafts ?? true) && !box; // New coordinator's words too, its chip kept with them.
   const co = useCoordinatorCompose(request.coordinator, request.draft?.coordinator === true);
+  // A draft of an earlier version, which asked for the coordinator's choices here: kept, and sent with it.
+  const { folded: _folded, ...keptChoices } = request.draft?.coordinator_welcome ?? {};
+  const choices = co.kept && Object.keys(keptChoices).length ? keptChoices : undefined;
   const takesFiles = transport?.uploads ?? true;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -736,7 +739,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.current, ...(draft ? { draft_id: draft.id } : {}), ...(current?.id ? { project_id: current.id } : {}) }), props.onClose());
       const machine = start ? start.machine : targetOn;
       const input: StartThreadInput = {
-        ...(co.on ? { coordinator: { looks_after: co.sent.coordinatorScope, linked: co.sent.coordinatorLinked } } : {}),
+        ...(co.on ? { coordinator: { ...(choices ? { welcome: choices } : {}), looks_after: co.sent.coordinatorScope, linked: co.sent.coordinatorLinked } } : {}),
         to: start
           ? {
               launch: {
@@ -902,7 +905,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ...(start.clone ? { clone: { url: start.clone.url, ...(start.clone.branch ? { branch: start.clone.branch } : {}) } } : {}),
           }
         : null;
-    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...shipIt.draft, ...co.draft, ...(keptStart ? { start: keptStart } : {}), ...startsIn.draft };
+    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...shipIt.draft, ...co.draft, ...(choices ? { coordinator_welcome: choices } : {}), ...(keptStart ? { start: keptStart } : {}), ...startsIn.draft };
   };
   const save = async (base?: string | null): Promise<DraftView | null> => {
     if (empty) return null;

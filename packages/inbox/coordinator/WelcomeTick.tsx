@@ -8,7 +8,6 @@ export interface ChoiceProps {
   machine?: string | null;
   computers?: import('./coordinatorComputers').Computers;
   setup?: boolean;
-  onOpenCloud?: () => void;
 }
 
 export function WelcomeTick({ checked, label, onToggle, children }: {

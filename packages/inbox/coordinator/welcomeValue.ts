@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import type { InboxDraft } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
+import { pickedWorkers, type Worker } from './workerChoices';
 
 export type WelcomeValue = Omit<NonNullable<InboxDraft['coordinator_welcome']>, 'folded'>;
 
@@ -8,13 +9,41 @@ export function welcomeOf(c: InboxCoordinator): WelcomeValue {
   return { workers: c.settings?.workers, cloud: c.settings?.cloud, instructions: c.instructions?.text };
 }
 
-/**
- * The card in a chat, for that chat's Send. `save` keeps what it says (and settles it); `words`: what the person
- * changed on it, as their message says it, or null when they changed nothing.
- */
+const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0]!);
+
+/** What the person changed on the card, as their message says it; null when they changed nothing. */
+export function welcomeWords(before: WelcomeValue, next: WelcomeValue, ready: Worker[]): string | null {
+  const lines: string[] = [];
+  if (next.workers !== before.workers) {
+    const now = pickedWorkers(ready, next.workers);
+    const was = pickedWorkers(ready, before.workers);
+    const used = ready.filter(now.has);
+    if (ready.some((worker) => now.has(worker) !== was.has(worker))) {
+      // Two computers offer the same agent: the computer is named only where it says which one.
+      const twice = (worker: Worker) => ready.some((one) => one !== worker && one.name === worker.name);
+      lines.push(used.length ? `Use ${listed(used.map((worker) => (twice(worker) ? `${worker.name} on ${worker.computer}` : worker.name)))}.` : 'Don’t start any agents for now.');
+    }
+  }
+  if (next.cloud && next.cloud !== before.cloud) {
+    const places = next.cloud.providers.map((one) => (one === 'boat' ? 'boat' : 'Conductor'));
+    lines.push([places.length ? `Use ${listed(places)} for cloud agents.` : 'Don’t use cloud agents.', next.cloud.rule.trim()].filter(Boolean).join(' '));
+  }
+  const said = next.instructions?.trim() ?? '';
+  if (said !== (before.instructions?.trim() ?? '')) lines.push(said || 'Forget my earlier instructions.');
+  return lines.length ? lines.join('\n\n') : null;
+}
+
+export interface WelcomeDraft {
+  before: WelcomeValue;
+  value: WelcomeValue;
+}
+/** The card changed and not sent yet, by coordinator: it is there again when the person comes back to the chat. */
+export const welcomeDrafts = new Map<string, WelcomeDraft>();
+
+/** The changed card in a chat, for that chat's Send: `save` keeps it, `words` says it. None while nothing is changed. */
 export interface PendingWelcome {
   save: () => Promise<void>;
-  words: string | null;
+  words: string;
 }
 const pending = new Map<string, PendingWelcome>();
 const heard = new Set<() => void>();
