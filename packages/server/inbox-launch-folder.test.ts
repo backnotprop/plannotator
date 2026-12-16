@@ -138,7 +138,8 @@ describe("to.launch.folder with create", () => {
     writeFileSync(join(dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true } }));
     const store = InboxStore.open(dataDir);
     const fake = fakeLaunchHost();
-    const launch = createInboxLaunch({
+    // `again`: the same Inbox after a restart (a new launch over the same data, the same hosts).
+    const make = () => createInboxLaunch({
       store,
       live: { runStateOf: () => null },
       dataDir,
@@ -155,7 +156,13 @@ describe("to.launch.folder with create", () => {
       selfCommand: ["plannotator"],
       hosts: () => [fake.host],
     });
+    const launch = make();
     restore.push(() => launch.stop());
+    const again = () => {
+      const next = make();
+      restore.push(() => next.stop());
+      return next;
+    };
     const prepare = async (folder: string, create = true) => {
       const target = launch.target({ launch: { agent: FAKE, folder, ...(create ? { create: true } : {}) } })!;
       return launch.prepare(target, { name: "x", body: "x", resolveProject: async (path) => store.ensureProject({ name: path.split("/").pop()!, root: path }) });
@@ -169,7 +176,7 @@ describe("to.launch.folder with create", () => {
         return { code: code ?? "thrown", message };
       }
     };
-    return { home, store, launch, prepare, refusal, fake };
+    return { home, store, launch, again, prepare, refusal, fake };
   }
 
   test("makes the last folder and starts there; the record says it made it", async () => {
@@ -214,6 +221,45 @@ describe("to.launch.folder with create", () => {
     for (let i = 0; i < 200 && !store.message(filled.id)!.launch!.error && !store.message(filled.id)!.launch!.session_ref; i++) await Bun.sleep(10);
     expect(store.message(filled.id)!.launch!.error?.code).toBe("untrusted");
     expect(accepted).toEqual([join(home, "code", "pricing-page")]);
+  });
+
+  test("a background run (the Inbox assistant, a Super Thread reader) starts on a fresh install: its new, empty scratch folder is trusted as a made one", async () => {
+    const { launch, store, fake } = world();
+    // A fresh install: Claude Code trusts no folder, the scratch root included, and nobody is at a window to press Trust.
+    const accepted: string[] = [];
+    fake.faults.trusted = (folder) => accepted.includes(folder);
+    fake.host.trustOffer = (target) => ({ folder: target.folder, read: () => ({ warning: null, facts: [], warns: false }), accept: async () => void accepted.push(target.folder) });
+    const target = launch.target({ launch: { agent: FAKE, scratch: true } })!;
+    const started = await launch.startEphemeral({ target, name: "Inbox assistant", promptText: "Pick a place.", resolveProject: async (path) => store.ensureProject({ name: "scratch", root: path }), assistant: true });
+    expect(started).toMatchObject({ ok: true });
+    expect(accepted).toHaveLength(1);
+    // Its session is no place for the person's messages, and stays out of the lists once ended.
+    const session = (started as { session: string }).session;
+    expect(launch.ephemeralSessions("assistant").has(session)).toBe(true);
+    await launch.stopEphemeral((started as { launchId: string }).launchId);
+    expect(launch.ephemeralSessions("assistant").has(session)).toBe(true);
+  });
+
+  test("an Inbox assistant run still going when the Inbox restarts is stopped at the start and is never a place meanwhile; a reader's is left to Super Threads", async () => {
+    const { launch, again, store, fake } = world();
+    fake.faults.trusted = () => true;
+    const resolveProject = async (path: string) => store.ensureProject({ name: "scratch", root: path });
+    const run = (assistant: boolean) => launch.startEphemeral({ target: launch.target({ launch: { agent: FAKE, scratch: true } })!, name: assistant ? "Inbox assistant" : "Reader", promptText: "Look around.", resolveProject, ...(assistant ? { assistant: true as const } : {}) });
+    const mine = (await run(true)) as { ok: true; session: string; launchId: string };
+    const reader = (await run(false)) as { ok: true; session: string; launchId: string };
+    expect(mine.ok && reader.ok).toBe(true);
+    const stopsBefore = fake.calls.filter((c) => c.startsWith("stop ")).length;
+    // The restart: a new Inbox remembers no background run in memory.
+    const next = again();
+    expect(next.ephemeralSessions("assistant").size).toBe(0);
+    const stopping = next.stopKeptAssistantRuns();
+    // Hidden from To, Agents and its own context from the first moment, not only once stopped.
+    expect(next.ephemeralSessions("assistant").has(mine.session)).toBe(true);
+    expect(next.ephemeralSessions().has(reader.session)).toBe(false);
+    await stopping;
+    const stops = fake.calls.filter((c) => c.startsWith("stop ")).slice(stopsBefore);
+    expect(stops).toHaveLength(1);
+    expect(next.ephemeralSessions("assistant").has(mine.session)).toBe(true);
   });
 
   test("without create, a folder that isn't there is still folder_missing and nothing is made", async () => {
@@ -306,7 +352,7 @@ describe("to.launch.folder on another drive", () => {
     };
     const list = (path: string) =>
       launch.route(new Request(`http://localhost/api/inbox/launch/folders?path=${encodeURIComponent(path)}`, { headers: { "sec-fetch-site": "same-origin" } }), "/api/inbox/launch/folders", "local", null);
-    return { volumes, prepare, list, launch, chosen };
+    return { volumes, prepare, list, launch, chosen, store };
   }
 
   test("starts in a folder on a drive, and in the drive's own root", async () => {
@@ -331,6 +377,23 @@ describe("to.launch.folder on another drive", () => {
     expect([answer.status, await answer.json()]).toEqual([504, { error: "Backup isn't responding.", code: "folder_slow", drive: "Backup" }]);
     // Another drive still reads.
     expect(await (await list(`${join(volumes, "Studio SSD")}/`))!.json()).toMatchObject({ exists: true, folders: ["footage"] });
+  });
+
+  test("Starts in's places of a project on a drive that doesn't answer: unread at once, and a pick is refused by the drive's name", async () => {
+    const { volumes, launch, store } = drives();
+    // A git repository with a branch: read in this process, the list would name it.
+    const jobs = join(volumes, "Backup", "jobs");
+    const gitEnv = { PATH: "/usr/bin:/bin", GIT_CONFIG_NOSYSTEM: "1", GIT_CONFIG_GLOBAL: "/dev/null" };
+    for (const args of [["init", "-q", "-b", "main"], ["-c", "user.name=Bob Tully", "-c", "user.email=bob@example.com", "commit", "-q", "--allow-empty", "-m", "one"], ["branch", "fix-deploy"]]) expect(Bun.spawnSync(["git", ...args], { cwd: jobs, env: gitEnv }).exitCode).toBe(0);
+    const project = store.ensureProject({ name: "jobs", root: jobs });
+    const started = Date.now();
+    const answer = (await launch.route(new Request(`http://localhost/api/inbox/launch/places?start_in=t3&project=${project.id}`, { headers: { "sec-fetch-site": "same-origin" } }), "/api/inbox/launch/places", "local", null))!;
+    expect(await answer.json()).toEqual({ start_in: "t3", places: [], unavailable: true });
+    expect(Date.now() - started).toBeLessThan(2500);
+    // The pick is asked of its runtime only once the drive answered: the drive's refusal comes first.
+    const target = launch.target({ launch: { agent: FAKE, project_id: project.id, start_in: "rex", place: { rex_session: "session:11111111-1111-4111-8111-111111111111" } } })!;
+    await expect(launch.prepare(target, { name: "x", body: "x", resolveProject: async () => project })).rejects.toMatchObject({ code: "folder_unavailable", message: "Backup isn't responding. Nothing was sent." });
+    expect(store.listRows()).toHaveLength(0);
   });
 
   test("Choose in Finder: this computer's own window only; the folder picked, or cancelled", async () => {

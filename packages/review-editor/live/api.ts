@@ -1,4 +1,5 @@
 import { withServerSession } from '@plannotator/ui/utils/serverSession';
+import { SharedEventSource } from '@plannotator/ui/utils/sharedEventSource';
 import type { InboxReviewAnchor } from '@plannotator/core/review-threads';
 import type { LiveAgent, LiveState, LiveTarget } from './model';
 
@@ -55,7 +56,7 @@ export function liveRecordTouches(data: string, threadId: string | null): boolea
 
 export function watchLive(threadId: () => string | null, onChange: () => void, onLost: () => void = () => {}): () => void {
   if (typeof EventSource === 'undefined') return () => {};
-  const source = new EventSource('/api/live/events');
+  const source = new SharedEventSource('/api/live/events');
   let timer: ReturnType<typeof setTimeout> | null = null;
   const nudge = () => {
     if (timer) return;

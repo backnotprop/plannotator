@@ -6,23 +6,30 @@ import type { InboxInlineImage } from '@plannotator/core/inbox-types';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
 import type { HtmlEmbedHost } from '@plannotator/ui/components/html-embed/HtmlEmbedBlock';
 import { agentName } from '../../format';
-import { inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
+import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
 import { inboxEmbedUrl } from '../../data/actions/embed';
+import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactAction';
+import { pageFilesOf } from '../../data/actions/pageFiles';
+import type { Block } from '@plannotator/ui/types';
+import { useViewsOn } from '../../views/viewsOn';
 import type { OpenFileRefRef } from './useFileRefs';
+import { mediaOpenTarget, syncMediaOpen } from './mediaOpen';
 
 /** The body's pictures: where they load from, their boxes, and what opens one (the viewer, or the lightbox). */
 export function useBodyImages({
   message,
+  blocks,
   imageBase,
   bodyRef,
   onOpenInlineImage,
   inlineRefOf,
   onImage,
   onOpenOptionSet,
+  onOpenUncapturedImage,
   openFileRefRef,
-}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet'> & { bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
+}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
   // The body's images go through a host resolver that names the same URL ui's
   // default would (the window's resolver, `inboxImageSrcResolver`), only so ui
   // draws an image the Inbox refuses (403 image_hidden, 404) as its alt text in
@@ -33,15 +40,37 @@ export function useBodyImages({
   const imageBaseDir = imageBase ?? inboxMessageImageBase(message.id);
   // ```html fences draw as live, sandboxed pages, ```svg as images (approval "inbox-inline-html").
   const embedAuthor = message.author.kind === 'agent' ? agentName(message.author) : undefined;
-  const htmlEmbeds = useMemo<HtmlEmbedHost>(() => ({ frameUrl: inboxEmbedUrl, author: embedAuthor }), [embedAuthor]);
+  // Experimental `views`: an agent's page sends the person's clicks to this message's thread (views/viewsOn.ts).
+  // A press names its block by its place among the message's html blocks, from 1 (as a comment's anchor does).
+  const viewsOn = useViewsOn() && message.author.kind === 'agent';
+  const messageId = message.id;
+  const blocksRef = useRef(blocks);
+  blocksRef.current = blocks;
+  // Its page draws the message's own pictures by name (data/actions/pageFiles.ts).
+  const attachments = message.attachments;
+  const htmlEmbeds = useMemo<HtmlEmbedHost>(
+    () => ({
+      frameUrl: inboxEmbedUrl,
+      author: embedAuthor,
+      ...(viewsOn ? { onArtifactAction: (action, _frame, block) => postArtifactAction(messageId, action, htmlBlockPlace(blocksRef.current, block)), pageFiles: pageFilesOf(attachments) } : {}),
+    }),
+    [embedAuthor, viewsOn, messageId, attachments],
+  );
   // A captured picture wider than a message draws it is loaded as a smaller copy (`?w=`), laid out at its own
   // width: the browser decodes the copy, not a 3840-wide screenshot (a heavy thread's tab died of them). A click
   // still opens the original in the viewer.
   const widthsKey = (message.inline_images ?? []).map((image) => `${image.width ?? ''}:${image.ref}`).join('\n');
   const widths = useMemo(() => new Map((message.inline_images ?? []).map((image) => [image.ref, image.width] as const)), [widthsKey]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A cloud agent's message names media it did not send: nothing is read for it, so no `<img>` asks for it.
+  const sentKey = (message.inline_images ?? []).map((image) => image.ref).join('\n');
+  const notSent = useMemo(() => {
+    const kept = { author: message.author, coordinator_note: message.coordinator_note, inline_images: message.inline_images };
+    return (src: string) => cloudMediaNotSent(kept, src);
+  }, [isCloudMediaSender(message), sentKey]); // eslint-disable-line react-hooks/exhaustive-deps
   const resolveImage = useCallback<ImageResolver>(
     (src) => {
       if (/^(https?:|data:|blob:)/i.test(src)) return { kind: 'src', src };
+      if (notSent(src)) return CLOUD_MEDIA_NOT_SENT;
       const url = getImageSrc(src, imageBaseDir);
       const media = inboxInlineMediaKind(src);
       if (media) return { kind: 'src', src: url, media };
@@ -49,7 +78,7 @@ export function useBodyImages({
       const drawn = drawnImageUrl(url, width, MESSAGE_IMAGE_WIDTH);
       return drawn === url ? { kind: 'src', src: url } : { kind: 'src', src: drawn, width };
     },
-    [imageBaseDir, widths],
+    [imageBaseDir, widths, notSent],
   );
   // Images the body shows open in the thread's one viewer (approval "inbox-image-viewer"): a
   // click, or Enter / Space on one (every image the window loads from the message is a button).
@@ -60,6 +89,8 @@ export function useBodyImages({
   const openImageRef = useRef(onOpenInlineImage);
   openImageRef.current = onOpenInlineImage;
   const [fallback, setFallback] = useState<{ src: string; alt: string } | null>(null);
+  const uncapturedRef = useRef(onOpenUncapturedImage);
+  uncapturedRef.current = onOpenUncapturedImage;
   const refOfRef = useRef(inlineRefOf);
   refOfRef.current = inlineRefOf;
   const refOf = useCallback((src: string) => (refOfRef.current ? refOfRef.current(src) : inlineImageRefFromSrc(src, message.id)), [message.id]);
@@ -83,6 +114,8 @@ export function useBodyImages({
       }
       const image = imageOf(src);
       if (image && openImageRef.current) openImageRef.current(image);
+      // Not captured: the host's own viewer where it has one (a modal dialog's, which the page's lightbox would sit behind).
+      else if (uncapturedRef.current) uncapturedRef.current(src, alt);
       else setFallback({ src, alt });
       return true;
     },
@@ -122,6 +155,11 @@ export function useBodyImages({
     if (body) syncMessageImages(body, (img) => imageOf(img.getAttribute('src')), openPictures.current);
   }, [imageOf]);
   useLayoutEffect(fitImages);
+  // A sound or video the text plays: "Open" under it, into the viewer, once the Inbox keeps its file (mediaOpen.ts).
+  useLayoutEffect(() => {
+    const body = bodyRef.current;
+    if (body) syncMediaOpen(body, (src) => (openImageRef.current ? imageOf(src) : null));
+  });
   useEffect(() => {
     const body = bodyRef.current;
     if (!body) return;
@@ -137,6 +175,14 @@ export function useBodyImages({
     // Load does not bubble: a capture listener on the body hears every image in it.
     body.addEventListener('load', onLoad, true);
     const onMore = (event: MouseEvent) => {
+      const media = mediaOpenTarget(event.target);
+      if (media) {
+        event.preventDefault();
+        event.stopPropagation();
+        const image = imageOf(media.getAttribute('src'));
+        if (image) openImageRef.current?.(image);
+        return;
+      }
       const img = toggleMessageImage(event.target, openPictures.current);
       if (!img) return;
       event.preventDefault();
@@ -156,7 +202,7 @@ export function useBodyImages({
       window.removeEventListener('resize', fitImages);
       observer?.disconnect();
     };
-  }, [fitImages, markButton]);
+  }, [fitImages, markButton, imageOf]);
   const onImageRef = useRef(onImage);
   onImageRef.current = onImage;
   const onImageClick = useCallback((src: string, alt: string) => (onImageRef.current ? onImageRef.current(src, alt) : void openImage(src, alt)), [openImage]);

@@ -203,7 +203,7 @@ test('compose: a pasted screenshot attaches with a dated name and rides the Send
   expect(world.errors).toEqual([]);
 });
 
-test('the reply box: two pasted images (one still uploading), Send carries both on the reply; the agent reads them; the thread shows them', async () => {
+test('the reply box: two pasted images, sent while one still uploads: Send carries both on the reply; the agent reads them; the thread shows them', async () => {
   const { page, agent } = world;
   await page.goto(`${world.url}#thread=${world.threadId}`);
   const pane = page.locator('section.ib-pane');
@@ -230,19 +230,16 @@ test('the reply box: two pasted images (one still uploading), Send carries both 
   expect(await paste(page, { png: pictureB })).toBe(true);
   await expect(box.locator('[data-compose-file="uploading"]')).toHaveCount(1);
   await shot(page, '02-reply-two-pasted-one-uploading');
-  // Send while it uploads: nothing goes yet.
-  await pane.getByRole('button', { name: 'Send', exact: true }).click();
-  await expect(pane.locator('.ib-error')).toContainText('Wait for the files to finish uploading');
-  release();
-  await expect(box.locator('[data-compose-file="done"]')).toHaveCount(2);
-  await page.unroute('**/api/inbox/uploads?**');
   const names = await box.locator('[data-compose-file]').evaluateAll((els) => els.map((el) => el.getAttribute('data-compose-file-name')!));
   expect(names.every((n) => PASTED.test(n))).toBe(true);
   expect(new Set(names).size).toBe(2);
-  await shot(page, '02b-reply-two-pasted');
 
+  // Send while it uploads: the box goes, and the reply leaves once the file is in.
   await pane.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(box).toBeHidden();
+  release();
   await expect(box).toHaveCount(0);
+  await page.unroute('**/api/inbox/uploads?**');
   const reply = pane.locator('article.ib-message').last();
   for (const name of names) await expect(reply.locator(`.ib-att-t[data-attachment-name="${name}"]`)).toBeVisible();
   await reply.scrollIntoViewIfNeeded();
@@ -301,9 +298,9 @@ test('the reply box: files dropped on the thread open the reply holding them; th
   const box = pane.locator('.ib-rbox');
   await expect(box.locator('[data-compose-file="done"][data-compose-file-name="ledger-q3-export.png"]')).toHaveCount(1);
 
-  // The paperclip, beside Send in the box's row: any file, its own name kept.
-  const clip = box.locator('[data-reply-row] label.ib-rclip');
-  await expect(clip).toHaveAccessibleName('Attach files');
+  // The + (the paperclip's place), beside Send in the box's row; its Attach a file is the same picker: any file, its own name kept.
+  const plus = box.locator('[data-reply-row] [data-reply-plus]');
+  await expect(plus).toHaveAccessibleName('Add');
   await box.locator('[data-reply-attach]').setInputFiles({ name: 'currency-notes.md', mimeType: 'text/markdown', buffer: Buffer.from('# Currency\n\nEUR rows lose the column.\n') });
   await expect(box.locator('[data-compose-file="done"][data-compose-file-name="currency-notes.md"]')).toHaveCount(1);
 

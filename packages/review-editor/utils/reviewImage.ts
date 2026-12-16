@@ -33,7 +33,7 @@ export interface ReviewImageError {
 }
 
 export type ReviewImageResult =
-  | { ok: true; image: ReviewImageData }
+  | { ok: true; image: ReviewImageData | null }
   | { ok: false; error: ReviewImageError };
 
 const MAX_CACHED_IMAGES = 64;
@@ -50,6 +50,42 @@ const urlUsers = new Map<string, number>();
 const pendingRevoke = new Set<string>();
 
 const cacheKey = (snapshot: string, path: string, side: ReviewImageSide) => `${snapshot}|${side}|${path}`;
+
+/**
+ * Answers that are not pictures (a side the server cannot show, or one with
+ * unchanged contents), per side of the current snapshot, so a card that
+ * scrolls back draws its final state at once instead of a loading box that
+ * then collapses. Only answers that hold for the whole snapshot are kept: a
+ * stale, aborted, failed or busy read is asked again.
+ */
+const settledSides = new Map<string, ReviewImageResult>();
+const MAX_SETTLED_SIDES = 512;
+const RETRY_REASONS = new Set(['stale', 'aborted', 'fetch-failed', 'error', 'network']);
+
+function keepSettled(key: string, result: ReviewImageResult): void {
+  if (!result.ok && (RETRY_REASONS.has(result.error.reason) || result.error.status === 0 || result.error.status === 429 || result.error.status === 503)) return;
+  settledSides.delete(key);
+  settledSides.set(key, result);
+  if (settledSides.size > MAX_SETTLED_SIDES) settledSides.delete(settledSides.keys().next().value as string);
+}
+
+/** Synchronous read of a side already known not to be a picture in this snapshot (see `settledSides`). */
+export function peekSettledReviewImage(snapshot: string, path: string, side: ReviewImageSide): ReviewImageResult | undefined {
+  if (cachedSnapshot !== snapshot) return undefined;
+  return settledSides.get(cacheKey(snapshot, path, side));
+}
+
+/**
+ * A newer sizes answer for this snapshot says the side can now be shown (its
+ * Git LFS object was fetched, then the page refreshed: the patch, and so the
+ * snapshot id, did not change). The failure kept for it no longer holds: the
+ * next read asks the server again.
+ */
+export function forgetSettledReviewImageFailure(snapshot: string, path: string, side: ReviewImageSide): void {
+  if (cachedSnapshot !== snapshot) return;
+  const key = cacheKey(snapshot, path, side);
+  if (settledSides.get(key)?.ok === false) settledSides.delete(key);
+}
 
 function revokeWhenUnused(url: string): void {
   if (urlUsers.has(url)) pendingRevoke.add(url);
@@ -77,6 +113,7 @@ function revokeAll(): void {
 function enterSnapshot(snapshot: string): void {
   if (cachedSnapshot === snapshot) return;
   revokeAll();
+  settledSides.clear();
   cachedSnapshot = snapshot;
 }
 
@@ -127,20 +164,45 @@ const numericHeader = (response: Response, name: string): number | undefined => 
   return Number.isFinite(value) && value > 0 ? value : undefined;
 };
 
+const reviewImageRequest = (snapshot: string, path: string, side: ReviewImageSide) => `/api/review-image?${new URLSearchParams({ path, side, snapshot })}`;
+
+/**
+ * One side's bytes again, by the same request through `fetchImpl`: for Differences on a host whose page policy
+ * refuses `fetch` of the `blob:` URL a side is shown from (the Inbox's `connect-src 'self'`). Throws on a refusal.
+ */
+export async function readReviewImageBlob(snapshot: string, path: string, side: ReviewImageSide, fetchImpl: typeof fetch): Promise<Blob> {
+  const response = await fetchImpl(reviewImageRequest(snapshot, path, side));
+  if (!response.ok) throw new Error(`The image could not be read (${response.status}).`);
+  return response.blob();
+}
+
+/**
+ * `fetchImpl`: where the request goes. Code review passes none (its own
+ * `/api/review-image`); a host with its own routes (the Inbox) passes a fetch
+ * that sends `/api/review-image?…` there, as `RepoFileView`'s `fetchImpl` does.
+ * The cache is keyed by `snapshot`, so such a host's snapshot ids must be its own.
+ */
 export async function fetchReviewImage(
   snapshot: string,
   path: string,
   side: ReviewImageSide,
   signal: AbortSignal,
+  fetchImpl: typeof fetch = fetch,
 ): Promise<ReviewImageResult> {
   const cached = peekReviewImage(snapshot, path, side);
   if (cached) return { ok: true, image: cached };
+  const known = peekSettledReviewImage(snapshot, path, side);
+  if (known) return known;
   enterSnapshot(snapshot);
+  const settle = (result: ReviewImageResult): ReviewImageResult => {
+    // A response for a snapshot the page has left says nothing about the current one.
+    if (!signal.aborted && cachedSnapshot === snapshot) keepSettled(cacheKey(snapshot, path, side), result);
+    return result;
+  };
 
-  const params = new URLSearchParams({ path, side, snapshot });
   let response: Response;
   try {
-    response = await fetch(`/api/review-image?${params}`, { signal });
+    response = await fetchImpl(reviewImageRequest(snapshot, path, side), { signal });
   } catch (error) {
     if (signal.aborted) throw error;
     return { ok: false, error: { status: 0, reason: 'network' } };
@@ -152,7 +214,7 @@ export async function fetchReviewImage(
     } catch {
       // Non-JSON error body: the status alone has to do.
     }
-    return {
+    return settle({
       ok: false,
       error: {
         status: response.status,
@@ -161,8 +223,10 @@ export async function fetchReviewImage(
         ...(typeof body.width === 'number' ? { width: body.width } : {}),
         ...(typeof body.height === 'number' ? { height: body.height } : {}),
       },
-    };
+    });
   }
+
+  if (response.status === 204) return settle({ ok: true, image: null });
 
   const buffer = await response.arrayBuffer();
   const contentType = response.headers.get('content-type') ?? 'application/octet-stream';
@@ -201,6 +265,7 @@ export async function fetchReviewImage(
 /** Test seam: drop every cached side. */
 export function resetReviewImageCache(): void {
   revokeAll();
+  settledSides.clear();
   cachedSnapshot = undefined;
 }
 

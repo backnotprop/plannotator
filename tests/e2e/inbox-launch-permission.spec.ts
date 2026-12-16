@@ -13,7 +13,7 @@
  *  1. Allow once: the card in the launch thread (the action, the command, its
  *     purpose and folder, Allow once / Allow `bun run` for this session / Deny),
  *     its header the run line, the foot "1 permission waiting", the row in
- *     Stopped on you; the hook prints allow with updatedInput and nothing more;
+ *     Stopped on you; the hook prints a bare allow (no updatedInput);
  *     the agent goes on; the answer never reaches the session's own poll;
  *     the record states the click ("You chose Allow once"); at rest (no
  *     line) the ⋯ menu still has Copy attach command.
@@ -87,6 +87,7 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { installFakeClaude, type FakeClaude, type FakePermissionPrompt } from '../helpers/fake-claude';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
+import { nextPostAnswer } from './page-answer';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -108,7 +109,7 @@ const ASK_TOUCH_2: FakePermissionPrompt = { tool_name: 'Bash', tool_input: { com
 const RM_BUILD_DIR: FakePermissionPrompt = { tool_name: 'Bash', tool_input: { command: 'rm -rf packages/inbox/build' }, safetyCheck: true };
 /** The person accepted Claude Code's bypass notice once (their own user settings). */
 const CONSENT = { skipDangerousModePermissionPrompt: true };
-const NEEDS_CONSENT = "Accept Claude Code's bypass notice once in Terminal to use this. Until then sessions start without it.";
+const NEEDS_CONSENT = "Claude Code: accept its bypass notice once in Terminal to use this. Until then its sessions start without it.";
 
 interface World {
   root: string;
@@ -226,9 +227,9 @@ async function launch(page: Page, words: string): Promise<{ threadId: string; la
   await d.locator('[data-compose-to]').click();
   await d.locator('[data-compose-start="claude-code"]').click();
   await d.getByRole('textbox', { name: 'Message' }).fill(words);
-  const answer = page.waitForResponse((r) => r.url().endsWith('/api/inbox/messages') && r.request().method() === 'POST');
+  const answer = await nextPostAnswer<{ thread_id: string; launch: { id: string } }>(page, '/api/inbox/messages');
   await d.locator('[data-compose-send]').click();
-  const body = (await (await answer).json()) as { thread_id: string; launch: { id: string } };
+  const body = await answer();
   await expect(d).toHaveCount(0);
   await page.goto(`${world.url}#thread=${body.thread_id}`);
   await page.reload();
@@ -371,7 +372,7 @@ test('allow once: the question in the launch thread, the waiting line and the fo
   const [result] = await waitFor('the prompt decided', () => (fake.permissions().length > 0 ? fake.permissions() : null));
   expect(result!.outcome).toBe('ran');
   expect(result!.exitCode).toBe(0);
-  expect(result!.output).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: BUILD.tool_input } } });
+  expect(result!.output).toEqual({ hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } });
   // The agent goes on and answers; the line goes once it rests.
   await expect(p.locator('article.ib-message[data-author="agent"]').last()).toContainText('[Bash ran]', { timeout: 30_000 });
   await expect(p.locator('[data-run]')).toHaveCount(0, { timeout: 30_000 });
@@ -406,7 +407,6 @@ test('allow for this session: allow with the update for this session (never the 
   expect(result.outcome).toBe('ran');
   expect(result.output?.hookSpecificOutput?.decision).toEqual({
     behavior: 'allow',
-    updatedInput: BUILD.tool_input,
     updatedPermissions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'bun run:*' }], behavior: 'allow', destination: 'session' }],
   });
 });
@@ -637,7 +637,6 @@ test('the approved card: Write by Allow once (Enter), Bash by its session rule, 
   await answer(page, { choice: 'session' });
   expect(await decision(0)).toEqual({
     behavior: 'allow',
-    updatedInput: BUILD.tool_input,
     updatedPermissions: [{ type: 'addRules', rules: [{ toolName: 'Bash', ruleContent: 'bun run:*' }], behavior: 'allow', destination: 'session' }],
   });
   await expect(record(page, 'session')).toContainText('You chose Allow bun run for this session');
@@ -656,7 +655,7 @@ test('the approved card: Write by Allow once (Enter), Bash by its session rule, 
   await shot(page, 'dark', { scheme: 'dark' });
   await armed(page);
   await page.keyboard.press('Enter');
-  expect(await decision(1)).toEqual({ behavior: 'allow', updatedInput: write.tool_input });
+  expect(await decision(1)).toEqual({ behavior: 'allow' });
   await expect(record(page, 'once')).toContainText('You chose Allow once');
   await expect(record(page, 'once')).toContainText('packages/inbox/search/fuzzy.ts');
 
@@ -694,7 +693,6 @@ test('the approved card: Write by Allow once (Enter), Bash by its session rule, 
   await answer(page, { choice: 'Auto mode' });
   expect(await decision(3)).toEqual({
     behavior: 'allow',
-    updatedInput: edit.tool_input,
     updatedPermissions: [{ type: 'setMode', mode: 'auto', destination: 'session' }],
   });
   // What was asked of Claude Code, never that it switched (an account without Auto mode ignores it).
@@ -819,7 +817,6 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
   const first = await waitFor('the prompt decided', () => fake.permissions()[before]);
   expect(first.output?.hookSpecificOutput?.decision).toEqual({
     behavior: 'allow',
-    updatedInput: BUILD.tool_input,
     updatedPermissions: [{ type: 'setMode', mode: 'bypassPermissions', destination: 'session' }],
   });
   // The session took the switch (bypass was allowed at its start). The record states the person's answer.
@@ -915,7 +912,7 @@ test('without the person\'s bypass consent: Full permissions is never offered, t
     // Bypass turned off in the person's Claude settings: said plainly, never as a notice to accept.
     claudeSettings({ ...CONSENT, permissions: { disableBypassPermissionsMode: 'disable' } });
     await page.reload();
-    await expect(row.locator('[data-launch-bypass-off]')).toHaveText('Bypass mode is turned off in your Claude Code settings, so sessions start without it.');
+    await expect(row.locator('[data-launch-bypass-off]')).toHaveText('Claude Code: bypass mode is turned off in your Claude Code settings, so its sessions start without it.');
     await expect(row.locator('[data-launch-needs-consent]')).toHaveCount(0);
     await row.scrollIntoViewIfNeeded();
     await shot(page, 'settings-bypass-off');
@@ -1070,7 +1067,7 @@ test('the switch never set and a login shell that runs Claude in bypass mode: wi
     await page.goto(`${world.url}#settings/agents`);
     const row = page.locator('[data-launch-full-row]');
     await expect(row.getByRole('switch', { name: 'Start new sessions with full permissions' })).toHaveAttribute('aria-checked', 'true');
-    await expect(row.locator('[data-launch-follows="shell"]')).toHaveText("Uses your shell's setting until you change it.");
+    await expect(row.locator('[data-launch-follows="shell"]')).toHaveText("Claude Code: uses your shell's setting until you change it. Other agents ask first until then.");
     await expect(row.locator('[data-launch-needs-consent]')).toHaveCount(0);
     // Without the person's consent it still follows the shell, and says why it does not apply.
     claudeSettings({});
@@ -1133,7 +1130,7 @@ test('a person whose Claude settings set a default mode: no permission mode on a
     await page.goto(`${world.url}#settings/agents`);
     const row = page.locator('[data-launch-full-row]');
     await expect(row.getByRole('switch', { name: 'Start new sessions with full permissions' })).toHaveAttribute('aria-checked', 'false');
-    await expect(row).toContainText('Your default mode');
+    await expect(row.locator('[data-launch-claude-mode="own"]')).toHaveText('Claude Code: starts in your default mode.');
   } finally {
     fake.setLoginExports(null);
     writeConfig({ inboxLaunch: { enabled: true, fullPermissions: false } });

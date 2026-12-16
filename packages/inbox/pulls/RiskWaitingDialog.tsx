@@ -7,6 +7,12 @@ import { riskRankPhrase, riskTurnedOnWords, useRankedChoice } from './RiskAlread
 import { usePressGate, useSettled } from './riskAskGate';
 
 export const RISK_WAITING_LISTED = 5;
+
+/**
+ * The PRs this window already asked about (shown here, or answered in Risk rules): never asked again while the window
+ * is open, whatever the list does meanwhile (a PR leaving a read and coming back, the page drawn again after a diff).
+ */
+export const RISK_ASKED = new Set<string>();
 const LISTED_BEFORE_MORE = 4;
 
 export function riskWaitingKeys(answer: InboxPullRiskAnswer | null): string[] {
@@ -66,6 +72,7 @@ function RiskWaitingAsk({ shown, pulls, onAnswer, onClose }: { shown: Shown; pul
   });
   const [stuck, setStuck] = useState(false);
   const reviewOff = (result: { failed: unknown } | null) => result?.failed instanceof InboxApiError && result.failed.code === 'code_review_off';
+  // A failed save says so once; the next Not now (or Escape) lets the person out, and its PRs stay asked (RISK_ASKED).
   const notNow = () => {
     if (choice.busy || !gate.ok()) return;
     if (stuck) return onClose();

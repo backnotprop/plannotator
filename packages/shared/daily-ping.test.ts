@@ -1,7 +1,8 @@
 /**
  * The daily ping's client (daily-ping.ts) against a loopback receiver, never
  * the real host, in a temp PLANNOTATOR_DATA_DIR. Guards: what turns it off
- * (NO_ANON_PING, the do-not-track convention, CI, a dev build); once a day per
+ * (NO_ANON_PING, CI, a dev build) and what does not (DO_NOT_TRACK, which only
+ * usage metrics obey: doNotTrackSet); once a day per
  * tool, also across two processes; `first` on one ping a day only; the exact
  * bytes; a failed send tries again at the next check.
  */
@@ -9,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { TELEMETRY_CI_VARS } from "./config";
+import { doNotTrackSet, parseTelemetryEnvOff, TELEMETRY_CI_VARS } from "./config";
 import { checkDailyPing, cliDailyPingTool, DAILY_PING_URL, dailyPingAge, dailyPingEndpoint, type DailyPingTool, readDailyPingState } from "./daily-ping";
 
 const VERSION = "0.28.46";
@@ -178,8 +179,6 @@ describe("off means no request", () => {
     ["NO_ANON_PING=1", { NO_ANON_PING: "1" }, "NO_ANON_PING"],
     ["NO_ANON_PING=yes (any non-empty value but 0)", { NO_ANON_PING: "yes" }, "NO_ANON_PING"],
     ["NO_ANON_PING=false (still non-empty, not 0)", { NO_ANON_PING: "false" }, "NO_ANON_PING"],
-    ["DO_NOT_TRACK=1 (honoured quietly)", { DO_NOT_TRACK: "1" }, "DO_NOT_TRACK"],
-    ["DO_NOT_TRACK=true", { DO_NOT_TRACK: "true" }, "DO_NOT_TRACK"],
     ...TELEMETRY_CI_VARS.map((name): [string, Record<string, string>, string] => [`${name} set`, { [name]: name === "CI" ? "true" : "1" }, "CI"]),
   ];
   for (const [name, extra, reason] of cases) {
@@ -195,6 +194,20 @@ describe("off means no request", () => {
     expect(await check("plan", NOW, { DO_NOT_TRACK: "0", NO_ANON_PING: "0", CI: "false" })).toBe("sent");
     expect(await check("plan", NOW + DAY, { NO_ANON_PING: "" })).toBe("sent");
     expect(received).toHaveLength(2);
+  });
+
+  // Owner decision, 2026-12-01: the ping obeys only NO_ANON_PING; DO_NOT_TRACK is for usage metrics.
+  test("DO_NOT_TRACK alone does not turn it off: the ping is sent", async () => {
+    expect(await check("plan", NOW, { DO_NOT_TRACK: "1" })).toBe("sent");
+    expect(await check("plan", NOW + DAY, { DO_NOT_TRACK: "true" })).toBe("sent");
+    expect(received).toHaveLength(2);
+    expect(parseTelemetryEnvOff({ DO_NOT_TRACK: "1" })).toBeUndefined();
+  });
+
+  test("with DO_NOT_TRACK set, NO_ANON_PING and CI still turn it off", async () => {
+    expect(await check("plan", NOW, { DO_NOT_TRACK: "1", NO_ANON_PING: "1" })).toBe("NO_ANON_PING");
+    expect(await check("plan", NOW, { DO_NOT_TRACK: "1", CI: "true" })).toBe("CI");
+    expect(received).toEqual([]);
   });
 
   test("a dev or source build, whatever the endpoint", async () => {
@@ -217,6 +230,15 @@ describe("off means no request", () => {
     expect(dailyPingEndpoint(VERSION, { PLANNOTATOR_TELEMETRY_URL: "http://127.0.0.1:9" })).toBeNull();
     expect(dailyPingEndpoint(VERSION, {}, true)).toBe(DAILY_PING_URL);
     expect(dailyPingEndpoint(VERSION, { PLANNOTATOR_TELEMETRY_URL: "http://127.0.0.1:9" }, true)).toBe(DAILY_PING_URL);
+  });
+});
+
+describe("doNotTrackSet (usage metrics only; the ping ignores it)", () => {
+  test("any value but empty, 0, false, no or off means set", () => {
+    for (const v of ["1", "true", "yes", "TRUE", " 1 ", "anything"]) expect(doNotTrackSet({ DO_NOT_TRACK: v })).toBe(true);
+    for (const v of ["", " ", "0", "false", "FALSE", "no", "off", " Off "]) expect(doNotTrackSet({ DO_NOT_TRACK: v })).toBe(false);
+    expect(doNotTrackSet({})).toBe(false);
+    expect(doNotTrackSet({ NO_ANON_PING: "1" })).toBe(false);
   });
 });
 

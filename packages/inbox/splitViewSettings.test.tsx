@@ -1,5 +1,5 @@
 /**
- * Settings → General → Appearance → "Threads side by side" (config.json `inboxSplitView`, off by default;
+ * Settings → Appearance → "Threads side by side" (config.json `inboxSplitView`, off by default;
  * docs/agent-guides/inbox-window.md "Free layout"): the row follows `split_view` from GET /api/inbox/settings, and a
  * click saves the other value through POST /api/inbox/settings `{ split_view: { on } }`, showing it at once (every
  * window, this one included, then takes it from `event: capabilities`: capabilities.test.ts).
@@ -89,6 +89,7 @@ function render(splitView: { on: boolean } | undefined) {
           onToggleNotifications={noop}
           onDeleteThread={async () => {}}
           onDeleteProject={async () => {}}
+          section="appearance"
         />
       </SidebarProvider>
     );

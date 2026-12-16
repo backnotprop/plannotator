@@ -9,6 +9,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -206,6 +207,25 @@ export function defineAnnotateBundleScenarios(runtime: string, start: StartBundl
       expect((await (await doc(server, mock)).json()).sourceSave).toMatchObject({ enabled: false });
     });
 
+    test("a non-UTF-8 bundle file is read-only and never overwritten", async () => {
+      const original = Buffer.from([0x23, 0x20, 0x43, 0x61, 0x66, 0xe9, 0x0a]);
+      writeFileSync(spec, original);
+      const server = await openBundle();
+      const served = await (await doc(server, spec)).json();
+      // No source save when it opens, so the editor offers no Edit Mode on it.
+      expect(served.sourceSave?.enabled ?? false).toBe(false);
+      // A save sent anyway (an older tab) is still refused.
+      const originalHash = `sha256:${createHash("sha256").update(original).digest("hex")}`;
+      const response = await save(server, spec, "Edited\n", originalHash);
+      expect(response.status).toBe(403);
+      expect(await response.json()).toMatchObject({
+        ok: false,
+        code: "not-writable",
+        message: expect.stringContaining("UTF-8"),
+      });
+      expect(readFileSync(spec)).toEqual(original);
+    });
+
     test("a path outside the bundle is refused (403)", async () => {
       const outside = join(root, "elsewhere.md");
       writeFileSync(outside, "# Elsewhere\n");
@@ -353,6 +373,20 @@ export function defineAnnotateBundleScenarios(runtime: string, start: StartBundl
       // A file that never belonged to the bundle is not created beside it.
       const stranger = join(root, "work/docs/new.md");
       expect((await saveWith(server, { path: stranger, text: "# New\n", baseHash: hash, allowMissingBase: true })).status).toBe(403);
+    });
+
+    test("an empty bundle file leaves version one for its first content", async () => {
+      writeFileSync(spec, "");
+      const server = await openBundle();
+      const versions = async () =>
+        (await (await fetch(`${server.url}/api/plan/versions?path=${encodeURIComponent(spec)}`)).json()).versions;
+      expect(await versions()).toHaveLength(0);
+
+      writeFileSync(spec, "# First draft\n");
+      expect((await doc(server, spec)).status).toBe(200);
+      expect(await versions()).toHaveLength(1);
+      const first = await fetch(`${server.url}/api/plan/version?v=1&path=${encodeURIComponent(spec)}`);
+      expect(await first.json()).toMatchObject({ plan: "# First draft\n", version: 1 });
     });
 
     test("each text file's version history is saved when the review opens", async () => {

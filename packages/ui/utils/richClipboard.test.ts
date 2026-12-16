@@ -10,6 +10,7 @@ import {
   sanitizeRichHtml,
   selectionRangeToHtml,
 } from './richClipboard';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const restorers: Array<() => void> = [];
@@ -342,7 +343,7 @@ describe('copyRichTextToClipboard', () => {
 
     await expect(copyRichTextToClipboard('<p>selected</p>', 'selected')).resolves.toBe(false);
     expect(selection.toString()).toBe('selected');
-    expect(document.activeElement).toBe(focusOwner);
+    expectFocusOn(focusOwner, 'the button focused before the copy');
     expect(execCommand).toHaveBeenCalledTimes(1);
   });
 

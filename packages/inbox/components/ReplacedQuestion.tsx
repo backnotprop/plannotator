@@ -16,6 +16,7 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import { QuestionContext } from '@plannotator/ui/components/blocks/QuestionContext';
+import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import type { InboxAuthor, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName, whenTime } from '../format';
@@ -61,6 +62,37 @@ export function replacedBy(messages: readonly InboxMessageWire[], question: Inbo
     }
   }
   return out;
+}
+
+/**
+ * `replacementOf` and `replacedBy` for one thread's messages, from one walk over them: the thread asks both for every
+ * question it draws, and a walk per question made a long thread's draw quadratic. The same answers as the two.
+ */
+export function replacementIndex(messages: readonly InboxMessageWire[]) {
+  const byId = new Map<string, InboxMessageWire>();
+  const replacing = new Map<string, Map<string | null, InboxQuestion[]>>();
+  for (const message of messages) {
+    if (!byId.has(message.id)) byId.set(message.id, message);
+    for (const q of message.questions ?? []) {
+      const by = q.superseded_by;
+      if (!by) continue;
+      const keys = replacing.get(by.message_id) ?? new Map<string | null, InboxQuestion[]>();
+      replacing.set(by.message_id, keys);
+      const list = keys.get(by.key);
+      if (list) list.push(q);
+      else keys.set(by.key, [q]);
+    }
+  }
+  return {
+    replacementOf(question: InboxQuestion): Replacement | null {
+      const by = question.superseded_by;
+      const message = by ? byId.get(by.message_id) : undefined;
+      if (!by || !message) return null;
+      const replacing = by.key ? (message.questions ?? []).find((q) => q.key === by.key) ?? null : null;
+      return { by: replacing, message };
+    },
+    replacedBy: (question: InboxQuestion): InboxQuestion[] => [...(replacing.get(question.message_id)?.get(question.key) ?? [])],
+  };
 }
 
 /** A link to another card or message: the prompt (or words), with an arrow saying which way it is. */
@@ -172,9 +204,9 @@ export function ReplacedQuestionCard({
           <span className="ib-tag ib-t-notsent">Not sent</span>
         </p>
       )}
-      <button type="button" className="ib-q-disclose" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)}>
-        <Icon name={open ? 'chevD' : 'chevR'} size={13} />
+      <button type="button" className="ib-q-disclose" aria-expanded={open} aria-controls={panelId} onClick={() => setOpen((v) => !v)} data-fold-row="">
         {open ? 'Hide the old options' : 'Show the old options'}
+        <FoldChev open={open} />
       </button>
       <div id={panelId} hidden={!open} data-old-options="">
         {question.context && <QuestionContext id={`${id}-ctx`} markdown={question.context} />}

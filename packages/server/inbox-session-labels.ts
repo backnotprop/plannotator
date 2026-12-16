@@ -31,6 +31,27 @@ function readEntries(file: string): Map<string, Entry> {
   return new Map(found);
 }
 
+/**
+ * The list read's names for sessions (`labels`, then `titles`): what a live session's connection says, else what a
+ * linked machine says, else what was kept (session-labels.json), which stands only for a session not live now.
+ */
+export function inboxListSessionNames(
+  kept: { labels: () => Record<string, string>; titles: () => Record<string, string> },
+  live: { labels: () => Record<string, string>; titles: () => Record<string, string> },
+  liveNow: ReadonlySet<string>,
+  machines: { labels: Record<string, string>; titles: Record<string, string> } | null,
+): { labels: Record<string, string>; titles: Record<string, string> } {
+  const remembered = (all: Record<string, string>) => {
+    const out: Record<string, string> = {};
+    for (const [session, text] of Object.entries(all)) if (!liveNow.has(session)) out[session] = text;
+    return out;
+  };
+  return {
+    labels: { ...remembered(kept.labels()), ...(machines ? machines.labels : {}), ...live.labels() },
+    titles: { ...remembered(kept.titles()), ...(machines ? machines.titles : {}), ...live.titles() },
+  };
+}
+
 export function createInboxSessionLabels(inboxDirPath: string, now: () => number = Date.now) {
   const file = join(inboxDirPath, INBOX_SESSION_LABELS_FILE);
   const entries = readEntries(file);

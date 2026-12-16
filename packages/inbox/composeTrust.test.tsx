@@ -10,6 +10,7 @@ import { afterEach, beforeEach, expect, spyOn, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxLaunchUntrusted } from '@plannotator/core/inbox-types';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { ComposeDialog } = (hasDom ? await import('./compose/ComposeDialog') : {}) as typeof import('./compose/ComposeDialog');
@@ -295,7 +296,7 @@ test.skipIf(!hasDom)('Escape closes the details first: the dialog stays, the wor
   expect(closed).toBe(0);
   expect(drafts).toHaveLength(0);
   expect(inDialog<HTMLTextAreaElement>('textarea')!.value).toBe('Do not lose this.');
-  expect(document.activeElement).toBe(inDialog(CIRCLE));
+  expectFocusOn(inDialog(CIRCLE), 'the trust circle');
   // The next Escape is the dialog's own: words, so it keeps them as a draft and leaves.
   keydown(inDialog(CIRCLE)!, 'Escape');
   await until(() => drafts.length === 1, 'the draft saved');
@@ -311,7 +312,7 @@ test.skipIf(!hasDom)('from the text field Escape keeps the caret where it is', a
   keydown(inDialog('textarea')!, 'Escape');
   await flush();
   expect(inDialog(DETAILS)).toBeNull();
-  expect(document.activeElement).toBe(inDialog('textarea'));
+  expectFocusOn(inDialog('textarea'), 'the message');
 });
 
 test.skipIf(!hasDom)('a press before the facts arrived still says what it saw: nothing, so the server can refuse a folder that has some', async () => {

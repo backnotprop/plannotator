@@ -16,7 +16,7 @@
  * may import only its own files); `enabled.test.ts` keeps the two in step.
  */
 
-import { inboxReminderCustomText, inboxReminderRulesText } from './inbox-contract'
+import { inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderRulesText, type InboxAgentWords } from './inbox-contract'
 
 /** The env override: true/false, or undefined when it does not decide (unset, empty, unrecognized). */
 export function parseClaudeModEnv(value: string | undefined): boolean | undefined {
@@ -179,6 +179,7 @@ export function resolveInboxToolEnabled(envValue: string | undefined, configText
 export function resolveInboxReminderEnabled(inboxToolEnv: string | undefined, configText: string | null | undefined): boolean {
   if (!resolveInboxToolEnabled(inboxToolEnv, configText)) return false
   if (!configText) return true
+  if (!inboxAgentWordsOf(configText).reminder) return false
   let value: unknown
   try {
     value = (JSON.parse(configText) as Record<string, unknown> | null)?.inboxReminder
@@ -193,6 +194,20 @@ export function resolveInboxReminderEnabled(inboxToolEnv: string | undefined, co
     if (v === 'false' || v === '0') return false
   }
   return true
+}
+
+/**
+ * This computer's agent words (`inboxAgentWords`, the contract's one resolver) from config.json's text: the mod's
+ * reading, the same as every other host's `inboxAgentWords(loadConfig())`. Read once, at the first session.start, with
+ * the tool. A config.json that does not read: the full Inbox's.
+ */
+export function inboxAgentWordsOf(configText: string | null | undefined): InboxAgentWords {
+  if (!configText) return inboxAgentWords(null)
+  try {
+    return inboxAgentWords(JSON.parse(configText) as Parameters<typeof inboxAgentWords>[0])
+  } catch {
+    return inboxAgentWords(null)
+  }
 }
 
 /**
@@ -211,6 +226,18 @@ export function resolveInboxReminderCustom(configText: string | null | undefined
   } catch {
     return null
   }
+}
+
+/**
+ * The rules the reminder carries, given Claude Code's own rules file
+ * (`rules/plannotator-inbox.md`, the Inbox's note; null: none): none when the
+ * note there holds exactly these rules (Claude Code loads that file itself, so
+ * they reach the session once). Mirrors `inboxReminderRulesFor` in
+ * packages/shared/config.ts for Pi and OpenCode. Read once, at session start.
+ */
+export function inboxReminderRulesAfterNote(rules: string | null, noteText: string | null | undefined): string | null {
+  if (rules === null) return null
+  return typeof noteText === 'string' && inboxNoteHoldsRules(noteText, rules) ? null : rules
 }
 
 export function resolveInboxReminderRules(configText: string | null | undefined): string | null {

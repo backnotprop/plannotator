@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import React, { useRef, useState } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const popoverModule = hasDom ? await import('./CommentPopover') : null;
@@ -88,7 +89,7 @@ describe('CommentPopover mobile composition', () => {
     expect(document.querySelector('button[title="Collapse"]')).toBeNull();
     expect(document.body.textContent).not.toContain('⌘↵');
     expect(document.body.textContent).not.toContain('Ctrl+Enter');
-    expect(document.activeElement).toBe(dialog);
+    expectFocusOn(dialog, 'the comment dialog');
 
     await act(async () => {
       dialog?.dispatchEvent(new KeyboardEvent('keydown', {
@@ -147,7 +148,7 @@ describe('CommentPopover mobile composition', () => {
     await act(async () => backdrop.click());
     await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
     expect(document.querySelector('[data-comment-popover]')).toBeNull();
-    expect(document.activeElement).toBe(trigger);
+    expectFocusOn(trigger, 'the button that opened the comment');
 
     await act(async () => trigger.click());
     expect(document.querySelector<HTMLTextAreaElement>('[data-pn-mobile-editable]')?.value)
@@ -198,6 +199,6 @@ describe('CommentPopover mobile composition', () => {
     await act(async () => new Promise<void>(resolve => requestAnimationFrame(() => resolve())));
 
     expect(document.querySelector('[data-comment-popover]')).toBeNull();
-    expect(document.activeElement).toBe(nextTarget);
+    expectFocusOn(nextTarget, 'the next target');
   });
 });

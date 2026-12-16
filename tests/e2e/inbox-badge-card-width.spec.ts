@@ -45,6 +45,13 @@ let world: World;
 
 const card = (page: Page) => page.locator('[data-pn-tooltip]:not([data-closed]) [data-wait-card]');
 
+/**
+ * The closest the card comes to the window's right edge: ui's Tooltip keeps its popup Base UI's default 5 px
+ * collision padding inside the window, and the card sits inside the popup's transparent 1 px border. The list runs
+ * to the window's right edge, so a wide card over the words at the row's end reaches this clamp at 1440 px.
+ */
+const EDGE_CLEARANCE = 5 + 1;
+
 function question(text: string, holds?: string): string {
   return [':::question', text, ...(holds ? [`Holds up: ${holds}.`] : []), '', '- [ ] Yes', '- [ ] No', ':::'].join('\n');
 }
@@ -145,7 +152,7 @@ test('desktop: three ~45-character items each on one line, the thread name given
   for (const r of m.rows) expect(r.lines, `"${r.text}" wraps`).toBe(1);
   expect(m.width).toBeGreaterThan(296);
   expect(m.width).toBeLessThanOrEqual(460);
-  expect(m.right).toBeLessThanOrEqual(m.vw - 8 + 0.5);
+  expect(m.right).toBeLessThanOrEqual(m.vw - EDGE_CLEARANCE + 0.5);
   expect(m.chip!.width, 'the thread name is still capped at its old 130 px').toBeGreaterThan(130);
 });
 
@@ -156,7 +163,7 @@ test('past the cap a label wraps; the card is never wider than 460 px', async ()
   const m = await measure(page);
   expect(m.width).toBeLessThanOrEqual(460.5);
   expect(m.rows[0]!.lines).toBeGreaterThan(1);
-  expect(m.right).toBeLessThanOrEqual(m.vw - 8 + 0.5);
+  expect(m.right).toBeLessThanOrEqual(m.vw - EDGE_CLEARANCE + 0.5);
 });
 
 test('a window narrower than the card has room for: the card shifts in and stays inside', async ({ browser }) => {

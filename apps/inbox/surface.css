@@ -9,6 +9,8 @@
 @source "../../packages/ui/hooks/**/*.ts";
 /* The shared chat window has no host in this app, so its classes stay out of this stylesheet. */
 @source not "../../packages/ui/components/chat/**";
+/* Comments beside the text has no host in this app either (components/comments). */
+@source not "../../packages/ui/components/comments/**";
 @source not "../../packages/ui/components/frame/**";
 @source "../../packages/inbox/surface/**/*.tsx";
 @source "../../packages/inbox/guide/**/*.tsx";

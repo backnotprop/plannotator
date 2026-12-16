@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
 import { composeInboxSkillsBlock } from "@plannotator/core/inbox-skills-compose";
+import { inboxStillOpenRevise } from "@plannotator/core/inbox-questions";
 import { PULL_DETAILS_START, PULL_THREAD_STEP, type InboxDraft, type InboxMessage, type InboxPull, type InboxReplyDraft } from "@plannotator/core/inbox-types";
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { InboxAgentConnection, InboxWake } from "@plannotator/shared/inbox/agent-link";
@@ -79,11 +80,11 @@ async function world(existing?: { root: string }) {
 }
 
 /** The sentence the store writes after a reply's words while the one question asked is open, for the agent only. */
-const STILL_OPEN = "No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox.";
+const STILL_OPEN = `No question answered yet; it is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`;
 const QUESTION = ":::question\nWhich runner?\n\n- [ ] ARM\n- [ ] x86\n:::";
 const times = (text: string, part: string) => text.split(part).length - 1;
 /** The same sentence once an earlier reply answered one of the questions (the owner's report, 0.29.0). */
-const NO_NEW_ANSWERS = "No new answers in this reply; 1 question is still open. Don't re-ask it; the person will answer in the Inbox.";
+const NO_NEW_ANSWERS = `No new answers in this reply; 1 question is still open. Don't re-ask it; the person will answer in the Inbox. ${inboxStillOpenRevise(1)}`;
 const PR_REPO = "acme/api";
 const PR = {
   key: `github.com/${PR_REPO}#7`,

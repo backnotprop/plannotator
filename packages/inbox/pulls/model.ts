@@ -18,6 +18,7 @@ import {
   type InboxPullStack,
 } from '@plannotator/core/inbox-types';
 import { openLayers } from '@plannotator/core/inbox-pull-handoff';
+import { linkEnd } from '@plannotator/core';
 import { agentName } from '../tags';
 import { startLayer } from './topology';
 import { person, possessiveTail, wordsText, type Words } from './words';
@@ -29,12 +30,14 @@ export { inboxPullLabel };
 /**
  * The list's views (approval "pr-list-filters", round 7 take B): every open PR in the Inbox projects' repositories
  * (`all`), the person's own (`mine`), the ones asked of them (`review`: a review requested, directly or through a
- * team, or assigned to them), and everyone else's (`others`). Each PR is in exactly one of the last three.
+ * team, or assigned to them), and everyone else's (`others`). Each PR is in exactly one of those three. The docket
+ * (`docket`, docket.ts) is the PRs the person put in it, first in the menu, apart from the rest.
  */
-export type PullFilter = 'all' | 'mine' | 'review' | 'others';
+export type PullFilter = 'docket' | 'all' | 'mine' | 'review' | 'others';
 
 /** The views in the menu's order, with their words. */
 export const PULL_FILTERS: readonly (readonly [PullFilter, string])[] = [
+  ['docket', 'Docket'],
   ['all', 'All'],
   ['mine', 'Mine'],
   ['review', 'To review'],
@@ -51,7 +54,7 @@ export function pullFilterOf(value: string | null | undefined): PullFilter {
 }
 
 /** The one view a PR is in: the person wrote it, else it is asked of them, else it is someone else's. */
-export function pullViewOf(pull: Pick<InboxPull, 'mine' | 'requested' | 'assigned'>): Exclude<PullFilter, 'all'> {
+export function pullViewOf(pull: Pick<InboxPull, 'mine' | 'requested' | 'assigned'>): Exclude<PullFilter, 'all' | 'docket'> {
   if (pull.mine) return 'mine';
   if (pull.requested || pull.assigned) return 'review';
   return 'others';
@@ -71,11 +74,13 @@ export function pullInProject(pull: Pick<InboxPull, 'host' | 'repo' | 'head_repo
 
 /**
  * The answer as the page shows it: the rows by whose move it is, only the chosen project's when one is, and only the
- * chosen view's. A stack stays whole: it is built from every PR, then kept when any open layer is in the view.
+ * chosen view's. A stack stays whole: it is built from every PR, then kept when any open layer is in the view (the
+ * Docket view: in `docket`, the person's, docket.ts).
  */
-export function pullGroups(answer: InboxPullsAnswer, project: string | null, filter: PullFilter = 'all'): InboxPullGroups {
+export function pullGroups(answer: InboxPullsAnswer, project: string | null, filter: PullFilter = 'all', docket: Readonly<Record<string, unknown>> = {}): InboxPullGroups {
   const pulls = project ? answer.pulls.filter((p) => pullInProject(p, project, answer.projects, answer.links[p.key]?.project_id)) : answer.pulls;
-  const stacks = inboxPullStacks(pulls).filter((stack) => filter === 'all' || stack.layers.some((l) => isOpenPull(l) && pullViewOf(l) === filter));
+  const inView = (l: InboxPull) => isOpenPull(l) && (filter === 'docket' ? Object.hasOwn(docket, l.key) : pullViewOf(l) === filter);
+  const stacks = inboxPullStacks(pulls).filter((stack) => filter === 'all' || stack.layers.some(inView));
   return inboxPullGroups(inboxPullItems(stacks, (pull) => !!answer.links[pull.key]));
 }
 
@@ -86,8 +91,10 @@ export function pullCount(answer: InboxPullsAnswer, project: string | null, filt
 }
 
 /** What the list says when a view (not All) has nothing in it. */
-export function pullFilterEmptyWords(filter: Exclude<PullFilter, 'all'>): { head: string; line: string } {
+export function pullFilterEmptyWords(filter: Exclude<PullFilter, 'all'>): { head: string; line?: string } {
   switch (filter) {
+    case 'docket':
+      return { head: 'Nothing in your docket' };
     case 'mine':
       return { head: 'Nothing of yours open', line: 'Pull requests you opened show here.' };
     case 'review':
@@ -266,12 +273,15 @@ function pullNoun(pull: Pick<InboxPull, 'platform' | 'number'>): string {
   return `${pull.platform === 'gitlab' ? 'merge request' : 'pull request'} ${inboxPullLabel(pull)}`;
 }
 
-/** The review's subject in the reply: one line, the title cut to 120 characters. */
+/**
+ * The review's subject in the reply: one line, the title cut to 120 characters. It ends with the PR's link, which
+ * `linkEnd` keeps apart from a comma or full stop after it: a terminal links up to the next space.
+ */
 function pullSubject(target: PullReviewTarget): string {
   const title = target.pull.title.replace(/\s+/g, ' ').trim();
   const cut = title.length > 120 ? `${title.slice(0, 119)}…` : title;
   const what = target.scope === 'stack' ? `the stack from ${target.base} up to ${pullNoun(target.pull)}` : pullNoun(target.pull);
-  return `${what} "${cut}" (${target.pull.url})`;
+  return `${what} "${cut}" at ${target.pull.url}`;
 }
 
 /**
@@ -304,15 +314,15 @@ export function pullVerdictReply(
   const lead =
     verdict === 'approved'
       ? comments > 0
-        ? `I approved ${subject}, with ${count} below. Nothing in them blocks it.`
-        : `I approved ${subject}.`
+        ? `I approved ${linkEnd(subject)}, with ${count} below. Nothing in them blocks it.`
+        : `I approved ${linkEnd(subject)}.`
       : comments > 0
         ? `I reviewed ${subject} and I am asking for changes: ${comments === 1 ? 'my comment is' : `my ${comments} comments are`} below.`
         : `I reviewed ${subject} and I am asking for changes.`;
   const words = [lead, note?.trim() ?? ''].filter((part) => part !== '').join('\n\n');
   if (comments === 0) return skills ? { words, feedback: skills } : { words };
   const noun = pullNoun(target.pull);
-  const feedback = `# Feedback on ${noun}\n\nThe following comments are on the diff of ${subject}, one section per file. Line numbers are the file's own: (new) the changed file, (old) the original.\n\n${sections}`.trim();
+  const feedback = `# Feedback on ${noun}\n\nThe following comments are on the diff of ${linkEnd(subject)}, one section per file. Line numbers are the file's own: (new) the changed file, (old) the original.\n\n${sections}`.trim();
   return { words, feedback: skills ? `${feedback}\n\n${skills}` : feedback };
 }
 

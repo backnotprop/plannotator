@@ -216,6 +216,22 @@ async function slashList(el: HTMLElement): Promise<(string | null)[]> {
   return names;
 }
 
+/**
+ * The reply box's "/" list once it shows what `check` wants. A switch's change reaches the list late: the switch is
+ * drawn on before its save lands, and the catalog is read again only after it does (or after the capabilities event),
+ * so a read after a fixed moment raced the save on a loaded runner. The open list follows the re-read, so wait on it.
+ */
+async function slashListUntil(el: HTMLElement, check: (names: (string | null)[]) => boolean, what: string): Promise<(string | null)[]> {
+  if (!textarea(el)) act(() => button(el, 'Reply').click());
+  await until(() => textarea(el) !== null, 'the reply box');
+  await type(textarea(el)!, '');
+  await type(textarea(el)!, '/');
+  await until(() => menu() !== null && check(rows()), what);
+  const names = rows();
+  await type(textarea(el)!, '');
+  return names;
+}
+
 test.skipIf(!hasDom)(
   'the Routines switch moves the "/" list: on in Settings here, /create-routine is listed with its line; off in another window, it goes',
   async () => {
@@ -229,7 +245,7 @@ test.skipIf(!hasDom)(
     act(() => toggle.click());
     await until(() => el.querySelector('[data-settings-scheduled] button[role="switch"]')?.getAttribute('aria-checked') === 'true', 'Routines on');
     await go(`#thread=${world.waiting}`, '[data-message-id]');
-    expect(await slashList(el)).toContain('create-routine');
+    expect(await slashListUntil(el, (names) => names.includes('create-routine'), '/create-routine in the "/" list')).toContain('create-routine');
     await type(textarea(el)!, '/create-rou');
     await until(() => rows().join() === 'create-routine', 'the filtered picker');
     expect(document.querySelector('[data-skill-item="create-routine"]')!.textContent).toContain(CREATE_ROUTINE_SKILL.description);
@@ -239,7 +255,8 @@ test.skipIf(!hasDom)(
     // Off in another window: its capabilities event moves this window's list.
     await routines(false);
     fire('capabilities', { scheduled_threads: { on: false } });
-    expect(await slashList(el)).not.toContain('create-routine');
+    // The list read again (the global skill still listed), without it.
+    expect(await slashListUntil(el, (names) => names.includes('write-better') && !names.includes('create-routine'), 'the "/" list without /create-routine')).not.toContain('create-routine');
   },
   SLOW * 2,
 );

@@ -65,7 +65,7 @@ async function setup() {
     const response = await fetch(`${base}${path}`, { headers });
     return { status: response.status, headers: response.headers, body: (await response.json()) as Json };
   };
-  return { root, home, base, get };
+  return { root, home, base, get, server };
 }
 
 describe("GET /api/inbox/skills", () => {
@@ -79,6 +79,22 @@ describe("GET /api/inbox/skills", () => {
       { name: "readback", root: "claude", description: "State the request back.", humanOnly: true, dir: join(w.home, ".claude", "skills", "readback") },
       { name: "write-better", root: "claude", description: "Improve prose.", humanOnly: false, dir: join(w.home, ".claude", "skills", "write-better") },
     ]);
+  });
+
+  test("?thread=: the skills in that thread's project folder, where its agent runs (#3112)", async () => {
+    const w = await setup();
+    const project = join(w.root, "project");
+    skill(join(project, ".agents", "skills"), "deploy-notes", "description: How this repo ships.\n", "# Deploy\n");
+    const id = w.server.store.ensureProject({ name: "project", root: project }).id;
+    const sent = w.server.store.sendMessage({ project_id: id, author: { kind: "agent", host: "claude-code", session: "ses_1", name: "Claude Code" }, body: "Ready?" });
+    const answer = await w.get(`/api/inbox/skills?thread=${sent.message.thread_id}`);
+    expect(answer.body.project_skills.map((s: Json) => [s.name, s.root, s.dir])).toEqual([
+      ["deploy-notes", "universal", join(project, ".agents", "skills", "deploy-notes")],
+      ["project-only", "claude", join(project, ".claude", "skills", "project-only")],
+    ]);
+    expect(answer.body.skills.map((s: Json) => s.name)).not.toContain("deploy-notes");
+    expect((await w.get("/api/inbox/skills")).body.project_skills).toBeUndefined();
+    expect((await w.get("/api/inbox/skills?thread=msg_unknown")).body.project_skills).toEqual([]);
   });
 
   test("a human-only skill's SKILL.md by name; a name is never a path", async () => {
@@ -138,8 +154,8 @@ describe("GET /api/inbox/skills", () => {
     skill(join(outside, ".claude", "skills"), "outside-skill", "description: Not a scratch folder.\n", "# Outside\n");
     process.env.HOME = outside;
     process.env.CLAUDE_CONFIG_DIR = join(outside, ".claude");
-    const names = async (codeReview: boolean, discovered: typeof listReferenceSkills, shape: boolean) =>
-      ((await inboxSkillCatalog(codeReview, discovered, shape).json()) as { skills: Json[] }).skills.map((s) => s.name);
+    const names = async (codeReview: boolean, discovered: typeof listReferenceSkills, routines: boolean) =>
+      ((await inboxSkillCatalog(codeReview, discovered, routines).json()) as { skills: Json[] }).skills.map((s) => s.name);
 
     process.env.PLANNOTATOR_TEST_SANDBOX = "1";
     expect(await names(true, listReferenceSkills, false)).not.toContain("outside-skill");

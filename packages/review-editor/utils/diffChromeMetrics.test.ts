@@ -18,7 +18,11 @@ describe('code review chrome height budget', () => {
     const inbox = panelHeaderVars('../../inbox/inbox.css');
     expect(inbox.length).toBeGreaterThan(0);
     for (const value of inbox) expect(value).toBe(FILE_HEADER_HEIGHT);
-    expect(COMPACT_FILE_HEADER_HEIGHT).toBeGreaterThanOrEqual(44);
+  });
+
+  test("a phone's file header is a desktop's height: more of the diff fits, and the Inbox phone reader's estimate holds", () => {
+    // Not shorter either: its 28 px controls take the header's full height as their hit area (theme.css).
+    expect(COMPACT_FILE_HEADER_HEIGHT).toBe(FILE_HEADER_HEIGHT);
   });
 
   test('the guided review viewer estimates a file box with the heights the diff draws', () => {

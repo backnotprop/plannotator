@@ -213,18 +213,22 @@ for (const phone of [
       const shown = (await archive.boundingBox())!;
       await archive.tap({ position: { x: shown.width - 48, y: shown.height / 2 }, timeout: 30_000 });
       await expect(toast(page)).toContainText('Archived');
-      await expect.poll(() => offset(page, plain[12]!)).toBe('');
-      await expect(row(page, plain[12]!)).toBeVisible();
+      // The row leaves the list at once (the owner, 2026-11-29); Undo brings it back, at rest.
+      await expect(row(page, plain[12]!)).toHaveCount(0);
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
       await expect(live(page)).toHaveText('Unarchived.');
       await expect(toast(page)).toHaveCount(0);
+      await expect(row(page, plain[12]!)).toBeVisible();
+      await expect.poll(() => offset(page, plain[12]!)).toBe('');
 
       // A long swipe left archives at once.
       await swipe(plain[11]!, -(width * 0.7));
       await expect(toast(page)).toContainText('Archived');
+      await expect(row(page, plain[11]!)).toHaveCount(0);
       await toast(page).locator('[data-toast-undo]').tap({ timeout: 30_000 });
       await expect(live(page)).toHaveText('Unarchived.');
       await expect(toast(page)).toHaveCount(0);
+      await expect(row(page, plain[11]!)).toBeVisible();
 
       // A flick right marks read at once; Undo moves it back.
       await swipe(plain[10]!, 110, 'flick');

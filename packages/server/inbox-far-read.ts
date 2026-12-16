@@ -30,6 +30,7 @@ import { inboxFullReadLines, windowedThread, windowedThreadText, type ThreadWind
 import { FAR_READ_SHOWN_AS, inboxMessageForReader, inboxSentFromReader } from "./inbox-sent-from-reader";
 import { threadPullsText, type InboxPullsMcpContext } from "./inbox-mcp-pulls";
 import { threadStepsText } from "./inbox-mcp-steps";
+import { approvalReadLines } from "./inbox-attachment-approval";
 
 /** The door's own route names (inbox-devices.ts `DOOR_OWN_ROUTES`). */
 export const AGENT_READ_ROUTE = "agent-read";
@@ -125,7 +126,7 @@ function threadOfAsk(store: InboxStore, ask: FarReadAsk): string {
   return message.thread_id;
 }
 
-/** What B needs to answer a read: its store, its session names, its PRs (the MCP context's), and whether the person has steps on. */
+/** What B needs to answer a read: its store, its session names, its PRs (the MCP context's), and whether its agents have steps. */
 export interface AgentReadHost extends InboxPullsMcpContext {
   stepsOn?: () => boolean;
 }
@@ -138,6 +139,9 @@ const refusal = (error: unknown): Response => {
 
 /**
  * `GET agent-read` on B: read_thread's read of one of its threads, as data. Reads only: nothing is marked or settled.
+ * Not even `read_by_agent` on a reply it shows: a far read writes nothing on either computer, so a reply the person
+ * can still take back stays theirs to take back (Take back's "never got it" is about the agent the reply is for).
+ * An answer such a reply sent reads not sent yet here (`heldBack`), as an agent's export reads it.
  * `reader`: the name a message forwarded by the reading computer records here, from its door token
  * (`inboxMachineRecordName`); with the query's `shown_as`, each message's "sent from" line is worded from the reader's
  * side (inbox-sent-from-reader.ts).
@@ -149,7 +153,7 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
     const threadId = threadOfAsk(store, ask);
     const farReader = inboxSentFromReader(reader, url.searchParams.get(FAR_READ_SHOWN_AS));
     if (ask.format === "full") {
-      const records = store.agentThread(threadId, null);
+      const records = store.agentThread(threadId, null, true);
       if (!records) throw new InboxError("thread_not_found", `No thread ${threadId}.`);
       // Each record's view and place as their lines, as a local full read gives them, the place from the reader's side.
       const full = { ...records, messages: records.messages.map((m) => inboxFullReadLines(inboxMessageForReader(m, farReader))) };
@@ -157,14 +161,16 @@ export function agentReadDoorAnswer(host: AgentReadHost, url: URL, reader = ""):
       return Response.json({ thread_id: threadId, full, cursor: store.cursor() } satisfies FarReadAnswer, { headers: { "Cache-Control": "no-store" } });
     }
     const filesOf = (message: Parameters<typeof inboxAgentFilesOf>[1]) => inboxAgentFilesOf(store.dir, message);
-    const { result, order } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader }, "");
+    const { result, order } = windowedThread(store, threadId, { ...ask, caller: null, names: host.sessionName, filesOf, farReader, heldBack: true }, "");
     const steps = host.stepsOn?.() ? threadStepsText(store, threadId, null, host.sessionName) : [];
     const pulls = threadPullsText(host, threadId, null);
+    // The files the person is asked to approve, read on this computer (it owns the bytes).
+    const approvals = approvalReadLines(store, threadId);
     const answer: FarReadAnswer = {
       thread_id: threadId,
       result,
       order,
-      lines: [...pulls, ...steps],
+      lines: [...approvals, ...pulls, ...steps],
       ...(steps.length > 0 ? { steps: store.threadSteps(threadId).map(({ agent, steps: list, updated_at }) => ({ agent, steps: list, updated_at })) } : {}),
       ...(pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {}),
     };

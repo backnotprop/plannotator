@@ -17,6 +17,9 @@ export const INBOX_MACHINE_WINDOW_ONLY_BODY = { error: "An agent on another mach
  */
 export const INBOX_MACHINE_PULL_WINDOW_ONLY_BODY = { error: "A pull request on another machine is closed, reopened, merged or given a review thread from the Inbox window only.", code: "window_only" } as const;
 
+/** A banked limit reset is the person's own press: no agent and no bare call uses one. */
+export const INBOX_RESET_WINDOW_ONLY_BODY = { error: "A limit reset is used from the Inbox window only, by the person.", code: "window_only" } as const;
+
 export function isCrossSiteRequest(req: Request): boolean {
   const site = req.headers.get("sec-fetch-site")?.trim().toLowerCase();
   if (site === "cross-site" || site === "same-site") return true;

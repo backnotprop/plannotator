@@ -3,6 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCfApi, type CfFetch } from "@plannotator/shared/inbox/cf-access-api";
+import { loadConfig } from "@plannotator/shared/config";
 import { tunnelTokenPath } from "@plannotator/server/cf-tunnel";
 import { runCfAccessCommand, type CfAccessCommandDeps } from "./inbox-cf-access-command";
 
@@ -92,7 +93,7 @@ function freePort(): number {
   return port;
 }
 
-const config = () => JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxCloudflareAccess;
+const config = () => loadConfig().inboxCloudflareAccess;
 
 describe("plannotator inbox cloudflare-access setup", () => {
   test("turns on only after the outside checks, keeps only the tunnel token (0600), never the API token", async () => {
@@ -101,9 +102,13 @@ describe("plannotator inbox cloudflare-access setup", () => {
     const run = deps({ api: stand.api, binary: fakeCloudflared(), edgeFetch: loginRedirect, pickPort: () => port });
     expect(await runCfAccessCommand(["setup", "--email", "Me@Example.com", "--hostname", "plannotator.example.test"], run.deps)).toBe(0);
     expect(config()).toMatchObject({ on: true, host: "plannotator.example.test", team: TEAM, aud: "aud0123456789abcdef", allow: ["me@example.com"], port, sessionHost: "plannotator-s.example.test", dnsRecord: "dns-plannotator", sessionDnsRecord: "dns-plannotator-s" });
+    expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8")).inboxCloudflareAccess).toEqual(config());
     expect(readFileSync(tunnelTokenPath(dataDir), "utf8")).toBe("run-token-from-stand-in");
     expect(statSync(tunnelTokenPath(dataDir)).mode & 0o777).toBe(0o600);
-    expect(readFileSync(join(dataDir, "config.json"), "utf8")).not.toContain("test-token");
+    for (const file of ["config.json", "state.json"]) {
+      if (existsSync(join(dataDir, file))) expect(readFileSync(join(dataDir, file), "utf8")).not.toContain("test-token");
+    }
+    expect(existsSync(join(dataDir, "config.json"))).toBe(false);
     expect(run.out).toEqual(["https://plannotator.example.test/"]);
   });
 
@@ -208,6 +213,9 @@ describe("plannotator inbox cloudflare-access teardown", () => {
       `DELETE /accounts/${ACCOUNT}/cfd_tunnel/${TUNNEL}`,
     ]);
     expect(existsSync(tunnelTokenPath(dataDir))).toBe(false);
+    expect(config()).toBeUndefined();
+    expect(JSON.parse(readFileSync(join(dataDir, "state.json"), "utf8")).inboxCloudflareAccess).toBeNull();
+    // The legacy copy named the deleted tunnel: an older version reading config.json must not start it again.
     expect(JSON.parse(readFileSync(join(dataDir, "config.json"), "utf8")).inboxCloudflareAccess).toBeUndefined();
   });
 });

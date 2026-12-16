@@ -24,7 +24,11 @@
  * were held back) waits a short grace first, so the first frame after a wake
  * can still arrive; so does a tab shown again, or back `online`, with the
  * stream silent past the window. A tab shown while the stream is dead
- * catches up at once; one back online while dead reconnects at once.
+ * catches up at once; one back online while dead reconnects at once. A
+ * refresh the person asks for (`nudge`: a pull, Inbox clicked) reconnects at
+ * once when a heartbeat was missed, without waiting for the window's end. A
+ * read that fails fast with no frame for a missed heartbeat (`down`, from
+ * linkRetry.ts) makes it dead at once, so "Reconnecting…" shows then.
  *
  * While the stream is healthy this requests nothing, hidden or shown: a frame
  * only moves a timestamp, and the one timer fires once per window.
@@ -36,6 +40,11 @@ export const STREAM_STALE_MS = 25_000;
 export const DEAD_NOTE_DELAY_MS = 3_000;
 /** A check that runs this much past its time ran after a sleep (or held-back timers): it waits the grace first. */
 export const LATE_CHECK_MS = 3_000;
+/**
+ * Silent this long, a heartbeat (every 10 s) was missed: when the person asks for what is new (a pull to refresh,
+ * Inbox clicked), the stream is opened again at once instead of at the end of the window.
+ */
+export const MISSED_BEAT_MS = 15_000;
 
 export interface LiveStreamHooks {
   /** Open the stream again (or take it from the tab that holds it). */
@@ -76,6 +85,19 @@ export interface LiveStreamWatch {
   restart: () => void;
   /** The window's length changed (a follower came to lead): set the timer again, the silence kept. */
   rearm: () => void;
+  /**
+   * The person asked for what is new (a pull to refresh, Inbox clicked): silent past a missed heartbeat
+   * (`MISSED_BEAT_MS`), reconnect and catch up now; heard lately (or already acted on lately), nothing.
+   * `force` (linkRetry.ts: a read landed again after an outage): reconnect and catch up now, whatever was tried lately.
+   */
+  nudge: (force?: boolean) => void;
+  /**
+   * A read of this page failed fast (linkRetry.ts): with no frame either for `MISSED_BEAT_MS`, the stream counts as
+   * dead now (`onLive(false)`, "Reconnecting…") instead of at the end of its window. Its next frame makes it live.
+   */
+  down: () => void;
+  /** When the stream last brought a frame (a restart after a sleep does not count as one). */
+  heardAt: () => number;
   stop: () => void;
 }
 
@@ -91,6 +113,8 @@ export function watchLiveStream(hooks: LiveStreamHooks, env: LiveStreamEnv): Liv
   const timers = env.timers ?? pageTimers;
   const graceLate = env.graceLate ?? (() => true);
   let lastHeard = Date.now();
+  /** The last frame itself (`lastHeard` also moves when the window starts again). */
+  let lastFrame = lastHeard;
   /** When the silence was last acted on (reconnect and catch-up): the next attempt waits a window after it. */
   let lastAttempt: number | null = null;
   let live = true;
@@ -175,6 +199,7 @@ export function watchLiveStream(hooks: LiveStreamHooks, env: LiveStreamEnv): Liv
     heard: () => {
       if (stopped) return;
       lastHeard = Date.now();
+      lastFrame = lastHeard;
       lastAttempt = null;
       if (noteTimer !== null) timers.clearTimeout(noteTimer);
       noteTimer = null;
@@ -195,6 +220,18 @@ export function watchLiveStream(hooks: LiveStreamHooks, env: LiveStreamEnv): Liv
     rearm: () => {
       if (!graced) schedule();
     },
+    nudge: (force = false) => {
+      if (stopped || (!force && Date.now() - silentFrom() < MISSED_BEAT_MS)) return;
+      actOnSilence();
+    },
+    down: () => {
+      if (stopped || !live || Date.now() - lastFrame < MISSED_BEAT_MS) return;
+      if (noteTimer !== null) timers.clearTimeout(noteTimer);
+      noteTimer = null;
+      live = false;
+      hooks.onLive(false);
+    },
+    heardAt: () => lastFrame,
     stop: () => {
       if (stopped) return;
       stopped = true;

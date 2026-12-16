@@ -36,7 +36,7 @@ export type SkillTriggerChar = (typeof SKILL_TRIGGER_CHARS)[number];
 export const MAX_SKILL_QUERY_LEN = 48;
 
 /** Characters a skill name (and thus an in-progress query) may contain. */
-const TOKEN_CHARS = /^[A-Za-z0-9._-]*$/;
+const TOKEN_CHARS = /^[A-Za-z0-9._:-]*$/;
 
 export interface SkillTriggerContext {
   /** Index of the trigger character in the text. */
@@ -259,16 +259,16 @@ export function findSkillReferenceTokens(
   const lookup = (n: string) => byExactName.get(n) ?? byLowerName.get(n.toLowerCase());
 
   const tokens: SkillReferenceToken[] = [];
-  const re = /(^|[\s(])([$/])([A-Za-z0-9][A-Za-z0-9._-]*)/g;
+  const re = /(^|[\s(])([$/])([A-Za-z0-9][A-Za-z0-9._:-]*)/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
     const after = text[m.index + m[0].length];
     if (after === '/' || after === '\\') continue;
     // Markdown link destination: `[label](/name)` is a URL, not a reference.
     if (m[1] === '(' && text[m.index - 1] === ']') continue;
-    // Sentence-final dots are punctuation, not part of the name ("use $humanizer.").
+    // Sentence-final dots and colons are punctuation, not part of the name ("use $humanizer.", "try /review:").
     const name = m[3].toLowerCase();
-    const trimmed = m[3].replace(/\.+$/, '');
+    const trimmed = m[3].replace(/[.:]+$/, '');
     const trimmedName = trimmed.toLowerCase();
     // `/run`-style well-known absolute paths never count (only for `/`).
     if (m[2] === '/' && (RESERVED_PATH_SEGMENTS.has(name) || RESERVED_PATH_SEGMENTS.has(trimmedName)))

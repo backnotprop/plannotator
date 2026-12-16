@@ -145,6 +145,31 @@ describe("text the index reads", () => {
 });
 
 describe("groups and rows", () => {
+  test("a question's scenario table is searchable as its context (the table stays there, approval question-scenario-table)", async () => {
+    const store = open();
+    const project = store.ensureProject({ name: "notes", root: "/src/notes" });
+    const block = [
+      ":::question",
+      "Where should a losing edit go?",
+      "",
+      "- [ ] Nowhere — dropped",
+      "- [ ] Local only — kept here",
+      "",
+      "| Scenario | Nowhere | Local only |",
+      "| --- | --- | --- |",
+      "| You edit offline on a plane | Lost — nothing says so | Kept — in the quarantine drawer |",
+      ":::",
+    ].join("\n");
+    const root = store.sendMessage({ project_id: project.id, author: CLAUDE, subject: "Sync conflicts", thread: "sync", body: `Before I go on.\n\n${block}` }).message;
+    const q = store.questionsOf(root.id)[0]!;
+    expect(q.scenarios?.rows).toHaveLength(1);
+    const answer = search(await built(store), "quarantine");
+    expect(messageIds(answer)).toEqual([root.id]);
+    const message = answer.groups!.messages![0] as InboxSearchMessageRow;
+    expect(message.question?.key).toBe(q.key);
+    expect(marked(message.snippet.text, message.snippet.marks)).toEqual(["quarantine"]);
+  });
+
   test("a thread, its message, its question, its file, its guide and a project each land in their group", async () => {
     const store = open();
     const relay = store.ensureProject({ name: "plannotator", root: "/src/plannotator" });
@@ -168,7 +193,7 @@ describe("groups and rows", () => {
     expect(message.question?.key).toBeTruthy();
     expect(marked(message.snippet.text, message.snippet.marks)).toEqual(["rate", "lim"]);
     // The agent's host rides along (additive), so the window draws that agent's mark.
-    expect(message.author).toEqual({ kind: "agent", name: "Claude Code", host: "claude-code" });
+    expect(message.author).toEqual({ kind: "agent", name: "Claude Code", host: "claude-code", session: CLAUDE.session });
     const file = answer.groups!.files![0] as InboxSearchFileRow;
     expect(file).toMatchObject({ type: "file", name: "relay-rate-limits.md", folder: "implementation", kind: "md", thread_id: root.id });
     expect(marked(file.name, file.name_marks)).toEqual(["rate", "lim"]);
@@ -184,8 +209,8 @@ describe("groups and rows", () => {
     const index = await built(store);
     const rows = search(index, "warmup").groups!.messages! as InboxSearchMessageRow[];
     expect(Object.fromEntries(rows.map((r) => [r.id, r.author]))).toEqual({
-      [fromPi.id]: { kind: "agent", name: "Pi", host: "pi" },
-      [unknown.id]: { kind: "agent", name: "Helper", host: null },
+      [fromPi.id]: { kind: "agent", name: "Pi", host: "pi", session: PI.session },
+      [unknown.id]: { kind: "agent", name: "Helper", host: null, session: "ses_c" },
     });
   });
 

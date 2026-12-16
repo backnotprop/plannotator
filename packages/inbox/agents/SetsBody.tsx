@@ -2,7 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { InboxIconSet, InboxIconSetIcon } from '@plannotator/core/inbox-types';
 import type { AgentFace } from './faceChoices';
 import { SETS_LABEL } from './FaceFan';
-import { getIconSet, isSetFace, setArtStyle, readIconSets, refreshFetchable, setCreditsHref, setFaceParts, setIconSrc, setLookOf, useIconSets, useSetListing } from './iconSets';
+import { isSetFace, setArtStyle, readIconSetsForPicker, refreshFetchable, setCreditsHref, setFaceParts, setIconSrc, setLookOf, useIconSets, useSetListing } from './iconSets';
+import { SetsStatus } from './SetsStatus';
 
 /** The set last looked at, kept by this browser: Sets opens on it again, after a reload too. */
 export const LAST_SET_KEY = 'plannotator-inbox-icon-set-last';
@@ -47,14 +48,15 @@ const licenceLabel = (spdx: string | undefined) => (spdx ? spdx.replace(/-(\d+\.
  *
  * Its keys are the dialog's own (the arrows move in the grid, Enter in the search picks the first found): it adds no
  * shortcut. The one credit a set's licence asks for (game-icons.net's) is a muted line under its grid.
- * `builtInOnly`: a linked machine's agent, whose machine has the built-in sets and maybe not a set fetched here.
+ * Every set, for a linked machine's agent too. A fetchable set whose list or download could not be reached says so,
+ * with Try again (SetsStatus.tsx).
  */
-export function SetsBody({ face, builtInOnly = false, onPick }: { face: AgentFace; builtInOnly?: boolean; onPick: (face: AgentFace) => void }) {
-  const listed = useIconSets();
-  const sets = useMemo(() => (builtInOnly ? listed?.filter((s) => s.kind === 'built-in') : listed), [listed, builtInOnly]);
-  // The pointer of fetchable sets is read only here, when the person opens Sets.
+export function SetsBody({ face, onPick }: { face: AgentFace; onPick: (face: AgentFace) => void }) {
+  const sets = useIconSets();
+  // The pointer of fetchable sets is read only here, when the person opens Sets; the sets this Inbox knows show at
+  // once, without waiting for it.
   useEffect(() => {
-    void readIconSets(true);
+    readIconSetsForPicker();
   }, []);
   const current = isSetFace(face) ? setFaceParts(face) : null;
   const [picked, setPicked] = useState<string | null>(null);
@@ -172,20 +174,7 @@ export function SetsBody({ face, builtInOnly = false, onPick }: { face: AgentFac
           <span>{query.trim() ? `${found.length} found` : count.toLocaleString('en-US')}</span>
         </div>
       )}
-      {set && fetchable && state !== 'done' && (
-        <div className="am-sets-get" data-state={state}>
-          {state === 'getting' ? (
-            <span className="am-sets-bar" aria-hidden="true">
-              <i style={{ width: `${count ? Math.round(((set.get?.have ?? 0) / count) * 100) : 0}%` }} />
-            </span>
-          ) : (
-            <button type="button" className="am-sets-getb" data-get={set.id} onClick={() => void getIconSet(set.id)}>
-              Get
-            </button>
-          )}
-          <span role="status">{state === 'none' ? `${count.toLocaleString('en-US')} icons` : `${(set.get?.have ?? 0).toLocaleString('en-US')} of ${count.toLocaleString('en-US')}`}</span>
-        </div>
-      )}
+      {set && fetchable && state !== 'done' && <SetsStatus set={set} />}
       <div className="am-sets-scroll" ref={scroller}>
         <div className="am-sets-g" role="radiogroup" aria-label={set?.name ?? SETS_LABEL} onKeyDown={onGridKey}>
           {set &&

@@ -1,0 +1,38 @@
+/* The swarm's plan card (swarm/SwarmPlanCard.tsx; approval "inbox-swarm-thread-ui", head H1 "the swarm band", body P2):
+   the agent's first reply in a swarm thread. Read-only in this piece. The band takes the Swarm badge's gradient,
+   softened for a wide strip; nothing in a row is highlighted, and an agent being brought in differs only by its mark's
+   dashed tile and a quiet "joining". The frame (band, summary, foot) is ui's plan-card/planCard.css. */
+.ib-swarm-plan[data-off] .ib-sp-band { filter: saturate(0.35); }
+
+/* ── Each part: what it does, and who does it ── */
+.ib-sp-parts { margin: 0; padding: 6px 0 8px; list-style: none; }
+.ib-sp-part { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 40%); column-gap: 16px; row-gap: 2px; align-items: baseline; margin: 0; padding: 7px 16px; }
+.ib-sp-part::before, .ib-sp-part::marker { content: none; }
+/* A sub-agent, under the agent it works for. */
+.ib-sp-part[data-depth="1"] { padding-left: 36px; }
+.ib-sp-does { font-size: var(--ib-fs-14, 14px); font-weight: 600; line-height: 1.4; color: var(--foreground); overflow-wrap: anywhere; }
+.ib-sp-part[data-depth="1"] .ib-sp-does { font-weight: 500; }
+.ib-sp-who { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.ib-sp-mk { display: inline-flex; flex: none; }
+.ib-sp-mk .ib-mk { width: 20px; height: 20px; border-radius: 6px; background: var(--muted); }
+.ib-sp-mk .ib-mk > svg, .ib-sp-mk .ib-mk > img { width: 14px; height: 14px; }
+/* Being brought in: the mark's tile is empty, its edge dashed; it fills when the agent joins. */
+.ib-sp-mk[data-waiting] .ib-mk { background: transparent; outline: 1px dashed color-mix(in oklch, var(--muted-foreground) 55%, transparent); outline-offset: -1px; }
+.ib-sp-nm { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; color: var(--foreground); }
+.ib-sp-wh { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-sp-wh::before { content: "· "; }
+.ib-sp-state { flex: none; white-space: nowrap; }
+.ib-sp-state::before { content: "· "; }
+.ib-sp-by { grid-column: 1 / -1; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
+/* A narrow card (a phone, a narrow pane): who sits under what it does. */
+@container (max-width: 520px) {
+  .ib-sp-part { grid-template-columns: minmax(0, 1fr); }
+  .ib-sp-nm { max-width: 50%; }
+}
+
+/* ── A long team folds; the foot opens the ghost thread ── */
+.ib-sp-more, .ib-sp-ghost { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: 7px; background: none;
+  color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
+.ib-sp-more { margin: -4px 6px 8px; }
+@media (hover: hover) { .ib-sp-more:hover, .ib-sp-ghost:hover { background: color-mix(in oklch, var(--muted) 70%, transparent); color: var(--foreground); } }
+.pn-inbox :is(.ib-sp-more, .ib-sp-ghost):focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }

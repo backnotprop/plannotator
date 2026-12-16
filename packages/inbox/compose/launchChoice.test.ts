@@ -45,7 +45,8 @@ describe("the model button names OpenCode's default", () => {
 
 describe("the menu says why OpenCode's models are not there", () => {
   test('each reason has its own words; no models set up is a line of its own; a list that was read has none', () => {
-    expect(launchChoiceNotice(unread('timeout'))).toBe("Couldn't read OpenCode's models: it took longer than 5 seconds.");
+    // The limit the server reads with (`OPENCODE_LIST_RUN_MS`), never another number.
+    expect(launchChoiceNotice(unread('timeout'))).toBe("Couldn't read OpenCode's models: it took longer than 30 seconds.");
     expect(launchChoiceNotice(unread('exit'))).toBe("Couldn't read OpenCode's models: OpenCode stopped with an error.");
     expect(launchChoiceNotice(unread('unreadable'))).toBe("Couldn't read OpenCode's models: its answer wasn't readable.");
     expect(launchChoiceNotice(unread('missing'))).toBe("Couldn't read OpenCode's models: the Inbox can't find opencode2.");

@@ -19,7 +19,7 @@
  */
 import { useEffect, useRef } from 'react';
 import { inboxThreadMentionWords, remapReplyMentions, standingReplyMentions, type InboxThreadMentionReach } from '@plannotator/core/inbox-thread-mention';
-import type { InboxReplyDraft, InboxReplyMention } from '@plannotator/core/inbox-types';
+import { inboxHashtagMayFollow, type InboxReplyDraft, type InboxReplyMention } from '@plannotator/core/inbox-types';
 import { readRoute } from './app/route';
 import { writeRoute } from './app/writeRoute';
 import { linkedMachineFacts, machineOf, selfMachineId, selfMachineName } from './inboxUrl';
@@ -52,6 +52,113 @@ export function mentionAt(ref: MentionRef, label: string, at: number): InboxRepl
   };
 }
 
+/** The machine whose Inbox the reply's agent reads: the reply thread's (every recipient of a reply is a session there). */
+export function replyReaderMachine(threadId: string): string | null {
+  return machineOf(threadId) ?? selfMachineId();
+}
+
+/**
+ * Whether the agent the reply to `threadId` goes to can read the mentioned thread: its own Inbox holds it, or reads it
+ * from a linked machine (mark `agent-read`). That is this window's machine and one it links to, in either direction:
+ * the reader's Inbox must take the mark and, when the thread is here, hold a link back to this one (`both_ways`). A
+ * linked machine too old for it must update first: the thread's machine when the thread is there, the reader's own
+ * when the thread is here, each named. A linked machine whose list is not read yet (asleep since a restart here) is not
+ * called old: its marks are not known, so the agent is told to read it, and the read says if it cannot be reached. A
+ * third machine, or one not heard of yet: false.
+ */
+export function mentionReach(threadId: string, mention: { machine?: string | null }): InboxThreadMentionReach {
+  const self = selfMachineId();
+  const at = mention.machine ?? self;
+  const reader = replyReaderMachine(threadId);
+  if (at === reader) return true;
+  if (at !== self && reader !== self) return false;
+  const far = at === self ? reader : at;
+  const facts = far ? linkedMachineFacts(far) : null;
+  if (!facts || (at === self && !facts.both_ways)) return false;
+  if (facts.marks.includes('agent-read')) return true;
+  if (facts.state !== 'needs_update' && !facts.listed) return true;
+  const here = selfMachineName() ?? 'this machine';
+  return at === self ? { update: 'reader', thread: here, reader: facts.name } : { update: 'thread', thread: facts.name, reader: here };
+}
+
+/** Whether the agent the reply to `threadId` goes to can open the mentioned thread (`mentionReach`). */
+export function mentionReadable(threadId: string, mention: { machine?: string | null }): boolean {
+  return mentionReach(threadId, mention) === true;
+}
+
+/** What a typed pick sits right before, with no space: the pairs of `inboxHashtagMayFollow`'s openers, and a sentence's marks. */
+const CLOSING = /[)\]}"'”’»*_~）」』】〉》〕.,;:!?]/u;
+
+/** A drop never splits a word: an offset inside one moves to its end. */
+export function snapToWordEnd(text: string, offset: number): number {
+  let at = Math.max(0, Math.min(offset, text.length));
+  while (at > 0 && at < text.length && /\S/.test(text[at - 1]!) && /\S/.test(text[at]!)) at++;
+  return at;
+}
+
+/**
+ * The words with labels put in at `offset` (several are comma separated), with the spaces the spot needs: one before
+ * unless it follows a space or starts the words, one after unless a space already follows. `typed` (the `[[` picker's
+ * pick, typed where it stands): no space after opening punctuation a `#` tag may follow, and none before closing
+ * punctuation, so "([[Ship)" becomes "(Shipping)". `caret`: just after them; `starts`: where each label starts.
+ */
+export function withMentionsAt(text: string, offset: number, labels: readonly string[], typed = false): { text: string; caret: number; insert: string; at: number; starts: number[] } {
+  const at = Math.max(0, Math.min(offset, text.length));
+  const before = text[at - 1];
+  const after = text[at];
+  const lead = before !== undefined && !/\s/.test(before) && !(typed && inboxHashtagMayFollow(before)) ? ' ' : '';
+  const trail = after !== undefined && (/\s/.test(after) || (typed && CLOSING.test(after))) ? '' : ' ';
+  const insert = `${lead}${labels.join(', ')}${trail}`;
+  const starts: number[] = [];
+  let next = at + lead.length;
+  for (const label of labels) {
+    starts.push(next);
+    next += label.length + 2;
+  }
+  return { text: `${text.slice(0, at)}${insert}${text.slice(at)}`, caret: at + insert.length, insert, at, starts };
+}
+
+/**
+ * Backspace with the caret right after a mention (or after the one space a mention put after it) takes the mention
+ * whole, and that space. Null: an ordinary Backspace.
+ */
+export function backspaceMention(text: string, caret: number, mentions: readonly InboxReplyMention[]): { text: string; caret: number; mention: InboxReplyMention } | null {
+  for (const m of standingReplyMentions(text, mentions)) {
+    const end = m.at + m.label.length;
+    const spaced = end < text.length && text[end] === ' ' && caret === end + 1;
+    if (caret !== end && !spaced) continue;
+    const to = spaced ? end + 1 : end;
+    return { text: `${text.slice(0, m.at)}${text.slice(to)}`, caret: m.at, mention: m };
+  }
+  return null;
+}
+
+/** How a scope of reply mentions keeps the last reply written in (`createThreadMentions`). */
+export interface ThreadMentionsOptions {
+  /**
+   * The reply the person is writing in is also kept in this browser (`plannotator-inbox-last-reply`), for a phone's
+   * Mention in reply after a reload. Default true (the Inbox). False: kept in the page only.
+   */
+  keepInBrowser?: boolean;
+  /**
+   * How a pasted or dropped thread id becomes a mention. Absent (the Inbox): from what the window holds, else one
+   * read of the thread (data/threadMentionRefs.ts). A host gives its own, or one that knows none (nothing is read).
+   */
+  refs?: MentionRefs;
+}
+
+/** A host's way to name a thread as a mention: from what it holds (`known`), or by asking (`resolve`). Null: no thread. */
+export interface MentionRefs {
+  known(id: string): MentionRef | null;
+  resolve(id: string): Promise<MentionRef | null>;
+}
+
+/**
+ * One scope of reply mentions: every reply box's mentions, the way in from outside (takers, openers) and the reply
+ * last written in, keyed by thread id. The Inbox has one (`inboxThreadMentions`, the names below); a host makes one
+ * per box, so two boxes on the same thread share nothing.
+ */
+export function createThreadMentions({ keepInBrowser = true, refs }: ThreadMentionsOptions = {}) {
 // ── The mentions of each reply ─────────────────────────────────────────────────────────────────────────────────────
 
 type Held = { text: string; mentions: readonly InboxReplyMention[] };
@@ -90,13 +197,13 @@ const changed = () => {
   for (const listener of [...listeners]) listener();
 };
 
-export function subscribeReplyMentions(listener: () => void): () => void {
+function subscribeReplyMentions(listener: () => void): () => void {
   listeners.add(listener);
   return () => listeners.delete(listener);
 }
 
 /** Raised by every change here (a store snapshot). */
-export function replyMentionsVersion(): number {
+function replyMentionsVersion(): number {
   return version;
 }
 
@@ -115,7 +222,7 @@ function heldIn(held: Held, text: string): readonly InboxReplyMention[] | null {
  * words (or them trimmed, as a Send takes them), else the box's (or the draft's) moved by the change. Never words
  * matched against titles.
  */
-export function mentionsFor(threadId: string, text: string): readonly InboxReplyMention[] {
+function mentionsFor(threadId: string, text: string): readonly InboxReplyMention[] {
   const box = boxes.get(threadId);
   const draft = drafts.get(threadId);
   const exact = (box && heldIn(box, text)) ?? (draft && heldIn(draft, text));
@@ -126,7 +233,7 @@ export function mentionsFor(threadId: string, text: string): readonly InboxReply
 }
 
 /** The draft as the Inbox holds it now (a read, a save's answer; null: none): its mentions, for the words it holds. */
-export function noteDraftMentions(threadId: string, draft: Pick<InboxReplyDraft, 'body' | 'mentions'> | null | undefined): void {
+function noteDraftMentions(threadId: string, draft: Pick<InboxReplyDraft, 'body' | 'mentions'> | null | undefined): void {
   const was = drafts.get(threadId);
   if (!draft) {
     if (drafts.delete(threadId)) changed();
@@ -146,7 +253,7 @@ const sameMentions = (a: readonly InboxReplyMention[], b: readonly InboxReplyMen
  * reply's mentions (the person edited here, or a draft was read). Otherwise nothing: the draft keeps its own, moved
  * with its words (a window that never knew them never drops them).
  */
-export function replyMentionsSave(threadId: string, text: string): { mentions?: readonly InboxReplyMention[] } {
+function replyMentionsSave(threadId: string, text: string): { mentions?: readonly InboxReplyMention[] } {
   return boxes.has(threadId) || drafts.has(threadId) ? { mentions: mentionsFor(threadId, text) } : {};
 }
 
@@ -155,7 +262,7 @@ export function replyMentionsSave(threadId: string, text: string): { mentions?: 
  * `undo`: the browser's undo or redo did it (`historyUndo`, `historyRedo`), so words the box had before come back with
  * the mentions they held then (⌘Z after Backspace took a mention brings the mention back, not only its words).
  */
-export function commitReplyEdit(threadId: string, from: string, to: string, caret?: number | null, undo = false): void {
+function commitReplyEdit(threadId: string, from: string, to: string, caret?: number | null, undo = false): void {
   if (from === to && boxes.get(threadId)?.text === to) return;
   const before = mentionsFor(threadId, from);
   const box = boxes.get(threadId);
@@ -179,7 +286,7 @@ export function commitReplyEdit(threadId: string, from: string, to: string, care
 }
 
 /** New mentions in the words `text` (just typed in): beside those already standing, one per range. */
-export function addReplyMentions(threadId: string, text: string, added: readonly InboxReplyMention[]): void {
+function addReplyMentions(threadId: string, text: string, added: readonly InboxReplyMention[]): void {
   const held = { text, mentions: standingReplyMentions(text, [...mentionsFor(threadId, text), ...added]) };
   boxes.set(threadId, held);
   remember(threadId, held);
@@ -187,7 +294,7 @@ export function addReplyMentions(threadId: string, text: string, added: readonly
 }
 
 /** The reply was sent or discarded: its mentions go with its words (the draft's, as the Inbox answers next, stay apart). */
-export function clearReplyMentions(threadId: string, opts: { draft?: boolean } = {}): void {
+function clearReplyMentions(threadId: string, opts: { draft?: boolean } = {}): void {
   forgetReplyThread(threadId);
   undoable.delete(threadId);
   const had = boxes.delete(threadId);
@@ -196,7 +303,7 @@ export function clearReplyMentions(threadId: string, opts: { draft?: boolean } =
 }
 
 /** For a test: forget every reply's mentions and the last reply. */
-export function resetReplyMentionsForTests(): void {
+function resetReplyMentionsForTests(): void {
   boxes.clear();
   writing.clear();
   undoable.clear();
@@ -210,88 +317,11 @@ export function resetReplyMentionsForTests(): void {
   changed();
 }
 
-/** The machine whose Inbox the reply's agent reads: the reply thread's (every recipient of a reply is a session there). */
-export function replyReaderMachine(threadId: string): string | null {
-  return machineOf(threadId) ?? selfMachineId();
-}
-
-/**
- * Whether the agent the reply to `threadId` goes to can read the mentioned thread: its own Inbox holds it, or reads it
- * from a linked machine (mark `agent-read`). That is this window's machine and one it links to, in either direction:
- * the reader's Inbox must take the mark and, when the thread is here, hold a link back to this one (`both_ways`). A
- * linked machine too old for it must update first: the thread's machine when the thread is there, the reader's own
- * when the thread is here, each named. A linked machine whose list is not read yet (asleep since a restart here) is not
- * called old: its marks are not known, so the agent is told to read it, and the read says if it cannot be reached. A
- * third machine, or one not heard of yet: false.
- */
-export function mentionReach(threadId: string, mention: { machine?: string | null }): InboxThreadMentionReach {
-  const self = selfMachineId();
-  const at = mention.machine ?? self;
-  const reader = replyReaderMachine(threadId);
-  if (at === reader) return true;
-  if (at !== self && reader !== self) return false;
-  const far = at === self ? reader : at;
-  const facts = far ? linkedMachineFacts(far) : null;
-  if (!facts || (at === self && !facts.both_ways)) return false;
-  if (facts.marks.includes('agent-read')) return true;
-  if (facts.state !== 'needs_update' && !facts.listed) return true;
-  const here = selfMachineName() ?? 'this machine';
-  return at === self ? { update: 'reader', thread: here, reader: facts.name } : { update: 'thread', thread: facts.name, reader: here };
-}
-
-/** Whether the agent the reply to `threadId` goes to can open the mentioned thread (`mentionReach`). */
-export function mentionReadable(threadId: string, mention: { machine?: string | null }): boolean {
-  return mentionReach(threadId, mention) === true;
-}
-
 /** The words the agent reads for this reply: each mention standing in them in its place, then the list (core). */
-export function replyWordsWithMentions(threadId: string, words: string): string {
+function replyWordsWithMentions(threadId: string, words: string): string {
   const mentions = mentionsFor(threadId, words);
   if (mentions.length === 0) return words;
   return inboxThreadMentionWords(words, mentions, (m) => mentionReach(threadId, m));
-}
-
-/** A drop never splits a word: an offset inside one moves to its end. */
-export function snapToWordEnd(text: string, offset: number): number {
-  let at = Math.max(0, Math.min(offset, text.length));
-  while (at > 0 && at < text.length && /\S/.test(text[at - 1]!) && /\S/.test(text[at]!)) at++;
-  return at;
-}
-
-/**
- * The words with labels put in at `offset` (several are comma separated), with the spaces the spot needs: one before
- * unless it follows a space or starts the words, one after unless a space already follows. `caret`: just after them;
- * `starts`: where each label starts in the new words.
- */
-export function withMentionsAt(text: string, offset: number, labels: readonly string[]): { text: string; caret: number; insert: string; at: number; starts: number[] } {
-  const at = Math.max(0, Math.min(offset, text.length));
-  const before = text[at - 1];
-  const after = text[at];
-  const lead = before !== undefined && !/\s/.test(before) ? ' ' : '';
-  const trail = after !== undefined && /\s/.test(after) ? '' : ' ';
-  const insert = `${lead}${labels.join(', ')}${trail}`;
-  const starts: number[] = [];
-  let next = at + lead.length;
-  for (const label of labels) {
-    starts.push(next);
-    next += label.length + 2;
-  }
-  return { text: `${text.slice(0, at)}${insert}${text.slice(at)}`, caret: at + insert.length, insert, at, starts };
-}
-
-/**
- * Backspace with the caret right after a mention (or after the one space a mention put after it) takes the mention
- * whole, and that space. Null: an ordinary Backspace.
- */
-export function backspaceMention(text: string, caret: number, mentions: readonly InboxReplyMention[]): { text: string; caret: number; mention: InboxReplyMention } | null {
-  for (const m of standingReplyMentions(text, mentions)) {
-    const end = m.at + m.label.length;
-    const spaced = end < text.length && text[end] === ' ' && caret === end + 1;
-    if (caret !== end && !spaced) continue;
-    const to = spaced ? end + 1 : end;
-    return { text: `${text.slice(0, m.at)}${text.slice(to)}`, caret: m.at, mention: m };
-  }
-  return null;
 }
 
 // ── The way in from outside the box ────────────────────────────────────────────────────────────────────────────────
@@ -303,7 +333,7 @@ const waiting = new Map<string, MentionRef[]>();
 const openers = new Map<string, () => void>();
 
 /** The reply box's field registers while it is mounted; what waited for it goes in at once. */
-export function registerMentionTaker(threadId: string, take: MentionTaker): () => void {
+function registerMentionTaker(threadId: string, take: MentionTaker): () => void {
   takers.set(threadId, take);
   const queued = waiting.get(threadId);
   if (queued) {
@@ -317,12 +347,12 @@ export function registerMentionTaker(threadId: string, take: MentionTaker): () =
 }
 
 /** Whether a reply box is open for this thread now. */
-export function mentionTakerOpen(threadId: string): boolean {
+function mentionTakerOpen(threadId: string): boolean {
   return takers.has(threadId);
 }
 
 /** Put these threads in the reply to `threadId`: the open box takes them now; a closed one opens and takes them. */
-export function requestMention(threadId: string, refs: readonly MentionRef[]): void {
+function requestMention(threadId: string, refs: readonly MentionRef[]): void {
   const shown = refs.filter((ref) => ref.id !== threadId);
   if (shown.length === 0) return;
   const take = takers.get(threadId);
@@ -341,7 +371,7 @@ export function requestMention(threadId: string, refs: readonly MentionRef[]): v
  * box meanwhile (the mention then joins them at their end). `words`: the reply holds
  * words not sent yet (the open box's, or with the box closed its draft's), which the row menu's item waits for.
  */
-export function useMentionBoxOpener(threadId: string, boxOpen: boolean, busy: boolean, open: () => void, words = false): void {
+function useMentionBoxOpener(threadId: string, boxOpen: boolean, busy: boolean, open: () => void, words = false): void {
   useReplyWords(threadId, 'pane', words);
   const openRef = useRef(open);
   openRef.current = open;
@@ -384,7 +414,7 @@ function useReplyWords(threadId: string, where: 'pane' | 'window', words: boolea
 }
 
 /** A floating draft's window: whether its words (not sent yet) are there, for the row menu's item. */
-export function useFloatingReplyWords(threadId: string, words: boolean): void {
+function useFloatingReplyWords(threadId: string, words: boolean): void {
   useReplyWords(threadId, 'window', words);
 }
 
@@ -392,6 +422,7 @@ const LAST_KEY = 'plannotator-inbox-last-reply';
 let lastReply: string | null | undefined;
 
 function storage(): Storage | null {
+  if (!keepInBrowser) return null;
   try {
     return typeof localStorage === 'undefined' ? null : localStorage;
   } catch {
@@ -400,7 +431,7 @@ function storage(): Storage | null {
 }
 
 /** The reply the person is writing in (a phone's Mention in reply goes to it while its words are not sent). */
-export function noteReplyThread(threadId: string): void {
+function noteReplyThread(threadId: string): void {
   if (lastReply === threadId) return;
   lastReply = threadId;
   try {
@@ -411,7 +442,7 @@ export function noteReplyThread(threadId: string): void {
 }
 
 /** That reply was sent, discarded or emptied: it is no longer the one being written. */
-export function forgetReplyThread(threadId: string): void {
+function forgetReplyThread(threadId: string): void {
   if (lastReplyThread() !== threadId) return;
   lastReply = null;
   try {
@@ -439,7 +470,7 @@ function lastReplyThread(): string | null {
  * known to hold none is forgotten (a reply sent elsewhere, or a value an older version left). `open`: whether that
  * reply is the thread open now (the menu names it when not). Null: none, and the item is not offered.
  */
-export function mentionTarget(phone: boolean, draftWords: (threadId: string) => boolean | null): { thread: string; open: boolean } | null {
+function mentionTarget(phone: boolean, draftWords: (threadId: string) => boolean | null): { thread: string; open: boolean } | null {
   const held = [...writing.values()];
   const last = lastReplyThread();
   const lastWords = last === null ? false : held.some((reply) => reply.thread === last) || draftWords(last);
@@ -456,8 +487,59 @@ export function mentionTarget(phone: boolean, draftWords: (threadId: string) => 
  * Mention these threads in the reply `target`. A phone (or a computer with that thread not open) goes to the thread
  * first: its box opens with the mention at the end of its words.
  */
-export function mentionInReply(target: string, refs: readonly MentionRef[]): void {
+function mentionInReply(target: string, refs: readonly MentionRef[]): void {
   const route = readRoute();
   if (route.thread !== target && !mentionTakerOpen(target)) writeRoute({ ...route, page: route.page === 'reviews' ? 'reviews' : 'inbox', thread: target, file: null, msg: null });
   requestMention(target, refs);
 }
+
+  return {
+    refs,
+    subscribeReplyMentions,
+    replyMentionsVersion,
+    mentionsFor,
+    noteDraftMentions,
+    replyMentionsSave,
+    commitReplyEdit,
+    addReplyMentions,
+    clearReplyMentions,
+    resetReplyMentionsForTests,
+    replyWordsWithMentions,
+    registerMentionTaker,
+    mentionTakerOpen,
+    requestMention,
+    useMentionBoxOpener,
+    useFloatingReplyWords,
+    noteReplyThread,
+    forgetReplyThread,
+    mentionTarget,
+    mentionInReply,
+  };
+}
+
+/** A scope of reply mentions (`createThreadMentions`). */
+export type ThreadMentions = ReturnType<typeof createThreadMentions>;
+
+/** The Inbox's own scope: every pane, the row menu's Mention in reply and the floating drafts meet in it. */
+export const inboxThreadMentions = createThreadMentions();
+export const {
+  subscribeReplyMentions,
+  replyMentionsVersion,
+  mentionsFor,
+  noteDraftMentions,
+  replyMentionsSave,
+  commitReplyEdit,
+  addReplyMentions,
+  clearReplyMentions,
+  resetReplyMentionsForTests,
+  replyWordsWithMentions,
+  registerMentionTaker,
+  mentionTakerOpen,
+  requestMention,
+  useMentionBoxOpener,
+  useFloatingReplyWords,
+  noteReplyThread,
+  forgetReplyThread,
+  mentionTarget,
+  mentionInReply,
+} = inboxThreadMentions;

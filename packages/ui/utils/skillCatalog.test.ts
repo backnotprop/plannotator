@@ -10,7 +10,7 @@ import {
   setSkillCatalogTransport,
   setSkillContentTransport,
 } from './skillCatalog';
-import { skillReferenceExportBlock, type SkillCatalogEntry } from './skillReferences';
+import { skillReferenceExportBlock, type SkillCatalogEntry, type SkillRootId } from './skillReferences';
 
 const realFetch = globalThis.fetch;
 
@@ -85,6 +85,20 @@ describe('fetchSkillCatalog', () => {
   test('malformed payload → empty catalog', async () => {
     stubFetch(() => Response.json({ nope: true }));
     expect(await fetchSkillCatalog()).toEqual([]);
+  });
+});
+
+describe('root normalization', () => {
+  const roots: { name: string; root: string; want: SkillRootId }[] = [
+    { name: 'opencode', root: 'opencode', want: 'opencode' },
+    { name: 'gemini', root: 'gemini', want: 'gemini' },
+    { name: 'qwen', root: 'qwen', want: 'qwen' },
+    { name: 'unknown', root: 'elsewhere', want: 'universal' },
+  ];
+  test.each(roots)('$name', async ({ root, want }) => {
+    stubFetch(() => Response.json({ skills: [{ name: 'x:y', root, humanOnly: false }] }));
+    const skills = await fetchSkillCatalog();
+    expect(skills[0].root).toBe(want);
   });
 });
 

@@ -1,7 +1,8 @@
 /**
  * Settings' "Annotation minimap" (data/contentsDots.ts, parts/ContentsDotsRow.tsx): on by default, the Inbox's contents rail
  * (parts/FileContentsRail.tsx, which a file beside a thread and a plan's page both mount) draws a file's comments as
- * dots beside its ticks; off, no dot, and the ticks stay. Settings' switch and a rail on screen agree at once, and
+ * dots at the end of its open panel's rows (the closed rail draws none); off, no dot, and the ticks stay. Settings'
+ * switch and a rail on screen agree at once, and
  * the choice is kept.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
@@ -115,10 +116,19 @@ async function settle() {
 }
 
 const ticks = () => document.querySelectorAll('nav[aria-label="Document contents"] [data-contents-index]').length;
-const dots = () => document.querySelectorAll('nav[aria-label="Document contents"] [data-mark-id]').length;
+/** The dots the open panel draws: the closed rail draws none (owner, 2026-11-29), so open it, count, and close it. */
+const dots = () => {
+  const nav = document.querySelector('nav[aria-label="Document contents"]')!;
+  expect(nav.querySelectorAll('[data-mark-id]').length).toBe(0);
+  act(() => nav.querySelector<HTMLButtonElement>('[data-contents-index]')!.click());
+  expect(nav.hasAttribute('data-revealed')).toBe(true);
+  const count = nav.querySelectorAll('[data-mark-id]').length;
+  act(() => void document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })));
+  return count;
+};
 const settingSwitch = () => document.querySelector<HTMLButtonElement>('[data-settings-contents-dots] [role="switch"]')!;
 
-test.skipIf(!hasDom)('on by default: the rail draws a dot for each comment beside its ticks', async () => {
+test.skipIf(!hasDom)('on by default: the rail draws a dot for each comment in its open panel', async () => {
   mount();
   await settle();
   expect(ticks()).toBe(4);

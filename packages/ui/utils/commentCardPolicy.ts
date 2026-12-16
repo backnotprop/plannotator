@@ -17,6 +17,9 @@
  * Default: both false, so a host that does not opt in (plan review, code
  * review, Workspaces) renders exactly as before.
  */
+import type { ReactNode } from 'react';
+import type { Annotation, CodeAnnotation } from '../types';
+
 let commentCard = false;
 let visibleCommentDrafts = false;
 
@@ -26,6 +29,24 @@ export interface CommentCardLayout {
   pane?: string;
   /** Things at a pane's foot the card never covers (a reply bar, a floating composer): it ends above them. */
   foot?: string;
+  /** The element the words are in (a text column, a pane): a card under or over the words stays inside its left and
+   *  right edges, 8 px in, and on screen; narrower than the card, the window's edges as before (absent: the window's). */
+  bounds?: string;
+  /** A small mark the host draws before the author's name on a card's "author · time" line (an agent's icon, say),
+   *  in a fixed 12 x 12 px box hidden from screen readers (the name says who it is). For a first comment and a reply
+   *  alike: a reply is an `Annotation` whose `inReplyTo` is set. Null, undefined, false, absent or a throw: nothing
+   *  is drawn and the line is exactly as before. */
+  bylineMark?: (who: BylineWho) => ReactNode;
+}
+
+/** Who a byline names, as every card that draws one can say it. */
+export interface BylineWho {
+  author?: string;
+  isMe: boolean;
+  /** The comment or reply the line is on (absent on a code annotation's card, and where a host draws the line itself). */
+  annotation?: Annotation;
+  /** The code annotation the line is on (the panel's code card). */
+  codeAnnotation?: CodeAnnotation;
 }
 let layout: CommentCardLayout = {};
 

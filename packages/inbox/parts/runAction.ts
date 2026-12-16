@@ -1,0 +1,53 @@
+import type { InboxRunStep } from '@plannotator/core/inbox-run-steps';
+
+// The history owns the original words. In the live line, accept only known
+// actions and simple file names. Never echo a command, query, output or title.
+function file(value: string): string | null {
+  const base = value.split(/[\\/]/).pop() ?? '';
+  return /^[\p{L}\p{N}_.-]{1,32}$/u.test(base) && !/^\.+$/.test(base) ? base : null;
+}
+
+function command(raw: string): string {
+  const cmd = raw.replace(/^\s*cd\s+(?:"[^"]+"|'[^']+'|\S+?)\s*(?:&&|;)\s*/, '')
+    .replace(/^(?:[\w]+=[^\s]+\s+)+/, '').split(/[;&|]/, 1)[0]!.trim();
+  if (/^(?:rg|grep|ag|find|fd|git grep)\b/.test(cmd)) {
+    if (/(?:^|[ /])(?:tests?|__tests__|spec|e2e)(?:[ /]|$)|\.(?:test|spec)\./i.test(cmd)) return 'Searching the tests';
+    const target = file(cmd.split(/\s+/).at(-1)!);
+    return target && /\.\w+$/.test(target) ? `Searching ${target}` : 'Searching the code';
+  }
+  if (/^(?:cat|head|tail|less|sed -n)\s/.test(cmd)) {
+    const target = file(cmd.split(/\s+/).at(-1)!);
+    return target && /\.\w+$/.test(target) ? `Reading ${target}` : 'Reading files';
+  }
+  if (/^(?:(?:bun|npm|pnpm|yarn|cargo|go|make) (?:run )?test\b|(?:bunx |npx )?(?:vitest|jest|pytest|playwright test)\b|python3? -m pytest\b)/.test(cmd)) return 'Running the tests';
+  if (/^(?:bun|npm|pnpm|yarn|cargo|go|make) (?:run )?build\b/.test(cmd)) return 'Building the project';
+  if (/^(?:bun|npm|pnpm|yarn) (?:install|ci)\b/.test(cmd)) return 'Installing packages';
+  if (/^git (?:diff|status|show)\b/.test(cmd)) return 'Checking changes';
+  if (/^git log\b/.test(cmd)) return 'Reading commit history';
+  if (/^gh pr checks\b/.test(cmd)) return 'Checking the PR';
+  if (/^ls\b/.test(cmd)) return 'Listing files';
+  return 'Running a command';
+}
+
+const actions = new Map([
+  ['Thinking', 'Thinking'], ['Writing', 'Writing a reply'], ['Compacting its context', 'Summarizing context'],
+  ['Started a subagent', 'Starting an agent'], ['Updated its checklist', 'Updating the checklist'],
+  ['Used send_message', 'Sending a message'], ['Used read_thread', 'Reading the thread'],
+  ['Used steps', 'Updating the checklist'], ['Used read', 'Reading files'], ['Used edit', 'Editing files'],
+]);
+
+export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed'>>(step: T): string {
+  const { label } = step;
+  if (step.failed) return label.startsWith('Ran ') ? 'Command failed' : 'Step failed';
+  if (label.startsWith('Ran ')) return command(label.slice(4));
+  if (/^Used (?:bash|shell|exec|commandExecution)$/i.test(label)) return 'Running a command';
+  if (label.startsWith('Searched the web')) return 'Searching the web';
+  if (label.startsWith('Searched for ')) return 'Searching files';
+  if (label.startsWith('Listed ')) return 'Listing files';
+  const match = /^(Read|Edited|Wrote) (.+)$/.exec(label);
+  if (match) {
+    const verb = match[1] === 'Read' ? 'Reading' : match[1] === 'Edited' ? 'Editing' : 'Writing';
+    return `${verb} ${file(match[2]!) ?? 'files'}`;
+  }
+  return actions.get(label) ?? 'Working';
+}

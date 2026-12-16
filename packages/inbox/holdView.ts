@@ -11,6 +11,7 @@
  */
 
 import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
+import { actedSince, inputMark } from './lastInput';
 
 /** The rows on screen in the list's scroll box: each row's id and its top, from the box's top. */
 export interface ViewHold {
@@ -19,17 +20,42 @@ export interface ViewHold {
 
 const ROWS = '[data-thread-id]';
 
+/**
+ * The box a row is measured by: its wrapper `.ib-rw`, the box inbox.css gives `content-visibility: auto` (a phone's
+ * `.ib-mrow` is its own), else the row. The browser skips the layout of a row out of view; a read of the geometry of
+ * anything inside it lays that row out first. Reading every row's button so laid out the whole list on each Show and
+ * each arrival of the bar (over a second with the soak's 2,200 rows). The wrapper's own box is laid out without its
+ * contents, and it moves with them. The settle's slide measures the same boxes (settle.ts `MOVERS`).
+ */
+function rowBox(el: HTMLElement): HTMLElement {
+  return el.closest<HTMLElement>('.ib-rw') ?? el;
+}
+
 function rowsOnScreen(body: HTMLElement): Map<string, number> {
   const box = body.getBoundingClientRect();
   const tops = new Map<string, number>();
   for (const el of body.querySelectorAll<HTMLElement>(ROWS)) {
-    if (el.getClientRects().length === 0) continue;
-    const rect = el.getBoundingClientRect();
-    if (rect.bottom <= box.top || rect.top >= box.bottom) continue;
     const id = el.getAttribute('data-thread-id');
-    if (id && !tops.has(id)) tops.set(id, rect.top - box.top);
+    if (!id || tops.has(id)) continue;
+    const row = rowBox(el);
+    if (row.getClientRects().length === 0) continue;
+    const rect = row.getBoundingClientRect();
+    if (rect.bottom <= box.top || rect.top >= box.bottom) continue;
+    tops.set(id, rect.top - box.top);
   }
   return tops;
+}
+
+/** The box (`rowBox`) of each thread of `ids`, the first one drawn (a closed group's rows are not): one pass. */
+function drawnRows(body: HTMLElement, ids: ReadonlyMap<string, unknown>): Map<string, HTMLElement> {
+  const out = new Map<string, HTMLElement>();
+  for (const el of body.querySelectorAll<HTMLElement>(ROWS)) {
+    const id = el.getAttribute('data-thread-id');
+    if (!id || out.has(id) || !ids.has(id)) continue;
+    const row = rowBox(el);
+    if (row.getClientRects().length > 0) out.set(id, row);
+  }
+  return out;
 }
 
 export function holdView(body: HTMLElement): ViewHold {
@@ -40,10 +66,12 @@ export function holdView(body: HTMLElement): ViewHold {
 export function viewShift(body: HTMLElement, hold: ViewHold): number {
   const box = body.getBoundingClientRect();
   const counts = new Map<number, number>();
+  // One pass over the list for the rows held, not one per row.
+  const rows = drawnRows(body, hold.tops);
   for (const [id, was] of hold.tops) {
-    const el = [...body.querySelectorAll<HTMLElement>(`[data-thread-id="${CSS.escape(id)}"]`)].find((node) => node.getClientRects().length > 0);
-    if (!el) continue;
-    const shift = Math.round(el.getBoundingClientRect().top - box.top - was);
+    const row = rows.get(id);
+    if (!row) continue;
+    const shift = Math.round(row.getBoundingClientRect().top - box.top - was);
     counts.set(shift, (counts.get(shift) ?? 0) + 1);
   }
   let best = 0;
@@ -79,4 +107,39 @@ export function useShowHold(body: RefObject<HTMLElement | null>): () => void {
   return useCallback(() => {
     held.current = body.current ? holdView(body.current) : null;
   }, [body]);
+}
+
+/**
+ * ListReturn's Activity disconnects layout effects while Settings or Usage covers the list.
+ * WebKit can change the heights of skipped rows as the list reappears. Keep one visible
+ * desktop row in place without measuring all the rows. A phone already keeps its own
+ * position as it mounts rows (phoneRowMount).
+ */
+export function useReturnHold(body: RefObject<HTMLElement | null> | null, scope: string | null): void {
+  const held = useRef<{ row: HTMLElement; top: number; scope: string | null } | null>(null);
+  useLayoutEffect(() => {
+    const el = body?.current;
+    const before = held.current;
+    held.current = null;
+    if (!el) return;
+    const mark = inputMark();
+    const frame = before && before.scope === scope ? requestAnimationFrame(() => {
+      if (actedSince(mark) || !el.contains(before.row) || !before.row.getClientRects().length) return;
+      const shift = before.row.getBoundingClientRect().top - el.getBoundingClientRect().top - before.top;
+      if (shift) el.scrollTop += shift;
+    }) : null;
+    return () => {
+      if (frame !== null) cancelAnimationFrame(frame);
+      if (!el.scrollTop) return;
+      const box = el.getBoundingClientRect();
+      for (const fraction of [0.5, 0.25, 0.75]) {
+        const hit = document.elementFromPoint?.(box.left + box.width / 2, box.top + box.height * fraction);
+        const row = hit?.closest<HTMLElement>(ROWS);
+        if (row && el.contains(row)) {
+          held.current = { row, top: row.getBoundingClientRect().top - box.top, scope };
+          break;
+        }
+      }
+    };
+  }, [body, scope]);
 }

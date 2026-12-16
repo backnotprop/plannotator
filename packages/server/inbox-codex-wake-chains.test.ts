@@ -1,0 +1,56 @@
+/**
+ * The Codex wake over sessions the Inbox launched (inbox-codex-wake.ts): each is handed its turns in a chain of its own.
+ * What this catches: an agent whose turn takes long to hand over (its boat machine wakes, its code goes there) holding up
+ * every other agent's, and an item that comes for it meanwhile left waiting or handed twice.
+ */
+import { afterEach, expect, test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { InboxStore } from "@plannotator/shared/inbox/store";
+import { createAgentEnvironmentFor } from "./inbox-agents";
+import { createInboxCodexWake } from "./inbox-codex-wake";
+
+const cleanup: (() => void)[] = [];
+afterEach(() => {
+  for (const undo of cleanup.splice(0).reverse()) undo();
+});
+const until = async (what: string, ok: () => boolean) => {
+  for (const end = Date.now() + 5_000; !ok(); await Bun.sleep(5)) if (Date.now() > end) throw new Error(`timed out: ${what}`);
+};
+
+test("an agent slow to take its turn holds up no other, and what comes for it meanwhile follows in order, once", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "codex-chains-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const store = InboxStore.open(join(root, "data"));
+  const project = store.ensureProject({ name: "ledger", root });
+  const sessions = Array.from({ length: 30 }, () => crypto.randomUUID());
+  const slow = sessions[0]!;
+  let free!: () => void;
+  const held = new Promise<void>((done) => (free = done));
+  const went: string[] = [];
+  const wake = createInboxCodexWake({
+    store,
+    environment: createAgentEnvironmentFor({ platform: process.platform, homeDir: root, env: { HOME: root, PATH: "/usr/bin:/bin" } }),
+    commandOf: (item) => ({ type: "message", id: item.id, thread_id: item.thread_id, reply_to: item.reply_to ?? null, subject: null, body: item.body, url: "" }),
+    deliver: async (session, _text, item) => {
+      if (session === slow) await held;
+      went.push(store.message(item!)!.body);
+      return "delivered";
+    },
+    launched: () => true,
+    extraClis: [],
+    log: () => {},
+  });
+  cleanup.push(() => wake.stop());
+  const roots = sessions.map((session, i) => store.startPersonThread({ project_id: project.id, body: `first ${i}`, to: { host: "codex", session }, idempotency_key: `k${i}`, thread_name: `t${i}` }).message);
+  await until("every other agent has its turn", () => went.length === sessions.length - 1);
+  store.sendReply(roots[0]!.id, { idempotency_key: "second", words: "second 0" });
+  store.sendReply(roots[1]!.id, { idempotency_key: "other", words: "second 1" });
+  await until("another goes on", () => went.includes("second 1"));
+  expect(went.filter((body) => body.endsWith(" 0"))).toEqual([]);
+  free();
+  await until("the slow one's", () => went.includes("second 0"));
+  expect(went.filter((body) => body.endsWith(" 0"))).toEqual(["first 0", "second 0"]);
+  expect(went).toHaveLength(sessions.length + 2);
+}, 20_000);

@@ -231,3 +231,45 @@ export function inboxServerFindings(source: string, isStandaloneScript: boolean)
   }
   return found;
 }
+
+/**
+ * An argv that has the CLI start (or reach, starting it when none runs) a
+ * detached Inbox: `inbox --background|--no-open|--open|call|projects`, or
+ * `card` with its JSON, a subcommand or forwarded args.
+ */
+const CLI_INBOX_ARGV = /["'](?:inbox["']\s*,\s*["'](?:--background|--no-open|--open|call|projects)["']|card["']\s*,\s*(?:\.\.\.|["']\{|["'](?:list|create|move|show)["']))/g;
+/** The file runs the CLI: the hook entry (`index.ts`) or a `plannotator` binary, through a spawn. */
+const RUNS_CLI = /\bindex\.ts\b|["'`]plannotator["'`]\s*\)|\/plannotator["'`]/;
+const SPAWNS = /\b(?:spawn|spawnSync|execFile|execFileSync)\s*\(/;
+
+/** The innermost bracket open at `index` is `[` (an argv), not a call's `(` such as `join(dataDir, "inbox", "projects")`. */
+function inArrayLiteral(text: string, index: number): boolean {
+  let depth = 0;
+  for (let i = index - 1; i >= 0; i--) {
+    const c = text[i]!;
+    if (c === ")" || c === "]" || c === "}") depth++;
+    else if (c === "(" || c === "[" || c === "{") {
+      if (depth === 0) return c === "[";
+      depth--;
+    }
+  }
+  return false;
+}
+
+/**
+ * A test that has the CLI start an Inbox process (see `CLI_INBOX_ARGV`) but never
+ * registers its folder for the sweep that outlives the runner:
+ * `stopInboxesUnderWhenGone(root)` (tests/helpers/inbox-process.ts). Without it a
+ * runner killed before its hooks leaves a detached Inbox running for good.
+ * `createInboxWorld` registers its world's folder, so it excuses a file only when
+ * the file makes no temp folder of its own that an Inbox could start under.
+ */
+export function unsweptInboxFindings(source: string): string[] {
+  const text = stripComments(source);
+  if (!RUNS_CLI.test(text) || !SPAWNS.test(text)) return [];
+  const start = [...text.matchAll(CLI_INBOX_ARGV)].find((match) => inArrayLiteral(text, match.index!));
+  if (!start) return [];
+  if (/\bstopInboxesUnderWhenGone\s*\(/.test(text)) return [];
+  if (/\bcreateInboxWorld\s*\(/.test(text) && !/\bmkdtemp(?:Sync)?\s*\(/.test(text)) return [];
+  return [`${lineOf(text, start.index!)}: starts an Inbox process through the CLI without stopInboxesUnderWhenGone(root) for the folder it runs in`];
+}

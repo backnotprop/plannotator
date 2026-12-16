@@ -2,7 +2,7 @@ import type React from 'react';
 import { useState, useEffect } from 'react';
 import { OptionPicker } from '@plannotator/ui/components/OptionPicker';
 import { getProviderMeta } from '@plannotator/ui/components/ProviderIcons';
-import { findSessionBridge, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
+import { findSessionBridge, isSessionBridgeProvider, type AIProviderOption } from '@plannotator/ui/utils/aiProvider';
 import { ModelSourceHint, modelSourceToolForProvider } from '@plannotator/ui/components/ModelSourceHint';
 import { AskSessionSetupHint } from '@plannotator/ui/components/ai/AskSessionSetupHint';
 
@@ -15,6 +15,13 @@ interface AIConfigBarProps {
   onModelChange: (model: string) => void;
   onReasoningEffortChange: (effort: string | null) => void;
   hasSession: boolean;
+  /**
+   * A question is being answered (streaming, or creating its session): with
+   * "Ask this session" offered, the provider picker is disabled. A busy answer
+   * waiting on its choice leaves it enabled. Other hosts keep the picker as it
+   * was.
+   */
+  busy?: boolean;
   /** Optional muted line on how to get "Ask this session" (askSessionSetupHint). */
   setupHint?: string | null;
 }
@@ -28,12 +35,17 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   onModelChange,
   onReasoningEffortChange,
   hasSession,
+  busy = false,
   setupHint,
 }) => {
-  // "Ask this session": the session that opened Plannotator is the only thing
-  // Ask AI talks to, so the bar shows just its label (one provider, no models).
+  // "Ask this session" leads the provider list and is the default; the server
+  // lists any separate provider it can run beside it (#4693), so the same
+  // picker offers them. With none (no provider installed), the bar shows just
+  // the session's label, as it always has.
   const sessionBridge = findSessionBridge(offeredProviders);
-  const providers = sessionBridge ? [sessionBridge] : offeredProviders;
+  const providers = sessionBridge
+    ? [sessionBridge, ...offeredProviders.filter((p) => !isSessionBridgeProvider(p))]
+    : offeredProviders;
   const [showSessionNote, setShowSessionNote] = useState(false);
 
   // Flash "New chat session" briefly when config changes while a session exists
@@ -55,7 +67,7 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
     );
   }
 
-  const currentProvider = sessionBridge ?? providers.find(p => p.id === selectedProviderId) ?? providers[0];
+  const currentProvider = providers.find(p => p.id === selectedProviderId) ?? providers[0];
   if (!currentProvider) return null;
   const effectiveProviderId = currentProvider.id;
 
@@ -74,6 +86,11 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   const activeEffort = selectedReasoningEffort ?? defaultEffort ?? '';
 
   const handleProviderSelect = (id: string) => {
+    // Picking what is already picked changes nothing: no new chat session,
+    // and nothing in flight is stopped. A pick while a question is answered
+    // never happens (the picker is disabled then); switching away from "Ask
+    // this session" must not cancel the turn the agent is running.
+    if (id === effectiveProviderId || (busy && sessionBridge)) return;
     if (hasSession) setShowSessionNote(true);
     onProviderChange(id);
   };
@@ -101,7 +118,16 @@ export const AIConfigBar: React.FC<AIConfigBarProps> = ({
   return (
     <>
     <div className="relative border-t border-border/50 px-2 py-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" data-ai-config-bar="">
-      {providers.length > 1 ? (
+      {providers.length > 1 && sessionBridge ? (
+        // min-w-0: in a narrow panel the label ("Ask this session · Claude
+        // Code") truncates instead of pushing the bar wider than the panel.
+        // -my-0.5 takes back the trigger's own padding, so the untouched bar
+        // is as tall as the plain session label it replaces, and gap-1.5 keeps
+        // its icon-to-label gap. No title: the label already says what it is.
+        <div className="-my-0.5 flex min-w-0 [&>[data-option-picker]]:flex [&>[data-option-picker]]:min-w-0 [&>[data-option-picker]>button]:min-w-0 [&>[data-option-picker]>button]:gap-1.5">
+          <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} disabled={busy} />
+        </div>
+      ) : providers.length > 1 ? (
         <OptionPicker trigger="text" side="top" value={effectiveProviderId} options={providerOptions} onChange={handleProviderSelect} title="AI provider" />
       ) : (
         <span className="flex items-center gap-1.5">

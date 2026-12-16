@@ -29,6 +29,8 @@ export interface InboxCombineFarFile {
   file: string;
   name: string;
   size: number;
+  /** A picture a person's message shows (not one of its attachments): not copied for a paired cloud agent (inbox-combine.ts). */
+  person_picture?: true;
 }
 
 /** A picked thread on a linked machine, as the Combine needs it. */
@@ -106,8 +108,10 @@ export function farCombineThread(id: string, machine: string, answer: FarReadAns
   const questions: string[] = [];
   for (const m of messages) {
     if (typeof m.id !== "string") continue;
-    for (const record of [...(Array.isArray(m.attachments) ? m.attachments : []), ...(Array.isArray(m.inline_images) ? m.inline_images : [])]) {
-      if (record && typeof record.id === "string" && typeof record.name === "string") files.push({ message: m.id, file: record.id, name: record.name, size: typeof record.size === "number" ? record.size : 0 });
+    const attached = Array.isArray(m.attachments) ? m.attachments : [];
+    for (const record of [...attached, ...(Array.isArray(m.inline_images) ? m.inline_images : [])]) {
+      const picture = m.author?.kind === "person" && !attached.includes(record);
+      if (record && typeof record.id === "string" && typeof record.name === "string") files.push({ message: m.id, file: record.id, name: record.name, size: typeof record.size === "number" ? record.size : 0, ...(picture ? { person_picture: true as const } : {}) });
     }
     if (m.author?.kind !== "agent") continue;
     for (const q of m.questions ?? []) {

@@ -4,7 +4,7 @@
  *
  * Against the compiled binary (build it first, see inbox.spec.ts), in a scratch Inbox:
  *  - every write held unanswered: keys typed in "Other…", a pick, Send (busy at once, the words kept) and Mark read
- *    (the ⋯ menu offers Move back at once) all draw within a few frames;
+ *    (the ⋯ menu offers Mark unread at once) all draw within a few frames;
  *  - budgets, counted from the requests the page makes: 60 keys in "Other…" make at most 2 requests and no list or
  *    drafts read; clicking through five threads whose reads are slow reads only the last (the others given up), and
  *    going back to one of them draws it before its read answers; one Send reads the thread no more than once after
@@ -22,6 +22,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { isWindowHousekeeping } from './window-housekeeping';
 import { NO_BROWSER } from '../helpers/no-browser';
 
 const repo = resolve(__dirname, '../..');
@@ -82,20 +83,30 @@ async function open(context: BrowserContext, thread: string): Promise<Page> {
   return page;
 }
 
-/** Ms from `act` until `drawn` holds at a frame, measured in the page. */
+/** Time the real click and the first frame with the expected DOM in the same page.
+ * Locator actionability checks and the runner's round trips can themselves take hundreds of ms. */
 async function paintMs(page: Page, act: () => Promise<unknown>, drawn: string): Promise<number> {
-  await page.evaluate(() => ((window as unknown as { __t0: number }).__t0 = performance.now()));
-  await act();
-  return page.evaluate(
-    (cond) =>
-      new Promise<number>((done) => {
-        const ok = new Function(cond) as () => boolean;
-        const t0 = (window as unknown as { __t0: number }).__t0;
-        const tick = () => (ok() ? done(Math.round(performance.now() - t0)) : performance.now() - t0 > 5000 ? done(-1) : requestAnimationFrame(tick));
-        tick();
-      }),
-    drawn,
-  );
+  const measurement = await page.evaluateHandle((cond) => {
+    const ok = new Function(cond) as () => boolean;
+    const elapsed = new Promise<number>((done) => {
+      window.addEventListener('click', (event) => {
+        const tick = () => {
+          const ms = performance.now() - event.timeStamp;
+          if (ok()) done(Math.round(ms));
+          else if (ms > 5000) done(-1);
+          else requestAnimationFrame(tick);
+        };
+        requestAnimationFrame(tick);
+      }, { capture: true, once: true });
+    });
+    return { elapsed };
+  }, drawn);
+  try {
+    await act();
+    return await measurement.evaluate(({ elapsed }) => elapsed);
+  } finally {
+    await measurement.dispose();
+  }
 }
 
 test('every write held unanswered: typing, a pick, Send and Mark read still draw at once, and 60 keys make at most 2 requests', async ({ browser }) => {
@@ -113,8 +124,9 @@ test('every write held unanswered: typing, a pick, Send and Mark read still draw
   // The open's own reads (the look, the list after it, the pane's parts) finish first.
   await page.waitForTimeout(3000);
   const requests: Request[] = [];
-  // What typing can cause: a save, a read of the list, the drafts or the thread (the 5 s sessions poll is the pane's own).
-  page.on('request', (r) => api(r) && !/\/sessions(\?|$)/.test(new URL(r.url()).pathname) && requests.push(r));
+  // What typing can cause: a save, a read of the list, the drafts or the thread (the 5 s sessions poll is the pane's own,
+  // and the window's housekeeping, window-housekeeping.ts, is the window's: its usage batch goes 5 s after the open).
+  page.on('request', (r) => api(r) && !/\/sessions(\?|$)/.test(new URL(r.url()).pathname) && !isWindowHousekeeping(new URL(r.url()).pathname) && requests.push(r));
 
   // 60 keys in "Other…": every key drawn, at most two requests, no list or drafts read.
   const other = card(page, T[0]!, 0).locator('textarea[aria-label^="Other answer"]');
@@ -150,7 +162,8 @@ test('every write held unanswered: typing, a pick, Send and Mark read still draw
   await more.click();
   await page.locator('[data-thread-menu] [data-thread-read-item]').click();
   await more.click();
-  await expect(page.locator('[data-thread-menu] [data-thread-move-back-item]')).toBeVisible({ timeout: 1000 });
+  await expect(page.locator('[data-thread-menu] [data-thread-unread-item]')).toBeVisible({ timeout: 1000 });
+  await expect(page.locator('[data-thread-menu] [data-thread-read-item]')).toHaveCount(0);
   await expect.poll(() => held.some((r) => r.url().endsWith(`/threads/${T[1]}/read`))).toBe(true);
   await context.close();
 });
@@ -204,16 +217,38 @@ test('one Send draws the reply from its own answer: no read of the thread before
   await card(page, T[2]!, 0).locator('[data-question-option]').first().click();
   await page.waitForTimeout(600);
   const before = await page.locator(`${pane(T[2]!)} [data-message-article]`).count();
-  const reads: { at: number; r: Request }[] = [];
-  page.on('request', (r) => threadRead(r) && reads.push({ at: Date.now(), r }));
   await page.locator(`${pane(T[2]!)} .ib-pfoot`).getByRole('button', { name: /^(Reply|Edit)/ }).first().click();
   await page.locator(`${pane(T[2]!)} .ib-rbox textarea`).fill('Cards it is.');
+  // A refresh from setup can land even during Playwright's actionability checks.
+  // Compare request start times with the actual click, both on Chromium's epoch clock.
+  const reads: Request[] = [];
+  page.on('request', (r) => threadRead(r) && reads.push(r));
+  const articles = `${pane(T[2]!)} [data-message-article]`;
+  // Record the DOM change in the page too. A later GET can beat the assertion back to the runner.
+  const times = await page.evaluateHandle(({ articles, before }) => {
+    const marks = { sent: 0, shown: 0 };
+    window.addEventListener('click', (event) => {
+      marks.sent = performance.timeOrigin + event.timeStamp;
+      const observer = new MutationObserver(() => {
+        if (document.querySelectorAll(articles).length !== before + 1) return;
+        marks.shown = performance.timeOrigin + performance.now();
+        observer.disconnect();
+      });
+      observer.observe(document.body, { childList: true, subtree: true });
+    }, { capture: true, once: true });
+    return marks;
+  }, { articles, before });
   await page.locator(`${pane(T[2]!)} .ib-rbox [data-reply-send]`).click();
-  await expect(page.locator(`${pane(T[2]!)} [data-message-article]`)).toHaveCount(before + 1);
-  const shownAt = Date.now();
+  await expect(page.locator(articles)).toHaveCount(before + 1);
+  const { sent, shown } = await times.jsonValue();
+  await times.dispose();
+  expect(sent).toBeGreaterThan(0);
+  expect(shown).toBeGreaterThanOrEqual(sent);
   await page.waitForTimeout(2000);
-  expect(reads.filter((x) => x.at < shownAt)).toHaveLength(0);
-  expect(reads.length).toBeLessThanOrEqual(1);
+  // Playwright fills in startTime on response. Still count pending or failed reads.
+  const starts = reads.map((r) => r.timing().startTime).filter((at) => at <= 0 || at >= sent);
+  expect(starts.filter((at) => at < shown)).toHaveLength(0);
+  expect(starts.length).toBeLessThanOrEqual(1);
   await context.close();
 });
 
@@ -227,7 +262,6 @@ test('a Mark read the Inbox refuses puts the row back and shows its own error', 
   await expect(page.locator('.ib-tlead', { hasText: 'The disk is full.' })).toBeVisible();
   await more.click();
   await expect(page.locator('[data-thread-menu] [data-thread-read-item]')).toBeVisible();
-  await expect(page.locator('[data-thread-menu] [data-thread-move-back-item]')).toHaveCount(0);
   await context.close();
 });
 

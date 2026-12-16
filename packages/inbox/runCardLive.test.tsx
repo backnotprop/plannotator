@@ -19,6 +19,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { parseInboxRunBlocks } from '@plannotator/core/inbox-run-blocks';
 import type { RunBlockView, RunStateWire, RunView } from './data/runApi';
 import { runEvents } from './data/runEvents';
+import { expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { runApi } = (hasDom ? await import('./data/runApi') : {}) as typeof import('./data/runApi');
@@ -128,7 +129,7 @@ test.if(hasDom)('after Run the card moves on by itself: the time ticks, the outp
   // The live region says Done, and keyboard focus stayed on the one button through Run, Stop and Run again.
   expect(card().querySelector('[aria-live="polite"]')!.textContent).toBe('Done · exit code 0 · 3.2 s');
   expect(main()).toBe(button);
-  expect(document.activeElement).toBe(button);
+  expectFocusOn(button, 'the Run again button');
 }, 20_000);
 
 test.if(hasDom)('a run pressed on another device shows on a card that is open here: the Inbox says so, no focus event, no idle poll', async () => {
@@ -212,7 +213,7 @@ test.if(hasDom)('a needed secret not saved: Run waits for it, and "Save and run"
   expect(calls).toEqual(['save PAY_KEY=23', 'start']);
   // Focus is on the run's button (now Stop), not dropped to the page.
   await until(() => host!.querySelector('[data-run-card-stop]') !== null);
-  expect(document.activeElement).toBe(run());
+  expectFocusOn(host!.querySelector('[data-run-card-stop]'), 'the Stop button');
 }, 20_000);
 
 test.if(hasDom)('after Save, focus moves to Replace (the control that takes the field’s place)', async () => {
@@ -237,7 +238,7 @@ test.if(hasDom)('after Save, focus moves to Replace (the control that takes the 
   });
   act(() => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })));
   await until(() => !!host!.querySelector('[data-secret-replace]'));
-  expect(document.activeElement).toBe(host!.querySelector('[data-secret-replace]'));
+  expectFocusOn(host!.querySelector('[data-secret-replace]'), 'Replace');
   // After Save the card names the same store it named before.
   expect(host!.querySelector('[data-secret-detail]')!.textContent).toMatch(/ · in your Keychain$/);
 });

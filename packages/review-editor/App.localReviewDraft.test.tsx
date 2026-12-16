@@ -45,6 +45,10 @@ const note = (target: string): CodeAnnotation => ({
   id: target, type: 'comment', scope: 'general', filePath: '', lineStart: 0, lineEnd: 0,
   side: 'new', text: `Feedback on ${target}`, createdAt: 1, localReviewTarget: target,
 });
+const contextNote = (target: string): CodeAnnotation => ({
+  id: `context-${target}`, type: 'comment', scope: 'file', filePath: 'a.ts', lineStart: 0, lineEnd: 0,
+  side: 'new', text: `Context on ${target}`, createdAt: 1, source: 'agent', role: 'context',
+});
 const tick = (ms = 0) => act(async () => { await new Promise(resolve => setTimeout(resolve, ms)); });
 async function waitFor(check: () => boolean) {
   for (let i = 0; i < 60 && !check(); i++) await tick();
@@ -82,7 +86,7 @@ for (const lateResponse of ['superseded', 'failure', 'success'] as const) {
     configStore.loadFromBackend();
     let finishOldSwitch!: (response: Response) => void;
     let finishDraftLoad!: (response: Response) => void;
-    const writes: Array<{ target: string | null; ids: string[] }> = [];
+    const writes: Array<{ target: string | null; ids: string[]; contextIds: string[] }> = [];
     const clients = new Set<string | null>();
     let decisionClient: string | null | undefined;
     let decisionSession: string | null | undefined;
@@ -99,11 +103,17 @@ for (const lateResponse of ['superseded', 'failure', 'success'] as const) {
         const target = url.searchParams.get('target');
         if (init?.method === 'POST') {
           const body = JSON.parse(String(init.body));
-          writes.push({ target, ids: body.codeAnnotations.map((a: CodeAnnotation) => a.id) });
+          writes.push({
+            target,
+            ids: body.codeAnnotations.map((a: CodeAnnotation) => a.id),
+            contextIds: (body.contextNotes ?? []).map((a: CodeAnnotation) => a.id),
+          });
           return Response.json({ ok: true });
         }
         if (target === 'local-c') return new Promise<Response>(resolve => { finishDraftLoad = resolve; });
-        return Response.json({ codeAnnotations: [note('local-a')], draftGeneration: 1, ts: Date.now() });
+        return Response.json({
+          codeAnnotations: [note('local-a')], contextNotes: [contextNote('local-a')], draftGeneration: 1, ts: Date.now(),
+        });
       }
       if (url.pathname === '/api/commits') return Response.json({
         commits: [HEAD, PARENT].map((sha, i) => ({
@@ -142,10 +152,12 @@ for (const lateResponse of ['superseded', 'failure', 'success'] as const) {
     await tick(650);
     expect(writes.filter(w => w.target !== 'local-a')).toEqual([]);
     await act(async () => finishDraftLoad(Response.json({
-      codeAnnotations: [note('local-c')], draftGeneration: 20, ts: Date.now(),
+      codeAnnotations: [note('local-c')], contextNotes: [contextNote('local-c')], draftGeneration: 20, ts: Date.now(),
     })));
     await tick(650);
-    expect(writes.at(-1)).toEqual({ target: 'local-c', ids: ['local-a', 'local-c'] });
+    expect(writes.at(-1)).toEqual({
+      target: 'local-c', ids: ['local-a', 'local-c'], contextIds: ['context-local-c'],
+    });
     // Target loads, saves and decisions must share the same page identity.
     expect(clients.size).toBe(1);
     expect([...clients][0]).toBeTruthy();

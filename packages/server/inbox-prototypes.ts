@@ -21,6 +21,7 @@ import { prototypeTargets, type PrototypeAppTarget, type PrototypeTarget } from 
 import type { InboxAttachment, InboxLiveSiteRef } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { prototypePlace } from "./inbox-live";
+import { isWebPrototype } from "./inbox-web-prototypes";
 
 /** A path's realpath when it exists, else the path as resolved. */
 function real(path: string): string {
@@ -90,7 +91,7 @@ export async function checkSendPrototypes(
     if (!attachment) {
       throw new InboxError(
         "validation_error",
-        `body: ${prototypePlace(file)}: Prototype: ${file.target}: not in attachments. Attach the HTML file in the same send, or give its https:// address, or the address of an app running on this computer (http://localhost:…).`,
+        `body: ${prototypePlace(file)}: Prototype: ${file.target}: not in attachments. Attach the HTML file in the same send, or give its https:// address, or the address of an app running on this computer, such as http://localhost:5173`,
         { field: "body" },
       );
     }
@@ -100,8 +101,23 @@ export async function checkSendPrototypes(
   }
   const apps = targets.filter((t) => t.kind === "app");
   if (apps.length === 0) return { liveSites: [] };
-  if (!options.checkApps) {
-    throw new InboxError("validation_error", `body: ${prototypePlace(apps[0]!)}: Prototype: ${apps[0]!.target}: this Inbox shows no running app.`, { field: "body" });
-  }
+  if (!options.checkApps) throw noRunningAppRefusal(apps[0]!);
   return { liveSites: await options.checkApps(apps, options.probing) };
+}
+
+/** A running app this Inbox does not check or show (none here, or a cloud agent's: inbox-no-local-reads.ts). */
+export function noRunningAppRefusal(app: PrototypeAppTarget): InboxError {
+  return new InboxError("validation_error", `body: ${prototypePlace(app)}: The prototype ${app.target} cannot be shown: this Inbox shows no running app.`, { field: "body" });
+}
+
+/**
+ * A body written from content alone (a cloud agent's, inbox-no-local-reads.ts): a running app it names is never asked
+ * for on this computer or a linked one, refused before anything is sent; a web page is checked as for any agent.
+ * `check`: the Inbox's own check (absent: none here). Also run before a reply goes to a linked computer, which may be
+ * one that does not know who wrote it.
+ */
+export function contentOnlyPrototypeApps(body: string, check?: NonNullable<Parameters<typeof checkSendPrototypes>[1]["checkApps"]>) {
+  const app = typeof body === "string" && body.includes(":::question") ? prototypeTargets(body).find((target) => target.kind === "app" && !isWebPrototype(target.target)) : undefined;
+  if (app) throw noRunningAppRefusal(app);
+  return check;
 }

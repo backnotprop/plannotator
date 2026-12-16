@@ -51,6 +51,7 @@ export function LinkedMarkdown({ page, attachmentId, onOpenLink }: {
             resolveLocalLink={resolveLocalLink}
             questionDecisionLines={false}
             stickyActions={false}
+            copyLabel="Copy file"
             disableCodePathValidation
             maxWidth={760}
             mode="comment"

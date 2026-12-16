@@ -239,7 +239,7 @@ const threadShown = (el: HTMLElement) => () =>
 const property = () => document.documentElement.style.getPropertyValue(TEXT_SIZE_PROPERTY);
 
 async function pick(el: HTMLElement, size: number) {
-  await go('#settings');
+  await go('#settings/appearance');
   await until(() => el.querySelector('[data-settings-text-size]') !== null, 'the Text size row');
   const radio = [...el.querySelectorAll<HTMLInputElement>('[data-settings-text-size] input[type="radio"]')].find((r) => r.value === String(size));
   if (!radio) throw new Error(`no ${size} option`);

@@ -8,6 +8,8 @@
  *   be a visible identity change);
  * - importing `identity-tater` no longer registers the full dictionary, which
  *   would silently move Plannotator's names onto the 16 x 16 pool;
+ * - a dictionary chunk that fails to load rejects through identity-tater's
+ *   top-level await and the app never renders;
  * - `configurePlannotatorUI({ identityGenerator })` is ignored.
  *
  * Bun shares one process across files: the generator is restored after each
@@ -22,7 +24,8 @@ import {
   resetIdentityGenerator,
   setIdentityGenerator,
 } from './generateIdentity';
-import { generateTaterIdentity } from './identity-tater';
+import { loadTaterDictionary } from './identity-tater';
+import { generateTaterIdentity } from './identity-dictionary';
 import { configurePlannotatorUI } from '../configure';
 
 const TATER = /^[a-z]+(?:-[a-z]+)*-[a-z]+(?:-[a-z]+)*-tater$/;
@@ -64,6 +67,36 @@ describe('identity-tater eager entry', () => {
       return !pool.has(adjective);
     });
     expect(outside).toBe(true);
+  });
+});
+
+describe('loadTaterDictionary', () => {
+  test('registers the dictionary generator over the fallback', async () => {
+    resetIdentityGenerator();
+    expect(await loadTaterDictionary()).toBe(generateTaterIdentity);
+    expect(getIdentityGenerator()).toBe(generateTaterIdentity);
+  });
+
+  test('keeps a generator a host installed', async () => {
+    const host = () => 'host-picked-tater';
+    setIdentityGenerator(host);
+    await loadTaterDictionary();
+    expect(getIdentityGenerator()).toBe(host);
+  });
+
+  // identity-tater awaits this at the top level on a first run, so a
+  // rejection here would stop the entry module evaluating: a blank page.
+  test('a chunk that fails to load leaves names on the built-in pool, and a later call retries', async () => {
+    resetIdentityGenerator();
+    const failed = await loadTaterDictionary(() => Promise.reject(new Error('chunk failed to load')));
+    expect(failed).toBeUndefined();
+    expect(getIdentityGenerator()).toBe(fallbackIdentityGenerator);
+    const [adjective, noun] = generateIdentity().split('-');
+    expect(FALLBACK_IDENTITY_POOL.adjectives).toContain(adjective);
+    expect(FALLBACK_IDENTITY_POOL.nouns).toContain(noun);
+
+    expect(await loadTaterDictionary()).toBe(generateTaterIdentity);
+    expect(getIdentityGenerator()).toBe(generateTaterIdentity);
   });
 });
 

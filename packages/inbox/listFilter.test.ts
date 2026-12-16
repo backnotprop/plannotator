@@ -29,6 +29,7 @@ import {
   rowPullMatches,
   rowPullStates,
   rowNotSeen,
+  routineSuperPick,
   settledHeldRead,
   writeListFilter,
   type ListFilter,
@@ -38,6 +39,7 @@ import { routineHold, routineThreadTest, routineThreadsState } from './listFilte
 import type { InboxScheduledRow } from '@plannotator/core/inbox-scheduled-types';
 import { clearedFrom } from './components/ListFilter';
 import { setStorageBackend, resetStorageBackend, getItem } from '@plannotator/ui/utils/storage';
+import { resetUsageCountsForTests } from './usageApi';
 
 /** Local times, so the spans read the window's own days. */
 const at = (month: number, day: number, hour: number, minute = 0) => new Date(2026, month - 1, day, hour, minute).toISOString();
@@ -228,6 +230,8 @@ describe('remembered per browser', () => {
   afterEach(() => {
     resetStorageBackend();
     resetListFilterForTests();
+    // A written filter counts its kinds (usageApi.ts): the batch must not go out later, into another file's fake fetch.
+    resetUsageCountsForTests();
   });
 
   test('picks are written, read back, and removed when cleared', () => {
@@ -254,6 +258,9 @@ describe('remembered per browser', () => {
     ['unknown Routine picks are dropped', JSON.stringify({ routines: ['routine', 'cron', 1] }), { ...NO_LIST_FILTER, routines: ['routine'] }],
     ['a cookie from before Routines loads with no Routine pick', JSON.stringify({ pulls: ['open'], tags: ['ini_release'] }), { ...NO_LIST_FILTER, pulls: ['open'], tags: ['ini_release'] }],
     ['a cookie from before tags loads with no Tag pick', JSON.stringify({ agents: ['Pi'], notSeen: true }), { ...NO_LIST_FILTER, agents: ['Pi'], notSeen: true }],
+    // Recent activity was a pick once (0.29's cookie): now a view kept nowhere, so a saved `recent: true` opens no one's Inbox in it.
+    ['a saved Recent activity pick is ignored', JSON.stringify({ recent: true }), NO_LIST_FILTER],
+    ['a saved Recent activity pick beside real picks keeps only those', JSON.stringify({ recent: true, notSeen: true, pulls: ['open'] }), { ...NO_LIST_FILTER, notSeen: true, pulls: ['open'] }],
     ['a range with a bad day is dropped', JSON.stringify({ updated: { from: '2026-13', to: '2026-11-01' } }), NO_LIST_FILTER],
   ];
   for (const [name, raw, want] of junk) test(name, () => expect(parseListFilter(raw)).toEqual(want));
@@ -347,10 +354,16 @@ describe('Routine picks (Routine threads, Other threads)', () => {
     ]);
   });
 
-  test('only this computer\'s routines: a linked machine\'s row with the same thread id is an ordinary thread', () => {
+  test('a linked computer\'s routine thread is a routine thread too (the merged read lists its routines)', () => {
     expect(isRoutine(ROWS.billingToday)).toBe(true);
-    expect(isRoutine({ ...ROWS.billingToday, machine: OTHER } as InboxListRow)).toBe(false);
+    expect(isRoutine({ ...ROWS.billingToday, machine: OTHER } as InboxListRow)).toBe(true);
+    expect(isRoutine({ ...ROWS.webLateYesterday, machine: OTHER } as InboxListRow)).toBe(false);
     expect(routineThreadTest(null)).toBeNull();
+  });
+
+  test('Routines off here and on a linked computer: the group still applies; off everywhere: it steps aside', () => {
+    expect(routineThreadsState({ on: false, rows: [routine('mixed')], error: null, computers: [{ id: OTHER, on: true, launch_on: true, away: false }] })).toBe('ready');
+    expect(routineThreadsState({ on: false, rows: null, error: null, computers: [{ id: OTHER, on: false, launch_on: true, away: false }] })).toBe('off');
   });
 
   test('a deleted routine leaves the routines list: its thread stays and counts as Other', () => {
@@ -379,5 +392,23 @@ describe('Routine picks (Routine threads, Other threads)', () => {
     expect(appliedFilter(filter, false, false, true)).toBe(filter);
     expect(pickCount(appliedFilter(filter, false, false, true))).toBe(2);
     expect(clearedFrom(filter, false)).toEqual(NO_LIST_FILTER);
+  });
+
+  test('a routine picked in the Super threads group: held until Routines are read, then it applies, or steps aside when absent or Routines are off', () => {
+    const triage = routineSuperPick('sch_triage');
+    const filter: ListFilter = { ...NO_LIST_FILTER, supers: ['sch_super', triage] };
+    const isRoutine = routineThreadTest([{ id: 'sch_triage', thread_id: 'billingToday' } as InboxScheduledRow])!;
+    expect(routineHold({ state: 'pending' }, { routines: [], supers: [triage] })).toBe(true);
+    expect(routineHold({ state: 'pending' }, { routines: [], supers: ['sch_super'] })).toBe(false);
+    // Read and there: the pick applies, and keeps only its routine's thread (never every routine thread).
+    expect(appliedFilter(filter, false, false, true, true, new Set(['sch_triage']))).toBe(filter);
+    expect(ALL.filter((r) => rowMatches(r, { ...NO_LIST_FILTER, supers: [triage] }, NOW, undefined, undefined, isRoutine)).map((r) => r.thread_id)).toEqual(['billingToday']);
+    expect(ALL.filter((r) => rowMatches(r, { ...NO_LIST_FILTER, supers: ['sch_other'] }, NOW, undefined, undefined, isRoutine))).toEqual([]);
+    // Read without it, or Routines off: it steps aside and the super thread pick stays; alone, the list is whole.
+    expect(appliedFilter(filter, false, false, true, true, new Set())).toEqual({ ...filter, supers: ['sch_super'] });
+    expect(appliedFilter(filter, false, false, false, true)).toEqual({ ...filter, supers: ['sch_super'] });
+    expect(pickCount(appliedFilter({ ...NO_LIST_FILTER, supers: [triage] }, false, false, false, true))).toBe(0);
+    // Not read yet: kept (the list is held meanwhile).
+    expect(appliedFilter(filter, false, false, true, true, null)).toBe(filter);
   });
 });

@@ -12,6 +12,7 @@
  */
 import {
   INBOX_PULLS_MERGED_DAYS,
+  inboxPullChecksKnown,
   inboxPullIsOpen,
   inboxPullLabel,
   inboxPullRepoKey,
@@ -51,9 +52,9 @@ export function needsYou(pull: Pick<InboxPull, 'state' | 'mine' | 'requested' | 
   return null;
 }
 
-/** Approved (or no review needed), its checks passed or none ran, no conflict, not a draft: it can land. */
-export function readyToLand(pull: Pick<InboxPull, 'state' | 'review' | 'checks' | 'conflicts'>): boolean {
-  return pull.state === 'open' && pull.review === 'approved' && pull.checks !== 'failure' && pull.checks !== 'pending' && pull.conflicts !== true;
+/** Approved (or no review needed), its checks passed or none ran (and were read), no conflict, not a draft: it can land. */
+export function readyToLand(pull: Pick<InboxPull, 'platform' | 'state' | 'review' | 'checks' | 'conflicts'>): boolean {
+  return pull.state === 'open' && pull.review === 'approved' && inboxPullChecksKnown(pull) && pull.checks !== 'failure' && pull.checks !== 'pending' && pull.conflicts !== true;
 }
 
 /**
@@ -194,6 +195,17 @@ export function boardInProject<T extends Pick<InboxPullsAnswer, 'pulls' | 'proje
   return { ...answer, pulls: answer.pulls.filter((pull) => pullInProject(pull, project, answer.projects, answer.links?.[pull.key]?.project_id)) };
 }
 
+/**
+ * The board as Reviews' Docket view shows it (pulls/docket.ts): only the stacks with a PR in the docket, each whole
+ * (its layers that are not in it too, as the list keeps a stack's row whole), so its sections, its Merged view and its
+ * head line count only those. No docket (the view is off): the answer as it is.
+ */
+export function boardInDocket<T extends Pick<InboxPullsAnswer, 'pulls'>>(answer: T, docket: Readonly<Record<string, unknown>> | null): T {
+  if (!docket) return answer;
+  const kept = new Set(inboxPullStacks(answer.pulls).flatMap((stack) => (stack.layers.some((pull) => Object.hasOwn(docket, pull.key)) ? stack.layers.map((pull) => pull.key) : [])));
+  return { ...answer, pulls: answer.pulls.filter((pull) => kept.has(pull.key)) };
+}
+
 /** The Open view: a section per repository with an open PR, the repositories with the most on you first. */
 export function sheetModel(answer: Pick<InboxPullsAnswer, 'pulls' | 'projects'>, now: number, risk: RiskLevels = {}): SheetModel {
   const stacks = inboxPullStacks(answer.pulls).filter((stack) => stack.layers.some(inboxPullIsOpen));
@@ -315,8 +327,9 @@ export function ageShort(iso: string, now: number): string {
 }
 
 /** The forge's closed search for the person, per host the list read ("Closed on GitHub ↗"). */
-export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' }[]): { host: string; label: string; url: string }[] {
-  return hosts.map(({ host, cli }) => {
+export function closedLinks(hosts: readonly { host: string; cli: 'gh' | 'glab' | 'bitbucket' }[]): { host: string; label: string; url: string }[] {
+  // Bitbucket has no search of the person's closed pull requests across repositories.
+  return hosts.flatMap(({ host, cli }) => (cli === 'bitbucket' ? [] : [{ host, cli }])).map(({ host, cli }) => {
     const gitlab = cli === 'glab';
     const name = host === 'github.com' ? 'GitHub' : host === 'gitlab.com' ? 'GitLab' : host;
     const url = gitlab

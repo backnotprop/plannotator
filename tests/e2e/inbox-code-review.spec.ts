@@ -213,9 +213,8 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   const root = inboxScratch('plannotator-inbox-code-review-e2e-');
   const dataDir = join(root, 'data');
   markTourDecided(dataDir);
-  // Code review's one-time offer (approval "code-review-offer-card") was already answered: it is never shown for now
-  // (CODE_REVIEW_OFFER_SHOWN), and should that change it must not open over this spec's flow. Its own test is
-  // packages/inbox/codeReviewOffer.test.tsx.
+  // Code review's one-time offer (approval "inbox-code-review-offer") was already answered: it must not open over this
+  // spec's flow. Its own tests are packages/inbox/codeReviewOffer.test.tsx and inbox-code-review-offer.spec.ts.
   const configFile = join(dataDir, 'config.json');
   const config = JSON.parse(readFileSync(configFile, 'utf8')) as Record<string, unknown>;
   writeFileSync(configFile, JSON.stringify({ ...config, inboxReveals: { ...E2E_GROUP_TIP_SEEN, code_review: { shownAt: '2026-10-24T00:00:00.000Z' } } }));
@@ -632,9 +631,11 @@ test('the top bar holds what the rail held: chapters, the count, files, Overview
   const controlsBox = (await controls.boundingBox())!;
   expect(controlsBox.x + controlsBox.width).toBeLessThanOrEqual(approveAt);
   expect(controlsBox.y + controlsBox.height).toBeLessThanOrEqual((await body.boundingBox())!.y);
-  // The gear: code review's popover, without Whole file and Hide whitespace.
+  // The gear: code review's popover, with its Whole file (the diffs obey it) and without Hide whitespace.
   await controls.getByRole('button', { name: 'Diff display options' }).click();
-  await expect(page.locator('[data-diff-display-popup]').getByRole('switch')).toHaveText(['Wrap long lines', 'Line numbers', 'Backgrounds', 'Show moved & renamed code']);
+  await expect(page.locator('[data-diff-display-popup]').getByRole('switch')).toHaveText(['Wrap long lines', 'Line numbers', 'Backgrounds', 'Whole file', 'Show moved & renamed code']);
+  // It still fades: theme.css's `*` turns every transition off, and `revert-layer` hands a starting-style surface its own back.
+  expect(await page.locator('[data-diff-display-popup]').evaluate((el) => getComputedStyle(el).transitionProperty)).toContain('opacity');
   await page.keyboard.press('Escape');
   await expect(page.locator('[data-diff-display-popup]')).toHaveCount(0);
   await expect(pane).toBeVisible();
@@ -694,13 +695,17 @@ test('the top bar holds what the rail held: chapters, the count, files, Overview
   await pane.locator('[data-review-mode-choice="walkthrough"]').click();
   await expect(jump).toContainText('3 of 3');
 
-  // Keys the review did not have stay that way: nothing here moves the thread or the chapter.
+  // An open review takes code review's file keys (the owner, 2026-11-23): they walk the files, the bar names the
+  // chapter each one is in, and the thread behind stays where it is. Chapter 1 is ticked Reviewed above, so it is
+  // folded and the first open file is chapter 2's.
   const before = page.url();
-  const place = await jump.textContent();
   await body.click({ position: { x: 3, y: 3 } });
-  for (const key of ['j', 'k', ']', '[']) await page.keyboard.press(key);
+  for (const [key, chapter] of [['Home', '2 of 3'], ['j', '3 of 3'], ['k', '2 of 3'], [']', '3 of 3'], ['[', '2 of 3']] as const) {
+    await page.keyboard.press(key);
+    await expect(jump).toContainText(chapter);
+    await settled(body);
+  }
   expect(page.url()).toBe(before);
-  expect(await jump.textContent()).toBe(place);
 
   // With the menu closed Escape goes back to the thread, as it always did.
   await page.keyboard.press('Escape');
@@ -817,9 +822,13 @@ test('a phone at 390 px: one row of one height, and the same menu as a desktop h
     await page.goto(`${world.url}#thread=${review.thread_id}&guide=${review.message_id}`);
     const pane = page.locator('[data-review-message]');
     await expect(pane.locator('[data-guide-file-shell]').first()).toBeVisible({ timeout: 30_000 });
-    // A phone reads Unified only: no layout to choose, in the bar or on a card.
+    // A phone reads Unified only: no layout to choose, in the bar or on a card. The Diff display gear alone stays, in
+    // the heading's row of the review's own actions, not the bar.
     await expect(pane.locator('[data-diff-style-switch]')).toHaveCount(0);
-    await expect(pane.locator('[data-diff-controls]')).toHaveCount(0);
+    await expect(pane.locator('[data-diff-layout-toggle]')).toHaveCount(0);
+    await expect(pane.locator('[data-diff-controls] button')).toHaveCount(1);
+    await expect(pane.locator('.ib-vhead [data-diff-controls]')).toHaveCount(0);
+    await expect(pane.locator('[data-guide-heading] .gv-tools [data-diff-display-options]')).toBeVisible();
     await expect(pane.locator('select')).toHaveCount(0);
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 
@@ -830,6 +839,8 @@ test('a phone at 390 px: one row of one height, and the same menu as a desktop h
     expect(new Set(boxes.map((box) => box.height))).toEqual(new Set([36]));
     expect(new Set(boxes.map((box) => box.y))).toEqual(new Set([boxes[0]!.y]));
     await expect(bar.getByText('Approve', { exact: true })).toBeVisible();
+    // Said once: the word on show is the button's name, with no hidden copy beside it ("Approve Approve").
+    await expect(bar.locator('[data-decision-primary]')).toHaveAccessibleName('Approve');
     await expectBarFits(page);
 
     // The menu names the review and where it comes from, switches the mode, and goes to a chapter.

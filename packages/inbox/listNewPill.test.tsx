@@ -19,6 +19,7 @@ import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListGroupId, InboxListRow, InboxListSection, InboxSectionId } from '@plannotator/core/inbox-types';
 import type { UnseenRow } from './showLight';
+import { expectFocusNotOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { InboxList } = (hasDom ? await import('./components/InboxList') : {}) as typeof import('./components/InboxList');
@@ -260,11 +261,14 @@ test.skipIf(!hasDom)('after Show, the rows it brought in that are out of view ar
   expect(edge()).toBe('bottom');
   expect(pill().getAttribute('aria-label')).toBe('2 new messages below, go there');
 
-  act(() => pill().click());
+  // Pressed from the keyboard (focused first: a click alone does not focus it here), focus is not left on the pill.
+  act(() => {
+    pill().focus();
+    pill().click();
+  });
   expect(goes).toEqual(['bottom']);
   expect(shows).toEqual([]);
-  // Focus is not left on the pill.
-  expect(document.activeElement).not.toBe(pill());
+  expectFocusNotOn(pill(), 'the pill');
   // The reader is there: those two are seen. The one above is what is left.
   setUnseen([{ id: 't_a', edge: 'top' }]);
   expect(pill().textContent).toBe('1 new');

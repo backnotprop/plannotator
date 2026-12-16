@@ -80,7 +80,9 @@ function row(id: string, extra: Partial<InboxListRow> = {}): InboxListRow {
 
 const RECORD: InboxCombineRecord = { id: 'cmb_1', threads: [{ id: 'a', subject: 'Thread a' }, { id: 'b', subject: 'Thread b' }], session: 'ses_a', host: 'claude-code', name: 'Billing work', at: AGO, state: 'asked' };
 const begun: { record: InboxCombineRecord; machine: string | null; rows: string[] }[] = [];
+const opened: string[] = [];
 const bulk = {
+  host: { afterWrite: async () => {}, openThread: (thread: string) => opened.push(thread), showToast: () => {} },
   archive: async () => {},
   snooze: async () => {},
   markRead: async () => {},
@@ -94,7 +96,7 @@ const bulk = {
   },
 } as unknown as BulkWrites;
 
-function draw(sections: InboxListSection[], narrow = false): void {
+function draw(sections: InboxListSection[], narrow = false, tag = false): void {
   if (!host) {
     host = document.createElement('div');
     document.body.appendChild(host);
@@ -104,7 +106,7 @@ function draw(sections: InboxListSection[], narrow = false): void {
     root!.render(
       <SidebarProvider>
         <div className="pn-inbox">
-          <InboxList title="Inbox" path={null} scope={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={narrow ? 'd' : null} notice={null} onShowNew={() => {}} onOpen={() => {}} onRowAction={() => {}} bulk={bulk} pinned={new Set()} />
+          <InboxList title={tag ? "QA" : "Inbox"} titleNote={tag ? "5 threads" : null} tidy={tag ? { plan: null, run: null } as unknown as import('./components/Tidy').TidyController : undefined} path={null} scope={null} sections={sections} filtered={false} narrow={narrow} selectedThreadId={narrow ? 'd' : null} notice={null} onShowNew={() => {}} onOpen={() => {}} onRowAction={() => {}} bulk={bulk} pinned={new Set()} />
         </div>
       </SidebarProvider>,
     );
@@ -159,11 +161,7 @@ test.skipIf(!hasDom)('the wide bar has Tidy… and Combine…; Combine… is gre
   expect(host!.querySelector('[data-pick-bar]')).toBeNull();
 });
 
-test.skipIf(!hasDom)('beside an open thread Tidy… and Combine… are the ⋯ menu’s first items, not buttons', async () => {
-  draw(SECTIONS(), true);
-  pick('a');
-  expect(host!.querySelector('[data-pick-bar] [data-pick-tidy]')).toBeNull();
-  expect(host!.querySelector('[data-pick-bar] [data-pick-combine]')).toBeNull();
+async function openMore() {
   const more = host!.querySelector<HTMLElement>('[data-pick-bar] [data-pick-menu="more"]')!;
   act(() => {
     more.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, button: 0 }));
@@ -171,6 +169,14 @@ test.skipIf(!hasDom)('beside an open thread Tidy… and Combine… are the ⋯ m
     more.click();
   });
   await settle();
+}
+
+test.skipIf(!hasDom)('beside an open thread Tidy… and Combine… are the ⋯ menu’s first items, not buttons', async () => {
+  draw(SECTIONS(), true);
+  pick('a');
+  expect(host!.querySelector('[data-pick-bar] [data-pick-tidy]')).toBeNull();
+  expect(host!.querySelector('[data-pick-bar] [data-pick-combine]')).toBeNull();
+  await openMore();
   const items = [...document.querySelectorAll('[data-pick-popup="more"] [role="menuitem"]')];
   expect(items[0]?.getAttribute('data-pick-work')).toBe('tidy');
   expect(items[1]?.getAttribute('data-pick-work')).toBe('combine');
@@ -522,4 +528,63 @@ test.skipIf(!hasDom)('Combine… with a thread archived before: Undo is said to 
   act(() => root!.render(<div className="pn-inbox"><CombineDialog rows={[row('a'), row('b'), row('c', { resolved_at: AGO })]} onClose={() => {}} onStarted={() => {}} /></div>));
   await settle();
   expect(document.querySelector('.ib-cmb-what')?.textContent).toEndWith('Undo brings back the 2 not already archived.');
+});
+
+test.skipIf(!hasDom)('Tell sends only the frozen picks, reports each result, and opens the thread that needs attention', async () => {
+  const target = (id: string) => ({ to: id, agent: { host: 'codex', session: id }, seq: 7, last: null, taken: 0 });
+  answers = (url) => url.includes('/messages/msg_b/') ? { status: 409, code: 'thread_moved_on', error: 'Already changed.' } : { reply: { id: 'msg_new' } };
+  draw(SECTIONS({ a: { grid_nudge: target('msg_a') }, b: { grid_nudge: target('msg_b') } }));
+  pick('a');
+  pick('b');
+  await openMore();
+  click(document.querySelector('[data-bulk-action="tell"]'));
+  await settle();
+  const submit = document.querySelector<HTMLButtonElement>('[data-group-send]')!;
+  expect(submit.disabled).toBe(true);
+  // A list refresh removes b before Send. Its own server can refuse it without losing the other reply.
+  draw(SECTIONS().map((section) => ({ ...section, threads: section.threads.filter((r) => r.thread_id !== 'b') })));
+  type(document.querySelector<HTMLTextAreaElement>('[data-group-words]')!, 'Double-check the totals.');
+  expect(requests.filter((r) => r.url.endsWith('/reply'))).toHaveLength(0);
+  click(submit);
+  await settle();
+  expect(requests.filter((r) => r.url.endsWith('/reply')).map((r) => r.url).sort()).toEqual(['/api/inbox/messages/msg_a/reply', '/api/inbox/messages/msg_b/reply']);
+  const rows = document.querySelectorAll('[data-group-result]');
+  expect([...rows].map((el) => el.getAttribute('data-outcome'))).toEqual(['failed', 'sent']);
+  click(rows[0]!);
+  await settle();
+  expect(opened.at(-1)).toBe('b');
+  expect(document.querySelector('[data-pick-bar]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('Stop goes straight to results, stopping only the currently launched agent in the picks', async () => {
+  answers = (url) => url.endsWith('/threads/c')
+    ? { run: null, thread: { messages: [{ id: 'c', launch: { id: 'lch_c', session_ref: 's1' } }] } }
+    : { run: { state: 'stopped' } };
+  draw(SECTIONS({ c: { run: null } }));
+  pick('c');
+  pick('d');
+  await openMore();
+  click(document.querySelector('[data-bulk-action="stop"]'));
+  await settle();
+  expect(requests.filter((r) => r.url.endsWith('/stop')).map((r) => r.url)).toEqual(['/api/inbox/launch/lch_c/stop']);
+  expect(document.querySelector('[data-group-result="c"]')?.getAttribute('data-outcome')).toBe('stopped');
+  expect(document.querySelector('[data-group-result="d"]')?.getAttribute('data-outcome')).toBe('skipped');
+  click(document.querySelector('[data-group-done]'));
+  await settle();
+  expect(document.querySelector('[data-pick-bar]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a tag can select its folded threads for a group message', async () => {
+  const quiet = row('folded', { section: 'quiet' });
+  draw([...SECTIONS(), { id: 'quiet', label: 'Quiet', threads: [quiet] }], false, true);
+  expect(rowEl(quiet.thread_id)).toBeNull();
+  click(document.querySelector('[data-tidy-menu]'));
+  await settle();
+  click(document.querySelector('[data-select-tag]'));
+  await settle();
+  expect(document.querySelector('[data-pick-count]')?.getAttribute('data-pick-count')).toBe('5');
+  await openMore();
+  click(document.querySelector('[data-bulk-action="tell"]'));
+  await settle();
+  expect(document.querySelector('[data-group-words]')).not.toBeNull();
 });

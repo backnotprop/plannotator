@@ -5,10 +5,10 @@
  *
  *   GET /api/inbox/threads/:id/steps → { serverSession, on, steps: InboxStepsWire[] }
  *
- * `on` is the person's switch (config.json `inboxSteps`, off by default).
- * Off: `steps` is empty, whatever the store keeps, so the window shows
- * nothing. The store keeps every list; turning the switch on again shows them
- * as they were.
+ * `on` is the person's Checklist switch (config.json `inboxSteps`, on unless
+ * turned off). Off: `steps` is empty, whatever the store keeps, so the window
+ * shows nothing; agents keep writing their lists. Turning the switch on again
+ * shows them as they are.
  *
  * Presence, never the list's age, says how fresh a list is:
  *  - a session whose connection polls (the Claude Code mod, Pi, OpenCode 2)

@@ -9,7 +9,7 @@
  *    record's pid AND serverSession. Only that Inbox knows its serverSession.
  *  - process (POSIX only, read from `ps`): the pid runs an Inbox server
  *    command line (`plannotator inbox`, `… index.ts inbox`, with only
- *    `--no-open` / `--tailscale` after it; never `inbox mcp`), AND it started
+ *    `--no-open` / `--no-connect` / `--tailscale` after it; never `inbox mcp`), AND it started
  *    no later than the record's `startedAt`. The Inbox writes `startedAt`
  *    once it listens, so the process that wrote the record was already
  *    running then; a process that reused the pid started after the Inbox
@@ -37,8 +37,8 @@ import type { InboxRegistryEntry } from "./registry";
 /** `ps` rounds the elapsed time down to the second; the record's time is to the millisecond. */
 const START_SLACK_MS = 2_000;
 
-/** The flags an Inbox server runs with (a detached start runs `inbox --no-open [--tailscale]`). */
-const SERVER_TAIL = /\sinbox((?:\s+(?:--no-open|--tailscale))*)\s*$/;
+/** The flags an Inbox server runs with (a detached start runs `inbox --no-open [--tailscale]`; Desktop's adds `--no-connect`). */
+const SERVER_TAIL = /\sinbox((?:\s+(?:--no-open|--no-connect|--tailscale))*)\s*$/;
 /**
  * What runs the Inbox: the `plannotator` binary itself (bare, or a path to
  * it), or a script after its interpreter (`bun …/index.ts inbox`). Not

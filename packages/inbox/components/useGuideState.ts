@@ -17,18 +17,25 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { parseGuideSnapshot, type GuideSnapshot } from '@plannotator/core/guide-format';
 import type { InboxAnnotationRecord, InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { CodeAnnotation } from '@plannotator/ui/types';
-import { InboxApiError, inboxApi } from '../api';
+import { inboxApi, type OutboxView } from '../api';
+import { linkedMachineFacts, machineOf } from '../inboxUrl';
+import { useHeldWrite, type HeldMachine } from './heldWrite';
 import { guideCommentOf } from '../attachments';
+import { readsServedFor } from '../linkedReads';
 
 /**
  * The review's state: the snapshot, the reviewed ticks, and the person's comments on its diffs as the store keeps
- * them until a Send.
+ * them until a Send. A comment or a tick held for the review's linked computer (`outbox`: the window's) is a status
+ * on the save line (`held`) until that computer confirms it.
  */
-export function useGuideState(thread: InboxThread, message: InboxMessageWire) {
+export function useGuideState(thread: InboxThread, message: InboxMessageWire, outbox?: ReadonlyMap<string, OutboxView>) {
   const [snapshot, setSnapshot] = useState<GuideSnapshot | null>(null);
+  /** The Code review switch of the Inbox that holds the message, as it answered with the snapshot (null: not said). */
+  const [codeReviewThere, setCodeReviewThere] = useState<boolean | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [reviewed, setReviewed] = useState<boolean[]>(() => message.guide_reviewed ?? []);
   const [saveError, setSaveError] = useState<string | null>(null);
+  const held = useHeldWrite(setSaveError, { entries: outbox, machine: linkedMachineFacts(machineOf(message.id) ?? '') as HeldMachine, thread: thread.thread_id });
   // This guide's comments waiting for a Send, as the store keeps them.
   const [records, setRecords] = useState<InboxAnnotationRecord[]>([]);
   /** The first read of the comments answered (or failed): the panel's default can be chosen. */
@@ -48,6 +55,7 @@ export function useGuideState(thread: InboxThread, message: InboxMessageWire) {
   useEffect(() => {
     let cancelled = false;
     setSnapshot(null);
+    setCodeReviewThere(null);
     setError(null);
     setReviewed(message.guide_reviewed ?? []);
     setSaveError(null);
@@ -57,6 +65,7 @@ export function useGuideState(thread: InboxThread, message: InboxMessageWire) {
       .then((answer) => {
         if (cancelled) return;
         const parsed = parseGuideSnapshot(answer.snapshot);
+        setCodeReviewThere(typeof answer.code_review === 'boolean' ? answer.code_review : null);
         if (parsed.ok) setSnapshot(parsed.value);
         else setError(`This guided review could not be read (${parsed.error.path}: ${parsed.error.message}).`);
       })
@@ -96,7 +105,7 @@ export function useGuideState(thread: InboxThread, message: InboxMessageWire) {
     setSaveError(null);
     inboxApi.saveGuideReviewed(message.id, next).then(
       (saved) => setReviewed(saved.reviewed),
-      (cause: unknown) => setSaveError(cause instanceof Error ? cause.message : 'The reviewed tick was not saved.'),
+      (cause: unknown) => void held.say(cause, cause instanceof Error ? cause.message : 'The reviewed tick was not saved.'),
     );
   };
 
@@ -114,7 +123,7 @@ export function useGuideState(thread: InboxThread, message: InboxMessageWire) {
           return true;
         },
         (cause: unknown) => {
-          setSaveError(cause instanceof InboxApiError ? cause.message : 'The comment was not saved.');
+          held.say(cause, 'The comment was not saved.');
           return false;
         },
       );
@@ -129,7 +138,7 @@ export function useGuideState(thread: InboxThread, message: InboxMessageWire) {
         localWrites.current += 1;
         setRecords((list) => list.filter((r) => r.id !== id));
       },
-      (cause: unknown) => setSaveError(cause instanceof InboxApiError ? cause.message : 'The comment was not removed.'),
+      (cause: unknown) => void held.say(cause, 'The comment was not removed.'),
     );
   }, []);
   const edit = (id: string, updates: Partial<CodeAnnotation>) => {
@@ -146,7 +155,9 @@ export function useGuideState(thread: InboxThread, message: InboxMessageWire) {
     [readOnly, comments, selectedId, save, remove, scrollTarget, message.id],
   );
 
-  // The expand arrows' whole files, as the guide's patch names them.
-  const fileContents = useCallback((path: string, signal: AbortSignal) => inboxApi.guideFile(message.id, path, signal), [message.id]);
-  return { snapshot, error, reviewed, saveError, setSaveError, records, setRecords, commentsRead, comments, selectedId, setSelectedId, scrollTarget, readOnly, changeReviewed, save, remove, edit, showComment, readerComments, localWrites, fileContents };
+  // The expand arrows' whole files, as the guide's patch names them, read on the message's own machine (none from a
+  // linked machine too old to serve them: no arrows, as before).
+  const readFile = useCallback((path: string, signal: AbortSignal) => inboxApi.guideFile(message.id, path, signal), [message.id]);
+  const fileContents = readsServedFor(message.id) ? readFile : undefined;
+  return { snapshot, codeReviewThere, error, reviewed, saveError, setSaveError, held, records, setRecords, commentsRead, comments, selectedId, setSelectedId, scrollTarget, readOnly, changeReviewed, save, remove, edit, showComment, readerComments, localWrites, fileContents };
 }

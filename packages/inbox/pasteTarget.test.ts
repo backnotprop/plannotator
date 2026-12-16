@@ -22,6 +22,7 @@
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, test } from 'bun:test';
+import { expectFocusNotOn, expectFocusOn } from '../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const { installPasteFollowsField, isPasteKey } = (hasDom ? await import('./pasteTarget') : {}) as typeof import('./pasteTarget');
@@ -98,7 +99,7 @@ test.skipIf(!hasDom)('a range selected before focus left collapses to its end: t
   reply.setSelectionRange(4, 7, 'forward'); // "two", selected, then the person picks a choice
   $<HTMLInputElement>('#choice').focus();
   commandV();
-  expect(document.activeElement).toBe(reply);
+  expectFocusOn(reply);
   expect([reply.selectionStart, reply.selectionEnd]).toEqual([7, 7]);
 
   // A backward selection collapses to its end too (the larger offset).
@@ -114,20 +115,20 @@ test.skipIf(!hasDom)('a cover over the thread: a full-screen file or a guided re
     $<HTMLTextAreaElement>('#reply').focus();
     $<HTMLButtonElement>('#b').focus();
     commandV();
-    expect(document.activeElement).toBe($('#b'));
+    expectFocusOn($('#b'));
   }
   // A file beside the thread (not full screen) covers nothing.
   page(`<section><textarea id="reply"></textarea></section><div class="ib-view"><button id="b">x</button></div>`);
   $<HTMLTextAreaElement>('#reply').focus();
   $<HTMLButtonElement>('#b').focus();
   commandV();
-  expect(document.activeElement).toBe($('#reply'));
+  expectFocusOn($('#reply'));
   // A field inside the full-screen file (a comment box on it) is reachable.
   page(`<div class="ib-view ib-full"><textarea id="comment"></textarea><button id="b">x</button></div>`);
   $<HTMLTextAreaElement>('#comment').focus();
   $<HTMLButtonElement>('#b').focus();
   commandV();
-  expect(document.activeElement).toBe($('#comment'));
+  expectFocusOn($('#comment'));
 });
 
 test.skipIf(!hasDom)('a box portaled over a full-screen file (a comment box) takes the paste when it is drawn on top', () => {
@@ -144,13 +145,13 @@ test.skipIf(!hasDom)('a box portaled over a full-screen file (a comment box) tak
     comment.focus();
     $<HTMLButtonElement>('#cancel').focus();
     commandV();
-    expect(document.activeElement).toBe(comment);
+    expectFocusOn(comment);
     // The comment box closed: the reply box under the file is what is left, and it is covered.
     comment.remove();
     $<HTMLButtonElement>('#cancel').focus();
     onTop = $('#tile');
     commandV();
-    expect(document.activeElement).toBe($('#cancel'));
+    expectFocusOn($('#cancel'));
   } finally {
     document.elementFromPoint = saved;
   }
@@ -159,7 +160,7 @@ test.skipIf(!hasDom)('a box portaled over a full-screen file (a comment box) tak
   $<HTMLTextAreaElement>('#palette').focus();
   $<HTMLButtonElement>('#b').focus();
   commandV();
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
 });
 
 test.skipIf(!hasDom)('several fields remembered: one that went away (search, closed) leaves the one before it', () => {
@@ -176,7 +177,7 @@ test.skipIf(!hasDom)('several fields remembered: one that went away (search, clo
   palette.remove();
   $<HTMLInputElement>('#choice').focus();
   commandV();
-  expect(document.activeElement).toBe(reply);
+  expectFocusOn(reply);
   expect([reply.selectionStart, reply.selectionEnd]).toEqual([7, 7]);
 });
 
@@ -197,12 +198,12 @@ test.skipIf(!hasDom)('text selected in an attached file to comment on: the paste
   $<HTMLButtonElement>('#b').focus();
   const selection = selectText($('#text'), 4, 8);
   commandV();
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
   expect(selection.toString()).toBe('plan');
   // Once the selection is gone, the paste follows the reply box again.
   selection.removeAllRanges();
   commandV();
-  expect(document.activeElement).toBe($('#reply'));
+  expectFocusOn($('#reply'));
 });
 
 test.skipIf(!hasDom)("code selected in a guided review (inside its diff's shadow root) keeps the paste out of a comment box left open", () => {
@@ -231,13 +232,13 @@ test.skipIf(!hasDom)("code selected in a guided review (inside its diff's shadow
   document.getSelection = () => shadowSelection;
   try {
     commandV();
-    expect(document.activeElement).not.toBe(comment);
-    expect(document.activeElement).not.toBe($('#reply'));
+    expectFocusNotOn(comment);
+    expectFocusNotOn($('#reply'));
     // The same report outside a guided review or a file view (a word in a thread message) does not count.
     document.getSelection = () => ({ ...shadowSelection, anchorNode: document.body, toString: () => 'retryWithSameKey' }) as unknown as Selection;
     $('.ib-viewer').remove();
     commandV();
-    expect(document.activeElement).toBe($('#reply'));
+    expectFocusOn($('#reply'));
   } finally {
     document.getSelection = getSelection;
   }
@@ -247,7 +248,7 @@ test.skipIf(!hasDom)("code selected in a guided review (inside its diff's shadow
   $<HTMLButtonElement>('#b').focus();
   selectText($('#overview'), 0, 5);
   commandV();
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
 });
 
 test.skipIf(!hasDom)('a word selected in a thread message or a choice label (double-click) does not turn the paste off', () => {
@@ -262,12 +263,12 @@ test.skipIf(!hasDom)('a word selected in a thread message or a choice label (dou
   $<HTMLInputElement>('#choice').focus();
   selectText($('#message'), 0, 5); // "Retry"
   commandV();
-  expect(document.activeElement).toBe(reply);
+  expectFocusOn(reply);
   // A word double-clicked in a choice's label.
   $<HTMLInputElement>('#choice').focus();
   selectText($('#label'), 0, 4); // "Fail"
   commandV();
-  expect(document.activeElement).toBe(reply);
+  expectFocusOn(reply);
 });
 
 test.skipIf(!hasDom)('every selection toolbar is checked, not only the first: a hidden one before a showing one', () => {
@@ -282,11 +283,11 @@ test.skipIf(!hasDom)('every selection toolbar is checked, not only the first: a 
   $<HTMLTextAreaElement>('#reply').focus();
   $<HTMLButtonElement>('#b').focus();
   commandV();
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
   // The showing toolbar closed: only the hidden one is left, and the paste follows the reply box.
   $('.toolbar').remove();
   commandV();
-  expect(document.activeElement).toBe($('#reply'));
+  expectFocusOn($('#reply'));
 });
 
 test.skipIf(!hasDom)('a field clipped out of its pane is not on screen, even when the hit lands on the pane that holds it', () => {
@@ -305,16 +306,16 @@ test.skipIf(!hasDom)('a field clipped out of its pane is not on screen, even whe
     // What a browser hits there is the page or an element holding the pane, never the note.
     document.elementFromPoint = () => $('#list');
     commandV();
-    expect(document.activeElement).toBe($('#b'));
+    expectFocusOn($('#b'));
     // Even with no hit test at all, the pane's own clip refuses it.
     document.elementFromPoint = (() => null) as typeof document.elementFromPoint;
     commandV();
-    expect(document.activeElement).toBe($('#b'));
+    expectFocusOn($('#b'));
     // Scrolled into the pane: the note is on screen and takes the paste.
     note.getBoundingClientRect = () => rect(100, 40, 10, 200);
     document.elementFromPoint = () => note;
     commandV();
-    expect(document.activeElement).toBe(note);
+    expectFocusOn(note);
   } finally {
     document.elementFromPoint = saved;
   }
@@ -325,11 +326,11 @@ test.skipIf(!hasDom)("a document's selection toolbar showing (the words drawn as
   $<HTMLTextAreaElement>('#reply').focus();
   $<HTMLButtonElement>('#b').focus();
   commandV();
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
   // The toolbar closed: the paste follows the reply box again.
   $('.toolbar').remove();
   commandV();
-  expect(document.activeElement).toBe($('#reply'));
+  expectFocusOn($('#reply'));
 });
 
 test.skipIf(!hasDom)("words selected in a thread message (its toolbar showing, approval \"inbox-message-comments\"): the paste still follows the field", () => {
@@ -345,13 +346,13 @@ test.skipIf(!hasDom)("words selected in a thread message (its toolbar showing, a
     if (event.target === $('#reply')) pressed += 1;
   }, true);
   commandV();
-  expect(document.activeElement).toBe($('#reply'));
+  expectFocusOn($('#reply'));
   expect(pressed).toBe(1);
   // A saved comment's mark is not a pending selection: a file's toolbar showing still holds the paste.
   $('mark').classList.add('comment');
   $<HTMLButtonElement>('#b').focus();
   commandV();
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
 });
 
 test.skipIf(!hasDom)('a field out of view, out of the window or out of its pane, is left alone', () => {
@@ -364,16 +365,16 @@ test.skipIf(!hasDom)('a field out of view, out of the window or out of its pane,
     // Scrolled above the window.
     note.getBoundingClientRect = () => ({ left: 10, top: -400, width: 200, height: 40, right: 210, bottom: -360, x: 10, y: -400, toJSON() {} }) as DOMRect;
     commandV();
-    expect(document.activeElement).toBe($('#b'));
+    expectFocusOn($('#b'));
     // Inside the window but scrolled out of its pane: what is hit there is the pane beside it.
     note.getBoundingClientRect = () => ({ left: 10, top: 100, width: 200, height: 40, right: 210, bottom: 140, x: 10, y: 100, toJSON() {} }) as DOMRect;
     document.elementFromPoint = () => $('#beside');
     commandV();
-    expect(document.activeElement).toBe($('#b'));
+    expectFocusOn($('#b'));
     // Scrolled back into view.
     document.elementFromPoint = () => note;
     commandV();
-    expect(document.activeElement).toBe(note);
+    expectFocusOn(note);
   } finally {
     document.elementFromPoint = saved;
   }
@@ -388,11 +389,11 @@ test.skipIf(!hasDom)('something drawn over the field (a sheet, a popover): left 
     $<HTMLButtonElement>('#b').focus();
     document.elementFromPoint = () => $('#sheet');
     commandV();
-    expect(document.activeElement).toBe($('#b'));
+    expectFocusOn($('#b'));
     // The field itself on top: the paste follows it.
     document.elementFromPoint = () => reply;
     commandV();
-    expect(document.activeElement).toBe(reply);
+    expectFocusOn(reply);
   } finally {
     document.elementFromPoint = saved;
   }
@@ -417,7 +418,7 @@ test.skipIf(!hasDom)('several fields: a ⌘V on a choice, a button or the page g
   reply.setSelectionRange(4, 4);
   $<HTMLInputElement>('#choice').focus();
   const v = commandV();
-  expect(document.activeElement).toBe(reply);
+  expectFocusOn(reply);
   expect([reply.selectionStart, reply.selectionEnd]).toEqual([4, 4]);
   // Never cancelled: the browser's own paste runs, into the field.
   expect(v.defaultPrevented).toBe(false);
@@ -428,20 +429,20 @@ test.skipIf(!hasDom)('several fields: a ⌘V on a choice, a button or the page g
   other.setSelectionRange(5, 5);
   $<HTMLButtonElement>('#chip').focus();
   commandV();
-  expect(document.activeElement).toBe(other);
+  expectFocusOn(other);
   expect(other.selectionStart).toBe(5);
 
   // A contenteditable, then the message text (focus on the page itself).
   rich.focus();
   $<HTMLElement>('#text').focus();
   commandV();
-  expect(document.activeElement).toBe(rich);
+  expectFocusOn(rich);
 
   // Focus on the page itself.
   (document.activeElement as HTMLElement).blur();
   expect(document.activeElement).toBe(document.body);
   commandV();
-  expect(document.activeElement).toBe(rich);
+  expectFocusOn(rich);
 });
 
 test.skipIf(!hasDom)('a paste already aimed at a field stays there', () => {
@@ -449,14 +450,14 @@ test.skipIf(!hasDom)('a paste already aimed at a field stays there', () => {
   $<HTMLTextAreaElement>('#reply').focus();
   $<HTMLInputElement>('#search').focus();
   commandV();
-  expect(document.activeElement).toBe($('#search'));
+  expectFocusOn($('#search'));
 });
 
 test.skipIf(!hasDom)('left alone: no field used yet, a frame, a field gone, disabled, read-only or hidden', () => {
   page(`<button id="b">x</button><iframe id="f"></iframe>`);
   $<HTMLButtonElement>('#b').focus();
   commandV();
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
 
   for (const [html, change] of [
     ['<textarea id="t"></textarea>', (t: HTMLTextAreaElement) => t.remove()],
@@ -471,7 +472,7 @@ test.skipIf(!hasDom)('left alone: no field used yet, a frame, a field gone, disa
     $<HTMLButtonElement>('#b').focus();
     change(t);
     commandV();
-    expect(document.activeElement).toBe($('#b'));
+    expectFocusOn($('#b'));
   }
 
   // Focus in a frame (an attached HTML page): the page in it owns the keys.
@@ -480,7 +481,7 @@ test.skipIf(!hasDom)('left alone: no field used yet, a frame, a field gone, disa
   $<HTMLIFrameElement>('#f').focus();
   if (document.activeElement === $('#f')) {
     commandV();
-    expect(document.activeElement).toBe($('#f'));
+    expectFocusOn($('#f'));
   }
 });
 
@@ -493,13 +494,13 @@ test.skipIf(!hasDom)('a modal dialog: a field behind it is no target; a field in
   $<HTMLTextAreaElement>('#reply').focus();
   $<HTMLButtonElement>('#to').focus();
   commandV();
-  expect(document.activeElement).toBe($('#to'));
+  expectFocusOn($('#to'));
 
   // In compose: the message, then To.
   $<HTMLTextAreaElement>('#message').focus();
   $<HTMLButtonElement>('#to').focus();
   commandV();
-  expect(document.activeElement).toBe($('#message'));
+  expectFocusOn($('#message'));
 });
 
 test.skipIf(!hasDom)('other chords are untouched', () => {
@@ -507,7 +508,7 @@ test.skipIf(!hasDom)('other chords are untouched', () => {
   $<HTMLTextAreaElement>('#reply').focus();
   $<HTMLButtonElement>('#b').focus();
   commandV({ key: 'c', code: 'KeyC' });
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
   commandV({ metaKey: false, ctrlKey: true });
-  expect(document.activeElement).toBe($('#b'));
+  expectFocusOn($('#b'));
 });

@@ -81,6 +81,9 @@ const GLYPHS: Partial<Record<RexMarkKey, ReactElement>> = {
       <path d="M3.3 7h5M6.4 5 8.3 7 6.4 9" />
     </>
   ),
+  // Waiting on the person in its terminal, which did not say for what: a prompt (">_"), never a bare disc (the person,
+  // 2026-12-16: "this empty bubble").
+  blocked: <path d="M3.7 4.6 6.1 7 3.7 9.4M7.6 9.7h2.9" />,
   error: <path d="M7 3.8v3.9M7 10.3h.01" />,
   done: <path d="M3.6 7.3 6 9.6 10.5 4.6" />,
   answered: <path d="M3.6 7.3 6 9.6 10.5 4.6" />,

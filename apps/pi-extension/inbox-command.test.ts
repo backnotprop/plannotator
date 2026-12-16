@@ -11,15 +11,21 @@ import { join } from "node:path";
 import plannotator from "./index.ts";
 import { INBOX_COMMAND_BRIEFING } from "./generated/inbox/connection.ts";
 
-const ENV_KEYS = ["PLANNOTATOR_BIN", "PLANNOTATOR_DATA_DIR"] as const;
+const ENV_KEYS = ["PLANNOTATOR_BIN", "PLANNOTATOR_DATA_DIR", "PLANNOTATOR_INBOX"] as const;
 const saved: Record<string, string | undefined> = {};
 const dirs: string[] = [];
+const START_OFF = Symbol.for("plannotator.inbox.startOff");
+let keptStartOff: unknown;
 
 beforeEach(() => {
 	for (const key of ENV_KEYS) saved[key] = process.env[key];
+	keptStartOff = (globalThis as Record<symbol, unknown>)[START_OFF];
+	delete (globalThis as Record<symbol, unknown>)[START_OFF];
 });
 
 afterEach(() => {
+	if (keptStartOff === undefined) delete (globalThis as Record<symbol, unknown>)[START_OFF];
+	else (globalThis as Record<symbol, unknown>)[START_OFF] = keptStartOff;
 	for (const key of ENV_KEYS) {
 		if (saved[key] === undefined) delete process.env[key];
 		else process.env[key] = saved[key]!;
@@ -72,7 +78,7 @@ function piSession() {
 	};
 	plannotator(pi as never);
 	const notices: Array<{ message: string; type: string }> = [];
-	const ctx = { ui: { notify: (message: string, type: string) => notices.push({ message, type }) } };
+	const ctx = { ui: { notify: (message: string, type: string) => notices.push({ message, type }) }, sessionManager: { getSessionId: () => "pi-session-1" } };
 	return {
 		notices,
 		run: () => commands.get("plannotator-inbox")!.handler("", ctx),
@@ -120,6 +126,14 @@ describe.skipIf(process.platform === "win32")("/plannotator-inbox", () => {
 		await session.nextPrompt();
 		await session.run();
 		expect(sent).toHaveLength(1);
+	});
+
+	test("PLANNOTATOR_INBOX=off with no Inbox connection yet: it opens the Inbox for the person and briefs the agent nothing", async () => {
+		fakePlannotator("echo 'http://localhost:61234/'");
+		process.env.PLANNOTATOR_INBOX = "off";
+		const notices = await runInboxCommand();
+		expect(notices.map((notice) => notice.message).join("\n")).toContain("http://localhost:61234/");
+		expect(sent).toEqual([]);
 	});
 
 	test("an older plannotator without --open is told to update", async () => {

@@ -4,8 +4,8 @@
  * also have Download"). A right-click on a tile at a message's foot, or on an
  * Artifacts card, opens the tile's menu at the pointer with Download: the
  * version the tile opens, saved under the file's own name (an HTML page and a
- * Markdown file too, never opened). On this computer the tile's ⋯ holds the
- * same list, and a picture in the gallery opens it too; an image's list has
+ * Markdown file too, never opened). The tile's ⋯ holds the same list
+ * (tileMenuEverywhere.test.tsx: off this computer too), and a picture in the gallery opens it too; an image's list has
  * Copy image, which pastes back into a reply as the same file. A touch keeps
  * the browser's own menu.
  * The viewer's bar beside the thread has Download for every kind, for the
@@ -170,7 +170,8 @@ test.skipIf(!hasDom)('on this computer the tile ⋯ and the right-click list the
   await rightClick(host!.querySelector(`[data-attachment-id="${plan.id}"]`)!);
   await until(() => contextMenu() !== null, 'the right-click menu');
   expect(labelsOf(contextMenu()!)).toEqual(dotsLabels);
-  expect(dotsLabels).toEqual(['Open side by side', 'Open full screen', 'Download', 'VS Code', 'Default app', 'Copy path']);
+  // A message's file tile: Download first (Add to your reply before it where a reply takes files), then today's list.
+  expect(dotsLabels).toEqual(['Download', 'Open side by side', 'Open full screen', 'VS Code', 'Default app', 'Copy path']);
   // An item acts as the ⋯'s does.
   await act(async () => contextMenu()!.querySelector<HTMLElement>('[data-open-as="side"]')!.click());
   expect(opened).toEqual([`${plan.id}:side`]);
@@ -299,15 +300,16 @@ function pane(attachment: InboxAttachmentState, version: 'current' | 'sent' = 'c
     />
   );
 }
-const barDownload = () => host!.querySelector<HTMLAnchorElement>('.ib-vhead [data-attachment-download]');
+const barDownload = () => document.querySelector<HTMLAnchorElement>('[data-full-view-menu] [data-attachment-download]');
 
 test.skipIf(!hasDom)('the viewer’s bar has Download for an image, a Markdown file and an HTML page, saved as the file', async () => {
   for (const attachment of [shot, plan, page]) {
     await render(pane(attachment));
+    await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
     await until(() => barDownload() !== null, `${attachment.name}'s bar`);
     expect(barDownload()!.getAttribute('href')).toBe(`/api/inbox/attachments/${attachment.id}/download`);
     expect(barDownload()!.getAttribute('download')).toBe(attachment.name);
-    expect(barDownload()!.getAttribute('aria-label')).toBe(`Download ${attachment.name}`);
+    expect(barDownload()!.textContent).toBe('Download');
     act(() => root!.unmount());
     host!.remove();
   }
@@ -317,12 +319,13 @@ test.skipIf(!hasDom)('the viewer’s bar has Download for an image, a Markdown f
 
 test.skipIf(!hasDom)('a file edited after it was sent: the bar downloads the version on screen, and says when that is the sent one', async () => {
   await render(pane(edited));
+  await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
   await until(() => barDownload() !== null, 'the bar');
   expect(barDownload()!.getAttribute('href')).toBe(`/api/inbox/attachments/${edited.id}/download`);
-  expect(barDownload()!.getAttribute('aria-label')).toBe(`Download ${edited.name}`);
+  expect(barDownload()!.textContent).toBe('Download');
   await act(async () => root!.render(pane(edited, 'sent')));
   await until(() => barDownload()!.getAttribute('href')!.endsWith('?version=sent'), 'the sent version');
   expect(barDownload()!.getAttribute('href')).toBe(`/api/inbox/attachments/${edited.id}/download?version=sent`);
   expect(barDownload()!.getAttribute('download')).toBe(edited.name);
-  expect(barDownload()!.getAttribute('aria-label')).toBe(`Download ${edited.name} (the version it sent)`);
+  expect(barDownload()!.textContent).toBe('Download the sent version');
 });

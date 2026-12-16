@@ -24,21 +24,23 @@
 
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { basename, join } from "node:path";
+import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import {
   INBOX_COMBINE_WORDS_MAX,
-  INBOX_HOST_NAMES,
   inboxCombineAgentLabel,
   inboxCombineInstruction,
   inboxCombineSessionLine,
   inboxCombineThreadLines,
   inboxCombineWordsLine,
+  inboxHostName,
   inboxId,
   inboxRowArchived,
   inboxSessionRef,
   inboxTidyWords,
   isInboxId,
+  type InboxAgentRuntime,
   type InboxCombineAgent,
   type InboxCombinePlan,
   type InboxCombineRecord,
@@ -48,6 +50,7 @@ import {
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxCombineFar, InboxCombineFarThread } from "./inbox-combine-far";
 import { createCombineAcross, type CombineFile, type FarPick } from "./inbox-combine-across";
+import { inboxPersonDiskPicture } from "./inbox-agent-files";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_TIDY_WITHDRAWN_HOST } from "@plannotator/shared/inbox/tidy";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
@@ -78,6 +81,8 @@ export interface InboxCombineDeps {
   idleSince: (session: string) => number | null;
   /** A session's title (the sidebar's Agents name), when it has one. */
   titleOf?: (session: string) => string | null;
+  /** The app a session runs in when not its host's own (Oh My Pi): its agent is named after it. */
+  runtimeOf?: (session: string) => InboxAgentRuntime | undefined;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
   now?: () => number;
@@ -105,10 +110,10 @@ interface Stored extends InboxCombineRecord {
   files?: CombineFile[];
 }
 
-const hostName = (host: string | null) => (host ? (INBOX_HOST_NAMES[host] ?? host) : "An agent");
-
 export function createInboxCombine(deps: InboxCombineDeps) {
   const { store } = deps;
+  /** A session's agent as the person sees it: its host's name, or the app's it runs in ("Oh My Pi" on a `pi` session). */
+  const hostName = (host: string | null, session: string) => (host ? inboxHostName(host, deps.runtimeOf?.(session)) : "An agent");
   const now = () => deps.now?.() ?? Date.now();
   const startedAt = now();
   const path = () => join(store.dir, COMBINES_FILE);
@@ -171,7 +176,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
         const session = m?.author.kind === "agent" ? m.author.session : null;
         if (!m || m.author.kind !== "agent" || !session || isInboxPermissionSession(session) || seen.has(session) || reachOf(session) === null) continue;
         seen.add(session);
-        const agent = found.get(session) ?? { session, host: m.author.host ?? null, name: hostName(m.author.host ?? null), threads: 0 };
+        const agent = found.get(session) ?? { session, host: m.author.host ?? null, name: hostName(m.author.host ?? null, session), threads: 0 };
         agent.threads += 1;
         const title = deps.titleOf?.(session);
         if (title) agent.title = title;
@@ -207,7 +212,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
         const last = lastThreads.get(s.session);
         const project = s.root ? (store.projectByRoot(s.root)?.name ?? basename(s.root)) : undefined;
         const title = deps.titleOf?.(s.session);
-        return { session: s.session, host: s.host, name: hostName(s.host), threads: 0, ...(title ? { title } : {}), ...(project ? { project } : {}), ...(last ? { thread: last.subject ?? undefined, wrote_at: last.at } : {}) };
+        return { session: s.session, host: s.host, name: hostName(s.host, s.session), threads: 0, ...(title ? { title } : {}), ...(project ? { project } : {}), ...(last ? { thread: last.subject ?? undefined, wrote_at: last.at } : {}) };
       })
       .sort((a, b) => (b.wrote_at ?? "").localeCompare(a.wrote_at ?? ""));
     return [...wrote, ...others];
@@ -234,14 +239,20 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       return { id: threadId, subject: store.threadSubject(threadId) ?? "(no subject)", project: store.project(root.project_id)?.name ?? "", messages: ids.filter((id) => !store.message(id)?.tidy).length, open };
     });
 
-  /** A pick of this computer's files and pictures, in thread order, for the new thread (attached as they are, not copied). */
-  const localFiles = (threadId: string) => ({
+  /**
+   * A pick of this computer's files and pictures, in thread order, for the new thread (attached as they are, not copied).
+   * `cloud`: the writer is a paired cloud agent, which is not given a person's picture read from this disk (inbox-agent-files.ts).
+   */
+  const localFiles = (threadId: string, cloud: boolean) => ({
     local: true as const,
     files: store.threadMessageIds(threadId).flatMap((mid) => {
       const m = store.message(mid);
-      return !m || m.tidy ? [] : [...(m.attachments ?? []), ...(m.inline_images ?? [])].map((a) => ({ message: m.id, file: a.id, name: a.name, size: a.size }));
+      const pictures = (m?.inline_images ?? []).filter((image) => !(cloud && inboxPersonDiskPicture(store.dir, m!, image)));
+      return !m || m.tidy ? [] : [...(m.attachments ?? []), ...pictures].map((a) => ({ message: m.id, file: a.id, name: a.name, size: a.size }));
     }),
   });
+  /** A linked computer's pick for a cloud writer: without the pictures a person's message there shows (inbox-far-cloud-read.ts). */
+  const farFiles = (thread: InboxCombineFarThread, cloud: boolean) => (cloud ? { ...thread, files: thread.files.filter((f) => !f.person_picture) } : thread);
 
   const busyHere = (id: string) => combines.some((c) => c.state === "asked" && c.threads.some((t) => t.id === id));
   /** Once a thread is in a Combine still waiting, here or on a linked computer, it is not asked about in another. */
@@ -305,7 +316,8 @@ export function createInboxCombine(deps: InboxCombineDeps) {
     across.confirm(record);
     // Every pick's files: this computer's attached as they are, the other computer's copied in while it is surely on;
     // all of them on the new thread once it is here.
-    void across.copyFiles(record, threadIds.map((t) => there.get(t) ?? localFiles(t))).catch(() => {});
+    const cloud = isInboxCloudAuthor({ kind: "agent", host: agent.host, session: agent.session });
+    void across.copyFiles(record, threadIds.map((t) => (there.has(t) ? farFiles(there.get(t)!, cloud) : localFiles(t, cloud)))).catch(() => {});
     return wire(record);
   };
 

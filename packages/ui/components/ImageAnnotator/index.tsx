@@ -15,6 +15,7 @@ import {
   undoStroke,
   type StrokeHistoryState,
 } from './strokeHistory';
+import { holdsImeEscape, isImeCompositionKey } from '../../utils/commentSubmitKey';
 
 interface ImageAnnotatorProps {
   imageSrc: string;
@@ -223,6 +224,7 @@ export const ImageAnnotator: React.FC<ImageAnnotatorProps> = ({
     <div
       className="pn-visible-viewport-overlay z-[200] flex items-center justify-center bg-background/90 backdrop-blur-sm"
       data-popover-layer
+      data-pn-portal=""
       onClick={handleBackdropClick}
     >
       {/* Canvas with image and toolbar */}
@@ -286,12 +288,13 @@ export const ImageAnnotator: React.FC<ImageAnnotatorProps> = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               onKeyDown={(e) => {
+                if (holdsImeEscape(e)) return;
                 if (e.key === 'Escape') {
                   e.preventDefault();
                   e.currentTarget.blur();
                   return;
                 }
-                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                if (e.key === 'Enter' && !isImeCompositionKey(e)) {
                   e.preventDefault();
                   handleAccept();
                 }

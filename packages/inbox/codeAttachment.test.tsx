@@ -100,6 +100,22 @@ test.skipIf(!hasDom)('the pane draws a script in the code view (Pierre), with li
   expect(view!.textContent).toContain('Click a line number');
 });
 
+test.skipIf(!hasDom)('a .excalidraw file that does not parse, or has nothing to draw, opens in the same code view, with no drawing hint', async () => {
+  const file = { ...attachment, name: 'release.excalidraw', path: '/work/api/docs/release.excalidraw' };
+  for (const text of ['{ "type": "excalidraw", "elements": [\n', JSON.stringify({ type: 'excalidraw', elements: [{ id: 'w', type: 'widget' }] }, null, 2)]) {
+    await openPane(text, file);
+    const view = host!.querySelector('[data-code-view]');
+    expect(view?.querySelector('diffs-container')).not.toBeNull();
+    expect(view!.textContent).toContain('Click a line number');
+    expect(host!.querySelector('.ib-docscroll')).toBeNull();
+    expect(host!.textContent).not.toContain('Click a part of the drawing');
+    expect(host!.textContent).not.toContain('Diagram error');
+    act(() => root?.unmount());
+    host?.remove();
+    root = null;
+  }
+});
+
 test('a code file over the highlight bound is one block with no language (plain text, no Shiki pass)', () => {
   const small = codeDocumentBlocks('const a = 1;\n', 'app.ts');
   expect(small[0]!.language).toBe('ts');

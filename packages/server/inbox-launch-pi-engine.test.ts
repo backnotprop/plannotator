@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
+import { coordinatorWatchStateOf } from "../../tests/helpers/coordinator-watch-state";
 import { installFakePi } from "../../tests/helpers/fake-pi";
 import { stubBridge } from "../../tests/helpers/stub-bridge";
 import { createInboxLaunch } from "./inbox-launch";
@@ -187,5 +188,109 @@ describe("Pi through the launch engine, against the fake pi", () => {
     t.launch.sweep(true);
     await Bun.sleep(200);
     expect(t.fake.starts()).toHaveLength(1);
+  }, 30_000);
+
+  test("a turn that ends in a provider error: the line says Pi couldn't answer, with one note; the coordinator's watch reads it as failed; the next good turn clears it", async () => {
+    const t = setup();
+    t.fake.configure({ turnError: "401 expired" });
+    const target = t.launch.target({ launch: { agent: "pi", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "Tidy the readme.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the readme.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    const notes = () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .filter((m) => m.author.kind === "agent")
+        .map((m) => m.body);
+    await until("the note", () => notes().length > 0);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true });
+    // The run was for the person's own message (the extension took the root): Try again is offered.
+    expect(failed.no_retry).toBeUndefined();
+    for (let i = 0; i < 3; i++) t.launch.sweep(i % 2 === 0);
+    expect(notes()).toEqual(["Pi's turn ended with an error: 401 expired"]);
+    expect(coordinatorWatchStateOf(root.thread_id, failed)).toBe("failed");
+
+    t.fake.configure({ turnError: null });
+    const { reply } = t.store.sendReply(root.id, { words: "Try once more.", idempotency_key: "reply-good" });
+    await until("the reply delivered", () => t.fake.delivered().includes(reply.id) && t.store.message(reply.id)!.delivery);
+    await until("the line cleared", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    expect(notes()).toHaveLength(1);
+  }, 30_000);
+
+  test("a run that fails on a Ship note the extension handed it: the line offers no Try again", async () => {
+    const t = setup();
+    const target = t.launch.target({ launch: { agent: "pi", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "Tidy the readme.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the readme.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    await until("the root delivered", () => t.fake.delivered().includes(root.id) && t.store.message(root.id)!.delivery);
+    await until("the first run ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    t.fake.configure({ turnError: "401 expired" });
+    const ship = t.store.tellShip(root.thread_id, { body: "The PR's checks failed.", to: t.store.message(root.id)!.to!, ship_note: { ship: "shp_1", kind: "watch" } })!;
+    await until("the Ship note delivered", () => t.fake.delivered().includes(ship.id) && t.store.message(ship.id)!.delivery);
+    const failed = await until("the line", async () => {
+      t.launch.sweep(true);
+      const run = await t.launch.runOf(root.id);
+      return run?.state === "failed" && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
+  }, 30_000);
+
+  test("after Pi restarts, a run that fails before the extension says which item it took offers no Try again (never the answered one); one that says so first does", async () => {
+    const t = setup();
+    const post = (launchId: string, what: "stop" | "retry") =>
+      t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${launchId}/${what}`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${launchId}/${what}`, "local");
+    const target = t.launch.target({ launch: { agent: "pi", project_id: t.project.id } })!;
+    const prepared = await t.launch.prepare(target, { name: "Tidy", body: "Tidy the readme.", resolveProject: async () => t.project });
+    const root = t.store.startPersonThread({ project_id: t.project.id, body: "Tidy the readme.", to: prepared.to, idempotency_key: "send-1", thread_name: "Tidy", launch: prepared.launch }).message;
+    t.launch.begin(root);
+    const session = await until("the session", () => t.store.message(root.id)!.launch!.session_ref);
+    // The root is taken and answered; then Stop, and a reply starts a new Pi on the same session.
+    await until("the root taken", async () => (t.launch.sweep(true), t.fake.delivered().includes(root.id) && (await t.launch.runOf(root.id))?.state === "working"));
+    await until("the root's run ended", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id)) === null));
+    const launchId = t.store.message(root.id)!.launch!.id;
+    expect((await post(launchId, "stop"))!.status).toBe(200);
+    await until("the first Pi ended", () => !t.fake.alive(t.fake.starts()[0]!.pid));
+    t.fake.configure({ turnError: "No API key for provider openai", deliveredLate: true });
+    const { reply } = t.store.sendReply(root.id, { words: "Please go on.", idempotency_key: "reply-1" });
+    await until("a second Pi", () => t.fake.starts()[1]);
+    await until("the reply said delivered, late", () => t.fake.delivered().includes(reply.id) && t.store.message(reply.id)!.delivery);
+    const lineOf = () =>
+      until("the line", async () => {
+        t.launch.sweep(true);
+        const run = await t.launch.runOf(root.id);
+        return run?.state === "failed" && run;
+      });
+    // The item the session took last when the run failed was the root, answered before the restart: not this run's.
+    expect(await lineOf()).toMatchObject({ state: "failed", turn_error: true, no_retry: true });
+    const pressed = (await (await post(launchId, "retry"))!.json()) as { run: { state: string } | null };
+    expect(pressed.run).toMatchObject({ state: "failed", no_retry: true });
+    t.launch.sweep(true);
+    const sentAgain = () =>
+      t.store
+        .threadMessageIds(root.id)
+        .map((id) => t.store.message(id)!)
+        .filter((m) => m.sent_again_to)
+        .map((m) => m.id);
+    expect(sentAgain()).toEqual([]);
+
+    // A run whose item the extension named first: Try again sends that one again.
+    t.fake.configure({ deliveredLate: false });
+    const { reply: next } = t.store.sendReply(root.id, { words: "And the changelog.", idempotency_key: "reply-2" });
+    await until("the next reply delivered", () => t.fake.delivered().includes(next.id) && t.store.message(next.id)!.delivery);
+    const failed = await until("its line", async () => {
+      const run = await lineOf();
+      return run.no_retry === undefined && run;
+    });
+    expect(failed).toMatchObject({ state: "failed", turn_error: true });
+    await post(launchId, "retry");
+    expect(sentAgain()).toEqual([next.id]);
+    expect(t.store.message(next.id)!.sent_again_to).toBe(session);
   }, 30_000);
 });

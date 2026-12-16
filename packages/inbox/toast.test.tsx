@@ -11,7 +11,9 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
 import { markReadToast } from './markRead';
+import { expectFocusOn } from '../../tests/helpers/focus';
 import { InboxToast, splitErrorAction, toastSpeech, type InboxToastModel } from './components/Toast';
+import { setKeyHints } from './shortcuts/prefs';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -24,6 +26,12 @@ describe('markReadToast: the approved words', () => {
   test('the open thread: Marked read (Read on a phone), and where it goes', () => {
     expect(markReadToast(row(), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', warn: false });
     expect(markReadToast(row({ resolved_at: '2026-10-14T00:00:00Z' }), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: 'Goes back to Archived', warn: false });
+  });
+
+  test("the open thread while its routine's run goes: it stays in New until the run ends, so no move is promised", () => {
+    expect(markReadToast(row({ scheduled_running: true }), 'open')).toEqual({ lead: 'Marked read', phoneLead: 'Read', detail: '“Invoice list layout”', warn: false });
+    // An archived thread's run leaves it archived: it still goes back there.
+    expect(markReadToast(row({ scheduled_running: true, resolved_at: '2026-10-14T00:00:00Z' }), 'open').detail).toBe('Goes back to Archived');
   });
 
   test('a row with no thread open: where it went, and the subject that says which', () => {
@@ -92,6 +100,7 @@ function phoneWindow(touch: boolean) {
 }
 
 afterEach(() => {
+  if (hasDom) setKeyHints(false);
   if (hasDom) window.matchMedia = realMatchMedia!;
   if (hasDom) delete (document.documentElement as { clientWidth?: number }).clientWidth;
   act(() => root?.unmount());
@@ -167,6 +176,7 @@ test.skipIf(!hasDom)('desktop warning: one line (icon, lead, detail), Reply and 
   let dismissed = 0;
   const { warn, ...copy } = markReadToast(row({ questions: questions({ stopped: true }) }), 'open');
   expect(warn).toBe(true);
+  setKeyHints(true); // Show keys on buttons (off by default)
   const toast = show({ ...copy, icon: 'warn', onUndo: () => undone++, onReply: () => replied++ }, false, undefined, () => dismissed++);
   expect(toast.classList.contains('ib-toast-warn')).toBe(true);
   expect(toast.classList.contains('ib-toast-wrap')).toBe(false);
@@ -346,6 +356,7 @@ test.skipIf(!hasDom)('a phone: one tap of a finger on Undo undoes, with or witho
 
 test.skipIf(!hasDom)('a narrow desktop window (the phone layout, a mouse) keeps Reply and Undo\'s Z: no foot holds Reply there, and the keys work', () => {
   phoneWindow(false);
+  setKeyHints(true); // Show keys on buttons (off by default)
   let replied = 0;
   const toast = show({ icon: 'check', lead: 'Marked read', phoneLead: 'Read', detail: 'Moves to Quiet', onUndo: () => {}, onReply: () => replied++ }, true, undefined, () => {});
   expect(toast.classList.contains('ib-toast-phone')).toBe(true);
@@ -466,31 +477,6 @@ test.skipIf(!hasDom)("a phone toast sits above a full-screen file's minimized ca
   delete (window as { innerHeight?: number }).innerHeight;
 });
 
-test.skipIf(!hasDom)("a phone toast sits above a Shape board's dock in its thread, whose foot is hidden under the board", () => {
-  phoneWindow(true);
-  Object.defineProperty(window, 'innerHeight', { configurable: true, value: 844 });
-  const page = document.createElement('div');
-  document.body.appendChild(page);
-  host = page;
-  // The thread's foot is display:none while the board shows (it measures 0): the board's dock (y 790) is the floor.
-  const pane = document.createElement('section');
-  pane.className = 'ib-pane';
-  const foot = document.createElement('div');
-  foot.className = 'ib-pfoot';
-  boxAt(foot, 0, 0, 0, 0);
-  const board = document.createElement('section');
-  board.setAttribute('data-shape-layer', '');
-  const dock = document.createElement('div');
-  dock.className = 'shp-dock';
-  boxAt(dock, 55, 790, 280, 42);
-  board.appendChild(dock);
-  pane.append(foot, board);
-  page.appendChild(pane);
-  const toast = show({ icon: 'check', lead: 'Added to your reply', onUndo: () => {} }, true, page, () => {});
-  expect(toast.style.bottom).toBe('62px');
-  delete (window as { innerHeight?: number }).innerHeight;
-});
-
 test('splitErrorAction: what happened, then what to do (the last sentence), together the message itself', () => {
   const two = 'The Inbox could not save your reply because the disk is full. Free some space and try again.';
   expect(splitErrorAction(two)).toEqual({ head: 'The Inbox could not save your reply because the disk is full. ', action: 'Free some space and try again.' });
@@ -544,7 +530,7 @@ test.skipIf(!hasDom)('a toast leaving with focus inside and nowhere to return it
     act(() => (toast.querySelector('[data-toast-dismiss]') as HTMLButtonElement).focus());
     act(() => root?.unmount());
     root = null;
-    expect(document.activeElement).toBe(pane.querySelector('.ib-pback'));
+    expectFocusOn(pane.querySelector('.ib-pback'), 'the thread\'s ‹ Inbox button');
   } finally {
     page.remove();
   }
