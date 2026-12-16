@@ -9,6 +9,7 @@ import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
+import { withProjectSkills } from './data/skillScope';
 import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
 import { inboxImageSrcResolver } from './images';
 import { inboxUrl } from './inboxUrl';
@@ -75,10 +76,11 @@ configurePlannotatorUI({
   codeHighlightWorker: createInboxCodeHighlightWorker(() => import('./codeHighlight.worker?worker&inline').then((module) => new module.default())),
   webmcp: { enabled: false, namePrefix: 'plannotator.' },
   // The `/` and `$` skill picker (composers and comments on attached files)
-  // lists this computer's global skills (approval "inbox-skill-references").
+  // lists this computer's global skills (approval "inbox-skill-references"),
+  // then the skills in the open thread's project folder (data/skillScope.ts).
   skillCatalogTransport: async () => {
     const { skills } = await inboxApi.skills();
-    return Array.isArray(skills) ? (skills as SkillCatalogEntry[]) : [];
+    return withProjectSkills(Array.isArray(skills) ? (skills as SkillCatalogEntry[]) : []);
   },
   // A Send composes ONE skills block for the whole message (skills.ts), so a
   // comment's `$name` stays plain text in the attachments' feedback.

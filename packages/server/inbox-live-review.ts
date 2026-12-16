@@ -149,6 +149,11 @@ export function createInboxLiveReview(options: {
   const openReview = (threadId: string): Promise<{ url: string }> => {
     const root = store.message(threadId);
     if (!root || root.thread_id !== threadId || !root.review_live) throw new InboxError("message_not_found", `No live review ${threadId}.`);
+    // A patch review's diff came from the caller, so a plain `plannotator review` here would key unrelated code on it.
+    // The window offers no Open review on such a thread (parts/ThreadMeta.tsx); this answers a direct call.
+    if (root.review_live.key.startsWith("patch:")) {
+      throw new InboxError("review_unavailable", "A patch review opens again only with plannotator review --patch-file and the same PLANNOTATOR_REVIEW_LIVE_KEY.");
+    }
     const project = store.project(root.project_id);
     if (!project || !existsSync(project.root)) throw new InboxError("project_not_found", "That review's folder is gone from this computer.");
     const command = options.reviewCommand?.();

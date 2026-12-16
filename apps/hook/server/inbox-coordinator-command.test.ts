@@ -29,6 +29,17 @@ describe("parse", () => {
     }
   });
 
+  test("steps lists or corrects exact labels, never a change without a reason", () => {
+    const list = ["steps", "msg_01FERN"];
+    expect(parseCoordinatorCommand(list)).toMatchObject({ ok: true, call: { verb: "steps", thread: list[1] } });
+    expect(parseCoordinatorCommand([...list, "Open PR", "Merge", "--to", "Codex 2", "--as", "done", "--why", "It landed."])).toMatchObject({
+      ok: true, call: { steps: ["Open PR", "Merge"], to: "Codex 2", as: "done", why: "It landed." },
+    });
+    for (const extra of [["Merge"], ["Merge", "--as", "done"], ["Merge", "--why", "Yes"], ["--as", "done", "--why", "Yes"], ["Merge", "--as", "active", "--why", "Yes"], ["Merge", "--as", "done", "--why", " "]]) {
+      expect(parseCoordinatorCommand([...list, ...extra]).ok).toBe(false);
+    }
+  });
+
   test("each verb's words and flags", () => {
     const call = (argv: string[]) => {
       const parsed = parseCoordinatorCommand(argv);

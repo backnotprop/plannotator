@@ -430,6 +430,8 @@ export async function startAnnotateServer(
   function computeFolderAnnotateHistory(resolvedFilePath: string, content: string): FolderAnnotateHistory | null {
     const cached = folderAnnotateHistoryCache.get(resolvedFilePath);
     if (cached !== undefined) return cached;
+    // Leave an empty file uncached so its first content can still become version one.
+    if (content.length === 0) return null;
     const full = computeAnnotateHistory(annotateProjectName, resolvedFilePath, content);
     const result: FolderAnnotateHistory | null = full
       ? { slug: full.slug, previousPlan: full.previousPlan, versionInfo: full.versionInfo }
