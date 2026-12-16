@@ -106,7 +106,7 @@ async function main(): Promise<void> {
   const { InboxSearchIndex } = await import("../../packages/shared/inbox/search");
   const { createInboxLaunch } = await import("../../packages/server/inbox-launch");
   const { createInboxLiveSessions } = await import("../../packages/server/inbox-sessions");
-  const { claudeSessionOutdated, createClaudePluginInstallReader } = await import("../../packages/server/inbox-restart");
+  const { createClaudeRestartVerdicts } = await import("../../packages/server/inbox-restart-verdicts");
   const { createAgentEnvironmentFor } = await import("../../packages/server/inbox-agents");
   const { fakeLaunchHost } = await import("../../tests/helpers/fake-launch-host");
 
@@ -184,17 +184,19 @@ async function main(): Promise<void> {
   // ── The live sessions and the restart judgment, wired as inbox.ts wires them ──
   const agentsHome = join(dataDir, "agents-home");
   const environment = createAgentEnvironmentFor({ platform: process.platform, homeDir: agentsHome, env: { HOME: agentsHome, PATH: "" } });
-  const reader = createClaudePluginInstallReader(environment, () => clock.now) as ReturnType<typeof createClaudePluginInstallReader> & { realPath?: unknown };
   const version = (JSON.parse(readFileSync(join(import.meta.dir, "..", "..", "package.json"), "utf8")) as { version: string }).version;
+  // As inbox.ts wires it: verdicts read off the event loop, a list read answers with the last published one.
+  const verdicts = createClaudeRestartVerdicts(environment, { cliVersion: version, now: () => clock.now });
   const live = createInboxLiveSessions({
     store,
     serverSession: "perf",
     now: () => clock.now,
     resolveRoot: async (path) => path,
-    outdatedOf: (host, plugin, folder) =>
-      host === "claude-code"
-        ? claudeSessionOutdated({ loaded: plugin, records: reader.records(), folder, cliVersion: version, pluginsDir: reader.pluginsDir(), changedAt: reader.changedAt, ...(reader.realPath ? { realPath: reader.realPath } : {}) } as Parameters<typeof claudeSessionOutdated>[0])
-        : null,
+    outdatedOf: (host, plugin, folder) => (host === "claude-code" ? verdicts.get({ loaded: plugin, folder }) : null),
+    settleVerdicts: async () => {
+      live.restartAgents();
+      await verdicts.settle();
+    },
   });
   const polling = manifest.sessions.filter((s) => s.live && s.host !== "codex");
   const ends: (() => void)[] = [];
@@ -212,6 +214,11 @@ async function main(): Promise<void> {
   }
   const liveSet = new Set(polling.map((s) => s.session));
   const tick = () => (clock.now += 5_000);
+  await timeAsync("claude restart verdicts: a fresh read (settle)", runs, async () => {
+    tick();
+    live.restartAgents();
+    await verdicts.settle();
+  });
   time("live.restartAgents (5 s apart)", runs, () => live.restartAgents(), { before: tick, note: () => ({ live: polling.length }) });
   time(`live.connectionOf x every live session`, runs, () => polling.map((s) => live.connectionOf(s.session)), { before: tick });
   time(`live.reloadOfferFor x every live session`, runs, () => polling.map((s) => live.reloadOfferFor(s.session)), { before: tick });
@@ -255,7 +262,7 @@ async function main(): Promise<void> {
     hostOf: live.hostOf,
     stuck: live.stuck,
   } as Parameters<typeof store.setDeliveryPresence>[0]);
-  const variant = { onePass: !!onePass, realPathCache: !!reader.realPath };
+  const variant = { onePass: !!onePass, offLoopVerdicts: true };
   time("launch.sweep(false)", runs, () => launch.sweep(false), { note: () => ({ launched: store.launchedRoots().length }) });
   time("launch.signature()", runs, () => launch.signature());
   time("launch.agents()", runs, () => launch.agents());

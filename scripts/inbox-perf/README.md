@@ -38,7 +38,7 @@ It copies the seeded data dir to a new scratch folder first, because the appends
 - a 400-message thread read;
 - `pendingReplies` once per session against `pendingRepliesFor` in one pass;
 - the launch engine's `sweep`, `signature`, `agents` and `rowDecorator`, with fake agent hosts;
-- the live sessions' restart judgment (`restartAgents`, `connectionOf`, `reloadOfferFor`), with polls fed in;
+- the live sessions' restart judgment (a fresh off-loop verdict read, then `restartAgents`, `connectionOf`, `reloadOfferFor`), with polls fed in;
 - a search index build and queries;
 - appends, `diskUsage`, and a deletion (a full-file rewrite and a reload).
 
