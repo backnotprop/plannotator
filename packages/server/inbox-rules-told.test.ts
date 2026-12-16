@@ -318,6 +318,36 @@ describe("rules only for coordinators", () => {
     expect(told.wake("cloud_1")).toBe(`${HEAD}\nNever code yourself.`);
   });
 
+  test("its setup page goes with them: once, again when it changed or its context started fresh, never under every wake", () => {
+    const w = world({ shared: ONLY });
+    const now = new Set(["ses-a"]);
+    let setup = "[You look after these projects only: ledger.]";
+    const told = createRulesTold(() => w.config, { file: w.file, coordinating: (session) => now.has(session), coordinatorSetup: () => setup });
+    told.seen("ses-a", "claude-code", true, "2026-12-16T08:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe(`${setup}\n\n${HEAD}\nNever code yourself.`);
+    for (const item of ["msg_1", "msg_2", null]) expect(told.paragraph("ses-a", null, item)).toBe("");
+    setup = "[You look after these projects only: ledger, harbor.]";
+    // A setup change's own note holds the new words: nothing more after it.
+    told.setupCarried("ses-a", `The person changed your projects.\n\n${setup}`);
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+    setup = "[You look after every project on this computer.]";
+    expect(told.paragraph("ses-a", null, null)).toBe(setup);
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+    told.seen("ses-a", "claude-code", true, "2026-12-16T10:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe(`${setup}\n\n${HEAD}\nNever code yourself.`);
+  });
+
+  test("given before the session first said when its context started: again only if that start came after", () => {
+    const { now, told, later } = setup(ONLY);
+    now.add("ses-a");
+    expect(told.paragraph("ses-a", "claude-code", null)).toStartWith(HEAD);
+    told.seen("ses-a", "claude-code", true, "2026-12-16T08:00:00.000Z");
+    expect(told.paragraph("ses-a", null, null)).toBe("");
+    later(60_000);
+    told.seen("ses-a", "claude-code", true, new Date(Date.parse("2026-12-16T09:00:30.000Z")).toISOString());
+    expect(told.paragraph("ses-a", null, null)).toStartWith(HEAD);
+  });
+
   test("a coordinator that saves one is not given it back as new", () => {
     const { w, now, told } = setup(ONLY);
     now.add("ses-a");

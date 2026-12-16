@@ -5129,6 +5129,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   const saveRulesChange = (change: InboxPromptsChange, saver?: { session: string; host: string | null }) => rulesShared.save(change, saver ?? null);
   // Running sessions hear a change of the rules once, on their next wake or Inbox tool result, across restarts (inbox-rules-told.ts).
+  /** The setup page in words of the coordinator `session` is the chat agent of (set below, with coordinatorSetup). */
+  let setupOfSession: ((session: string) => string | null) | null = null;
   const rulesTold = createRulesTold(loadConfig, {
     file: join(dataDir, "inbox", "rules-told.json"),
     wroteBefore: (session, at) => {
@@ -5136,6 +5138,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return first !== null && first < at;
     },
     coordinating,
+    // Its setup page in words, given as its rules are (inbox-rules-told.ts); bound once coordinatorSetup exists below.
+    coordinatorSetup: (session) => setupOfSession?.(session) ?? null,
   });
   // "Don't ask again" (inbox-dont-ask.ts): the card's tick, the person's own rule and Undo; the agents' add_rule.
   const dontAsk = createInboxDontAsk({
@@ -7484,6 +7488,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return !!open?.given && (!owner || open.sessions.length === 0 || open.sessions.includes(owner));
   };
   // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
+  setupOfSession = (session) => {
+    const chat = coordinators.switchChats().find((c) => !c.ended_at && agentOfChat(c.thread_id, session));
+    const c = chat ? coordinators.get(chat.id) : null;
+    return c ? coordinatorSetup(c) || null : null;
+  };
   const coordinatorSetup = (c: InboxCoordinator): string => {
     const { looks_after: looks, opens, workers, cloud } = coordinatorSettings(c);
     const names = (ids: readonly string[]) => ids.flatMap((id) => store.project(id)?.name ?? []);
@@ -8017,7 +8026,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launched: (c) => launch.launchOfThread(c.thread_id) !== null,
     wakePending: (c, session) => store.pendingReplies(session).some((m) => m.thread_id === c.thread_id && m.coordinator_note?.kind === "watch"),
     onNotRunning: () => heldStoppedSoon(),
-    setup: coordinatorSetup,
+    // Its setup is given once, as the rules are (inbox-rules-told.ts); under each recap only for an older connection,
+    // whose wakes never show that paragraph.
+    setup: (c) => {
+      const owner = store.threadOwner(c.thread_id);
+      return owner?.session && rulesTold.wakesHide(owner.session) ? coordinatorSetup(c) : "";
+    },
     log: (line) => process.stderr.write(`${line}\n`),
   });
   // A new coordinator's agent still starting at the make: the made note is written once it is live (inbox-coordinator-made.ts).
@@ -8025,7 +8039,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     on: coordinatorOn,
     coordinators,
     threadOwner: (id) => store.threadOwner(id),
-    tellAsCoordinator: (id, input) => store.tellAsCoordinator(id, input),
+    // A note that holds the setup page's words gives them to its agent: no wake repeats them (inbox-rules-told.ts).
+    tellAsCoordinator: (id, input) => {
+      const note = store.tellAsCoordinator(id, input);
+      if (note && input.to?.session) rulesTold.setupCarried(input.to.session, input.body);
+      return note;
+    },
     look: () => coordinatorReads.list(),
     chatLive: coordinatorChatLive,
     setup: coordinatorSetup,
