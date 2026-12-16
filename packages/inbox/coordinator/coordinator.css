@@ -21,7 +21,8 @@
 .ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
 .ib-co-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; }
-.ib-co-group + .ib-co-group { margin-top: 10px; }
+/* Changing a group's own margin disables scroll anchoring for its rows when a group appears above it. */
+.ib-co-group + .ib-co-group > .ib-co-gh { margin-top: 10px; }
 /* Holding no thread: one quiet line, in the group headings' place (the Board lane's `ib-lane-empty`). */
 .ib-co-empty { margin: 0; padding: 8px 8px 4px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); line-height: 1.45; }
 .ib-co-gh { margin: 0; padding: 8px 8px 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); }
@@ -32,7 +33,8 @@
 .ib-co-snoozed { display: inline-flex; color: var(--muted-foreground); flex: none; }
 .ib-co-group[data-co-fold] { border-top: 1px solid var(--ib-hair); padding-top: 3px; }
 .ib-co-group[data-co-fold] .ib-co-gh { padding: 0; }
-.ib-co-group[data-co-fold] + :is(.ib-co-group[data-co-fold], .ib-co-asks) { margin-top: 0; }
+.ib-co-group[data-co-fold] + .ib-co-group[data-co-fold] > .ib-co-gh,
+.ib-co-group[data-co-fold] + .ib-co-asks { margin-top: 0; }
 .ib-co-fold {
   display: flex; align-items: center; gap: 6px; padding: 0 8px; border: 0; border-radius: 6px;
   font: inherit; color: var(--foreground); background: none; width: 100%; min-height: 38px; cursor: pointer;
@@ -61,7 +63,7 @@
   display: flex; gap: 8px; align-items: center; width: 100%; min-height: 32px; padding: 0 8px; text-align: left;
   font: inherit; border: 0; border-radius: 6px; color: var(--foreground); background: none; cursor: pointer;
 }
-.ib-co-askrow:is(:hover, :focus-visible, [data-selected]) { background: var(--co-step, var(--ib-sel)); }
+.ib-co-askrow:is(:hover, [data-selected]) { background: var(--co-step, var(--ib-sel)); }
 .ib-co-askrow:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-co-askrow > .pn-space-icon { flex: none; width: 16px; height: 16px; color: var(--muted-foreground); }
 .ib-co-askrow[data-state="in-progress"] > .pn-space-icon { color: var(--primary); }
@@ -77,8 +79,8 @@
 .ib-co-asktip-name { font-weight: 600; }
 .ib-co-asktip-text { margin-top: 4px; white-space: pre-wrap; }
 
-/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks; under the pointer
-   or focus, one side lights what it links on the other and the rest of that side steps back. */
+/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks. Pointing at a
+   row changes that row alone, here in CSS (the person, 2026-12-15). */
 .ib-co-askn {
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
@@ -91,18 +93,11 @@
 }
 .ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
 .ib-co-ask-stuck + .ib-co-agent { margin-inline-start: 0; }
-.pn-inbox .ib-co-asks [data-co-stuck-asks], .pn-inbox .ib-co-tabs [data-co-jump-asks] { flex: none; white-space: nowrap; padding: 0 8px; }
+.pn-inbox .ib-co-asks [data-co-stuck-asks] { flex: none; white-space: nowrap; padding: 0 8px; }
 .pn-inbox .ib-co-asks .ib-co-btn[data-co-stuck-asks] { color: var(--co-amber); }
 .pn-inbox .ib-co-asks [data-co-stuck-asks][aria-pressed="true"] { background: var(--ib-sel); color: var(--foreground); }
 @media (max-width: 767px), (pointer: coarse) {
-  .pn-inbox .ib-co-asks [data-co-stuck-asks], .pn-inbox .ib-co-tabs [data-co-jump-asks] { height: 44px; }
-}
-:is(.ib-co-row, .ib-co-askrow)[data-co-linked] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
-.ib-co-row:is(:hover, [data-co-hover]) .ib-co-askn { color: var(--primary-foreground); background: var(--primary); }
-.ib-co-side[data-co-thread-links] .ib-co-askrow:not([data-co-linked]),
-.ib-co-side[data-co-ask-links] .ib-co-row:not([data-co-linked]) { opacity: 0.45; }
-@media (prefers-reduced-motion: no-preference) {
-  .ib-co-askrow, .ib-co-side .ib-co-row { transition: opacity 120ms ease-out; }
+  .pn-inbox .ib-co-asks [data-co-stuck-asks] { height: 44px; }
 }
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
@@ -114,44 +109,10 @@
   background: var(--co-ask-fill); box-shadow: 0 0 0 6px var(--co-ask-fill); border-radius: 3px;
 }
 
-.ib-co-row {
-  display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; min-height: 32px; padding: 0 8px;
-  border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit;
-}
-.ib-co-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
-.ib-co-l1 > .ib-co-mark { margin-right: 2px; }
-/* Only when a line must give way: the status line goes first, cut where the row's end begins, so every cut line ends at one
-   x (the person, 2026-12-15); the name keeps its room up to 70% of the line. */
-.ib-co-name { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-.ib-co-status {
-  flex: 0 1 auto; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px);
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 22px;
-}
-.ib-co-row[data-co-group="needs_you"] .ib-co-status { color: var(--co-amber); }
-.ib-co-row[data-co-group="stuck"] .ib-co-status { color: var(--co-red); }
-/* The row's end: the agent mark and the step count, two fixed columns on the row's right edge. */
-.ib-co-agent { margin-left: auto; flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; }
-.ib-co-agent .ib-mk { transform: scale(0.82); }
-/* Where the agent runs (agents/AgentPlace.tsx): boat's or Conductor's badge on the icon's corner, and no words. */
-.ib-mkplace { position: relative; isolation: isolate; display: inline-flex; flex: none; width: 16px; height: 16px; }
-.ib-co-steps { flex: none; width: 22px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+/* A row's own look (`.ib-co-row`, its marks, its drop-down) is in inbox.css, "Worker rows": threads draw it too. */
 
-/* The state marks: 16 px, one column. */
-.ib-co-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--muted-foreground); }
-.ib-co-mark[data-co-mark="stuck"] { color: var(--co-red, var(--destructive)); }
-.ib-co-mark[data-co-mark="shipped"] { color: var(--success); }
-.ib-co-mark[data-co-mark="working"], .ib-co-mark[data-co-mark="idle"] { color: var(--primary); }
-.ib-co-ring { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid color-mix(in oklch, currentColor 30%, transparent); border-top-color: currentColor; }
-.ib-co-mark[data-co-mark="idle"] .ib-co-ring { border-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
-@media (prefers-reduced-motion: no-preference) {
-  .ib-co-mark[data-co-mark="working"] .ib-co-ring { animation: ib-run-spin 1.4s linear infinite; }
-}
-/* The Inbox's question bubble alone in the state column: centred in it, not on an icon's corner. */
-.ib-co-ask { position: relative; width: 16px; height: 16px; isolation: isolate; }
-.ib-co-ask > .ib-rxm { right: auto !important; bottom: auto !important; left: 50%; top: 50%; translate: -50% -50%; }
-
-/* Linked both ways (coordinatorFocus.ts): a background step. Pointed at: the list's fading fill. */
-:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):is(:hover, [data-co-hover]) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+/* Under the mouse: a background step. Pointed at by the coordinator (coordinatorFocus.ts): the list's fading fill. */
+:is(.ib-co-row, .ib-co-tline, .ib-co-since-l):hover { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 :is(.ib-co-row, .ib-co-tline, .ib-co-since-l):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 @media (prefers-reduced-motion: no-preference) {
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="a"] { animation: ib-rws-flash-a 1.6s ease-out; }
@@ -423,10 +384,9 @@
 /* The picker replaces sideways scrolling. Reserve the close target before fitting each name. */
 .ib-co-tabs .pn-space-tabs { overflow: clip; mask-image: none; }
 .ib-co-tabs .pn-space-tab:has(.pn-space-tab-open > [hidden]) { display: none; }
-.ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; }
-.ib-co-tabs .pn-space-tab[data-active]:not(:first-child) { min-width: min(108px, 100%); }
-/* Let long file names give way before the selected worker’s distinguishing word.
-   Cap the reservation at one tab slot so a long detail leaves its neighbours reachable. */
+/* Share spare width evenly. A long neighbour must never push another name
+   or its close target past the edge of the strip. */
+.ib-co-tabs .pn-space-tabs .pn-space-tab:not(:first-child) { flex: 0 1 auto; min-width: 0; max-width: 100%; }
 .ib-co-tabs .pn-space-tabs .pn-space-tab[data-active]:has([data-tab-detail]) { flex-shrink: 0; max-width: min(160px, 100%); }
 .ib-co-tabs .pn-space-tab-open:has(.ib-co-n) { padding: 0 6px; }
 .ib-co-tabs .pn-space-tab[data-icon]:not([data-mono]) .pn-space-tab-open { gap: 8px; }
@@ -453,12 +413,16 @@
    drop-down keeps the same two columns. */
 .ib-co-panel .ib-co-peek { padding-inline-start: 10px; }
 .ib-co-panel .ib-co-l1 { width: 100%; }
-.ib-co-panel .ib-co-name { max-width: min(70%, calc(100% - 107px)); }
+/* A goal count or snooze can take more room than a fixed allowance on a narrow row. */
+.ib-co-panel .ib-co-name { flex-shrink: 1; min-width: 0; max-width: 70%; }
 /* As wide as "10/12" on every row, a count or none, so the agent marks stand in one column (the person, 2026-12-15). */
 .ib-co-panel .ib-co-steps { width: auto; min-width: 36px; }
 /* Keep an action or terminal request visible until the disclosure actually contains that prompt. */
 .ib-co-reason { color: var(--muted-foreground); overflow-wrap: anywhere; margin-bottom: 6px; }
-.ib-co-peek:has(.ib-co-question[data-repeats-reason]) .ib-co-reason { display: none; }
+.ib-co-peek:has(.ib-co-question[data-repeats-reason], button.ib-co-reason) > div.ib-co-reason { display: none; }
+/* A waiting action item's words, pressed to decide it: the text stays where the plain line had it. */
+button.ib-co-reason { display: block; max-width: 100%; margin: -3px -6px 3px; padding: 3px 6px; border: 0; border-radius: 5px; background: none; font: inherit; line-height: inherit; text-align: start; cursor: pointer; }
+button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-question { display: grid; width: 100%; gap: 2px; text-align: left; background: none; border: 0; padding: 6px 8px; margin: 0 0 4px; color: inherit; font: inherit; line-height: 1.4; overflow-wrap: anywhere; cursor: pointer; border-radius: 5px; }
 .ib-co-question:hover { background: var(--co-step); }
 .ib-co-question > span + span { color: var(--muted-foreground); }
@@ -588,13 +552,11 @@
    an open row and its peek take a fill, the selected row's (`--ib-sel`), one shape with the row's corners; a closed
    row has none. One left edge per level: the row's mark at 16 and its name at 40 (inside the pane); the peek's marks
    at 40 and its words at 62. Every peek line 20 px; the hairline only between two parts that are both there. */
-.ib-co-li { position: relative; border-radius: 6px; }
-.ib-co-li[data-co-open] { background: var(--ib-sel); }
-.ib-co-li[data-co-open] > .ib-co-row:is(:hover, [data-co-hover]) { background: none; }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-row, .ib-co-question { min-height: 44px; }
+  /* The plain words too, so the row holds still when they become a button. */
+  .ib-co-row[data-co-group="needs_you"] + .ib-co-peek .ib-co-reason { display: grid; align-content: center; min-height: 44px; }
 }
-.ib-co-peek { --co-open-pad: 8px; padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-co-peek .ib-co-pk-steps { list-style: none; margin: 0; padding: 0; padding-inline-start: var(--co-open-pad); }
 .ib-co-pk { display: flex; align-items: center; gap: 6px; height: 20px; min-width: 0; line-height: 20px; }
 .ib-co-pk-gl { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
@@ -696,7 +658,9 @@
 /* Room for the box whatever else sets the thread's padding: a short screen's keyboard takes it all, and decision mode's
    pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
 :root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
-.pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
+}
 /* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
 .pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
 /* A chat can take over a scrolling thread during navigation. Drop its shadow immediately, without the thread's fade. */
@@ -831,7 +795,9 @@
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline { grid-column: 1 / -1; grid-row: 2; height: 36px; padding: 0 4px; align-items: center; opacity: 1; display: none; }
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: static; width: auto; height: auto; clip-path: none; }
   .pn-inbox [data-co-chat] .ib-message > .ib-co-under { grid-row: 3; }
-  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:focus-within > .ib-fline,
+  /* Not for a press on its delivery line's buttons (Try again, Send now): the row would open under the finger and the
+     press would end on its time, a click on nothing. */
+  .pn-inbox [data-co-chat] .ib-message[data-author="person"]:focus-within:not(:has(.ib-delivered :focus)) > .ib-fline,
   .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:focus, :has(> .ib-fline :focus)) > .ib-fline,
   .pn-inbox [data-co-chat] .ib-message[data-co-reply]:not(:has(+ .ib-message[data-co-reply])) > .ib-fline { display: flex; }
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 1; }
@@ -1007,9 +973,6 @@
 .ib-goal-worker, .ib-goal-choice { margin-block: 10px; font-weight: 400; }
 .ib-goal-options { display: grid; gap: 8px; grid-template-columns: repeat(auto-fit,minmax(min(100%,175px),1fr)); }
 .ib-goal-options img { width: 100%; border-radius: 8px; margin-top: 5px; }
-.ib-goal-find { display: flex; gap: 6px; padding: 4px 8px; }
-.ib-goal-find input { flex: 1; min-width: 0; background: transparent; border: 1px solid var(--ib-hair); border-radius: 6px; padding: 5px 8px; }
-.ib-goal-find [aria-pressed=true] { background: var(--co-step); color: var(--primary); }
 .ib-goal-photo { color: var(--muted-foreground); flex: none; }
 .ib-goal-result > p { font-size: 1.06em; margin-block: 8px 12px; }
 .ib-goal-compare, .ib-goal-pictures { display: flex; gap: 10px; align-items: start; }
@@ -1033,3 +996,15 @@
 .pn-inbox .ib-goal-reply button { flex: none; padding: 7px 12px; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font-weight: 550; }
 .ib-goal-reply button:disabled { opacity: .5; }
 @media (pointer: coarse) { .ib-goal-reply textarea { font-size: 16px; } .ib-goal-reply button { min-height: 44px; } }
+
+/* A worker keeps Questions in reach. At the smallest phone width its pull requests join More. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-co-tools-slot .ib-file-actions :is(.ib-fvb, .ib-vcomments, [data-html-annotate-toggle]) {
+    height: 44px; min-width: 44px; padding-inline: 4px; justify-content: center;
+  }
+  .pn-inbox .ib-co-tools-slot .ib-file-actions { gap: 0; }
+  .pn-inbox .ib-phead[data-worker-tools] .ib-qo-switch { padding-inline: 4px; gap: 2px; }
+}
+@media (max-width: 369px) {
+  .pn-inbox .ib-phead[data-worker-tools] [data-pr-button] { display: none; }
+}

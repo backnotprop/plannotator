@@ -5,6 +5,7 @@ import { inboxApi, type ListModel } from '../../api';
 import { listReadOrder } from '../../listRead';
 import { sameListModel } from '../../listSame';
 import { inboxKeys } from '../keys';
+import { firstRowsMayDraw } from '../../firstRows';
 
 export function readList(): Promise<ListModel> {
   return inboxApi.list();
@@ -41,6 +42,8 @@ export function takeListRead(held: ListModel | null, next: ListModel, cursor: Li
 export async function readListTaking(client: QueryClient, held: () => ListModel | null, cursor: () => ListCursor | null, options: { firstDone: boolean; adopt: boolean; settings: boolean }): Promise<{ next: ListModel; held: ListModel | null; taken: 'older' | 'same' | 'new' }> {
   for (let again = false; ; again = true) {
     const next = await throughDraftChanges(client, readList, applyDraftList);
+    // The page's first rows come with the settings drawn (firstRows.ts).
+    if (!options.firstDone) await firstRowsMayDraw();
     const now = held();
     const taken = takeListRead(now, next, cursor(), { ...options, again });
     if (taken !== 'again') return { next, held: now, taken };

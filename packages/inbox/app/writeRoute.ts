@@ -20,7 +20,7 @@ import { onSpacesPath, spacesHashOfPath, spacesPathOf } from '../spaces/spacesPa
 /** The route's hash, `#thread=…` (empty for the list at rest). */
 export function hashOf(route: Route): string {
   let hash = '';
-  if (route.page === 'settings') hash = settingsHash({ section: route.section ?? null, pair: route.pair });
+  if (route.page === 'settings') hash = settingsHash(route);
   else if (route.page === 'whats-new') hash = new URLSearchParams({ 'whats-new': route.version ?? '' }).toString();
   else if (route.page === 'drafts') hash = 'drafts';
   else if (route.page === 'accounts') hash = 'accounts';
@@ -138,8 +138,8 @@ export function writeRoute(route: Route, options: { replace?: boolean; fullMark?
   } else if (moves && hash === currentHash()) {
     window.history.replaceState(window.history.state, '', next);
   } else {
-    // Leaving the coordinator dismisses its desktop tabs. A previous visit
-    // must not bring one back after it has been closed on a later visit.
+    // The coordinator remembers its own tabs. An older history entry must
+    // never reopen a file the person has since closed.
     if (chat && (from.file || from.ref) && !isPhone() && route.thread !== chat) {
       window.history.replaceState(withFullMark(window.history.state, null), '', hashOf(withoutFile(from)));
     }

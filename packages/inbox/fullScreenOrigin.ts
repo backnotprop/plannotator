@@ -18,7 +18,7 @@
  *  - Another file opened full screen while one was beside the thread (a tile,
  *    a ⋯ Open full screen): × and Escape go back to the file that was beside.
  *
- * Side by side in full screen's toolbar, Write the reply and the toast's Undo
+ * Side by side in full screen’s More menu, Write the reply and the toast's Undo
  * are not a way out: they ask for the file on screen beside the thread, from
  * whichever full screen.
  *

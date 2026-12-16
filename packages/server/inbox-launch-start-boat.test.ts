@@ -74,8 +74,12 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
   let down = false;
   let switchOn = true;
   let holdCreate: Promise<void> | null = null;
+  let holdCommands: Promise<void> | null = null;
+  /** The commands `holdCommands` held. */
+  let heldCommands = 0;
   const boatFetch = async (url: string, init: RequestInit) => {
     if (down) throw new Error("boat can't be reached");
+    if (holdCommands && init.method === "POST" && url.endsWith("/commands")) (heldCommands++, await holdCommands);
     if (init.method === "POST" && url.endsWith("/sandboxes")) await holdCreate;
     const headers = { ...(init.headers as Record<string, string>) };
     if (headers.authorization) headers.Authorization = headers.authorization;
@@ -300,6 +304,40 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
   }, 60_000);
 
+  test("a coordinator looks up how an agent on boat is, here and from a linked computer, and boat is asked nothing for it", async () => {
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Say how you are FACTS1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    await answered(thread_id, "FACTS1");
+    await waitFor("it may sleep", () => boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", launchOf(thread_id).id, "boat.json"), "utf8")).machine)!.ttlSeconds === 600, 10_000);
+    const coordinatorOn = async (m: Machine) => {
+      const session = `ses-facts-${m.name}`;
+      const folder = m.server.store.ensureProject({ name: `facts-${m.name}`, root: m.data });
+      await fetch(`${at(m)}${INBOX_BRIDGE_POLL_PATH}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${m.server.token}` }, body: JSON.stringify({ session, host: "claude-code", project_path: m.data, waitMs: 0 }) });
+      const { message: chat } = m.server.store.startPersonThread({ project_id: folder.id, body: "Watch them.", to: { host: "claude-code", session }, idempotency_key: `facts-${m.name}` });
+      expect((await windowPost(m, "/api/inbox/coordinators", { thread_id: chat.id, name: `Facts ${m.name}` })).status).toBe(200);
+      return async (body: Json) => {
+        const res = await fetch(`${at(m)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session }, ...body }) });
+        return { status: res.status, ...((await res.json()) as { text: string; json: Json }) };
+      };
+    };
+    const [here, there] = [await coordinatorOn(studio), await coordinatorOn(laptop)];
+    await waitFor("Laptop knows the thread", async () => (await there({ verb: "follow", threads: [thread_id] })).status === 200, 20_000);
+    const calls = boat.calls.length;
+    for (const show of [() => here({ verb: "show", thread: thread_id, any: true }), () => there({ verb: "show", thread: thread_id })]) {
+      const shown = await waitFor("its state", async () => {
+        const one = await show();
+        return one.status === 200 && one.json.cloud ? one : null;
+      }, 20_000);
+      expect(shown.json.cloud).toMatchObject({ machine: { state: "awake" }, conversation: { tokens: 68_000, window: 272_000 } });
+      expect(shown.text).toContain("conversation: 25% full, 68,000 of 272,000 tokens");
+      expect(shown.text).toContain("machine: awake");
+    }
+    expect(boat.calls.length).toBe(calls);
+    // The window's own list says how full it is, as of an agent here.
+    const agent = ((await getJson(studio, "/api/inbox/threads")).agents as Json[]).flatMap((g) => g.agents as Json[]).find((a) => a.launch?.thread_id === thread_id);
+    expect(agent?.context).toBe(25);
+  }, 90_000);
+
   test("Try again after a failed start goes to boat again", async () => {
     // Codex isn't there on the machine either: the start fails, and its line offers Try again.
     fake.set({ gone: true });
@@ -312,6 +350,54 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     await answered(thread_id, "Again AGAIN1");
     expect(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine).toMatch(/^bx_/);
   }, 40_000);
+
+  test("the Inbox restarts while a start is still under way: it goes on by itself, on the same machine, once", async () => {
+    // The machine is up, and copying the project to it takes long.
+    holdCommands = new Promise(() => {});
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Cut off CUT1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    const id = launchOf(thread_id).id;
+    const place = join(studio.data, "inbox", "launch", id, "boat.json");
+    // The first command on it hangs, so the Inbox that stops here never goes on, as a process that ended.
+    await waitFor("its machine is up and being made ready", () => existsSync(place) && heldCommands > 0, 20_000);
+    const machine = JSON.parse(readFileSync(place, "utf8")).machine as string;
+    expect(fake.turnTexts().some((text) => text.includes("CUT1"))).toBe(false);
+    await studio.server.stop();
+    holdCommands = null;
+    const server = await startInboxServer({ ...optionsOf("Studio"), dataDir: studio.data });
+    restore.push(() => server.stop());
+    studio.server = server;
+    await answered(thread_id, "Cut off CUT1");
+    expect(JSON.parse(readFileSync(place, "utf8")).machine).toBe(machine);
+    await Bun.sleep(2_500);
+    expect(fake.turnTexts().filter((text) => text.includes("CUT1"))).toHaveLength(1);
+    expect(readFileSync(join(studio.data, "inbox", "launch", id, "start.log"), "utf8").split("it starts again")).toHaveLength(2);
+  }, 60_000);
+
+  test("starts cut off before, once boat is linked: the one its thread waits for goes on, not one in an archived thread or one another agent took over from", async () => {
+    const { store } = studio.server;
+    const cut = (id: string, more: Json = {}) => ({ id, agent: "codex" as const, session_ref: null, folder: project.root, scratch: false, boat: true as const, started_at: new Date(Date.now() - 60_000).toISOString(), ...more });
+    const thread = (words: string, launch?: ReturnType<typeof cut>) =>
+      store.startPersonThread({ project_id: project.id, body: words, to: { host: "codex", session: launch ? `launch:${launch.id}` : "ses_ended" }, idempotency_key: words, ...(launch ? { launch } : {}) }).message.id;
+    const reply = (to: string, words: string, launch: ReturnType<typeof cut>) => store.sendReply(to, { words, idempotency_key: words, to: { host: "codex", session: `launch:${launch.id}` }, launch, took_over: true });
+
+    expect((await link(null)).status).toBe(200);
+    thread("Waits WAITS1", cut("lch_waits"));
+    const archived = thread("An old thread");
+    reply(archived, "Archived ARCHIVED1", cut("lch_archived"));
+    expect((await windowPost(studio, `/api/inbox/messages/${archived}/resolve`, { resolved: true })).status).toBe(200);
+    const taken = thread("Taken TAKEN1", cut("lch_taken"));
+    reply(taken, "Another one ANOTHER1", cut("lch_another", { error: { code: "failed", text: "Not here.", at: new Date().toISOString() } }));
+    await studio.server.stop();
+    const server = await startInboxServer({ ...optionsOf("Studio"), dataDir: studio.data });
+    restore.push(() => server.stop());
+    studio.server = server;
+    expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
+    await waitFor("the one that waits goes on", () => fake.turnTexts().some((text) => text.includes("WAITS1")), 20_000);
+    await Bun.sleep(2_500);
+    expect(fake.turnTexts().filter((text) => /ARCHIVED1|TAKEN1|ANOTHER1/.test(text))).toEqual([]);
+    for (const id of ["lch_archived", "lch_taken", "lch_another"]) expect(existsSync(join(studio.data, "inbox", "launch", id, "boat.json"))).toBe(false);
+  }, 60_000);
 
   test("the Inbox restarts in the middle of a turn: the same turn ends in the new one, on the same machine and process", async () => {
     fake.set({ turnMs: 4_000 });

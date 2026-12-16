@@ -3,6 +3,7 @@ import { forgePullRefText, forgePullUrl } from '@plannotator/core/forge-ref-card
 import { inboxThreadPullRefOfKey } from '@plannotator/core/inbox-types';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { statusLineOf } from '../../shared/inbox/coordinator';
 import { titleOf } from '../components/rowParts';
 import { pickWords } from '../components/ReplacedQuestion';
 import { useInboxQueryClient } from '../data/client';
@@ -15,7 +16,7 @@ import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { useAskDetails } from './askDetails';
 import { GoalReply } from './GoalReply';
 import { GoalRelease } from './GoalRelease';
-import { GoalResult, GoalPictures } from './GoalResult';
+import { GoalPicture, GoalResult, GoalPictures } from './GoalResult';
 import { goalHistory, goalWords } from './goalHistory';
 
 type Jump = (message: string) => void;
@@ -32,9 +33,7 @@ function Decisions({ messages, jump }: { messages: readonly InboxMessageWire[]; 
       <div className="ib-goal-options">{q.choices.map(choice =>
         <div key={choice.label} data-picked={q.answer?.selected.includes(choice.label) || undefined}>
           {choice.label}
-          {choice.image && <a href={inboxMessageImageUrl(message.id, choice.image.src)} target="_blank" rel="noreferrer">
-            <img loading="lazy" src={inboxMessageImageUrl(message.id, choice.image.src)} alt={choice.image.alt || choice.label} />
-          </a>}
+          {choice.image && <GoalPicture src={inboxMessageImageUrl(message.id, choice.image.src)} alt={choice.image.alt || choice.label} />}
         </div>)}</div>
       <button className="ib-goal-link" onClick={() => jump(q.sent_reply_id ?? q.answered_in_reply?.reply_id ?? result?.message_id ?? message.id)}>{answer} ↗</button>
       {(result?.note || q.answer?.note) && <p>{result?.note || q.answer?.note}</p>}
@@ -70,7 +69,7 @@ function Worker({ line, active, open, shared }: { line: CoordinatorLine; active:
   return <div className="ib-goal-worker">
     <button className="ib-goal-link" onClick={() => open({ id: line.id })}>{titleOf(line.row)} ↗</button>
     {shared && <small>Shared with other goals</small>}
-    {line.entry.status_line && <p>{line.entry.status_line.text}</p>}
+    {statusLineOf(line.entry) && <p>{statusLineOf(line.entry)!.text}</p>}
     {(pulls?.items ?? (pulls ? [pulls.headline] : [])).map(p => {
       const ref = inboxThreadPullRefOfKey(p.key, '');
       return ref && <a className="ib-goal-link" key={p.key} href={forgePullUrl(ref)} target="_blank" rel="noreferrer">{forgePullRefText(ref)} · {p.state}</a>;

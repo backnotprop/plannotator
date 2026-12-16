@@ -480,14 +480,18 @@ export function inboxPullStacks(pulls: readonly InboxPull[]): InboxPullStack[] {
   // branch, into a release branch): the one into the repository's trunk (its default branch when the forge said,
   // else main or master), then into another long-lived branch, then the lowest number, whatever the order.
   const rank = (pull: InboxPull) => ((pull.default_branch ? pull.base === pull.default_branch : TRUNK.test(pull.base)) ? 0 : LONG_LIVED.test(pull.base) ? 1 : 2);
+  // A PR from the default branch (a bot's back-merge `release → testing-env`) is never a layer: the default branch is
+  // a stack's base, so the PRs into it are not stacked on that PR, and that PR sits on no other.
+  const fromDefault = (pull: InboxPull) => ownHead(pull) && (pull.default_branch ? pull.head === pull.default_branch : TRUNK.test(pull.head));
   for (const pull of open) {
-    if (!ownHead(pull)) continue;
+    if (!ownHead(pull) || fromDefault(pull)) continue;
     const at = `${repoKey(pull)}\u0000${pull.head}`;
     const was = headOf.get(at);
     if (!was || rank(pull) < rank(was) || (rank(pull) === rank(was) && pull.number < was.number)) headOf.set(at, pull);
   }
   /** The open PR a PR sits on, through the merged layers between (a layer merged into an open PR's branch). */
   const parentOf = (pull: InboxPull): { parent: InboxPull; via: InboxPull[] } | null => {
+    if (fromDefault(pull)) return null;
     const via: InboxPull[] = [];
     let base = pull.base;
     for (let i = 0; i <= MERGED_STACK_LOOKBACK; i++) {
@@ -724,9 +728,12 @@ export function inboxPullUrlOfKey(key: string): string | null {
   return ref && `https://${ref.host}/${ref.repo}/${ref.platform === "gitlab" ? "-/merge_requests" : ref.platform === "bitbucket" ? "pull-requests" : "pull"}/${ref.number}`;
 }
 
-/** Bitbucket's list says nothing of a PR's size (its diffstat is a read per PR): no "+0 −0" is drawn for it. */
-export function inboxPullSizeKnown(pull: Pick<InboxPull, "platform">): boolean {
-  return pull.platform !== "bitbucket";
+/**
+ * Bitbucket's list says nothing of a PR's size (its diffstat is a read per PR): no "+0 −0" is drawn for it until a read
+ * of its diff fills the size in.
+ */
+export function inboxPullSizeKnown(pull: Pick<InboxPull, "platform" | "files">): boolean {
+  return pull.platform !== "bitbucket" || pull.files > 0;
 }
 
 /** Bitbucket's checks are not read (`checks` null means unknown there, not "none ran"): it is never "ready to land". */

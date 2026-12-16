@@ -31,6 +31,8 @@ export interface FakeCodexLaunchState {
   plan?: string;
   /** `account/rateLimits/read`'s `rateLimits`, or "fail". */
   rateLimits?: Record<string, unknown> | "fail";
+  /** `account/rateLimits/updated`, sent before each turn ends. */
+  limitsUpdate?: Record<string, unknown>;
   /** How long that answer takes (ms). */
   rateLimitsMs?: number;
   /** Banked limit resets, by when each expires (epoch seconds; null: never); none when not given. A used one is gone, and the limits read 0 after it. */
@@ -210,8 +212,10 @@ function finish(turn, status) {
   clearTimeout(turn.timer);
   active = null;
   const failTurn = state().failTurn;
+  if (state().limitsUpdate) send({ method: "account/rateLimits/updated", params: { rateLimits: state().limitsUpdate } });
   const failure = { message: failTurn, ...(state().usageLimit ? { codexErrorInfo: "usageLimitExceeded" } : {}) };
   if (status === "failed") send({ method: "error", params: { threadId: thread, turnId: turn.id, willRetry: false, error: failure } });
+  send({ method: "thread/tokenUsage/updated", params: { threadId: thread, turnId: turn.id, tokenUsage: { last: { totalTokens: 68000 }, total: { totalTokens: 900000 }, modelContextWindow: 272000 } } });
   send({ method: "turn/completed", params: { threadId: thread, turn: { id: turn.id, status, error: status === "failed" ? failure : null } } });
   const next = waiting.shift();
   if (next) runTurn(next);

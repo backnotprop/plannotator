@@ -20,6 +20,7 @@
  * set, the walk-through test also records a video there.
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { devices, expect, test, type Browser, type BrowserContext, type Frame, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
@@ -370,7 +371,7 @@ test('the open comments panel follows a step, Side by side and Full screen', asy
   await expect(pane(page)).toHaveAttribute('data-attachment-pane', world.two.files['checkout.png']!);
   await expect(pane(page)).toHaveAttribute('data-full-view', '');
   await expect(panel(page)).toBeVisible();
-  await page.locator('[data-full-view-exit="exit"]').click();
+  await chooseSideBySide(page);
   await expect(pane(page)).not.toHaveAttribute('data-full-view', '');
   await expect(panel(page)).toBeVisible();
   await pane(page).locator('.ib-vhead [data-full-screen-toggle]').click();

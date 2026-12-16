@@ -22,6 +22,7 @@ const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   stale: ["stale", "stale"],
   checks: ["checks failing", "checks failing"],
   machine: ["machine", "machines"],
+  limit: ["plan limit", "plan limits"],
   message: ["message", "messages"],
   back: ["back from snooze", "back from snooze"],
   reminder: ["reminder", "reminders"],
@@ -30,6 +31,7 @@ const COUNT_WORDS: Record<CoordinatorItemKind, readonly [string, string]> = {
   opened: ["PR opened", "PRs opened"],
   answered: ["answered", "answered"],
   person: ["person wrote", "person wrote"],
+  subagent: ["subagent ended", "subagents ended"],
 };
 /** The order items are listed in: what stops work first, then what ended, then what is only good to know. */
 const ORDER = Object.keys(COUNT_WORDS) as CoordinatorItemKind[];
@@ -59,6 +61,8 @@ export const rowLine = (row: CoordinatorItemRow, now: number, more: { place?: st
 
 /** One event's line. `place`: where its agent runs when not on this computer. */
 export function itemLine(item: CoordinatorItem, now: number, more: { place?: string | null; waits?: ItemWaits | null; fresh?: number; also?: readonly CoordinatorItemKind[]; questions?: number; before?: readonly string[] } = {}): string {
+  // Not a thread: its line is the whole of it.
+  if (item.kind === "limit") return `${itemName(item.n)} limit, ${ageWords(now - item.at)} ago: ${item.name.replace(/["()]/g, "")}: ${item.detail}.${item.state === "handled" ? " Handled." : ""}`;
   const who = [item.agent, more.place ? `on ${more.place}` : null].filter(Boolean).join(" ");
   const where = [who, item.project].filter(Boolean).map((text) => (text as string).replace(/["()]/g, "")).join(", ");
   const what = item.kind === "question" || item.kind === "blocked"
@@ -82,7 +86,7 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
 const MESSAGE_SHOWN = 1_500;
 /** A message's words under its line, each line marked, so none reads as the Inbox's own. */
 export function itemWords(item: CoordinatorItem, whole: boolean): string {
-  if (!item.words || (!item.words.includes("\n") && item.words.length <= 160)) return "";
+  if (!item.words || (item.kind === "message" && !item.words.includes("\n") && item.words.length <= 160)) return "";
   const shown = whole ? item.words : item.words.slice(0, MESSAGE_SHOWN);
   return `\n${shown.split("\n").map((line) => `  > ${line}`).join("\n")}${shown.length < item.words.length ? `\n  All of it: plannotator inbox coordinator inbox --thread ${itemName(item.n)}` : ""}`;
 }

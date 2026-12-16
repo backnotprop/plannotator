@@ -75,6 +75,7 @@ import { ARTIFACT_PINS_MARK, readFarWall } from "./inbox-artifacts-merged";
 import type { InboxShowArchived } from "./inbox-show-archived";
 import type { SharedRules } from "./inbox-rules-shared";
 import { createFarRoutines } from "./inbox-scheduled-machines";
+import { createFarSupers } from "./inbox-super-machines";
 import { createFarDecisions, FAR_DECISIONS_WAIT_MS } from "./inbox-decisions-merged";
 import { COORDINATORS_MARK, createFarCoordinators } from "./inbox-coordinators-far";
 import { COORDINATOR_LINKED_WAIT_MS } from "./inbox-coordinator-linked";
@@ -240,7 +241,7 @@ export type LinkAddressSource = Extract<AddressSource, "typed_here" | "elsewhere
 export type MachineLinkTimings = Partial<PeerLinkTimings> & { updatedShownMs?: number; restartBackMs?: number; accountsMs?: number };
 
 /** A frame for the window's event stream: other machines' records and states never share the local seq (design review, change 2). */
-export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
+export type MachineFrame = { event: "machine"; data: PeerRecord } | { event: "machines"; data: { machines: MachineView[] } } | { event: "outbox"; data: OutboxView } | { event: PeerRereadEvent | "cards"; data: Record<string, never> } | { event: "deliveries"; data: { sessions?: boolean; agents?: boolean } } | { event: "drafts"; data: { thread_id: string; row?: InboxReplyDraftRow; reread?: boolean } } | { event: "canvas" | "canvas-job"; data: Record<string, unknown> & { machine: string } } | { event: "run-steps"; data: Record<string, unknown> & { machine: string } } | { event: "subagents"; data: { thread_id: string; machine: string } } | { event: "ask"; data: { thread_id: string; machine: string } };
 
 /** How the window draws a machine's version (approval "inbox-machine-update"). */
 export interface MachineUpdateView {
@@ -541,19 +542,21 @@ export function forwardedFileReadRefusal(route: string, req: Request): { status:
   const window = site === "same-origin" && (origin === null || originHost === (req.headers.get("host") ?? ""));
   return window ? null : { status: 403, body: INBOX_MACHINE_FILE_WINDOW_ONLY_BODY };
 }
-/** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; the saved line's Resume. */
-const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|messages\/[^/]+\/resume)$/;
+/** A launched agent's buttons on another machine (remote launch): Stop, Try again, Trust folder, Delete; a subagent's Stop; the saved line's Resume. */
+const LAUNCH_ROUTE = /^(launch\/[^/]+\/(stop|retry|trust|delete)|threads\/[^/]+\/subagents\/stop|messages\/[^/]+\/resume)$/;
 /** New message, and a reply sent to a new session in place of one that ended: both carry `to.launch`. */
 const LAUNCHES_WITH_TO = /^messages(\/[^/]+\/reply)?$/;
 /** A routine's write there (make, edit, turn, run, stop, delete, bring back, a change seen): that computer takes it only from a window. */
 const ROUTINE_WRITE = /^scheduled(\/sch_[^/]+(\/(on|off|run|stop|delete|restore|seen))?)?$/;
+/** A super thread's write there (inbox-super-door.ts): its agents start there, so a press in a window only, as a routine's. */
+const SUPER_WRITE = /^super(\/sch_[^/]+(\/(on|off|delete|restore))?)?$/;
 
 /**
  * Remote launch: a write that starts, stops or trusts an agent on another machine, which is code run there. Only a
  * press in a window of this Inbox sends one; an agent's or a script's bare call through the forward never does.
  */
 export function startsAgentThere(route: string, body: Record<string, unknown>): boolean {
-  if (LAUNCH_ROUTE.test(route) || ROUTINE_WRITE.test(route)) return true;
+  if (LAUNCH_ROUTE.test(route) || ROUTINE_WRITE.test(route) || SUPER_WRITE.test(route)) return true;
   const to = body.to;
   return LAUNCHES_WITH_TO.test(route) && !!to && typeof to === "object" && "launch" in to;
 }
@@ -655,6 +658,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const heldOn = (machine: string) => outbox.list(machine, "pending").filter((entry) => !entry.auto);
   /** Each linked computer's routines (mark `routines`), for the Routines page's merged read (inbox-scheduled-machines.ts). */
   const farRoutines = createFarRoutines(() => peers.values(), heldOn);
+  /** Each linked computer's super threads (mark `super`), for the sidebar group's merged read (inbox-super-machines.ts). */
+  const farSupers = createFarSupers(() => peers.values(), heldOn);
   /**
    * Each linked computer's decisions (mark `decisions`), for decision mode's merged read (inbox-decisions-merged.ts).
    * While this computer's `coordinator` switch is on, the threads that computer's coordinators hold are asked for there,
@@ -888,6 +893,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
       },
       // A side chat of one of its threads changed: the windows here read it again (inbox-machine-ask.ts).
       onAsk: (threadId) => emit({ event: "ask", data: { thread_id: threadId, machine: link.id } }),
+      // The subagents of one of its threads moved: a window here showing that thread reads them again (inbox-subagents.md).
+      onSubagents: (threadId) => emit({ event: "subagents", data: { thread_id: threadId, machine: link.id } }),
       onCards: () => emit({ event: "cards", data: {} }),
       // A reply draft there changed (its window, a phone, a Send, this Inbox's own write): read again on the next read.
       onDrafts: (threadId, refreshed, row) => {
@@ -1435,6 +1442,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
         return offline();
       }
     }
+    // `/ship` on that machine's thread is a press, sent while that machine is there, as Ship it's route is (inbox-outbox.ts).
+    if (REPLY_ROUTE.test(route) && body.ship_it === true && peer.state !== "online") return offline();
     // Rule 11: a reply held for another machine says what the person saw, so a late one is refused there.
     if (REPLY_ROUTE.test(route) && (typeof body.seen_through_seq !== "number" || !Number.isSafeInteger(body.seen_through_seq))) {
       throw new InboxError("validation_error", "seen_through_seq: a reply to another machine carries the newest seq of the thread the person saw.", { field: "seen_through_seq" });
@@ -1668,16 +1677,17 @@ export function createInboxMachines(context: InboxMachinesContext) {
     const peer = peers.get(machine);
     const older = () => new InboxError("machine_needs_update", `Plannotator on ${name} is too old for this. Nothing was done there; tell the person to update it.`);
     const away = (sent: boolean) =>
-      new InboxError("machine_offline", sent ? `${name} did not answer, so it is not known whether this was done there; if it was not, it will not be later. ${body.verb === "start" ? `If it did start, it comes onto your list by itself once ${name} answers: look at \`list\` before you start it again.` : "Look at the thread before you try again."}` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
+      new InboxError("machine_offline", sent && body.op === "command" && body.acts !== true ? `${name} did not answer in time. Try again.` : sent ? `${name} did not answer, so it is not known whether this was done there; if it was not, it will not be later. ${body.verb === "start" ? `If it did start, it comes onto your list by itself once ${name} answers: look at \`list\` before you start it again.` : "Look at the thread before you try again."}` : `${name} cannot be reached now. Nothing was done there: try again once it is back, or use another computer.`);
     if (peer?.state === "needs_update") throw older();
     if (!peer || peer.state !== "online") {
       peer?.poke();
       throw away(false);
     }
     // A command carries a pass (inbox-coordinator-linked.ts): what reaches that computer after this wait is refused there.
+    const namedSteps = body.op === "command" && (body.ask as { verb?: unknown } | undefined)?.verb === "steps";
     let sent = body;
     let going: CommandGoing | null = null;
-    if (body.op === "run") {
+    if (body.op === "run" || (body.op === "command" && body.acts === true)) {
       going = { machine, coordinator: (body.coordinator as { id?: unknown } | undefined)?.id, pass: null, ended: false };
       commandsGoing.add(going);
       try {
@@ -1685,6 +1695,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
         going.pass = given.pass;
         // It would start outside the ticked projects: that build does not read them.
         if (body.only !== undefined && given.only !== true) throw older();
+        if ((body.verb === "steps" || namedSteps) && given.steps !== true) throw older();
       } catch (error) {
         commandsGoing.delete(going);
         throw error instanceof InboxError && error.code === "machine_offline" ? away(false) : error;
@@ -1710,6 +1721,12 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     const code = typeof answer?.code === "string" ? answer.code : null;
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
+    // The build before `command` reads it as one of its own ops, all of which name a coordinator.
+    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // A read with --of has no pass. An older Inbox rejects the unknown verb.
+    if (namedSteps && code === "validation_error" && answer?.field === "verb") throw older();
+    // The build that only reads them this way.
+    if (body.op === "command" && code === "of_reads_only") throw older();
     if (status !== 200 || !answer) {
       const said = typeof answer?.error === "string" ? answer.error.replace(/\p{Cc}/gu, " ").slice(0, 600) : "it did not say why.";
       throw new InboxError(code !== null && /^[a-z_]{1,40}$/.test(code) ? code : "validation_error", `On ${name}: ${said}`);
@@ -2214,7 +2231,10 @@ export function createInboxMachines(context: InboxMachinesContext) {
     cardLists,
     archivedPages,
     farRoutines,
+    farSupers,
     farDecisions,
+    /** The linked computers, for a read that asks each one now (inbox-decided.ts). */
+    decidedPeers: () => peers.values(),
     farCoordinators,
     /** Pinned artifacts and the Wall on linked machines (mark `artifact-pins`, inbox-artifacts-merged.ts). */
     artifactPins,

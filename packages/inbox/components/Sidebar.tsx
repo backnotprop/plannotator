@@ -19,6 +19,7 @@ import type { MachinesModel } from '../machines';
 import { AgentsSection, GogglesMark } from '../agents/AgentsSection';
 import { TagsSection, type TagsSectionProps } from './TagsSection';
 import { SuperSection } from '../super/SuperSection';
+import { useSuperOn } from '../super/superOn';
 import { TagIcon } from './InitiativePeek';
 import { useInboxAgents } from '../agentsList';
 import { useSidebarSections, type SidebarSection } from '../sidebarSections';
@@ -232,6 +233,7 @@ export interface SidebarProps {
   onFeedback?: (tab: HelpFeedbackTab) => void;
   /** Opens the Accounts page (#accounts) from its row at the foot, the sidebar item `usage`. Absent: no row. */
   onAccounts?: () => void;
+  canEnableUsage?: boolean;
   /**
    * The settings are not read yet: the foot, and the places from Inbox on (a switch adds Board, Grid, Routines or
    * Reviews among them), stay hidden until every row is known, so none arrives late and moves the others.
@@ -286,6 +288,7 @@ export function Sidebar(props: SidebarProps) {
   const searchKeys = useShortcutAria({ scope: inboxSearchShortcuts, action: 'openSearch' });
   const composeKeys = useShortcutAria({ scope: inboxAppShortcuts, action: 'compose' });
   const phone = usePhone();
+  const superOn = useSuperOn();
   // This run's update, until its What's new was looked at (whatsNewSeen.ts): the Help menu's dots and the "What's new in
   // X" notice, which all go together, in every window. A newer release is not looked at yet, so they come back with it.
   const unseenUpdate = useWhatsNewSeen(props.updated) ? null : props.updated;
@@ -593,6 +596,8 @@ export function Sidebar(props: SidebarProps) {
         </button>
         );
       case 'scheduled':
+        // Super threads on: their group (super/SuperSection.tsx, the routines in it) takes the Routines row's place.
+        if (superOn) return <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />;
         return <ScheduledNav on={props.page === 'scheduled'} onClick={pick(() => props.onScheduled?.())} />;
       case 'reviews':
         return (
@@ -645,7 +650,7 @@ export function Sidebar(props: SidebarProps) {
       case 'copy-prompt':
         return <ConnectAgentPill mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
-        return <AccountsRow on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
+        return <AccountsRow threads={props.agentRows} canEnable={props.canEnableUsage} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
       case 'settings':
         // Controls side by side, never one inside the other: the row opens Settings, "?" opens the Help menu
         // (components/HelpMenu.tsx; it sits where the keyboard button was, so it keeps that button's place and class),
@@ -768,8 +773,6 @@ export function Sidebar(props: SidebarProps) {
           rememberFolds={props.rememberSections !== false}
         />
       )}
-      {/* Super threads (super/SuperSection.tsx), folded under Agents: nothing while its switch is off. */}
-      <SuperSection rows={props.agentRows ?? NO_ROWS} pick={pick} phone={phone} toInbox={props.page !== 'inbox' ? props.onInbox : undefined} />
     </Fragment>
   );
   // The notices (Update, What's new, Can't check, Reload agents) are not items: they head the bottom area, under the

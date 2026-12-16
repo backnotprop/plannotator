@@ -541,3 +541,41 @@ test.skipIf(!hasDom)('a linked watch stops while hidden or offscreen and resumes
     else Reflect.deleteProperty(document, 'hidden');
   }
 });
+
+test.skipIf(!hasDom)('a linked Codex wait names only its own group, keeps Stop and never sends a second retry from the window', async () => {
+  const { setCodexAccount, readLinkedUsage } = await import('./usageReads');
+  const machine = 'ibx_01ABCDEFGHJKMNPQRSTVWXYZ00';
+  const at = new Date(T0 + 3600000).toISOString();
+  const usage = { state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'Plus', limits: [{ window_mins: 300, used_percent: 100, resets_at: at }], resets: { available: 2, use_by: null } };
+  const calls: string[] = [];
+  await readLinkedUsage([{ id: machine, name: 'Mini' }]);
+  setCodexAccount(machine, usage);
+  globalThis.fetch = (async (url: string) => {
+    calls.push(String(url));
+    return Response.json({ outcome: 'reset', account: usage });
+  }) as unknown as typeof fetch;
+  const paused: InboxRun = { ...run, agent: 'codex', state: 'waiting_limit', usage_limit: 'codex', waiting_agents: 13, limit_wait: { id: 'pause', host: 'codex', since: run.since!, resets_at: at } };
+  const el = render(<RunLine run={paused} machine={machine} machineName="Mini" canOpen={false} onChanged={() => {}} />);
+  expect(el.querySelector('[data-run-stop]')).not.toBeNull();
+  expect(el.querySelector('[data-run-retry]')).not.toBeNull();
+  expect(el.querySelector('.ib-run-spin')).toBeNull();
+  const press = el.querySelector<HTMLButtonElement>('[data-limit-reset-use]')!;
+  expect(press.textContent).toContain('13 agents');
+  await act(async () => { press.click(); });
+  expect(calls.filter(url => url.includes(machine + '/codex-reset'))).toHaveLength(1);
+  expect(calls.some(url => url.endsWith('/retry'))).toBe(false);
+  await act(async () => { await readLinkedUsage([]); });
+});
+
+test.skipIf(!hasDom)('Claude in Rex offers Try again once the weekly limit is back', () => {
+  const view = (time: number) => {
+    const paused: InboxRun = { ...run, state: 'waiting_limit', agent: 'claude-code', usage_limit: 'claude-code', rex: { line: 'Rex', stops: true },
+      limit_wait: { id: 'weekly', host: 'claude-code', since: run.since!, resets_at: new Date(time).toISOString() } };
+    return <RunLine run={paused} machine={null} canOpen={false} onChanged={() => {}} />;
+  };
+  const el = render(view(T0 + 3 * 86400000));
+  expect(el.querySelector('[data-run-retry]')).toBeNull();
+  act(() => root!.render(view(T0)));
+  expect(el.querySelector('[data-run-retry]')).not.toBeNull();
+  expect(el.querySelector('[data-run-stop]')).not.toBeNull();
+});

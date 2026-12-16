@@ -35,6 +35,7 @@ export const SCHEMA_SOURCES = [
   'packages/core/inbox-launch-choice.ts',
   'packages/core/inbox-link-through.ts',
   'packages/core/inbox-local-work.ts',
+  'packages/core/inbox-looks.ts',
   'packages/core/inbox-muse.ts',
   'packages/core/inbox-open-in.ts',
   'packages/core/inbox-orca.ts',

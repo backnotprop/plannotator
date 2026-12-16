@@ -8,6 +8,7 @@ import { monthDay } from '@plannotator/core/inbox-format';
 import { pressCodexReset } from '../data/limitResets';
 import { setCodexAccount, useUsageReads } from '../usageReads';
 import { useOverviewIfAny } from '../useOverview';
+import { useWaitingAgents } from '../planRecovery';
 import { Icon } from '../icons';
 import { claudeAccountToUse, resetText, STALE_AFTER_MS } from '../accountsOverview';
 
@@ -31,6 +32,8 @@ export function resetWords({ outcome, account }: InboxLimitReset, computer: stri
 
 /** A stopped thread's: the same press goes on with its message once the reset worked, and only then. */
 interface InThread {
+  waiting?: number;
+  returnTime?: string | null;
   /** Null: nothing Try again may send, so a press only resets. */
   tryAgain: (() => Promise<void>) | null;
   /** The thread's own buttons (Try again without a reset), beside this one, off while a reset is on its way. */
@@ -53,6 +56,8 @@ export function LimitReset({
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState<InboxLimitReset | null>(null);
   const signedIn = account?.state === 'signed_in' ? account : null;
+  const known = useWaitingAgents('codex', machine);
+  const waiting = thread ? (thread.waiting ?? 0) : Math.max(known, signedIn?.waiting_agents ?? 0);
   const resets = signedIn?.resets ?? null;
   if (!thread && !resets && !said) return null;
   const worthIt = inboxResetWorthIt(signedIn?.limits ?? null, Date.now());
@@ -64,7 +69,7 @@ export function LimitReset({
     const answer = await pressCodexReset(resets.available, machine).catch((): InboxLimitReset => ({ outcome: 'not_sure', account: null }));
     if (answer.account) setCodexAccount(machine, answer.account);
     setSaid(answer);
-    if (answer.outcome === 'reset' || answer.outcome === 'already_used') await thread?.tryAgain?.();
+    if (!waiting && (answer.outcome === 'reset' || answer.outcome === 'already_used')) await thread?.tryAgain?.();
     setBusy(false);
     thread?.onUsing(false);
   };
@@ -79,12 +84,20 @@ export function LimitReset({
   const expiry = resets && by && (resets.available > 1 ? `First reset expires ${by}` : `Use by ${by}`);
   const bank = resets && (
     <span data-limit-resets="">
-      {worthIt ? expiry : [count(resets.available), by && `Use by ${by}`, `Available at ${INBOX_RESET_MIN_USED_PCT}% used`].filter(Boolean).join(' · ')}
+      {worthIt && waiting > 0
+        ? [`Uses 1 of ${count(resets.available)}`, expiry].filter(Boolean).join(' · ')
+        : worthIt
+          ? expiry
+          : [count(resets.available), by && `Use by ${by}`, `Available at ${INBOX_RESET_MIN_USED_PCT}% used`].filter(Boolean).join(' · ')}
     </span>
   );
   const action = resets && worthIt && (
     <button type="button" className="ib-btn ib-pri ib-u-reset" disabled={busy || thread?.locked} onClick={() => void use()} data-limit-reset-use="">
-      {busy ? 'Resetting…' : `${thread?.tryAgain ? 'Reset and try again' : 'Reset now'}, 1 of ${resets.available}`}
+      {busy
+        ? 'Resetting…'
+        : waiting > 0
+          ? `Reset and go on with ${waiting} ${waiting === 1 ? 'agent' : 'agents'}`
+          : `${thread?.tryAgain ? 'Reset and try again' : 'Reset now'}, 1 of ${resets.available}`}
     </button>
   );
   return thread ? (
@@ -128,9 +141,9 @@ export function ThreadLimitReset({ machine, computer, ...thread }: { machine: st
     <div className="ib-u-stop">
       <div className="ib-u-stop-title" role="status">
         <Icon name="clock" size={16} />
-        {title}
+        {thread.waiting ? waitingTitle('Codex', thread.returnTime, back) : title}
       </div>
-      <div className="ib-u-secondary">{[back && `Resets ${back}`, thread.tryAgain && 'Your message is saved.'].filter(Boolean).join(' · ')}</div>
+      <div className="ib-u-secondary">{[!thread.waiting && back && `Resets ${back}`, thread.tryAgain && 'Your message is saved.'].filter(Boolean).join(' · ')}</div>
       <LimitReset account={account} machine={machine} computer={computer} thread={thread} />
     </div>
   );
@@ -143,22 +156,48 @@ const CLAUDE_USAGE_SETTINGS = 'https://claude.ai/settings/usage';
  * Claude's: a link, as Claude Code gives neither the count nor a way to use one without its terminal (2.1.347).
  * `account`: which one to be signed in to there, when that is not plain.
  */
-export function ClaudeResetLink() {
+function waitingTitle(plan: string, at?: string | null, reading?: string | null) {
+  // A linked window can receive the account before the owner has published its next run line.
+  const back = at ? Date.parse(at) > Date.now() && resetText(at) : reading;
+  return `Waits for your ${plan} limit${back ? ', back ' + (/^\d/.test(back) ? 'at ' : '') + back : ''}`;
+}
+
+function claudeCount(n: number) {
+  return n ? `${n} ${n === 1 ? 'agent will' : 'agents will'} go on when Claude has room.` : null;
+}
+
+export function ClaudeResetLink({ waiting = 0 }: { waiting?: number }) {
   return (
-    <a className="ib-u-link" data-claude-reset="" href={CLAUDE_USAGE_SETTINGS} target="_blank" rel="noopener noreferrer">
-      Check resets on claude.ai <Icon name="external" size={14} />
-    </a>
+    <div className="ib-u-act">
+      {waiting > 0 && <span>{claudeCount(waiting)}</span>}
+      <a className="ib-u-link" data-claude-reset="" href={CLAUDE_USAGE_SETTINGS} target="_blank" rel="noopener noreferrer">
+        Check resets on claude.ai <Icon name="external" size={14} />
+      </a>
+    </div>
   );
 }
 
-export function ThreadClaudeReset({ machine, computer, beside }: { machine: string | null; computer: string | null; beside: ReactNode }) {
+export function ThreadClaudeReset({
+  machine,
+  computer,
+  beside,
+  waiting,
+  returnTime,
+}: {
+  machine: string | null;
+  computer: string | null;
+  beside: ReactNode;
+  waiting?: number;
+  returnTime?: string | null;
+}) {
   const account = claudeAccountToUse(useOverviewIfAny()?.groups ?? [], machine, computer);
   return (
     <div className="ib-u-stop" data-claude-reset="">
       <div className="ib-u-stop-title" role="status">
         <Icon name="clock" size={16} />
-        Claude Code reached its usage limit
+        {waiting ? waitingTitle('Claude Code', returnTime) : 'Claude Code reached its usage limit'}
       </div>
+      {waiting && <div className="ib-u-secondary">{claudeCount(waiting)}</div>}
       {account && <div className="ib-u-secondary">Sign in to {account} on claude.ai.</div>}
       <div className="ib-u-stop-acts">
         <a className="ib-btn ib-pri" href={CLAUDE_USAGE_SETTINGS} target="_blank" rel="noopener noreferrer">

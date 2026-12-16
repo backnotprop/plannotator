@@ -223,6 +223,23 @@ async function started(b: Box, body = "Please look at the README.") {
   return { first, run, session, reply, answered, workspace: [...b.fake.workspaces.values()].find((w) => w.sessions.includes(session))! };
 }
 
+test("a correction waits for the next Conductor turn and leaves the person's reply alone", async () => {
+  const b = await inbox();
+  const t = await started(b);
+  const agent = { kind: "agent" as const, host: INBOX_CONDUCTOR_HOST, session: t.session, name: "Conductor" };
+  const write = (status: string, why?: string) => b.store.setThreadSteps({
+    thread_id: t.first.id, agent, steps: [{ step: "Publish", status }], ...(why ? { correction: { by: "Release", why } } : {}),
+  });
+  write("waiting");
+  write("done", "It shipped.");
+  b.look();
+  expect(b.fake.userTexts(t.session)).toHaveLength(1);
+  t.reply("Verify.");
+  await until("the notice", () => (b.look(), b.fake.userTexts(t.session).at(-1)?.includes("It shipped.")));
+  expect(threadOf(b, t.first.id).filter((m) => m.by === "person").at(-1)?.body).toBe("Verify.");
+  expect(write("waiting").changed).toBe(true);
+}, 20_000);
+
 test("a message the person types in Conductor shows in the thread as theirs, is never sent back, and the answer follows it", async () => {
   const b = await inbox();
   const t = await started(b);
@@ -332,8 +349,11 @@ test("a reply after the workspace slept goes in and is answered, whether Conduct
     fake.sleep(t.workspace.id);
     await Bun.sleep(100);
     b.look();
-    // Asleep is still an idle agent here.
+    // Asleep is still an idle agent here, and whoever looks it up is told so from the check that runs anyway.
     expect(await t.run()).toBeNull();
+    const session = b.store.message(t.first.id)!.launch!.session_ref!;
+    await until("known to sleep", () => b.launch.cloudOf(session)?.machine?.state === "asleep");
+    expect(b.launch.cloudOf(session)).toEqual({ machine: { state: "asleep", since: t.workspace.lastActivityAt } });
     t.reply("Are you there?");
     if (!wakeOnMessage) {
       // Conductor holds it while the workspace sleeps: sent, its turn not begun, the line says it works on it.

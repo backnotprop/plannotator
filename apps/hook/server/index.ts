@@ -587,14 +587,14 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(await runInboxAssistantCommand(args.slice(2), { ensureRunning: () => ensureInboxRunning(assistantDataDir) }));
   }
 }
-// `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts).
+// `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts). `plannotator inbox coordinators`: any agent or script reads them all.
 {
   const args = rawArgs;
-  if (args[0] === "inbox" && args[1] === "coordinator") {
+  if (args[0] === "inbox" && (args[1] === "coordinator" || args[1] === "coordinators")) {
     const coordinatorDataDir = getPlannotatorDataDir();
     const { runInboxCoordinatorCommand } = await import("./inbox-coordinator-command");
     process.exit(
-      await runInboxCoordinatorCommand(args.slice(2), {
+      await runInboxCoordinatorCommand(args.slice(args[1] === "coordinators" ? 1 : 2), {
         env: process.env,
         askAiChild: isAskAiChild(process.env),
         ensureRunning: () => ensureInboxRunning(coordinatorDataDir),

@@ -14,7 +14,8 @@
  *   `stopped_by_coordinator_at` tells (`ownStop`). `finished`: nothing running or waiting, and all its steps done or a
  *   PR merged (what says so is the key, so one finish is told once: not every turn that ends, and not again after a
  *   later turn that ends on the same reason, unless its agent wrote after a coordinator's `tell`: then that tell is
- *   part of the key). `stale`: nothing moved for 3 hours (Grid's `GRID_STALE_MS`).
+ *   part of the key). `stale`: nothing moved for 3 hours (Grid's `GRID_STALE_MS`), and its agent did not have the last
+ *   word: one that did finished its turn and waits (coordinator-stuck.ts), and its report is told as one.
  * - `reported`: its agent is idle with the last word in the thread, for `COORDINATOR_REPORT_MS`: a report nobody took
  *   up; key: that message. `silent`: its agent reads as working and nothing moved for `COORDINATOR_SILENT_MS`; key:
  *   when it last moved. Working, reported and silent follow each other in ordinary work: each report and each silence
@@ -28,6 +29,7 @@
 import { INBOX_HOST_NAMES, isInboxNote, type InboxMessageWire, type InboxRun } from "@plannotator/core/inbox-types";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { CoordinatorEvent, InboxCoordinatorThread } from "./coordinator-types";
+import { agentHadLastWord } from "./coordinator-stuck";
 import { activePulls, ageWords, answeredAt, doingOf, questionId, questionsOf, stateOf, threadName, waiting, type CoordinatorThreadIn } from "./coordinator-view";
 import type { CoordinatorWatchChange, CoordinatorWatchThread } from "./coordinator-watch-words";
 import { GRID_STALE_MS } from "./grid";
@@ -125,6 +127,8 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
     return { state, key, change, person, fields, fingerprint: [state, ...fields.slice(1).map(coordinatorWatchHash)].join(SEP) };
   };
   if (!t.row && !t.thread) return result("unknown");
+  // Stopped on its plan's limit: told once for all of them (coordinator-limits.ts), and it goes on by itself.
+  if (t.row?.plan_limit?.state === "waiting" && !run?.stopped_by_person) return result("running");
   if (run && coordinatorRunFailed(run)) return result("failed", `${run.launch_id}@${run.since ?? ""}`, { kind: "failed", why: run.cause });
   const finishedBy = () => [steps && steps.total > 0 && steps.done >= steps.total ? `all ${steps.total} steps done` : null, ...prs.filter((p) => p.state === "merged").map((p) => `PR ${p.label} merged`)].filter((x): x is string => !!x).join(", ");
   const finished = (said: string) => {
@@ -161,7 +165,9 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
       if (doing === "ended" || t.row?.session_ended === true) return result("stopped", `ended@${t.agent?.last_seen_at ?? ""}`, { kind: "stopped" });
     }
     const moved = coordinatorMovedAt(t);
-    if (now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
+    // It finished its turn and said something: it waits (coordinator-stuck.ts). Its report is told below.
+    const rests = !runs && doing === "idle" && agentHadLastWord(messages);
+    if (!rests && now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
     // At work here (not in another of its threads) by its run line or its agent, and not at a prompt it waits on.
     if (runs && t.agentHere && doing !== "blocked" && run?.state !== "waiting_answer" && run?.state !== "waiting_terminal" && now - moved >= COORDINATOR_SILENT_MS) return result("silent", String(moved), { kind: "silent" });
     if (!runs && doing === "idle") {
@@ -273,7 +279,11 @@ export const coordinatorEndKey = (read: CoordinatorWatchRead) => (read.state ===
 export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | null, since: number, now: number, quietMs = 0, ownStop = false, endAt?: number, reportsFrom = 0): CoordinatorEventHit[] {
   const hits: CoordinatorEventHit[] = [];
   const messages = t.thread?.messages ?? [];
-  const at = (id: string) => ms(messages.find((m) => m.id === id)?.created_at);
+  // A held alert (do-it.ts) dates from when it was let go: by its writing it could be older than the last look.
+  const at = (id: string) => {
+    const m = messages.find((m) => m.id === id);
+    return ms(m?.alerted?.at ?? m?.created_at);
+  };
   for (const q of asking(t)) if (at(q.message_id) > since) hits.push({ event: "asked", at: at(q.message_id), detail: "asked the person something", key: questionId(q) });
   for (const q of questionsOf(t)) {
     const answered = ms(answeredAt(t, q));

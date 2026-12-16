@@ -291,6 +291,18 @@ async function readContextPercent($: Engine): Promise<number | null> {
   return typeof percent === 'number' && Number.isFinite(percent) ? Math.min(100, Math.max(0, Math.round(percent))) : null
 }
 
+/** The plan's windows as the last answer reported them. The plain call: nothing is asked of anyone. */
+async function readPlanLimits($: Engine): Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]> {
+  if (!engineAtLeast(await readEngineVersion($), SESSION_USAGE_MIN_ENGINE)) return []
+  const limits: unknown = (await $.session.usage())?.rateLimits
+  if (!Array.isArray(limits)) return []
+  return limits.flatMap((one: { kind?: unknown; percentUsed?: unknown; resetsAt?: unknown } | null) => {
+    const window = one?.kind === 'five_hour' ? ('five_hour' as const) : one?.kind === 'seven_day' ? ('week' as const) : null
+    if (!window || typeof one?.percentUsed !== 'number' || !Number.isFinite(one.percentUsed)) return []
+    return [{ window, used_percent: one.percentUsed, resets_at: typeof one.resetsAt === 'string' ? one.resetsAt : null }]
+  })
+}
+
 /** Every closure over `$` the logic uses. `debugPath` set: lines go to that file. `dataDir`: the cwd of its waits. */
 function hostOf($: Engine, debugPath: string | null, dataDir: string | null = null): Host {
   const debugFolder = debugPath ? debugPath.replace(/[\\/][^\\/]*$/, '') : null
@@ -333,6 +345,14 @@ function hostOf($: Engine, debugPath: string | null, dataDir: string | null = nu
       }
     },
     listSubagents: () => $.agent.list(),
+    tellSubagent: async (id, text) => {
+      const sent = await $.session.send({ to: { agentId: id }, text })
+      if (sent?.isDelivered !== true) throw new Error(String(sent?.reason ?? 'not delivered'))
+    },
+    stopSubagent: async (id) => {
+      const stopped = await $.tool.call({ tool: 'TaskStop', task_id: id })
+      if (stopped && typeof stopped.deny === 'string') throw new Error(stopped.deny)
+    },
     // Beside PLANNOTATOR_SESSION_TAG: the session's Inbox project folder (INBOX_SESSION_PROJECT_ENV in inbox.ts).
     setSessionProject: async (value) => {
       await $.env.set('PLANNOTATOR_SESSION_PROJECT', value)
@@ -485,7 +505,7 @@ const subagentsTold = new Set<string>()
 async function tellSubagent($: Engine, agentId: string): Promise<void> {
   if (!inboxToolName || allowed?.inboxWords.reviewOnly || subagentsTold.has(agentId)) return
   subagentsTold.add(agentId)
-  await Promise.resolve($.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: inboxSubagentNote(inboxToolName) }] } })).catch(() => undefined)
+  await Promise.resolve($.session.append({ agentId, message: { type: 'user', content: [{ type: 'text', text: inboxSubagentNote(inboxToolName, engineHasSessionAppend(await readEngineVersion($))) }] } })).catch(() => undefined)
 }
 
 function reminderAfterOn(settings: Allowed | null): boolean {
@@ -824,6 +844,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       model: () => readModel($),
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
+      planLimits: () => readPlanLimits($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
       continues: async (options) => [...new Set([...(await forkedFrom.read(options)), ...(await continuedIn.read(options))])],
       // Of those, the ones Claude Code itself handed over to this session (no turn in them since): the Inbox gives

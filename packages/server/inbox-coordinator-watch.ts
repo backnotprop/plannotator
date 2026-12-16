@@ -49,7 +49,8 @@ import { coordinatorAsksLine, coordinatorDurationWords, coordinatorIsoSeconds, c
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
-import { coordinatorItemSettled, coordinatorItemsOf } from "@plannotator/shared/inbox/coordinator-item-read";
+import { coordinatorLimitNews } from "@plannotator/shared/inbox/coordinator-limits";
+import { coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd } from "@plannotator/shared/inbox/coordinator-item-read";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
@@ -83,6 +84,10 @@ export interface CoordinatorWatchDeps<L = unknown> {
   look: () => L;
   /** The threads a coordinator holds live, read as its commands read them. */
   threads: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
+  /** The same threads as its commands show them, for the recap's counts. Absent: `threads`. */
+  shown?: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
+  /** A look at the coordinator is done: what the windows show of its threads may have moved with the clock alone. */
+  looked?: (c: InboxCoordinator, look: L) => void;
   /** The threads it only follows, read the same way. Absent: none. */
   followed?: (c: InboxCoordinator, look: L) => CoordinatorThreadIn[];
   /** A thread's newest launch's run line (`launch.threadRun`): null when the Inbox runs none there, or it is live and idle. */
@@ -91,6 +96,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   ownStop?: (threadId: string) => boolean;
   /** A thread on a linked computer: when this one heard of something dated `at` there (inbox-coordinator-linked.ts). Null: its own date. */
   heardAt?: (threadId: string, at: number) => number | null;
+  /** The subagents of the thread's agent that ended lately, here or on its linked computer (inbox-subagent-ends.ts). Absent: none. */
+  subagentEnds?: (threadId: string) => readonly CoordinatorSubagentEnd[];
   /** The person took the thread over with a session of their own (`launch.rootRun(…).taken_over`). */
   takenOver: (threadId: string) => boolean;
   /** The session that owns a thread now (`store.threadOwner`). */
@@ -99,6 +106,8 @@ export interface CoordinatorWatchDeps<L = unknown> {
   chatLive: (c: InboxCoordinator, look: L) => boolean;
   /** The chat's agent is in a turn: no note goes into it. Absent: never. */
   chatWorking?: (c: InboxCoordinator, look: L) => boolean;
+  /** A linked computer's name. Absent: not known. */
+  machineName?: (machine: string) => string | null;
   /** The computer a thread's agent runs on, when it is not this one. */
   computerOf?: (threadId: string) => string | null;
   /**
@@ -689,7 +698,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const held = new Set([...c.managed.filter(isLiveEntry).map((m) => m.thread_id), ...follows.keys()]);
     const found: CoordinatorItemInput[] = [];
     const past = new Set<string>();
-    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.filter((i) => i.kind !== "reminder").map((i) => i.n));
+    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.filter((i) => i.kind !== "reminder" && i.kind !== "limit").map((i) => i.n));
     for (const t of threads) {
       const id = t.entry.thread_id;
       const read = readOf(t);
@@ -697,10 +706,12 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const from = follows.get(id);
       if (from === undefined && deps.takenOver(id)) continue;
       if (from === undefined && (upgraded || !wasOf(c, t))) past.add(id);
-      found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message) }));
+      found.push(...coordinatorItemsOf(t, { read, run: deps.run(id), now: at, endedAt: endAt.get(id), has: (kind, key) => items.has(c.id, id, kind, key), carried: (message) => items.carries(c.id, id, message), subagentEnds: deps.subagentEnds?.(id) }));
     }
     items.add(c.id, found, (item) => (item.at <= (follows.get(item.thread) ?? 0) ? "handled" : !past.has(item.thread) ? "new" : item.kind === "question" || item.kind === "blocked" ? "seen" : "handled"));
-    items.mark(c.id, settled, "handled", at);
+    const limits = coordinatorLimitNews(threads.filter((t) => !follows.has(t.entry.thread_id) && !deps.takenOver(t.entry.thread_id)), items.find(c.id, { kind: "limit" }), at, { told: (item) => item.state !== "new" || item.n <= items.known(c.id), nameOf: deps.machineName });
+    items.add(c.id, limits.add);
+    items.mark(c.id, [...settled, ...limits.settled], "handled", at);
     // A snooze whose time has come is an event of its own, so it comes with the next batch and is never lost.
     if (prefs.snoozed.length) {
       const all = items.find(c.id);
@@ -1023,6 +1034,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       for (const c of watching) {
         try {
           written += lookAt(c, at, look);
+          deps.looked?.(c, look);
         } catch (error) {
           deps.log(`[coordinator watch] a look at ${c.id} failed: ${error instanceof Error ? error.message : String(error)}`);
         }
@@ -1056,7 +1068,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
       if (newest && newest.id !== message.id) return null;
       const at = now();
-      const recap = coordinatorRecap({ states: deps.threads(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c) });
+      const recap = coordinatorRecap({ states: (deps.shown ?? deps.threads)(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c) });
       const setup = deps.setup?.(c);
       return setup ? `${recap}\n\n${setup}` : recap;
     },

@@ -124,6 +124,7 @@
 @import "../../packages/inbox/picks.css";
 /* "Don't ask again" on an answered question card (packages/inbox/components/DontAsk.tsx). */
 @import "../../packages/inbox/components/dontAsk.css";
+@import "../../packages/inbox/components/agentDecisions.css";
 /* Picking Reviews' rows: the boxes in the PR icons' place and the picks' bar (packages/inbox/pulls/reviewPicks.css). */
 @import "../../packages/inbox/pulls/reviewPicks.css";
 /* Recent activity's bar above the list while its view is on (packages/inbox/recentView.css). */

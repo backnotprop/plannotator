@@ -7,18 +7,19 @@
  * Pictures: PLANNOTATOR_COORDINATOR_FILE_TABS_SHOTS (default .local/proof/coordinator-file-tabs).
  */
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
+import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { expect, test, type Browser, type Page } from './inbox-test';
+import { coordinatorTyping } from './coordinator-typing';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const shots = resolve(process.env.PLANNOTATOR_COORDINATOR_FILE_TABS_SHOTS ?? join(resolve(process.env.PLANNOTATOR_E2E_PROOF_DIR ?? join(repo, '.local/proof')), 'coordinator-file-tabs'));
 const PI = 'ses-pi-coord';
-let port = 0, token = '', url = '', folder = '', chat = '', worker = '';
+let port = 0, token = '', url = '', folder = '', chat = '', worker = '', other = '';
 const stops: (() => void)[] = [];
 
 async function tool(args: Record<string, unknown>): Promise<{ thread_id: string; message_id: string }> {
@@ -90,6 +91,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   await page.close();
   for (const thread of [w1.thread_id, w2.thread_id]) expect((await coordinator({ verb: 'adopt', thread })).json?.state).toBe('adopted');
   worker = w1.thread_id;
+  other = w2.thread_id;
   writeFileSync(join(folder, 'design', 'editor.webm'), readFileSync(join(repo, 'packages/review-editor/assets/edit-mode-demo.webm')));
   writeFileSync(join(folder, 'design', 'layout.ts'), 'export const columns = 3;');
   writeFileSync(join(folder, 'design', 'outline.md'), '# Release week\n\nOne headline and three cards.');
@@ -276,6 +278,24 @@ test('the chat\'s file over a worker\'s file: each tab closes and stays closed, 
   }
 });
 
+test('a file press owns the next keys even before its tab renders', async ({ page }) => {
+  await page.goto(`${url}#thread=${chat}`);
+  const tile = chatPane(page).locator('[data-attachment-name="landing.html"]').first();
+  await expect(tile).toBeVisible();
+  const consumed = await tile.evaluate(button => {
+    // Activate the button and interrupt it in the same task, before React can commit.
+    button.focus();
+    button.click();
+    return ['Enter', 'r', 'Escape'].map(key =>
+      !button.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })));
+  });
+  expect(consumed).toEqual([true, true, true]);
+  await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
+  await expect(fileTab(page, 'chat')).toHaveCount(0);
+  await tile.press('Enter');
+  await expect(viewer(page)).toBeVisible();
+});
+
 test('an HTML page from the chat opens in its tab, and Full screen and back leave no toast over the box', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
@@ -287,10 +307,22 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await expect(viewer(page)).not.toHaveClass(/ib-full/);
     const strip = (await dock(page).locator('.ib-co-tabs').boundingBox())!;
     expect(Math.round((await viewer(page).boundingBox())!.y)).toBe(Math.round(strip.y + strip.height));
-    await viewer(page).getByRole('button', { name: 'Full screen' }).first().click();
-    await expect(viewer(page)).toHaveClass(/ib-full/);
-    await viewer(page).getByRole('button', { name: 'Side by side' }).first().click();
-    await expect(viewer(page)).not.toHaveClass(/ib-full/);
+    const tabs = dock(page).locator('.ib-co-tabs');
+    await expect(viewer(page).locator('.ib-vhead, .ib-vfoot')).toHaveCount(0);
+    await expect(tabs.locator('[data-html-annotate-toggle]')).toBeVisible();
+    await expect(tabs.locator('[data-annotations-sheet]')).toBeVisible();
+    await tabs.locator('[data-full-view-more]').click();
+    await page.locator('[data-file-list]').click();
+    const grid = viewer(page).getByRole('grid', { name: 'Files in this thread' });
+    await expect(grid).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(grid).toBeHidden();
+    await expect(tabs.locator('[data-full-view-more]')).toBeFocused();
+    const expand = tabs.locator('[data-co-wide-toggle]');
+    await expand.click();
+    await expect(expand).toHaveAttribute('aria-pressed', 'true');
+    await expand.click();
+    await expect(expand).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('.ib-toast')).toHaveCount(0);
     await shots2(page, '6-chat-html-tab');
   } finally {
@@ -309,7 +341,8 @@ test('desktop Back skips closed chat and worker files, including a full-screen v
     const before = await length();
     await chatPane(page).locator('[data-attachment-name="landing.png"]').first().click();
     await expect(fileTab(page, 'chat')).toHaveAttribute('aria-selected', 'true');
-    await viewer(page).locator('[data-full-screen-toggle]').click();
+    await viewer(page).focus();
+    await page.keyboard.press('f');
     await expect(viewer(page)).toHaveClass(/ib-full/);
     await page.keyboard.press('Escape');
     await expect(viewer(page)).not.toHaveClass(/ib-full/);
@@ -396,7 +429,7 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
   // The accessible separator sits on the zero-width border. Its child is the drag target.
   const handle = edge.locator('.ib-handle-hit');
   const file = viewer(page);
-  const comments = file.locator('[data-annotations-sheet]');
+  const comments = dock(page).locator('.ib-co-tabs [data-annotations-sheet]');
   const panel = file.locator('.ib-apanel');
   const open = async (name: string, content: string) => {
     await chatPane(page).locator(`[data-attachment-name="${name}"]`).first().click();
@@ -417,7 +450,7 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
     await expect.poll(width).toBe(360);
     await expect(edge).toHaveAttribute('aria-valuenow', '360');
     await expect(panel).toBeHidden();
-    await file.getByRole('button', { name: /^More:/ }).click();
+    await dock(page).locator('.ib-co-tabs [data-full-view-more]').click();
     await expect(page.getByRole('menuitem', { name: /Download/ }).first()).toBeVisible();
     await page.keyboard.press('Escape');
     for (const [name, content] of [['landing.html', 'iframe'], ['landing.png', '.ib-imgstage img'], ['editor.webm', 'video'], ['layout.ts', '[data-code-view]'], ['outline.md', '.ib-docscroll']] as const) {
@@ -488,12 +521,12 @@ test('empty HTML comments start closed and can always be closed again beside a c
       const file = page.locator('[data-attachment-pane]');
       await expect(file.frameLocator('iframe').first().getByRole('heading')).toBeVisible();
       await expect(file).not.toHaveClass(/ib-full|ib-fold/);
-      const toggle = file.getByRole('button', { name: 'Comments, 0', exact: true });
+      const toggle = (place === 'coordinator' ? dock(page).locator('.ib-co-tabs') : file).getByRole('button', { name: 'Comments, 0', exact: true });
       const column = file.locator('.ib-apanel');
       await expect(toggle).toBeInViewport();
       await expect(toggle).toHaveAttribute('aria-expanded', 'false');
       await expect(column).toBeHidden();
-      await file.screenshot({ path: join(shots, `empty-${place}.png`) });
+      await (place === 'coordinator' ? dock(page) : file).screenshot({ path: join(shots, `empty-${place}.png`) });
       await toggle.click();
       await expect(column).toBeVisible();
       await expect(toggle).toHaveAttribute('aria-expanded', 'true');
@@ -503,6 +536,133 @@ test('empty HTML comments start closed and can always be closed again beside a c
     } finally {
       await page.close();
     }
+  }
+});
+
+test('six goals keep readable beginnings, a stable desktop header and the picture above the goal', async ({ browser }) => {
+  const origin = new URL(url).origin;
+  const { serverSession } = await (await fetch(origin + '/api/inbox/health')).json();
+  const wrote = await fetch(origin + '/api/inbox/messages/' + chat + '/reply', {
+    method: 'POST', headers: { Origin: origin, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ serverSession, idempotency_key: 'release-checks', words: 'Check the release and compare the landing page.' }),
+  });
+  expect(wrote.status, await wrote.clone().text()).toBe(200);
+  const from = (await wrote.json()).reply.id;
+  // Keep hero.png and cards.png unattached for the open-by-path cases below.
+  for (const image of ['hero.png', 'cards.png']) {
+    copyFileSync(join(folder, 'design', image), join(folder, 'design', 'goal-' + image));
+  }
+  const filename = 'release-checklist-arm-builds.md';
+  writeFileSync(join(folder, 'design', filename), '# ARM runner migration plan\n\nMove the nightly first, then the release builds.');
+  const proof = await tool({ reply_to: chat, body: 'The new landing page and the migration plan.', agent_host: 'pi', agent_session: PI,
+    attachments: ['design/goal-hero.png', 'design/goal-cards.png', 'design/' + filename] });
+  const names = ['Faster cold start', 'Check nightly logs', 'Hold the download page', 'Move the ARM runner', 'Move the docs with a command to copy', 'Rate limits for the webhook endpoints'];
+  for (const [i, name] of names.entries()) {
+    const reply = await coordinator({ verb: 'ask', key: 'release-' + i, name, from, state: i === 0 ? 'complete' : 'in-progress',
+      ...(i === 0 ? { result: 'The landing page now loads in half the time.', show: proof.message_id + '/1,' + proof.message_id + '/2' } : {}) });
+    expect(reply.json?.name, reply.error).toBe(name);
+  }
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    await page.goto(url + '#thread=' + chat);
+    const strip = dock(page).locator('.ib-co-tabs');
+    const title = chatPane(page).locator('.ib-co-head-name');
+    await expect(title).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    const x = (await title.boundingBox())!.x;
+    for (const i of names.keys()) {
+      if (i) await threadTab(page, 'threads').click();
+      await dock(page).locator(`[data-co-ask="release-${i}"]`).click();
+      await expect(threadTab(page, 'goal:release-' + i)).toHaveAttribute('aria-selected', 'true');
+    }
+    const picker = strip.locator('[data-co-pick]');
+    await expect(picker).toHaveText('6');
+    const readable = async () => {
+      const list = strip.getByRole('tablist');
+      expect.soft(await list.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(1);
+      for (const label of await list.locator('.pn-space-tab-name:visible').all()) {
+        // The first six characters must be in view, even next to another long title.
+        const room = await label.evaluate(el => {
+          const range = document.createRange();
+          const text = document.createTreeWalker(el, NodeFilter.SHOW_TEXT).nextNode()!;
+          range.setStart(text, 0);
+          range.setEnd(text, Math.min(6, text.textContent!.length));
+          const first = range.getBoundingClientRect();
+          const box = el.getBoundingClientRect();
+          return first.left >= box.left - 1 && first.right <= box.right + 1 && first.width > 0;
+        });
+        expect.soft(room, await label.textContent() ?? '').toBe(true);
+      }
+    };
+    await readable();
+    await page.screenshot({ path: join(shots, 'six-goals.png') });
+    await chatPane(page).locator(`[data-attachment-name="${filename}"]`).first().click();
+    await expect(viewer(page)).toContainText('ARM runner migration plan');
+    await expect(picker).toHaveText('7');
+    await readable();
+    expect.soft((await title.boundingBox())!.x).toBe(x);
+    expect.soft(await chatPane(page).locator('[data-file-back]').count()).toBe(0);
+    expect.soft(await chatPane(page).getByRole('button', { name: 'Close the thread', exact: true }).isVisible()).toBe(true);
+    await page.screenshot({ path: join(shots, 'six-goals-file.png') });
+    await picker.click();
+    await page.locator('[data-co-option="goal:release-0"]').click();
+    const goal = page.locator('[data-goal="release-0"]');
+    const image = goal.locator('.ib-goal-compare img').last();
+    await expect(image).toBeVisible();
+    await image.click();
+    const overlay = page.locator('[data-image-lightbox]');
+    await expect(overlay).toBeVisible();
+    const enlarged = overlay.locator('[data-lightbox-image]');
+    await expect(enlarged).toHaveCSS('opacity', '1');
+    await expect.poll(() => enlarged.evaluate(el => el.getBoundingClientRect().width)).toBeGreaterThan(1000);
+    await page.screenshot({ path: join(shots, 'goal-picture.png') });
+    await page.keyboard.press('Escape');
+    await expect(overlay).toHaveCount(0);
+    await expect(goal).toBeVisible();
+    await page.screenshot({ path: join(shots, 'goal-after-escape.png') });
+    await expect(picker).toHaveText('7');
+
+    // Leave both kinds of file open. A return visit restores all the tabs
+    // without adding a file to the address or bringing back a dismissed one.
+    await threadTab(page, 'threads').click();
+    await dock(page).locator(`[data-co-row="${worker}"]`).click();
+    await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
+    await dock(page).locator('[data-attachment-name="notes.md"]').first().click();
+    await expect(fileTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    const visit = async () => {
+      await page.goto(url + '#settings/appearance');
+      await expect(page.locator('[data-settings-split-view]')).toBeVisible();
+      await page.goBack();
+      await expect(chatPane(page)).toBeVisible();
+    };
+    await visit();
+    await expect(picker).toHaveText('9');
+    await picker.click();
+    await expect(page.locator('[data-co-option]')).toHaveCount(10);
+    await page.screenshot({ path: join(shots, 'tabs-on-return.png') });
+    await page.keyboard.press('Escape');
+    await expect(page.locator('[data-co-option]')).toHaveCount(0);
+    const pick = async (key: string) => {
+      await picker.click();
+      await page.locator(`[data-co-option="${key}"]`).click();
+      await expect(threadTab(page, key)).toHaveAttribute('aria-selected', 'true');
+    };
+    await pick('goal:release-0');
+    await expect(goal).toBeVisible();
+    await pick('file:' + worker);
+    await expect(dock(page).locator('.ib-co-worker .ib-view')).toContainText('The hero is shorter.');
+    await closeOf(fileTab(page, worker)).click();
+    await pick('file:chat');
+    await expect(viewer(page)).toContainText('ARM runner migration plan');
+    await closeOf(fileTab(page, 'chat')).click();
+    await visit();
+    await expect(picker).toHaveText('7');
+    await expect(strip.locator('[data-key^="file:"]')).toHaveCount(0);
+    await page.reload();
+    await expect(dock(page)).toBeVisible();
+    await expect(strip.locator('[role="tab"]')).toHaveCount(1);
+  } finally {
+    await page.close();
   }
 });
 
@@ -579,6 +739,10 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
     await field.fill(draft);
     const file = pane.locator('[data-attachment-name="outline.md"]').first();
     const tab = fileTab(page, 'chat');
+    // After the goals and their proof arrive, the earlier outline may be folded.
+    const earlier = pane.locator('[data-fold-step]').first();
+    if (await earlier.isVisible()) await earlier.click();
+    await expect(file).toBeVisible();
     await file.scrollIntoViewIfNeeded();
 
     // A file used to change the split and fold the sidebar on separate frames.
@@ -603,7 +767,16 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
         return frames.splice(0);
       };
     });
+    // The strip answers before opening the document. A fast machine can hide the difference
+    // in wall time, so sample the first frame after the click, before the viewer takes focus.
+    const first = await file.evaluateHandle(el => ({ tab: new Promise<string | null>(resolve => {
+      el.addEventListener('click', () => requestAnimationFrame(() => {
+        const label = document.querySelector('.ib-co-tabs [data-key="file:chat"][aria-selected="true"]');
+        resolve(document.querySelector('.ib-co-panel [data-attachment-pane]') ? null : label?.textContent ?? null);
+      }), { once: true });
+    }) }));
     await file.click();
+    expect(await first.evaluate(result => result.tab)).toBe('outline.md');
     await expect(tab).toHaveText('outline.md');
     await expect(viewer(page)).toBeVisible();
     const opening = await watch.evaluate(read => read(false));
@@ -618,6 +791,20 @@ test('opening and closing a file beside a coordinator draft keeps the reply box 
       expect(frames.length).toBeGreaterThan(1);
       for (const [i, frame] of frames.entries()) expect(frame, `${action} frame ${i}`).toEqual(initial);
     }
+  } finally {
+    await page.close();
+  }
+});
+
+test('agent opens keep typing in chat, Search and a worker including remembered tabs', async ({ browser }) => {
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, reducedMotion: 'reduce' });
+  const path = join(folder, 'typing.md');
+  writeFileSync(path, 'A file by path');
+  try {
+    await coordinatorTyping(page, url, chat, worker, other, path, async what => {
+      const result = await coordinator({ verb: 'open', ...what });
+      expect(result.json?.at, result.error).toBeTruthy();
+    });
   } finally {
     await page.close();
   }

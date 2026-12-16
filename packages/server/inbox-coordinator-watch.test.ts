@@ -63,6 +63,10 @@ interface Shape {
   /** `byCoordinator`: the launch record keeps the coordinator's own stop (`stopped_by_coordinator_at`). */
   run?: { state: InboxRun["state"]; byPerson?: boolean; byCoordinator?: boolean; since?: number; cause?: string; noRetry?: boolean; turnError?: boolean; /** Its restart failed. */ again?: boolean };
   takenOver?: boolean;
+  /** Its subagents that ended. */
+  subagents?: { name: string; at: number; report?: string }[];
+  /** Its row's `plan_limit`. */
+  limit?: InboxListRow["plan_limit"];
 }
 
 /** The run lines that carry no time (`inboxRunLine`): a stop that is not the person's, a clone that failed, a CLI gone, a restart that failed. */
@@ -125,6 +129,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       session_ended: s.agent === "ended",
       unseen: 0,
       ...(s.steps ? { steps_progress: s.steps } : {}),
+      ...(s.limit ? { plan_limit: s.limit } : {}),
       ...(pull ? { pulls: { headline: { key: pull.key, state: pull.state }, items: pulls } } : {}),
     } as unknown as InboxListRow;
     const agent = { id: `agt_${id}`, session: `ses_${id}`, host: "codex", state: s.agent === "ended" ? "ended" : s.agent, live: s.agent !== "ended", waiting: 0, started_at: iso(T0 - 2 * H), last_seen_at: iso(last), project: null } as unknown as InboxAgent;
@@ -141,6 +146,7 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
       run: runOf,
       ownStop: (id) => state.shapes.get(id)?.run?.byCoordinator === true,
       heardAt: (id, at) => heard.at?.(id, at) ?? null,
+      subagentEnds: (id) => (state.shapes.get(id)?.subagents ?? []).map((one) => ({ address: `ses_${id}.${one.name}`, name: one.name, state: "done" as const, report: one.report ?? null, at: one.at })),
       takenOver: (id) => state.shapes.get(id)?.takenOver === true,
       owner: (id) => (id === "msg_chat" ? { host: "claude-code", session: "ses_coord" } : null),
       chatLive: () => state.chatLive,
@@ -2182,6 +2188,60 @@ describe("its own inbox", () => {
     later(w, COORDINATOR_WATCH_GAP_MS);
     w.watch.check();
     expect(w.items.find(w.id)).toHaveLength(200);
+  });
+
+  test("subagents that ended never wake it and never hide what the thread came to; they settle once their agent writes", () => {
+    const w = setup(["msg_a"]);
+    const ended = Array.from({ length: 30 }, (_, i) => ({ name: `Job ${i}`, at: T0 + MIN + i, report: `Part ${i} reads fine.\nNothing else.` }));
+    shape(w, "msg_a", { agent: "idle", agentAt: T0 - H, subagents: ended });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    expect(w.notes).toEqual([]);
+    expect(w.items.find(w.id, { state: "new", kind: "subagent" })).toHaveLength(30);
+    expect(w.items.find(w.id, { kind: "subagent" })[0]).toMatchObject({ detail: 'its subagent "Job 0" finished', words: "Part 0 reads fine.\nNothing else." });
+    // Its question is its own word, so it settles those before it. One that ends after it does not take the line from it.
+    const late = { name: "Late", at: w.state.now + 1 };
+    shape(w, "msg_a", { questions: [{ id: "msg_q", prompt: "Which lock?", at: w.state.now }], subagents: [...ended, late] });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    expect(w.notes).toHaveLength(1);
+    expect(w.notes[0]).toContain("1 thread, 2 new events. 1 question.");
+    expect(w.notes[0]).toContain('asks "Which lock?"');
+    // Told to go on, the same one ends again: a second event.
+    shape(w, "msg_a", { subagents: [...ended, late, { ...late, at: w.state.now }] });
+    later(w, MIN);
+    w.watch.check();
+    expect(w.items.find(w.id, { kind: "subagent" })).toHaveLength(32);
+    shape(w, "msg_a", { agentAt: w.state.now });
+    later(w, MIN);
+    w.watch.check();
+    expect(w.items.find(w.id, { state: "open", kind: "subagent" })).toEqual([]);
+  });
+
+  test("twelve agents stopped on one plan's limit are one line, never twelve failures, and the note goes once", () => {
+    const ids = Array.from({ length: 12 }, (_, i) => `msg_w${i}`);
+    const w = setup(ids);
+    const limit = { plan: "codex", login: null, window: "five_hour", used_percent: 97, back_at: iso(T0 + 3 * H), at: iso(T0 + MIN) } as const;
+    for (const id of ids.slice(0, 9)) shape(w, id, { agent: "idle", run: { state: "failed", cause: "You've hit your usage limit." }, limit: { ...limit, state: "waiting" } });
+    for (const id of ids.slice(9)) shape(w, id, { limit: { ...limit, state: "near", mark: 95 } });
+    later(w, 2 * MIN);
+    w.watch.check();
+    later(w, MIN);
+    w.watch.check();
+    expect(w.notes).toHaveLength(1);
+    expect(w.notes[0]).toContain("9 of your agents stopped and wait for it; 3 still run.");
+    expect(w.notes[0]).toMatch(/^Batch since [^:]+:\d\d: 1 new event\. 1 plan limit\.$/m);
+    expect(kinds(w)).toEqual(["limit:codex: limit"]);
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    expect(w.notes).toHaveLength(1);
+    // One that fails for a reason of its own is still told.
+    shape(w, "msg_w0", { limit: undefined, run: { state: "failed", since: w.state.now, cause: "It exited." } });
+    later(w, COORDINATOR_WATCH_GAP_MS);
+    w.watch.check();
+    expect(kinds(w)).toContain("msg_w0 failed");
   });
 
   test("two questions asked between two looks are two items; one that stops its agent is blocked; each settles once answered", () => {

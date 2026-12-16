@@ -111,6 +111,7 @@ test.beforeAll(async () => {
     writeFileSync(join(folder, file), '# Icon picker on ' + target + '\n\n- Check the 16 px icons\n- Compare light and dark mode\n- Try keyboard navigation');
     const {thread_id: id} = await say('ses-' + workers.length, {
       subject, attachments: [file],
+      steps: [{ step: 'Check the spacing', status: 'done' }, { step: 'Compare icons', status: 'doing' }],
       body: 'All 38 icons fit at sidebar size on ' + target + '. I checked both themes.\n\n:::question\nShip the picker on ' + target + '?\n\n- [ ] Ship it\n- [ ] Hold for review\n:::',
     });
     workers.push({ id, file, subject });
@@ -198,6 +199,8 @@ for (const phone of [false, true]) {
         await worker.locator(`[data-attachment-name="${file}"]`).first().click();
         await expect(selected).toHaveAttribute('data-key', 'file:' + id);
         await expect(tools).toHaveCount(0);
+        await expect(strip.locator('[data-full-view-more]')).toBeVisible();
+        await expect(worker.locator('.ib-vhead, .ib-vfoot')).toHaveCount(0);
         await expect(worker.locator('.ib-view')).toBeVisible();
         if (![2, 8, 30].includes(n)) continue;
         await expect(picker).toContainText(String(n));
@@ -206,11 +209,12 @@ for (const phone of [false, true]) {
         await selected.press('ArrowLeft');
         await expect(selected).toHaveAttribute('data-key', id);
         await expect(tools.locator('[data-thread-more]')).toBeVisible();
-        await expect(tools.locator('[data-pr-button="open"]')).toBeVisible();
+        await expect(strip.locator('[data-file-actions]')).toHaveCount(0);
+        await expect(tools.locator('[data-questions-only-switch]')).toBeVisible();
         await expect.soft(selected).toBeFocused({timeout: 1500});
         // Leave keyboard focus after checking it so the hover title clears before the pictures.
         await worker.locator('.ib-pbody').click({position:{x:30,y:20}});
-        for (const width of phone ? [320,360] : [800,420,360]) {
+        for (const width of phone ? [320,390,360] : [800,420,360]) {
           if (phone) await page.setViewportSize({width, height:800});
           else await dock.evaluate((el,w) => el.style.setProperty('--co-dock-user-w',w + 'px'),width);
           for (const colorScheme of ['light','dark'] as const) {
@@ -218,6 +222,7 @@ for (const phone of [false, true]) {
             await capture([n,width,colorScheme].join('-'));
             expect.soft(Math.round((await dock.boundingBox())!.width)).toBe(width);
             await checkStrip(dock,phone);
+            await expect(tools.locator('[data-pr-button="open"]')).toBeVisible({ visible: !phone || width >= 370 });
             // A compact name shows only the platform. Screen readers still get the full title.
             // Otherwise the shared opening can shrink independently of the visible ending.
             const name = selected.locator('.pn-space-tab-name');
@@ -245,17 +250,23 @@ for (const phone of [false, true]) {
       await checkStrip(dock,phone);
       await tools.locator('[data-thread-more]').click();
       await expect(page.locator('[data-thread-menu]')).toBeVisible();
-      if (phone) await expect(page.locator('[data-questions-only-menu-item]')).toBeVisible();
+      const menu = page.locator('[data-thread-menu]');
+      await expect(menu.getByRole('menuitem', { name: /Artifacts/ })).toBeVisible();
+      if (phone) {
+        await menu.getByRole('menuitem', { name: /Pull requests/ }).click();
+        await expect(page.locator('[data-pr-popover]')).toContainText('Add the icon picker');
+        await page.keyboard.press('Escape');
+        await tools.locator('[data-thread-more]').click();
+      }
+      await menu.getByRole('menuitem', { name: /Steps/ }).click();
+      await expect(page.locator('[data-steps-panel]')).toContainText('Compare icons');
       await page.keyboard.press('Escape');
+      await expect(page.locator('[data-steps-panel]')).toBeHidden();
       if (!phone) {
         await tools.locator('[data-questions-only-switch]').click();
         await expect(tools.locator('[data-questions-only-switch]')).toHaveAttribute('aria-pressed','true');
         await tools.locator('[data-questions-only-switch]').click();
-        await dock.locator('[data-co-wide-toggle]').click();
-        await expect(dock).toHaveAttribute('data-co-wide','true');
-        await capture('wide');
-        await checkStrip(dock,phone);
-        await dock.locator('[data-co-wide-toggle]').click();
+        await expect(dock.locator('[data-co-wide-toggle]')).toHaveCount(0);
       }
       await selected.press('End');
       await expect(selected).toHaveAttribute('data-key','file:' + workers[14].id);

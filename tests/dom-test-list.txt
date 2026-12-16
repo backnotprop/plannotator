@@ -52,6 +52,7 @@ packages/ui/hooks/useVimSelection.selectionScope.test.tsx
 packages/ui/hooks/useModelCatalogs.dom.test.tsx
 packages/ui/hooks/useAgentJobs.dom.test.tsx
 packages/ui/hooks/useAIProviderActivation.dom.test.tsx
+packages/ui/hooks/useUpdateCheck.test.tsx
 packages/ui/components/ModelSourceHint.dom.test.tsx
 packages/ui/components/ai/AIProviderBar.dom.test.tsx
 packages/ui/components/ai/SessionAskNotice.dom.test.tsx
@@ -201,6 +202,7 @@ packages/inbox/thread/reconnectHang.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
 packages/inbox/thread/shipItFoot.test.tsx
+packages/inbox/thread/shipCommand.test.tsx
 packages/inbox/thread/questionsOnlyWays.test.tsx
 packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx
@@ -1231,8 +1233,12 @@ packages/inbox/swarm/makeSwarm.test.tsx
 packages/inbox/super/superGitHub.test.tsx
 packages/inbox/super/superWindow.test.tsx
 packages/inbox/super/newSuperThread.test.tsx
+packages/inbox/super/routinesInGroup.test.tsx
 packages/inbox/assistant/assistantWindow.test.tsx
 packages/inbox/super/superFilterLoad.test.tsx
+packages/inbox/super/superFarFresh.test.tsx
+packages/inbox/super/superFarSlips.test.tsx
+packages/inbox/super/superLinked.test.tsx
 packages/inbox/super/agentCurates.test.tsx
 packages/inbox/super/agentCuratesSave.test.tsx
 packages/inbox/super/superWatch.test.tsx
@@ -1243,6 +1249,7 @@ packages/inbox/super/appLogo.test.tsx
 packages/inbox/super/appStack.test.tsx
 packages/inbox/super/curatedTruth.test.tsx
 packages/inbox/super/superSettingsSave.test.tsx
+packages/inbox/super/superDeleteUndo.test.tsx
 packages/inbox/super/superEmptySettings.test.tsx
 packages/inbox/super/superGroupingShown.test.tsx
 packages/inbox/super/focusApps.test.tsx
@@ -1314,4 +1321,6 @@ packages/ui/components/CodeFilePopout.lineWidgets.test.tsx
 packages/ui/components/html-viewer/HtmlViewer.markers.test.tsx
 packages/inbox/runLineSteps.test.tsx
 packages/inbox/subagents.test.tsx
+packages/ui/components/html-viewer/pageFilesGuard.test.ts
 packages/inbox/liveAgainWins.test.tsx
+packages/inbox/views/pageDrawnFold.test.tsx

@@ -5,7 +5,7 @@
  */
 
 import type { QuestionAnswer } from "@plannotator/core/question-block";
-import type { InboxRun } from "@plannotator/core/inbox-types";
+import type { InboxLaunchNotReady, InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
 import type { CoordinatorTot } from "./coordinator-tot";
 
@@ -78,6 +78,8 @@ export interface InboxCoordinatorPassedUp {
   /** The question's prompt or the plan's summary as it was then, whole. */
   prompt: string;
   from_message_id?: string | null;
+  /** The coordinator's own question in its chat (`<message id>/<key>`) that stands for this one: the person answers that, so this is neither drawn nor counted beside it. */
+  as?: string | null;
   at: string;
   /**
    * Only in the Inbox's answer to a window (packages/server/inbox-coordinator-brought.ts), never stored: where the item
@@ -114,9 +116,16 @@ export interface CoordinatorLinkedProject {
   computer: string;
 }
 
+/** The welcome card reads each computer's own launch checks. An older Inbox sends none of these fields. */
+export interface CoordinatorWorkerOffers {
+  workers?: { agent: string; name: string; code?: InboxLaunchNotReady; boatOnly?: boolean; over_ssh?: boolean; notStartable?: boolean }[];
+  workersPending?: boolean;
+  launchOff?: boolean;
+}
+
 /** The computers "Looks after" lists: the coordinator's own first, then the ones linked to it, as it reads them now. */
 export interface CoordinatorComputersWire {
-  computers: {
+  computers: (CoordinatorWorkerOffers & {
     machine: string;
     name: string;
     /** The window's own computer. */
@@ -125,11 +134,15 @@ export interface CoordinatorComputersWire {
     away?: true;
     home: string | null;
     projects: { id: string; name: string; root: string }[];
-  }[];
+  })[];
 }
 
 /** How a coordinator runs: the person's, from its page. */
 export interface InboxCoordinatorSettings {
+  /** Selected launch kinds on particular computers. Absent follows all ready workers. An empty list opts out. */
+  workers?: { machine: string; agent: string }[];
+  /** This coordinator's provider choices and shared rule. Absent follows linked providers. */
+  cloud?: { providers: ("boat" | "conductor")[]; rule: string };
   /** The agent it starts new threads with (an agent host id such as `claude-code`); null: the Inbox's own choice. */
   starts_with: string | null;
   /** Every project, or these project ids. */
@@ -140,6 +153,9 @@ export interface InboxCoordinatorSettings {
   linked?: CoordinatorLinkedProject[];
 }
 
+/** Only the editable answers travel with a draft or first goal. The saved values live on the coordinator itself. */
+export type CoordinatorWelcome = Pick<InboxCoordinatorSettings, "workers" | "cloud"> & { instructions?: string | null };
+
 /** `flagged`: an older build's, still in the log. */
 export type InboxCoordinatorActivityKind = "started" | "adopted" | "released" | "done" | "status" | "flagged" | "told" | "woke" | "summary" | "note" | "stopped" | "restarted" | "closed" | "switched" | "passed_up" | "answered" | "planned";
 
@@ -149,6 +165,8 @@ export interface InboxCoordinatorActivity {
   thread_id: string | null;
   text: string;
   at: string;
+  /** Another agent of the person's did it on the coordinator (`--of`), by name. Absent: the coordinator itself. */
+  by?: string;
 }
 
 /** A request in the coordinator chat. Several requests can point to one message. */
@@ -217,6 +235,8 @@ export interface InboxCoordinator {
   instructions?: { text: string; at: string } | null;
   /** Absent: `COORDINATOR_DEFAULT_SETTINGS`. */
   settings?: InboxCoordinatorSettings;
+  /** Once per coordinator, across windows, sessions and machines. Absent on older coordinators. */
+  welcome?: "pending" | "done";
   /** Newest last. */
   activity?: InboxCoordinatorActivity[];
   /** The thread the coordinator last pointed the person at, and when: an open screen shows it while it is fresh. */
@@ -232,11 +252,17 @@ export interface InboxCoordinator {
   pass?: { started_at: string; threads: number; ended_at: string | null; last_ended_at?: string | null } | null;
   /**
    * On `GET /api/inbox/coordinators` only (never stored): the held threads whose agent is stopped now (the launch
-   * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
+   * engine's run line), so the list never draws one as working now. Absent from an older Inbox: none read as stopped.
    */
   stopped_threads?: string[];
   /** As `stopped_threads`: the held threads whose agent failed now (its start, its clone, its last turn, or its CLI is gone). */
   failed_threads?: string[];
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): the held threads that are stuck now, each with why (null: no
+   * words for it), as the commands and the notices read them (coordinator-stuck.ts). The list's Stuck is these and no
+   * others. Absent from an older Inbox: `failed_threads` then.
+   */
+  stuck_threads?: Record<string, string | null>;
   /**
    * On `GET /api/inbox/coordinators` only (never stored): its own session is not running and urgent news waits for it
    * that the Inbox could not wake it for (coordinator-wake.ts). Absent: running, or nothing needs it, or an older Inbox.

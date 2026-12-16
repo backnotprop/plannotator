@@ -21,11 +21,12 @@
  */
 
 import type { ChildInput } from "./child-input";
+import type { CloudFacts } from "./inbox-cloud-facts";
 import type { LaunchBoat } from "./inbox-launch-boat";
 import type { RunStepFeeds } from "./inbox-run-steps-feed";
 import { join } from "node:path";
 import type { INBOX_ORCA_HOST } from "@plannotator/core/inbox-launch-choice";
-import type { INBOX_T3_HOST, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
+import type { INBOX_T3_HOST, InboxCloudFacts, InboxLaunchAgent, InboxLaunchError, InboxLaunchHeld, InboxLaunchInner, InboxLaunchNotReady, InboxLaunchRecord, InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxRunHostState } from "@plannotator/core/inbox-run-line";
 import type { InboxLaunchChoices } from "@plannotator/core/inbox-launch-choice";
 import type { resolveInboxLaunch } from "@plannotator/shared/config";
@@ -133,6 +134,8 @@ export interface LaunchTurnError {
   noted?: boolean;
   /** The turn stopped on a usage limit of the plan this computer's agent is signed in to (`InboxRun.usage_limit`). */
   limit?: boolean;
+  /** Only then may a Claude plan refusal use the bridge's delivery in place of the prompt. */
+  promptOutsideTail?: boolean;
   /**
    * The Inbox item the host handed the agent for this turn (its id), so Try again sends that one again; null when it
    * handed none Try again may send (a turn the Inbox began with its own words, a refusal or a limit that would only
@@ -238,6 +241,8 @@ export interface LaunchLive {
   taken?: number;
   /** The id of the last item it took as a turn (its connection's `delivered`), when it took one. */
   tookId?: string | null;
+  /** The delivery that began the last turn (Claude bridge), not a steer or a read. */
+  turnItem?: string;
   /** When it took that item (ms): the item kept across a restart of its process is not the new process's turn's. */
   tookAt?: number | null;
   /** When the agent last wrote anything on its stream (ms); null: nothing since its process started. Absent: the host can't tell. */
@@ -301,8 +306,12 @@ export interface LaunchHostContext {
   /** Whether a turn runs in a T3 Code thread, as T3's own state says (inbox-t3-turns.ts); null when it does not say. */
   t3BusyOf?: (thread: string) => boolean | null;
   steps?: RunStepFeeds;
+  /** Codex said how full its plan is (`account/rateLimits/updated`), on this computer's login (inbox-plan-limits.ts). */
+  codexLimits?: (params: unknown) => void;
   /** Where a launch with `boat` runs its process. Absent: no launch has it. */
   boat?: LaunchBoat;
+  /** Keeps how full an agent's conversation is (inbox-cloud-facts.ts). */
+  facts?: Pick<CloudFacts, "conversation" | "turnEnded">;
   /**
    * Whether an agent session belongs elsewhere than launch `launchId`: another launch (deleted or not) started it, or
    * its first message in this Inbox (one it wrote, or a person's that went to it) is in another thread than that
@@ -528,6 +537,8 @@ export interface LaunchHost {
   terminal(launch: InboxLaunchRecord, untrusted: boolean): string;
   /** boat is linked again: a turn an earlier Inbox left running there that could not be reached is taken up now. */
   takeUpAgain?(): void;
+  /** Its machine as last heard, for a host whose agents are in a cloud of their own (Conductor). Asks nobody. */
+  cloudMachine?(launch: InboxLaunchRecord): InboxCloudFacts["machine"] | null;
   /** That command never reached Terminal (osascript failed): undo what `terminal` did for it. */
   terminalFailed?(launch: InboxLaunchRecord, command: string): void;
   /**

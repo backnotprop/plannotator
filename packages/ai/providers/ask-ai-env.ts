@@ -53,6 +53,37 @@ export function askAiChildEnv(
 }
 
 /**
+ * What Antigravity sets for the commands its agent runs: the enclosing
+ * session's language server, its token and its conversation. A review job's
+ * `agy` started from inside such a session must not inherit them, or it talks
+ * to the parent's language server. Only these names go; any other
+ * `ANTIGRAVITY_*` the person set stays.
+ */
+export const ANTIGRAVITY_CHILD_ENV_VARS: readonly string[] = [
+	"ANTIGRAVITY_AGENT",
+	"ANTIGRAVITY_AGENTAPI_EXE",
+	"ANTIGRAVITY_APP_DATA_DIR",
+	"ANTIGRAVITY_CONVERSATION_ID",
+	"ANTIGRAVITY_CSRF_TOKEN",
+	"ANTIGRAVITY_LS_ADDRESS",
+	"ANTIGRAVITY_LS_VERSION",
+	"ANTIGRAVITY_PROJECT_ID",
+	"ANTIGRAVITY_SOURCE_METADATA",
+	"ANTIGRAVITY_TRAJECTORY_ID",
+];
+
+/** A copy of `env` without `ANTIGRAVITY_CHILD_ENV_VARS`, for a child `agy`. */
+export function withoutAntigravityEnv(
+	env: Readonly<Record<string, string | undefined>> = process.env,
+): Record<string, string | undefined> {
+	const out: Record<string, string | undefined> = {};
+	for (const [k, v] of Object.entries(env)) {
+		if (!ANTIGRAVITY_CHILD_ENV_VARS.includes(k)) out[k] = v;
+	}
+	return out;
+}
+
+/**
  * Run `start` with `ASK_AI_CHILD_SWITCHES` set on process.env, and put
  * process.env back before returning. Only for a spawn API that takes no env
  * and copies process.env synchronously inside the call: the OpenCode SDK's
