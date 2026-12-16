@@ -64,7 +64,10 @@ async function run(size: string) {
   const htmlContent = await Bun.file("apps/inbox/dist/index.html").text();
   markTourDecided(dataDir);
   const seeded = Date.now();
-  const shape = process.env.BENCH_SMALL ? { threads: 300, messages: 2000, projects: 8, textBytes: 4 * 1024 * 1024 } : WORST_CASE;
+  // BENCH_THREADS=50: an ordinary Inbox (plus the harbor threads below), to check a change does not slow a small one.
+  const threads = Number(process.env.BENCH_THREADS || 0);
+  const shape = threads > 0 ? { threads, messages: threads * 8, projects: Math.max(2, Math.round(threads / 25)), textBytes: threads * 16 * 1024 }
+    : process.env.BENCH_SMALL ? { threads: 300, messages: 2000, projects: 8, textBytes: 4 * 1024 * 1024 } : WORST_CASE;
   const { store } = seedInboxSearchWorld(dataDir, shape);
   const root = join(dataDir, "harbor");
   mkdirSync(root, { recursive: true });
@@ -136,8 +139,8 @@ if (import.meta.main) {
           windowsHide: true, stdout: "inherit", stderr: "inherit",
           env: {
             HOME: home, PLANNOTATOR_TEST_SANDBOX: home, PATH: "/usr/bin:/bin", BENCH_NODE: node, PLANNOTATOR_DATA_DIR: join(home, "data"),
-            PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, BENCH_LONG: process.env.BENCH_LONG ?? "", BENCH_SMALL: process.env.BENCH_SMALL ?? "",
-            BENCH_CPU: process.env.BENCH_CPU ?? "", BENCH_PROFILE: process.env.BENCH_PROFILE ?? "", BENCH_CONTEXTS: process.env.BENCH_CONTEXTS ?? "",
+            PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, BENCH_LONG: process.env.BENCH_LONG ?? "", BENCH_SMALL: process.env.BENCH_SMALL ?? "", BENCH_THREADS: process.env.BENCH_THREADS ?? "", BENCH_FRAMES: process.env.BENCH_FRAMES ?? "",
+            BENCH_CPU: process.env.BENCH_CPU ?? "", BENCH_NET: process.env.BENCH_NET ?? "", BENCH_PROFILE: process.env.BENCH_PROFILE ?? "", BENCH_CONTEXTS: process.env.BENCH_CONTEXTS ?? "",
             PLANNOTATOR_INBOX_CONNECT: "0", PLANNOTATOR_INBOX_TAILSCALE: "0", PLANNOTATOR_INBOX_PHONES: "0",
             PLANNOTATOR_UPDATE_CHECK: "0", PLANNOTATOR_INBOX_NOTES: "0", NO_ANON_PING: "1",
             PLANNOTATOR_RELAY_URL: "http://127.0.0.1:9", PLAYWRIGHT_BROWSERS_PATH: process.env.PLAYWRIGHT_BROWSERS_PATH,

@@ -32,7 +32,7 @@
  *                                   the URL
  *   plannotator inbox link …        link this Inbox with another machine's,
  *   plannotator inbox unlink …      or remove the link (inbox-link-command.ts)
- *   plannotator inbox projects …    list, combine and undo (inbox-projects-command.ts)
+ *   plannotator inbox projects …    list, show, rename, archive, combine, delete … (inbox-projects-command.ts)
  *   plannotator inbox icon set …    hand an animated icon back ("Animate it"; inbox-icon-command.ts)
  *
  * The status, stop and restart commands follow rmohta's port
@@ -107,7 +107,7 @@ import { INBOX_CONNECTION_USAGE, runInboxConnectionCommand, stdinLines } from ".
 import { runInboxProjectsCommand } from "./inbox-projects-command";
 import { writeWholeToStdout } from "./write-whole-stdout";
 import { inboxStartTrace } from "./inbox-start-trace";
-import { inboxPairedRouteFetch } from "./inbox-call-command";
+import { inboxCallerOf, inboxPairedRouteFetch } from "./inbox-call-command";
 import { loadEmbeddedSemDiff } from "./sem-diff";
 import { runInboxReviewCommand } from "./inbox-review-command";
 import { detachedInboxArgv } from "./inbox-own-scope";
@@ -975,7 +975,16 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   const fetchRoute = pairedRoute ? { fetchRoute: pairedRoute } : {};
 
   if (args[0] === "projects") {
-    process.exit(await runInboxProjectsCommand(args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
+    // A change names the agent that made it: this shell's session (or --session); through the door, the pairing's agent.
+    const caller = (session: string | null) => {
+      if (pairedRoute) return { ok: true as const, by: null };
+      const found = inboxCallerOf(session, process.env);
+      if (!found.ok) return found;
+      // A shell that names no session is allowed, and recorded as a shell on this computer.
+      const by = found.caller ? Object.fromEntries(Object.entries({ host: found.caller.host, session: found.caller.session, name: found.caller.name }).filter((entry): entry is [string, string] => typeof entry[1] === "string")) : { name: "shell" };
+      return { ok: true as const, by };
+    };
+    process.exit(await runInboxProjectsCommand(args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), caller, ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
   }
 
   if (args[0] === "rows") {
