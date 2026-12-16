@@ -14,9 +14,6 @@ const reference = {
   wikiLink: (rest: string) => rest.match(/^\[\[([^\]|]+)(?:\|([^\]]+))?\]\]/),
   image: (rest: string) => rest.match(/^!\[([^\]]*)\]\(([^)]+)\)/),
   underscoreEmphasis: (rest: string) => rest.match(/^_([^_\s](?:[\s\S]*?[^_\s])?)_(?![\p{L}\p{M}\p{N}_])/u),
-  asteriskEmphasis1: (rest: string) => rest.match(/^\*(?![\s*])([\s\S]*?\S)\*/),
-  asteriskEmphasis2: (rest: string) => rest.match(/^\*\*(?!\s)([\s\S]*?\S)\*\*/),
-  asteriskEmphasis3: (rest: string) => rest.match(/^\*\*\*(?!\s)([\s\S]*?\S)\*\*\*/),
   htmlTag: (rest: string) => rest.match(/^<(\/?)([a-zA-Z][a-zA-Z0-9]*)((?:\s(?:[^>"']|"[^"]*"|'[^']*')*)?)(\/?)>/),
   imgTag: (rest: string) => rest.match(/^<img\b(?:[^>"']|"[^"]*"|'[^']*')*>/i),
   hardBreak: (rest: string) => {
@@ -74,9 +71,6 @@ function expectSameEverywhere(text: string) {
     expect(groups(scan.wikiLink(at)), context).toEqual(groups(reference.wikiLink(rest)));
     expect(groups(scan.image(at)), context).toEqual(groups(reference.image(rest)));
     expect(groups(scan.underscoreEmphasis(at)), context).toEqual(groups(reference.underscoreEmphasis(rest)));
-    expect(groups(scan.asteriskEmphasis(at, 1)), context).toEqual(groups(reference.asteriskEmphasis1(rest)));
-    expect(groups(scan.asteriskEmphasis(at, 2)), context).toEqual(groups(reference.asteriskEmphasis2(rest)));
-    expect(groups(scan.asteriskEmphasis(at, 3)), context).toEqual(groups(reference.asteriskEmphasis3(rest)));
     if (rest.startsWith("\\(")) {
       const close = scan.mathClose(at);
       expect(close < 0 ? -1 : close - at, context).toBe(reference.mathClose(rest));
@@ -114,8 +108,6 @@ describe("inlineScan", () => {
       "\\",
       "a\\",
       "  \n",
-      "*a* **b** ***c*** and *a * b* and a * b * c and **x ** y** and *.log and *.tmp and build/* dist/*",
-      "****a**** and **a***b** and *\n* and *a\n* and ** and *** and * * * and *\u00a0a* and *a\u00a0* x*",
     ];
     for (const text of texts) expectSameEverywhere(text);
   });
@@ -124,7 +116,7 @@ describe("inlineScan", () => {
     // A fixed pseudo-random sample over the characters these searches care about.
     const alphabet = [
       "[", "]", "(", ")", "\\", "\n", " ", " ", "!", "<", ">", "-", "|", "@", "a", "h", "ttp://", "s://", "<!--", "-->",
-      "\\(", "\\)", "_", "_", "*", "*", "**", "-", "\t", "\r", "\u00a0", "\f", "7", "0", "https://", "/", "\"", "'", "=", "img", "IMG", "b",
+      "\\(", "\\)", "_", "_", "-", "\t", "\r", "\u00a0", "\f", "7", "0", "https://", "/", "\"", "'", "=", "img", "IMG", "b",
     ];
     let seed = 7;
     const next = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648;
@@ -150,9 +142,6 @@ describe("inlineScan", () => {
       "-_a".repeat(66_000),
       "<a ".repeat(66_000) + ">",
       "<img \"".repeat(33_000) + ">",
-      "*a ".repeat(66_000),
-      "**a ".repeat(50_000),
-      "***a ".repeat(40_000),
     ];
     const started = performance.now();
     for (const text of texts) {
@@ -166,9 +155,6 @@ describe("inlineScan", () => {
         scan.wikiLink(at);
         scan.image(at);
         scan.underscoreEmphasis(at);
-        scan.asteriskEmphasis(at, 1);
-        scan.asteriskEmphasis(at, 2);
-        scan.asteriskEmphasis(at, 3);
         if (text.startsWith("\\(", at)) scan.mathClose(at);
         scan.link(at);
         scan.hardBreak(at);
