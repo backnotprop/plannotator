@@ -78,18 +78,24 @@ afterAll(() => {
   rmSync(root, { recursive: true, force: true });
 });
 
-test("becoming a coordinator brings them once, without the marking words; again only once its context starts fresh", async () => {
+test("becoming a coordinator brings them and its setup page once, without the marking words; again only once its context starts fresh", async () => {
   say(chat, "Ship the importer.");
-  const first = await wakes(COORD, "2026-12-16T08:00:00.000Z");
+  const started = new Date(Date.now() - 3_600_000).toISOString();
+  const first = await wakes(COORD, started);
   expect(first).toContain("as their coordinator. Follow them while you coordinate.]\\nA coordinator never codes");
   expect(first).not.toContain("Only for coordinators");
+  // Its setup page in words came with them, once.
+  expect(first.split("Their ids and folders").length - 1).toBe(1);
   say(chat, "And the exporter.");
-  const later = await wakes(COORD, "2026-12-16T08:00:00.000Z");
+  const later = await wakes(COORD, started);
   expect(later).toContain("[Threads you coordinate now:");
   expect(later).not.toContain("never codes");
+  expect(later).not.toContain("Their ids and folders");
   // A compaction: its next poll says its context started again.
   say(chat, "Status?");
-  expect(await wakes(COORD, "2026-12-16T11:00:00.000Z")).toContain("A coordinator never codes");
+  const fresh = await wakes(COORD, new Date(Date.now() + 1000).toISOString());
+  expect(fresh).toContain("A coordinator never codes");
+  expect(fresh).toContain("Their ids and folders");
 });
 
 test("no other session gets them: not an ordinary one, nor one the coordinator works with, nor its subagent, in a wake, a tool result or after a change", async () => {
