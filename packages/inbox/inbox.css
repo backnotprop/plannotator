@@ -3365,7 +3365,9 @@ pre code.pn-code[data-keep-layout] {
 .pn-inbox .ib-ccard .ib-ta { flex: 1; min-width: 0; margin: 0; min-height: 34px; max-height: 160px; border: 0; border-radius: 8px; background: transparent; padding: 7px 8px; }
 .pn-inbox .ib-ccard .ib-ta:focus, .pn-inbox .ib-ccard .ib-ta:focus-visible { border: 0; box-shadow: none; }
 .pn-inbox .ib-ccard .ib-btn { flex: none; height: 34px; border-radius: 8px; }
-.pn-inbox .ib-ccard .ib-cbtn { gap: 6px; padding: 0 10px; border-color: transparent; background: transparent; color: var(--muted-foreground); }
+/* Mark up is its pencil alone, named for screen readers and in its tooltip (the person, 2026-12-16: "We don't need the
+   words mark up there. The pencil icon works best."): a square the paperclip's size. */
+.pn-inbox .ib-ccard .ib-cbtn { width: 34px; padding: 0; justify-content: center; border-color: transparent; background: transparent; color: var(--muted-foreground); }
 .pn-inbox .ib-ccard .ib-cbtn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-ccard .ib-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-ccard .ib-csave { padding: 0 12px; }
@@ -3530,7 +3532,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .pn-inbox .ib-vhead .ib-viewseg .ib-seg-o { padding-inline: 7px; }
   .ib-vhead [data-approval-decision] .md\:inline { display: none; }
   .ib-vidstage, .ib-imgcompose, .ib-docscroll { padding-inline: 10px; }
-  .ib-imgcompose .ib-ccard .ib-cbtn-l { display: none; }
   .pn-inbox .ib-imgcompose .ib-ccard .ib-btn { padding-inline: 7px; }
   .ib-vidcompose .ib-ccard { flex-wrap: wrap; }
   .pn-inbox .ib-vidcompose .ib-ccard .ib-crowfield { flex-basis: 100%; order: -1; }
@@ -4426,7 +4427,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .pn-inbox .ib-ccard .ib-btn { height: 44px; min-width: 44px; justify-content: center; }
   .pn-inbox .ib-ccard .ib-cbtn { width: 44px; padding: 0; }
   .pn-inbox .ib-imgcompose .ib-ccard .ib-cclip { width: 44px; height: 44px; }
-  .ib-ccard .ib-cbtn-l { display: none; }
   .ib-ccard .ib-markup, .pn-inbox .ib-kept .ib-kept-img { width: 44px; height: 44px; }
   .pn-inbox .ib-kept.ib-kept-wide .ib-kept-img { width: 56px; }
   /* the drawing's ×: an 18 px mark, a 44 px target */
@@ -9598,7 +9598,6 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 .pn-inbox .ib-fcomp .ib-ccard > .ib-ta { grid-area: field; width: 100%; min-width: 0; box-sizing: border-box; min-height: 52px; max-height: 30vh; padding: 12px 6px 6px; border: 0; background: transparent; box-shadow: none; resize: none; font-size: var(--ib-fs-14, 14px); line-height: 1.5; outline: none; field-sizing: content; }
 .ib-fcomp .ib-ccard > .ib-tipwrap:has(> .ib-cbtn) { grid-area: tools; }
 .pn-inbox .ib-fcomp .ib-ccard .ib-cbtn { height: 30px; width: 30px; margin: 0; padding: 0; justify-content: center; border: 0; background: none; color: var(--muted-foreground); }
-.pn-inbox .ib-fcomp .ib-cbtn-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ib-fcomp-cend { grid-area: end; display: inline-flex; align-items: center; }
 /* The comment button (the same as the comment card's, comment-card.css): the solid primary, squarer than Send's pill
    (8 px, 12 px on a phone), "Comment" and no icon. Empty, only its fill lightens (65% of the primary on the card). */
