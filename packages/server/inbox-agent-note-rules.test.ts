@@ -83,7 +83,7 @@ describe("the block", () => {
       expect(inboxNoteBodyWith(null)).toBe(INBOX_NOTE_BODY);
     }
     // v14's hash (pinned in inbox-agent-notes-refresh.test.ts too): a note with no rules is today's block.
-    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("f454e92ba4026308d5e3d308d545b3b68f46cc0558a412b0c910050d164e00f3");
+    expect(sha(inboxNoteBlockWith(inboxNoteRules("codex", {})))).toBe("4b449d8dfb43d1a2d27f190b22f95cc5f4a7839c4e160b554144387986ef3278");
     mkdirSync(file(".codex"), { recursive: true });
     expect(addInboxNote("codex", dataDir, e, undefined, { config: {} }).ok).toBe(true);
     expect(read(CODEX_FILE())).toBe(`${INBOX_NOTE_BLOCK}\n`);

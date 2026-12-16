@@ -753,13 +753,13 @@ export const INBOX_SCENARIO_TABLE_RULE =
  * file) holds the same words; tests/inbox-guidance-parity.test.ts keeps the two equal.
  */
 export const INBOX_SCREEN_RULE =
-  "Asking about a screen or interaction? Put screenshots or mocks inside `:::question`. Replacing what's there? For each place repeat `Where: location`, `Before: ![Old](path)` and `After: ![New](path)` on separate lines, not a stack of `Shows:` pictures. For picture choices show today once, as `Shows: ![Today](path)` or, when keeping it is an option, as its own choice, never both; then `- [ ] Label — ![Result](path) what changes`. Nothing there yet? Leave Today out."
+  "Asking about a screen or interaction? Put screenshots or mocks inside `:::question`. Choosing a look (a redesign against today's counts)? One picture per choice, `- [ ] A · Label — ![Label](path) what changes`, today as its own choice when keeping it is an option, else at most once as `Shows: ![Today](path)`. Nothing there yet? Leave Today out. Use `Where:` / `Before:` / `After:` only for one small change whose choices are just yes or no: per changed place `Where: location` in words, then `Before: ![Old](path)` and `After: ![New](path)`, not a stack of `Shows:` pictures."
 
 /**
  * The same rule in one line, for the session reminder and the note in an agent's instructions file.
  */
 export const INBOX_SCREEN_REMINDER_RULE =
-  'About a screen? Put its pictures in the block: Today (if any) and one per choice, or Where/Before/After per changed place.'
+  'About a screen? Put its pictures in the block: one per choice and Today at most once; Where/Before/After only for one small yes-or-no change.'
 
 export const INBOX_PICTURES_RULE =
   'Pictures go in the body where you write about them, `![alt](/abs/path.png)`, never only in `attachments`; do not also attach one the body shows. Sound and video files written the same way play in place. When the person picks between looks (designs, variants, today\'s screen against a redesign), write about the options inside the question, not above it: each option is a picture choice, `- [ ] A · Label — ![alt](path) what it means`, its own picture inside it and what you would say about it as its description; a choice with nothing to show (both, none yet) stays plain text. Above the question, one or two sentences at most; the label comes back. A mock that ends on a screen the product already has shows a real screenshot of that screen.'
