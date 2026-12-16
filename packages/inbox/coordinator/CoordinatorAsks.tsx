@@ -103,9 +103,6 @@ export function CoordinatorAsks({ coordinator, asks, threads, links, onJump }: P
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   const [onlyStuck, setOnlyStuck] = useState(false);
-  const [query, setQuery] = useState('');
-  const [pictures, setPictures] = useState(false);
-  const [doneOnly, setDoneOnly] = useState(false);
   // A message id is `msg_<ulid>`: its order is the order the messages were written. Requests of one message keep log order.
   const listed = useMemo(() => {
     const done = (ask: InboxCoordinatorAsk) => Number(ask.state === 'complete');
@@ -113,10 +110,7 @@ export function CoordinatorAsks({ coordinator, asks, threads, links, onJump }: P
   }, [asks]);
   const activity = useMemo(() => new Map(asks.map(ask => [ask.key, workerActivity(ask, threads)])), [asks, threads]);
   const stuck = useMemo(() => listed.filter(ask => activity.get(ask.key)?.stuck), [listed, activity]);
-  const filtered = useMemo(() => {
-    const term = query.trim().toLowerCase();
-    return (onlyStuck ? stuck : listed).filter(a => (!pictures || a.result?.media.length) && (!doneOnly || a.state === 'complete') && a.name.toLowerCase().includes(term));
-  }, [onlyStuck, stuck, listed, doneOnly, pictures, query]);
+  const shown = onlyStuck ? stuck : listed;
   // The same function for every row and draw, so a change of one ask draws that row alone.
   const jump = useRef(onJump);
   useEffect(() => { jump.current = onJump; }, [onJump]);
@@ -137,24 +131,17 @@ export function CoordinatorAsks({ coordinator, asks, threads, links, onJump }: P
         {(onlyStuck || stuck.length > 0) && (
           <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={onlyStuck} data-co-stuck-asks=""
             aria-label={`All workers stuck, ${plural(stuck.length, 'goal')}`}
-            onClick={() => { setDoneOnly(false); setOnlyStuck(!onlyStuck); setOpen(true); }}>
+            onClick={() => { setOnlyStuck(!onlyStuck); setOpen(true); }}>
             All workers stuck <span className="ib-co-n">{stuck.length}</span>
           </button>
         )}
       </h3>
-      {open && (asks.length > 10 || query || doneOnly || pictures) && <div className="ib-goal-find">
-        <input type="search" aria-label="Find goals" placeholder="Find goals" value={query} onChange={e => setQuery(e.target.value)} />
-        <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={doneOnly}
-          onClick={() => { setOnlyStuck(false); setDoneOnly(!doneOnly); }}>Done</button>
-        {(pictures || asks.some(ask => ask.result?.media.length)) && <button type="button" className="ib-co-btn ib-co-quiet" aria-pressed={pictures}
-          onClick={() => setPictures(!pictures)}>Pictures</button>}
-      </div>}
-      {open && !filtered.length && <p className="ib-co-empty">{onlyStuck && !stuck.length ? 'No goals have all workers stuck.' : 'No matching goals.'}</p>}
+      {open && !shown.length && <p className="ib-co-empty">No goals have all workers stuck.</p>}
       {/* The window's tooltips close as the pointer leaves the row; these stay while it is on them, so long details scroll. */}
       <TooltipProvider delayDuration={TIP_DELAY_MS} skipDelayDuration={TOOLTIP_SKIP_DELAY_MS}>
         {open && (
           <ul>
-            <VisibleRows items={filtered} idOf={keyOf} listed={links.asksListed}>
+            <VisibleRows items={shown} idOf={keyOf} listed={links.asksListed}>
               {(ask, place) => <AskRow coordinator={coordinator} ask={ask} activity={activity.get(ask.key) ?? null} threads={threads} links={links} selected={selected?.key === ask.key} onPress={press} place={place} />}
             </VisibleRows>
           </ul>
