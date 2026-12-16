@@ -34,6 +34,7 @@ import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { cutInHeadRow } from './head-row';
+import { schemeShown } from './shot-settle';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -132,7 +133,7 @@ async function shot(name: string): Promise<void> {
     });
     for (const scheme of ['light', 'dark'] as const) {
       await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-      await page.waitForTimeout(300);
+      await schemeShown(page, scheme);
       await page.screenshot({ path: join(proofDir, `${name}-${width}-${scheme}.png`) });
     }
   }

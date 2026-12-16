@@ -73,6 +73,7 @@ import { NO_BROWSER } from '../helpers/no-browser';
 import { COLLIDING_PATHS_DIFF } from '../helpers/colliding-paths-diff';
 import { expectNoBlankFiles } from './on-screen-files';
 import { diffRowBox } from './diff-row-box';
+import { schemeShown, transitionsDone } from './shot-settle';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
 import { startFakeAvatars, type FakeAvatars } from '../helpers/fake-avatars';
@@ -382,7 +383,7 @@ async function shot(page: Page, name: string, schemes: readonly ('light' | 'dark
   await noAgentsDialog(page);
   for (const scheme of schemes) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-    await page.waitForTimeout(400);
+    await schemeShown(page, scheme);
     await page.screenshot({ path: join(proofDir, `${name}-${scheme}.png`) });
   }
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
@@ -393,7 +394,7 @@ async function widthShots(page: Page, name: string, widths: readonly number[] = 
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   for (const width of widths) {
     await page.setViewportSize({ width, height: 900 });
-    await page.waitForTimeout(400);
+    await transitionsDone(page);
     await page.screenshot({ path: join(proofDir, `${name}-${width}-dark.png`) });
   }
   await page.setViewportSize({ width: 1440, height: 900 });
@@ -921,10 +922,10 @@ test("compact rows (approval inbox-reviews-compact-list): one 30px line each, th
       });
     });
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await page.waitForTimeout(400);
+  await schemeShown(page, 'dark');
   await proof('compact-01-selected-dark.png');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await page.waitForTimeout(400);
+  await schemeShown(page, 'light');
   await proof('compact-02-selected-light.png');
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
   const unfold = list.locator(`[data-reviews-stack-toggle="${STACK_ID}"]`);
@@ -954,7 +955,7 @@ test("compact rows (approval inbox-reviews-compact-list): one 30px line each, th
   expect(await treeReach()).toEqual([4, 4, 4, 4]);
   expect(await list.locator(`[data-reviews-stack="${STACK_ID}"]`).evaluate((block) => Math.round(block.querySelector('[data-reviews-layer]')!.getBoundingClientRect().top - block.querySelector('[data-reviews-row]')!.getBoundingClientRect().bottom))).toBe(0);
   await page.mouse.move(0, 0);
-  await page.waitForTimeout(400);
+  await transitionsDone(page);
   await proof('compact-03-stack-unfolded-dark.png');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
   // A layer's row opens that layer's diff; back from it, that layer's row is the open one, its stack's page beside.
@@ -1041,10 +1042,10 @@ test("compact rows (approval inbox-reviews-compact-list): one 30px line each, th
   expect(block).toEqual({ dividers: ['0px', '0px', '0px', '0px', '1px'], gaps: [0, 0, 0, 0], fromMark: true, runsOn: true });
   await page.mouse.move(0, 0);
   await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
-  await page.waitForTimeout(400);
+  await schemeShown(page, 'dark');
   await proof('compact-07-phone-stack-block-dark.png');
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
-  await page.waitForTimeout(400);
+  await schemeShown(page, 'light');
   await proof('compact-07-phone-stack-block-light.png');
   // A phone's group labels stay at the top while their rows scroll under them, on the list's own ground.
   await page.setViewportSize({ width: 390, height: 420 });
@@ -1171,7 +1172,7 @@ test('compact rows: one row with every mark at once in the narrowest list, and a
     });
     expect(fit).toEqual({ column: 380, height: 30, inside: true });
     await page.mouse.move(0, 0);
-    await page.waitForTimeout(400);
+    await transitionsDone(page);
     await page.screenshot({ path: join(proofDir, 'compact-06-every-mark-dark.png') });
     // The tooltip: the full title only while the line cuts it, on the title, never on the row's button (a screen
     // reader would say the title again after the row's name).
@@ -3100,7 +3101,7 @@ test("Post to GitHub (the owner's answer C): the choice beside the decision, a t
       await expect(p.locator('[data-review-posts="github"]')).toBeVisible();
       for (const scheme of ['light', 'dark'] as const) {
         await p.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
-        await p.waitForTimeout(400);
+        await schemeShown(p, scheme);
         await p.screenshot({ path: join(proofDir, `phone-10-ending-choice-${scheme}.png`) });
       }
     } finally {
@@ -3216,7 +3217,7 @@ test("Whole file chosen in code review draws whole files on the PR page too; the
     await expect(whole).toHaveAttribute('aria-checked', 'true');
     // Hide whitespace needs the local repository: not offered here.
     await expect(popup.getByRole('switch', { name: 'Hide whitespace' })).toHaveCount(0);
-    await page.waitForTimeout(300);
+    await transitionsDone(page);
     await page.screenshot({ path: join(parityDir, 'b0-01-whole-file-light.png') });
     await whole.click();
     await expect(whole).toHaveAttribute('aria-checked', 'false');
@@ -3225,7 +3226,7 @@ test("Whole file chosen in code review draws whole files on the PR page too; the
     await expect(shell.locator('[data-column-number="20"]')).toHaveCount(0);
     await gear.click();
     await expect(popup).toHaveCount(0);
-    await page.waitForTimeout(300);
+    await transitionsDone(page);
     await page.screenshot({ path: join(parityDir, 'b0-02-diffs-light.png') });
     // Kept where code review reads it: its cookie at once, config.json a moment later.
     expect((await context.cookies(world.url)).find((cookie) => cookie.name === 'plannotator-diff-expand-unchanged')?.value).toBe('false');
@@ -3491,7 +3492,7 @@ test("A guided review of a PR's own diff posts its comment inline, and what post
   await expect(page.locator('[data-review-posted], [data-pull-review-posted]').first()).toContainText('on GitHub');
   await shot(page, 'post-inline-posted');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(600);
+  await transitionsDone(page);
   await shot(page, 'post-inline-posted-390');
   await page.setViewportSize({ width: 1440, height: 900 });
   const sent = readFileSync(join(world.forge, 'gh-posts.jsonl'), 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l) as { body: string; comments?: unknown[] });
@@ -4135,7 +4136,7 @@ test('New review, a walkthrough: the words are the ask, its thread is named from
   await expect(page.getByText(/^\+0/)).toHaveCount(0);
   await shot(page, 'w-pane-files');
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(600);
+  await transitionsDone(page);
   await shot(page, 'w-pane-phone');
   await page.setViewportSize({ width: 1440, height: 900 });
   await page.goto('about:blank');
