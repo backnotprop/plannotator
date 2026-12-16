@@ -549,7 +549,9 @@ test("the tools started before their agent's pid file is written still find thei
   mkdirSync(proc, { recursive: true });
   expect(Bun.spawnSync(["mkfifo", join(proc, "chan")]).exitCode).toBe(0);
   writeFileSync(join(home, "mcp.sh"), SCRIPT);
-  const heard = Bun.spawn(["head", "-n", "1", join(proc, "chan")], { stdout: "pipe" });
+  // Held open, as a machine's runner holds it, and read to the call's last line: with nobody reading, the script's
+  // subshell waits for a reader forever, also after this test.
+  const heard = Bun.spawn(["sh", "-c", 'exec 3<> "$1"; exec head -n 2 <&3', "_", join(proc, "chan")], { stdout: "pipe" });
   const script = Bun.spawn(["sh", join(home, "mcp.sh"), home], { stdin: "pipe", stderr: "ignore" });
   cleanup.push(() => (script.kill(), heard.kill()));
   script.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" })}\n`);
@@ -557,5 +559,7 @@ test("the tools started before their agent's pid file is written still find thei
   await Bun.sleep(700);
   // This test is its ancestor, as the runner on a machine is.
   writeFileSync(join(proc, "pid"), `${script.pid} ${process.pid}\n`);
-  expect(await new Response(heard.stdout).text()).toContain("PLNB");
+  expect(await new Response(heard.stdout).text()).toMatch(/PLNB \w+ 0 .*\n.*PLNB \w+ \. 1\n/);
+  script.stdin.end();
+  expect(await script.exited).toBe(0);
 }, 20_000);

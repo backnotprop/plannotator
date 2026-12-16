@@ -125,7 +125,7 @@ export function createInboxCompose(options: {
   farReplies?: () => Promise<InboxReplyDraftRow[]>;
   /** Where live sessions live, as this computer's Rex last confirmed (inbox-rex.ts): one line each. Absent: none. */
   places?: (sessions: string[]) => ReadonlyMap<string, string>;
-  /** New message's Ship it (`ship_it: true`, inbox-ship-it.ts): the instruction rides the first message; this sets the record. */
+  /** New message's `/ship` (`ship_it: true`, inbox-ship-it.ts): the instruction rides the first message; this sets the record. */
   shipIt?: { started: (first: InboxMessage) => void };
   /** A new thread's first message was just written (not a replay), before its agent starts: inbox.ts's `/create-routine` grant. */
   onSent?: (req: Request, body: Record<string, unknown>, message: InboxMessage) => void;
@@ -230,9 +230,9 @@ export function createInboxCompose(options: {
     }
     const uploads = body.uploads === undefined || body.uploads === null ? [] : body.uploads;
     if (!Array.isArray(uploads)) throw new InboxError("validation_error", "uploads: a list of upload ids.", { field: "uploads" });
-    // New message's Ship it: the agent reads the instruction after the person's words (inbox-ship-it.ts).
+    // New message's `/ship`: the agent reads the instruction after the person's words, if any (inbox-ship-it.ts).
     const shipIt = body.ship_it === true && !!options.shipIt && typeof body.body === "string";
-    if (shipIt) body = { ...body, body: `${body.body as string}\n\n${SHIP_IT_INSTRUCTION}` };
+    if (shipIt) body = { ...body, body: (body.body as string).trim() ? `${body.body as string}\n\n${SHIP_IT_INSTRUCTION}` : SHIP_IT_INSTRUCTION };
     // Words or files, as a reply takes (approval "inbox-paste-attachment"): a long paste attached alone is a message.
     if (typeof body.body !== "string" || (body.body.trim() === "" && uploads.length === 0)) {
       throw new InboxError("validation_error", "body: write a message.", { field: "body" });

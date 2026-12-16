@@ -201,6 +201,7 @@ packages/inbox/thread/reconnectHang.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
 packages/inbox/thread/shipItFoot.test.tsx
+packages/inbox/thread/shipCommand.test.tsx
 packages/inbox/thread/questionsOnlyWays.test.tsx
 packages/inbox/fileCommentsUnsaved.test.ts
 packages/inbox/components/FieldVoice.test.tsx

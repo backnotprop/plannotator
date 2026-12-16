@@ -300,6 +300,19 @@ describe("run", () => {
     expect(starts).toEqual(["started"]);
   });
 
+  test("--help prints the coordinator's guide only to one, by the Inbox's record; any other agent gets the one for reading them", async () => {
+    const entry = { pid: 1, port: 1, serverSession: "srv_stand_in" } as unknown as InboxRegistryEntry;
+    const guide = async (argv: string[], answer: { status: number; json: Record<string, unknown> }) => {
+      const h = harness(answer);
+      expect(await runInboxCoordinatorCommand(argv, { ...h.deps, env: { PLANNOTATOR_SESSION_TAG: "claude-code:ses_x" }, runningInbox: async () => entry })).toBe(0);
+      return h.out.join("").split("\n")[0];
+    };
+    const no = { status: 403, json: { code: "not_a_coordinator", error: "Your session is not a coordinator's chat agent." } };
+    expect(await guide(["--help"], { status: 200, json: { text: "No instructions.", json: null } })).toBe("# The coordinator: a guide for the agent that is one");
+    expect(await guide(["--help"], no)).toBe("# Coordinators: reading them and acting on them from outside");
+    expect(await guide(["--of", "Release week", "--help"], no)).toBe("# The coordinator: a guide for the agent that is one");
+  });
+
   test("off here but on in the running Inbox (started with it on through its own env): the verb and the help go to it; it says off, or none runs: off, nothing started", async () => {
     const running = { pid: 1, port: 1, serverSession: "srv_stand_in" } as unknown as InboxRegistryEntry;
     // A stand-in for the running Inbox's route: 405 to a GET and the verb's answer while on; the plain 404 while off.
