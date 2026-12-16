@@ -492,6 +492,7 @@ export const outboxView = (entry: OutboxEntry): OutboxView => ({
 
 const FORWARD = /^\/api\/inbox\/m\/(ibx_[0-9A-HJKMNP-TV-Z]{26})\/(.+)$/;
 const SNOOZE_ROUTE = /^threads\/[^/]+\/snooze$/;
+const THREAD_DELETE_ROUTE = /^threads\/([^/]+)\/delete$/;
 const REPLY_ROUTE = /^messages\/[^/]+\/reply$/;
 /** A drawing job's id, as that machine's canvas makes it (inbox-canvas.ts). */
 const CANVAS_JOB = /^job_[a-f0-9]{32}$/;
@@ -1469,6 +1470,11 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // the answer to a second (another window, a later turn, a reload): a thread is nudged once while its computer is away.
     const nudge = body.nudge !== undefined && REPLY_ROUTE.test(route) ? gridNudgeHeld(outbox.list(machine, "pending"), String(body.idempotency_key ?? "")) : null;
     if (nudge?.held) return outboxAnswer(nudge.held, false);
+    // A thread's Delete records the thread's newest message time this Inbox knew at the press: held for a machine that
+    // is away, it keeps a thread written to since instead of erasing what came after (`deleteKeepsNewer`).
+    const deleted = THREAD_DELETE_ROUTE.exec(route)?.[1];
+    const knownNewest = deleted && body.newest_at === undefined ? peer.list?.rows.find((r) => r.thread_id === deleted)?.last_at : undefined;
+    if (typeof knownNewest === "string") body.newest_at = knownNewest;
     const named = req.headers.get("X-Plannotator-Thread")?.trim() || nudge?.thread || "";
     // Where the person was, when not at this window, said on so that machine's agent reads where they wrote it.
     const place = inboxForwardedPlace(context.sentFrom?.(req, via) ?? null);

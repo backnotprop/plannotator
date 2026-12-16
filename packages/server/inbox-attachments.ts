@@ -263,6 +263,14 @@ async function stillSameFile(real: string, opened: { dev: number; ino: number })
 }
 
 /** A request another site (or another localhost port) made: refused before anything is read. */
+/**
+ * A held Delete keeps the thread when it has a message newer than the one its sender's person had at the press
+ * (`newest_at`, recorded by the forward, inbox-machines.ts). No record (a Delete here, an older Inbox): it deletes.
+ */
+export function deleteKeepsNewer(lastAt: string | undefined, newestAt: unknown): boolean {
+  return typeof newestAt === "string" && typeof lastAt === "string" && lastAt > newestAt;
+}
+
 function crossSite(req: Request): boolean {
   const site = req.headers.get("sec-fetch-site");
   return site === "cross-site" || site === "same-site";
@@ -738,7 +746,10 @@ export function createInboxAttachmentRoutes(context: InboxAttachmentRoutesContex
       // A command's delete (`plannotator inbox threads delete`) says who did it, before the thread goes, in the log.
       const by = context.lineByOf?.(req, body);
       const thread = store.thread(deleteThread[1]!);
-      if (by && thread) process.stderr.write(`Inbox: thread ${thread.thread_id} (${thread.thread_name ?? thread.subject ?? ""}) deleted by ${JSON.stringify(by)}\n`);
+      // A Delete held for this computer while it was away (another Inbox's outbox) names the newest message time its
+      // person had: a thread written to since is kept, and shows again in their list as any thread with news does.
+      if (deleteKeepsNewer(store.threadSummary(deleteThread[1]!)?.last_at, body.newest_at)) return json({ ok: true, kept: true, store: store.diskUsage() });
+      if (by && thread)process.stderr.write(`Inbox: thread ${thread.thread_id} (${thread.thread_name ?? thread.subject ?? ""}) deleted by ${JSON.stringify(by)}\n`);
       store.deleteThread(deleteThread[1]!);
       context.onThreadsGone?.();
       return json({ ok: true, store: store.diskUsage(), ...(by ? { by } : {}) });
