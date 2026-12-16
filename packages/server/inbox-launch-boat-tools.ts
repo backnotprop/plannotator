@@ -52,6 +52,8 @@ const COMMAND_S = 50;
 const COMMAND_MS = (COMMAND_S + 10) * 1000;
 /** An answer still being made after this long is said to be on its way, so the script waits for it (`SCRIPT`). */
 const WORKING_MS = 20_000;
+/** A file to or from the machine for one call, the largest the Inbox takes: well under the script's 15 minutes. */
+const FILE_MS = 10 * 60_000;
 /**
  * What the agent hears when the Inbox did not answer its call (the script's error, plain words: no quote, percent sign
  * or backslash).
@@ -146,7 +148,8 @@ call() {
     if [ $t -lt 50 ]; then sleep 0.1; t=$((t+1)); else sleep 1; t=$((t+10)); fi
     [ $t -ge $r ] && { send "$id"; r=$((t+again)); }
     if [ -f "$ans/.working.$id" ]; then g=\${PLANNOTATOR_BOAT_WORKING:-9000}; else g=\${PLANNOTATOR_BOAT_GIVE_UP:-900}; fi
-    if [ $t -ge $g ]; then
+    # An answer that came during the last wait is taken, not given up.
+    if [ $t -ge $g ] && [ ! -f "$ans/$id" ]; then
       rm -f "$ans/.$id.b64" "$ans/.working.$id"
       out printf '{"jsonrpc":"2.0","id":%s,"error":{"code":-32001,"message":"%s"}}\\n' "$(rid "$1")" "${NO_ANSWER}"
       return 0
@@ -209,7 +212,7 @@ export interface LaunchBoatToolsOptions {
   admit?: (body: unknown) => { body: unknown } | { refused: unknown };
   log?: (line: string) => void;
   /** How long a command may take, and an answer before it is said to be under way (tests: shorter). */
-  times?: { commandMs?: number; workingMs?: number };
+  times?: { commandMs?: number; workingMs?: number; fileMs?: number };
 }
 
 /** `from` as `to` in JSON text, as inbox-launch-boat.ts swaps folders: the folder itself or a path in it, never a sibling. */
@@ -269,6 +272,14 @@ export function createLaunchBoatTools(options: LaunchBoatToolsOptions): LaunchBo
   // A request boat never answers (a connection that went dead) would hold its call, and every time it is sent again, for
   // good: it is given up and asked again.
   const timed: BoatFetch = (url, init) => calls.fetch(url, { ...init, signal: AbortSignal.timeout(options.times?.commandMs ?? COMMAND_MS) });
+  const fileMs = options.times?.fileMs ?? FILE_MS;
+  const fileTimed: BoatFetch = (url, init) => calls.fetch(url, { ...init, signal: AbortSignal.timeout(fileMs) });
+  /** The files an answer names, on their way to the machine (`options.files`, its own fetch): in their time, or an error. */
+  const inFileTime = <T>(work: Promise<T>): Promise<T> => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, fail) => (timer = setTimeout(() => fail(new Error("The files of this answer did not reach your machine in time; ask again.")), fileMs)));
+    return Promise.race([work, late]).finally(() => clearTimeout(timer));
+  };
   const run = async (machine: string, command: string, stdin?: string) => {
     for (let tries = 0; ; tries++) {
       try {
@@ -302,7 +313,7 @@ done`;
   /** A file's bytes from the machine, kept as an upload under `name`. */
   const take = async (machine: string, path: string, size: number, name: string, at: string): Promise<string> => {
     let bytes: Uint8Array;
-    if (size > FILE_INLINE) bytes = await boatMachine(machine, calls.key, calls.fetch).get(path);
+    if (size > FILE_INLINE) bytes = await boatMachine(machine, calls.key, fileTimed).get(path);
     else {
       const done = await run(machine, `base64 < ${quote(path)}`);
       if (done.exitCode !== 0) throw new InboxError("validation_error", `${path}: could not be read.`);
@@ -476,7 +487,7 @@ done`;
     );
     let text = rpcLines(await res.text());
     for (const [copy, path] of named) text = text.replaceAll(JSON.stringify(copy).slice(1, -1), JSON.stringify(path).slice(1, -1));
-    return live.toThere(options.files ? await options.files(live.place.machine, text) : text);
+    return live.toThere(options.files ? await inFileTime(options.files(live.place.machine, text)) : text);
   };
 
   const put = async (live: Live, callId: string, text: string) => {

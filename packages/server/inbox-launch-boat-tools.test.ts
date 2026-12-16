@@ -261,7 +261,7 @@ test("a question with a picture from its machine, and the person's answer back: 
  * The script alone, as its agent's process on a machine (no Codex): what the agent writes to it goes in, what it
  * answers comes out. The launch is prepared but never started, so its session is known only once `settle` says so.
  */
-async function direct(times?: { commandMs?: number; workingMs?: number }) {
+async function direct(times?: { commandMs?: number; workingMs?: number; fileMs?: number }) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "boat-tools-direct-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const [dataDir, folder] = ["data", "project"].map((name) => join(root, name)) as [string, string];
@@ -302,12 +302,13 @@ async function direct(times?: { commandMs?: number; workingMs?: number }) {
   // While `answersFail`, every write of an answer to the machine fails as a lost connection; nothing else does.
   // While `looksHang`, a look at the machine's files (a picture the body names) is never answered, as on a connection
   // that went dead: only its time limit ends it.
-  const net = { answersFail: false, looksHang: 0, commands: [] as string[] };
+  // While `downloadsHang`, a file's download from the machine starts and never comes.
+  const net = { answersFail: false, looksHang: 0, downloadsHang: false, commands: [] as string[] };
   const fetch: BoatFetch = (url, init) => {
     const body = String(init.body);
     net.commands.push(body);
-    if (net.looksHang > 0 && body.includes("readlink -f")) {
-      net.looksHang--;
+    if ((net.looksHang > 0 && body.includes("readlink -f")) || (net.downloadsHang && url.startsWith("https://files.boat.invalid") && init.method === "GET")) {
+      if (!url.startsWith("https://files.boat.invalid")) net.looksHang--;
       return new Promise((_, reject) => init.signal?.addEventListener("abort", () => reject(init.signal!.reason)));
     }
     return net.answersFail && body.includes("/.a.") ? Promise.reject(new Error("connection lost")) : boat.fetch(url, init);
@@ -659,4 +660,19 @@ test("a command on the machine that boat never answers is given up and tried aga
   expect(t.agentMessages()[0]!.inline_images ?? []).toHaveLength(1);
   // While the look hung, the machine was told that the answer is on its way.
   expect(t.net.commands.some((body) => body.includes(".working."))).toBe(true);
+}, 30_000);
+
+test("a large picture whose download from the machine never comes: the call is answered with an error in its time, not held", async () => {
+  const t = await direct({ fileMs: 800 });
+  t.settle();
+  // Over a megabyte, so it comes through boat's file address, not in a command's output.
+  writeFileSync(join(t.there, "big.png"), Buffer.concat([PNG, Buffer.alloc(1024 * 1024 + 10)]));
+  t.net.downloadsHang = true;
+  const reply = await t.answer(await t.call("send_message", { reply_to: t.first.id, body: "A large one.\n\n![big](big.png)" }));
+  expect(reply.result.isError).toBe(true);
+  expect(t.agentMessages()).toHaveLength(0);
+  // The machine works again: the same words go through.
+  t.net.downloadsHang = false;
+  expect((await t.answer(await t.call("send_message", { reply_to: t.first.id, body: "A large one.\n\n![big](big.png)" }))).result.isError).toBeFalsy();
+  expect(t.agentMessages()).toHaveLength(1);
 }, 30_000);
