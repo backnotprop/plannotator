@@ -47,7 +47,7 @@ for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(win
 for (const [k, v] of state.stored ?? []) window.localStorage.setItem(k, v);
 const recorded = (state.cookie ?? '').split('; ').filter(Boolean).map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)] as [string, string]);
 // The theme picked above the preview wins over the recorded one.
-const cookies = new Map<string, string>([...recorded, ['plannotator-theme', theme], ['plannotator-color-theme', 'plannotator']]);
+const cookies = new Map<string, string>([...recorded, ['plannotator-inbox-sidebar-open', 'false'], ['plannotator-theme', theme], ['plannotator-color-theme', 'plannotator']]);
 Object.defineProperty(document, 'cookie', {
   configurable: true,
   get: () => [...cookies].map(([k, v]) => `${k}=${v}`).join('; '),

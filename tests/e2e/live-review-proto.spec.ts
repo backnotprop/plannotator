@@ -94,8 +94,14 @@ async function record(browser: Browser, label: string, act?: (page: Page) => Pro
     };
   });
   const reads: Promise<void>[] = [];
+  const listed = new Set<string>();
   page.on('response', (res) => {
     const url = new URL(res.url());
+    // Review keeps the list as it first arrived: once the card is on screen the Inbox marks it seen.
+    if (label === 'Review' && url.pathname === '/api/inbox/looks') {
+      if (listed.has(url.search)) return;
+      listed.add(url.search);
+    }
     if (res.request().method() !== 'GET' || url.pathname.endsWith('/events') || url.protocol === 'data:' || url.pathname === '/') return;
     if (!url.pathname.startsWith('/api/')) return;
     reads.push(res.body().then((body) => {
@@ -313,13 +319,9 @@ test('record the box in each state, send the preview, photograph the Review card
     for (const hit of Object.values(state.responses)) if (!hit.b64) hit.body = hit.body.replace(/On it\.: [^"\\]*?\(context \d+\)/g, 'On it.');
     for (const event of state.events) event.data = event.data.replace(/On it\.: [^"\\]*?\(context \d+\)/g, 'On it.');
   }
-  // The window's frame is built from the link's own code: the preview file itself is not needed again.
+  // The link builds its frame from its own code: the preview file, and the page served from it, are not needed again.
   for (const state of [review, good]) {
-    for (const [key, hit] of Object.entries(state.responses)) {
-      if (!key.includes('/view') || hit.b64) continue;
-      const body = JSON.parse(hit.body) as { html?: string | null };
-      if (body.html) hit.body = JSON.stringify({ ...body, html: '<p></p>' });
-    }
+    for (const key of Object.keys(state.responses)) if (/\/api\/inbox\/(pages\/|attachments\/[^/]+\/view)/.test(key)) delete state.responses[key];
   }
   const link = pack(built, { chat: m.chat, order: ['review'], states: { review, good }, inner: { chat: m.chat, order: ['empty', 'long', 'answer', 'picture'], states } });
   writeFileSync(join(out, 'try-the-review-card.html'), link);
