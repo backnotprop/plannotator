@@ -278,7 +278,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await linked.goto(`${studio.url}#thread=${chat}`);
   const list = linked.locator('[data-coordinator-list]').first();
   await expect(list.locator(`[data-co-row="${workers[0]}"] .ib-co-askn`)).toHaveText('1', { timeout: 30_000 });
-  await list.locator('[data-co-ask="changelog"]').hover();
+  await list.locator('[data-co-ask="changelog"]').hover({ position: { x: 40, y: 16 } });
   for (const worker of workers.slice(0, 2)) {
     await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('opacity', '1');
     await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -296,7 +296,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   const row1 = list.locator('[data-co-ask="changelog"]');
   await expect(row1).toHaveAccessibleDescription(/^Wants: "finish the changelog first".*Left 60: check the entry for pull request 160\.$/s, { timeout: 20_000 });
   await linked.mouse.move(1, 1);
-  await row1.hover();
+  await row1.hover({ position: { x: 40, y: 16 } });
   const tip = linked.locator('[data-co-asktip]');
   await expect(tip).toContainText('Decided: one line per merged pull request');
   await settled(linked);
@@ -327,6 +327,16 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   for (const where of [list, ownList]) await expect(where.locator('[data-co-ask="count"]')).toBeVisible({ timeout: 30_000 });
   await linked.mouse.move(1, 1);
   await linked.screenshot({ path: join(shots, '02c-question-logged-as-ask-in-studio.png') });
+  // Answered in Laptop's chat: in Studio's window its row leads to the answer and back to where it was asked.
+  await say(CHAT_SESSION, '', 'Two agents run on Laptop right now.', question);
+  const counted = list.locator('li', { has: linked.locator('[data-co-ask="count"]') });
+  await counted.hover();
+  await counted.getByRole('button', { name: /^The answer:/ }).click({ timeout: 30_000 });
+  await expect(linked.locator('[data-message-id]', { hasText: 'Two agents run on Laptop' }).last()).toBeInViewport();
+  await counted.hover();
+  await counted.getByRole('button', { name: /^Where you asked:/ }).click();
+  await expect(linked.locator(`[data-message-id="${question}"]`)).toBeInViewport();
+  await linked.mouse.move(1, 1);
   const removed = cli(laptop, 'coordinator', 'ask', 'count', '--remove', '--session', CHAT_SESSION);
   expect(removed.status, removed.err).toBe(0);
   expect(removed.out).toContain('Removed count');
@@ -979,7 +989,7 @@ for (const phone of [false, true]) {
       await view.goto(`${reader.url}#thread=${thread}`);
       const chat = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
       if (phone) await chat.locator('[data-co-phone-toggle]').click({ timeout: 30_000 });
-      await view.locator('[data-co-ask="date"]').click({ timeout: 30_000 });
+      await view.locator('[data-co-ask="date"]').click({ position: { x: 40, y: 16 }, timeout: 30_000 });
       const goal = view.locator('[data-goal="date"]');
       await expect(goal).toContainText(words);
       const strip = view.locator('.ib-co-tabs:visible');

@@ -74,6 +74,18 @@
 .ib-co-askrow:is([data-kind="doing"], [data-kind="todo"]) > .pn-space-icon { color: var(--primary); }
 .ib-co-askrow[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
 .ib-co-askrow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+/* A row's "Asked ↗" and "Answer ↗" (RowGo.tsx), right after its name, as a thread row's arrow (the person, 2026-12-17).
+   Their room is empty until the row or a link is pointed at or holds the keyboard's focus; then it takes their width, so
+   a long name is cut before them and nothing lies on it. */
+.ib-co-asks li { position: relative; }
+.ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-gos { opacity: 1; pointer-events: auto; }
+.ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
+.ib-co-askrow > .ib-co-goslot { width: 0; margin-inline-start: -8px; font-size: var(--ib-fs-12, 12px); anchor-name: --co-ask-go; }
+.ib-co-asks li:is(:hover, :has(:focus-visible), :has(> .ib-co-gos:focus-within)) > .ib-co-askrow > .ib-co-goslot { width: 5em; margin-inline-start: 0; }
+.ib-co-asks li:is(:hover, :has(:focus-visible), :has(> .ib-co-gos:focus-within)):has(.ib-co-go + .ib-co-go) > .ib-co-askrow > .ib-co-goslot { width: 10.6em; }
+@supports (anchor-name: --co-go) {
+  .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; }
+}
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-askrow { min-height: 44px; }
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
