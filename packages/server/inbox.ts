@@ -8601,9 +8601,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const later = createInboxLater({
     dir: store.dir,
     send: async (path, body) => {
-      const origin = baseUrl || `http://127.0.0.1:${port}`;
+      const origin = new URL(baseUrl || `http://127.0.0.1:${port}`).origin;
       const headers = { origin, host: new URL(origin).host, "sec-fetch-site": "same-origin", "content-type": "application/json" };
-      const res = await handle(new Request(`${origin}${path}`, { method: "POST", headers, body: JSON.stringify({ ...body, serverSession }) }), "local");
+      const res = await handle(new Request(new URL(path, origin), { method: "POST", headers, body: JSON.stringify({ ...body, serverSession }) }), "local");
       return { status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
     },
     threadState: (threadId) => {
