@@ -17,6 +17,7 @@ import { SEM_DIFF_FILES, type SemDiffSources } from "@plannotator/shared/sem-dif
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR } from "@plannotator/core/server-session";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, inboxToolsWithoutStyle, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_QUESTIONS_HELP } from "../../apps/hook/server/inbox-help-questions";
 import { INBOX_DEFAULT_SERVED_TOOLS, INBOX_MCP_INSTRUCTIONS, INBOX_SERVED_TOOLS, INBOX_STOP_EXAMPLE, SEND_BODY_DESCRIPTION } from "./inbox-mcp";
 import { INBOX_FORBIDDEN_PORT, startInboxServer, type InboxServer } from "./inbox";
 import { FAVICON_ICO_BYTES, FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
@@ -479,7 +480,7 @@ describe("security refusals, by real requests", () => {
 
 describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", () => {
   test("its example reads as a stopped question that holds up two pieces of work", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain(INBOX_STOP_EXAMPLE);
+    expect(INBOX_QUESTIONS_HELP).toContain(INBOX_STOP_EXAMPLE);
     const [question, ...rest] = parseInboxQuestionBlocks(INBOX_STOP_EXAMPLE);
     expect(rest).toEqual([]);
     expect(question!.prompt).toBe("Which database password should I use for staging?");
@@ -489,9 +490,10 @@ describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", 
   });
 
   test("it states the bare-negative rule the parser applies", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain("never write `Stopped: no`");
+    expect(SEND_BODY_DESCRIPTION).toContain("never `Stopped: no`");
+    expect(INBOX_QUESTIONS_HELP).toContain("never write `Stopped: no`");
     for (const value of ["no", "none", "n/a", "-"]) {
-      expect(SEND_BODY_DESCRIPTION).toContain(`\`${value}\``);
+      expect(INBOX_QUESTIONS_HELP).toContain(`\`${value}\``);
       const [question] = parseInboxQuestionBlocks(`:::question\nWhich one?\n\nStopped: ${value}\nHolds up: ${value}\n\n- [ ] A\n- [ ] B\n:::`);
       expect(question!.stopped).toBeNull();
       expect(question!.holds_up).toEqual([]);
