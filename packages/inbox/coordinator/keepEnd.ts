@@ -3,7 +3,7 @@
  * its agents come in (54 px taller, ~1 s after the chat opens), a picture. WebKit also moved the view up 44 px with it,
  * so a person who had just gone to the end stood 98 px short of it. Only a scroll (the person's, a jump, the newest
  * button) puts the reader at the end, so a chat that opens at its top stays there. A message that arrives below them
- * keeps its own rule (seenOnSight.ts): a part that comes in taller than a line leaves them where they are.
+ * keeps its own rule (seenOnSight.ts): one taller than a line leaves them where they are.
  * Nothing here runs on a keystroke in the reply box: it watches the feed's parts, not the foot.
  */
 import { AT_END_PX } from '../seenOnSight';
@@ -30,9 +30,19 @@ export function keepEnd(body: HTMLElement): () => void {
   const sizes = new ResizeObserver(stay);
   for (const el of body.children) sizes.observe(el);
   const parts = new MutationObserver((changes) => {
-    for (const change of changes) for (const node of change.addedNodes) if (node instanceof Element) sizes.observe(node);
-    atEnd &&= near();
-    was = partsEnd();
+    let arrived = false;
+    for (const change of changes) {
+      for (const node of change.addedNodes) {
+        if (!(node instanceof Element)) continue;
+        sizes.observe(node);
+        arrived ||= node.matches('[data-message-article]') || !!node.querySelector('[data-message-article]');
+      }
+    }
+    // A message that arrives keeps its own rule; the chat's own parts drawn late (its first card) are settling.
+    if (arrived) {
+      atEnd &&= near();
+      was = partsEnd();
+    } else stay();
   });
   parts.observe(body, { childList: true });
   body.addEventListener('scroll', look, { passive: true });
