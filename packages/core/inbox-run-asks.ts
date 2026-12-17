@@ -23,7 +23,8 @@ export interface InboxRunLink {
 
 const URL_RE = /\bhttps?:\/\/[^\s<>"'`)\]]+/g;
 const ASKS_TO_OPEN_RE = /\b(open|opening|opened|visit|go to|navigate to|browse to|authori[sz]e|log ?in at|sign ?in at|continue in your (web )?browser|in your browser)\b/i;
-const OPENED_ITSELF_RE = /\b(opened|opening|launched|launching)\b[^.\n]*\bbrowser\b|\bbrowser (has been|was) opened\b/i;
+// "Opening your browser…", "Opened it in your browser": it did; "by opening this URL in your browser" asks the person.
+const OPENED_ITSELF_RE = /\b(opened|launched)\b[^.\n]*\bbrowser\b|^\W*(opening|launching)\b[^.\n]*\bbrowser\b|\bbrowser (has been|was) opened\b/i;
 const SIGN_IN_RE = /\b(sign[- ]?in|log[- ]?in|login|authori[sz]|oauth|auth|device|verif|token)/i;
 const CODE_RE = /\bcode\b[^A-Za-z0-9\n]{0,12}([A-Z0-9]{4,8}(?:-[A-Z0-9]{4,8})+)\b/i;
 const LOCAL_HOSTS = new Set(["localhost", "127.0.0.1", "0.0.0.0", "[::1]"]);
