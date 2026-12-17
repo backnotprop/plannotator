@@ -1055,7 +1055,7 @@ describe("coordinator asks", () => {
     // Long, with lines of its own: nothing is cut.
     const long = `Wants: "a Mac that never had it".\n\nDecided: ${"macOS 15 only. ".repeat(4000)}end`;
     const made = await call({ ...create, threads: ["msg_led"], details: `\u0007${long}\n` });
-    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", state: "open", result: null, now: null, quote: null, links: [], pictures: [], details: { at: expect.any(String) }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat" } });
+    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", state: "open", result: null, answer: null, now: null, quote: null, links: [], pictures: [], details: { at: expect.any(String) }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat" } });
     expect(updates).toBe(1);
     await call({ ...create, key: "plain", name: "No notes" });
     const list = (await call({ verb: "asks" }))!.json;
