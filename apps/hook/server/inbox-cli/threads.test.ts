@@ -109,7 +109,7 @@ describe("threads by command", () => {
       const r = await older.run(argv);
       expect([r.code, r.stdout]).toEqual([1, ""]);
       expect(r.stderr).toStartWith("update_needed: ");
-      expect(r.stderr).toContain("Update Plannotator on Mini");
+      expect(r.stderr).toContain("Won't go until Plannotator on Mini is updated");
     }
     expect(older.sent.filter((s) => s.body)).toEqual([]);
     // A `by` that claims the person, or names no one, is a command's all the same: refused there too.

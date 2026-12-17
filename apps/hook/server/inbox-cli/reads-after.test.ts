@@ -75,6 +75,11 @@ describe("a change by command shows in the next read", () => {
     expect(shown).toMatchObject({ face: "glass-blue", given_name: true });
     expect(JSON.stringify(shown)).not.toContain("Retry helper");
 
+    // An ended agent the Inbox started: once its record is deleted, the next list and show no longer have it.
+    await waitFor("ended", async () => (await run("agents", ["show", launchId])).json?.agent?.state === "ended", 20_000);
+    expect((await run("agents", ["delete", launchId, "--yes"])).code).toBe(0);
+    expect(((await run("agents", ["list", "--all"])).json!.agents as Json[]).map((x) => x.id)).not.toContain(launchId);
+
     expect((await run("projects", ["tag", project.id, "q1"])).code).toBe(0);
     expect((await run("threads", ["tag", threadId, "urgent"])).code).toBe(0);
     expect((await run("tags", ["rename", "urgent", "p0"])).code).toBe(0);

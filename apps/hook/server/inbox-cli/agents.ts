@@ -394,7 +394,7 @@ export const AGENTS_KIND: Kind<AgentRef> = {
     for (const group of (answer.body!.agents ?? []) as InboxAgentsGroup[]) {
       const computer = computerOf(group.machine);
       if (!wanted.has(computer)) continue;
-      const faces = (group.machine ? group.faces : ownFaces) ?? {};
+      const faces = (computer.self ? ownFaces : group.faces) ?? {};
       for (const agent of group.agents ?? []) {
         const entry = faces[agent.id] ?? Object.values(faces).find((f) => (f.sessions ?? []).includes(agent.session ?? "")) ?? null;
         const look = { face: entry?.face ?? null, named: typeof (entry as { name?: unknown } | null)?.name === "string" };

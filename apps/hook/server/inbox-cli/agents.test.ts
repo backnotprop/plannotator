@@ -190,7 +190,7 @@ describe("agents by command", () => {
     const r = await away.run("agents", ["stop", "launch_c"]);
     expect([r.code, r.json]).toEqual([1, null]);
     expect(JSON.parse(r.stderr).error).toMatchObject({ code: "machine_offline" });
-    expect(JSON.parse(r.stderr).error.message).toContain("nothing waits for later");
+    expect(JSON.parse(r.stderr).error.message).toContain("it does not wait for Mini. Run this again when Mini is back");
 
     const older = world([], [{ id: "launch_c", label: "Release", launch: { run: "working" } }], { far: "older" });
     const o = await older.run("agents", ["stop", "launch_c"], false);
