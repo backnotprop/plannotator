@@ -2602,8 +2602,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Additive: the page honours --pn-window-controls-width and -height on :root and names their line in
     // --pn-window-controls-center-y (inbox.css, for a desktop host).
     window_controls: 2,
-    // Additive: what the Inbox's timers did in the last minutes (inbox-perf.ts): names and numbers only.
-    timers: inboxTimerStats(),
   });
 
   /** Which list rows each window already holds, so a list read sends only the changed ones (#2593). */
@@ -9448,7 +9446,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (path === "/api/inbox/health" && req.method === "GET") {
         // Through the device door only (section 14): the contract, and the routes this caller's token reaches.
         const caller = fromDeviceDoor.get(req);
-        return json(caller && phones ? { ...health(), door: doorHealth(phones.doorReach(caller.platform)) } : health());
+        if (caller && phones) return json({ ...health(), door: doorHealth(phones.doorReach(caller.platform)) });
+        // What the Inbox's timers cost lately (inbox-perf.ts), only when asked for and never through a door.
+        const timers = url.searchParams.get("timers") === "1" && !caller && !fromCfDoor.has(req);
+        return json(timers ? { ...health(), timers: inboxTimerStats() } : health());
       }
       if (path === "/api/inbox/threads" && req.method === "GET") {
         const since = url.searchParams.get("since");
