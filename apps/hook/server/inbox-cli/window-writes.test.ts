@@ -125,6 +125,7 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "not yet",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/hide": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "not yet",
   "POST spaces": "not yet",
