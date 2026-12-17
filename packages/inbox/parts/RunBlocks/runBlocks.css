@@ -135,6 +135,7 @@
   .pn-inbox .ib-btn.ib-sm.ib-acr-stop { height: 36px; }
   .pn-inbox .ib-acr-link .ib-acr-host, .pn-inbox .ib-acr-link .ib-acr-l { display: none; }
   .pn-inbox .ib-acr-s { display: inline; }
+  .pn-inbox .ib-acr-code .ib-ic { display: none; }
   .pn-inbox .ib-acr-run[data-run-state="running"] .ib-acr-time { display: none; }
   .pn-inbox .ib-acr-input { height: 36px; font-size: 16px; max-width: none; }
   .pn-inbox .ib-acr-panel { padding-left: 12px; }

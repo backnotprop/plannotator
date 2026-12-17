@@ -128,6 +128,8 @@ const doneTops = (page: Page) => page.evaluate(() => (window as unknown as { __d
 
 async function shot(page: Page, name: string) {
   if (!shots) return;
+  const list = await page.locator('.ib-listcol').first().boundingBox().catch(() => null);
+  if (list && list.width > 40 && list.x >= 0) await page.locator('[data-sidebar="trigger"]:visible').first().click();
   await page.mouse.move(1500, 990);
   await page.waitForTimeout(250);
   await page.screenshot({ path: join(shots, `${name}.png`) });
@@ -138,7 +140,7 @@ async function open(page: Page) {
   await expect(done(page)).toBeVisible();
   await page.waitForTimeout(600);
   // The sidebar closed, and the pointer away from the left edge (it peeks the sidebar back).
-  await page.locator('[data-sidebar="trigger"]').first().click();
+  await page.locator('[data-sidebar="trigger"]:visible').first().click();
   await page.mouse.move(1200, 600);
   await page.waitForTimeout(1200);
   await done(page).scrollIntoViewIfNeeded();
