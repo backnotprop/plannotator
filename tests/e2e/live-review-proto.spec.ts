@@ -271,7 +271,15 @@ test('record the box in each state, send the preview, photograph the Review card
 
   // The card itself, as they would use it: Review with the live box, then what the Inbox shows after Approve.
   const cardOf = (page: Page) => page.locator('article.ib-look');
-  const toReview = (page: Page) => page.locator('button.ib-review-icon').first().click();
+  // The button is a switch, and a new window may open on Review already; one seen item waits on the wall.
+  const toReview = async (page: Page) => {
+    const button = page.locator('button.ib-review-icon').first();
+    await button.waitFor();
+    await page.waitForTimeout(1500);
+    if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
+    const card = cardOf(page);
+    if (!(await card.waitFor({ timeout: 8000 }).then(() => true, () => false))) await page.getByRole('button', { name: 'One at a time' }).click();
+  };
   const press = async (card: Locator, group: string, button: string, wait = 3000) => {
     await card.getByRole('group', { name: group }).getByRole('button', { name: button, exact: true }).click();
     await card.page().waitForTimeout(wait);
