@@ -23,7 +23,7 @@ import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superLook, superOf, SuperTile, useScheduled, useSuperOn } from '../scheduled/rowLook';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
-import { useReturnHold, useShowHold } from '../holdView';
+import { useBesideHold, useReturnHold, useShowHold } from '../holdView';
 import { useStraightInShow } from '../data/actions/straightIn';
 import { ThreadRowMenu, bandMenuId, useRowDragA11y } from './RowMenu';
 import type { RowMenuAction } from '../rowMenu';
@@ -691,6 +691,7 @@ export function InboxList(props: InboxListProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   useCoveredMarks(bodyRef, asAgents && !!props.covered);
   useReturnHold(props.phone ? null : bodyRef, props.scope ?? null);
+  useBesideHold(bodyRef, props.selectedThreadId, props.narrow === true, !asAgents && !props.phone && !props.covered); // Open and Back keep the row in place.
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
   const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(useListSections(props.sections, asList), props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);

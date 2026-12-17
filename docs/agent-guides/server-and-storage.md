@@ -22,7 +22,7 @@ During normal plan review, an Archive sidebar tab provides the same browsing via
 
 | Endpoint              | Method | Purpose                                    |
 | --------------------- | ------ | ------------------------------------------ |
-| `/api/plan`           | GET    | Returns `{ plan, origin, previousPlan, versionInfo, approvalNotesSupported, planPath? }` (plan mode; `planPath` is the history version file holding the plan on screen, absolute, which Ask AI names after a revision (#1001), and `planFilePath` the plan's own file when its text is the plan (Bun), which "Ask this session" is named instead; `approvalNotesSupported` says whether the launching host delivers notes sent with an approval, see "Plan review header decision control") or `{ plan, origin, mode: "archive", archivePlans }` (archive mode) |
+| `/api/plan`           | GET    | Returns `{ plan, origin, previousPlan, versionInfo, approvalNotesSupported, planPath? }` (plan mode; `planPath` is the history version file holding the plan on screen, absolute, which Ask AI names after a revision (#1001), and `planFilePath` the plan's own file when its text is the plan (Bun), which "Ask this session" is named instead; `approvalNotesSupported` says whether the launching host delivers notes sent with an approval, see "Plan review header decision control"; `hostDialogApproval: true`, Bun only, from Claude Code's classic hook or the mod's `claude-mod-plan` where a person sees Claude Code's own plan dialog, offers "Decide in Claude Code instead", see that section in `claude-code-mod.md`) or `{ plan, origin, mode: "archive", archivePlans }` (archive mode) |
 | `/api/plan/version`   | GET    | Fetch specific version (`?v=N`)            |
 | `/api/plan/versions`  | GET    | List all versions of current plan          |
 | `/api/plan/revision`  | GET    | `{ revision, decided }` for a review that receives revised plans while open (see "Pi plan review does not block"). With `planRevisions: true` on the server options, `/api/plan` also carries `planRevision`; `/api/approve` / `/api/deny` refuse a stale `planRevision` with `409 { code: "plan_revised" }` |
@@ -30,6 +30,7 @@ During normal plan review, an Archive sidebar tab provides the same browsing via
 | `/api/archive/plan`   | GET    | Fetch archived plan content (`?filename=&customPath=`) |
 | `/api/done`           | POST   | Close archive browser (archive mode only)  |
 | `/api/approve`        | POST   | Approve plan (body: planSave, agentSwitch, obsidian, bear, feedback, serverSession?; see "Stale-tab guard") |
+| `/api/host-dialog`    | POST   | "Decide in Claude Code instead" (only where `/api/plan` advertised `hostDialogApproval`, else 404; Pi always 404): closes the review with no decision (`toHostDialog`); no plan snapshot, no feedback-archive line, no integrations; the draft is settled as on Close (body: serverSession?, draftGeneration?, planRevision?) |
 | `/api/deny`           | POST   | Deny plan (body: feedback, planSave, answersOnly?, serverSession?). `answersOnly: true` (a boolean, nothing else) rides the decision so the consumer sends `plan.answered` instead of the denied prompt; see "Question blocks" |
 | `/api/save-notes`     | POST   | Save to external note apps (Obsidian, Bear, Octarine, Notion) |
 | `/api/ref` | GET | A hover card's data for an issue, PR or MR link, or a GitHub / GitLab profile link (`https://github.com/<login>`, `https://<GitLab host>/<name>`: `data.platform: "profile"`, `packages/shared/profile-cards.ts`) (`?url=`), the same answer as the Inbox's `/api/inbox/ref` plus `serverSession`: `{ serverSession, ok: true, data, fetchedAt }` or `{ serverSession, ok: false, error, problem?, fetchedAt }`, fetched with this computer's `gh` / `glab`, or, for a Linear issue link (`https://linear.app/<workspace>/issue/ENG-123`), from Linear with the Inbox's key, the one saved in its Settings → Accounts → Linear else `LINEAR_API_KEY`, sent only to `api.linear.app` and never in the answer; no key: `{ ok: false, error: "signed_out" }` and nothing is sent (`packages/shared/ref-cards.ts`, `handleRefCardRoute`; Linear in `packages/shared/linear-cards.ts` `withSessionLinearCards`; Bun runner `packages/server/ref-cards.ts` `createRefCardsWithLinear`, Node runner `ref-cards-node.ts` and `createPiRefCards` for Pi). `404 { code: "ref_cards_disabled" }` in remote mode, and in a `--tailscale` session for every request but a tab on this machine and the tailnet owner's tab through serve (the lookups use the user's own credentials; "Ask this session"'s gate), `403 cross_origin` for another site's read, `422` for a url that is no such link (or over 2048 characters), `405` for anything but GET. Also on the review and annotate servers, both runtimes. See "Hover cards for #refs" in `guides-and-shared-ui.md` |
@@ -784,8 +785,11 @@ Details that surprise people:
 
 - **Separate reviews append separate decisions.** Once a plan review has
   settled, a retry or a late decision from a second tab in that same session
-  gets `{ ok: true, duplicate: true }` from Bun and Pi. Neither writes another
-  record. A new review of the same plan can still append its own decision.
+  gets `{ ok: true, duplicate: true, decision }` from Bun and Pi (`decision`:
+  `approved`, `denied`, or Bun's `handed-over` for "Decide in Claude Code
+  instead"; the page shows that screen, `settledElsewhere`). Neither writes
+  another record. Bun's `/api/host-dialog` waits for an Approve or Deny
+  already saving, so it never settles under one. A new review of the same plan can still append its own decision.
 - **Index durability is a practical guarantee, not a formal one.** One record
   is always exactly one line, and the whole line is handed to a single
   append-mode write. That write is not one syscall (`appendFileSync` loops
