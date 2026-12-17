@@ -79,3 +79,24 @@ test("three runs' reports go to the agent once each, and the thread, its row and
   expect(again.thread(asked.thread_id)!.messages.map((m) => m.id)).toEqual([asked.id, dontAsk.id]);
   expect(again.pendingReplies("ses_a").filter((m) => notes.some((n) => n.id === m.id)).length).toBe(3);
 });
+
+test("a run's report written last leaves the row on the last message the person sees, with its time and tick", () => {
+  const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-run-row-"));
+  roots.push(dir);
+  const clock = { now: START };
+  const store = InboxStore.open(dir, { now: () => new Date(clock.now) });
+  const project = store.ensureProject({ name: "harbor", root: "/work/harbor" });
+  const asked = store.sendMessage({ project_id: project.id, author: AGENT, body: "Run the setup script, then tell me." }).message;
+  clock.now = START + 1_000;
+  const reply = store.sendReply(asked.id, { idempotency_key: "r1", words: "Running it now." }).reply!;
+  const before = store.listRow(asked.thread_id)!;
+  expect(before.latest_preview).toContain("Running it now");
+
+  clock.now = START + 60_000;
+  store.appendPersonNote(asked.id, report("./scripts/sync.sh", 0));
+  const row = store.listRow(asked.thread_id)!;
+  expect(row.latest_preview).toBe(before.latest_preview);
+  expect(row.last_at).toBe(reply.created_at);
+  expect(row.sent).toEqual(before.sent);
+  expect(row.section).toBe(before.section);
+});
