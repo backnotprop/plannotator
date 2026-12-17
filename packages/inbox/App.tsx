@@ -41,7 +41,7 @@ import { escapeOnPage } from './app/reviewsEscape';
 import { useListTags } from './app/useListTags';
 import { useDecisionQueue } from './decisions/useDecisionQueue';
 import { useDecideSitting, type DecideSitting } from './app/useDecideSitting';
-import { decideAway, tuckDecide } from './app/decideTuck';
+import { decideAway, decideSent, tuckDecide } from './app/decideTuck';
 import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
 import { takeBoardChanged } from './board/boardChanged';
@@ -413,7 +413,7 @@ function Inbox() {
     return () => void questionListeners.current.delete(listener);
   }, []);
   // Only the watched threads' decisions are held (the read lists the whole store's): decisions/keptRead.ts.
-  const refreshDecisions = useCallback(() => readKeptDecisions(inboxApi.decisions, decisionWatch.current, setDecisions), []);
+  const refreshDecisions = useCallback((fresh?: boolean) => readKeptDecisions((workers, threads) => inboxApi.decisions(workers, threads, fresh === true), decisionWatch.current, setDecisions), []);
   /** The latest list read's sections, for the event stream's `deliveries` (which reads again only while a delivery can move). */
   const latestSectionsRef = useRef<ListModel['sections'] | null>(null);
   latestSectionsRef.current = latest?.sections ?? null;
@@ -5923,7 +5923,7 @@ function Inbox() {
           subscribeQuestions={subscribeQuestions}
           onLeft={setDecideLeft}
           onTuck={(threadId, fileId, question) => tuckDecide({ setDecide, routeRef, decideLanding, searchLanding }, threadId, fileId, question)}
-          onAway={decideAway(showToast)}
+          onAway={decideAway(showToast)} onSent={decideSent(showToast, setDecide, decide, refreshDecisions)}
           onClose={closeDecide}
         />
       )}

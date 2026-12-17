@@ -9530,7 +9530,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A worker and the coordinator deciding which questions to bring up can live on different computers.
         // Read both before selecting the cards. An explicit thread sitting keeps its full set as before.
         const [far, others] = await Promise.all([
-          linked ? machines.farDecisions.readWorkers(new Set(workersRead && !door ? asked : []), queue) : { lists: [], snoozed: [] },
+          linked ? machines.farDecisions.readWorkers(new Set(workersRead && !door ? asked : []), queue || url.searchParams.get("fresh") === "1") : { lists: [], snoozed: [] },
           linked && queue ? machines.farCoordinators.read(true) : [],
         ]);
         snoozedWorkers.push(...far.snoozed);

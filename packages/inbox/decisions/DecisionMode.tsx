@@ -5,7 +5,9 @@
  * Each question is the thread's own card (DecisionCard.tsx). Its answer is the thread's draft, saved
  * through the existing picks route as the person answers (typed words after a pause, as in the thread).
  *
- * Nothing sends by itself (the owner, 2026-11-24). In the Inbox queue Send answers the visible card and advances.
+ * Nothing sends by itself (the owner, 2026-11-24), except a thread's only decision (the person, 2026-12-16: "if it's
+ * just one question I'm answering in decision mode, it should automatically send"; singleDecision.ts): its pick sends,
+ * the end screen says Sent, and the dialog closes. In the Inbox queue Send answers the visible card and advances.
  * Permission buttons send only their own request. In a thread the Send button sends other answers so far
  * through the existing reply route, one reply per agent session per thread (`sendTargetsOf`); what is not answered
  * stays open. Closing at any point keeps every answer as a draft on its card in the thread. After a Send the chip goes
@@ -32,7 +34,7 @@ import { machineOf } from '../inboxUrl';
 import { questionUploading } from '../questionUploads';
 import { UPLOADING_LINE } from '../sendFailure';
 import { replyKeysToRenew, type SendTarget, type SentContents } from '../sendTargets';
-import { agentName, formatCount } from '../format';
+import { formatCount } from '../format';
 import { HostMark, Icon } from '../icons';
 import { outboxLine, outboxReadAskedAt } from '../machines';
 import { prefersReducedMotion } from '../settle';
@@ -52,12 +54,9 @@ import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
 import { DecisionCard, type CardBody } from './DecisionCard';
 import { DecisionPrototype, useSittingThread } from './sittingThread';
 import {
-  AFTER_SEND_ORDER,
-  AFTER_SEND_WORDS,
   afterSendOf,
   answerWords,
   emptyQueue,
-  failedWords,
   freshPicks,
   groupIds,
   groupKeyOf,
@@ -82,6 +81,9 @@ import {
   type QueueState,
   type SessionChip,
 } from './model';
+import { EndScreen, agentLabel, chipSend } from './EndScreen';
+import { SENT_SHOWN_MS, noteOpenOn, singleOf } from './singleDecision';
+import { skipCloses } from '../data/actions/picks';
 import { newUuid } from '../uuid';
 import { useOtherFieldVoice } from '../components/FieldVoice';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
@@ -133,6 +135,15 @@ export interface DecisionModeProps {
    * window says so in its toast, the thread one press away.
    */
   onAway?: (notice: DecisionAwayNotice) => void;
+  /** A sitting's one decision was sent and the dialog closed by itself: the window's toast offers Take back. */
+  onSent?: (sent: DecisionSent) => void;
+}
+
+/** The reply that answered a sitting's one decision. */
+export interface DecisionSent {
+  replyId: string;
+  decisionId: string;
+  agent: string;
 }
 
 /** What the window tells about a sitting it no longer shows. */
@@ -246,6 +257,9 @@ export function DecisionMode(props: DecisionModeProps) {
   /** The dialog is gone (closed) or tucked into its pill: what goes wrong now is told by the window's toast. */
   const goneRef = useRef(false);
   const awayRef = useRef(!props.open);
+  /** The sitting's one decision went: the end screen says Sent for a moment, then the dialog closes. */
+  const [ended, setEnded] = useState(false);
+  const sentOne = useRef<DecisionSent | null>(null);
   awayRef.current = goneRef.current || !props.open;
 
   // The sitting's thread, as the thread pane holds it: the card draws its message from there.
@@ -624,6 +638,8 @@ export function DecisionMode(props: DecisionModeProps) {
         });
         const created = (result.reply as { created_at?: unknown } | null)?.created_at;
         if (typeof created === 'string') sentAt = created;
+        const replyId = (result.reply as { id?: unknown } | null)?.id;
+        if (typeof replyId === 'string' && !result.held) sentOne.current = { replyId, decisionId: first.id, agent: agentLabel(first) };
         if (result.held) {
           held.push(result.held.key);
           heldSince.current.set(result.held.key, performance.now());
@@ -656,6 +672,8 @@ export function DecisionMode(props: DecisionModeProps) {
   // reaching the end of the queue must never close it. Read the queue after React has applied
   // every group's carried answers (including the Inbox queue's sentAndNext).
   const [finishSend, setFinishSend] = useState(false);
+  /** The answers a pressed Send is sending: the end screen keeps its words until they are out. */
+  const [goingOut, setGoingOut] = useState<number | null>(null);
   useLayoutEffect(() => {
     // A full read omits delivered replies. Remember delivery even after the frame
     // disappears, but don't mistake a read from before Send for confirmation.
@@ -669,9 +687,16 @@ export function DecisionMode(props: DecisionModeProps) {
     if (waiting && !leftCount(queue) && props.open) return;
     setFinishSend(false);
     if (!props.open || swapPending || sendingAny || answeredCount || [...sends.values()].some((s) => s.kind === 'failed' || s.kind === 'draft')) return;
-    if (!leftCount(queue)) close();
-    else if (current && sentIds.has(current.id)) advance(current.id);
+    if (!leftCount(queue)) {
+      if (queue.globalQueue) close();
+      else setEnded(true);
+    } else if (current && sentIds.has(current.id)) advance(current.id);
   }, [finishSend, sends, props.outbox, props.open, queue, swapPending, sendingAny, answeredCount, current, sentIds]);
+  useEffect(() => {
+    if (!ended) return;
+    const timer = setTimeout(() => closeRef.current(), SENT_SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [ended]);
   /** An Other answer being dictated: Send waits for its words. */
   const otherVoice = useOtherFieldVoice();
   /**
@@ -702,10 +727,12 @@ export function DecisionMode(props: DecisionModeProps) {
       return;
     }
     let results: SendResult[];
+    setGoingOut(answeredCount);
     try {
       results = await Promise.all(keys.map((key) => sendGroup(key)));
     } finally {
       release();
+      setGoingOut(null);
     }
     const failed = results.filter((r) => r === 'failed' || r === 'changed').length;
     // A reply draft waiting in the thread (`draft`) sends from there: the chip says so, the toast once away.
@@ -835,16 +862,35 @@ export function DecisionMode(props: DecisionModeProps) {
     setStamp({ id, value });
     setBanner(null);
     const left = leftCount(queueRef.current) - (isHandled(queueRef.current, id) ? 0 : 1);
-    setSaid(`Answered: ${words}. ${left === 0 ? 'Nothing left.' : `${formatCount(Math.max(0, left))} left.`} It waits as a draft until you send.`);
+    const only = singleOf(queueRef.current) === id;
+    setSaid(only ? `Answered: ${words}.` : `Answered: ${words}. ${left === 0 ? 'Nothing left.' : `${formatCount(Math.max(0, left))} left.`} It waits as a draft until you send.`);
     stopLanding();
     landing.current = setTimeout(
       () => {
         landing.current = null;
         setStamp((current) => (current?.id === id ? null : current));
-        advance(id);
+        // Another decision may have joined during the stamp: then it is a sitting like any other.
+        if (only && singleOf(queueRef.current) === id) void sendSingle(id, value);
+        else advance(id);
       },
       reduced ? 0 : STAMP_MS,
     );
+  };
+
+  /**
+   * A sitting's one decision was answered: it goes by itself. With its note open the person may still be writing, so it
+   * waits on its card for Send; Skip is the last press either way. A Skip with no note told no one, or (Stopped) told
+   * its agent as it was saved: nothing to send, the dialog closes. One not saved, or held for another computer, stays.
+   */
+  const sendSingle = async (id: string, value: QuestionAnswer | 'done' | 'cant') => {
+    const decision = queueRef.current.cache.get(id);
+    if (!decision) return;
+    const skip = typeof value === 'object' && value.skipped === true;
+    if (!skip && noteOpenOn(dialogRef.current)) return;
+    if (!skip || !skipCloses(decision.question, null, value)) return tryAgain(sendKey(decision));
+    const release = await saves.forSend();
+    release?.();
+    if (release && saves.heldPicks().length === 0) closeRef.current();
   };
 
   /** The card is handled (or open again) now, as the person answered; the saved copy replaces it. */
@@ -863,14 +909,15 @@ export function DecisionMode(props: DecisionModeProps) {
     const id = `${decision.message.id}/${key}`;
     if (id !== decision.id || sendingNow(decision)) return;
     const onThread = messageOf(decision.message.id)?.questions?.find((q) => q.key === key);
-    const { before, typed } = saves.change(id, answer, onThread?.answer ?? decision.question.answer ?? null, onThread?.suggested_text ?? decision.question.suggested_text);
+    const only = singleOf(queueRef.current) === id;
+    const { before, typed } = saves.change(id, answer, onThread?.answer ?? decision.question.answer ?? null, onThread?.suggested_text ?? decision.question.suggested_text, (was) => only && skipCloses(decision.question, was, answer));
     // Answered again on its card: a refusal of its earlier pick no longer stands for it.
     refusedPicks.current.delete(id);
     drawAnswer(id, answer);
     if (typed) return;
     setUndo((stack) => [...stack, { id, kind: 'pick', before, at: Date.now() }]);
     // A pick-one choice or a Skip by a click or a tap answers the card: the next one rises, as before.
-    if (!queue.globalQueue && pointer && settlesAtOnce(decision, before, answer)) land(id, answer!, answerWords(answer));
+    if (!queue.globalQueue && (pointer || (only && answer?.skipped)) && settlesAtOnce(decision, before, answer)) land(id, answer!, answerWords(answer));
   };
 
   /** An action item's card open again (Undo, or its mark refused on the computer the thread lives on). */
@@ -978,7 +1025,10 @@ export function DecisionMode(props: DecisionModeProps) {
   const close = () => {
     flushTyped();
     props.onClose();
+    if (ended && sentOne.current && singleOf(queue)) props.onSent?.(sentOne.current);
   };
+  const closeRef = useRef(close);
+  closeRef.current = close;
 
   /** Escape: one layer at a time (focus in a field lets go of it first). */
   const escape = () => {
@@ -1002,7 +1052,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const sentAnswer = current && (sentIds.has(current.id) || queue.gone.get(current.id) === 'sent' || current.question.state === 'sent') ? current : null;
   const loaded = props.decisions !== null;
   // A replacement on its way is still a decision: the end screen waits for it.
-  const done = loaded && queue.current === null && !swapPending;
+  const done = ended || (loaded && queue.current === null && !swapPending);
   const sendingCard = current !== null && sentAnswer === null && (sends.get(sendKey(current))?.kind === 'sending' || inFlightKeys.has(sendKey(current)));
   // An action item's card shows: its reason saved earlier (this dialog, a dialog before, another window) comes back.
   const actionOnScreen = current && isActionDecision(current) ? current : null;
@@ -1083,7 +1133,7 @@ export function DecisionMode(props: DecisionModeProps) {
     >
       <div className="ib-dm-head">
         <h1 id="ib-dm-title">Decide</h1>
-        {current && !overview ? (
+        {current && !overview && !ended ? (
           <>
             <span className="ib-dm-agent">
               <HostMark host={current.session.host} agent={current.session.session} />
@@ -1173,7 +1223,7 @@ export function DecisionMode(props: DecisionModeProps) {
             }}
           />
         ) : done ? (
-          <EndScreen queue={queue} sends={sends} rows={props.rows} busy={busy} outbox={props.outbox} unsent={answeredCount} onClose={close} />
+          <EndScreen queue={queue} sends={sends} rows={props.rows} busy={busy} outbox={props.outbox} unsent={goingOut ?? answeredCount} sent={ended} waiting={finishSend} onClose={close} />
         ) : current ? (
           <div className="ib-dm-deck" data-reduced={reduced ? '' : undefined}>
             {otherVoice.wrap(<DecisionCard
@@ -1235,7 +1285,7 @@ export function DecisionMode(props: DecisionModeProps) {
       </div>
       {/* A permission has its own buttons. Keep Send for drafts of other questions. */}
       <div className="ib-dm-nav" data-decision-nav="">
-        {current && !overview && (
+        {current && !overview && !ended && (
           <>
             {position && (
               <>
@@ -1260,7 +1310,7 @@ export function DecisionMode(props: DecisionModeProps) {
         <span className="ib-dm-navsp" />
         {chips.length > 1 && !overview && !done && <Strip progress={progress} />}
         <span className="ib-dm-navsp" />
-        {(!queue.globalQueue || (current && !overview)) && (!current || !isPermissionDecision(current) || answeredCount > 0) && <button
+        {!ended && (!queue.globalQueue || (current && !overview)) && (!current || !isPermissionDecision(current) || answeredCount > 0) && <button
           type="button"
           className="ib-btn ib-pri ib-dm-send"
           data-decision-send=""
@@ -1302,39 +1352,6 @@ export function DecisionMode(props: DecisionModeProps) {
         )}
     </dialog>
   );
-}
-
-function agentLabel(decision: InboxDecision): string {
-  return agentName(decision.message.author);
-}
-
-/** What a chip says about its session's reply. */
-function chipSend(chip: SessionChip, sends: ReadonlyMap<string, GroupSend>, rows: ReadonlyMap<string, InboxListRow>, busy: ReadonlyMap<string, boolean>, queue: QueueState, outbox?: ReadonlyMap<string, OutboxView>):
-  | { kind: 'none' }
-  | { kind: 'draft'; key: string }
-  | { kind: 'failed'; key: string; error: string; words: string }
-  | { kind: 'words'; text: string; held?: boolean } {
-  for (const key of chip.groups) {
-    const state = sends.get(key);
-    if (state?.kind === 'draft') return { kind: 'draft', key };
-    if (state?.kind === 'failed') return { kind: 'failed', key, error: state.error, words: failedWords(state) };
-  }
-  // A reply held for the linked computer the thread lives on: "Will send when Laptop is back" until it lands there.
-  for (const key of chip.groups) {
-    const state = sends.get(key);
-    const line = state?.kind === 'sent' ? heldSendLine(state.held, outbox) : null;
-    if (line?.tone === 'failed') return { kind: 'failed', key, error: line.text, words: line.text };
-    if (line) return { kind: 'words', text: line.text, held: true };
-  }
-  const sent = chip.groups.map((key) => ({ key, state: sends.get(key) })).filter((g) => g.state?.kind === 'sent' || g.state?.kind === 'sending');
-  if (sent.length === 0) return { kind: 'none' };
-  if (sent.some((g) => g.state!.kind === 'sending')) return { kind: 'words', text: 'Sending' };
-  const stages = sent.map((g) => {
-    const first = groupIds(queue, g.key).map((id) => queue.cache.get(id)).find(Boolean);
-    return afterSendOf(first ? rows.get(first.thread.id) : undefined, (g.state as { at: string }).at, busy.get(g.key) ?? null);
-  });
-  const least = stages.reduce((a, b) => (AFTER_SEND_ORDER.indexOf(a) <= AFTER_SEND_ORDER.indexOf(b) ? a : b));
-  return { kind: 'words', text: AFTER_SEND_WORDS[least] };
 }
 
 /** Agent progress shares the navigation row. The header always names the current agent. */
@@ -1398,58 +1415,4 @@ function answerWordsOf(decision: InboxDecision): string {
     return outcome === 'cant' ? "Can't do it" : outcome === 'skip' ? 'Skipped' : 'Done';
   }
   return answerWords(decision.question.answer);
-}
-
-/** The end: nothing waits, and what each agent did with its reply. */
-function EndScreen(props: { queue: QueueState; sends: ReadonlyMap<string, GroupSend>; rows: ReadonlyMap<string, InboxListRow>; busy: ReadonlyMap<string, boolean>; outbox?: ReadonlyMap<string, OutboxView>; unsent: number; onClose: () => void }) {
-  const ref = useRef<HTMLHeadingElement>(null);
-  useEffect(() => ref.current?.focus({ preventScroll: true }), []);
-  const chips = props.queue.globalQueue ? [] : sessionChips(props.queue);
-  const handled = props.queue.order.filter((id) => {
-    const reason = props.queue.gone.get(id);
-    return reason !== 'replaced' && reason !== 'closed';
-  }).length;
-  return (
-    <div className="ib-dm-end" data-decision-end="">
-      <span className="ib-dm-endmark" aria-hidden="true">
-        <Icon name="check" size={28} />
-      </span>
-      <h2 ref={ref} tabIndex={-1}>
-        {props.unsent > 0 ? 'Everything is answered' : 'Nothing waits on you'}
-      </h2>
-      <p>
-        {formatCount(handled)} {handled === 1 ? 'decision' : 'decisions'}.{' '}
-        {!props.queue.globalQueue && (props.unsent > 0 ? 'Your answers wait as drafts until you press Send. Each agent gets one reply per thread.' : 'Each agent gets one reply per thread.')}
-      </p>
-      {chips.length > 0 && (
-        <ul className="ib-dm-endlist">
-          {chips.map((chip) => {
-            const send = chipSend(chip, props.sends, props.rows, props.busy, props.queue, props.outbox);
-            const words =
-              send.kind === 'words'
-                ? send.text
-                : send.kind === 'draft'
-                  ? 'Send it from the thread (draft reply)'
-                  : send.kind === 'failed'
-                    ? send.words
-                    : chip.dots.some((d) => d.state === 'done')
-                      ? 'Draft, not sent'
-                      : 'Nothing to send';
-            return (
-              <li key={chip.key} data-decision-end-row={chipDomKey(chip.key)}>
-                <HostMark host={chip.host} agent={chip.session} />
-                <span>
-                  <b>{chip.name}</b> · {chip.label}
-                </span>
-                <span className="ib-dm-endstate">{words}</span>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      <button type="button" className="ib-btn ib-pri" data-decision-back="" onClick={props.onClose}>
-        Back to the Inbox
-      </button>
-    </div>
-  );
 }
