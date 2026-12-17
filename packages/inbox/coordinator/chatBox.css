@@ -11,7 +11,9 @@
 }
 .pn-inbox .ib-rrow.ib-chatbar[data-touch] { --chat-size: 36px; --chat-gap: 8px; }
 .ib-chatbar .ib-rplus { grid-area: 2 / 1; }
-.ib-chat-tools { grid-area: 2 / 3; display: flex; align-items: center; gap: 4px; }
+/* The controls take the room left over, so the row is never wider than the box: the step line gives way first. */
+.ib-chat-tools { grid-area: 2 / 2 / 3 / 4; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.pn-inbox .ib-chat-tools .ib-st-edge { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
 .ib-chat-tools:empty { display: none; }
 .pn-inbox .ib-chat-tools .ib-btn { padding-inline: 6px; height: var(--chat-size); border: none; background: transparent; }
 .ib-chat-tools .ib-oq-chev { display: none; }
@@ -138,8 +140,8 @@
 .pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { content: ''; position: absolute; inset: -6px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-edge: 18px; }
-  .pn-inbox [data-co-chat] .ib-chat-context { padding-top: 6px; }
-  [data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll { padding-top: 6px; }
+  .pn-inbox [data-co-chat] .ib-chat-context { padding-top: 6px; row-gap: 0; }
+  [data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll { padding-top: 10px; }
   /* The + glyph on the same edge as the words. */
   [data-co-chat] .ib-chatbar .ib-rplus { margin-left: -4px; }
   /* The keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box keeps its
