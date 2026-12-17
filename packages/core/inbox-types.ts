@@ -1894,6 +1894,8 @@ export interface InboxLaunchRecord {
   t3?: InboxLaunchT3;
   /** Its process runs on a machine of the person's boat account (server inbox-launch-boat.ts); all else is as here. */
   boat?: true;
+  /** With `boat`, started by a coordinator: the branch of its own it works on, which its commits come back as (server inbox-launch-boat-work.ts). */
+  boat_branch?: string;
   /**
    * Settings → Agents' "Start new agents in" said Orca when it was made (fixed at Send): the agent runs as a chat of
    * Orca (orca.dev) instead of in the background, and Orca owns it. Empty from Send on: it is an Orca start until it
@@ -4811,8 +4813,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * whose new name another project has by then. A command refuses to write as an agent to a computer without it.
  * `agent-command`: it takes another agent's start or message by command (`messages` and `threads/:id/tell` with `by`)
  * and marks it as that agent's, never the person's. An older one would store it as the person's, so a command refuses it.
+ * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
+ * the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks", "looks-seen", "project-writes", "command-by", "agent-command"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks", "looks-seen", "project-writes", "command-by", "agent-command", "pulls-by"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

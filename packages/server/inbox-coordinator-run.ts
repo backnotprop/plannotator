@@ -138,7 +138,7 @@ export interface CoordinatorRunDeps {
   /** The person's home folder (a `~/…` folder). */
   home: string;
   /** New message's Send with a new session in To, marked as the coordinator's; `replayed`: its key had written the thread already. */
-  start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; replayed?: boolean; launch?: { state: string } }>;
+  start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; replayed?: boolean; launch?: { state: string; branch?: string } }>;
   tell: (threadId: string, input: { body: string; to: { host: string; session: string; machine?: string } | null; answers?: string; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
   /** The newest message the coordinator's agent wrote in its chat: a thread it starts hangs under it. */
   newestChatMessage: (chatId: string, session: string) => string | null;
@@ -556,8 +556,9 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
-    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open };
-    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.`, json };
+    const branch = sent.launch?.branch;
+    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open, ...(branch ? { branch } : {}) };
+    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${branch ? ` In a git repository its commits come back as the branch ${branch}.` : ""}`, json };
   };
 
   /** Whom a tell is for: the agent the thread belongs to, or the one `to` names there. Never the coordinator itself. */
