@@ -20,7 +20,8 @@ import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { useRelativeClock } from '../relativeTime';
 import { threadRefState, type ThreadRefState } from './state';
-import { threadRefOfHref, type ThreadRefTarget } from './text';
+import { useMessageLink } from './messageLink';
+import { messageRefOfHref, threadRefOfHref, type ThreadRefTarget } from './text';
 import { useThreadRef } from './useThreadRef';
 
 /**
@@ -110,6 +111,12 @@ function AsWritten({ target }: { target: ThreadRefTarget }) {
   return <InlineMarkdown text={target.said ? `[${target.said.replace(/[[\]]/g, '\\$&')}](${from})` : from} />;
 }
 
+function MessageRef({ id, said }: { id: string; said: string | null }) {
+  const { data: thread } = useMessageLink(id);
+  if (!thread) return <>{said ?? `#msg=${id}`}</>;
+  return <ThreadRefChip target={{ id: thread, msg: id, kind: 'chip', said, from: null }} />;
+}
+
 export function ThreadRefChip({ target }: { target: ThreadRefTarget }) {
   const found = useThreadRef(target.id);
   const now = useRelativeClock(found.status === 'found' && !!(found.row?.steps_progress?.doing || found.row?.waiting_on));
@@ -184,6 +191,8 @@ export function ThreadRefCard({ target }: { target: ThreadRefTarget }) {
  * a card in place of the link ui would draw.
  */
 export function threadRefResolution(href: string): LocalLinkResolution | null {
+  const message = messageRefOfHref(href);
+  if (message) return { kind: 'open', href: `#msg=${message.id}`, open: () => {}, wrap: () => <MessageRef {...message} /> };
   const target = threadRefOfHref(href);
   if (!target) return null;
   const drawn = target.kind === 'card' ? <ThreadRefCard target={target} /> : <ThreadRefChip target={target} />;
