@@ -8,7 +8,6 @@ import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
 import { VisibleRows } from '../coordinator/VisibleRows';
 import { useThreadSubagents } from '../data/subagents';
 import { SubagentRow, subagentLines, type SubagentLine } from './SubagentRow';
-import { subagentsOnThis } from './SubagentLine';
 
 const plural = (n: number) => `${n} ${n === 1 ? 'subagent' : 'subagents'}`;
 
@@ -92,12 +91,13 @@ interface Props {
   marker?: boolean;
   onJump: (id: string) => void;
   onPanel?: () => void;
-  /** Drawn as the trigger in place of the count: the line of the ones at work (SubagentLine.tsx). */
+  /** Drawn as the trigger in place of the count: what they do now, where a checklist would stand (SubagentWords.tsx). */
   line?: React.ReactNode;
 }
 
-function Workers({ threadId, machine, all, marker, onJump }: Props) {
-  const [open, setOpen] = useState<string | null>(null);
+/** The list of a thread's subagents. `inside`: within another panel (the checklist's), which has its own close; `first` opens with that one's steps. */
+export function Workers({ threadId, machine, all, marker, onJump, inside = false, first = null }: Props & { inside?: boolean; first?: string | null }) {
+  const [open, setOpen] = useState<string | null>(first);
   const [query, setQuery] = useState('');
   const held = useThreadSubagents(threadId, machine ?? null, { rows: true, open, every: true });
   const lines = useMemo(() => {
@@ -112,7 +112,7 @@ function Workers({ threadId, machine, all, marker, onJump }: Props) {
     <>
       <div className="ib-sub-head">
         <strong>Subagents</strong> {lines.length}
-        <Popover.Close className="ib-sub-close" aria-label="Close subagents"><Icon name="x" size={15} /></Popover.Close>
+        {!inside && <Popover.Close className="ib-sub-close" aria-label="Close subagents"><Icon name="x" size={15} /></Popover.Close>}
       </div>
       {(lines.length > 5 || query) && <input className="ib-sub-search" type="search" aria-label="Find a subagent" placeholder="Find a subagent"
         value={query} onChange={e => setQuery(e.target.value)} />}
@@ -149,17 +149,17 @@ export function Subagents(props: Props) {
     </>}
   </>;
   const trigger = {
-    className: line ? 'ib-work-button ib-sub-line' : marker ? 'ib-sub-receipt' : 'ib-sub-sum',
-    'aria-label': line ? `${subagentsOnThis(all.filter(isWorking).length)}. ${label}` : label, title: label, 'data-sub-attention': !marker && attention ? '' : undefined,
+    className: line ? 'ib-btn ib-st-line ib-sub-words' : marker ? 'ib-sub-receipt' : 'ib-sub-sum',
+    'aria-label': label, title: line ? undefined : label, 'data-sub-attention': !marker && !line && attention ? '' : undefined,
   };
   if (onPanel && !marker) return <button type="button" {...trigger} onClick={onPanel}>{contents}</button>;
   return (
     <Popover.Root open={shown} onOpenChange={setShown}>
       <Popover.Trigger ref={setButton} {...trigger}>{contents}</Popover.Trigger>
       <Popover.Portal container={button?.closest<HTMLElement>('.pn-inbox') ?? undefined}>
-        <Popover.Positioner className="ib-rsl-pos" side={marker ? 'bottom' : 'top'} align={marker ? 'start' : 'end'} sideOffset={6} collisionPadding={8}>
+        <Popover.Positioner className="ib-rsl-pos" side={marker ? 'bottom' : 'top'} align={marker || line ? 'start' : 'end'} sideOffset={6} collisionPadding={8}>
           <Popover.Popup className="ib-sub ib-rsl-pop" aria-label="Subagents" initialFocus={false}>
-            <Workers {...props} onJump={id => { setShown(false); props.onJump(id); }} />
+            <Workers {...props} first={line ? [...all].filter(isWorking).sort((a, b) => b.started_at - a.started_at)[0]?.key ?? null : null} onJump={id => { setShown(false); props.onJump(id); }} />
           </Popover.Popup>
         </Popover.Positioner>
       </Popover.Portal>

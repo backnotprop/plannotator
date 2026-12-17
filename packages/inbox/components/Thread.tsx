@@ -241,7 +241,7 @@ import { bareKeyAllowed, inOverlay, keyboardFocused, keyTarget, modalOpen, pause
 import { INBOX_SHORTCUT_EXTRAS } from '../shortcuts/extras';
 import { useShortcutScope } from '../panes/scope';
 import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
-import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
+import type { StepsButtonProps } from '../steps/StepsButton';
 import { useChatSendLine } from '../coordinator/useChatSendLine';
 import { useThreadWork } from '../parts/ThreadWork';
 import '../parts/workFoot.css'; import { useThreadBrowser } from '../browser/useThreadBrowser';
@@ -4398,7 +4398,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     />
   );
   // The same controls beside the field in chats and beside Reply in ordinary threads.
-  const stepsButton = !footWork && !chatSend && !work.active && stepLists.length > 0 ? <StepsButton {...stepsProps} /> : null;
+  const stepsButton = !footWork && !chatSend && !work.active ? work.steps(stepsProps) : null;
   const footTools = (
     <>
       {ackOffered && !coordinatorChat && !boxAway.away && !waiting && !planWaiting && !draftKept && (

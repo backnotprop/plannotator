@@ -7,7 +7,8 @@ import { useOutsideRun } from './outsideRun';
 import { handoffs, Subagents } from './Subagents';
 import { isWorking } from './sharedActivity';
 import { WorkLine, type WorkLineProps } from './WorkLine';
-import { SubagentLine } from './SubagentLine';
+import { SubagentWords, subagentsAlso } from './SubagentWords';
+import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 
 interface ThreadWork {
   threadId: string;
@@ -33,7 +34,7 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   const workers = inFoot && all?.length ? all : null;
   const running = workers?.filter(isWorking);
   const live = running?.length ? { thread: threadId, since: Math.min(...running.map(one => one.started_at)) } : undefined;
-  // Its subagents at work here speak in a line of their own above Reply; the checklist stays beside Reply (SubagentLine.tsx).
+  // Its subagents at work here speak in the checklist beside Reply, or in its place (SubagentWords.tsx), never in a line of their own.
   const subs = !!live && !coordinator;
 
   function markersAt(index: number) {
@@ -53,24 +54,30 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   }
 
   function drawn({ stop, waiting = null, empty = null, ...line }: StripProps) {
-    const run = line.run ?? outside;
-    if (!run && !line.pending && !workers && !waiting) return empty;
+    // While its subagents work here, the agent's own line speaks only for a run the Inbox started (it carries their actions too).
+    const run = subs ? line.run : line.run ?? outside;
+    if (!run && !line.pending && !(coordinator && workers) && !waiting) return empty;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
         {waiting && !line.pending ? (
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : subs ? line.run && <WorkLine {...line} run={null} machine={machine} />
-          : (run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
-        {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel}
-          line={subs && !waiting ? <SubagentLine threadId={threadId} machine={machine} all={workers} /> : undefined} />}
+        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
+        {workers && coordinator && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
         {stop && line.run && <RunStopSlot slot={stop} />}
       </div>
     );
   }
 
-  return { markersAt, strip, inFoot: !!workers, active: !!live && !subs };
+  /** The checklist beside Reply, carrying what its subagents do; with no checklist, those words alone in its place. */
+  function steps(props: StepsButtonProps) {
+    const own = !coordinator && workers ? { threadId, machine, all: workers, onJump } : null;
+    if (props.lists.length) return <StepsButton {...props} also={own && subagentsAlso(own)} />;
+    return own && <SubagentWords {...own} phone={props.phone} />;
+  }
+
+  return { markersAt, strip, steps, inFoot: !!workers, active: !!live && !subs };
 }
 
 /** `empty`: what stands in the foot while nothing shows (a coordinator's chat keeps the line's room, so nothing moves). */

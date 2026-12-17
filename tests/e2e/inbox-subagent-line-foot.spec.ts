@@ -1,7 +1,7 @@
 /**
- * A placed subagent's line (parts/SubagentLine.tsx) comes above Reply as a line of its own: Reply and the checklist
- * beside it never move, from the first frame, while it comes, changes its action and goes, on a computer and a phone.
- * Its dot and words start where Reply's icon and word do, in the checklist's size and weight.
+ * A placed subagent's work (parts/SubagentWords.tsx) shows in the foot's own words: after the checklist's step beside
+ * Reply, quieter, or alone where the checklist would stand. No line of its own, no dot, no count, no clock. Reply and
+ * the checklist never move, from the first frame, while it comes, changes its action and goes, on a computer and a phone.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
@@ -18,10 +18,10 @@ test.afterAll(async () => removeInboxScratch());
 
 const FOOT = ['section.ib-pane [data-reply-button]', 'section.ib-pane .ib-pfoot [data-steps-button]'];
 
-/** Every frame from now on, where Reply and the checklist stand; a frame where either differs from the first is kept. */
+/** Every frame from now on, where Reply and the checklist stand (the checklist's start; its words may grow); a frame where either differs from the first is kept. */
 async function watchFoot(page: Page) {
   await page.evaluate((selectors) => {
-    const at = () => selectors.map((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? `${r.x},${r.y},${r.width},${r.height}` : 'gone'; }).join(' | ');
+    const at = () => selectors.map((s, i) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? `${r.x},${r.y},${i ? '' : r.width},${r.height}` : 'gone'; }).join(' | ');
     const first = at();
     const moved: string[] = [];
     (window as unknown as { footMoves: () => { first: string; moved: string[] } }).footMoves = () => ({ first, moved });
@@ -31,8 +31,8 @@ async function watchFoot(page: Page) {
 }
 const footMoves = (page: Page) => page.evaluate(() => (window as unknown as { footMoves: () => { first: string; moved: string[] } }).footMoves());
 
-test('a subagent’s line comes, changes and goes above Reply without moving Reply or the checklist', async ({ browser }) => {
-  test.setTimeout(120_000);
+test('a subagent’s work shows in the checklist beside Reply, or in its place, and nothing moves', async ({ browser }) => {
+  test.setTimeout(150_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-sub-foot-');
   const dataDir = join(root, 'data');
@@ -64,56 +64,53 @@ test('a subagent’s line comes, changes and goes above Reply without moving Rep
   const steps = [{ step: 'Read the berth model', status: 'done' }, { step: 'Change BerthMenu to allow two ships', status: 'doing' }, { step: 'Run the berth tests', status: 'todo' }];
   const desk = await send({ thread: 'Harbor berths: let two ships dock at the same time', body: 'Here is the plan.', steps });
   const phone = await send({ thread: 'Harbor tides: import the new tide tables', body: 'Here is the plan.', steps });
+  const bare = await send({ thread: 'Harbor pilots: show the next three slots', body: 'Looking into it.' });
   const crew: { id: string; name: string; type: string; state: string; threads: string[] }[] = [];
   const act = (id: string, n: number, name: string, input: object) => ({ id, events: [{ kind: 'tool', id: `t-${id}-${n}`, name, input }] });
 
-  async function round(browser: Browser, thread: string, id: string, options: Parameters<Browser['newContext']>[0]) {
+  async function round(browser: Browser, thread: string, id: string, options: Parameters<Browser['newContext']>[0], checklist = true) {
     const context = await browser.newContext(options);
     const page = await context.newPage();
     await page.goto(`${url}#thread=${thread}`);
-    const line = page.locator('section.ib-pane .ib-sub-line');
-    await expect(page.locator(FOOT[1]!)).toBeVisible();
+    const foot = page.locator('section.ib-pane .ib-pfoot');
+    const words = foot.locator(checklist ? '[data-steps-button] .ib-st-also' : '[data-sub-words] .ib-st-also');
+    if (checklist) await expect(page.locator(FOOT[1]!)).toBeVisible();
     await expect(page.locator(FOOT[0]!)).toBeVisible();
     await page.waitForTimeout(800);
     await watchFoot(page);
     crew.push({ id, name: 'Change BerthMenu to allow two ships', type: 'general-purpose', state: 'working', threads: [thread] });
     await bridge('event', { type: 'subagents', agents: crew, steps: [act(id, 1, 'Read', { file_path: '/w/harbor/src/BerthMenu.tsx' })] });
-    await expect(line).toContainText('A subagent is on this');
-    await expect(line).toContainText('BerthMenu.tsx');
-    // The checklist is not drawn in the line's row: one checklist, beside Reply.
-    await expect(page.locator('section.ib-pane [data-steps-button]')).toHaveCount(1);
-    await bridge('event', { type: 'subagents', steps: [act(id, 2, 'Bash', { command: 'bun test berths' })] });
-    await expect(line).toContainText('Running the tests');
-    const look = await page.evaluate(() => {
-      const box = (el: Element | null | undefined) => el?.getBoundingClientRect();
-      const reply = document.querySelector('section.ib-pane [data-reply-button]')!;
-      const words = document.createRange();
-      const text = [...reply.childNodes].find((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
-      if (text) words.selectNodeContents(text);
-      const on = document.querySelector('section.ib-pane .ib-sub-on')!;
-      const steps = document.querySelector('section.ib-pane .ib-pfoot [data-steps-button]')!;
-      return {
-        icon: box(reply.querySelector('svg'))?.left, word: text ? words.getBoundingClientRect().left : null,
-        dot: box(document.querySelector('section.ib-pane .ib-sub-line .ib-work-dot'))?.left, on: box(on)?.left,
-        size: [getComputedStyle(on).fontSize, getComputedStyle(steps).fontSize], weight: [getComputedStyle(on).fontWeight, getComputedStyle(steps).fontWeight],
-      };
-    });
-    console.log(`line ${options?.isMobile ? 'phone' : 'computer'}: ${JSON.stringify(look)}`);
-    if (look.word != null) {
-      expect(Math.abs(look.dot! - look.icon!)).toBeLessThanOrEqual(1);
-      expect(Math.abs(look.on! - look.word)).toBeLessThanOrEqual(1);
+    await expect(words).toContainText('BerthMenu.tsx');
+    // Part of what is there: one checklist, no line, dot, count or clock of its own.
+    await expect(foot.locator('[data-steps-button]')).toHaveCount(checklist ? 1 : 0);
+    await expect(foot.locator('.ib-work-dot, .ib-sub-sum, [data-work-strip]')).toHaveCount(0);
+    expect(await foot.innerText()).not.toMatch(/subagent|\d+ s\b/i);
+    if (checklist) {
+      // The step is read first; the action after it, quieter.
+      const [step, doing] = await Promise.all([foot.locator('.ib-st-words').boundingBox(), words.boundingBox()]);
+      expect(doing!.x).toBeGreaterThan(step!.x + step!.width - 1);
     }
-    expect(look.size[0]).toBe(look.size[1]);
-    expect(look.weight[0]).toBe(look.weight[1]);
+    await bridge('event', { type: 'subagents', steps: [act(id, 2, 'Bash', { command: 'bun test berths' })] });
+    await expect(words).toContainText('Running the tests');
+    // A press opens what exists: the checklist first, then who works on it.
+    await (checklist ? page.locator(FOOT[1]!) : foot.locator('[data-sub-words] button')).click();
+    const panel = page.locator(checklist ? '[data-steps-panel]' : '.ib-sub.ib-rsl-pop');
+    await expect(panel).toContainText('Change BerthMenu to allow two ships');
+    if (checklist) await expect(panel.locator('.ib-stp-subs')).toContainText('Subagents');
+    await page.keyboard.press('Escape');
+    await expect(panel).toHaveCount(0);
     crew.find((one) => one.id === id)!.state = 'done';
     await bridge('event', { type: 'subagents', agents: crew, steps: [{ id, events: [{ kind: 'turn_end' }] }] });
-    await expect(line).toHaveCount(0);
+    // When the last one ends the words go, and nothing stays behind in the foot.
+    await expect(foot.locator('.ib-st-also')).toHaveCount(0);
+    expect(await foot.innerText()).not.toMatch(/subagent/i);
     await page.waitForTimeout(500);
-    expect(await footMoves(page)).toEqual({ first: expect.not.stringContaining('gone'), moved: [] });
+    expect(await footMoves(page)).toEqual({ first: checklist ? expect.not.stringContaining('gone') : expect.stringMatching(/^[^g]+ \| gone$/), moved: [] });
     await context.close();
   }
 
   await round(browser, desk, 'h1', { viewport: { width: 1900, height: 1000 } });
+  await round(browser, bare, 'h3', { viewport: { width: 1900, height: 1000 } }, false);
   await round(browser, phone, 'h2', { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   clearInterval(alive);
 });
