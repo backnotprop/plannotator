@@ -140,7 +140,8 @@ function removedLines(cwd: string, base: string, head: string, file: string): { 
 
 export interface TakenBack {
   approval: InboxApproval;
-  files: { file: string; lines: number }[];
+  /** `gone`: the first of those lines, so a reader can tell an edit from a removal. */
+  files: { file: string; lines: number; gone: string[] }[];
 }
 
 export interface ApprovalCheck {
@@ -188,8 +189,8 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
   const theirLines = new Set(
     touched.flatMap((b) => [...b.commits].flatMap((c) => (tried(cwd, "diff-tree", "-r", "-p", "-U0", "--no-commit-id", "--no-renames", c) ?? "").split("\n").filter((l) => l.startsWith("+")).map((l) => l.slice(1).trim()))),
   );
-  /** Braces and blank lines say nothing about what a screen shows. */
-  const says = (text: string) => text.replace(/[^A-Za-z0-9]/g, "").length > 3;
+  /** Braces, blank lines and comments say nothing about what a screen shows. */
+  const says = (text: string) => !/^(\/\/|\/\*|\*|\{\/\*)/.test(text) && text.replace(/[^A-Za-z0-9]/g, "").length > 3;
 
   const found = new Map<string, { approval: InboxApproval; files: Map<string, Set<string>> }>();
   for (const step of lines(git(cwd, "rev-list", "--first-parent", "--reverse", `${from}..${head}`))) {
@@ -215,7 +216,7 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
     }
   }
   return [...found.values()]
-    .map(({ approval, files }) => ({ approval, files: [...files].map(([file, gone]) => ({ file, lines: gone.size })) }))
+    .map(({ approval, files }) => ({ approval, files: [...files].map(([file, gone]) => ({ file, lines: gone.size, gone: [...gone].slice(0, 3).map((l) => l.slice(0, 120)) })) }))
     .filter((t) => t.files.reduce((n, f) => n + f.lines, 0) >= TAKEN_LINES);
 }
 
