@@ -42,7 +42,7 @@ export interface Computer {
 }
 
 /** A `by` that names someone other than the person: an agent, or a shell no one can be told from (inbox-cli/caller.ts). */
-export const namesAgent = (by: Record<string, unknown> | null): boolean => !!by && Object.keys(by).length > 0;
+export const namesAgent = (by: Record<string, unknown> | null): boolean => !!by;
 
 /** A project as the window's list carries it. */
 export interface Folder {
@@ -87,6 +87,11 @@ export interface Ctx<R = Ref> {
    * refusal. A linked computer that is away holds the write for later (a delete is refused instead): the answer is then `{ held: true }`.
    */
   post: (ref: R, body: Record<string, unknown>, path?: string) => Promise<Record<string, unknown>>;
+  /** POST to a route on a computer (`url` as `baseOf` makes it), as `post` does: a start in a project, words into a thread. */
+  postOn: (computer: Computer, url: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /** Every computer (this one first), and those the command asks (`--computer`). */
+  computers: readonly Computer[];
+  scope: readonly Computer[];
   /** GET one of a thing's routes on its computer (`show`); null when it does not answer. */
   get: (ref: R, path: string) => Promise<Record<string, unknown> | null>;
   /** GET a route of this computer's Inbox (`/api/inbox/…`, with its query): its answer, whatever the status. */

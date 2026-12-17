@@ -206,6 +206,109 @@ test("asleep during a turn, that turn is lost as when a process here is killed: 
   reply(w, first.id, "Again, please.");
   await answered(w, first.id, 1);
   expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  await idle(w, first.id);
+}, 60_000);
+
+// 2026-12-16, bx_wtenugm3: the agent's turn ended with a background job still running, the Inbox gave its machine ten
+// minutes, and boat put it to sleep under that work.
+test("background work keeps its machine up after the turn; the agent's own turn at its end is work too; then it may sleep", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ background: { ms: 1_500 } });
+  const first = w.begin();
+  const machine = await until("a machine", () => [...w.boat.machines.keys()][0]);
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  // The turn is over, its background job is not: no ten minutes for it.
+  await Bun.sleep(500);
+  expect(w.stream.ownTurns()).toHaveLength(0);
+  expect(w.boat.machines.get(machine)!.ttlSeconds).toBe(7200);
+  w.set({});
+  // The job's end starts the agent's own turn: the line reads working, and the machine stays up for it.
+  await until("its own turn", async () => (w.look(), (await runOf(w, first.id))?.state === "working"));
+  expect(w.stream.ownTurns()).toHaveLength(1);
+  expect(w.boat.machines.get(machine)!.ttlSeconds).toBe(7200);
+  await idle(w, first.id);
+  await until("left to sleep", () => w.boat.machines.get(machine)!.ttlSeconds === 600);
+  // Nothing went in from the Inbox for that turn.
+  expect(w.stream.turns()).toHaveLength(1);
+}, 60_000);
+
+test("its machine asleep under background work: the line reads stopped at once, and a reply goes on in the same conversation", async () => {
+  let ahead = 0;
+  const w = await claudeWorld({ onBoat: true, cleanup: push, now: () => Date.now() + ahead });
+  w.set({ background: { ms: 60_000 } });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  w.boat.sleepLost([...w.boat.machines.keys()][0]!);
+  ahead = 2 * 60_000;
+  const run = await until("stopped", async () => (w.look(), (await runOf(w, first.id))?.state === "stopped" && (await runOf(w, first.id))));
+  expect(run.stopped_by_person).toBe(false);
+  w.set({});
+  reply(w, first.id, "Did the tests pass?");
+  await answered(w, first.id, 2);
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+}, 60_000);
+
+test("boat renewed its Claude sign-in under a running agent: the process starts again and the turn goes again, nothing said", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ hold: true });
+  const first = w.begin("Fix the build.");
+  await atWork(w, first.id);
+  // The sign-in the running process holds is revoked now (and its turn ends); one started from here on has the new one.
+  await Bun.sleep(5);
+  w.set({ revokedBefore: Date.now() });
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  expect(threadOf(w, first.id).find((m) => m.body.startsWith("Done:"))!.body).toStartWith("Done: Fix the build.");
+  expect(startsOn(w, "--resume")).toEqual([sessionOf(w, first.id)]);
+  expect(timesTold(w, "Fix the build.")).toBe(2);
+  // No failure: no note, no failed line.
+  expect(threadOf(w, first.id).some((m) => m.body.includes("OAuth"))).toBe(false);
+  expect(await runOf(w, first.id)).toBeNull();
+}, 60_000);
+
+test("a turn of the agent's own refused for the sign-in: the process starts again and nothing of the person's goes again", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ background: { ms: 1_000 }, hold: false });
+  const first = w.begin("Push the branch.");
+  await answered(w, first.id, 1);
+  await idle(w, first.id);
+  // Revoked while it idles with its job; the job's end starts its own turn, which is refused.
+  w.set({ background: null, revokedBefore: Date.now() });
+  await until("started again", () => startsOn(w, "--resume").length === 1);
+  await idle(w, first.id);
+  await Bun.sleep(500);
+  expect(timesTold(w, "Push the branch.")).toBe(1);
+  expect(threadOf(w, first.id).some((m) => m.body.includes("OAuth"))).toBe(false);
+  // The next reply goes to the new process, signed in.
+  reply(w, first.id, "Now open the PR.");
+  await answered(w, first.id, 2);
+  expect(timesTold(w, "Push the branch.")).toBe(1);
+}, 60_000);
+
+test("a background agent's line between turns is no turn: the agent stays idle and the next reply goes in", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ subAgentAfter: true });
+  const first = w.begin();
+  await answered(w, first.id, 1);
+  await Bun.sleep(400);
+  w.look();
+  expect(await runOf(w, first.id)).toBeNull();
+  reply(w, first.id, "And one more thing.");
+  await answered(w, first.id, 2);
+}, 60_000);
+
+test("a sign-in refused again after the restart is the turn's error, said once; it is not started a third time", async () => {
+  const w = await claudeWorld({ onBoat: true, cleanup: push });
+  w.set({ revokedBefore: Date.now() + 10 * 60_000 });
+  const first = w.begin("Fix the build.");
+  await until("the failure's note", () => (w.look(), threadOf(w, first.id).some((m) => m.body.includes("OAuth token revoked"))));
+  await until("failed", async () => (w.look(), (await runOf(w, first.id))?.state === "failed"));
+  await Bun.sleep(500);
+  expect(w.stream.starts()).toHaveLength(2);
+  expect(timesTold(w, "Fix the build.")).toBe(2);
+  expect(threadOf(w, first.id).filter((m) => m.body.includes("OAuth token revoked"))).toHaveLength(1);
 }, 60_000);
 
 test("nothing of this computer goes over: not the login shell's variables, not its folders, not the person's settings", async () => {

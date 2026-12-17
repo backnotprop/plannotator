@@ -102,7 +102,7 @@ describe("threads by command", () => {
     expect(threads[0]!.thread_name).toBe("Old name");
   });
 
-  test("an agent's change to a linked computer too old to record who did it is refused, nothing sent; the person's own goes", async () => {
+  test("a change by command to a linked computer too old to record who did it is refused, nothing sent, whatever its by says", async () => {
     const threads: T[] = [{ thread_id: "msg_far", subject: "Far", machine: FAR }];
     const older = world(threads, { farMarks: ["priority", "remove-agent"] });
     for (const argv of [["remove-agent", "msg_far", "ses_hooks"], ["priority", "msg_far"]]) {
@@ -112,20 +112,22 @@ describe("threads by command", () => {
       expect(r.stderr).toContain("Update Plannotator on Mini");
     }
     expect(older.sent.filter((s) => s.body)).toEqual([]);
-    // The person at a terminal names no one: it goes as their own change, as the window's does.
-    const person = world(threads, { farMarks: ["priority", "remove-agent"], by: {} });
-    expect((await person.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
-    expect(person.sent.at(-1)).toMatchObject({ path: `/api/inbox/m/${FAR}/threads/msg_far/remove-agent`, body: { session: "ses_hooks", by: {} } });
+    // A `by` that claims the person, or names no one, is a command's all the same: refused there too.
+    for (const by of [{ person: true }, {}] as Record<string, string | true>[]) {
+      const posing = world(threads, { farMarks: ["priority", "remove-agent"], by });
+      expect((await posing.run(["remove-agent", "msg_far", "ses_hooks"])).stderr).toStartWith("update_needed: ");
+      expect(posing.sent.filter((s) => s.body)).toEqual([]);
+    }
     // One that records it takes the agent's.
     const current = world(threads, { farMarks: ["priority", "remove-agent", "command-by"] });
     expect((await current.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
   });
 
-  test("the person's rename at a terminal is theirs, not an agent's; every rename carries the name it saw", async () => {
+  test("a shell's rename carries who ran it and the name it saw", async () => {
     const threads: T[] = [{ thread_id: "msg_a", subject: "Old", thread_name: "Old name", machine: HERE }];
-    const w = world(threads, { by: {} });
+    const w = world(threads, { by: { terminal: true } });
     expect((await w.run(["rename", "msg_a", "New"])).code).toBe(0);
-    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", by: {} });
+    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", agent: { session: null, host: null }, by: { terminal: true } });
   });
 
   test("a change to a linked computer that is away says first that it waits, and its JSON never says it is done", async () => {

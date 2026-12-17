@@ -2,7 +2,7 @@
  * Settings → Appearance (`#settings/appearance`), its own page since 2026-12-04, when General had grown too long: how
  * the Inbox looks. Light, dark or match this computer (Plannotator's one theme preference, so plan review, code
  * review and annotate follow it too), the text size, the font, the sidebar's layout, threads side by side, the agent
- * status marks, the annotation minimap and the palette for each half. The rows are the ones General
+ * status marks, the annotation minimap, the copy shimmer and the palette for each half. The rows are the ones General
  * held, in the same order and the same row look; only their page changed. How the Inbox behaves (notifications,
  * keyboard, this browser's address) stays in General.
  */
@@ -12,6 +12,7 @@ import { Icon } from '../icons';
 import { Switch } from './SoundRow';
 import { AgentStatusRow } from '../agents/AgentStatusSwitch';
 import { ContentsDotsRow } from '../parts/ContentsDotsRow';
+import { CopyShimmerRow } from '../parts/CopyShimmerRow';
 import { useInboxTheme } from '../theme';
 import { openSidebarCustomizer } from '../sidebarLayout';
 import { PaletteRow } from './Palettes';
@@ -126,6 +127,7 @@ export function AppearanceSection({ settings }: { settings: SettingsModel }) {
         <AgentStatusRow />
         {/* Annotation minimap (data/contentsDots.ts, owner 2026-11-21): the contents rail's comments as dots; the rail itself stays. A phone has no rail. */}
         {!phone && <ContentsDotsRow />}
+        <CopyShimmerRow />
         <PaletteRow />
       </div>
     </section>
