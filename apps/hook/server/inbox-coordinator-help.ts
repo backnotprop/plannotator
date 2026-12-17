@@ -8,6 +8,7 @@
  */
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
+import { COORDINATOR_MANAGES } from "@plannotator/shared/inbox/coordinator-watch-words";
 
 /** The switch `cloud-agents`, on by default: off, an agent reads nothing of boat or Conductor accounts. */
 const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
@@ -24,6 +25,8 @@ This guide is for the agent whose chat the person made a coordinator in their Pl
 ## What it is
 
 The person writes to you in one chat. The work happens in other threads, each with its own agent session: ones you start, and ones the person asks you to look after. You keep what they see about each thread true, so they never have to ask where something stands.
+
+${COORDINATOR_MANAGES}
 
 When a thread's agent asks the person a question or sends a plan, act on it. Answer it yourself (\`answer\`, \`plan\`) when you know what the person wants: their rules say so, or they answered the same kind of question the same way before (\`inbox --kind answered\` lists every answer in your threads); name the rule or that answer in \`--why\`. Pass the rest up to them: as it is (\`pass-up\`), or in your own words with a \`For:\` line that names it, so their answer goes straight to that agent. Never mark an action item done for them, and never answer a permission prompt: those stay theirs.
 
@@ -132,7 +135,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 - \`ask <key> --from <message> --name "<work>" --state <open|in-progress|complete> --details <text | ->\` adds an ask. Use the ID of the person's message in this chat. The name is one line the person knows the work by: up to about 60 characters, enough to tell it from the others, such as "Test the install on a Mac that never had it". Always write the details in the same call.
 - \`ask <key> --state <open|in-progress|complete>\` updates it. Open means waiting, in-progress means work is underway, and complete means the work is done.
 - When you finish, give the person one sentence on what changed. For example, \`plannotator inbox coordinator ask steps --state complete --result "Steps now line up with the title." --show msg_ABC/1,msg_ABC/3\`. Use pictures already sent in this chat. Count pictures and films in each message from 1, inline first, then attachments. Give before,after in that order, or one picture or film. Omit \`--show\` for a change with nothing to see. A new result replaces the old one and its pictures.
-- \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Work you do yourself in this chat has no thread; \`--no-thread\` clears its links.
+- \`ask <key> --thread <thread>\` links it to the threads working on it, so the person sees which thread carries which ask. Repeat \`--thread\` for each one; the list you give replaces the last. Link a thread as soon as you start or adopt it for the ask. Something you look up for them in this chat has no thread; \`--no-thread\` clears its links.
 - \`ask <key> --details <text | ->\` is the description of an ask: what the person wants, in their own words; what was decided; what is left. Every ask has one, also the small ones: the person reads it by pointing at the ask, and you pick the work up from it alone after a restart. Write it when you log the ask and again each time something is decided or done, in plain words, not file names. As long as you need; \`-\` reads stdin. The text replaces the last one whole: read it with \`asks <key>\` first and keep what still holds. An ask updated without \`--details\` keeps its own; \`--details ""\` clears them.
 - \`ask <key> --keep "<why>"\` keeps a goal open that a batch named, with one sentence on why ("Waits for the release."). It is named again when something new happens there.
 - \`ask <key> --pause "<why>"\` pauses a goal the person put on hold, with one sentence on why ("After Team accounts."). The person sees it as paused, and it is not named to check. Any \`--state\` resumes it.
@@ -314,7 +317,7 @@ The Inbox already wakes you, with one short batch of what your threads did since
 
 A batch is never the whole list. Deal with what it shows, then run the command in its last lines for the rest, or leave the rest for later: nothing is lost, it stays in your inbox until you handle it.
 
-When one thing is due soon and you need it at once, watch for that one thing yourself: you hear the moment it happens.
+When one thing is due soon and you need it at once, have yourself woken for that one thing, and end your turn.
 
 In Claude Code, run one \`wait\` as a background Bash command. You are told when it exits; read its one line then.
 
@@ -322,14 +325,10 @@ In Claude Code, run one \`wait\` as a background Bash command. You are told when
 plannotator inbox coordinator wait --thread msg_01LEDGER --on checks_done,failed --timeout 30m --json
 \`\`\`
 
-In any other shell, a loop with a fixed number of turns, so it always ends:
+In any other agent a \`wait\` would hold your turn, and the person could not reach you. Set a reminder instead:
 
 \`\`\`sh
-for i in 1 2 3 4 5 6; do
-  out=$(plannotator inbox coordinator wait --thread msg_01FERN --on answered --timeout 20m --json)
-  case $? in 0) ;; 4) sleep 5; continue ;; *) break ;; esac
-  case "$out" in *'"event":"timeout"'*) ;; *) printf '%s\\n' "$out"; break ;; esac
-done
+plannotator inbox coordinator remind --thread msg_01FERN --on answered --note "pass the answer on"
 \`\`\`
 
 Rules for any watch you write:

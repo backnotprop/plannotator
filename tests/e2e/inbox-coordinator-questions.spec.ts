@@ -108,10 +108,10 @@ async function start(m: Machine): Promise<void> {
 }
 
 /** An agent on Laptop writes (its `send_message`). */
-async function say(session: string, subject: string | null, body: string, reply_to?: string): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
+async function say(session: string, subject: string | null, body: string, reply_to?: string, attachments?: string[]): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
   const text = await post(`${base(laptop)}/mcp`, {
     jsonrpc: '2.0', id: 1, method: 'tools/call',
-    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}) } },
+    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}), ...(attachments ? { attachments } : {}) } },
   });
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: never } }).result.structuredContent;
 }
@@ -738,3 +738,35 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     }
   });
 }
+
+test('a passed-up card brings the pictures and the page its message shows above the block, and each opens beside the chat', async () => {
+  const r = await round([]);
+  // The real case (the person, 2026-12-16): "finish it like these pictures" with every picture above the block.
+  for (const [i, name] of ['step-1', 'step-2', 'step-3'].entries()) writeFileSync(join(folder, `${name}.png`), png(960, 600, [40 + i * 60, 120, 180]));
+  writeFileSync(join(folder, 'First-message.html'), '<!doctype html><title>First message</title><h1>Click through it</h1>');
+  const above = ['The new start. [Click through it](First-message.html).', '![New message, plain again](step-1.png)', '![The card in the first message](step-2.png)', '![After answering](step-3.png)'].join('\n\n');
+  const worker = await say('ses-first-message', 'First message', `${above}\n\n${question('Is this how a coordinator should start?', 'Yes, build it like this', 'Change something first').replace('\n\n', '\n\nA yes means I finish it like these pictures.\n\n')}`, undefined, ['First-message.html']);
+  await r.verb({ verb: 'adopt', thread: worker.thread_id });
+  await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}`, why: 'You asked for the welcome in the first message.' });
+  const a: Asked = { thread: worker.thread_id, message: worker.message_id, key: worker.questions![0]!.key, prompt: '' };
+  const w = await fresh();
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    for (const [page, name] of [[w.here, 'here'], [w.far, 'linked'], [w.phone, 'phone']] as const) {
+      const looks = card(page, a).locator('[data-question-look]');
+      await expect(looks).toHaveText(['Click through it', 'New message, plain again', 'The card in the first message', 'After answering'], { timeout: 20_000 });
+      await expect.poll(() => card(page, a).locator('[data-question-look-preview] img').evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth > 0))).toEqual([true, true, true]);
+      await card(page, a).scrollIntoViewIfNeeded();
+      await shot(page, `8-pictures-around-${name}`);
+      await looks.nth(2).click();
+      await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/step-2\.png/, { timeout: 15_000 });
+      await shot(page, `8-picture-open-${name}`);
+      await open(page, page === w.far ? studio : laptop, r.chat);
+      await looks.nth(0).click();
+      await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/First-message\.html/, { timeout: 15_000 });
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await w.close();
+  }
+});

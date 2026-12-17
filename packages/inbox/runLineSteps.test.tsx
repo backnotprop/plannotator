@@ -579,3 +579,47 @@ test.skipIf(!hasDom)('Claude in Rex offers Try again once the weekly limit is ba
   expect(el.querySelector('[data-run-retry]')).not.toBeNull();
   expect(el.querySelector('[data-run-stop]')).not.toBeNull();
 });
+
+test.skipIf(!hasDom)('a thread whose agent the Inbox did not start says it shows it, works while its turn does, and keeps nothing once it is left', async () => {
+  const { useOutsideTurn } = await import('./data/runSteps');
+  const THREAD = 'msg_01ABCDEFGHJKMNPQRSTVWXYZ00';
+  const watches: unknown[] = [];
+  let reads = 0;
+  globalThis.fetch = (async (url: string, init?: RequestInit) => {
+    if (String(url).includes('steps-watch')) watches.push((JSON.parse(String(init?.body)) as { watch: unknown }).watch);
+    else reads++;
+    return new Response(JSON.stringify({ steps: null }), { headers: { 'Content-Type': 'application/json' } });
+  }) as unknown as typeof fetch;
+  let draws = 0;
+  const Probe = ({ thread }: { thread: string | null }) => {
+    draws++;
+    return <p>{useOutsideTurn(thread, null) ?? 'none'}</p>;
+  };
+  const settle = () => act(async () => void (await new Promise((next) => setTimeout(next, 5))));
+  const el = render(<Probe thread={THREAD} />);
+  await settle();
+  expect(watches).toEqual([[{ machine: null, launch_id: THREAD }]]);
+  const own = (steps: InboxRunStep[], extra: Partial<InboxRunSteps> = {}) => frame(turn(steps, { launch_id: THREAD, ...extra }));
+  own([step(1, 'Read a.ts')]);
+  expect(el.textContent).toBe(String(T0));
+  // The thread around the line is not drawn again for a step.
+  const before = draws;
+  own([step(2, 'Read b.ts')]);
+  expect(draws).toBe(before);
+  // Waiting on the person in its terminal, its line stays: it says so.
+  own([], { waiting: 'question', heard_at: T0 + 3000 });
+  expect(el.textContent).toBe(String(T0));
+  own([], { heard_at: T0 + 4000 });
+  expect(el.textContent).toBe(String(T0));
+
+  // Left in the middle of the turn: what is held would be stale on the way back, so it is read again.
+  act(() => root!.render(<Probe thread={null} />));
+  await settle();
+  expect(watches.at(-1)).toEqual([]);
+  own([step(3, 'Read c.ts')]);
+  const readBefore = reads;
+  act(() => root!.render(<Probe thread={THREAD} />));
+  expect(el.textContent).toBe('none');
+  await settle();
+  expect(reads).toBe(readBefore + 1);
+});

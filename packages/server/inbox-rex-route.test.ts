@@ -410,6 +410,9 @@ describe("POST /api/inbox/rex/show", () => {
     const before = w.fake.calls.length;
     expect((await w.show(session, { "Sec-Fetch-Site": "cross-site", Origin: "https://elsewhere.example" })).status).toBe(403);
     expect((await w.show("ses-nowhere")).status).toBe(404);
+    // A permission card's Continue in Rex (`there`) is a press in a window: an agent's bare call is refused.
+    const bare = await fetch(`${w.base}/api/inbox/rex/show`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, there: true }) });
+    expect([bare.status, ((await bare.json()) as { code: string }).code]).toEqual([403, "window_only"]);
     expect(w.fake.calls.slice(before).filter((c) => c.method === "client.perform" || c.method === "session.focus_block" || c.method === "session.attach")).toEqual([]);
   });
 });
@@ -462,7 +465,7 @@ describe("a Rex with no app on its computer, and Show in Rex from another comput
       return model.agents.flatMap((group) => group.agents).find((a) => a.session === session);
     };
     await until(async () => (await listed())?.place?.show === true);
-    const ask = (headers: Record<string, string>) => fetch(`${w.base}/api/inbox/device/rex/show`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ session, idempotency_key: crypto.randomUUID() }) });
+    const ask = (headers: Record<string, string>, there?: true) => fetch(`${w.base}/api/inbox/device/rex/show`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ session, ...(there ? { there } : {}), idempotency_key: crypto.randomUUID() }) });
     // Only a press in a window there: an agent's bare call through that machine's token moves nothing.
     expect((await ask(machine)).status).toBe(403);
     expect(performed(w.fake)).toEqual([]);
@@ -475,6 +478,8 @@ describe("a Rex with no app on its computer, and Show in Rex from another comput
     expect((await listed())?.place).toEqual({ kind: "rex", line: "Rex · my-app / Fake Agent" });
     expect(await (await ask({ ...machine, "X-Plannotator-Window": "1" })).json()).toEqual({ shown: false });
     expect(performed(w.fake)).toEqual([w.fake.farAppId("a1")]);
+    // A permission card's Continue in Rex (`there`): with none beside that window, the app on the agent's own computer goes.
+    expect(await (await ask({ ...machine, "X-Plannotator-Window": "1" }, true)).json()).toEqual({ shown: true });
     expect((await ask({ Authorization: `Bearer ${await w.pairPhone()}` })).status).toBe(404);
   }, 20_000);
 });

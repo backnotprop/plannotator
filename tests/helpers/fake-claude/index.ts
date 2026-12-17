@@ -60,6 +60,8 @@ export interface FakeClaudeConfig {
   busyDelayMs?: number;
   /** Permission prompts each turn plays, in order: the settings file's PermissionRequest hook runs with Claude Code's stdin. */
   prompts?: FakePermissionPrompt[];
+  /** `agents --json` answers this much later than it looked (ms). */
+  agentsDelayMs?: number;
   /**
    * The person answers this session's open dialog in `claude attach` (its session id): the hook is ended (SIGTERM)
    * and the session goes on. Only that session: a session of an earlier test still on a dialog stays on it.

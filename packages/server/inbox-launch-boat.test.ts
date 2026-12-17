@@ -17,6 +17,7 @@ import { boatStreams } from "./inbox-boat-streams";
 import { createInboxCodexWake } from "./inbox-codex-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { createLaunchBoat, type LaunchBoatTools, type LaunchBoatWork } from "./inbox-launch-boat";
+import { windowPress } from "../../tests/helpers/window-press";
 
 // Real git and real processes, many of them, on a busy runner.
 setDefaultTimeout(30_000);
@@ -287,7 +288,7 @@ test("deleting the agent deletes its machine", async () => {
   const t = await setup(true);
   await t.said("Please APPROVE this.");
   const id = t.first.launch!.id;
-  const res = await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/delete`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${id}/delete`, "local");
+  const res = await t.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/delete`, windowPress("http://127.0.0.1", "srv")), `/api/inbox/launch/${id}/delete`, "local");
   expect(res!.status).toBe(200);
   await until("the machine is gone", () => t.boat.machines.size === 0);
   expect(existsSync(join(t.dataDir, "inbox", "launch", id))).toBe(false);

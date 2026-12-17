@@ -7,7 +7,7 @@
 
 import type { InboxSubagentView, InboxThreadSubagents } from "@plannotator/core/inbox-subagents";
 import { AGENTS_KIND, type AgentRef, deliveryOf, deliveryWords } from "./agents";
-import { baseOf, type Command, type Ctx, type Kind, Refused, refuse } from "./commands";
+import { baseOf, type Command, type Ctx, type Kind, Refused, refuse, updateWords } from "./commands";
 import { THREADS_KIND, type ThreadRef } from "./threads";
 
 /** A subagent as every command prints it (`--json`). */
@@ -58,7 +58,7 @@ const stoppable = (s: InboxSubagentView) => (s.state === "working" || s.state ==
 async function subagentsOf(ref: ThreadRef, ctx: Ctx<ThreadRef>, every: boolean): Promise<InboxThreadSubagents> {
   const where = ref.computer.self || !ref.computer.name ? "this computer" : ref.computer.name;
   if (!ref.computer.self && ref.computer.marks && !ref.computer.marks.includes("subagents")) {
-    refuse("update_needed", `Plannotator on ${where} is too old to list a thread's subagents to another computer. Update Plannotator on ${where}, then run it again.`);
+    refuse("update_needed", updateWords({ name: where, version: ref.computer.version }, ctx.again));
   }
   const answer = await ctx.read(`${baseOf(ref.computer)}/threads/${encodeURIComponent(ref.row.thread_id)}/subagents${every ? "?every=1" : ""}`);
   if (answer.status === 404 && (answer.body?.code === "thread_not_found" || answer.body?.code === "message_not_found")) refuse("thread_not_found", `${threadName(ref)} is no longer there. Nothing changed.`);

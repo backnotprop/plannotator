@@ -114,7 +114,7 @@ function workerLines({ workers, cloud }: CoordinatorSetup): string {
   else if (workers?.length) {
     const names = workers.map(({ agent, computer }) => `${named(agent)} on ${named(computer)}`);
     lines.push(`Use only these workers unless the person says otherwise. ${names.join(", ")}.`);
-  } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected. Work in this chat.");
+  } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected, so do the work yourself in this chat. Run anything longer than a minute in the background: the person can't reach you while it runs.");
   if (workers?.length || cloud?.providers.includes("conductor")) lines.push("Give each worker its own thread and keep the person posted here.");
   if (workers && !workers.length && !cloud?.providers.includes("conductor")) return lines.join("\n");
   if (cloud?.providers.length) {
