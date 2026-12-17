@@ -56,6 +56,7 @@ import {
   sweepInboxUploads,
 } from "@plannotator/shared/inbox/uploads";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
+import { COORDINATOR_NO_GOAL } from "@plannotator/shared/inbox/coordinator";
 import { coordinatorWelcomeOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxLaunch } from "./inbox-launch";
 import { agentCommandNote, agentCommandReplay, agentCommandSend, checkSenderKnown } from "./inbox-agent-command";
@@ -217,13 +218,16 @@ export function createInboxCompose(options: {
     const coordinator = setup !== undefined ? options.coordinator : undefined;
     if (setup !== undefined) {
       if (!coordinator?.on()) throw new InboxError("validation_error", "Coordinator is off.");
-      const welcome = coordinatorWelcomeOf(setup?.welcome);
+      const welcome = coordinatorWelcomeOf(setup?.welcome ?? {});
       if (isFieldRefusal(welcome)) throw new InboxError("validation_error", welcome.message, { field: welcome.field });
       if (setup.looks_after !== undefined && setup.looks_after !== "all" && setup.looks_after !== "ticked")
         throw new InboxError("validation_error", "Choose all projects or the ticked projects.", { field: "looks_after" });
       const linked = settingsPatchOf(setup.linked === undefined ? {} : { linked: setup.linked });
       if (isFieldRefusal(linked)) throw new InboxError("validation_error", linked.message, { field: linked.field });
     }
+    // New coordinator with nothing written: it starts and waits for its goal. None of it is the person's words.
+    const noGoal = !!setup && typeof body.body === "string" && body.body.trim() === "" && !(Array.isArray(body.uploads) && body.uploads.length > 0);
+    if (noGoal) body = { ...body, body: COORDINATOR_NO_GOAL, ...(body.thread_name ? {} : { thread_name: "Coordinator", thread_name_auto: true, thread_name_numbered: true }) };
     // A replayed Send answers the thread it wrote, whatever the session's state now.
     const replay = store.personThreadByKey(key);
     if (replay) {
@@ -327,6 +331,7 @@ export function createInboxCompose(options: {
         decision_ask: body.decision_ask === true,
         // Settings -> Rows' ask box: the agent also receives how to change the rows (INBOX_ROWS_ASK_BLOCK).
         rows_ask: body.rows_ask === true,
+        ...(noGoal ? { own_words: "" } : {}),
         // New message's other agents (Swarm): one thread, each agent handed it with its own delivery.
         ...(picks.length > 0 ? { tags: picks } : {}),
         ...(prepared ? { launch: prepared.launch } : {}),
