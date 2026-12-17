@@ -181,7 +181,7 @@ describe("agents by command, on two linked computers", () => {
     expect((await viaCommand(farDelete, { method: "POST", body: JSON.stringify({ by: ME, idempotency_key: "far-delete-by-codex" }) })).status).toBeGreaterThanOrEqual(400);
     expect((await fetch(url(a, farDelete), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status).toBeGreaterThanOrEqual(400);
     expect(farBusy.rootOf().launch?.deleted_at ?? null).toBeNull();
-    const pressed = await windowPost(a, farDelete, {});
+    const pressed = await windowPost(a, farDelete, { idempotency_key: "far-delete-pressed" }); // the window keys a write to another machine (api.ts post)
     expect([pressed.status, await pressed.text()]).toEqual([200, expect.stringContaining('"ok":true')]);
     await waitFor("deleted on B", () => !!farBusy.rootOf().launch?.deleted_at, 20_000);
 
