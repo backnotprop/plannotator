@@ -1164,10 +1164,11 @@ export const PUSH_LIGHT = ['apps/marketing/**', 'docs/**', 'adr/**', '.github/as
  * files (PERSONAL_AGENTS_BANNER_BASE), the announcement dialogs' footage and
  * posters (MEDIA_BASE_URL), and the pages a cloud agent is told to follow
  * (INBOX_CLOUD_SETUP_PAGE, INBOX_CLOUD_MUSE_PAGE) with their sources, and the
- * launch switch with its art (LAUNCH_SWITCH_URL: public/launch.json, public/launch/).
+ * launch switch's art (public/launch/). launch.json itself is light: the site lane
+ * publishes it after the site's checks, launch-json.test.ts and launch-switch.test.ts among them.
  */
 export const PUSH_RUNTIME_SITE: RegExp[] = [
-  /^apps\/marketing\/public\/(launch\.json$|launch\/)/,
+  /^apps\/marketing\/public\/launch\//,
   /^apps\/marketing\/public\/assets\/(icon-sets|decisions|hosted)\//,
   /^apps\/marketing\/public\/assets\/(ask-this-session|inbox-film|tui-herdr)[^/]*$/,
   /^apps\/marketing\/src\/lib\/inbox-(cloud-agent|muse)\.md$/,
