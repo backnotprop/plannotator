@@ -47,8 +47,11 @@ export function LiveLook({ preview, pictures, tools, onRead }: { preview: Review
   useEffect(() => {
     const heard = (event: MessageEvent) => {
       if (event.source !== frame.current?.contentWindow || event.data?.type !== 'live:states') return;
-      setStates(event.data.states);
-      setState((now) => now || event.data.state);
+      // The preview is an agent's page: take only well-formed names from it.
+      const said = event.data.states;
+      if (!Array.isArray(said) || !said.every((s) => typeof s?.id === 'string' && typeof s?.label === 'string')) return;
+      setStates(said);
+      setState((now) => now || (typeof event.data.state === 'string' ? event.data.state : ''));
       read.current();
     };
     window.addEventListener('message', heard);
@@ -86,7 +89,7 @@ export function LiveLook({ preview, pictures, tools, onRead }: { preview: Review
           {failed ? <p role="status">This preview could not be drawn. The pictures are still here.</p>
             : url && <div className="ib-live-fit" style={{ width: size.width * scale, height: size.height * scale }}>
               <iframe ref={frame} key={state + theme + device} title={preview.label} sandbox="allow-scripts" referrerPolicy="no-referrer"
-                src={url + '#theme=' + theme + (state ? '&state=' + state : '')}
+                src={url + '#theme=' + theme + (state ? '&state=' + encodeURIComponent(state) : '')}
                 style={{ width: size.width, height: size.height, transform: 'scale(' + scale + ')' }} />
             </div>}
         </div>
