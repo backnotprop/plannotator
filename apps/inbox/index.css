@@ -134,6 +134,8 @@
 @import "../../packages/inbox/pressFeedback.css";
 /* The sidebar's "?" and its Help menu (packages/inbox/helpMenu.css). */
 @import "../../packages/inbox/helpMenu.css";
+/* The sidebar's foot bar and its Usage icon and panel (components/UsageRing.tsx). */
+@import "../../packages/inbox/settingsBar.css";
 @import "../../packages/inbox/cloud/cloud.css";
 @import "../../packages/inbox/cloud/how/how.css";
 /* A phone's composer card and its picker sheet (components/BottomSheet.tsx, PhoneReplyRecipient.tsx, compose/PhoneToSheet.tsx). */
