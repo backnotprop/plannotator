@@ -144,7 +144,7 @@ export async function coldCoordinator(page: Page, chat: string, message: string)
   try {
     await page.goto(target.href);
     await page.waitForTimeout(13_000);
-    console.log(`PROBE-DUMP\n${logs.join('\n')}`);
+    (await import('node:fs')).writeFileSync('/tmp/probe-dump.log', logs.join('\n'));
     await expect(article).toBeFocused({ timeout: 30_000 });
   } finally {
     release();
