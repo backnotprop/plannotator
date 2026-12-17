@@ -153,7 +153,7 @@ try {
     }
   }
   const harbor = join(home, "src", "harbor");
-  await mcp(base, "plannotator_inbox", { action: "add_rule", rule: "Decide tests yourself.", project_path: harbor, agent_session: "ses-0-0" });
+  await mcp(base, "add_rule", { rule: "Decide tests yourself.", project_path: harbor, agent_session: "ses-0-0" });
   await answer(base, asked[0]!, "Yes", "release-1");
   await press(base, `/api/inbox/threads/${threads[2]}/draft`, { body: "Ask Bob Tully about the totals." });
   await press(base, `/api/inbox/threads/${threads[3]}/snooze`, { until: "2027-01-05T09:00:00.000Z" });
@@ -173,7 +173,7 @@ try {
   await press(base, `/api/inbox/threads/${threads[7]}/snooze`, { until: "2027-01-06T09:00:00.000Z" });
   await press(base, `/api/inbox/threads/${threads[8]}/pin`, { pinned: true });
   await mcp(base, "send_message", { project_path: harbor, agent_session: "ses-new", subject: "Written on the candidate", body: `New thread.\n\n${question("Raise the limit?", "Yes", "No")}` });
-  await mcp(base, "plannotator_inbox", { action: "add_rule", rule: "Keep commits small.", project_path: harbor, agent_session: "ses-new" });
+  await mcp(base, "add_rule", { rule: "Keep commits small.", project_path: harbor, agent_session: "ses-new" });
   await Bun.sleep(1000);
   const used = await snapshot(base);
   note("candidate used", used);
