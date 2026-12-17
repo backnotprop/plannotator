@@ -922,7 +922,7 @@ export function createInboxCodexWake(options: {
   };
   /** Each thread's rollout, once found. */
   const rollouts = new Map<string, string>();
-  const rolloutOf = async (session: string): Promise<string | null> => {
+  const rolloutFileOf = async (session: string): Promise<string | null> => {
     const known = rollouts.get(session);
     if (known) return known;
     for await (const file of codexRolloutFiles(codexHome(environment), session)) {
@@ -939,7 +939,7 @@ export function createInboxCodexWake(options: {
     try {
       // The answer is not in the rollout yet (it is still being made): only what Codex writes from here on is read.
       if (known) from = statSync(known).size;
-      else void rolloutOf(session);
+      else void rolloutFileOf(session);
     } catch {
       rollouts.delete(session);
     }
@@ -957,7 +957,7 @@ export function createInboxCodexWake(options: {
     const dot = key.indexOf(".");
     const itemId = key.slice(0, dot);
     const session = key.slice(dot + 1);
-    const file = await rolloutOf(session);
+    const file = await rolloutFileOf(session);
     if (!file || stopping.signal.aborted) return false;
     const seen = await codexRolloutShows(file, read.from, read.call, itemId);
     read.from = seen.next;
