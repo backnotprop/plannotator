@@ -23,13 +23,14 @@ import { inboxPlanShownWords } from '@plannotator/core/inbox-actions';
 import type { SentComments } from '../thread/useSentReplies';
 import { sentRowFileVersion, type SentRowJump } from '../thread/sentFeedbackRows';
 import { DontAskCards } from '../components/DontAsk';
+import { ChatQuestionSource } from '../coordinator/QuestionSource';
 
 /**
  * A sent reply's row was pressed (parts/SentFeedback): its card, the quoted words in the message (the message alone
  * when they are not found as shown), or the file beside the thread; a file the thread no longer has opens nothing.
  * A file opens at the version `sentRowFileVersion` names.
  */
-function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
+export function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
   if (jump.kind === 'quote') acts.current.jumpToQuote({ of: jump.messageId, words: jump.words });
   else if (jump.kind === 'file') {
     const file = files?.find((f) => f.id === jump.attachmentId);
@@ -120,7 +121,6 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         // A skill the person's message used: read where it was typed when the message says, else here, else on a linked computer.
         onOpenSkill={isAgent ? undefined : (name) => acts.current.openFileRef(id, { path: name, skill: true })}
         onOpenInlineImage={(image) => acts.current.openFromMessage(image)}
-        onOpenOptionSet={(key, image, choice) => acts.current.openOptionSet(id, key, image, choice)}
         onTryPrototype={isAgent ? (key) => acts.current.tryPrototype(id, key) : undefined}
         readOnly={d.readOnly}
         onlyQuestion={d.only}
@@ -129,7 +129,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         answers={d.answers}
         onPick={(key, answer) => acts.current.pick(id, key, answer)}
         footerFor={(key) => d.footers[at(key)] ?? null}
-        onReopenSkip={isAgent && d.live ? (key) => acts.current.reopenSkip(id, key) : undefined}
+        skipStays={isAgent && d.live}
         renderReplacedCard={(key, number) => {
           const i = at(key);
           const q = questions[i];
@@ -142,7 +142,9 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         }}
         renderReplacesLine={(key) => {
           const old = d.replaced[at(key)]?.[2] ?? [];
-          return old.length > 0 ? <ReplacesLine old={old} onJump={(target) => acts.current.jumpTo(target)} /> : null;
+          const q = questions[at(key)];
+          return <>{q && <ChatQuestionSource message={message} question={q} />}
+            {old.length > 0 && <ReplacesLine old={old} onJump={(target) => acts.current.jumpTo(target)} />}</>;
         }}
         renderRunBlock={isAgent && hasRunBlocks(message.body) ? (block) => runBlockFor(message, block, d.name) : undefined}
         renderPlan={isAgent && !d.only && hasPlanBlock(message.body) ? (block) => planCardFor(message, block, d.live) : undefined}

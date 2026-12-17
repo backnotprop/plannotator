@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type FocusEvent as ReactFocusEvent, type ReactNode, type RefObject } from 'react';
+import { createContext, useCallback, useContext, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { QuestionOtherToolsProvider } from '@plannotator/ui/components/QuestionOtherTools';
 import { isTouchScreen, usePhone } from '../phone';
 import { useVoiceSession, useVoiceShown } from '../voice';
@@ -10,16 +10,17 @@ export const QuestionVoiceBusy = createContext<((id: string, busy: boolean) => v
 
 export const QuestionVoiceBusyProvider = QuestionVoiceBusy.Provider;
 
-/** The question cards' Other fields under one Send (a thread, decision mode): whether a take is still running. */
+/** The answer fields under one Send (a thread, decision mode, a passed-up card): whether a take is still running. */
 export interface OtherFieldVoice {
   /** For drawing: Send is off while one runs. */
   busy: boolean;
   /** For a Send already pressed: read now, not at the last render. */
   busyNow: () => boolean;
-  /** The cards under this Send, each Other field with its mic (none while `off`). */
+  /** The cards under this Send, each answer field with its mic (none while `off`). */
   wrap: (cards: ReactNode) => ReactNode;
 }
 
+/** One per Send: a passed-up card's, inside its coordinator's chat, holds back that card alone. */
 export function useOtherFieldVoice(off = false): OtherFieldVoice {
   const fields = useRef(new Set<string>());
   const [busy, setBusy] = useState(false);
@@ -43,13 +44,12 @@ type Props = { textareaRef: RefObject<HTMLTextAreaElement | null>; onBusyChange?
 
 /**
  * A field's mic. The host draws it right after its textarea, both inside one box with `position: relative`: the mic sits
- * inside the field at its right edge, level with its first line, and the field keeps that room whether the mic shows or
- * not (`data-field-voice-room`, inbox.css), so the words never run under it and nothing moves when it comes. Below the
- * field: the take's status and its notes, only while there is one.
+ * inside the field at its right edge, level with its first line, in room the field keeps for it (`data-field-voice-room`,
+ * inbox.css), so the words never run under it. Below the field: the take's status and its notes, only while there is one.
  *
- * It shows while the field or the mic itself has focus, while a take runs, and while its words or a note are still on
- * the field; otherwise nothing is drawn. Tab reaches it right after the field; a press keeps the field's focus and the
- * phone's keyboard (voicePress.ts, as the reply box's mic).
+ * It is there at rest too, as the reply box's (the person, 2026-12-16: "why … is the microphone missing?"; until then it
+ * came with the field's focus). Tab reaches it right after the field; a press keeps the field's focus and the phone's
+ * keyboard (voicePress.ts, as the reply box's mic).
  */
 export function FieldVoice(props: Props) {
   return useVoiceShown() ? <AttachedVoice {...props} /> : null;
@@ -69,11 +69,7 @@ function AttachedVoice({ textareaRef, onBusyChange }: Props) {
   const phone = usePhone();
   const report = useContext(QuestionVoiceBusy);
   const id = useId();
-  const micBox = useRef<HTMLSpanElement>(null);
-  const [focused, setFocused] = useState(false);
   const [place, setPlace] = useState<{ top: number; height: number } | null>(null);
-  const { view } = voice;
-  const shown = focused || view.kept || view.phase !== 'idle' || view.wash !== null || view.trouble !== null;
   useLayoutEffect(() => {
     const field = textareaRef.current;
     if (field) return voice.session.attach(textareaField(field, isTouchScreen));
@@ -84,47 +80,34 @@ function AttachedVoice({ textareaRef, onBusyChange }: Props) {
     report?.(id, true);
     return () => { onBusyChange?.(false); report?.(id, false); };
   }, [voice.busy, onBusyChange, report, id]);
-  // The room the mic takes, kept at rest too.
+  // The room the mic takes.
   useLayoutEffect(() => {
     const field = textareaRef.current;
     if (!field) return;
     field.setAttribute('data-field-voice-room', '');
     return () => field.removeAttribute('data-field-voice-room');
   }, [textareaRef]);
-  // Focus moving between the field and its mic (Tab, Shift+Tab) is not a leave: the mic stays under the move.
-  const stillHere = (next: EventTarget | null) => next instanceof Node && (next === textareaRef.current || !!micBox.current?.contains(next));
-  const leave = (event: FocusEvent | ReactFocusEvent) => {
-    if (!stillHere(event.relatedTarget)) setFocused(false);
-  };
-  const leaveRef = useRef(leave);
-  leaveRef.current = leave;
+  // Level with the first line as the card settles too (a dialog that rises in, a font that arrives, a field that grows).
   useLayoutEffect(() => {
     const field = textareaRef.current;
     if (!field) return;
-    setFocused(document.activeElement === field);
-    const onFocus = () => setFocused(true);
-    const onBlur = (event: FocusEvent) => leaveRef.current(event);
-    field.addEventListener('focus', onFocus);
-    field.addEventListener('blur', onBlur);
-    return () => {
-      field.removeEventListener('focus', onFocus);
-      field.removeEventListener('blur', onBlur);
-    };
-  }, [textareaRef]);
-  useLayoutEffect(() => {
-    const field = textareaRef.current;
-    if (shown && field) setPlace(firstLine(field));
-  }, [shown, phone, textareaRef]);
-  if (!shown) return null;
+    const measure = () => setPlace((now) => {
+      const next = firstLine(field);
+      return now && now.top === next.top && now.height === next.height ? now : next;
+    });
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const watch = new ResizeObserver(measure);
+    watch.observe(field);
+    if (field.parentElement) watch.observe(field.parentElement);
+    return () => watch.disconnect();
+  }, [phone, textareaRef]);
   return (
     <>
       <span
-        ref={micBox}
         className="ib-field-voice ib-field-mic"
         data-field-voice-mic=""
         style={place ?? undefined}
-        onFocus={() => setFocused(true)}
-        onBlur={leave}
       >
         <VoiceMicButton voice={voice} phone={phone} />
       </span>

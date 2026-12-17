@@ -1,10 +1,12 @@
 import { inboxApi, type SettingsModel } from './api';
 import { waitForReviewAnalysis } from './reviewAnalysis';
 import { settingsKept } from './data/settingsTurn';
+import { holdFirstRows } from './firstRows';
 
 let atLoad: Promise<SettingsModel> | null = null;
 
 export function readSettingsAtLoad(): void {
+  holdFirstRows();
   atLoad = inboxApi.settings();
   atLoad.catch(() => {});
   // Readers wait for its "Semantic changes" switch (reviewAnalysis.ts).
@@ -36,3 +38,4 @@ export function settingsTaken(current: SettingsModel | null, next: SettingsModel
 }
 
 export { settingsHolds } from './data/settingsTurn';
+export { useFirstRows } from './firstRows';

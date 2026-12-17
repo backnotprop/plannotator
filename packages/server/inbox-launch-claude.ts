@@ -143,6 +143,8 @@ export function versionAtLeast(version: string, min: string): boolean {
 export interface ClaudeAgent {
   id: string;
   sessionId: string;
+  /** Its process, listed only while that is alive (as `status` is). */
+  pid: number | null;
   status: string | null;
   state: string | null;
   waitingFor: string | null;
@@ -162,7 +164,7 @@ export function parseAgentsJson(stdout: string): ClaudeAgent[] | null {
     const e = entry as Record<string, unknown>;
     const sessionId = text(e.sessionId);
     if (!sessionId) return [];
-    return [{ id: text(e.id) ?? sessionId.slice(0, 8), sessionId, status: text(e.status), state: text(e.state), waitingFor: text(e.waitingFor) }];
+    return [{ id: text(e.id) ?? sessionId.slice(0, 8), sessionId, pid: typeof e.pid === "number" && e.pid > 0 ? e.pid : null, status: text(e.status), state: text(e.state), waitingFor: text(e.waitingFor) }];
   });
 }
 
@@ -172,6 +174,19 @@ export function agentByShort(agents: readonly ClaudeAgent[], short: string): Cla
   if (exact.length === 1) return exact[0]!;
   const prefixed = agents.filter((agent) => agent.sessionId.startsWith(short));
   return prefixed.length === 1 ? prefixed[0]! : null;
+}
+
+/** A live process's `status`, and the `state`s of a session in the middle of something ("running" is an earlier CLI's word). */
+const LIVE_STATUS = new Set(["busy", "waiting", "idle"]);
+const LIVE_STATE = new Set(["working", "blocked", "running"]);
+/**
+ * Whether `short` names exactly the session `sessionId`, and its process runs now. Only what the list says outright
+ * counts: an entry without its process, its status or a known state, or a second one the short id could mean, is a no.
+ */
+export function claudeRunsNow(agents: readonly ClaudeAgent[], short: string, sessionId: string): boolean {
+  const named = agents.filter((agent) => agent.id === short || agent.sessionId === sessionId || agent.sessionId.startsWith(short));
+  const [agent] = named;
+  return named.length === 1 && agent!.id === short && agent!.sessionId === sessionId && agent!.pid !== null && LIVE_STATUS.has(agent!.status ?? "") && LIVE_STATE.has(agent!.state ?? "");
 }
 
 export type ClaudeStartFailure = { code: "untrusted" | "failed"; text: string };
@@ -758,6 +773,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
+    recordSkipRmPrompts(launch, login);
     return path;
   };
 
@@ -782,6 +798,12 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       ctx.log(`Inbox launch ${launch.id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+
+  /**
+   * The person's skip-rm-prompts switch as their login shell has it at this start or restart, on the Inbox's record of
+   * the launch (`skip_rm_prompts`), before the session runs. Never in the settings file: the session can write that.
+   */
+  const recordSkipRmPrompts = (launch: InboxLaunchRecord, login: LaunchEnv): void => ctx.skipRmPrompts?.(launch.id, shellSkipsPermissions(login));
 
   let version: string | null = null;
   const choiceLists = launchChoiceCache(async () => {
@@ -992,6 +1014,12 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       };
     },
 
+    /** Read anew each time: `claude attach <id>` starts an ended session again, so an old answer is no proof. */
+    async runsNow(ref: string, session: string) {
+      const agents = await cli.agents();
+      return !!agents && claudeRunsNow(agents, ref, session);
+    },
+
     /** The mod's bridge poll. */
     live: (session: string) => ctx.bridge.runStateOf(session),
 
@@ -1027,7 +1055,9 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
     async resume(launch: InboxLaunchRecord) {
       refreshAlsoFolders(launch);
-      const result = await cli.respawn(launch.session_ref!, loginEnvironment(await ctx.loginEnv()));
+      const login = await ctx.loginEnv();
+      recordSkipRmPrompts(launch, login);
+      const result = await cli.respawn(launch.session_ref!, loginEnvironment(login));
       return { ...resultOf(result), failure: result.exitCode === 0 ? null : startFailureOf(result, ctx.displayFolder(trustFolderOf(launch))) };
     },
     stop: async (ref: string) => resultOf(await cli.stop(ref)),

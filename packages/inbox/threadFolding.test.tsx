@@ -244,8 +244,8 @@ test.skipIf(!hasDom)('read messages fold to lines; the new, the last and one hol
   expect(el.querySelector('[data-middle-fold]')!.textContent).toBe('Show 3 earlier');
   expect(el.querySelector('[data-fold-all]')).toBeNull();
   expect(el.querySelector('[data-new-divider]')!.textContent).toBe('New since you looked');
+  // New is said by the line alone: no badge beside the time (the owner, 2026-12-16).
   expect(article(el, 'msg_A4')!.hasAttribute('data-new')).toBe(true);
-  expect(article(el, 'msg_A4')!.querySelector('.ib-newtag')!.textContent).toBe('New');
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('7 messages');
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('1 new since you looked');
   expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
@@ -399,7 +399,7 @@ test.skipIf(!hasDom)('the thread opens at the divider with the last read line ab
   const read = await render(seven({ lookAt: 15 }));
   const readBody = read.querySelector<HTMLElement>('.ib-pbody')!;
   expect(read.querySelector('[data-new-divider]')).toBeNull();
-  expect(read.querySelector('.ib-newtag')).toBeNull();
+  expect(read.querySelector('[data-new]')).toBeNull();
   expect(read.querySelector('[data-thread-meta]')!.textContent).not.toContain('new since you looked');
   expect(readBody.scrollHeight).toBeLessThanOrEqual(readBody.clientHeight);
   expect(readBody.scrollTop).toBe(0);
@@ -596,7 +596,7 @@ test.skipIf(!hasDom)('a one-message thread looks as it always did: no fold butto
   expect(el.querySelector('[data-fold-head]')).toBeNull();
   expect(el.querySelector('[data-expand-all]')).toBeNull();
   expect(el.querySelector('[data-thread-meta]')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   expect(el.querySelector('[data-new-pill]')).toBeNull();
   expect(el.querySelector('.ib-pbody')!.classList.contains('ib-folding')).toBe(false);
   // The same head row as every other message (inbox-polish, item 5), with nothing to fold.
@@ -641,7 +641,7 @@ test.skipIf(!hasDom)('a reply the person sends during the visit is a look: every
   answered.messages.push(message('msg_P4', PERSON, 16, 'On main and release tags.'));
   act(() => root!.render(pane(answered, 13)));
   expect(el.querySelector('[data-message-article][data-new]')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   expect(el.querySelector('[data-new-divider]')).toBeNull();
   expect(el.querySelector('[data-new-pill]')).toBeNull();
   expect(el.querySelector('[data-thread-meta]')!.textContent).not.toContain('new since you looked');
@@ -650,7 +650,7 @@ test.skipIf(!hasDom)('a reply the person sends during the visit is a look: every
   act(() => (el.querySelector('[data-expand-all]') as HTMLButtonElement).click());
   expect(el.querySelector('[data-expand-all]')!.getAttribute('aria-label')).toBe('Expand all messages');
   expect(el.querySelector('.ib-fl-unread')).toBeNull();
-  expect(el.querySelector('.ib-newtag')).toBeNull();
+  expect(el.querySelector('[data-new]')).toBeNull();
   // The agent writes again after the reply: that one is new.
   act(() => root!.render(pane({ ...answered, messages: [...answered.messages, message('msg_A5', AGENT, 18, 'Done.')] }, 13)));
   expect([...el.querySelectorAll('[data-message-article][data-new]')].map((a) => a.getAttribute('data-message-article'))).toEqual(['msg_A5']);
@@ -905,7 +905,7 @@ const range = (from: number, to: number) => Array.from({ length: to - from + 1 }
 const VIEW = 800;
 const ROW = 40;
 const PAD = 18;
-function laidOut(el: HTMLElement, heights: Record<string, number> = {}) {
+function laidOut(el: HTMLElement, heights: Record<string, number> = {}, heads = false) {
   const body = el.querySelector<HTMLElement>('.ib-pbody')!;
   body.style.paddingBottom = `${PAD}px`;
   let scroll = 0;
@@ -935,7 +935,8 @@ function laidOut(el: HTMLElement, heights: Record<string, number> = {}) {
       if (this === body) return rect(0, viewH);
       let node: HTMLElement = this;
       while (node.parentElement && node.parentElement !== body) node = node.parentElement;
-      return node.parentElement === body ? rect(topOf(node), own(node)) : rect(0, 0);
+      // With `heads`, a message's head is one row at its top, however tall the message; else it measures as its message.
+      return node.parentElement === body ? rect(topOf(node), heads && this.closest('[data-fold-head], [data-open-head]') ? Math.min(ROW, own(node)) : own(node)) : rect(0, 0);
     },
   });
   stub(HTMLElement.prototype, 'offsetHeight', {
@@ -1161,6 +1162,43 @@ test.skipIf(!hasDom)('a step with the fold at the top edge of the view keeps the
   expect(view.scrolled).toEqual([]);
 });
 
+test.skipIf(!hasDom)('a step whose newest message is taller than the room over the fold keeps the message under it still: its start, off screen, is not scrolled into view', async () => {
+  const el = await render(longThread());
+  const view = laidOut(el, { msg_L46: 600, msg_L26: 600 }, true);
+  for (const [under, start] of [['msg_L47', 'msg_L46'], ['msg_L27', 'msg_L26']] as const) {
+    // The fold is where the person pressed it, part way down the view.
+    view.scrollTo(view.body.scrollTop + el.querySelector('[data-middle-fold]')!.getBoundingClientRect().top - 40);
+    const below = view.top(under);
+    act(() => el.querySelector<HTMLButtonElement>('[data-fold-step]')!.click());
+    expect(view.top(under)).toBe(below);
+    expect(view.top(start)).toBeLessThan(0);
+    expect(view.scrolled).toEqual([]);
+    // A keyboard still goes on from the message that came in next to it.
+    expect(focusedArticle()?.getAttribute('data-message-article')).toBe(start);
+  }
+});
+
+test.skipIf(!hasDom)('after a step the message under the fold stays put while what came in settles to its own height, until the person scrolls', async () => {
+  const fire = drivenResizeObserver();
+  const el = await render(longThread());
+  const heights: Record<string, number> = { msg_L40: 600, msg_L45: 80 };
+  const view = laidOut(el, heights);
+  act(() => el.querySelector<HTMLButtonElement>('[data-fold-step]')!.click());
+  const at = view.top('msg_L47');
+  expect(at).toBe(80);
+  // A card folds and a picture takes its size, both above the view.
+  heights.msg_L40 = 120;
+  heights.msg_L45 = 300;
+  fire(view.body);
+  expect(view.top('msg_L47')).toBe(at);
+  // The person's hand on the thread ends it: a later change is not answered with a scroll.
+  view.body.dispatchEvent(new Event('touchstart', { bubbles: true }));
+  const top = view.body.scrollTop;
+  heights.msg_L40 = 200;
+  fire(view.body);
+  expect(view.body.scrollTop).toBe(top);
+});
+
 test.skipIf(!hasDom)('the view getting shorter (the reply box opens, the window shrinks) trims the borrowed room, so scrolling to the end never lands in blank', async () => {
   const fire = drivenResizeObserver();
   const el = await render(longThread());
@@ -1269,7 +1307,7 @@ test.skipIf(!hasDom)('past 20 new, the thread opens on its newest 20; the older 
   expect(shown(el)).toEqual([`${ROOT}:line`, 'msg_N1:line', 'msg_N2:line', 'divider', ...range(3, 12).map((i) => `${N(i)}:line`), ...range(13, 32).map((i) => `${N(i)}:open`)]);
   for (const i of range(3, 12)) {
     expect(article(el, N(i))!.hasAttribute('data-new')).toBe(true);
-    expect(article(el, N(i))!.querySelector('.ib-newtag')?.textContent).toBe('New');
+    expect(article(el, N(i))!.hasAttribute('data-new')).toBe(true);
   }
   expect(el.querySelector('[data-thread-meta]')!.textContent).toContain('30 new since you looked');
 

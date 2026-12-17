@@ -2,7 +2,6 @@ import { createContext, useContext, useSyncExternalStore, type ReactNode } from 
 import { BoatPlaceMark, ConductorPlaceMark } from '@plannotator/ui/components/inbox-thread/placeMarks';
 import { PlaceBadge } from '@plannotator/ui/components/inbox-thread/PlaceBadge';
 import { inboxAgentsNow, onInboxAgentsSet } from '../agentsList';
-import { usePictureWorld } from '../pictureWorld';
 import { agentPlaces, placeLabel, type AgentPlace, type AgentPlaces } from './places';
 export * from './places';
 
@@ -16,16 +15,13 @@ export function ListPlacesScope({ children }: { children: ReactNode }) {
 }
 
 export function useAgentPlaces() {
-  const world = usePictureWorld();
-  const live = useSyncExternalStore(onInboxAgentsSet, currentPlaces, currentPlaces);
-  return world ? agentPlaces(world.agents) : live;
+  return useSyncExternalStore(onInboxAgentsSet, currentPlaces, currentPlaces);
 }
 
 export function useAgentPlace(id: string | null | undefined) {
   const list = useContext(ListPlaces);
-  const world = usePictureWorld();
-  const read = () => id ? (list ?? (world ? agentPlaces(world.agents) : currentPlaces())).get(id) : undefined;
-  return useSyncExternalStore(list || world || !id ? quiet : onInboxAgentsSet, read, read);
+  const read = () => id ? (list ?? currentPlaces()).get(id) : undefined;
+  return useSyncExternalStore(list || !id ? quiet : onInboxAgentsSet, read, read);
 }
 
 export function AgentPlaceBadge({ place, children }: { place?: AgentPlace | null; children?: ReactNode }) {

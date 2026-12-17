@@ -152,16 +152,22 @@ function LookPage({ file, html }: { file: InboxAttachmentState; html: string }) 
   );
 }
 
-/** A file's words: the Markdown it is, its page, or its text, on the viewer's own surface. */
-function LookText({ file }: { file: InboxAttachmentState }) {
+/** A file's words: the Markdown it is, its page, or its text, on the viewer's own surface. `onRead`: it was read, never that it failed. */
+export function LookText({ file, onRead }: { file: InboxAttachmentState; onRead?: () => void }) {
   const source = useInboxFileSource();
+  const tell = useRef(onRead);
+  tell.current = onRead;
   const [read, setRead] = useState<{ text: string; html: string | null } | null>(null);
   useEffect(() => {
     let live = true;
     setRead(null);
     void source
       .view(file, 'sent')
-      .then((view) => live && setRead({ text: view.text, html: view.html }))
+      .then((view) => {
+        if (!live) return;
+        setRead({ text: view.text, html: view.html });
+        tell.current?.();
+      })
       .catch(() => live && setRead({ text: '', html: null }));
     return () => {
       live = false;

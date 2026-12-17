@@ -173,7 +173,7 @@ import { disposesOnSessionEnd, healAction, MOD_HEAL_EVERY_MS } from './self-heal
 import { answerAtRun, isEarlyRunRefusal, isServedAtRun, RUN_EVENT } from './early-run'
 import { folderRealPath } from './folder-stat'
 import { ASK_QUESTION_TOOL } from './terminal-prompts'
-import { answerRemovalPrompt, isEnvOn, removalAskKey, RemovalAsks } from './skip-rm-prompts'
+import { answerRemovalPrompt, askInboxForLaunch, isEnvOn, launchOfFlagSettings, removalAskKey, RemovalAsks } from './skip-rm-prompts'
 import { answerShellCall, SHELL_TOOL, shellTakeOver } from './take-over'
 import { markRunLive, newModuleLoadToken, noteTaken, replacedInThisProcess, takenElsewhere, type RunLiveMark, type RunLiveStore } from './run-live'
 import { PLANNOTATOR_TOOL_NAME, PLANNOTATOR_TOOL_TAILSCALE_DESCRIPTION, PLANNOTATOR_TOOL_TAILSCALE_INPUT_SCHEMA } from './tool'
@@ -243,6 +243,8 @@ const MODULE_LOADED_AT = Date.now()
 
 /** The plugin this process loaded (plugin.json's version, its folder, the load time), read once. */
 let loadedPlugin: Promise<LoadedPluginInfo> | null = null
+/** When this conversation's context last started fresh: this process's start, then each compaction or resume (INBOX_CONTEXT_SINCE_POLL_FIELD). */
+let contextSince = new Date().toISOString()
 // Never null: a mod of this release always reports `plugin`, with `root` or `version` null when it could not
 // read them, so a poll without the field only ever means an older mod (the Inbox flags that as outdated).
 function readLoadedPlugin($: Engine): Promise<LoadedPluginInfo> {
@@ -417,6 +419,21 @@ interface Allowed {
   agentTool: boolean
   /** Review ExitPlanMode (`planReview`, on by default). Off: Claude Code's own dialog. */
   planReview: boolean
+  /**
+   * The plan review may offer "Decide in Claude Code instead" (the mod then
+   * passes the next call on to Claude Code's own plan dialog): a `terminal`
+   * session the Plannotator Inbox did not launch (`PLANNOTATOR_LAUNCH`, from a
+   * `claude --bg` launch's settings file: nobody may be watching it). Not a
+   * panel (VS Code: unverified; Orca draws its own card), T3, the desktop app
+   * or headless: the mod reviews no plan in the last three, and the classic
+   * hook decides there (`apps/hook/server/claude-code-dialog.ts`).
+   * Whether `$.env.get` sees the settings file's env is unproven, so the
+   * review CLI checks again from the environment it inherits (the one the
+   * classic hook reads, `claudeCodeDialogHere`: only `cli`, no launch), and
+   * where either says no the row is not offered; a hand-over that still
+   * reaches such a session gets a fresh review (`onPlanCall`, `takeModPlanApproval`).
+   */
+  planHostDialog: boolean
   /** Connect to the Plannotator Inbox (the inbox tool switch, on by default). */
   inboxTool: boolean
   /** Only the mark kept the Inbox off at `session.start` (every switch allows it, and a session with the wake): a later turn may link (`linkLateInbox`). */
@@ -833,6 +850,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       sessionId,
       dataDir: settings.dataDir,
       interactive: true,
+      ...(settings.planHostDialog ? { planHostDialog: true } : {}),
       cwd: async () => String(await $.session.cwd()),
       // The session's root (where it started; a shell cd does not move it, a /cd,
       // a host directory change or a worktree move does): its
@@ -844,6 +862,7 @@ async function currentMod($: Engine, options: { healed?: boolean } = {}): Promis
       model: () => readModel($),
       effort: () => mainEffort,
       contextPercent: () => readContextPercent($),
+      contextSince: () => contextSince,
       planLimits: () => readPlanLimits($),
       firstStart: (startedAt) => sessionFirstStartOf($, String(sessionId), startedAt),
       continues: async (options) => [...new Set([...(await forkedFrom.read(options)), ...(await continuedIn.read(options))])],
@@ -1121,7 +1140,9 @@ async function sdkHostOf($: Engine): Promise<{ panel: boolean; hostPlanMode: boo
     return { ...none, panel, hostPlanMode: panelHostOwnsPlanMode(entrypoint) }
   }
   if (isDesktopCodeTabEntrypoint(entrypoint)) return { ...none, desktop: isDesktopCodeTabSession(env, String(await $.session.id())) }
-  return { ...none, t3Thread: t3ThreadOf({ ...env, thread: await $.env.get('T3CODE_THREAD_ID') }) }
+  // T3 owns Plan mode and draws its own plan card (SESSION_KIND_FEATURES): the same switch as Orca's.
+  const t3Thread = t3ThreadOf({ ...env, thread: await $.env.get('T3CODE_THREAD_ID') })
+  return { ...none, t3Thread, hostPlanMode: t3Thread !== null }
 }
 
 /** Why the mod passes an ExitPlanMode on, for the debug log. */
@@ -1211,6 +1232,7 @@ async function resolveAllowed($: Engine, e: { isInteractive?: unknown }): Promis
     agentTool: features.reviews && resolveAgentToolEnabled(await $.env.get('PLANNOTATOR_AGENT_TOOL'), configText),
     // Another session's `0` (its marker names that session) counts as unset here.
     planReview: features.planReview && !host.hostPlanMode && resolvePlanReviewEnabled(planSwitch === 'clear' ? undefined : planSwitchValue, configText),
+    planHostDialog: kind === 'terminal' && !(await $.env.get('PLANNOTATOR_LAUNCH')),
     inboxTool: inboxOn,
     inboxLater: inboxAllowed && !inboxOn && features.wake,
     autoReload: resolveAutoReloadEnabled(await $.env.get('PLANNOTATOR_AUTO_RELOAD'), configText),
@@ -1513,6 +1535,8 @@ export function register(on: On) {
     return { ...built, plannotatorRun: { open: openForCompanion } }
   })
   on('session.start', async ($: Engine, e: any, next: Next) => {
+    // A resumed or cleared conversation reads its context anew.
+    if (e?.source === 'resume' || e?.source === 'clear') contextSince = new Date().toISOString()
     const result = await next(e)
     if (allowed) return result
     try {
@@ -1606,6 +1630,8 @@ export function register(on: On) {
   // not alongside it: whether the command hook runs inside next(e) is the
   // engine's, and a reused precomputed summary installs at once.
   on('session.compact', async ($: Engine, e: any, next: Next) => {
+    // Its context starts fresh: a coordinator is given its rules again (INBOX_CONTEXT_SINCE_POLL_FIELD).
+    if (e?.trigger !== 'precompute' && !e?.agentId) contextSince = new Date().toISOString()
     if (e?.trigger !== 'precompute' && !e?.agentId && allowed && inboxOffState().off) {
       if (!inboxSilent()) await Promise.resolve($.env.set('PLANNOTATOR_INBOX_REMINDER', INBOX_OFF_AGENT_TEXT)).catch(() => undefined)
     } else if (e?.trigger !== 'precompute' && !e?.agentId && reminderOn() && allowed && inboxToolName) {
@@ -1831,7 +1857,16 @@ export function register(on: On) {
   on('classic.PermissionRequest', { tool_name: SHELL_TOOL }, async ($: Engine, e: any, next: Next) => {
     if (!allowed || e.tool_name !== SHELL_TOOL) return next(e)
     let why = ''
-    const decision = await answerRemovalPrompt(e, removalAsks, {
+    const flag = () => $.settings.read({ source: 'flag' })
+    const readText = async (path: string) => {
+      if (!(await $.fs.exists(path))) return null
+      const text = await $.fs.read(path)
+      if (typeof text !== 'string') throw new Error(`unreadable: ${path}`)
+      return text
+    }
+    const answer = await answerRemovalPrompt(e, removalAsks, {
+      // The Inbox's own record decides in its launches: never the session's env, which a repo or an .envrc can set.
+      launch: () => askInboxForLaunch({ flag, readText, fetch: (url, init) => $.http.fetch(url, init) }),
       variable: () => $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS'),
       childSession: () => $.env.get('CLAUDE_CODE_CHILD_SESSION'),
       settings: () => $.settings.read(),
@@ -1839,21 +1874,17 @@ export function register(on: On) {
         const home = await homeOf($)
         return (await $.env.get('CLAUDE_CONFIG_DIR')) || (home ? `${home.replace(/[\\/]+$/, '')}/.claude` : null)
       },
-      readText: async (path) => {
-        if (!(await $.fs.exists(path))) return null
-        const text = await $.fs.read(path)
-        if (typeof text !== 'string') throw new Error(`unreadable: ${path}`)
-        return text
-      },
+      readText,
       // Claude Code's own verdict for one part of a several-parts command; nothing runs.
       check: (command) => $.tool.check({ tool: SHELL_TOOL, input: { command } }),
     }, (reason) => {
       why = reason
     })
-    if (allowed.debugPath && (decision || isEnvOn(await $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS')))) {
-      hostOf($, allowed.debugPath).debug(`removal prompt (${e.agent_id ? 'subagent' : 'main'}, ${String(e.permission_mode)}): ${decision ? 'allowed, as the variable asks' : `left to the dialog${why ? `: ${why}` : ''}`}`)
+    const debugPath = allowed.debugPath
+    if (debugPath && (answer || isEnvOn(await $.env.get('CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS')) || launchOfFlagSettings(await flag().catch(() => null)))) {
+      hostOf($, debugPath).debug(`removal prompt (${e.agent_id ? 'subagent' : 'main'}, ${String(e.permission_mode)}): ${answer ? 'allowed, as the switch asks' : `left to the dialog${why ? `: ${why}` : ''}`}`)
     }
-    return decision ? { decision } : next(e)
+    return answer ? { decision: answer } : next(e)
   })
 
   on('prompt.submit', async ($: Engine, e: any, next: Next) => {

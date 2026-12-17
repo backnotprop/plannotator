@@ -74,8 +74,12 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
   let down = false;
   let switchOn = true;
   let holdCreate: Promise<void> | null = null;
+  let holdCommands: Promise<void> | null = null;
+  /** The commands `holdCommands` held. */
+  let heldCommands = 0;
   const boatFetch = async (url: string, init: RequestInit) => {
     if (down) throw new Error("boat can't be reached");
+    if (holdCommands && init.method === "POST" && url.endsWith("/commands")) (heldCommands++, await holdCommands);
     if (init.method === "POST" && url.endsWith("/sandboxes")) await holdCreate;
     const headers = { ...(init.headers as Record<string, string>) };
     if (headers.authorization) headers.Authorization = headers.authorization;
@@ -241,7 +245,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       if (run.exitCode !== 0) throw new Error(run.stderr.toString());
       return run.stdout.toString().trim();
     };
-    git(repo, "git init -q -b main && git config user.name Dana && git config user.email dana@shop.invalid && git remote add origin git@github.com:acme/shop.git && echo one > a.txt && git add -A && git commit -qm base && echo two > a.txt && echo KEY=1 > .env");
+    git(repo, "git init -q -b main && git config user.name Dana && git config user.email dana@shop.invalid && git remote add origin git@git.acme.invalid:acme/shop.git && echo one > a.txt && git add -A && git commit -qm base && echo two > a.txt && echo KEY=1 > .env");
     const shop = studio.server.store.ensureProject({ name: "shop", root: repo });
     const sent = await windowPost(studio, "/api/inbox/messages", send(shop.id, "All together TOGETHER1", { start_in: "boat" }));
     expect(sent.status).toBe(200);
@@ -252,7 +256,9 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const there = join(boat.machines.get(machine)!.home, "shop");
     expect(readFileSync(join(there, "a.txt"), "utf8")).toBe("two\n");
     expect(existsSync(join(there, ".env"))).toBe(false);
-    expect(git(there, "git remote get-url origin && git config user.email")).toBe("https://github.com/acme/shop.git\ndana@shop.invalid");
+    expect(git(there, "git remote get-url origin && git config user.email")).toBe("https://git.acme.invalid/acme/shop.git\ndana@shop.invalid");
+    // The person started it: it works in their folder, on their branch.
+    expect(launchOf(thread_id).boat_branch).toBeUndefined();
 
     // Its work, and a message of its own with a file that is only there.
     git(there, "echo three > b.txt && git add b.txt && git commit -qm 'Add b' && echo notes > notes.md");
@@ -287,9 +293,37 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       const res = await fetch(`${at(studio)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: COORDINATOR }, ...body }) });
       return { status: res.status, json: (await res.json()) as Json };
     };
+    const git = (cwd: string, script: string) => {
+      const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: "/usr/bin:/bin", HOME: root } });
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+      return run.stdout.toString().trim();
+    };
+    git(project.root, "git init -q -b main && git config user.name Dana && git config user.email dana@ledger.invalid && echo one > a.txt && git add -A && git commit -qm base && echo loose > somebodys.txt");
     const started = await command({ verb: "start", agent: "codex", project: "ledger", name: "Rounding", body: "From the coordinator COORD1", in: "boat" });
     expect(started.status).toBe(200);
-    await answered(started.json.json.thread, "From the coordinator COORD1");
+    const thread = started.json.json.thread as string;
+    await answered(thread, "From the coordinator COORD1");
+    // On a branch of its own, which it was told of with its first words, without what others left uncommitted.
+    const { id, boat_branch: branch } = launchOf(thread);
+    expect(branch).toMatch(/^boat-rounding-[a-z0-9]{4}$/);
+    expect(started.json.json.branch).toBe(branch);
+    // The answer says which commit it starts from; another one can be named, and one nobody has starts nothing.
+    const base = git(project.root, "git rev-parse HEAD").slice(0, 10);
+    expect(started.json.text).toContain(`It starts from ${base}, the checkout's last commit.`);
+    const threads = studio.server.store.listRows().length;
+    const nowhere = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat", from: "nowhere" });
+    expect(nowhere.json.error).toContain("no branch or commit nowhere");
+    const option = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat", from: "--upload-pack=x" });
+    expect(option.json.error).toContain("no branch or commit --upload-pack=x");
+    expect(studio.server.store.listRows().length).toBe(threads);
+    expect(fake.turnTexts().find((text) => text.includes("COORD1"))).toContain(`\`${branch}\``);
+    const there = join(boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine)!.home, "ledger");
+    expect(git(there, "git symbolic-ref --short HEAD && ls")).toBe(`${branch}\na.txt`);
+    // Its commit comes back as that branch after a turn; the checkout is as it was.
+    git(there, "echo two > a.txt && git commit -qam 'Round to cents'");
+    expect((await windowPost(studio, `/api/inbox/messages/${thread}/reply`, { words: "Go on COORD2", idempotency_key: "coord-2" })).status).toBe(200);
+    await waitFor("its commit is on its branch", () => git(project.root, "git for-each-ref --format='%(refname:short) %(subject)' 'refs/heads/boat-*'") === `${branch} Round to cents`, 20_000);
+    expect(git(project.root, "git symbolic-ref --short HEAD && git status --porcelain && cat a.txt")).toBe("main\n?? somebodys.txt\none");
     // A kind boat doesn't run is refused with why, before anything is written.
     const pi = await command({ verb: "start", agent: "pi", project: "ledger", name: "Nope", body: "Never", in: "boat" });
     expect(pi.json.error).toContain("can't run on boat");
@@ -368,6 +402,54 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     await answered(thread_id, "Again AGAIN1");
     expect(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine).toMatch(/^bx_/);
   }, 40_000);
+
+  test("the Inbox restarts while a start is still under way: it goes on by itself, on the same machine, once", async () => {
+    // The machine is up, and copying the project to it takes long.
+    holdCommands = new Promise(() => {});
+    const sent = await windowPost(studio, "/api/inbox/messages", send(project.id, "Cut off CUT1", { start_in: "boat" }));
+    const { thread_id } = (await sent.json()) as Json;
+    const id = launchOf(thread_id).id;
+    const place = join(studio.data, "inbox", "launch", id, "boat.json");
+    // The first command on it hangs, so the Inbox that stops here never goes on, as a process that ended.
+    await waitFor("its machine is up and being made ready", () => existsSync(place) && heldCommands > 0, 20_000);
+    const machine = JSON.parse(readFileSync(place, "utf8")).machine as string;
+    expect(fake.turnTexts().some((text) => text.includes("CUT1"))).toBe(false);
+    await studio.server.stop();
+    holdCommands = null;
+    const server = await startInboxServer({ ...optionsOf("Studio"), dataDir: studio.data });
+    restore.push(() => server.stop());
+    studio.server = server;
+    await answered(thread_id, "Cut off CUT1");
+    expect(JSON.parse(readFileSync(place, "utf8")).machine).toBe(machine);
+    await Bun.sleep(2_500);
+    expect(fake.turnTexts().filter((text) => text.includes("CUT1"))).toHaveLength(1);
+    expect(readFileSync(join(studio.data, "inbox", "launch", id, "start.log"), "utf8").split("it starts again")).toHaveLength(2);
+  }, 60_000);
+
+  test("starts cut off before, once boat is linked: the one its thread waits for goes on, not one in an archived thread or one another agent took over from", async () => {
+    const { store } = studio.server;
+    const cut = (id: string, more: Json = {}) => ({ id, agent: "codex" as const, session_ref: null, folder: project.root, scratch: false, boat: true as const, started_at: new Date(Date.now() - 60_000).toISOString(), ...more });
+    const thread = (words: string, launch?: ReturnType<typeof cut>) =>
+      store.startPersonThread({ project_id: project.id, body: words, to: { host: "codex", session: launch ? `launch:${launch.id}` : "ses_ended" }, idempotency_key: words, ...(launch ? { launch } : {}) }).message.id;
+    const reply = (to: string, words: string, launch: ReturnType<typeof cut>) => store.sendReply(to, { words, idempotency_key: words, to: { host: "codex", session: `launch:${launch.id}` }, launch, took_over: true });
+
+    expect((await link(null)).status).toBe(200);
+    thread("Waits WAITS1", cut("lch_waits"));
+    const archived = thread("An old thread");
+    reply(archived, "Archived ARCHIVED1", cut("lch_archived"));
+    expect((await windowPost(studio, `/api/inbox/messages/${archived}/resolve`, { resolved: true })).status).toBe(200);
+    const taken = thread("Taken TAKEN1", cut("lch_taken"));
+    reply(taken, "Another one ANOTHER1", cut("lch_another", { error: { code: "failed", text: "Not here.", at: new Date().toISOString() } }));
+    await studio.server.stop();
+    const server = await startInboxServer({ ...optionsOf("Studio"), dataDir: studio.data });
+    restore.push(() => server.stop());
+    studio.server = server;
+    expect((await link(FAKE_BOAT_KEY)).status).toBe(200);
+    await waitFor("the one that waits goes on", () => fake.turnTexts().some((text) => text.includes("WAITS1")), 20_000);
+    await Bun.sleep(2_500);
+    expect(fake.turnTexts().filter((text) => /ARCHIVED1|TAKEN1|ANOTHER1/.test(text))).toEqual([]);
+    for (const id of ["lch_archived", "lch_taken", "lch_another"]) expect(existsSync(join(studio.data, "inbox", "launch", id, "boat.json"))).toBe(false);
+  }, 60_000);
 
   test("the Inbox restarts in the middle of a turn: the same turn ends in the new one, on the same machine and process", async () => {
     fake.set({ turnMs: 4_000 });

@@ -10,23 +10,28 @@
  *
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
-import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
+import { QuestionOtherToolsContext } from '@plannotator/ui/components/QuestionOtherTools';
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
-import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxDecision, InboxMessageWire, InboxProjectRepo, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName } from '../format';
 import { Icon } from '../icons';
-import { inboxUrl, machineOf } from '../inboxUrl';
 import { ContextMarkdown } from '../components/ContextMarkdown';
 import { useRefRepo } from '../links';
 import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
+import type { MessageBodyProps } from '../parts/MessageBody/types';
+import { usePassedUpComments } from '../coordinator/usePassedUpComments';
 import type { FileRef } from '../fileRefs';
 import { answerWords, isPermissionDecision } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
+import { questionAround } from '@plannotator/core/inbox-question-alone';
 import { DontAskCards } from '../components/DontAsk';
-import { QuestionPictures } from '../commentPictures';
+import { CommentPictures, QuestionPictures } from '../commentPictures';
+import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -38,19 +43,6 @@ export function sentence(text: string | null | undefined): string | null {
   const trimmed = text?.trim();
   if (!trimmed) return null;
   return /^[a-z]+[,;:.!?]?(?:\s|$)/.test(trimmed) ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : trimmed;
-}
-
-/** A picture the dialog's viewer shows. */
-export interface CardPicture {
-  name: string;
-  src: string;
-  /** The picture's own alt text, where its name is something else (a picture choice is named by its choice). */
-  alt?: string;
-}
-
-/** Where an attached file's picture loads from. */
-export function attachmentPictureUrl(attachmentId: string): string {
-  return inboxUrl(`/attachments/${encodeURIComponent(attachmentId)}/image`, undefined, machineOf(attachmentId));
 }
 
 /** The context without the `Stopped:` and `Holds up:` lines (drawn as their own lines under the prompt). */
@@ -71,9 +63,26 @@ export interface CardBody {
   footerFor: (key: string) => string | null;
   /** The thread's messages: a thing to look at that an earlier message sent opens in the viewer (DecisionLook.tsx). */
   threadMessages?: readonly InboxMessageWire[];
+  /** The thread itself: its comments are the card's (passedUpComments.ts), drawn on its words and sent with it. */
+  thread?: InboxThread;
+}
+
+/**
+ * The thread's question part, with the thread's own comments on its words (usePassedUpComments.ts, as a passed-up card
+ * and the thread itself have them): selected words open the selection bar, and a comment goes with this Send.
+ */
+function CommentedBody({ thread, message, q, children }: { thread: InboxThread; message: InboxMessageWire; q: InboxQuestion; children: (comments: NonNullable<MessageBodyProps['comments']>) => ReactNode }) {
+  const card = useRef<HTMLDivElement | null>(null);
+  const comments = usePassedUpComments({ thread, message, q, card });
+  return (
+    <div ref={card}>
+      <CommentPictures thread={thread.thread_id} records={comments.records}>{children(comments.body)}</CommentPictures>
+    </div>
+  );
 }
 
 export interface DecisionCardProps {
+  reviewThread?: ReactNode;
   decision: InboxDecision;
   /** The thread's copy of the decision's message, read from the thread: null until it is there (the card waits). */
   body: CardBody | null;
@@ -101,9 +110,9 @@ export interface DecisionCardProps {
   /** A file the message names, opened beside the thread as from the thread's card. */
   onOpenFileRef: (ref: FileRef) => void;
   /** A picture opens in the dialog's viewer. */
-  onImage: (pictures: CardPicture[], index: number) => void;
+  onImage: (pictures: LightboxPicture[], index: number) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
-  onOptionSet: (key: string, image: InboxInlineImage, choice: number) => void;
+  onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
   onTryPrototype: (key: string) => void;
   /** Escape walked out of a field the card opened: report it so the dialog does not close too. */
@@ -128,6 +137,9 @@ export function DecisionCard(props: DecisionCardProps) {
   const articleRef = useRef<HTMLElement>(null);
   const reason = props.reason ?? '';
   const [field, setField] = useState<'none' | 'cant'>(reason.trim() ? 'cant' : 'none');
+  const FieldTools = useContext(QuestionOtherToolsContext);
+  const reasonRef = useRef<HTMLTextAreaElement>(null);
+  const [reasonBusy, setReasonBusy] = useState(false);
   // A reason saved earlier (read back as the card shows) opens its field, the words in it.
   const hasReason = reason.trim() !== '';
   useEffect(() => {
@@ -153,6 +165,31 @@ export function DecisionCard(props: DecisionCardProps) {
   );
   /** Pressed with a pointer since the last key: a pick by a click or a tap moves the queue on, one by the keyboard does not. */
   const pointer = useRef(false);
+  /** The thread's question part (parts/MessageBody), with the thread's comments when it has them (CommentedBody). */
+  const questionPart = (comments: MessageBodyProps['comments']) => props.body && (
+    <MessageBody
+      message={props.body!.message}
+      onlyQuestion={q.key}
+      hideQuestionStatus={!!props.reviewThread && q.state === 'open'}
+      projectRoot={props.body!.projectRoot}
+      repo={props.body!.repo}
+      readOnly={locked}
+      answers={props.body!.answers}
+      onPick={(key, answer) => props.onPick(key, answer, pointer.current)}
+      footerFor={props.body!.footerFor}
+      onOpenAttachment={(attachment: InboxAttachment) =>
+        attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
+      }
+      onOpenFileRef={props.onOpenFileRef}
+      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
+      // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
+      onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
+      onOpenOptionSet={props.onOptionSet}
+      onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
+      looksHost={looksHost}
+      comments={comments}
+    />
+  );
 
   // Escape is one layer at a time: focus in a field lets go of it first (the words stay, saved as the draft).
   props.fieldOpenRef.current = () => {
@@ -192,7 +229,8 @@ export function DecisionCard(props: DecisionCardProps) {
   const author = decision.message.author;
   const name = agentName(author);
   // The message's other files: one quiet line, never a chip (cardFiles.ts); none, no line.
-  const filesLine = cardFilesLine(decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path }).length);
+  const around = useMemo(() => (props.body ? questionAround(props.body.message.body, q.key).map((item) => item.src.replace(/^<(.*)>$/s, '$1')) : []), [props.body, q.key]);
+  const filesLine = cardFilesLine(decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path, around }).length);
 
   return (
     <article
@@ -211,6 +249,7 @@ export function DecisionCard(props: DecisionCardProps) {
       {/* On a phone the viewer is drawn above the card: first in the page too, so Tab goes as the eye does. */}
       {stacked && lookPane}
       <div className="ib-dm-main">
+        {props.reviewThread}
         {kind !== 'action' ? (
           <>
             {!isPermissionDecision(decision) && decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>}
@@ -218,26 +257,13 @@ export function DecisionCard(props: DecisionCardProps) {
               <div className="ib-dm-qcard" data-decision-question="">
                 <DontAskCards message={props.body.message} on>
                 <QuestionPictures thread={decision.thread.id}>
-                <MessageBody
-                  message={props.body.message}
-                  onlyQuestion={q.key}
-                  projectRoot={props.body.projectRoot}
-                  repo={props.body.repo}
-                  readOnly={locked}
-                  answers={props.body.answers}
-                  onPick={(key, answer) => props.onPick(key, answer, pointer.current)}
-                  footerFor={props.body.footerFor}
-                  onOpenAttachment={(attachment: InboxAttachment) =>
-                    attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
-                  }
-                  onOpenFileRef={props.onOpenFileRef}
-                  onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
-                  // A picture not captured yet (a choice's zoom too) opens in the same viewer, never the page's lightbox behind the dialog.
-                  onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
-                  onOpenOptionSet={props.onOptionSet}
-                  onTryPrototype={author.kind === 'agent' ? props.onTryPrototype : undefined}
-                  looksHost={looksHost}
-                />
+                {props.body.thread ? (
+                  <CommentedBody thread={props.body.thread} message={props.body.message} q={q}>
+                    {(comments) => questionPart(locked ? undefined : comments)}
+                  </CommentedBody>
+                ) : (
+                  questionPart(undefined)
+                )}
                 </QuestionPictures>
                 </DontAskCards>
               </div>
@@ -340,9 +366,12 @@ export function DecisionCard(props: DecisionCardProps) {
                   <label className="ib-dm-flabel" htmlFor={`${promptId}-cant`}>
                     Why can&apos;t you? {name} gets this word for word.
                   </label>
-                  <textarea id={`${promptId}-cant`} className="ib-dm-ta" rows={2} value={reason} onChange={(event) => props.onReason?.(event.target.value)} autoFocus />
+                  <div className="ib-field-box">
+                    <textarea ref={reasonRef} id={`${promptId}-cant`} className="ib-dm-ta" rows={2} value={reason} onChange={(event) => props.onReason?.(event.target.value)} autoFocus />
+                    {FieldTools && <FieldTools textareaRef={reasonRef} onBusyChange={setReasonBusy} />}
+                  </div>
                   {/* Save, not Send: the mark waits in the draft with the reason until the dialog's Send. */}
-                  <button type="button" className="ib-btn ib-pri ib-sm" data-decision-cant-save="" disabled={!reason.trim()} onClick={() => props.onAction({ outcome: 'cant', note: reason.trim() })}>
+                  <button type="button" className="ib-btn ib-pri ib-sm" data-decision-cant-save="" disabled={reasonBusy || !reason.trim()} onClick={() => props.onAction({ outcome: 'cant', note: reason.trim() })}>
                     Save
                   </button>
                 </div>

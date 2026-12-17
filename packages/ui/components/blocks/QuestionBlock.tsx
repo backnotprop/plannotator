@@ -24,7 +24,7 @@ import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
 import { Icon } from '../inbox-thread/icons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
-import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
+import { questionPictureSteps, type QuestionPictureSet, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
 import { getImageSrc } from '../ImageThumbnail';
@@ -304,8 +304,10 @@ export interface QuestionBlockProps {
   /** The zoom button on a picture tile, told which question and which choice
    *  (its index in the question's choices) as well as the picture: a host can
    *  open a gallery of that question's choices (the Plannotator Inbox's option
-   *  sets). Absent: the zoom calls `onImageClick(url, alt)` as before. */
-  onZoomChoice?: (key: string, index: number, url: string, alt: string) => void;
+   *  sets). Absent: the zoom calls `onImageClick(url, alt)` as before. `card`:
+   *  given for every picture of a question that shows a before and after in
+   *  two pictures (index -1 for the question's own places). */
+  onZoomChoice?: (key: string, index: number, url: string, alt: string, card?: QuestionPictureSet) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (the Plannotator Inbox
    *  records it when the message is sent); null or absent: unknown. The tiles
@@ -355,6 +357,9 @@ export interface QuestionAcceptBehavior {
    *  answer the tap set, so a host can tell when it is no longer current. */
   onAccepted?: (undo: () => void, accepted: { key: string; answer: QuestionAnswer }) => void;
 }
+
+/** A question card's text field, for another card of questions to look the same (the Inbox's coordinator). */
+export const QUESTION_FIELD = 'block w-full rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring';
 
 /** A field a person types in: a textarea or a text input (not a choice's radio or checkbox). */
 const isTypingField = (el: EventTarget | null): boolean =>
@@ -516,6 +521,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const OtherTools = useContext(QuestionOtherToolsContext);
   const [otherRevision, setOtherRevision] = useState(0);
   const supersedeOther = () => { if (OtherTools) setOtherRevision((n) => n + 1); };
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  // Words on their way into a field: this card's own Save waits for them.
+  const [answerBusy, setAnswerBusy] = useState(false);
+  const [noteBusy, setNoteBusy] = useState(false);
 
   const save = () => {
     if (!onSaveAnswer || !draft || saving) return;
@@ -912,8 +921,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
   // A question that proposes a change (change lines): its Where, its places, and the pictures they open.
   const change = question.change;
-  const changeHost: QuestionChangeHost | null = change || question.choices.some((c) => c.before || c.after || c.places)
-    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick }
+  const changes = !!change || question.choices.some((c) => c.before || c.after || c.places);
+  // With a before and after in two pictures, every picture of the card opens in one set, in the card's order.
+  const pictureSteps = onZoomChoice && changes ? questionPictureSteps(question, (src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }) : [];
+  const paired = pictureSteps.some((s) => s.before);
+  const openStep = (choice: number, place: number) => {
+    const index = pictureSteps.findIndex((s) => s.choice === choice && s.place === place);
+    const step = pictureSteps[index];
+    if (step) onZoomChoice!(question.key, choice, step.url, step.alt, { steps: pictureSteps, index, labels: question.choices.map((c) => c.label) });
+  };
+  const changeHost: QuestionChangeHost | null = changes
+    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick, ...(paired ? { onOpenPair: openStep } : {}) }
     : null;
   // The `Shows:` picture is the place: with a Where it opens from "See it" there (with its `Source:`), not from the chip.
   const firstWhere = change ? change.where ?? change.groups.find((g) => g.where !== undefined)?.where : undefined;
@@ -1263,11 +1281,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {question.kind === 'text' ? (
         <>
           {suggestedLine}
+          <div className="relative mt-2.5">
           <textarea
+            ref={textRef}
             className={cx(
               // annotation-exclude: typed text is not document text, so a
               // text-search restore of another annotation never lands in it.
-              'annotation-exclude mt-2.5 block min-h-[74px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring disabled:cursor-default',
+              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default',
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
@@ -1277,6 +1297,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setText(e.target.value)}
             disabled={readOnly}
           />
+          {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={textRef} onBusyChange={setAnswerBusy} />}
+          </div>
         </>
       ) : (
         <>
@@ -1306,7 +1328,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 onPick={pick}
                 onZoom={
                   onZoomChoice
-                    ? (url, alt, index) => onZoomChoice(question.key, index, url, alt)
+                    ? (url, alt, index) => (paired ? openStep(index, -1) : onZoomChoice(question.key, index, url, alt))
                     : onImageClick
                 }
                 onPictureError={markPictureFailed}
@@ -1429,7 +1451,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 </span>
                 {/* One line tall, as the one-line field it replaced; it grows with its lines (wrapped or typed:
                     Enter makes a new line, as in the note) up to a cap, then scrolls. A read-only card shows it whole. */}
-                {/* The host's tools (the Inbox's mic) draw inside this box: over the field's right edge, and below it. */}
+                {/* The host's tools (the Inbox's mic) draw inside this box, as in the note's and the free text's: over the field's right edge, and below it. */}
                 <div className="relative flex min-w-0 flex-1 flex-col">
                 <textarea
                   ref={otherRef}
@@ -1453,7 +1475,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     !readOnly && 'max-h-48',
                   )}
                 />
-                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} />}
+                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} onBusyChange={setAnswerBusy} />}
                 </div>
               </div>
             )}
@@ -1562,9 +1584,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           <p id={noteLabelId} data-question-note-label="" className="annotation-exclude select-none mb-1 ml-0.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-muted-foreground">
             Note
           </p>
+          <div className="relative">
           <textarea
             ref={noteRef}
-            className="annotation-exclude block min-h-[54px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring"
+            className={cx(QUESTION_FIELD, 'annotation-exclude min-h-[54px] resize-y')}
             aria-labelledby={noteLabelId}
             dir="auto"
             placeholder="Context for the agent…"
@@ -1572,6 +1595,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setNote(e.target.value)}
             disabled={readOnly}
           />
+          {OtherTools && !readOnly && <OtherTools textareaRef={noteRef} onBusyChange={setNoteBusy} />}
+          </div>
         </div>
       )}
 
@@ -1648,7 +1673,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   <button
                     type="button"
                     onClick={save}
-                    disabled={saving}
+                    disabled={saving || answerBusy || noteBusy}
                     aria-busy={saving || undefined}
                     className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md bg-primary px-2.5 py-[3px] text-[12.5px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60')}
                   >
@@ -1860,7 +1885,11 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
             {shown && onZoom && (
               <button
                 type="button"
-                onClick={() => onZoom(shown, alt, index)}
+                onClick={(event) => {
+                  // Safari does not focus a pressed button: without this the viewer, once closed, has no place to give focus back to.
+                  event.currentTarget.focus({ preventScroll: true });
+                  onZoom(shown, alt, index);
+                }}
                 aria-label={`Zoom: ${alt}`}
                 className="annotation-exclude absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-md bg-background/85 text-foreground shadow-sm ring-1 ring-border/70 before:absolute before:-inset-2 before:content-[''] hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
                 data-pinpoint-ignore=""

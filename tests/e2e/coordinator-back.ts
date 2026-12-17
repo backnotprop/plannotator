@@ -64,8 +64,7 @@ export async function backThroughWall(page: Page, worker: string) {
   await page.evaluate((id) => { location.hash = 'thread=' + id; }, worker);
   await expect(pane).toBeVisible();
   await page.locator('[data-coordinator-nav]').first().click();
-  await page.locator('.ib-co-recap').first().click();
-  await expect(page.locator('dialog[data-dialog="coordinator-recap"]')).toBeVisible();
+  await expect(page.locator('[data-co-chat] .ib-pbody')).toBeVisible();
   await page.goBack();
   await expect(pane).toBeVisible();
   await expect(page.locator('dialog:modal')).toHaveCount(0);

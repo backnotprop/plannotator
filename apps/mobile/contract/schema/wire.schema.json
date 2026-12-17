@@ -4764,6 +4764,10 @@
           "type": "boolean",
           "const": true
         },
+        "skip_rm_prompts": {
+          "type": "boolean",
+          "const": true
+        },
         "own_mode": {
           "type": "boolean",
           "const": true
@@ -4803,6 +4807,10 @@
         "stopped_by_coordinator_at": {
           "type": "string"
         },
+        "stopped_by_command": {
+          "type": "boolean",
+          "const": true
+        },
         "held_reply": {
           "type": "string"
         },
@@ -4821,6 +4829,25 @@
         "boat": {
           "type": "boolean",
           "const": true
+        },
+        "boat_branch": {
+          "type": "string"
+        },
+        "boat_from": {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "says": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commit",
+            "says"
+          ],
+          "additionalProperties": true
         },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
@@ -5111,6 +5138,33 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxLineBy": {
+      "type": "object",
+      "properties": {
+        "host": {
+          "type": "string"
+        },
+        "session": {
+          "type": "string"
+        },
+        "name": {
+          "type": "string"
+        },
+        "computer": {
+          "type": "string"
+        },
+        "paired": {
+          "type": "boolean",
+          "const": true
+        },
+        "terminal": {
+          "type": "boolean",
+          "const": true
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-types.ts"
+    },
     "InboxListGroupId": {
       "type": "string",
       "enum": [
@@ -5175,6 +5229,9 @@
               "type": "null"
             }
           ]
+        },
+        "latest_command": {
+          "type": "number"
         },
         "section": {
           "$ref": "#/$defs/InboxSectionId"
@@ -5734,6 +5791,13 @@
               "type": "null"
             }
           ]
+        },
+        "opened_by": {
+          "type": "string",
+          "enum": [
+            "person"
+          ],
+          "x-open": true
         }
       },
       "required": [
@@ -5809,6 +5873,19 @@
       "required": [
         "word",
         "name"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-looks.ts"
+    },
+    "InboxLookSeen": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-looks.ts"
@@ -5958,6 +6035,16 @@
             }
           ]
         },
+        "look_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxLookSeen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "moves": {
           "anyOf": [
             {
@@ -6093,6 +6180,7 @@
               "enum": [
                 "answer",
                 "assistant",
+                "made",
                 "plan",
                 "send",
                 "start",
@@ -6101,6 +6189,13 @@
                 "watch"
               ],
               "x-open": true
+            },
+            "why": {
+              "type": "string"
+            },
+            "agent": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
@@ -7996,6 +8091,9 @@
         },
         "at": {
           "type": "string"
+        },
+        "by": {
+          "$ref": "#/$defs/InboxLineBy"
         },
         "after": {
           "type": "string"
@@ -10271,6 +10369,9 @@
             "repo_known": {
               "type": "boolean",
               "const": true
+            },
+            "root_shown": {
+              "type": "string"
             }
           },
           "required": [
@@ -10312,6 +10413,10 @@
             }
           ]
         },
+        "agent_opens": {
+          "type": "boolean",
+          "const": true
+        },
         "swarm": {
           "$ref": "#/$defs/InboxThreadSwarm"
         },
@@ -10341,6 +10446,22 @@
           "items": {
             "type": "string"
           }
+        },
+        "priority_by": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "by": {
+              "$ref": "#/$defs/InboxLineBy"
+            }
+          },
+          "required": [
+            "at",
+            "by"
+          ],
+          "additionalProperties": true
         },
         "messages": {
           "type": "array",
@@ -11714,6 +11835,16 @@
         },
         "held": {
           "$ref": "#/$defs/OutboxView"
+        },
+        "ship_it": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxShipIt"
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [

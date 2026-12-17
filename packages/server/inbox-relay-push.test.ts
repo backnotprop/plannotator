@@ -19,7 +19,6 @@ import { createHmac, randomBytes } from "node:crypto";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { inboxPermissionQuestion } from "@plannotator/core/inbox-permission";
 import { decryptWithKey, deriveRelayKeys } from "@plannotator/core/crypto";
 import { InboxDevices } from "@plannotator/shared/inbox/devices";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -144,10 +143,11 @@ test("pushes() says what the phone gets: a question pushes; a plain follow-up an
 
 const PERM_AUTHOR = { kind: "agent" as const, host: "claude-code", session: "perm:ses_a", name: null };
 const PERMISSION = [
+  "```", "rm -rf build", "```", "",
   "in `/work/billing-svc`",
   "",
   ":::question",
-  "Claude Code wants to run `rm -rf build`",
+  "Claude Code wants to run a command",
   "",
   "- [ ] Allow once",
   "- [ ] Deny",
@@ -175,33 +175,12 @@ test("push 2: to a phone whose app registered its topic, a new thread that asks 
   expect(asked.summary.kind).toBe("permission");
   expect(asked.summary.message_id).toBe(perm.id);
   expect(asked.summary.time_sensitive).toBe(true);
-  // Only what one tap can answer: no mode switch (Full asks to confirm first), no hand-off to Terminal.
-  expect(asked.summary.question.choices.map((c: { label: string }) => c.label)).toEqual(["Allow once", "Deny"]);
-  expect(asked.summary.actions).toEqual([
-    { id: "choice.0", label: "Approve" },
-    { id: "choice.1", label: "Deny" },
-  ]);
+  expect(asked.summary.subject).toContain("rm -rf build");
+  expect(asked.summary.subject).toContain("/work/billing-svc");
+  expect(asked.summary.thread_id).toBe(root.id);
+  expect(asked.summary.question).toBeNull();
+  expect(asked.summary.actions).toBeUndefined();
   expect(asked.collapse_id).toBe(w.collapseOf(root.id));
-});
-
-test("a phone gets a folded command's effects and purpose without changing the answer, even on a prompt that can only be denied here", async () => {
-  const w = await world({ topic: true });
-  const root = w.store.sendMessage({ project_id: w.project.id, author: AGENT, subject: "Layout", body: "Inspecting styles" }).message;
-  const card = inboxPermissionQuestion({
-    session_id: "ses_a",
-    tool_name: "Bash",
-    tool_input: { command: "echo progress\n".repeat(77) + "git push", description: "Check styles" },
-    permission_suggestions: [],
-    permission_mode: null,
-    cwd: "/work",
-  }, { agent: "Claude Code", folder: "/work", allowHere: false });
-  w.store.sendMessage({ project_id: w.project.id, author: PERM_AUTHOR, permission: true, body: card.body, reply_to: root.id });
-  const { summary } = await w.nextPush(1);
-  expect(summary.question.context).toContain("Pushes changes");
-  expect(summary.question.context).toContain("Check styles");
-  expect(JSON.stringify(summary)).not.toContain("echo progress");
-  expect(summary.question.prompt).toBe(card.prompt);
-  expect(summary.actions).toEqual([{ id: "choice.0", label: "Deny" }]);
 });
 
 test("push 2: actions name each choice by its index, recommended first; an action item gets none; a held-up thread is time sensitive", async () => {
@@ -311,7 +290,9 @@ test("a phone in use before relay 1.1 (no topic) gets exactly the pushes it had:
   w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?"), reply_to: root.id });
   expect((await w.nextPush(0)).summary.kind).toBe("question");
   w.store.sendMessage({ project_id: w.project.id, author: PERM_AUTHOR, permission: true, body: PERMISSION, reply_to: root.id });
-  expect((await w.nextPush(1)).summary.kind).toBe("permission");
+  const permission = (await w.nextPush(1)).summary;
+  expect(permission).toMatchObject({ kind: "permission", thread_id: root.id, question: null });
+  expect(permission.actions).toBeUndefined();
   const withdrawn = w.store.sendMessage({ project_id: w.project.id, author: AGENT, subject: "Second", body: QUESTION("Bump the SDK?") }).message;
   await w.nextPush(2);
   w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "No longer needed.", reply_to: withdrawn.id, supersedes: [withdrawn.id] });
