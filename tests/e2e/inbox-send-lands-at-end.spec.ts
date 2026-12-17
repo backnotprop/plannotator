@@ -231,7 +231,7 @@ const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) =>
 // Navigation can still be laying out the editor. Require the resting field
 // before typing, then check the same height from the first frame of Send.
 async function restingChat(pane: Locator, phone: boolean) {
-  const height = phone ? 144 : 137.5;
+  const height = phone ? 54 : 52.5;
   await expect(pane).toHaveAttribute('data-co-chat', '');
   await expect(pane.locator('.ib-rbox textarea')).toHaveValue('');
   await expect(pane.locator('.ib-rbox')).toHaveCSS('height', `${height}px`);
