@@ -4,7 +4,7 @@ import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { FieldVoice } from '../components/FieldVoice';
-import { Icon } from '../icons';
+import { DecideSteps } from './DecideSteps';
 
 /** The footer edits the same answer the choice card saves. Words alone answer the question.
  * With a choice they are its note. A recommendation stays unpicked until the person accepts it. */
@@ -36,10 +36,7 @@ export function ReviewQuestionFoot({ question, permission, disabled, staged, cha
   const hasChoice = !!answer?.selected.length;
   const words = (kind === 'text' ? answer?.text : hasChoice ? answer?.note : answer?.other) ?? '';
   return <div className="ib-look-foot" data-decision-nav="">
-    {nav ? <>
-      <button type="button" className="ib-co-btn ib-decide-step" aria-label="Back" disabled={!nav.back || recording} onClick={nav.back}><Icon name="back" size={17} /></button>
-      <button type="button" className="ib-co-btn ib-decide-step" aria-label="Next" disabled={!nav.next || recording} onClick={nav.next}><Icon name="chevR" size={17} /></button>
-    </> : <button type="button" className="ib-co-btn" data-decision-later="" onClick={later} disabled={disabled || recording}>Later</button>}
+    {nav ? <DecideSteps {...nav} disabled={recording} /> : <button type="button" className="ib-co-btn" data-decision-later="" onClick={later} disabled={disabled || recording}>Later</button>}
     {!permission && <>{base ? <div className="ib-look-field">
       <textarea ref={field} rows={1} dir="auto" data-field-voice-room="" aria-label="Feedback" placeholder={kind === 'text' ? 'Your answer…' : hasChoice ? 'Add a note…' : 'Something else…'}
         value={words} readOnly={disabled} onChange={event => {

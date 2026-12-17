@@ -1,7 +1,7 @@
 /* The whole window: nothing of the Inbox shows behind (the owner, 2026-12-17). One column in the middle. */
 .pn-inbox .ib-review-window.ib-decide { --co-feed: 1440px; position: fixed; inset: 0; z-index: 70; background: var(--card); }
 .pn-inbox .ib-decide .ib-dm-main .ib-body :is(p, li), .ib-decide-around p { max-width: 92ch; }
-.ib-decide-top { display: flex; align-items: center; gap: 8px; width: min(100% - 24px, var(--co-feed) + 8px); margin: 0 auto; padding: calc(env(safe-area-inset-top) + 10px) 0 4px; }
+.ib-decide-top { display: flex; align-items: center; gap: 8px; width: min(100% - 24px, var(--co-feed) + 8px); margin: 0 auto; min-height: var(--ib-head-h, 46px); padding-top: env(safe-area-inset-top); }
 .pn-inbox .ib-decide-act { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
 .pn-inbox .ib-decide-act:hover, .pn-inbox .ib-decide-act[data-popup-open] { background: var(--muted); }
 .ib-decide-where { font-variant-numeric: tabular-nums; }
@@ -24,7 +24,6 @@
 .pn-inbox .ib-decide .ib-look-foot[data-decision-nav] { justify-content: center; gap: 8px; width: min(100% - 32px, var(--co-feed) + 8px); margin-inline: auto; padding-inline: 4px; border: 0; }
 .pn-inbox .ib-decide-swipe > dialog .ib-look-foot[data-decision-nav] { width: 100%; }
 .pn-inbox .ib-decide .ib-look-field { flex: 0 1 560px; }
-.pn-inbox .ib-decide-step { min-width: 36px; justify-content: center; }
 .pn-inbox .ib-decide-step:disabled { opacity: .35; }
 .ib-decide-thread-view { display: flex; flex: 1; flex-direction: column; min-height: 0; width: min(100% - 32px, var(--co-feed) + 8px); margin: 0 auto; }
 .ib-decide-thread-view > button { align-self: flex-start; }

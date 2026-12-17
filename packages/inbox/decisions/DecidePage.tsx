@@ -27,7 +27,9 @@ import { present, feedbackSender } from '../coordinator/reviewActions';
 import '../coordinator/reviewWindow.css';
 import '../coordinator/reviewItem.css';
 import './decidePage.css';
+import { Tip } from '../components/Tip';
 import { DecideThread } from './DecideThread';
+import { DecideSteps as Steps } from './DecideSteps';
 import { DecideFile } from './DecideFile';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { inboxDecidePageShortcuts } from '../shortcuts/decidePage.shortcuts';
@@ -124,9 +126,9 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
       </Menu.Root>}
       <div className="ib-review-tools">
         {showWork && gone.length > 0 && <button type="button" className="ib-co-btn" onClick={() => setGone(g => g.slice(0, -1))}>Undo</button>}
-        {threadId && <><SnoozeButton phone={phone} pick={until => host.snooze(threadId, until)} />
-          <SendToButton phone={phone} rows={rows} from={threadId} /></>}
-        <button type="button" className="ib-decide-act" data-decide-close="" aria-label="Close Decide" onClick={leave}><Icon name="close" size={17} /></button>
+        {threadId && <><SnoozeButton pick={until => host.snooze(threadId, until)} />
+          <SendToButton rows={rows} from={threadId} /></>}
+        <Tip content="Close" side="bottom"><button type="button" className="ib-iconbtn" data-decide-close="" aria-label="Close Decide" onClick={leave}><Icon name="close" size={17} /></button></Tip>
       </div>
     </div>
 
@@ -176,14 +178,6 @@ function Group({ title, list, current, pick }: { title: string; list: InboxDecis
   </Menu.Group>;
 }
 
-/** Back and next, where Later was. */
-function Steps({ back, next }: { back?: () => void; next?: () => void }) {
-  return <>
-    <button type="button" className="ib-co-btn ib-decide-step" aria-label="Back" disabled={!back} onClick={back}><Icon name="back" size={17} /></button>
-    <button type="button" className="ib-co-btn ib-decide-step" aria-label="Next" disabled={!next} onClick={next}><Icon name="chevR" size={17} /></button>
-  </>;
-}
-
 /** Who asks, where, when, and the way to the whole story. */
 function Source({ d, shown, open }: { d: InboxDecision; shown: (d: InboxDecision) => void; open: () => void }) {
   useEffect(() => shown(d), [d, shown]);
@@ -196,13 +190,13 @@ function Source({ d, shown, open }: { d: InboxDecision; shown: (d: InboxDecision
   </p>;
 }
 
-function SnoozeButton({ phone, pick }: { phone: boolean; pick: (until: string) => void }) {
+function SnoozeButton({ pick }: { pick: (until: string) => void }) {
   const [view, setView] = useState<SnoozeView>('times');
   const [open, setOpen] = useState(false);
   return <Menu.Root open={open} onOpenChange={(o) => { setOpen(o); setView('times'); }}>
-    <Menu.Trigger className="ib-decide-act" data-decide-snooze="" aria-label="Snooze this thread">
-      <Icon name="clock" size={15} />{!phone && <><span>Snooze</span><Icon name="chevD" size={13} /></>}
-    </Menu.Trigger>
+    <Tip content="Snooze" side="bottom"><Menu.Trigger className="ib-iconbtn" data-decide-snooze="" aria-label="Snooze this thread">
+      <Icon name="clock" size={16} />
+    </Menu.Trigger></Tip>
     <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={6}>
       <Menu.Popup className="ib-pm">
         <SnoozeTimes view={view} onView={setView} onPick={pick} onClose={() => setOpen(false)} />
@@ -211,7 +205,7 @@ function SnoozeButton({ phone, pick }: { phone: boolean; pick: (until: string) =
   </Menu.Root>;
 }
 
-function SendToButton({ phone, rows, from }: { phone: boolean; rows: ReadonlyMap<string, InboxListRow>; from: string }) {
+function SendToButton({ rows, from }: { rows: ReadonlyMap<string, InboxListRow>; from: string }) {
   const seen = new Set<string>();
   const others = [...rows.values()].filter(r => r.thread_id !== from).flatMap(r => {
     const name = r.thread_name || r.subject;
@@ -220,9 +214,9 @@ function SendToButton({ phone, rows, from }: { phone: boolean; rows: ReadonlyMap
     return [{ id: r.thread_id, name }];
   }).slice(0, 5);
   return <Menu.Root>
-    <Menu.Trigger className="ib-decide-act" data-decide-sendto="" aria-label="Send to another agent">
-      <Icon name="send" size={15} />{!phone && <><span>Send to an agent</span><Icon name="chevD" size={13} /></>}
-    </Menu.Trigger>
+    <Tip content="Send to an agent" side="bottom"><Menu.Trigger className="ib-iconbtn" data-decide-sendto="" aria-label="Send to another agent">
+      <Icon name="send" size={16} />
+    </Menu.Trigger></Tip>
     <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={6}>
       <Menu.Popup className="ib-pm">
         {others.map(o => <Menu.Item key={o.id} className="ib-pmi">{o.name}</Menu.Item>)}
