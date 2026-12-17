@@ -19,7 +19,8 @@
   }
   :root[data-lean~="a"] .pn-inbox .ib-co-head { gap: 10px; }
   /* The list's title is its refresh button: still a 28 px target in 14 px type. */
-  :root[data-lean~="a"] .pn-inbox .ib-lhead-title { min-height: 28px; }
+  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead-title, .ib-phead button.ib-phsubj-t) { min-height: 28px; }
+  :root[data-lean~="a"] .pn-inbox .ib-phead button.ib-phsubj-t { line-height: 28px; }
   :root[data-lean~="a"] .pn-inbox .ib-co-head-name { line-height: 20px; }
 
   /* One icon: 16 px, a 1.5 stroke, in 30 px targets with 4 px between them. */
