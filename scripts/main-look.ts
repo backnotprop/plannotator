@@ -390,4 +390,6 @@ if (import.meta.main) {
     console.log(`The look could not finish: ${(e as Error).stack ?? e}`);
     if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `The look could not finish: ${(e as Error).message}\n`);
   }
+  // A process a test left behind can keep Bun alive after the report: the look is done.
+  process.exit(0);
 }
