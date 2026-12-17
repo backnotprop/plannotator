@@ -13,7 +13,7 @@ import { ImageThumbnail } from './ImageThumbnail';
 import type { CodeAnnotation, ImageAttachment } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { useHighlightCopy } from '../utils/highlightCopy';
-import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered } from '../utils/codeLineScroll';
+import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered, whenCodeLineScrolls } from '../utils/codeLineScroll';
 import { hashDraftScope } from '../utils/draftScopeHash';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
 
@@ -1010,16 +1010,22 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
     const area = fileAreaRef.current;
     if (line == null || !area || selectedAnnotationIdRef.current) return;
     const behavior = placeBehavior();
+    // Vertical: placed once the file scrolls (whenCodeLineScrolls), in the layout that makes it scroll, before it paints.
+    let stopScrollWait = () => {};
     const place = (lineEl: HTMLElement) => {
-      if (lineScroll === 'vertical') scrollCodeLineIntoView(lineEl, { smooth: behavior === 'smooth' });
+      if (lineScroll === 'vertical') stopScrollWait = whenCodeLineScrolls(lineEl, (row) => scrollCodeLineIntoView(row, { smooth: behavior === 'smooth' }));
       else lineEl.scrollIntoView({ behavior, block: 'center' });
     };
     const drawn = line <= lineCount ? findCodeLineElement(area, line) : null;
     if (drawn) {
       place(drawn);
-      return;
+      return () => stopScrollWait();
     }
-    return whenCodeLineRendered(area, line, place, { lineCount });
+    const stopRenderWait = whenCodeLineRendered(area, line, place, { lineCount });
+    return () => {
+      stopRenderWait();
+      stopScrollWait();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [line, filepath, lineCount, revealKey]);
 

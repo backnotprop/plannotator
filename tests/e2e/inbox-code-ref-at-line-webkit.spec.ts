@@ -31,10 +31,8 @@ type Frame = { top: number; inView: boolean; st: number; sh: number; ch: number;
 /** Clicks `link` and returns where line `line` stands in its scroller for the 60 frames from the first that draws it. */
 async function framesAfterClick(page: Page, link: ReturnType<Page['locator']>, line: number): Promise<Frame[]> {
   await page.evaluate((line) => {
-    const w = window as unknown as { __lf: Frame[]; __calls: string[]; __n: number };
+    const w = window as unknown as { __lf: Frame[] };
     const frames: Frame[] = (w.__lf = []);
-    w.__calls = [];
-    w.__n = (w.__n ?? 0) + 1;
     let ids = 0;
     const sample = () => {
       for (const host of document.querySelectorAll('[data-referenced-file] diffs-container')) {
@@ -47,11 +45,6 @@ async function framesAfterClick(page: Page, link: ReturnType<Page['locator']>, l
         const box = (sc ?? document.documentElement).getBoundingClientRect();
         const rect = row.getBoundingClientRect();
         if (sc && !sc.dataset.dbg) sc.dataset.dbg = `${sc.tagName}.${String(sc.className).slice(0, 30)}#${++ids}`;
-        const code = host.shadowRoot!.querySelector<HTMLElement>('[data-code]');
-        const styles = [...host.shadowRoot!.querySelectorAll('style')].map((el) => (el.textContent ?? '').includes('overflow-y: auto') ? 'U' : 's').join('');
-        const cs = code ? getComputedStyle(code) : null;
-        (window as unknown as { __x: string[] }).__x ??= [];
-        (window as unknown as { __x: string[] }).__x.push(`f${frames.length} styles=${styles} adopted=${host.shadowRoot!.adoptedStyleSheets.length} code.oy=${cs?.overflowY} code.h=${code?.clientHeight}/${code?.scrollHeight} host.h=${(host as HTMLElement).clientHeight} area.h=${(host.parentElement as HTMLElement).clientHeight} bg=${getComputedStyle(document.documentElement).getPropertyValue('--background').trim().slice(0, 20)} pre=${[...(host.shadowRoot!.querySelector('pre')?.attributes ?? [])].map((a) => a.name).join(',')}`);
         frames.push({ top: Math.round(rect.top), inView: rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1, st: Math.round(sc?.scrollTop ?? -1), sh: sc?.scrollHeight ?? -1, ch: sc?.clientHeight ?? -1, sc: sc?.dataset.dbg ?? 'none' });
         break;
       }
@@ -59,12 +52,13 @@ async function framesAfterClick(page: Page, link: ReturnType<Page['locator']>, l
     };
     requestAnimationFrame(sample);
   }, line);
+  await link.scrollIntoViewIfNeeded();
   await link.click();
   await expect.poll(() => page.evaluate(() => (window as unknown as { __lf: Frame[] }).__lf.length), { timeout: 15_000 }).toBeGreaterThanOrEqual(60);
   return page.evaluate(() => (window as unknown as { __lf: Frame[] }).__lf);
 }
 
-async function openAtLine(browser: Browser, url: string, threadId: string, messageId: string, size: 'w1900' | 'phone') {
+async function openAtLine(browser: Browser, url: string, threadId: string, messageId: string, size: 'w1900' | 'phone', shot: boolean) {
   const phone = size === 'phone';
   const context = await browser.newContext({
     viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 },
@@ -72,34 +66,6 @@ async function openAtLine(browser: Browser, url: string, threadId: string, messa
     ...(phone ? { isMobile: true, hasTouch: true, deviceScaleFactor: 2 } : {}),
   });
   await context.addCookies([['plannotator-theme', 'dark'], ['plannotator-color-theme', 'plannotator']].map(([name, value]) => ({ name: name!, value: value!, url })));
-  // DIAG: every scroll and focus call a script makes, with where it came from.
-  await context.addInitScript(() => {
-    const w = window as unknown as { __calls: string[]; __lf: unknown[] };
-    w.__calls = [];
-    const note = (what: string, el: unknown, args: unknown[]) => {
-      if (!w.__lf) return;
-      const e = el as HTMLElement;
-      w.__calls.push(`[f${w.__lf.length}] ${what} ${e?.tagName ?? '?'}.${String(e?.className ?? '').slice(0, 30)} ${JSON.stringify(args).slice(0, 80)} ${(new Error().stack ?? '').split('\n').slice(1, 7).join(' | ').slice(0, 600)}`);
-    };
-    for (const name of ['scrollIntoView', 'scrollTo', 'scroll', 'scrollBy'] as const) {
-      const orig = Element.prototype[name] as (...a: unknown[]) => void;
-      (Element.prototype as unknown as Record<string, unknown>)[name] = function (this: Element, ...args: unknown[]) {
-        note(name, this, args);
-        return orig.apply(this, args);
-      };
-    }
-    const focus = HTMLElement.prototype.focus;
-    HTMLElement.prototype.focus = function (this: HTMLElement, ...args: [FocusOptions?]) {
-      note('focus', this, args);
-      return focus.apply(this, args);
-    };
-    const desc = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
-    Object.defineProperty(Element.prototype, 'scrollTop', {
-      configurable: true,
-      get() { return desc.get!.call(this); },
-      set(v: number) { note('scrollTop=', this, [v]); desc.set!.call(this, v); },
-    });
-  });
   const page = await context.newPage();
   await page.goto(`${url}#thread=${threadId}`);
   const body = page.locator(`[data-message-id="${messageId}"]`);
@@ -107,19 +73,15 @@ async function openAtLine(browser: Browser, url: string, threadId: string, messa
   await expect(ref(412)).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1500);
   const first = await framesAfterClick(page, ref(412), 412);
-  console.log(`DIAG ${size} 412 frames`, JSON.stringify(first.slice(0, 8)));
-  console.log(`DIAG ${size} X\n  ${(await page.evaluate(() => (window as unknown as { __x: string[] }).__x.slice(0, 5))).join('\n  ')}`);
-  console.log(`DIAG ${size} 412 calls\n  ${(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).join('\n  ')}`);
-  if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, `inbox-code-ref-${size}-webkit-dark.png`) });
-  const second = await framesAfterClick(page, ref(120), 120);
-  console.log(`DIAG ${size} 120 frames`, JSON.stringify(second.slice(0, 12)));
-  console.log(`DIAG ${size} 120 calls\n  ${(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).join('\n  ')}`);
+  if (shot && process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, `inbox-code-ref-${size}-webkit-dark.png`) });
+  // On a phone the file covers the thread: its second reference is checked at 1900.
+  const second = phone ? [] : await framesAfterClick(page, ref(120), 120);
   await context.close();
   return { first, second };
 }
 
 test('a line reference opens the file pane already at its lines, desktop and phone', async ({ browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-inbox-code-ref-e2e-');
   const dataDir = join(root, 'data');
@@ -135,13 +97,18 @@ test('a line reference opens the file pane already at its lines, desktop and pho
     const sent = await agent.send({ project_path: project, subject: 'Berth slot table', body: `The slot table lives in \`${FILE}:412-421\`; the header is in \`${FILE}:120-125\`.` });
     const results: string[] = [];
     for (const size of ['w1900', 'phone'] as const) {
-      for (let run = 0; run < 1; run += 1) {
-        const { first, second } = await openAtLine(browser, url, sent.thread_id as string, sent.message_id as string, size);
-        const spread = (frames: Frame[]) => Math.max(...frames.map((f) => f.top)) - Math.min(...frames.map((f) => f.top));
-        results.push(`${size} run ${run}: 412 first in view ${first[0]!.inView} spread ${spread(first)}; 120 last in view ${second.at(-1)!.inView}`);
+      for (let run = 0; run < 3; run += 1) {
+        const { first, second } = await openAtLine(browser, url, sent.thread_id as string, sent.message_id as string, size, run === 0);
+        // From the first frame the file scrolls in (before it, WebKit lays it out unstyled): line 412 in view, never moving.
+        const scrolled = first.filter((f) => f.sc !== 'none');
+        const tops = scrolled.map((f) => f.top);
+        results.push(`${size} run ${run}: 412 ${JSON.stringify(first.slice(0, 4))}; 120 last in view ${second.at(-1)?.inView}`);
+        expect(scrolled[0]?.inView, `${size}: the first frame that scrolls shows line 412: ${JSON.stringify(first.slice(0, 6))}`).toBe(true);
+        expect(Math.max(...tops) - Math.min(...tops), `${size}: line 412 never moves: ${tops.slice(0, 12).join(',')}`).toBeLessThanOrEqual(1);
+        if (second.length) expect(second.at(-1)!.inView, `${size}: the second reference brings line 120 into view`).toBe(true);
       }
     }
-    console.log(`DIAG results\n${results.join('\n')}`);
+    console.log(`results\n${results.join('\n')}`);
   } finally {
     await agent.close().catch(() => {});
     await removeInboxScratch(root);
