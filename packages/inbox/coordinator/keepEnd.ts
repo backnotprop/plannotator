@@ -11,17 +11,20 @@ import { AT_END_PX } from '../seenOnSight';
 export function keepEnd(body: HTMLElement): () => void {
   const near = () => body.scrollHeight - body.clientHeight - body.scrollTop <= AT_END_PX;
   let atEnd = false;
-  /** The feed's height at the last look: a scroll that comes with a new one is the browser's, made by the layout. */
-  let height = body.scrollHeight;
+  /** Where the feed's parts end (not its room under the box): a scroll that comes with a new end is the browser's, made by the layout. */
+  const partsEnd = () => {
+    const last = body.lastElementChild;
+    return last instanceof HTMLElement ? last.offsetTop + last.offsetHeight : 0;
+  };
+  let was = partsEnd();
   const stay = () => {
-    height = body.scrollHeight;
+    was = partsEnd();
     if (!atEnd || body.clientHeight === 0 || body.style.overflowAnchor === 'none') return;
-    const to = height - body.clientHeight;
+    const to = body.scrollHeight - body.clientHeight;
     if (Math.abs(body.scrollTop - to) > 0.5) body.scrollTop = to;
   };
   const look = () => {
-    if (body.scrollHeight !== height && atEnd) return stay();
-    height = body.scrollHeight;
+    if (atEnd && partsEnd() !== was) return stay();
     atEnd = near();
   };
   const sizes = new ResizeObserver(stay);
@@ -29,7 +32,7 @@ export function keepEnd(body: HTMLElement): () => void {
   const parts = new MutationObserver((changes) => {
     for (const change of changes) for (const node of change.addedNodes) if (node instanceof Element) sizes.observe(node);
     atEnd &&= near();
-    height = body.scrollHeight;
+    was = partsEnd();
   });
   parts.observe(body, { childList: true });
   body.addEventListener('scroll', look, { passive: true });
