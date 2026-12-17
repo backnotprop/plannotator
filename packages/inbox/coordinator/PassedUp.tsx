@@ -2,8 +2,9 @@
  * A passed-up question or plan, drawn with the worker's own card in the coordinator's chat. Its answer is the person's
  * reply in the worker's thread carrying only this item, never the thread's other drafts.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
+import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
@@ -18,6 +19,7 @@ import { readWithRetries } from '../decisions/readRetry';
 import { useSittingThread } from '../decisions/sittingThread';
 import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
+import { WorkerLinks } from './workerLinks';
 import { answerWords } from '../decisions/model';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import { PlanCard } from '../plan/PlanCard';
@@ -124,6 +126,7 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
 function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; thread: InboxThread; line: CoordinatorLine | null; onSent: () => void }) {
   // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
   const here = usePassedUpAnswersHere();
+  const openWorker = useContext(WorkerLinks);
   const id = `${message.id}/${q.key}`;
   const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed'>('idle');
@@ -139,6 +142,9 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
     setSendState(left > 0 ? 'failed' : 'idle');
   };
   const agent = agentName(message.author);
+  // A picture, film or page the card names opens beside the chat, as its picture choices do.
+  const openFile = openWorker ? (file: { id: string; name: string }) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus: null, view: 'side' } }) : undefined;
+  const threadFiles = useMemo(() => thread.messages.flatMap((m) => m.attachments ?? []), [thread.messages]);
   return (
     <div className="ib-co-pu-card" data-co-passed-up-question={id}>
       <MessageBody
@@ -150,12 +156,13 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
         answers={answers}
         onPick={(key, next) => {
           if (key !== q.key) return;
-          // Skip folds the card at the press: focus goes to its line.
-          if (next?.skipped) onSent();
           here.change(q, next);
         }}
+        skipStays
         footerFor={() => null}
-        onOpenAttachment={() => {}}
+        threadAttachments={threadFiles}
+        onOpenInlineImage={openFile}
+        onOpenAttachment={(attachment) => openFile?.(attachment)}
       />
       <div className="ib-co-pu-foot">
         <button type="button" className="ib-btn ib-pri" disabled={!answer || sending || away} onClick={() => void send()} data-co-passed-up-send="">
@@ -223,7 +230,7 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
     return { kind: 'folded', message, answer: same ? questionAnswer(q) : 'Answered', at: null, skipped: null };
   }
   if (now.state === 'waiting') return { kind: 'waiting', thread, message, q };
-  if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: q.state === 'sent' && q.answer?.skipped && !q.sent_reply_id && !q.stopped ? q : null };
+  if (q) return { kind: 'folded', message, answer: questionAnswer(q), at: questionAt(q, thread), skipped: inboxSkipUntold(q) ? q : null };
   const plan = inboxPlanStates(thread.messages, isInboxNote).get(item.id);
   const inWords = plan?.state === 'open' && plan.replied;
   const answer = now.state === 'replaced' ? 'Replaced' : inWords ? 'Answered in a reply' : plan?.state === 'sent_back' ? 'Sent back' : 'Started';
@@ -233,7 +240,10 @@ function viewOf(item: PassedUpItem, thread: InboxThread | null, failed: boolean)
 export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
   const { held, failed, retry, client } = useWorkerThread(item, line?.row.last_at ?? null);
   const marks = useCoordinatorMarks(item.thread_id);
-  const view = viewOf(item, held?.thread ?? null, failed);
+  const here = usePassedUpAnswersHere();
+  const now = viewOf(item, held?.thread ?? null, failed);
+  // Skipped on its card just now: the card stays, its note and Send in reach, until its agent is told.
+  const view: View = now.kind === 'folded' && now.skipped && held && here.stays(item.id) ? { kind: 'waiting', thread: held.thread, message: now.message, q: now.skipped } : now;
   const foldRef = useRef<HTMLButtonElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const hadFocus = useRef(false);

@@ -5,6 +5,7 @@ import { InlineMarkdown } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import { ContextNoteChip } from '../../contextNotes/ContextNotes';
 import { rangeWord } from '../../contextNotes/model';
+import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import type { IndexedQuestion, QuestionStatus } from '@plannotator/core/question-block';
 import { DontAskFooterEnd } from '../../components/DontAsk';
@@ -25,7 +26,7 @@ export function useQuestionCards({
   readOnly,
   movedThread,
   footerFor,
-  onReopenSkip,
+  skipStays,
   answers,
   renderReplacedCard,
   renderReplacesLine,
@@ -37,7 +38,7 @@ export function useQuestionCards({
   noteAtLine,
   notesRef,
   refRepo,
-}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'onReopenSkip' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
+}: Pick<MessageBodyProps, 'message' | 'projectRoot' | 'readOnly' | 'movedThread' | 'footerFor' | 'skipStays' | 'answers' | 'renderReplacedCard' | 'renderReplacesLine' | 'renderActions' | 'renderRunBlock' | 'renderPlan' | 'onTryPrototype'> & {
   blocks: Block[];
   noteAtLine: ReadonlyMap<number, InboxNoteBlock>;
   notesRef: { readonly current: MessageBodyProps['contextNotes'] };
@@ -47,7 +48,7 @@ export function useQuestionCards({
   // memoized callback, a listener) holds this render's scope, so none names them directly: they are read through
   // refs. Else each message drawn after a re-read pinned that read's whole thread view (#2948, a window left open
   // on a busy thread grew without end).
-  const { renderFooter: statusFooter, acceptBehavior, notePick } = useAcceptedUndo(message, readOnly, answers, footerFor, onReopenSkip);
+  const { renderFooter: statusFooter, acceptBehavior, notePick } = useAcceptedUndo(message, readOnly, answers, footerFor);
   // "Don't ask again" (components/DontAsk.tsx, around this body): its Cancel and Add rule take the status's place
   // while its field is open.
   const footerEnd = useContext(DontAskFooterEnd);
@@ -150,9 +151,9 @@ export function useQuestionCards({
       // A message whose questions take no answers now (all sent, none, or closed): every card locked.
       if (readOnly) return true;
       const wire = message.questions?.find((q) => q.key === question.question.key);
-      return wire !== undefined && wire.state !== 'open' && wire.state !== 'picked';
+      return wire !== undefined && wire.state !== 'open' && wire.state !== 'picked' && !(skipStays && inboxSkipUntold(wire));
     },
-    [message.questions, readOnly],
+    [message.questions, readOnly, skipStays],
   );
 
   // A pick not sent yet tags its card "Draft", not "Answered" (the footer says when it was picked);
