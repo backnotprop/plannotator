@@ -6438,7 +6438,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .question-block [data-question-look-lead] { grid-column: 1 / -1; }
 .pn-inbox .question-block [data-question-look-lead] [data-question-look] > span { gap: 12px; align-items: flex-start; }
 /* A box of a set size from the first frame, so a picture arriving late moves nothing. */
-.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: clamp(180px, 100vh - 720px, 360px); flex: none; width: min(70%, calc(var(--ib-lead) * 1.6)); height: var(--ib-lead); }
+.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: clamp(180px, 100vh - 720px, 360px); box-shadow: none !important; flex: none; width: min(70%, calc(var(--ib-lead) * 1.6)); height: var(--ib-lead); }
 .pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] > :is(img, video) { width: 100%; height: 100%; object-fit: contain; object-position: left top; }
 .pn-inbox .question-block:has([data-question-tiles]) [data-question-look-lead] [data-question-look-preview] { --ib-lead: clamp(120px, 100vh - 820px, 240px); }
 @media (max-width: 720px) {
