@@ -199,17 +199,6 @@ async function main() {
   const phone = await open(390, 844, false, true);
   await go(phone, 'decide=a');
   await shot('phone-a', phone, () => card(phone).waitFor());
-  // A swipe held mid-way, each direction.
-  for (const [name, dx] of [['phone-swipe-right', 150], ['phone-swipe-left', -150]] as const) {
-    const box = (await card(phone).boundingBox())!;
-    const x = box.x + box.width / 2, y = box.y + 60;
-    await phone.mouse.move(x, y);
-    await phone.mouse.down();
-    await phone.mouse.move(x + dx, y, { steps: 8 });
-    await shot(name, phone, async () => {});
-    await phone.mouse.move(x, y, { steps: 8 });
-    await phone.mouse.up();
-  }
   await go(phone, 'decide=a&item=going');
   await shot('phone-a-going', phone, () => phone.locator('.ib-decide-went').waitFor());
   await go(phone, 'decide=b');

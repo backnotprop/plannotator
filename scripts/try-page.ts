@@ -179,6 +179,16 @@ async function main() {
     await p.waitForTimeout(3000);
     await p.screenshot({ path: join(out, `${name}-sent.png`) });
     console.log(name, 'after send still first card:', (await p.locator('.ib-decide [data-decision-card]').first().innerText().catch(() => '')).includes('Which empty cart'));
+    if (!phone) {
+      const before = (await card.first().innerText().catch(() => '')).slice(0, 200);
+      await p.mouse.click(5, 500);
+      await p.keyboard.press('2');
+      await p.waitForTimeout(1200);
+      console.log(name, 'key 2 picked:', await p.locator('.ib-decide .ib-dm-card [data-question-control]:checked').count());
+      await p.keyboard.press('Enter');
+      await p.waitForTimeout(3000);
+      console.log(name, 'Enter moved on:', (await card.first().innerText().catch(() => '')).slice(0, 200) !== before);
+    }
     console.log(name, 'errors', errors.slice(0, 5).join(' | '));
     await context.close();
   }

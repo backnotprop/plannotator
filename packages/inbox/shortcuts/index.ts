@@ -19,6 +19,7 @@ import { inboxListShortcuts } from './list.shortcuts';
 import { inboxPrBoardShortcuts } from './prBoard.shortcuts';
 import { inboxListPickShortcuts } from './listPick.shortcuts';
 import { inboxThreadShortcuts } from './thread.shortcuts';
+import { inboxDecidePageShortcuts } from './decidePage.shortcuts';
 
 export { inboxAppShortcuts } from './app.shortcuts';
 export { inboxFileViewerShortcuts } from './fileViewer.shortcuts';
@@ -31,11 +32,11 @@ export { inboxSearchShortcuts } from '../search/searchShortcut';
 export { INBOX_SHORTCUT_EXTRAS, type InboxShortcutExtras } from './extras';
 export * from './guards';
 
-export const inboxShortcutRegistry = createShortcutRegistry([inboxAppShortcuts, inboxSearchShortcuts, inboxListShortcuts, inboxThreadShortcuts, inboxFileViewerShortcuts, inboxArtifactsShortcuts, inboxBoardShortcuts, inboxTileShortcuts, inboxPrBoardShortcuts, inboxListPickShortcuts]);
+export const inboxShortcutRegistry = createShortcutRegistry([inboxAppShortcuts, inboxSearchShortcuts, inboxListShortcuts, inboxThreadShortcuts, inboxFileViewerShortcuts, inboxArtifactsShortcuts, inboxBoardShortcuts, inboxTileShortcuts, inboxPrBoardShortcuts, inboxListPickShortcuts, inboxDecidePageShortcuts]);
 
 /** The registry with other extras (tests: every combination must validate and stay unambiguous). */
 export function buildInboxShortcutRegistry(extras: InboxShortcutExtras): ShortcutRegistry {
-  return createShortcutRegistry([buildInboxAppShortcuts(extras), buildInboxSearchShortcuts(extras), inboxListShortcuts, inboxThreadShortcuts, inboxFileViewerShortcuts, inboxArtifactsShortcuts, inboxBoardShortcuts, inboxTileShortcuts, inboxPrBoardShortcuts, inboxListPickShortcuts]);
+  return createShortcutRegistry([buildInboxAppShortcuts(extras), buildInboxSearchShortcuts(extras), inboxListShortcuts, inboxThreadShortcuts, inboxFileViewerShortcuts, inboxArtifactsShortcuts, inboxBoardShortcuts, inboxTileShortcuts, inboxPrBoardShortcuts, inboxListPickShortcuts, inboxDecidePageShortcuts]);
 }
 
 export const inboxSurface: ShortcutSurface = {

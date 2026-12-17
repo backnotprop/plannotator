@@ -26,6 +26,9 @@ import { present, feedbackSender } from '../coordinator/reviewActions';
 import '../coordinator/reviewWindow.css';
 import '../coordinator/reviewItem.css';
 import './decidePage.css';
+import { useShortcutScope } from '@plannotator/ui/shortcuts';
+import { inboxDecidePageShortcuts } from '../shortcuts/decidePage.shortcuts';
+import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget, singleKeysLive } from '../shortcuts/guards';
 
 const noLooks: InboxLookItem[] = [];
 /** Look b draws this page in two places of the window; the pile stays as it was. */
@@ -89,7 +92,15 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
     </div>}
   </header>;
 
-  const card = <Swipe on={phone}>
+  useShortcutScope({
+    scope: inboxDecidePageShortcuts,
+    handlers: {
+      pick: { when: e => singleKeysLive() && !!choices(e)[Number(e.key) - 1], handle: e => choices(e)[Number(e.key) - 1]?.click() },
+      accept: { when: e => !!sendPicked(e), handle: e => sendPicked(e)?.click() },
+    },
+  });
+
+  const card = <div className="ib-decide-swipe">
     {line ? <WentAhead key={line.id} row={line} fine={() => drop(line.id)} openThread={openThread} />
       : item ? <Finished key={item.id} item={item} openThread={openThread} /> : showWork || (cards && !cards.length)
       ? <p className="ib-review-done" role="status">That’s everything.</p>
@@ -98,7 +109,7 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
         subscribeQuestions={subscribeQuestions}
         embedded={{ chat: '', later: () => {}, source: (d) => <Source key={d.id} d={d} shown={setCurrent} open={() => openThread(d.thread.id, d.message.id)} /> }}
         onTuck={(id, _file, q) => openThread(id, q?.messageId)} onClose={() => {}} />}
-  </Swipe>;
+  </div>;
 
   return <section className="ib-review-window ib-decide" data-look={look} aria-label="Decide">
     {head}
@@ -124,35 +135,20 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
   }
 }
 
-/** A phone's swipe: right takes the recommendation (only where the button offers it), left is Later. */
-function Swipe({ on, children }: { on: boolean; children: React.ReactNode }) {
-  const box = useRef<HTMLDivElement>(null);
-  const from = useRef<{ x: number; y: number } | null>(null);
-  const [drag, setDrag] = useState<{ dx: number; yes: string | null }>({ dx: 0, yes: null });
-  const button = (name: string) => box.current?.querySelector<HTMLButtonElement>(name);
-  const end = () => {
-    if (drag.dx > 110 && drag.yes) button('[data-decision-send]')?.click();
-    if (drag.dx < -110) button('[data-decision-later]')?.click();
-    from.current = null;
-    setDrag({ dx: 0, yes: null });
-  };
-  if (!on) return <div className="ib-decide-swipe">{children}</div>;
-  return <div ref={box} className="ib-decide-swipe" data-swiping={drag.dx ? '' : undefined} style={{ '--decide-dx': drag.dx + 'px' } as React.CSSProperties}
-    onPointerDown={e => { if ((e.target as Element).closest('.ib-dm-card, .ib-decide-went article')) from.current = { x: e.clientX, y: e.clientY }; }}
-    onPointerMove={e => {
-      const at = from.current;
-      if (!at) return;
-      const dx = e.clientX - at.x;
-      if (Math.abs(dx) < 24 || Math.abs(dx) < Math.abs(e.clientY - at.y)) return;
-      const send = button('[data-decision-send]');
-      setDrag({ dx, yes: send && !send.disabled && (send.textContent === 'Accept recommended' || send.textContent === 'Keep going') ? send.textContent : null });
-    }}
-    onPointerUp={end} onPointerCancel={end}>
-    {children}
-    {drag.dx > 40 && drag.yes && <span className="ib-decide-stamp" data-way="yes">{drag.yes}</span>}
-    {drag.dx < -40 && <span className="ib-decide-stamp" data-way="later">Later</span>}
-  </div>;
+/** The control a Decide key would act on, when the key is the page's: not typed into a field, held down, or over a menu. */
+function decideKeyTarget(event: KeyboardEvent, selector: string): HTMLElement[] {
+  const from = keyTarget(event);
+  if (event.repeat || isComposingKey(event) || hasCommandModifier(event) || isEditableTarget(from)) return [];
+  // Enter on a button or a link is that control's own press.
+  if (event.key === 'Enter' && from?.closest('button, a, summary, [role="menuitem"]')) return [];
+  // The card is a dialog drawn in the page; any other one, or a menu, keeps its keys.
+  if (document.querySelector('dialog[open]:not(.ib-decide dialog), [role="menu"]')) return [];
+  return [...document.querySelectorAll<HTMLElement>(selector)];
 }
+const choices = (event: KeyboardEvent) => decideKeyTarget(event, '.ib-decide .ib-dm-card [data-question-control]:not(:disabled)');
+/** Send, only once the person has picked: Enter never takes a recommendation nobody chose. */
+const sendPicked = (event: KeyboardEvent) => decideKeyTarget(event, '.ib-decide [data-decision-send]:not(:disabled)')
+  .find(button => document.querySelector('.ib-decide .ib-dm-card [data-question-control]:checked') && button.textContent !== 'Accept recommended');
 
 function QueueGroup({ title, list, current, pick }: { title: string; list: InboxDecision[]; current?: string | null; pick: (id: string) => void }) {
   if (!list.length) return null;
