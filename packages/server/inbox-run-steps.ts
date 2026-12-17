@@ -4,6 +4,8 @@ import { INBOX_RUN_STEPS_KEPT, inboxStepDetail, inboxStepLabel, type InboxRunSte
 
 export interface RunStepStart {
   key?: string;
+  command?: string;
+  description?: string;
   label: string;
   detail?: string;
   /** The file the step changes (`InboxStepWords.file`): kept for `work`, never in a frame. */
@@ -52,6 +54,15 @@ export interface RunSteps {
 }
 
 const WORDS_MAX = 4000;
+// Per step, in the in-memory ring only. The compact line never needs to parse this.
+const BODY_MAX = 65536;
+
+function describe(step: InboxRunStep, start: RunStepStart) {
+  if (!start.command) return;
+  // Only the agent's own words for it: without them a reader names the kind of work, never the command.
+  step.description = start.description ? inboxStepDetail(start.description) : undefined;
+  step.body = start.command.slice(0, BODY_MAX);
+}
 
 export function wordsDetail(text: string): string {
   const flat = text.replace(/\s+/g, " ").trim();
@@ -86,7 +97,9 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
   // words when somebody reads them, or before another step replaces the live one.
   const finishDetail = (t: Turn) => {
     if (!t.words?.pending) return;
-    t.turn.steps[t.turn.steps.length - 1]!.detail = wordsDetail(t.words.pending);
+    const step = t.turn.steps[t.turn.steps.length - 1]!;
+    step.detail = wordsDetail(t.words.pending.slice(-WORDS_MAX));
+    if (t.words.kind === "Writing") step.body = t.words.pending;
     t.words.pending = undefined;
   };
   const snapshot = (t: Turn, steps = t.turn.steps): InboxRunSteps => {
@@ -175,6 +188,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
         if (start.file) worked(launchId, { at, file: start.file });
         const detail = inboxStepDetail(start.detail);
         if (detail) same.detail = detail;
+        describe(same, start);
         t.changed.add(same);
         return changed(t);
       }
@@ -182,6 +196,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       if (start.file) worked(launchId, { at, file: start.file });
       closeNewest(t, at);
       const step = push(t, label, inboxStepDetail(start.detail) || undefined, at);
+      describe(step, start);
       if (start.key) t.open.set(start.key, step);
       changed(t);
     },
@@ -216,7 +231,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
         push(t, kind, undefined, now());
         t.words = { kind, text: "" };
       }
-      t.words.text = (whole ? text : t.words.text + text).slice(-WORDS_MAX);
+      t.words.text = (whole ? text : t.words.text + text).slice(kind === "Writing" ? -BODY_MAX : -WORDS_MAX);
       const step = t.turn.steps[t.turn.steps.length - 1]!;
       // A whole update containing only whitespace keeps the last useful detail,
       // even if both updates arrived between frames.

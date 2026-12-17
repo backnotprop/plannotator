@@ -21,6 +21,8 @@ const DESCRIBE: Record<ImageViewChoice, string> = {
   onion: 'After over before; fade between them',
   source: 'The SVG as a line diff · comment on lines',
 };
+/** The same, where the host has its own names for the two sides. */
+const DESCRIBE_BOTH: typeof DESCRIBE = { ...DESCRIBE, side: 'Both next to each other, same scale', onion: 'One over the other; fade between them' };
 
 function ModeIcon({ mode, className }: { mode: ImageViewChoice; className: string }) {
   return (
@@ -40,9 +42,14 @@ export interface ImageViewMenuProps {
   source?: { active: boolean; onChoose: (source: boolean) => void };
   iconOnly?: boolean;
   touch?: boolean;
+  /** Only the views: the host has its own zoom and background (the Inbox's lightbox). */
+  viewsOnly?: boolean;
+  /** Where the menu is drawn, when not over the page (a modal dialog). */
+  container?: HTMLElement | null;
+  className?: string;
 }
 
-export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparable, differencesAvailable, source, iconOnly = false, touch = false }) => {
+export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparable, differencesAvailable, source, iconOnly = false, touch = false, viewsOnly = false, container, className = '' }) => {
   const [open, setOpen] = useState(false);
   const settings = useImageDiffSettings();
   const name = filePath.slice(filePath.lastIndexOf('/') + 1);
@@ -50,6 +57,8 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
   const choice: ImageViewChoice = source?.active ? 'source' : comparable ? settings.mode : 'side';
   const label = choice === 'source' ? 'Source' : comparable ? IMAGE_DIFF_MODE_LABEL[choice] : 'Image';
   const options: ImageViewChoice[] = [...modes, ...(source ? (['source'] as const) : [])];
+  // Over the Inbox's lightbox (z 200), which has only the views; elsewhere over its page, the touch sheet higher.
+  const layer = viewsOnly ? 'z-[210]' : touch ? 'z-[111]' : 'z-50';
   const itemClass = `flex cursor-default select-none items-start gap-2.5 rounded-md outline-none data-[highlighted]:bg-foreground/8 ${touch ? 'min-h-14 px-3 py-2.5' : 'px-2.5 py-2'}`;
   const check = (
     <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.25} aria-hidden="true">
@@ -66,7 +75,7 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
   ) : (
     <button
       type="button"
-      className={`pn-hit-target flex flex-none items-center gap-1 rounded-md border border-border/70 text-xs leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/60 data-[popup-open]:bg-muted ${iconOnly ? 'px-1.5 py-[3px]' : 'px-2 py-[3px]'}`}
+      className={`pn-hit-target flex flex-none items-center gap-1 rounded-md border border-border/70 text-xs leading-none text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-primary/60 data-[popup-open]:bg-muted ${iconOnly ? 'px-1.5 py-[3px]' : 'px-2 py-[3px]'} ${className}`}
     />
   );
 
@@ -86,15 +95,15 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
           <path strokeLinecap="round" strokeLinejoin="round" d="m6 9 6 6 6-6" />
         </svg>
       </Menu.Trigger>
-      <Menu.Portal>
+      <Menu.Portal container={container ?? undefined}>
         {touch && (
-          <Menu.Backdrop className="fixed inset-0 z-[110] bg-black/40 transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0" />
+          <Menu.Backdrop className={`fixed inset-0 ${layer} bg-black/40 transition-opacity duration-200 data-[starting-style]:opacity-0 data-[ending-style]:opacity-0`} />
         )}
         <Menu.Positioner
           side="bottom"
           align="end"
           sideOffset={4}
-          className={touch ? 'z-[111] !fixed !inset-x-0 !bottom-0 !left-0 !top-auto !w-full !transform-none outline-none' : 'z-50 outline-none'}
+          className={touch ? `${layer} !fixed !inset-x-0 !bottom-0 !left-0 !top-auto !w-full !transform-none outline-none` : `${layer} outline-none`}
         >
           <Menu.Popup
             data-image-view-popup={touch ? 'sheet' : 'menu'}
@@ -122,13 +131,13 @@ export const ImageViewMenu: React.FC<ImageViewMenuProps> = ({ filePath, comparab
                     <span className={`block font-medium text-foreground ${touch ? 'text-base' : 'text-xs'}`}>
                       {option === 'source' ? 'Source' : comparable ? IMAGE_DIFF_MODE_LABEL[option] : 'Image'}
                     </span>
-                    <span className={`mt-0.5 block text-muted-foreground ${touch ? 'text-sm' : 'text-[11px] leading-snug'}`}>{DESCRIBE[option]}</span>
+                    <span className={`mt-0.5 block text-muted-foreground ${touch ? 'text-sm' : 'text-[11px] leading-snug'}`}>{(viewsOnly ? DESCRIBE_BOTH : DESCRIBE)[option]}</span>
                   </span>
                   <Menu.RadioItemIndicator className="flex-none self-center text-primary">{check}</Menu.RadioItemIndicator>
                 </Menu.RadioItem>
               ))}
             </Menu.RadioGroup>
-            {choice !== 'source' && (
+            {choice !== 'source' && !viewsOnly && (
               <>
                 <Menu.Separator className="my-1 border-t border-border/60" />
                 <Menu.CheckboxItem
