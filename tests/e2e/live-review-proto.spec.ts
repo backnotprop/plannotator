@@ -69,10 +69,10 @@ async function chatIn(browser: Browser, phone = false): Promise<{ page: Page; pa
 }
 
 interface Recorded { status: number; type: string; body: string; b64?: boolean }
-interface State { label: string; responses: Record<string, Recorded>; events: { type: string; data: string }[]; stored: [string, string][]; cookie: string }
+interface State { label: string; responses: Record<string, Recorded>; events: { type: string; data: string }[]; stored: [string, string][]; cookie: string; answer?: unknown }
 
 /** One state of the chat, as a fresh window reads it: every response, and every event the Inbox pushed. */
-async function record(browser: Browser, label: string): Promise<State> {
+async function record(browser: Browser, label: string, act?: (page: Page) => Promise<void>): Promise<State> {
   const page = await open(browser);
   const state: State = { label, responses: {}, events: [], stored: [], cookie: '' };
   await page.addInitScript(() => {
@@ -107,6 +107,7 @@ async function record(browser: Browser, label: string): Promise<State> {
   await expect(fieldOf(pane)).toBeVisible({ timeout: 30_000 });
   const side = page.locator('.ib-side').first();
   if (await side.isVisible()) await pane.locator('.ib-co-navtoggle').click();
+  await act?.(page);
   await page.waitForTimeout(2500);
   await Promise.all(reads);
   state.events = await page.evaluate(() => (window as unknown as { __seen: State['events'] }).__seen);
@@ -226,13 +227,9 @@ test('record the box in each state, send the preview, photograph the Review card
   // Review shows open questions before finished work: withdraw this one so the item is what stands there.
   await tell('harbor', { reply_to: asked, agent_session: m.session, body: 'No need to answer that one.', supersedes: [`${asked}/q-26cba68c@1`] });
 
-  // The test agent echoes what it was told: keep only its words.
-  for (const state of Object.values(states)) {
-    for (const hit of Object.values(state.responses)) if (!hit.b64) hit.body = hit.body.replace(/On it\.: [^"\\]*?\(context \d+\)/g, 'On it.');
-    for (const event of state.events) event.data = event.data.replace(/On it\.: [^"\\]*?\(context \d+\)/g, 'On it.');
-  }
   // The preview file of this commit, with its recording in it.
-  const preview = pack(readFileSync(join(repo, 'apps/inbox/dist-live/live.html'), 'utf8'), { chat: m.chat, order: ['empty', 'long', 'answer', 'picture'], states });
+  const built = readFileSync(join(repo, 'apps/inbox/dist-live/live.html'), 'utf8');
+  const preview = pack(built, { chat: m.chat, order: ['empty', 'long', 'answer', 'picture'], states });
   expect(preview.length).toBeLessThan(8 * 1024 * 1024);
   const project = join(m.home, 'harbor');
   writeFileSync(join(project, 'input-box.live.html'), preview);
@@ -252,34 +249,85 @@ test('record the box in each state, send the preview, photograph the Review card
     expect(res.status, await res.text()).toBe(200);
   }
 
-  const shots = async (name: string, phone = false) => {
-    const { page, pane } = await chatIn(browser, phone);
-    page.on('console', (line) => (line.type() === 'error' || line.type() === 'warning') && console.log('console:', line.text().slice(0, 300)));
-    page.on('pageerror', (error) => console.log('pageerror:', error.message.slice(0, 300)));
-    await page.getByRole('group', { name: 'Coordinator view' }).getByRole('button', { name: /^Review/ }).click();
-    const card = page.locator('article.ib-look');
-    await expect(card).toBeVisible({ timeout: 30_000 });
-    const frame = card.locator('iframe');
-    await expect(frame).toBeVisible({ timeout: 60_000 });
-    const inner = card.frameLocator('iframe');
-    await inner.locator('.ib-pfoot .ib-rbox textarea').first().waitFor({ timeout: 45_000 }).catch(() => console.log('NOT DRAWN:', name));
-    await page.waitForTimeout(2500);
-    await page.mouse.move(phone ? 200 : 900, 500);
-    await page.screenshot({ path: join(out, `${name}.png`) });
-    return { page, card, inner, pane };
-  };
-  const { page, card } = await shots('card-empty-live');
-  const press = async (group: string, button: string) => {
+  // The card itself, as they would use it: Review with the live box, then what the Inbox shows after Approve.
+  const cardOf = (page: Page) => page.locator('article.ib-look');
+  const toReview = (page: Page) => page.getByRole('group', { name: 'Coordinator view' }).getByRole('button', { name: /^Review/ }).click();
+  const press = async (card: Locator, group: string, button: string, wait = 3000) => {
     await card.getByRole('group', { name: group }).getByRole('button', { name: button, exact: true }).click();
-    await page.waitForTimeout(3500);
+    await card.page().waitForTimeout(wait);
   };
-  const snap = async (name: string) => { await page.mouse.move(900, 500); await page.screenshot({ path: join(out, `${name}.png`) }); };
-  await press('State', 'Long text'); await snap('card-long-live');
-  await press('State', 'Answer waiting'); await snap('card-answer-live');
-  await press('State', 'Picture'); await snap('card-picture-live');
-  await press('Compare', 'Approved'); await snap('card-picture-approved');
-  await press('Compare', 'Side by side'); await snap('card-picture-both');
-  await press('Compare', 'Live');
-  await press('State', 'Empty'); await press('Theme', 'Light'); await snap('card-empty-light');
-  await press('Theme', 'Dark'); await press('Screen', 'Phone'); await snap('card-empty-phone');
+  const review = await record(browser, 'Review', async (page) => {
+    await toReview(page);
+    const card = cardOf(page);
+    await card.frameLocator('iframe').locator('.ib-pfoot .ib-rbox textarea').first().waitFor({ timeout: 60_000 });
+    // Each approved picture is read once, so the link has it.
+    await press(card, 'Compare', 'Side by side', 800);
+    for (const label of ['Long text', 'Answer waiting', 'Picture', 'Empty']) await press(card, 'State', label, 800);
+    await press(card, 'Screen', 'Phone', 800);
+    await press(card, 'Screen', 'Computer', 800);
+    await press(card, 'Compare', 'Live', 800);
+  });
+  const at2 = await chatIn(browser);
+  await toReview(at2.page);
+  const approvedAnswer = at2.page.waitForResponse((r) => r.request().method() === 'POST' && /\/messages\/[^/]+\/look$/.test(new URL(r.url()).pathname));
+  await cardOf(at2.page).getByRole('button', { name: 'Approve', exact: true }).click();
+  const answer = await (await approvedAnswer).json();
+  await settle(at2.page);
+  await at2.page.context().close();
+  const good = await record(browser, 'Approved', async (page) => { await toReview(page); await page.waitForTimeout(1500); });
+  good.answer = answer;
+
+  // The test agent echoes what it was told: keep only its words.
+  for (const state of [...Object.values(states), review, good]) {
+    for (const hit of Object.values(state.responses)) if (!hit.b64) hit.body = hit.body.replace(/On it\.: [^"\\]*?\(context \d+\)/g, 'On it.');
+    for (const event of state.events) event.data = event.data.replace(/On it\.: [^"\\]*?\(context \d+\)/g, 'On it.');
+  }
+  // The window's frame is built from the link's own code: the preview file itself is not needed again.
+  for (const state of [review, good]) {
+    for (const [key, hit] of Object.entries(state.responses)) {
+      if (!key.includes('/view') || hit.b64) continue;
+      const body = JSON.parse(hit.body) as { html?: string | null };
+      if (body.html) hit.body = JSON.stringify({ ...body, html: '<p></p>' });
+    }
+  }
+  const link = pack(built, { chat: m.chat, order: ['review'], states: { review, good }, inner: { chat: m.chat, order: ['empty', 'long', 'answer', 'picture'], states } });
+  writeFileSync(join(out, 'try-the-review-card.html'), link);
+  console.log(`link: ${(link.length / 1024 / 1024).toFixed(2)} MB`);
+
+  // The link as a host shows it: one sandboxed frame, no Inbox behind it.
+  const host = await open(browser);
+  await host.context().route('http://try.invalid/**', (route) => route.fulfill(route.request().url().endsWith('/card.html')
+    ? { contentType: 'text/html', body: link }
+    : { contentType: 'text/html', body: '<!doctype html><body style="margin:0;background:#111"><iframe sandbox="allow-scripts" src="card.html" style="border:0;width:100vw;height:100vh"></iframe></body>' }));
+  const problems: string[] = [];
+  host.on('console', (line) => line.type() === 'error' && problems.push(line.text().slice(0, 300)));
+  host.on('pageerror', (error) => problems.push(error.message.slice(0, 300)));
+  await host.goto('http://try.invalid/');
+  const shot = async (name: string) => { await host.mouse.move(900, 500); await host.screenshot({ path: join(out, `${name}.png`) }); };
+  const card = host.frameLocator('iframe').locator('article.ib-look');
+  const inner = card.frameLocator('iframe').locator('.ib-pfoot .ib-rbox textarea').first();
+  try {
+    await inner.waitFor({ timeout: 60_000 });
+    await host.waitForTimeout(3000);
+    await shot('try-1-card');
+    await inner.fill('I can type in the real box.');
+    const lit = async (group: string, button: string) => {
+      await card.getByRole('group', { name: group }).getByRole('button', { name: button, exact: true }).click();
+      await host.waitForTimeout(4000);
+    };
+    await lit('State', 'Answer waiting');
+    await lit('Compare', 'Side by side');
+    await shot('try-2-beside');
+    await lit('Compare', 'Live');
+    await lit('Screen', 'Phone');
+    await shot('try-3-phone');
+    await lit('Screen', 'Computer');
+    await card.getByRole('button', { name: 'Approve', exact: true }).click();
+    await host.waitForTimeout(4000);
+    await shot('try-4-approved');
+  } finally {
+    await shot('try-last');
+    console.log('problems:', JSON.stringify([...new Set(problems)].slice(0, 12)));
+  }
+  expect(preview.length).toBeGreaterThan(0);
 });

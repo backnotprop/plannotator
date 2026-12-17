@@ -15,6 +15,8 @@ interface LiveState {
   events: { type: string; data: string }[];
   stored?: [string, string][];
   cookie?: string;
+  /** What the Inbox answered the press that led here (the look). */
+  answer?: unknown;
 }
 interface Recording {
   chat: string;
@@ -23,10 +25,11 @@ interface Recording {
 }
 
 const recording = (window as unknown as { __liveRecording: Recording }).__liveRecording;
-const params = new URLSearchParams(location.hash.slice(1));
+// A frame the try link built has no address of its own: its state and theme are written into it.
+const params = new URLSearchParams(((window as unknown as { __liveHash?: string }).__liveHash ?? location.hash).slice(1));
 const stateId = params.get('state') && recording.states[params.get('state')!] ? params.get('state')! : recording.order[0]!;
 const theme = params.get('theme') === 'light' ? 'light' : 'dark';
-const state = recording.states[stateId]!;
+let state = recording.states[stateId]!;
 
 // A sandboxed page has no storage and no cookies: keep both in memory.
 const memory = (): Storage => {
@@ -91,9 +94,18 @@ window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
     const now = new Date().toISOString();
     return json({ draft: { v: 1, thread_id: decodeURIComponent(thread), created_at: now, ...draft, body: sent.body ?? '', updated_at: now } });
   }
+  // Looks good and its Undo move to what the test Inbox showed after that press.
+  if (/\/messages\/[^/]+\/look$/.test(url.pathname) && recording.states.good) {
+    const good = (JSON.parse(typeof init?.body === 'string' ? init.body : '{}') as { good?: boolean }).good !== false;
+    state = recording.states[good ? 'good' : recording.order[0]!]!;
+    setTimeout(() => sources.forEach((source) => source.replay()), 50);
+    return json(good ? (recording.states.good.answer ?? {}) : { look: null });
+  }
   if (/\/reply$/.test(url.pathname)) return json({ error: 'This is a preview. Nothing is sent.', code: 'preview' }, 400);
   return json({});
 };
+
+const sources = new Set<RecordedEvents>();
 
 class RecordedEvents extends EventTarget {
   static readonly CONNECTING = 0;
@@ -105,19 +117,24 @@ class RecordedEvents extends EventTarget {
   onerror: ((e: Event) => void) | null = null;
   constructor(readonly url: string) {
     super();
+    sources.add(this);
     setTimeout(() => {
       const open = new Event('open');
       this.onopen?.(open);
       this.dispatchEvent(open);
-      for (const { type, data } of state.events) {
-        const event = new MessageEvent(type, { data });
-        if (type === 'message') this.onmessage?.(event);
-        this.dispatchEvent(event);
-      }
+      this.replay();
     }, 30);
+  }
+  replay() {
+    for (const { type, data } of state.events) {
+      const event = new MessageEvent(type, { data });
+      if (type === 'message') this.onmessage?.(event);
+      this.dispatchEvent(event);
+    }
   }
   close() {
     this.readyState = 2;
+    sources.delete(this);
   }
 }
 Object.defineProperty(window, 'EventSource', { configurable: true, value: RecordedEvents });
@@ -137,4 +154,16 @@ new MutationObserver((changes) => {
 }).observe(document, { subtree: true, childList: true, attributes: true, attributeFilter: ['src'] });
 
 window.parent.postMessage({ type: 'live:states', states: recording.order.map((id) => ({ id, label: recording.states[id]!.label })), state: stateId }, '*');
+// A built frame cannot take a new path; only its hash moves.
+for (const name of ['pushState', 'replaceState'] as const) {
+  const own = history[name].bind(history);
+  history[name] = (data: unknown, unused: string, url?: string | URL | null) => {
+    try {
+      own(data, unused, url);
+    } catch {
+      const hash = String(url ?? '').split('#')[1];
+      if (hash !== undefined) own(data, unused, `#${hash}`);
+    }
+  };
+}
 history.replaceState(null, '', `/#thread=${recording.chat}`);

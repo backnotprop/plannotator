@@ -35,7 +35,11 @@ export function LiveLook({ preview, pictures, tools, onRead }: { preview: Review
   const read = useRef(onRead);
   read.current = onRead;
 
+  // Prototype try link: the page builds the inner frame itself (apps/inbox/live/main.tsx).
+  const made = (window as Window & { __liveFrame?: (hash: string) => string }).__liveFrame;
+
   useEffect(() => {
+    if (made) return;
     let live = true;
     void source.view(preview.file, 'sent')
       .then(async (file) => (file.html === null ? null : (await source.pageFrameUrl?.(file.html)) ?? null))
@@ -69,6 +73,7 @@ export function LiveLook({ preview, pictures, tools, onRead }: { preview: Review
     return () => observer.disconnect();
   }, [size, view]);
 
+  const hash = '#theme=' + theme + (state ? '&state=' + encodeURIComponent(state) : '');
   const wanted = device === 'phone' ? 'phone' : states.find((s) => s.id === state)?.label.toLowerCase();
   const approved = pictures.find((p) => APPROVED.test(p.label) && p.label.replace(APPROVED, '').toLowerCase() === wanted);
 
@@ -87,9 +92,9 @@ export function LiveLook({ preview, pictures, tools, onRead }: { preview: Review
         {view === 'both' && <figcaption>Live, from the branch's build</figcaption>}
         <div className="ib-live-room" data-live-room="">
           {failed ? <p role="status">This preview could not be drawn. The pictures are still here.</p>
-            : url && <div className="ib-live-fit" style={{ width: size.width * scale, height: size.height * scale }}>
+            : (url || made) && <div className="ib-live-fit" style={{ width: size.width * scale, height: size.height * scale }}>
               <iframe ref={frame} key={state + theme + device} title={preview.label} sandbox="allow-scripts" referrerPolicy="no-referrer"
-                src={url + '#theme=' + theme + (state ? '&state=' + encodeURIComponent(state) : '')}
+                {...(made ? { srcDoc: made(hash) } : { src: url + hash })}
                 style={{ width: size.width, height: size.height, transform: 'scale(' + scale + ')' }} />
             </div>}
         </div>

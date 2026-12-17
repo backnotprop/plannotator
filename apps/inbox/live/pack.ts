@@ -20,6 +20,7 @@ export function pack(built: string, recording: unknown): string {
   const bytes = Uint8Array.from(atob('${data}'), (c) => c.charCodeAt(0));
   const { js, css, recording } = await new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).json();
   window.__liveRecording = recording;
+  window.__liveCode = { js, css };
   const style = document.createElement('style');
   style.textContent = css;
   document.head.append(style);
