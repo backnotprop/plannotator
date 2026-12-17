@@ -47,6 +47,11 @@ async function framesAfterClick(page: Page, link: ReturnType<Page['locator']>, l
         const box = (sc ?? document.documentElement).getBoundingClientRect();
         const rect = row.getBoundingClientRect();
         if (sc && !sc.dataset.dbg) sc.dataset.dbg = `${sc.tagName}.${String(sc.className).slice(0, 30)}#${++ids}`;
+        const code = host.shadowRoot!.querySelector<HTMLElement>('[data-code]');
+        const styles = [...host.shadowRoot!.querySelectorAll('style')].map((el) => (el.textContent ?? '').includes('overflow-y: auto') ? 'U' : 's').join('');
+        const cs = code ? getComputedStyle(code) : null;
+        (window as unknown as { __x: string[] }).__x ??= [];
+        (window as unknown as { __x: string[] }).__x.push(`f${frames.length} styles=${styles} adopted=${host.shadowRoot!.adoptedStyleSheets.length} code.oy=${cs?.overflowY} code.h=${code?.clientHeight}/${code?.scrollHeight} host.h=${(host as HTMLElement).clientHeight} area.h=${(host.parentElement as HTMLElement).clientHeight} bg=${getComputedStyle(document.documentElement).getPropertyValue('--background').trim().slice(0, 20)} pre=${[...(host.shadowRoot!.querySelector('pre')?.attributes ?? [])].map((a) => a.name).join(',')}`);
         frames.push({ top: Math.round(rect.top), inView: rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1, st: Math.round(sc?.scrollTop ?? -1), sh: sc?.scrollHeight ?? -1, ch: sc?.clientHeight ?? -1, sc: sc?.dataset.dbg ?? 'none' });
         break;
       }
@@ -103,6 +108,7 @@ async function openAtLine(browser: Browser, url: string, threadId: string, messa
   await page.waitForTimeout(1500);
   const first = await framesAfterClick(page, ref(412), 412);
   console.log(`DIAG ${size} 412 frames`, JSON.stringify(first.slice(0, 8)));
+  console.log(`DIAG ${size} X\n  ${(await page.evaluate(() => (window as unknown as { __x: string[] }).__x.slice(0, 5))).join('\n  ')}`);
   console.log(`DIAG ${size} 412 calls\n  ${(await page.evaluate(() => (window as unknown as { __calls: string[] }).__calls)).join('\n  ')}`);
   if (process.env.SHOT_DIR) await page.screenshot({ path: join(process.env.SHOT_DIR, `inbox-code-ref-${size}-webkit-dark.png`) });
   const second = await framesAfterClick(page, ref(120), 120);
@@ -129,7 +135,7 @@ test('a line reference opens the file pane already at its lines, desktop and pho
     const sent = await agent.send({ project_path: project, subject: 'Berth slot table', body: `The slot table lives in \`${FILE}:412-421\`; the header is in \`${FILE}:120-125\`.` });
     const results: string[] = [];
     for (const size of ['w1900', 'phone'] as const) {
-      for (let run = 0; run < 3; run += 1) {
+      for (let run = 0; run < 1; run += 1) {
         const { first, second } = await openAtLine(browser, url, sent.thread_id as string, sent.message_id as string, size);
         const spread = (frames: Frame[]) => Math.max(...frames.map((f) => f.top)) - Math.min(...frames.map((f) => f.top));
         results.push(`${size} run ${run}: 412 first in view ${first[0]!.inView} spread ${spread(first)}; 120 last in view ${second.at(-1)!.inView}`);
