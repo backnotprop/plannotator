@@ -460,6 +460,9 @@ button.ib-mut { border-radius: 6px; }
 .ib-side { --muted-foreground: var(--ib-side-mfg); --foreground: var(--ib-side-fg); color: var(--foreground); background: var(--ib-ground); border-right: 1px solid var(--ib-pane-line); display: flex; flex-direction: column; padding: max(14px, var(--pn-window-controls-height, 0px)) 10px 12px; }
 /* Floating (the peek, a phone's sheet), the sidebar keeps room on its right; docked, the panes' gutter is that room. */
 .ib-brand { display: flex; align-items: center; gap: 9px; padding: 0 6px 10px; }
+/* Every part, including each ray, reserves a layer so the next gesture can start
+   immediately. Release those hints while the face is paused out of sight. */
+.pn-inbox .am[data-off] :is(.am-x, .am-look, .am-e) { will-change: auto; }
 /* Workspaces' TaterSpriteSidebar: 24 frames of 77x88 at 2x shown 44 px high
    (a 924 px strip), mirrored, 3.5 s per loop; the first frame under reduced motion.
    The strip slides inside a one-frame window by `transform`, so the compositor runs the loop:
@@ -1414,9 +1417,12 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 :is(.ib-row, .ib-nrow):hover::before { background: color-mix(in oklch, var(--muted) 45%, transparent) !important; }
 :is(.ib-row, .ib-nrow).ib-sel::before { background: var(--ib-sel) !important; }
 :is(.ib-row, .ib-nrow).ib-sel:hover::before { background: var(--ib-sel-hover) !important; }
-/* The ring is the pill's inset shadow; a transparent outline stays for forced colours (Windows High Contrast
-   draws it, and drops the shadow). */
-.pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+/* The inset shadow draws focus. Even a transparent outline makes Chromium repaint the
+   row on every turn of a working mark. Forced colors drops shadows and needs the outline. */
+.pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+}
 .pn-inbox :is(.ib-row, .ib-nrow):focus-visible::before { box-shadow: inset 0 0 0 2px var(--ring); }
 /* After Show (the held list's "N new … Show"): each row it brought in lights up where it landed, on the
    same pill, then fades (App.tsx sets data-lit once the rows have slid into place, for the animation's
