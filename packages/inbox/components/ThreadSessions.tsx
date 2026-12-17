@@ -99,8 +99,8 @@ export function ThreadSessions({ sessions, phone = false, agentFilter = null, on
   if (sessions.length < 2) return null;
   const count = `${sessions.length} sessions`;
   const pile = pileSessions(looks);
-  // Its line says each session's name and state: no tooltip on a mark.
-  const mark = (i: number) => <HostMark key={sessions[i]!.session} host={sessions[i]!.host} agent={sessions[i]!.session} tip={false} />;
+  // Its line says each session's name and state: no tooltip on a mark. The pile is still (`still`): only the title's face moves.
+  const mark = (i: number, still?: boolean) => <HostMark key={sessions[i]!.session} host={sessions[i]!.host} agent={sessions[i]!.session} tip={false} noStatus={still} />;
 
   const enter = (e: PointerEvent) => {
     if (e.pointerType === 'mouse' && !open) setOpen('hover');
@@ -158,7 +158,7 @@ export function ThreadSessions({ sessions, phone = false, agentFilter = null, on
         onClick={press}
       >
         <span className="ib-ss-pile" aria-hidden="true" data-pile={pile.length}>
-          {pile.map(mark)}
+          {pile.map((i) => mark(i, true))}
         </span>
         <span className="ib-ss-n" aria-hidden="true">
           {count}

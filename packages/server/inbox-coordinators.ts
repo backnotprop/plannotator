@@ -501,7 +501,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   /** An ask as every read gives it: whether it has details, never their text. */
   const askOf = (id: string, ask: InboxCoordinatorAsk): InboxCoordinatorAsk => {
     const at = loadDetails().get(id)?.get(ask.key)?.at;
-    return { ...ask, ...(ask.threads ? { threads: [...ask.threads] } : {}), ...(ask.links ? { links: structuredClone(ask.links) } : {}), ...(at ? { details_at: at } : {}) };
+    return { ...ask, ...(ask.answer ? { answer: { ...ask.answer } } : {}), ...(ask.threads ? { threads: [...ask.threads] } : {}), ...(ask.links ? { links: structuredClone(ask.links) } : {}), ...(at ? { details_at: at } : {}) };
   };
   const copy = (c: InboxCoordinator): InboxCoordinator => {
     const { asks, ...rest } = c;
@@ -698,15 +698,16 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         if ("quote" in ask) given.quote = ask.quote;
         if ("links" in ask) given.links = ask.links?.length ? ask.links : undefined;
         if ("pictures" in ask) given.pictures = ask.pictures?.length ? ask.pictures : undefined;
+        if ("answer" in ask) given.answer = ask.answer;
         const changed =
           (ask.result && (ask.result.text !== current.result?.text || ask.result.media.join() !== current.result.media.join())) ||
-          given.now !== current.now || given.quote !== current.quote || JSON.stringify([given.links, given.pictures]) !== JSON.stringify([current.links, current.pictures]);
+          given.now !== current.now || given.quote !== current.quote || JSON.stringify([given.links, given.pictures, given.answer]) !== JSON.stringify([current.links, current.pictures, current.answer]);
         if (!changed && current.name === ask.name && current.state === ask.state && threads.join() === (current.threads ?? []).join()) {
           if (told) tell();
           return askOf(id, current);
         }
         if (ask.result) current.result = ask.result;
-        for (const field of ["now", "quote", "links", "pictures"] as const) {
+        for (const field of ["now", "quote", "links", "pictures", "answer"] as const) {
           if (given[field] === undefined) delete current[field];
           else Object.assign(current, { [field]: structuredClone(given[field]) });
         }
@@ -723,8 +724,8 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         save();
         return askOf(id, current);
       }
-      const { threads, now: stands, quote, links, pictures, ...rest } = ask;
-      const added = { ...rest, ...(stands ? { now: stands } : {}), ...(quote ? { quote } : {}), ...(links?.length ? { links: structuredClone(links) } : {}), ...(pictures?.length ? { pictures: structuredClone(pictures) } : {}), ...(threads?.length ? { threads: [...threads] } : {}), ...(rest.state === "complete" ? { completed_at: now.toISOString() } : {}) };
+      const { threads, now: stands, quote, links, pictures, answer, ...rest } = ask;
+      const added = { ...rest, ...(answer ? { answer: { ...answer } } : {}), ...(stands ? { now: stands } : {}), ...(quote ? { quote } : {}), ...(links?.length ? { links: structuredClone(links) } : {}), ...(pictures?.length ? { pictures: structuredClone(pictures) } : {}), ...(threads?.length ? { threads: [...threads] } : {}), ...(rest.state === "complete" ? { completed_at: now.toISOString() } : {}) };
       asks.push(added);
       // None given: what an ask once removed under this key left behind is not this one's.
       keepDetails(id, ask.key, askDetailsText(details), now, from);

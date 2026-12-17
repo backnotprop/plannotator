@@ -278,7 +278,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await linked.goto(`${studio.url}#thread=${chat}`);
   const list = linked.locator('[data-coordinator-list]').first();
   await expect(list.locator(`[data-co-row="${workers[0]}"] .ib-co-askn`)).toHaveText('1', { timeout: 30_000 });
-  await list.locator('[data-co-ask="changelog"]').hover();
+  await list.locator('[data-co-ask="changelog"]').hover({ position: { x: 40, y: 16 } });
   for (const worker of workers.slice(0, 2)) {
     await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('opacity', '1');
     await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -296,7 +296,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   const row1 = list.locator('[data-co-ask="changelog"]');
   await expect(row1).toHaveAccessibleDescription(/^Wants: "finish the changelog first".*Left 60: check the entry for pull request 160\.$/s, { timeout: 20_000 });
   await linked.mouse.move(1, 1);
-  await row1.hover();
+  await row1.hover({ position: { x: 40, y: 16 } });
   const tip = linked.locator('[data-co-asktip]');
   await expect(tip).toContainText('Decided: one line per merged pull request');
   await settled(linked);
@@ -327,6 +327,16 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   for (const where of [list, ownList]) await expect(where.locator('[data-co-ask="count"]')).toBeVisible({ timeout: 30_000 });
   await linked.mouse.move(1, 1);
   await linked.screenshot({ path: join(shots, '02c-question-logged-as-ask-in-studio.png') });
+  // Answered in Laptop's chat: in Studio's window its row leads to the answer and back to where it was asked.
+  await say(CHAT_SESSION, '', 'Two agents run on Laptop right now.', question);
+  const counted = list.locator('li', { has: linked.locator('[data-co-ask="count"]') });
+  await counted.hover();
+  await counted.getByRole('button', { name: /^The answer:/ }).click({ timeout: 30_000 });
+  await expect(linked.locator('[data-message-id]', { hasText: 'Two agents run on Laptop' }).last()).toBeInViewport();
+  await counted.hover();
+  await counted.getByRole('button', { name: /^Where you asked:/ }).click();
+  await expect(linked.locator(`[data-message-id="${question}"]`)).toBeInViewport();
+  await linked.mouse.move(1, 1);
   const removed = cli(laptop, 'coordinator', 'ask', 'count', '--remove', '--session', CHAT_SESSION);
   expect(removed.status, removed.err).toBe(0);
   expect(removed.out).toContain('Removed count');
@@ -388,13 +398,13 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   }, { timeout: 20_000 }).toEqual(['person', words]);
 }
 
-test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
+test("3. From Studio's window, Laptop's chat aligns both speakers, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
   const remoteReply = chatPane.locator('article[data-author="agent"]').first();
   await expect(remoteReply).toHaveAccessibleName(/Release week/);
-  await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+  await expect(remoteReply.locator('.ib-co-byline bdi')).toHaveText('Release week');
   await sendFromLinkedChat(chatPane, laptop, chat, 'Ship the changelog once Bob Tully signs off.', false);
   // Its Tot, from Studio's window, kept on Laptop's record.
   const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
@@ -478,7 +488,7 @@ test('5. On a phone the remote author stays accessible while Tot changes and rep
     await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
     const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
     await expect(reply).toHaveAccessibleName(/Docs desk/);
-    await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
+    await expect(reply.locator('.ib-co-byline bdi')).toHaveText('Docs desk');
 
     // The phone on Laptop and the open window on Studio follow the same record, in both directions.
     const head = pane.locator('[data-co-head] .ib-co-face');
@@ -810,10 +820,19 @@ for (const phone of [false, true]) {
       if (phone) await quotes.last().tap();
       else await quotes.last().press('Enter');
       await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
+      // The jump reveals the original even if it was behind “Show earlier”.
+      // The original, the reply preview and the answer share a left edge in both directions.
+      const original = pane.locator(`[data-message-article="${ids[2]}"] .ib-body`);
+      const answer = pane.locator('article.ib-message').filter({ has: view.locator(`[data-sent-quote="${ids[2]}"]`) }).locator('.ib-body');
+      const sourceBox = (await original.boundingBox({ timeout: 5000 }))!;
+      const text = (await answer.boundingBox({ timeout: 5000 }))!;
+      expect([text.x, text.width]).toEqual([sourceBox.x, sourceBox.width]);
+      expect((await quotes.last().boundingBox({ timeout: 5000 }))!.x).toBe(text.x);
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
-      const last = pane.locator('[data-message-article]').filter({ hasText: 'The signed build is now live.' });
+      // An agent's article: the message it answers carries its first words too, on the link down to it.
+      const last = pane.locator('[data-message-article][data-author="agent"]').filter({ hasText: 'The signed build is now live.' });
       const link = last.locator('[data-sent-quote]');
       await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
       await link.click();
@@ -821,6 +840,18 @@ for (const phone of [false, true]) {
       await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
       await expect(link).toBeInViewport();
       await expect(link).toBeFocused();
+      // The other way round: the message links down to its replies, the newest on the line.
+      const original = pane.locator(`[data-message-article="${ids[0]}"]`);
+      const down = original.locator('[data-reply-link]');
+      await expect(down).toHaveCount(1);
+      await expect(down).toHaveText(/The signed build is now live\./);
+      await expect(original.getByRole('button', { name: 'Show 1 more reply' })).toBeVisible();
+      await down.scrollIntoViewIfNeeded();
+      if (phone) await down.tap();
+      else await down.press('Enter');
+      await expect(last).toBeFocused();
+      await expect(last).toHaveClass(/ib-q-target/);
+      await expect(last).toBeInViewport();
     } finally {
       await view.close();
       await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
@@ -929,6 +960,7 @@ test('a linked coordinator shows the comments on a message together and opens th
     const summary = row.locator('.ib-co-person > summary');
     await expect(summary).toBeVisible();
     await expect(summary).toContainText('6 comments');
+    expect((await summary.boundingBox())!.width).toBe((await row.boundingBox())!.width);
     await expect(summary).toHaveAccessibleName(/Which edition/);
     await expect(row.locator('[data-sent-row]').first()).toBeHidden();
     await pane.locator(`[data-sent-quote="${reply.id}"]`).tap();
@@ -979,7 +1011,7 @@ for (const phone of [false, true]) {
       await view.goto(`${reader.url}#thread=${thread}`);
       const chat = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
       if (phone) await chat.locator('[data-co-phone-toggle]').click({ timeout: 30_000 });
-      await view.locator('[data-co-ask="date"]').click({ timeout: 30_000 });
+      await view.locator('[data-co-ask="date"]').click({ position: { x: 40, y: 16 }, timeout: 30_000 });
       const goal = view.locator('[data-goal="date"]');
       await expect(goal).toContainText(words);
       const strip = view.locator('.ib-co-tabs:visible');
@@ -1038,6 +1070,24 @@ for (const phone of [false, true]) {
       await back();
       await goal.getByRole('button', { name: 'Date layout' }).click();
       await expect(goal).toBeHidden();
+      // Its files stay in the coordinator: the tab's Artifacts button and its ⋯ entry draw them there, from either computer.
+      const grid = view.locator('.ib-co-worker:visible [data-artifacts-view]');
+      const stays = async () => {
+        await expect(grid).toContainText('layout.html');
+        expect(decodeURIComponent(new URL(view.url()).hash)).toContain(`thread=${thread}`);
+      };
+      const tools = view.locator('.ib-co-tools-slot:visible');
+      await tools.locator('[data-artifacts-button]').click();
+      await stays();
+      await view.screenshot({ path: join(shots, `worker-artifacts-${phone ? 'phone' : 'desktop'}.png`) });
+      await tools.locator('[data-artifacts-button]').click();
+      await expect(grid).toHaveCount(0);
+      await tools.locator('[data-thread-more]').click();
+      await view.getByRole('menuitem', { name: 'Artifacts, 1' }).click();
+      await stays();
+      await grid.locator('[data-artifact-kind="html"]').click();
+      // The visible frame: the grid's own thumbnail stays mounted behind the file.
+      await expect(view.locator('.ib-co-dock iframe:visible').first().contentFrame().getByRole('heading', { name: 'Both layouts' })).toBeVisible({ timeout: 30_000 });
       await back();
       // A message in a thread opens there, beside the chat; the person's own shows in the chat.
       await goal.locator(`[data-goal-from="${layout}"]`).click();
@@ -1092,7 +1142,7 @@ for (const phone of [false, true]) {
       await from.scrollIntoViewIfNeeded();
       await settled(page);
       await page.screenshot({path: join(shots, 'chat-source-' + reader.name + '.png')});
-      await pane.locator('.ib-flip button').last().click();
+      await pane.locator('.ib-review-icon').click();
       const review = page.locator('.ib-review-window');
       const source = review.getByRole('link', { name, exact: true });
       await expect(source).toHaveAttribute('href', '#thread=' + worker + '&msg=' + worker);
@@ -1124,14 +1174,14 @@ for (const phone of [false, true]) {
       const view = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1180 }, isMobile: phone, hasTouch: phone });
       try {
         await view.goto(`${reader.url}#thread=${root}`);
-        const toggle = view.locator('[data-co-chat] .ib-flip button').last();
-        await expect(toggle).toHaveText(/Review\s*1/, { timeout: 30000 });
+        const toggle = view.locator('[data-co-chat] .ib-review-icon');
+        await expect(toggle).toHaveAccessibleName('Review, 1', { timeout: 30000 });
         expect(await seen()).toBeNull();
         await toggle.click();
         const window = view.locator('.ib-review-window');
         await expect(large ? window.locator('[data-look-too-large]') : window.frameLocator('iframe').getByRole('heading', { name: 'Release notes, after' })).toBeVisible();
         await expect.poll(async () => !!(await seen())).toBe(true);
-        await expect(window.locator('.ib-flip button').last()).toHaveText('Review');
+        await expect(window.locator('.ib-review-icon')).toHaveAccessibleName('Review');
       } finally { await view.close(); await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner); }
     });
   }
@@ -1184,8 +1234,8 @@ for (const phone of [false, true]) {
       await view.goto(`${reader.url}#thread=${root}`);
       const chat = view.locator('[data-co-chat]');
       const review = view.locator('.ib-review-window');
-      const toggle = chat.locator('.ib-flip button').last();
-      await expect(toggle).toHaveText(/Review\s*3/, { timeout: 30000 });
+      const toggle = chat.locator('.ib-review-icon');
+      await expect(toggle).toHaveAccessibleName('Review, 3', { timeout: 30000 });
       const draft = chat.locator('.ib-rbox').getByRole('textbox').first();
       await draft.fill('Back to this');
       const saved = async () => (await read<{draft: {body:string} | null}>(owner, `/api/inbox/threads/${root}/draft`)).draft?.body;
@@ -1225,25 +1275,25 @@ for (const phone of [false, true]) {
       await expect(view.locator('.ib-co-worker:visible')).toContainText('The title fits');
       await view.locator('.ib-co-tabs').getByRole('button', { name: 'Review', exact: true }).click();
       await expect(review.getByRole('button', { name: 'What you sent back', exact: true })).toHaveAttribute('aria-pressed', 'true');
-      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await review.locator('.ib-review-icon').click();
       await expect(draft).toHaveValue('Back to this');
       expect(await saved()).toBe('Back to this');
       await expect(chat.locator('[data-review-caption="Redone with your words"]').first()).toBeVisible();
       await chat.locator('img[alt="Result"]').first().click();
       await expect(review.getByRole('button', { name: 'After', exact: true })).toHaveAttribute('aria-pressed', 'true');
       const scroll = chat.locator('.ib-pbody').first();
-      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await review.locator('.ib-review-icon').click();
       await scroll.evaluate(node => { node.scrollTop = 120; });
       await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(120);
       await toggle.click();
-      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await review.locator('.ib-review-icon').click();
       await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(120);
       await toggle.click();
       await expect(review.locator('.ib-look-foot')).toHaveCount(0);
       const seen = async () => (await read<{ items: {id:string; seen_at?:string | null}[] }>(owner, '/api/inbox/looks')).items;
       await expect.poll(async () => (await seen()).find(i => i.id === finished)?.seen_at).toBeNull();
       await expect(review.locator('.ib-look-why')).toHaveText('The position changed after the drawing.');
-      await expect(review.locator('.ib-flip button').last()).toHaveText(/Review\s*1/);
+      await expect(review.locator('.ib-review-icon')).toHaveAccessibleName('Review, 1');
       await review.getByRole('button', { name: 'Wall' }).click();
       await review.getByRole('button', { name: 'Mark all as seen' }).click();
       await expect.poll(async () => !!(await seen()).find(i => i.id === finished)?.seen_at).toBe(true);
@@ -1258,7 +1308,7 @@ for (const phone of [false, true]) {
       } else await review.getByRole('button', { name: 'Next item' }).click();
       await expect(review.locator('.ib-look-copy')).toContainText('Release notes');
       await expect.poll(async () => !!(await seen()).find(i => i.id === finished)?.seen_at).toBe(true);
-      await expect(review.locator('.ib-flip button').last()).toHaveText('Review');
+      await expect(review.locator('.ib-review-icon')).toHaveAccessibleName('Review');
       await review.getByRole('button', { name: 'Previous item' }).click();
       await expect(review.locator('.ib-look-copy')).toContainText(words);
       await review.getByRole('button', { name: 'Comment on After', exact: true }).click();

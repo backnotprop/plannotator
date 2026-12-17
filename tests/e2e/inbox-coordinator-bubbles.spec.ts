@@ -1,7 +1,4 @@
-/**
- * The coordinator chat's two bubbles: cards filling the column, one side's messages close together, a
- * change of speaker further apart, and nothing hidden adding to a gap. FEED_SHOTS=<dir> also writes pictures.
- */
+/** The coordinator chat's shared reading column. FEED_SHOTS=<dir> also writes pictures. */
 import { devices, expect, test, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
@@ -18,34 +15,31 @@ const shots = process.env.FEED_SHOTS ? resolve(process.env.FEED_SHOTS) : null;
 
 test.afterAll(async () => removeInboxScratch());
 
-/** Each message: whose it is, its bubble, the gap over it, room it keeps for something not shown, and parts that stick out. */
-const bubbles = (pane: Locator) =>
+/** Each message: whose it is, its visible body, spacing, and parts that stick out. */
+const measureChat = (pane: Locator) =>
   pane.evaluate((section) => {
     const feed = section.querySelector<HTMLElement>('.ib-pbody')!;
     const articles = [...feed.querySelectorAll<HTMLElement>('article.ib-message:not([data-co-first])')];
     const rows = articles.map((article, i) => {
-      const body = article.querySelector<HTMLElement>('.ib-body')!;
+      const body = article.querySelector<HTMLElement>('.ib-co-person:not([open]) > summary, .ib-body')!;
       const box = article.getBoundingClientRect();
-      const bubble = body.getBoundingClientRect();
+      const bounds = body.getBoundingClientRect();
       const card = body.querySelector('.question-block')?.getBoundingClientRect();
-      const shown = [...article.children].filter((part) => getComputedStyle(part).opacity !== '0' && part.getClientRects().length > 0);
+      const content = article.querySelector('.ib-msg')!.getBoundingClientRect();
+      const previous = articles[i - 1];
       const out = [...body.querySelectorAll('p, li, pre, img, iframe, .question-block, [data-diagram-block]')].filter((part) => {
         const at = part.getBoundingClientRect();
-        return at.width > 0 && (at.left < bubble.left - 1 || at.right > bubble.right + 1 || at.top < bubble.top - 1 || at.bottom > bubble.bottom + 1);
+        return at.width > 0 && (at.left < bounds.left - 1 || at.right > bounds.right + 1 || at.top < bounds.top - 1 || at.bottom > bounds.bottom + 1);
       });
-      const before = articles[i - 1];
       return {
         who: article.dataset.author === 'person' ? 'person' : article.hasAttribute('data-co-reply') ? 'coordinator' : 'guest',
         words: (body.textContent ?? '').trim().slice(0, 40),
-        left: Math.round(bubble.left),
-        right: Math.round(bubble.right),
-        top: Math.round(box.top),
-        gap: before && before.nextElementSibling === article ? Math.round(box.top - before.getBoundingClientRect().bottom) : null,
-        empty: Math.round(box.bottom - Math.max(...shown.map((part) => part.getBoundingClientRect().bottom))),
+        left: Math.round(bounds.left),
+        right: Math.round(bounds.right),
+        gap: previous?.nextElementSibling === article ? Math.round(box.top - previous.querySelector('.ib-msg')!.getBoundingClientRect().bottom) : null,
         out: out.map((part) => part.tagName + '.' + part.className),
-        // Where what was written starts, under the bubble's top edge.
-        start: Math.round([...body.querySelector('[data-print-region="article"]')!.children].map((part) => part.getBoundingClientRect()).find((at) => at.height > 1)!.top - bubble.top),
-        files: !!article.querySelector('.ib-attachments'),
+        inset: Math.round(parseFloat(getComputedStyle(body).paddingLeft)),
+        bottom: Math.round(box.bottom - content.bottom),
         card: card && { left: Math.round(card.left), right: Math.round(card.right) },
         filled: getComputedStyle(body).backgroundColor !== 'rgba(0, 0, 0, 0)',
       };
@@ -56,27 +50,40 @@ const bubbles = (pane: Locator) =>
   });
 
 /** `touch`: the time row of the coordinator's last message in a row shows, and is part of the gap to the person's. */
-async function expectBubbles(pane: Locator, name: string, touch: boolean) {
-  const { rows, feed, sideways } = await bubbles(pane);
+async function expectColumn(pane: Locator, name: string, touch: boolean) {
+  const { rows, feed, sideways } = await measureChat(pane);
   expect(sideways, `${name}: the chat scrolls sideways`).toBeLessThanOrEqual(0);
   rows.forEach((row, i) => {
     const said = `${name}: ${JSON.stringify(row)}`;
-    expect.soft(row.filled, said).toBe(!row.card);
+    expect.soft(row.filled, said).toBe(false);
     if (row.card) expect.soft(row.card, said).toEqual(feed);
     expect.soft(row.out, said).toEqual([]);
-    expect.soft(row.start, said).toBeLessThanOrEqual(12);
-    expect.soft(row.empty, said).toBeLessThanOrEqual(1);
-    if (row.who === 'person') expect.soft(Math.abs(row.right - feed.right), said).toBeLessThanOrEqual(1);
-    else expect.soft(Math.abs(row.left - feed.left), said).toBeLessThanOrEqual(1);
+    expect.soft({ left: row.left, right: row.right }, said).toEqual(feed);
+    expect.soft(row.inset, said).toBe(0);
     if (row.gap === null) return;
-    const last = rows[i - 1]!.who;
-    const near = last === row.who && row.who !== 'guest';
-    expect.soft(row.gap, said).toBe(near && rows[i - 1]!.files ? 14 : near ? 6 : touch && last === 'coordinator' && row.who === 'person' ? 8 : 20);
+    const last = rows[i - 1]!;
+    if (row.who === 'person' && last.who === 'person') {
+      expect.soft(row.gap, said).toBeGreaterThan(0);
+      expect.soft(row.gap, said).toBeLessThanOrEqual(16);
+    } else if (last.who === 'coordinator') {
+      // Enough room to separate plain answers, without a second gap after the action row.
+      expect.soft(row.gap, said).toBeGreaterThanOrEqual(18);
+      expect.soft(row.gap - last.bottom, said).toBeLessThanOrEqual(touch ? 20 : 12);
+    }
   });
+  // Nine answers in a row, then the coordinator speaks again after a guest.
+  const answers = pane.locator('article[data-co-reply]:not([data-co-first])');
+  await expect(answers.locator('.ib-co-byline:visible')).toHaveCount(2);
+  for (const answer of [answers.first(), answers.last()]) {
+    const line = (await answer.locator('.ib-co-byline').boundingBox())!;
+    const body = (await answer.locator('.ib-msg').boundingBox())!;
+    expect(line.x).toBe(body.x);
+    expect(line.y + line.height).toBeLessThanOrEqual(body.y);
+  }
   return rows;
 }
 
-test('cards fill the column and other messages keep their bubbles, on a computer and a phone', async ({ browser }) => {
+test('both speakers use plain text aligned with cards, on a computer and a phone', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-bubbles-');
@@ -173,7 +180,8 @@ test('cards fill the column and other messages keep their bubbles, on a computer
 
   const settled = async (p: Page) => {
     await expect(p.locator('section.ib-pane[data-co-chat] [data-diagram-block] svg').first()).toBeAttached({ timeout: 30_000 });
-    await p.mouse.move(1, 1);
+    // The left edge opens the collapsed sidebar over the toggle. Park on the header instead.
+    await p.mouse.move(300, 12);
     await p.waitForTimeout(700);
   };
   const shoot = async (p: Page, name: string, size: { width: number; height: number }) => {
@@ -194,7 +202,7 @@ test('cards fill the column and other messages keep their bubbles, on a computer
   const question = articles.filter({ has: page.locator('.question-block') });
   const tiles = question.locator('[data-question-tile]');
   await expect(tiles).toHaveCount(2);
-  const rows = await expectBubbles(pane, 'desktop', false);
+  const rows = await expectColumn(pane, 'desktop', false);
   expect(rows.map((row) => row.who)).toEqual(['person', ...Array(9).fill('coordinator'), 'person', 'person', 'guest', 'coordinator']);
   // A pair of landscape options fits side by side with the threads pane open.
   expect((await tiles.first().boundingBox())!.y).toBe((await tiles.last().boundingBox())!.y);
@@ -202,11 +210,7 @@ test('cards fill the column and other messages keep their bubbles, on a computer
   await card.hover();
   const box = (await card.boundingBox())!;
   expect((await question.locator('[data-message-reply]').boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
-  // A short message has a short bubble; the person's starts well right of the coordinator's.
-  const short = rows.find((row) => row.words === 'Done.')!;
-  expect(short.right - short.left).toBeLessThan(140);
-  expect(rows.find((row) => row.words === 'Thanks')!.left).toBeGreaterThan(short.right + 200);
-  // Hovering shows a message's time and buttons beside its bubble and moves nothing.
+  // Even short messages have the full column. Revealing actions never shifts the next message.
   for (const words of ['Done.', 'Three threads are going', 'The check that failed']) {
     const article = articles.filter({ hasText: words }).first();
     const before = (await article.boundingBox())!;
@@ -217,22 +221,43 @@ test('cards fill the column and other messages keep their bubbles, on a computer
     const nextAfter = (await article.locator('xpath=following-sibling::article[1]').boundingBox())!;
     expect(after.height, words).toBe(before.height);
     expect(nextAfter.y - after.y, words).toBe(next.y - before.y);
-    const bubble = (await article.locator('.ib-body').boundingBox())!;
+    const bounds = (await article.locator('.ib-body').boundingBox())!;
     const strip = (await article.locator('.ib-fl-tm').boundingBox())!;
-    expect(strip.x, words).toBeGreaterThanOrEqual(bubble.x + bubble.width);
+    expect(strip.y, words).toBeGreaterThanOrEqual(bounds.y + bounds.height);
     await expect(article.locator('[data-message-reply]')).toBeVisible();
   }
   // The other agent's name is whole.
   const name = articles.filter({ hasText: 'I checked the installer' }).locator('.ib-who-btn');
   await expect(name).toHaveText('Codex');
   expect(await name.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
-  await shoot(page, 'bubbles-desktop', { width: 1440, height: 2900 });
+  await shoot(page, 'chat-desktop', { width: 1440, height: 900 });
+  await shoot(page, 'column-desktop', { width: 1440, height: 2900 });
+
+  // A wide chat keeps prose readable while illustrations and decisions can use the space.
+  await page.setViewportSize({ width: 1900, height: 1100 });
+  await pane.locator('.ib-co-navtoggle').click({ timeout: 10_000 });
+  await pane.getByRole('button', { name: 'Hide Threads' }).click();
+  await expect(page.locator('.ib-co-dock')).toBeHidden();
+  await settled(page);
+  const prose = articles.filter({ hasText: 'Three threads are going' }).locator('.ib-body p').first();
+  const paragraph = (await prose.boundingBox())!;
+  const decision = (await card.boundingBox())!;
+  expect(paragraph.x).toBe(decision.x);
+  expect(paragraph.width).toBe(800);
+  expect(decision.width).toBe(1080);
+  await shoot(page, 'wide', { width: 1900, height: 1100 });
+  await pane.getByRole('button', { name: 'Show Threads' }).click();
+  await expect(page.locator('.ib-co-dock')).toBeVisible();
+  await settled(page);
+  expect((await prose.boundingBox())!.width).toBe(paragraph.width);
+  await shoot(page, 'wide-threads', { width: 1900, height: 1100 });
+  await pane.locator('.ib-co-navtoggle').click({ timeout: 10_000 });
 
   // A narrow window, then a phone.
   await page.setViewportSize({ width: 800, height: 900 });
   await settled(page);
-  await expectBubbles(pane, 'narrow', false);
-  await shoot(page, 'bubbles-narrow', { width: 800, height: 2900 });
+  await expectColumn(pane, 'narrow', false);
+  await shoot(page, 'column-narrow', { width: 800, height: 2900 });
 
   const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
   const phoneCtx = await browser.newContext({ ...iphone, colorScheme: 'light' });
@@ -246,7 +271,7 @@ test('cards fill the column and other messages keep their bubbles, on a computer
   await expect(phonePane.locator('article.ib-message:not([data-co-first])')).toHaveCount(14);
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await settled(phone);
-  await expectBubbles(phonePane, 'phone', true);
+  await expectColumn(phonePane, 'phone', true);
   // The last of its messages in a row shows its time and buttons; any other shows them on a tap.
   await expect(phonePane.locator('article[data-co-reply]').last().locator('[data-message-more]')).toBeVisible();
   const quiet = phonePane.locator('article[data-co-reply]').filter({ hasText: 'Done.' });
@@ -254,7 +279,8 @@ test('cards fill the column and other messages keep their bubbles, on a computer
   await quiet.locator('.ib-body').tap();
   await expect(quiet.locator('[data-message-more]')).toBeVisible();
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
-  await shoot(phone, 'bubbles-phone', { width: 393, height: 3600 });
+  await shoot(phone, 'chat-phone', { width: 393, height: 852 });
+  await shoot(phone, 'column-phone', { width: 393, height: 3600 });
 
   // Plans and action items get the same width even without a picture.
   await as(':::action\nCheck the release notes\n\nWhere: [Release notes](https://example.org/notes)\n:::');
