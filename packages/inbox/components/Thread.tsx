@@ -4379,6 +4379,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       slot={setStopSlot}
       sendRef={sendRef}
       sendAria={sendAria}
+      phone={phone}
       sendWord={planThread.sendWord}
       answers={(nextChat.field ? next.picks.size : draftAnswers.length) + (welcomeWords ? 1 : 0)} hasWords={nextChat.field ? nextChat.typed : hasWords}
       sending={sending && !next.send}

@@ -1,5 +1,5 @@
 /* The field has a row of its own over the controls: room to type from the start (the person, 2026-12-17: "look at the
-   lack of space I have to input"). Three lines on a computer, two on a phone, growing with the words. */
+   lack of space I have to input"). Three lines, growing with the words. */
 .pn-inbox .ib-rrow.ib-chatbar {
   --chat-size: 34px;
   --chat-gap: 4px;
@@ -35,7 +35,7 @@
 .pn-inbox .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) {
   padding: 0 8px; min-height: 4.5em; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
 }
-.pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 3em; font-size: 16px; }
+.pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { font-size: 16px; }
 
 .pn-inbox .ib-pfoot .ib-chatbar :is(.ib-rplus, .ib-vmic) {
   position: relative; inset: auto; width: var(--chat-size); height: var(--chat-size); margin: 0; padding: 0; border-radius: 50%;
@@ -81,16 +81,28 @@
    would push the rows off the box's edge. */
 .ib-chat-context .ib-ranswers { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
 .ib-chat-context .ib-ranswers-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+/* No message headings in the box: each row names its question. Rows from several messages drop the number too, which
+   would read Q1 twice. */
+.ib-chat-context .ib-ranswers-g { display: none; }
+.ib-chat-context .ib-ranswers-l[data-several] .ib-ranswer-n { display: none; }
+.ib-chat-context .ib-ranswers-l[hidden] { display: none; }
+/* A phone's one line for two or more rows: the comments line's look, its arrow at the right end. */
+.pn-inbox .ib-chat-context .ib-ranswers-line {
+  display: flex; align-items: center; gap: 8px; width: calc(100% + 16px); min-height: 44px; margin: 0 -8px; padding: 0 8px;
+  border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13-5, 13.5px);
+  font-weight: 550; text-align: start; cursor: pointer;
+}
+.ib-chat-context .ib-ranswers-line > .ib-ic { margin-left: auto; }
 /* Four rows of 26 px stand whole; past them the half row says the list scrolls. */
 .ib-chat-context .ib-ranswers-l { margin: 0 -8px; max-height: 117px; }
 .ib-chat-context :is(.ib-ranswer, .ib-ranswers-g) { padding-inline: 8px; }
 .ib-chat-context :is(.ib-ranswer-p, .ib-ranswer-a) { unicode-bidi: plaintext; }
 .ib-rmid.ib-chat-voice { flex: none; margin: 4px 10px 0; }
 .ib-chat-voice:not(:has(.ib-vline)) { display: none; }
-/* On a phone a row is 44 px to press: the comments line too, and the list shows two and a half. */
+/* On a phone a row is 44 px to press: the comments line too, and the opened list shows three and a half. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-chat-context .ib-fsum { min-height: 44px; }
-  .ib-chat-context .ib-ranswers-l { max-height: 110px; }
+  .ib-chat-context .ib-ranswers-l { max-height: 154px; }
 }
 
 /* A phone with the keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box

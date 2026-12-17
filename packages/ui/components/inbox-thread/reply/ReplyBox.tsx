@@ -117,8 +117,8 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   const carried =
     (draftAnswers.length > 0 && Answers) || (draftActions.length > 0 && Actions) ? (
       <>
-        {draftAnswers.length > 0 && Answers && <Answers answers={draftAnswers} onJump={onJump} />}
-        {draftActions.length > 0 && Actions && <Actions actions={draftActions} onJump={onJump} />}
+        {draftAnswers.length > 0 && Answers && <Answers answers={draftAnswers} onJump={onJump} compact={chat && phone} />}
+        {draftActions.length > 0 && Actions && <Actions actions={draftActions} onJump={onJump} compact={chat && phone} />}
       </>
     ) : null;
   // The field, the scroller and the controls stay mounted as the message grows.
