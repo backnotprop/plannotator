@@ -132,6 +132,27 @@ describe("reading", () => {
   });
 });
 
+describe("what the person decided", () => {
+  test("--kind answered is every answer in its threads, newest first, handled ones and ones under a later finish too, with what was picked", () => {
+    const { items, run } = setup();
+    const answered = (i: number, thread: number, more: Partial<CoordinatorItemInput> = {}) => item(thread, { kind: "answered", key: `msg_q${i}/q1`, at: NOW - 60_000 * (60 - i), detail: `Question ${i}?`, answer: `"Pick ${i}"`, ...more });
+    items.add(c.id, Array.from({ length: 24 }, (_, i) => answered(i + 1, (i % 3) + 1)));
+    // Its own answer, kept handled; and a finish later in a thread, which leads that thread's row.
+    items.add(c.id, [answered(25, 1, { by: "you", answer: '"Pick 25" because "The spec says so."' }), item(1, { key: "done", at: NOW - 60_000 })]);
+    items.mark(c.id, items.find(c.id, { kind: "answered" }).slice(0, 5).map((i) => i.n), "handled");
+    const first = run("inbox --kind answered");
+    const lines = first.text.split("\n");
+    expect(lines[0]).toBe("25 answers in your threads, newest first: 24 by the person, 1 by you.");
+    expect(lines[1]).toEndWith('you answered for the person "Question 25?": "Pick 25" because "The spec says so."');
+    expect(lines[2]).toEndWith('the person answered "Question 24?": "Pick 24".');
+    expect(first.json.next).toBe("plannotator inbox coordinator inbox --kind answered --after i6");
+    const second = run(first.json.next as string);
+    const keys = [...first.json.events, ...second.json.events].map((e: { key: string }) => e.key);
+    expect(keys).toEqual(Array.from({ length: 25 }, (_, i) => `msg_q${25 - i}/q1`));
+    expect(second.json.next).toBeNull();
+  });
+});
+
 describe("handled", () => {
   test("by filter it takes thousands at once and leaves, and says, what came in since the last read", () => {
     const { items, run } = setup();

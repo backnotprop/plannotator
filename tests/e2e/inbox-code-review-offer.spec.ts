@@ -95,7 +95,7 @@ async function world(codeReview?: boolean): Promise<World> {
       inboxTool: { openclaw: true },
       inboxPriorityIntro: { usedAt: lastShown },
       // Every world's stamps but Code review's offer, which is what this spec is about.
-      inboxReveals: { lastShownAt: lastShown, view_choice: { shownAt: past }, star: { shownAt: past }, sidebar_tip: { shownAt: past } },
+      inboxReveals: { lastShownAt: lastShown, view_choice: { shownAt: past }, simple_intro: { shownAt: past }, smart_suggest: { shownAt: past }, star: { shownAt: past }, sidebar_tip: { shownAt: past } },
       ...(codeReview === undefined ? {} : { inboxCodeReview: codeReview }),
     }),
   );

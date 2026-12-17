@@ -2,7 +2,7 @@
  * Removing an agent from a thread (approval "inbox-remove-agent-from-thread", the owner 2026-11-23: "Build it this
  * way? Yes"). Who is in a thread is worked out from its messages (`InboxStore.participantsOf`, the window's
  * `threadParticipants`); a removal is the one stored mark that takes an agent out: `removed` on the thread's root, one
- * entry per press of Remove, written by the person only.
+ * entry per press of Remove, by the person or, by command, an agent (its `by`).
  *
  * The rule, the same on the server and in the window: a session is out of the thread while its latest removal stands,
  * and a removal stands until the person writes to that session again after it. Writing to it is a message of the
@@ -12,6 +12,7 @@
  * agent's own posts never bring it back. The past stays: its messages, and what was sent to it before, are unchanged.
  */
 import { isInboxPermissionSession } from "./inbox-permission";
+import type { InboxLineBy } from "./inbox-types";
 
 /** One press of Remove on a thread's agent, kept on the thread's root (`InboxMessage.removed`). */
 export interface InboxRemoval {
@@ -19,8 +20,10 @@ export interface InboxRemoval {
   session: string;
   /** The agent's own name when it gave one (`author.name`), for a reader that names it. */
   name?: string | null;
-  /** When the person removed it. */
+  /** When it was removed. */
   at: string;
+  /** An agent removed it by command (`plannotator inbox threads remove-agent`): who. Absent when the person did. */
+  by?: InboxLineBy;
   /**
    * The thread's last message when it was removed: what the person writes after it can bring the agent back, and the
    * window draws "You removed … from this thread" after it.

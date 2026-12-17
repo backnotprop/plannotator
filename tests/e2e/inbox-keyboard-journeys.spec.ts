@@ -889,8 +889,20 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
   await at('draft kept', { focus: page.locator('section.ib-pane [data-edit-draft]'), address: addr(stopped), view: 'thread' });
   await press('r');
   await expect(box).toHaveValue('e r o j k n ? / g i');
-  await press('ControlOrMeta+Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  const compose = page.getByRole('dialog', { name: /New message/ });
+  await page.keyboard.type('abc');
+  await expect(compose).toBeHidden();
+  // A `/` inside words that go on is one of them.
+  await page.keyboard.type('a/b');
+  await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
+  // Even unbound letters keep shortcuts quiet when typing outlasts the initial pause.
+  await page.keyboard.type('xxxxxxc', { delay: 130 });
+  await expect(compose).toBeHidden();
   await at('sent', { focus: articles().last().locator('[data-fold-head]'), address: addr(stopped), view: 'thread' });
+  await page.waitForTimeout(750);
+  await press('c');
+  await expect(compose).toBeVisible();
 });
 
 test('J4: search with / and open a result', async () => {

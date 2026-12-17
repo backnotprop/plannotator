@@ -23,8 +23,7 @@
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
-import type { InboxDecision, InboxInlineImage, InboxListRow, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
+import type { InboxDecision, InboxListRow, InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import { whenTime } from '@plannotator/core/inbox-format';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
@@ -41,8 +40,7 @@ import { outboxLine, outboxReadAskedAt } from '../machines';
 import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
-import { inboxMessageImageUrl } from '../images';
-import { choiceName } from '../optionSets';
+import { cardPictures, choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
 import { plainLabel } from '../folding';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
@@ -52,7 +50,7 @@ import { usePageLeave } from '../pageLeave';
 import { createDecisionSaves, withPendingAnswers } from './saves';
 import { QUESTION_CHANGED_WORDS, changedCard, changedLeft, questionChanged, sendFailure, sentRevisions, withThreadQuestions } from './questionChanged';
 import { useReasonDrafts } from './reasonDrafts';
-import { DecisionCard, attachmentPictureUrl, type CardBody, type CardPicture } from './DecisionCard';
+import { DecisionCard, type CardBody } from './DecisionCard';
 import { DecisionPrototype, useSittingThread } from './sittingThread';
 import {
   afterSendOf,
@@ -235,7 +233,7 @@ export function DecisionMode(props: DecisionModeProps) {
   const [error, setError] = useState<string | null>(null);
   const [said, setSaid] = useState('');
   const [busy, setBusy] = useState<Map<string, boolean>>(new Map());
-  const [lightbox, setLightbox] = useState<{ pictures: CardPicture[]; index: number } | null>(null);
+  const [lightbox, setLightbox] = useState<LightboxPictures | null>(null);
   /** The question whose prototypes are open over the dialog (`<message id>/<key>`). */
   const [proto, setProto] = useState<{ messageId: string; key: string } | null>(null);
   /** An action item's marks on their way, in order (a pick's answers go through `saves`). */
@@ -1085,20 +1083,11 @@ export function DecisionMode(props: DecisionModeProps) {
     return { message, projectRoot: held.thread.project.root, repo: held.thread.project.repo ?? null, answers, footerFor, threadMessages: held.thread.messages };
   };
 
-  /** A picture choice's zoom: the viewer over that question's choices, each named by its choice, on the one zoomed. */
-  const openOptionSet = (decision: InboxDecision, key: string, _image: InboxInlineImage, choice: number) => {
+  /** A picture choice's zoom: the viewer over that question's choices, on the one zoomed. */
+  const openOptionSet = (decision: InboxDecision, key: string, choice: number) => {
     const message = messageOf(decision.message.id);
     const q = message?.questions?.find((x) => x.key === key) ?? decision.question;
-    const labels = q.choices.map((c) => c.label);
-    const pictures: CardPicture[] = [];
-    let at = 0;
-    q.choices.forEach((c, i) => {
-      if (!c.image) return;
-      if (i === choice) at = pictures.length;
-      const captured = message?.inline_images?.find((image) => image.ref === c.image!.src);
-      pictures.push({ name: choiceName(c.label, i, labels), alt: c.image.alt || c.label, src: captured ? attachmentPictureUrl(captured.id) : inboxMessageImageUrl(decision.message.id, c.image.src) });
-    });
-    if (pictures.length > 0) setLightbox({ pictures, index: at });
+    setLightbox(choicePictures(message ?? decision.message, q.choices, choice));
   };
 
   return (
@@ -1257,7 +1246,7 @@ export function DecisionMode(props: DecisionModeProps) {
                 props.onTuck(current.thread.id, { ...ref, messageId: current.message.id });
               }}
               onImage={(pictures, index) => setLightbox({ pictures, index })}
-              onOptionSet={(key, image, choice) => openOptionSet(current, key, image, choice)}
+              onOptionSet={(key, choice, card) => (card ? setLightbox(cardPictures(card)) : openOptionSet(current, key, choice))}
               onTryPrototype={(key) => {
                 flushTyped();
                 setProto({ messageId: current.message.id, key });
@@ -1339,16 +1328,7 @@ export function DecisionMode(props: DecisionModeProps) {
         )}
       {lightbox &&
         createPortal(
-          <ImageLightbox
-            src={lightbox.pictures[lightbox.index]!.src}
-            alt={lightbox.pictures[lightbox.index]!.name}
-            // Each picture by its choice ("B · Quiet hover menu"), not its file's route; a finger swipes through them (approval "inbox-image-swipe").
-            images={lightbox.pictures.length > 1 ? lightbox.pictures.map((p) => ({ src: p.src, alt: p.alt ?? p.name, name: p.name })) : undefined}
-            swipe
-            // The place opened, not the first picture with that URL: a picture two choices share opens as the one zoomed.
-            at={lightbox.index}
-            onClose={() => setLightbox(null)}
-          />,
+          <PicturesLightbox {...lightbox} onClose={() => setLightbox(null)} />,
           dialogRef.current ?? document.body,
         )}
     </dialog>
