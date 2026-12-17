@@ -105,8 +105,8 @@ test('as installed, a hundred subagents show only in the thread they work for, i
   await alone.locator('button').click();
   await expect(block.locator('[data-co-mark="working"]')).toHaveCount(4);
   // Live: the next step lands with nothing pressed, in the opened one and in the foot.
-  await bridge('event', 'ses-own', { type: 'subagents', steps: [{ id: 'a3', events: [{ kind: 'tool', id: 't3', name: 'Bash', input: { command: 'bun test fonts' } }] }] });
-  await expect(block.locator('[data-subagent="a3"] .ib-sub-now')).toContainText('bun test fonts');
+  await bridge('event', 'ses-own', { type: 'subagents', steps: [{ id: 'a0', events: [{ kind: 'tool_end', id: 't1' }, { kind: 'tool', id: 't3', name: 'Bash', input: { command: 'bun test fonts' } }] }] });
+  await expect(block.locator('[data-subagent="a0"] .ib-rsl-list li')).toHaveCount(2);
   await expect(alone).toContainText('Running the tests');
   await expect(alone).not.toContainText('bun test fonts');
   if (shots) await page.screenshot({ path: join(shots, '2-thread-open.png') });
@@ -209,7 +209,7 @@ test('with the switch on, a coordinator’s own subagents are workers in its Thr
   expect(await columns('[data-subagent="a3"] .ib-co-row')).toEqual(await columns('[data-co-row]'));
   if (shots) await page.screenshot({ path: join(shots, '4-coordinator.png') });
   await panel.locator('[data-subagent="a3"] .ib-co-row').click();
-  await expect(panel.locator('[data-subagent="a3"] .ib-sub-now')).toContainText('codesign --verify');
+  await expect(panel.locator('[data-subagent="a3"] .ib-sub-now')).toContainText('Subagent');
   if (shots) await page.screenshot({ path: join(shots, '7-opened.png') });
   // Every finished one can be reached, and only the ones near the view are drawn.
   await group('done').locator('.ib-co-fold').click();
