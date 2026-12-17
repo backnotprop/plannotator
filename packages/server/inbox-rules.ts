@@ -3,6 +3,7 @@ import type { InboxNoteRulesState } from "./inbox-agent-notes";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 import { INBOX_MCP_TIERS, inboxMcpSent, resolveInboxMcpReminder } from "./inbox-mcp-instructions";
 import { rulesOfConfig, savedByKept, savedByOf } from "./inbox-rules-shared";
+import { ruleChangesOf } from "./inbox-rules-changes";
 
 type Wakes = Record<InboxPromptHost, boolean>;
 
@@ -39,7 +40,8 @@ export function inboxRulesModel(config: PlannotatorConfig, wakes: Wakes, deliver
   const mcpText = resolveInboxMcpReminder(config);
   const mcp = { reminder_dropped: mcpText?.custom != null ? INBOX_MCP_TIERS.filter((tier) => !inboxMcpSent(mcpText, tier).reminder) : [] };
   const saved_by = savedByKept(savedByOf(config.inboxRulesSavedBy), rulesOfConfig(config));
-  if (!delivery) return { shared, runtimes, saved_by, mcp };
+  const changes = ruleChangesOf(config.inboxRulesChanges);
+  if (!delivery) return { shared, runtimes, saved_by, changes, mcp };
   // The note agents other than Claude Code, Pi and OpenCode (Codex, Gemini CLI, Qwen Code): connected through MCP, they
   // read the shared rules in the server instructions, or on their first tool result when they do not fit there
   // (inbox-rules-told.ts).
@@ -54,5 +56,5 @@ export function inboxRulesModel(config: PlannotatorConfig, wakes: Wakes, deliver
     if (!host && mcpCarries && delivery.mcp?.[agent]) continue;
     unsent.push({ agent, slot: host && runtimes[host] !== null ? host : "shared", why: state.why, fix: state.fix });
   }
-  return { shared, runtimes, saved_by, mcp, unsent };
+  return { shared, runtimes, saved_by, changes, mcp, unsent };
 }
