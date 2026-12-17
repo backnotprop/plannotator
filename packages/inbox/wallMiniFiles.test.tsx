@@ -11,6 +11,8 @@ import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
 
 const hasDom = typeof document !== 'undefined';
+// A page address, as the window has: a picture's relative address parses (about:blank fails it, and Mini falls back).
+if (hasDom) (window as unknown as { happyDOM: { setURL: (url: string) => void } }).happyDOM.setURL('http://127.0.0.1:4000/');
 const { ArtifactsWall } = (hasDom ? await import('./components/ArtifactsWall') : {}) as typeof import('./components/ArtifactsWall');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 const { resetArtifactPinsForTest } = (hasDom ? await import('./artifactPins') : {}) as typeof import('./artifactPins');

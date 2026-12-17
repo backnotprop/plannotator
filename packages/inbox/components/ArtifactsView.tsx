@@ -28,7 +28,6 @@ import {
   inboxAttachmentKindLabel,
   isInboxTimedKind,
   readInboxAttachmentKind,
-  type InboxAttachmentKind,
   type InboxAttachmentState,
 } from '@plannotator/core/inbox-types';
 import { artifactKey, artifactsNewestFirst, htmlArtifactName, type Artifact, type FileArtifact, type GuideArtifact, type HtmlArtifact } from '../artifacts';
