@@ -988,7 +988,11 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (max-width: 369px) {
   .pn-inbox .ib-phead[data-worker-tools] [data-pr-button] { display: none; }
 }
+/* The narrowest phones have no room for it beside the questions button. */
+@media (max-width: 340px) {
+  .pn-inbox .ib-phead[data-worker-tools]:has(.ib-qo-switch) [data-artifacts-button] { display: none; }
+}
 /* With its pull requests and questions both showing, Artifacts would cover the tab's close: it stays in More. */
-@media (min-width: 370px) and (max-width: 389px) {
+@media (min-width: 370px) and (max-width: 403px) {
   .pn-inbox .ib-phead[data-worker-tools]:has([data-pr-button]):has(.ib-qo-switch) [data-artifacts-button] { display: none; }
 }
