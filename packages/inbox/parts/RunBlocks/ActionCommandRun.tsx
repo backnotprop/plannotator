@@ -14,7 +14,8 @@ import { runApi } from '../../data/runApi';
 import { refreshRunState, useRunState } from '../../data/runStore';
 import { Icon } from '../../icons';
 import { OpenInTerminalButton, openRunInTerminal, RunHiddenWarning } from './RunCardParts';
-import { RunDetails, RunStatusLine } from './RunDetails';
+import { ActionRunRow } from './ActionRunRow';
+import { RunDetails } from './RunDetails';
 
 interface ActionItemRef {
   message_id: string;
@@ -107,7 +108,20 @@ export function ActionCommandRun({
       await refreshRunState(messageId);
     }
   };
-  const start = () => act(() => runApi.start(messageId, command.key, command.command));
+  // From the press on, the command is one line (ActionRunRow) that keeps its height to the end.
+  const [pressed, setPressed] = useState(false);
+  const start = () => {
+    setPressed(true);
+    return act(() => runApi.start(messageId, command.key, command.command));
+  };
+  const answer = async (text: string, secret: boolean) => {
+    try {
+      await runApi.input(messageId, command.key, text, secret);
+    } catch (failure) {
+      setNote(failure instanceof Error ? failure.message : String(failure));
+    }
+    await refreshRunState(messageId);
+  };
   const stop = () => act(() => runApi.stop(messageId, command.key));
   const computer = state?.computer ?? 'your computer';
   const terminal = () => act(async () => setNote(await openRunInTerminal(messageId, block, view, computer)));
@@ -168,28 +182,49 @@ export function ActionCommandRun({
       </button>
     </Tip>
   );
+  if (run || (pressed && !note)) {
+    return (
+      <div className="ib-acr ib-acr-pressed" ref={detailsRef} data-action-command={command.key} data-run-state={run?.state ?? 'starting'}>
+        <ActionRunRow
+          command={command.command}
+          run={run}
+          computer={computer}
+          canRun={open && !view.folder_missing && needs.length === 0}
+          stoppable={stopping}
+          pressing={pressing}
+          onStop={() => void stop()}
+          onAgain={() => void start()}
+          onAnswer={answer}
+          more={
+            stalled && open ? (
+              <div className="ib-rb-acts">
+                <OpenInTerminalButton run={run} view={view} pressing={pressing} onPress={() => void terminal()} />
+              </div>
+            ) : undefined
+          }
+        />
+        <p className="ib-rb-note" role="status" data-run-note="">
+          {note ?? ''}
+        </p>
+      </div>
+    );
+  }
   return (
     <>
       {renderBlock(tools)}
-      <div className="ib-acr" ref={detailsRef} data-action-command={command.key} data-run-state={run?.state ?? 'idle'}>
+      <div className="ib-acr" ref={detailsRef} data-action-command={command.key} data-run-state="idle">
         <RunDetails
           messageId={messageId}
           block={block}
           state={state}
           agent={agent}
           card={card}
-          status={run ? <RunStatusLine run={run} /> : undefined}
           told={false}
           onSaveAndRun={() => {
             mainRef.current?.focus();
             void start();
           }}
         />
-        {stalled && open && (
-          <div className="ib-rb-acts">
-            <OpenInTerminalButton run={run} view={view} pressing={pressing} onPress={() => void terminal()} />
-          </div>
-        )}
         <p className="ib-rb-note" role="status" data-run-note="">
           {note ?? ''}
         </p>
