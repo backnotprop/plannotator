@@ -1415,6 +1415,10 @@ describe("experimental features", () => {
 
   test("the Inbox assistant is off by default; its Settings switch saves experimental.assistant, and PLANNOTATOR_EXPERIMENTAL still overrides it both ways", () => {
     expect(resolveExperimental({}, "assistant", {})).toBe(false);
+    // On for everyone: only the person's own no turns it off.
+    expect(resolveExperimental({}, "cloud-agents", {})).toBe(true);
+    expect(resolveExperimental({ experimental: { cloudAgents: false } }, "cloud-agents", {})).toBe(false);
+    expect(resolveExperimental({}, "cloud-agents", { PLANNOTATOR_EXPERIMENTAL: "-cloud-agents" })).toBe(false);
     expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", {})).toBe(true);
     expect(resolveExperimental({ experimental: { assistant: false } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "assistant" })).toBe(true);
     expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "-assistant" })).toBe(false);

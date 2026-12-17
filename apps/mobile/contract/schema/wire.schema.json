@@ -4757,6 +4757,9 @@
           "type": "boolean",
           "const": true
         },
+        "boat_branch": {
+          "type": "string"
+        },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
         }
