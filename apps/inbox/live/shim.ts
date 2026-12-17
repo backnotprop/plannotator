@@ -13,6 +13,8 @@ interface LiveState {
   label: string;
   responses: Record<string, Recorded>;
   events: { type: string; data: string }[];
+  stored?: [string, string][];
+  cookie?: string;
 }
 interface Recording {
   chat: string;
@@ -39,7 +41,10 @@ const memory = (): Storage => {
   };
 };
 for (const name of ['localStorage', 'sessionStorage']) Object.defineProperty(window, name, { configurable: true, value: memory() });
-const cookies = new Map<string, string>([['plannotator-theme', theme], ['plannotator-color-theme', 'plannotator']]);
+for (const [k, v] of state.stored ?? []) window.localStorage.setItem(k, v);
+const recorded = (state.cookie ?? '').split('; ').filter(Boolean).map((pair) => [pair.slice(0, pair.indexOf('=')), pair.slice(pair.indexOf('=') + 1)] as [string, string]);
+// The theme picked above the preview wins over the recorded one.
+const cookies = new Map<string, string>([...recorded, ['plannotator-theme', theme], ['plannotator-color-theme', 'plannotator']]);
 Object.defineProperty(document, 'cookie', {
   configurable: true,
   get: () => [...cookies].map(([k, v]) => `${k}=${v}`).join('; '),

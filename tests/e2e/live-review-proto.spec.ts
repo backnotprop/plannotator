@@ -69,12 +69,12 @@ async function chatIn(browser: Browser, phone = false): Promise<{ page: Page; pa
 }
 
 interface Recorded { status: number; type: string; body: string; b64?: boolean }
-interface State { label: string; responses: Record<string, Recorded>; events: { type: string; data: string }[] }
+interface State { label: string; responses: Record<string, Recorded>; events: { type: string; data: string }[]; stored: [string, string][]; cookie: string }
 
 /** One state of the chat, as a fresh window reads it: every response, and every event the Inbox pushed. */
 async function record(browser: Browser, label: string): Promise<State> {
   const page = await open(browser);
-  const state: State = { label, responses: {}, events: [] };
+  const state: State = { label, responses: {}, events: [], stored: [], cookie: '' };
   await page.addInitScript(() => {
     const seen: { type: string; data: string }[] = [];
     (window as unknown as { __seen: typeof seen }).__seen = seen;
@@ -110,6 +110,9 @@ async function record(browser: Browser, label: string): Promise<State> {
   await page.waitForTimeout(2500);
   await Promise.all(reads);
   state.events = await page.evaluate(() => (window as unknown as { __seen: State['events'] }).__seen);
+  // What the window remembers about itself (the closed sidebar) lives in the browser, not on the Inbox.
+  state.stored = await page.evaluate(() => Object.entries(localStorage) as [string, string][]);
+  state.cookie = await page.evaluate(() => document.cookie);
   await page.context().close();
   return state;
 }
@@ -178,6 +181,10 @@ test('record the box in each state, send the preview, photograph the Review card
   // The window keeps the box's words on the Inbox: each state is set up in one window, then read by a fresh one.
   const settle = (page: Page) => page.waitForTimeout(2500);
 
+  // Read once, so no state opens on the new-messages marker.
+  const first = await chatIn(browser);
+  await settle(first.page);
+  await first.page.context().close();
   await keep('empty', 'Empty');
 
   let at = await chatIn(browser);
@@ -190,15 +197,6 @@ test('record the box in each state, send the preview, photograph the Review card
   await fieldOf(at.pane).fill('');
   await settle(at.page);
   await at.page.context().close();
-  const asked = await tell('harbor', { reply_to: m.chat, agent_session: m.session, body: ':::question\nShould the usage page name the account on every card?\n\n- [ ] Yes, like this\n- [ ] Only on the first card\n:::' });
-  at = await chatIn(browser);
-  await at.pane.getByText('Yes, like this', { exact: true }).last().click();
-  await settle(at.page);
-  await at.page.context().close();
-  await keep('answer', 'Answer waiting');
-  // Review shows open questions before finished work: withdraw this one so the item is what stands there.
-  await tell('harbor', { reply_to: asked, agent_session: m.session, body: 'No need to answer that one.', supersedes: [`${asked}/q-26cba68c@1`] });
-
   at = await chatIn(browser);
   const art = await open(browser);
   await art.setViewportSize({ width: 980, height: 430 });
@@ -214,9 +212,27 @@ test('record the box in each state, send the preview, photograph the Review card
   await settle(at.page);
   await at.page.context().close();
   await keep('picture', 'Picture');
+  at = await chatIn(browser);
+  await at.pane.getByRole('button', { name: /^Remove usage/ }).first().click();
+  await fieldOf(at.pane).fill('');
+  await settle(at.page);
+  await at.page.context().close();
+  const asked = await tell('harbor', { reply_to: m.chat, agent_session: m.session, body: ':::question\nShould the usage page name the account on every card?\n\n- [ ] Yes, like this\n- [ ] Only on the first card\n:::' });
+  at = await chatIn(browser);
+  await at.pane.getByText('Yes, like this', { exact: true }).last().click();
+  await settle(at.page);
+  await at.page.context().close();
+  await keep('answer', 'Answer waiting');
+  // Review shows open questions before finished work: withdraw this one so the item is what stands there.
+  await tell('harbor', { reply_to: asked, agent_session: m.session, body: 'No need to answer that one.', supersedes: [`${asked}/q-26cba68c@1`] });
 
+  // The test agent echoes what it was told: keep only its words.
+  for (const state of Object.values(states)) {
+    for (const hit of Object.values(state.responses)) if (!hit.b64) hit.body = hit.body.replace(/On it\.: [^"\\]*?\(context \d+\)/g, 'On it.');
+    for (const event of state.events) event.data = event.data.replace(/On it\.: [^"\\]*?\(context \d+\)/g, 'On it.');
+  }
   // The preview file of this commit, with its recording in it.
-  const preview = pack(readFileSync(join(repo, 'apps/inbox/dist-live/live.html'), 'utf8'), { chat: m.chat, order, states });
+  const preview = pack(readFileSync(join(repo, 'apps/inbox/dist-live/live.html'), 'utf8'), { chat: m.chat, order: ['empty', 'long', 'answer', 'picture'], states });
   expect(preview.length).toBeLessThan(8 * 1024 * 1024);
   const project = join(m.home, 'harbor');
   writeFileSync(join(project, 'input-box.live.html'), preview);
