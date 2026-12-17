@@ -674,9 +674,10 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 
 /* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a picture, files)
-   gives the bubble its whole width at once, so it never widens as that part loads. */
+   gives the bubble its whole width at once, so it never widens as that part loads. Only the message's own parts: a
+   passed-up card under it (`.ib-co-under`) draws a whole message of its own. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] { --co-max: calc(100% - var(--co-side)); --co-cols: fit-content(var(--co-max)) minmax(0, 1fr); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(.ib-attachments, .ib-rvcard, .ib-msg :is(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img)) {
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(> :is(.ib-attachments, .ib-rvcard), > :not(.ib-co-under) :is(.ib-attachments, .ib-rvcard), > .ib-msg :is(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img)) {
   --co-max: calc(100% - var(--co-side-wide, var(--co-side))); --co-cols: minmax(0, var(--co-max)) minmax(0, 1fr); --co-w: 100%;
 }
 .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) { display: grid; align-items: start; column-gap: 6px; }
@@ -691,9 +692,8 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] > :is(.ib-msg, .ib-fline) { grid-row: 1; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-msg { grid-column: 2; align-items: flex-end; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline { grid-column: 1; justify-self: end; }
-/* The threads a message started, on their own line under it. It takes the message's whole width and never sizes its
-   columns: a passed-up card's own width would push the time beside the bubble off the chat. */
-.pn-inbox [data-co-chat] .ib-message > .ib-co-under { grid-column: 1 / -1; grid-row: 2; contain: inline-size; }
+/* The threads a message started, on their own line under it. */
+.pn-inbox [data-co-chat] .ib-message > .ib-co-under { grid-column: 1 / -1; grid-row: 2; }
 .ib-co-under:empty { display: none; }
 
 /* Its time and buttons: level with the first line, shown on hover or by the keyboard. A long time ("Oct 10, 8:22 PM")
