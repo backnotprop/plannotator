@@ -101,6 +101,8 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
               {status}
             </span>
           )}
+          {/* The room the Open thread arrow takes, right after the words (the person, 2026-12-17); it lies over this. */}
+          <span className="ib-co-goslot" aria-hidden="true" />
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
           {asks.length > 0 && <>
             <span className="ib-co-askn" title={`Goals: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
@@ -113,8 +115,7 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
         </span>
         {detail && <span className="ib-sr" data-co-waiting={!reason ? '' : undefined} dir="auto">{detail}</span>}
       </button>
-      {/* Straight to the thread, past the row's details (the person, 2026-12-17). It lies over the step count, so
-          nothing on the row moves. */}
+      {/* Straight to the thread, past the row's details (the person, 2026-12-17). */}
       <span className="ib-co-gos">
         <RowGo title="Open thread" label={`Open thread: ${title}`} onPress={() => onOpen(line.id)} />
       </span>
