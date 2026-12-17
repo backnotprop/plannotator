@@ -691,8 +691,9 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] > :is(.ib-msg, .ib-fline) { grid-row: 1; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-msg { grid-column: 2; align-items: flex-end; }
 .pn-inbox [data-co-chat] .ib-message[data-author="person"] > .ib-fline { grid-column: 1; justify-self: end; }
-/* The threads a message started, on their own line under it. */
-.pn-inbox [data-co-chat] .ib-message > .ib-co-under { grid-column: 1 / -1; grid-row: 2; }
+/* The threads a message started, on their own line under it. It takes the message's whole width and never sizes its
+   columns: a passed-up card's own width would push the time beside the bubble off the chat. */
+.pn-inbox [data-co-chat] .ib-message > .ib-co-under { grid-column: 1 / -1; grid-row: 2; contain: inline-size; }
 .ib-co-under:empty { display: none; }
 
 /* Its time and buttons: level with the first line, shown on hover or by the keyboard. A long time ("Oct 10, 8:22 PM")
