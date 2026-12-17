@@ -989,7 +989,7 @@ for (const phone of [false, true]) {
       await view.goto(`${reader.url}#thread=${thread}`);
       const chat = view.locator(`[data-co-chat][data-thread-id="${thread}"]`);
       if (phone) await chat.locator('[data-co-phone-toggle]').click({ timeout: 30_000 });
-      await view.locator('[data-co-ask="date"]').click({ timeout: 30_000 });
+      await view.locator('[data-co-ask="date"]').click({ position: { x: 40, y: 16 }, timeout: 30_000 });
       const goal = view.locator('[data-goal="date"]');
       await expect(goal).toContainText(words);
       const strip = view.locator('.ib-co-tabs:visible');
