@@ -10,6 +10,7 @@ import { useAskDetails } from './askDetails';
 import type { CoordinatorLines } from './useCoordinatorLines';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { goalKind, goalOrder, type GoalKind } from './goalOrder';
+import { RowHide } from './RowHide';
 
 /** Said to a screen reader only: the icon says it on screen (the person, 2026-12-14). */
 const labels: Record<GoalKind, string> = { doing: 'In progress', todo: 'Not started', paused: 'Paused', done: 'Shipped' };
@@ -24,7 +25,7 @@ function PausedIcon() {
   );
 }
 
-function GoalIcon({ kind }: { kind: GoalKind }) {
+export function GoalIcon({ kind }: { kind: GoalKind }) {
   return kind === 'paused' ? <PausedIcon /> : <StepIcon status={kind} />;
 }
 
@@ -34,6 +35,8 @@ interface Props {
   asks: readonly InboxCoordinatorAsk[];
   threads: CoordinatorLines['byId'];
   onJump: (message: string, key: string) => void;
+  /** Hides a goal; absent, this coordinator's Inbox is too old to. */
+  onHide?: (key: string) => void;
 }
 
 /** Its workers' last move, for the order of goals in progress. A nudge alone never advances the clock. */
@@ -65,7 +68,7 @@ function allStuck(ask: InboxCoordinatorAsk, threads: Props['threads']) {
  * and those threads, then the coordinator's details of it, which a screen reader hears as the row's description. A
  * row whose whole name shows, with neither, has none (the person, 2026-12-15: one saying the same is redundant).
  */
-const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected, onPress, place }: Pick<Props, 'coordinator' | 'threads'> & { ask: InboxCoordinatorAsk; stuck: boolean; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void; place: RowPlace }) {
+const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected, onPress, onHide, place }: Pick<Props, 'coordinator' | 'threads' | 'onHide'> & { ask: InboxCoordinatorAsk; stuck: boolean; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void; place: RowPlace }) {
   const row = useRef<HTMLButtonElement>(null);
   const { text, read } = useAskDetails(coordinator, ask, row);
   const describedBy = useId();
@@ -88,6 +91,7 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected
           {stuck && <span className="ib-co-ask-stuck"><span className="ib-sr">All workers </span>Stuck</span>}
         </button>
       </Tip>
+      {onHide && <RowHide name={ask.name} onPress={() => onHide(ask.key)} />}
       {text && <span id={describedBy} hidden>{text}</span>}
     </li>
   );
@@ -106,7 +110,7 @@ export function GoalsDone({ asks }: { asks: readonly InboxCoordinatorAsk[] }) {
  * If it's not started, it's not started"). Each opens a goal tab. Each reads as a worker row
  * above it: one line cut with an ellipsis, its icon and no state word; the heading as Working's, folding on a press as Done does, but open at first: these are the person's own requests.
  */
-export function CoordinatorAsks({ coordinator, asks, threads, onJump }: Props) {
+export function CoordinatorAsks({ coordinator, asks, threads, onJump, onHide }: Props) {
   const [selected, select] = useState<InboxCoordinatorAsk | null>(null);
   const [open, setOpen] = useState(true);
   // The person's order: not started, paused, in progress, shipped; each newest first (goalOrder.ts).
@@ -134,7 +138,7 @@ export function CoordinatorAsks({ coordinator, asks, threads, onJump }: Props) {
         {open && (
           <ul>
             <VisibleRows items={listed} idOf={keyOf}>
-              {(ask, place) => <AskRow coordinator={coordinator} ask={ask} stuck={allStuck(ask, threads)} threads={threads} selected={selected?.key === ask.key} onPress={press} place={place} />}
+              {(ask, place) => <AskRow coordinator={coordinator} ask={ask} stuck={allStuck(ask, threads)} threads={threads} selected={selected?.key === ask.key} onPress={press} onHide={onHide} place={place} />}
             </VisibleRows>
           </ul>
         )}

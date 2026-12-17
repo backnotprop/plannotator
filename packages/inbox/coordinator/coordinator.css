@@ -128,6 +128,49 @@
 /* The row keeps its hover fill while the pointer is on a link. */
 .ib-co-li:not([data-co-open]) > .ib-co-row:has(+ .ib-co-gos:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 @media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-gos, .ib-co-goslot { display: none; } }
+
+/* Hide (RowHide.tsx), at a row's right end while the row is pointed at or focused: over a thread row's step count, and
+   on a goal row the name makes room for it. Where nothing hovers, the drop-down and the goal page hide instead. */
+.ib-co-hide {
+  position: absolute; top: 5px; right: 6px; display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0;
+  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); cursor: pointer; opacity: 0; pointer-events: none;
+}
+.ib-co-hide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-hide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-row:is(:hover, :focus-visible) ~ .ib-co-hide, .ib-co-gos:is(:hover, :focus-within) ~ .ib-co-hide, .ib-co-hide:is(:hover, :focus-visible),
+.ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-hide { opacity: 1; pointer-events: auto; }
+.ib-co-row:has(~ .ib-co-hide):is(:hover, :focus-visible) .ib-co-steps,
+.ib-co-row:has(~ .ib-co-hide:is(:hover, :focus-visible)) .ib-co-steps,
+.ib-co-row:has(~ .ib-co-gos:is(:hover, :focus-within)):has(~ .ib-co-hide) .ib-co-steps { visibility: hidden; }
+.ib-co-li:not([data-co-open]) > .ib-co-row:has(~ .ib-co-hide:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+.ib-co-asks li { position: relative; }
+.ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
+.ib-co-open-thread.ib-co-peekhide, .ib-goal-hide { display: none; }
+.ib-goal-hide { align-items: center; gap: 6px; align-self: flex-start; padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .ib-co-asks li:is(:hover, :has(:focus-visible)):has(> .ib-co-hide) > .ib-co-askrow { padding-right: 36px; }
+}
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .ib-co-hide { display: none; }
+  .ib-co-open-thread.ib-co-peekhide { display: inline-flex; }
+  .ib-goal-hide { display: inline-flex; min-height: 44px; }
+}
+
+/* "Hidden 3", last in the panel: folded, its arrow at the line's right end; each row with its Unhide. */
+.ib-co-hidden { margin-top: 10px; border-top: 1px solid var(--ib-hair); padding-top: 3px; }
+.ib-co-hidden .ib-co-gh { padding: 0; }
+.ib-co-hidden ul { list-style: none; margin: 0; padding: 0; }
+.ib-co-hiddenfold { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 8px 4px; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--muted-foreground); cursor: pointer; }
+.ib-co-hiddenfold:focus-visible, .ib-co-hiddenrow:focus-visible, .ib-co-unhide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-hiddenli { display: flex; align-items: center; gap: 4px; border-radius: 6px; }
+.ib-co-hiddenli:hover { background: var(--co-step, var(--ib-sel)); }
+.ib-co-hiddenrow { display: flex; flex: 1; min-width: 0; min-height: 32px; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--muted-foreground); text-align: left; cursor: pointer; }
+.ib-co-hiddenrow > .pn-space-icon { flex: none; width: 16px; height: 16px; }
+.ib-co-unhide { flex: none; min-height: 26px; margin-inline-end: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: none; font: inherit; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); cursor: pointer; }
+.ib-co-unhide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-hiddenfold, .ib-co-hiddenrow, .ib-co-unhide { min-height: 44px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="a"] { animation: ib-rws-flash-a 1.6s ease-out; }
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="b"] { animation: ib-rws-flash-b 1.6s ease-out; }

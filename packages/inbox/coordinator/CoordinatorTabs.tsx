@@ -11,6 +11,7 @@ import { PanelSteps, usePanelSteps } from './coordinatorStepChanges';
 import { MachineGraph } from './MachineGraph';
 import { machinePlaces } from './machinePlaces';
 import { CoordinatorList } from './CoordinatorList';
+import { shownLines } from './hiddenRows';
 import { usePanelSubagents } from './panelSubagents';
 import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
@@ -262,7 +263,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     </span>;
   };
   const strip: SpaceTab[] = [
-    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{(selectedPlace?.threads.size ?? lines.lines.length) + (subagents?.lines.length ?? 0)}</span></span> },
+    { key: THREADS, label: 'Threads', name: (className) => <span className={className}>Threads <span className="ib-co-n">{(selectedPlace ? shownLines(lines.lines.filter((l) => selectedPlace.threads.has(l.id)), coordinator.hidden) : shownLines(lines.lines, coordinator.hidden)).length + (subagents?.lines.length ?? 0)}</span></span> },
     ...tabs.flatMap((key): SpaceTab[] => {
       const goal = goals.get(key);
       if (goal) return [{ key, label: goal.name, closable: true, icon: <StepIcon status={goal.state === 'complete' ? 'done' : goal.state === 'open' ? 'todo' : 'doing'} /> }];
