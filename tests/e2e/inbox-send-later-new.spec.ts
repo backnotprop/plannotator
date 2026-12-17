@@ -47,16 +47,16 @@ function inbox() {
   markTourDecided(dataDir);
   writeFileSync(
     join(dataDir, 'config.json'),
-    JSON.stringify({ theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'], favicon: 'glass', inboxLaunch: { enabled: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }),
+    JSON.stringify({ theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'], favicon: 'glass', inboxLaunch: { enabled: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }),
   );
   const folders = Object.fromEntries(['harbor', 'fern-api', 'quill-docs'].map((name) => [name, scratchProject(join(home, 'code'), name)]));
+  // The environment inbox-launch-claude.spec.ts starts its Inbox with (launch off at start, turned on after).
   const env = {
-    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
-    PLANNOTATOR_MACHINE_NAME: 'Studio', PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_NOTES: '0',
-    PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_RELAY_URL: CLOSED, PLANNOTATOR_UPDATE_API_URL: `${CLOSED}/latest`, PLANNOTATOR_INSTALL_SCRIPT_URL: `${CLOSED}/install.sh`,
-    PLANNOTATOR_RELEASE_DOWNLOAD_URL: `${CLOSED}/download`, PLANNOTATOR_FEEDBACK_URL: `${CLOSED}/feedback`,
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
+    PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0',
+    PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: CLOSED,
   };
-  const run = spawnSync(binary, ['inbox', '--background'], { env, cwd: root, encoding: 'utf8', timeout: 60_000 });
+  const run = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(run.status, run.stderr).toBe(0);
   const url = run.stdout.trim();
   rememberInboxOf(dataDir);
@@ -79,16 +79,34 @@ function inbox() {
   const list = async () => (await read('/api/inbox/threads')) as { sections: { threads: Record<string, any>[] }[]; projects: { id: string; name: string }[] };
   const rows = async () => (await list()).sections.flatMap((section) => section.threads);
   const later = async () => (await read('/api/inbox/later')).later as Record<string, any>[];
-  return { url, base, read, press, mcp, rows, list, later, fake, folders };
+  const launchOn = () => {
+    const file = join(dataDir, 'config.json');
+    writeFileSync(file, JSON.stringify({ ...(JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>), inboxLaunch: { enabled: true } }));
+  };
+  return { url, base, read, press, mcp, rows, list, later, fake, folders, launchOn };
 }
 
 type Inbox = ReturnType<typeof inbox>;
 
 async function seed(on: Inbox) {
-  await on.press('/api/inbox/settings', { notifications: { dismissed: true } });
-  // The stand-in Claude Code is checked (its version) before New message can start it.
-  await expect.poll(async () => ((await on.read('/api/inbox/sessions')) as { launch?: { agents: unknown[] } }).launch?.agents.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+  await fetch(`${on.base}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
   for (const [index, [project, subject, body]] of THREADS.entries()) await on.mcp({ project_path: on.folders[project], agent_session: `ses-${index}`, subject, body });
+  // As inbox-launch-claude.spec.ts: launch is turned on after the start; the window reloads and asks from the page.
+  on.launchOn();
+}
+
+/** The stand-in Claude Code offered by New message, asked from the page (as inbox-launch-claude.spec.ts does); its facts printed when not. */
+async function startable(page: Page, on: Inbox, logs: string[]) {
+  const ask = () => page.evaluate(async () => (await (await fetch('/api/inbox/sessions')).json()) as { launch?: { agents: { agent: string }[] } });
+  try {
+    await expect.poll(async () => (await ask()).launch?.agents.some((a) => a.agent === 'claude-code') ?? false, { timeout: 30_000 }).toBe(true);
+  } catch (error) {
+    const answer = await ask().catch((e) => String(e));
+    console.log('SESSIONS ANSWER', JSON.stringify(answer).slice(0, 4000));
+    console.log('FAKE CALLS', JSON.stringify(on.fake.calls()).slice(0, 3000));
+    console.log('PAGE CONSOLE', logs.join('\n').slice(0, 3000));
+    throw error;
+  }
 }
 
 async function shot(page: Page, name: string) {
@@ -161,11 +179,17 @@ async function dueSoon(on: Inbox, id: string, ms = 3_000) {
 
 async function window(browser: Browser, on: Inbox, video?: string) {
   const context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', ...(video ? { recordVideo: { dir: video, size: WIDE } } : { deviceScaleFactor: 2 }) });
+  // No "Chrome blocks notifications" card: the permission is granted before the page loads.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write', 'notifications'], { origin: new URL(on.url).origin });
   const page = await context.newPage();
   const errors: string[] = [];
+  const logs: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
+  page.on('console', (message) => logs.push(`${message.type()}: ${message.text()}`));
   await page.goto(on.url);
+  await page.reload();
   await page.locator('[data-thread-id]').first().waitFor();
+  await startable(page, on, logs);
   await closeSidebar(page);
   await page.mouse.move(1250, 990);
   return { context, page, errors };
