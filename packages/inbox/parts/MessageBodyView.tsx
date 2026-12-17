@@ -116,7 +116,7 @@ function wordsOf(d: MessageBodyData, message: InboxMessageWire) {
         openInFiles={d.codeReview}
         {...(d.notes === null ? {} : { contextNotes: d.notes ? { onOpen: (note) => acts.current.noteChips(id).onOpen?.(note) } : {} })}
         repo={d.repo}
-        onOpenAttachment={(attachment, start) => acts.current.openFromMessage(attachment, null, start ? () => acts.current.setPageStart({ id: attachment.id, start }) : undefined)}
+        onOpenAttachment={(attachment, start, view) => acts.current.openFromMessage(attachment, view ?? null, start ? () => acts.current.setPageStart({ id: attachment.id, start }) : undefined)}
         onOpenFileRef={d.fileRefs ? (ref) => acts.current.openFileRef(id, ref) : undefined}
         // A skill the person's message used: read where it was typed when the message says, else here, else on a linked computer.
         onOpenSkill={isAgent ? undefined : (name) => acts.current.openFileRef(id, { path: name, skill: true })}

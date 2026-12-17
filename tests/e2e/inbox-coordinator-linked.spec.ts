@@ -364,21 +364,24 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   await press(field);
   await expect(field).toBeFocused();
   await expect(mic).toBeVisible();
-  // The field has a row of its own over Add and the mic, and they stay put when Send becomes primary.
+  // Closed, the box is one row. Words open it, the field over Add and the mic, which stay where they were.
   // The phone's hidden sidebar can keep paused Tot animations. Only the field needs to be still.
   await expect.poll(() => box.evaluate(el => el.getAnimations({ subtree: true }).some(
     a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity,
   ))).toBe(false);
   const empty = (await box.boundingBox())!;
   const before = (await mic.boundingBox())!;
+  const closed = (await field.boundingBox())!;
+  expect(Math.abs(closed.y + closed.height / 2 - before.y - before.height / 2)).toBeLessThan(2);
   await field.fill('Y');
   await expect(send).toBeEnabled();
   const add = (await box.locator('[data-reply-plus]').boundingBox())!;
   const input = (await field.boundingBox())!;
   const dictate = (await mic.boundingBox())!;
   const arrow = (await send.boundingBox())!;
-  expect((await box.boundingBox())!.height).toBeCloseTo(empty.height, 0);
+  expect((await box.boundingBox())!.height).toBeGreaterThan(empty.height);
   expect(dictate.x).toBeCloseTo(before.x, 0);
+  expect(dictate.y).toBeCloseTo(before.y, 0);
   expect(add.y).toBeGreaterThanOrEqual(input.y + input.height - 1);
   expect(Math.abs(add.y + add.height / 2 - dictate.y - dictate.height / 2)).toBeLessThan(2);
   expect(dictate.x).toBeGreaterThan(empty.x + empty.width / 2);
