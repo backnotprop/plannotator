@@ -3,7 +3,7 @@
  * thread's open questions, then the finished work nobody has seen. `look`: a, one card; b, the card beside its thread;
  * c, the queue down the side.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxDecision, InboxListRow } from '@plannotator/core/inbox-types';
