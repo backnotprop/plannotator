@@ -28,7 +28,7 @@ function TimesMenu({ box, phone, open, setOpen, anchor, trigger }: { box: string
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   const here = useRef<HTMLSpanElement>(null);
   useLayoutEffect(() => {
-    const root = here.current?.closest<HTMLElement>('.pn-inbox') ?? null;
+    const root = here.current?.closest<HTMLElement>('dialog, .pn-inbox') ?? null;
     if (root !== portal) setPortal(root);
   });
   return (

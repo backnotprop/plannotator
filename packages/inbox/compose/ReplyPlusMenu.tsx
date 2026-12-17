@@ -59,7 +59,8 @@ export function ReplyPlusMenu({
   // Drawn inside the window's root, so its styles and theme reach the menu (CopyMenus.tsx `usePortal`).
   const [portal, setPortal] = useState<HTMLElement | null>(null);
   useLayoutEffect(() => {
-    const root = trigger.current?.closest<HTMLElement>('.pn-inbox');
+    // In New message, its modal dialog: a menu drawn outside the top layer would be under it.
+    const root = trigger.current?.closest<HTMLElement>('dialog, .pn-inbox');
     if (root && root !== portal) setPortal(root);
   });
   return (

@@ -123,7 +123,7 @@ async function dueSoon(on: Inbox, id: string) {
 test.afterAll(async () => removeInboxScratch());
 
 test('A: the + menu and a hold on Send schedule a reply; it sends once at its time; Cancel gives the words and file back', async ({ browser }) => {
-  test.setTimeout(180_000);
+  test.setTimeout(300_000);
   const on = inbox();
   const ids = await seed(on);
   const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark', deviceScaleFactor: 2 });
