@@ -121,6 +121,8 @@ test.beforeAll(async () => {
   for (const [key, name, state] of [['release', 'Release 4.2', 'in-progress'], ['search', 'Search fits on a phone', 'in-progress'], ['dark', 'Dark mode for the docs site, when there is time, with the same colours on the blog', 'open']]) {
     await coordinatorSays({ verb: 'ask', key, from, name, state });
   }
+  // Answered, so its row has both links: the most a goal row's hover group holds.
+  await coordinatorSays({ verb: 'ask', key: 'said', from, name: 'Which colours the blog, the changelog and the docs site should share, and why', state: 'complete', answer: chatFirst });
 });
 
 test.afterAll(async () => removeInboxScratch());
@@ -132,13 +134,16 @@ const hidden = (page: Page) => panel(page).locator('.ib-co-hidden');
 const hiddenRow = (page: Page, id: string) => panel(page).locator(`[data-co-hidden="${id}"]`);
 const hideOn = (page: Page, el: ReturnType<typeof row>) => el.locator('xpath=ancestor::li[1]').locator('.ib-co-hide');
 
-/** Pointing at a row moves nothing in it, and Hide is right beside the row's other hover action, inside the panel. */
+/** Pointing at a row moves nothing in it; its hover actions are one group after its words, never over them, inside the panel. */
 async function hoverHoldsStill(page: Page, el: ReturnType<typeof row>, name: string): Promise<void> {
   const li = el.locator('xpath=ancestor::li[1]');
   await page.mouse.move(1, 1);
   const before = await li.locator(name).boundingBox();
   await el.hover();
   expect(await li.locator(name).boundingBox()).toEqual(before);
+  // The words end before the first action: a long name is cut, not lain on.
+  const words = before!;
+  expect(words.x + words.width).toBeLessThanOrEqual((await li.locator('.ib-co-go').first().boundingBox())!.x);
   const arrow = (await li.locator('.ib-co-go').last().boundingBox())!;
   const hide = (await li.locator('.ib-co-hide').boundingBox())!;
   expect(Math.abs(hide.x - (arrow.x + arrow.width))).toBeLessThanOrEqual(3);
@@ -178,7 +183,7 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await shot(here, '01-today');
 
   // Studio's window on Laptop's coordinator. Short and long names, threads and goals: one group of hover actions.
-  for (const [el, name, picture] of [[row(here, changelog), '.ib-co-name', '02-thread-short'], [row(here, working), '.ib-co-name', '03-thread-long'], [ask(here, 'release'), '.ib-co-askrow-name', '04-goal-short'], [ask(here, 'dark'), '.ib-co-askrow-name', '05-goal-long']] as const) {
+  for (const [el, name, picture] of [[row(here, changelog), '.ib-co-name', '02-thread-short'], [row(here, working), '.ib-co-name', '03-thread-long'], [ask(here, 'release'), '.ib-co-askrow-name', '04-goal-short'], [ask(here, 'dark'), '.ib-co-askrow-name', '05-goal-long'], [ask(here, 'said'), '.ib-co-askrow-name', '05b-goal-answered-long']] as const) {
     await hoverHoldsStill(here, el, name);
     await shot(here, picture);
   }
