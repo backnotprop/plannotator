@@ -513,7 +513,7 @@ export function callerPeeks(ctx: unknown): boolean {
 }
 
 /** The caller, when it is a session's subagent and the Inbox shows them: who it is, and the thread its words belong to. */
-export function subagentCaller(context: Pick<InboxMcpContext, "subagentsOn" | "subagentThread">, ctx: unknown, session: string | undefined): { id: string; name: string; thread: string | null } | null {
+export function subagentCaller(context: Pick<InboxMcpContext, "subagentsOn" | "subagentThread">, ctx: unknown, session: string | undefined): { id: string; name: string; direct?: true; thread: string | null } | null {
   const who = context.subagentsOn?.() ? callerSubagent(ctx) : undefined;
   return who ? { ...who, thread: (session?.trim() && context.subagentThread?.(session.trim(), who.id)) || null } : null;
 }
@@ -522,13 +522,16 @@ export function subagentCaller(context: Pick<InboxMcpContext, "subagentsOn" | "s
 export const INBOX_SUBAGENT_DIRECT_TEXT = "The person's answer comes to you by itself, even after you have reported: don't wait for it, go on with what you can.";
 export const INBOX_SUBAGENT_REPLY_TEXT = "The person's reply goes to the agent that started you, not to you: go on with what you can.";
 
-/** The subagent that made this call, when its session's connection says so (INBOX_SUBAGENT_META_KEY); else nothing. */
-export function callerSubagent(ctx: unknown): { id: string; name: string } | undefined {
+/**
+ * The subagent that made this call, when its session's connection says so (INBOX_SUBAGENT_META_KEY); else nothing.
+ * `direct`: that connection hands an answer for it straight to it (OpenCode 2 says so per call).
+ */
+export function callerSubagent(ctx: unknown): { id: string; name: string; direct?: true } | undefined {
   const value = (ctx as { mcpReq?: { _meta?: Record<string, unknown> } } | undefined)?.mcpReq?._meta?.[INBOX_SUBAGENT_META_KEY];
   if (!value || typeof value !== "object") return undefined;
-  const { id, name } = value as { id?: unknown; name?: unknown };
+  const { id, name, direct } = value as { id?: unknown; name?: unknown; direct?: unknown };
   const said = inboxStepText(name, 80);
-  return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id) && said ? { id, name: said } : undefined;
+  return typeof id === "string" && /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id) && said ? { id, name: said, ...(direct === true ? { direct: true as const } : {}) } : undefined;
 }
 
 /**
@@ -1734,7 +1737,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         }
         const result = ok(
           // The link ends its line: a terminal links up to the next space, so a `).` after it would be part of the link.
-          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? (context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
+          `${sent.replayed ? "Already sent" : "Sent"} to the Plannotator Inbox${asked}, thread ${sent.structured.thread_id}: ${sent.structured.url}\n${`${branchLine}${stepsLine}${pullsLine}${priorityLine(sent.priority)}${namingLine(sent.naming)} ${subagent ? (subagent.direct || context.subagentDirect?.(input.agent_session?.trim() ?? "") ? INBOX_SUBAGENT_DIRECT_TEXT : INBOX_SUBAGENT_REPLY_TEXT) : replyNextStepText(wakes, input.agent_host, await t3WokenOnlyWhileRunning(context, wakes, input), antigravityHandsOver(ctx, wakes, input, context.antigravityLinkNeeded), noticeMissed(context, String(sent.structured.message_id)))}`.trimStart()}${hints.join("")}`,
           stale ? { ...sent.structured, not_read_since: lastContactOf(stale) } : sent.structured,
         );
         if (checklist?.kept) store.acknowledgeStepCorrections(checklist.id, checklist.kept);

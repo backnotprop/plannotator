@@ -728,7 +728,7 @@ export function registerInboxGuideTools(server: McpServer, context: InboxMcpCont
           input.subject ??
           (input.body?.trim() || input.reply_to ? undefined : (displayInboxSubject(`Guided review: ${described.ref.title}`) ?? undefined));
         const wakes = await senderWakes(context, ctx, input);
-        const sent = await sendAgentMessage(context, project, { ...input, body, subject, working_folder: callerWorkingFolder(ctx), subagent: context.subagentsOn?.() ? callerSubagent(ctx) : undefined }, described.ref, wakes);
+        const sent = await sendAgentMessage(context, project, { ...input, body, subject, working_folder: callerWorkingFolder(ctx), subagent: ((who) => (who ? { id: who.id, name: who.name } : undefined))(context.subagentsOn?.() ? callerSubagent(ctx) : undefined) }, described.ref, wakes);
         // The blob is written once the message has landed, in the same turn (nothing can ask for it
         // in between); a refused send writes none, and a retry answers the first message's guide.
         if (!sent.replayed) writeBlob(context.store.dir, described.ref.sha256, Buffer.from(described.text, "utf8"));

@@ -65,6 +65,9 @@ import {
   inboxWritingStyleOfConfigText,
   INBOX_TOGETHER_EVENT_FIELD,
   inboxTogether,
+  inboxSubagentByPersonText,
+  inboxSubagentWakeText,
+  inboxWakeCommand,
   inboxWakeTogetherText,
   mcpAnswerOfResponse,
   parseInboxBridgeCommands,
@@ -259,8 +262,12 @@ export class InboxAgentConnection {
     return this.options.host;
   }
 
-  /** A `plannotator_inbox` call from `sessionId`, working in `cwd`; `wakes` when this session's wake runs (replies arrive as turns). */
-  async callTool(input: unknown, at: { sessionId: string; cwd: string; wakes?: boolean }): Promise<{ text: string; isError: boolean }> {
+  /**
+   * A `plannotator_inbox` call from `sessionId`, working in `cwd`; `wakes` when this session's wake runs (replies arrive as turns).
+   * `subagent`: the session's subagent made the call (still signed by the session); `direct` when this connection hands an answer for
+   * it straight to it (`InboxWakeTarget.tellSubagent`), so its send says the answer comes to it.
+   */
+  async callTool(input: unknown, at: { sessionId: string; cwd: string; wakes?: boolean; subagent?: { id: string; name: string; direct?: boolean } }): Promise<{ text: string; isError: boolean }> {
     if (isInboxSessionOff(at.sessionId) && inboxOffRefuses(input)) return { text: INBOX_OFF_TOOL_TEXT, isError: true };
     const call = inboxToolCall(input, this.tools, {
       project_path: at.cwd,
@@ -279,7 +286,7 @@ export class InboxAgentConnection {
     if ("error" in running) return { text: running.error, isError: true };
     let answer: Awaited<ReturnType<typeof mcpCall>>;
     try {
-      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams(call, { wakes: at.wakes === true }));
+      answer = await mcpCall(running.port, "tools/call", inboxToolCallParams(call, { wakes: at.wakes === true, ...(at.subagent ? { subagent: at.subagent } : {}) }));
     } catch (error) {
       return { text: `The Plannotator Inbox did not answer (${errorText(error)}).`, isError: true };
     }
@@ -504,6 +511,14 @@ export interface InboxWakeTarget {
    * now. Absent: as long as `steer` exists.
    */
   canSteer?(): boolean;
+  /**
+   * A reply for one of this session's subagents (`command.subagent`, inbox-subagents.md): hand `text` to that subagent now,
+   * whatever the session itself does (OpenCode 2: a prompt into its child session). Rejects when it cannot (the subagent is
+   * gone): the session then gets the reply as any other, with whom it is for. Optional: without it the session gets them all.
+   */
+  tellSubagent?(id: string, text: string): Promise<void>;
+  /** After a subagent was handed a reply: a row in the session that starts no turn of its own, so it knows. Optional. */
+  noteToSession?(text: string): Promise<void>;
   /** A line for the person, outside the model's context (a toast, a notice). */
   notify(message: string): void;
   /**
@@ -614,6 +629,8 @@ export class InboxWake {
   private readonly pending = new Map<string, InboxReplyCommand>();
   /** Send now could not go into the running turn: these wait for idle, as before. */
   private readonly noSteer = new Set<string>();
+  /** Replies for one subagent that could not be handed to it: the session gets them. */
+  private readonly noDirect = new Set<string>();
   /** Settled here: delivered, claimed by another process, or reported. */
   private readonly settled = new Set<string>();
   /** Delivered, not yet acknowledged to the Inbox. */
@@ -735,6 +752,17 @@ export class InboxWake {
     if (now - this.leaseCheckedAt >= INBOX_LEASE_EVERY_MS) this.holdLease(now);
     if (!this.leader) return;
     if (!this.polling && now >= this.retryAt) void this.poll();
+    // For one subagent: it goes there at once, whatever the session itself does.
+    const direct = this.delivering || this.off ? undefined : [...this.pending.values()].find((command) => this.goesDirect(command));
+    if (direct) {
+      this.delivering = true;
+      void this.deliverToSubagent(direct)
+        .catch(() => undefined)
+        .finally(() => {
+          this.delivering = false;
+        });
+      return;
+    }
     // Send now: once the person asked for one, the waiting replies go in without waiting for two idle
     // ticks, oldest first (an urgent reply never overtakes an older one to the same session).
     // Only when there is a turn it may go into, or the session is idle: never into a turn the target
@@ -966,7 +994,7 @@ export class InboxWake {
    * running turn when one runs (`steer`), else as a turn at once.
    */
   private async deliverNext(urgent = false): Promise<void> {
-    const waiting = this.pending.values().next().value as InboxReplyCommand | undefined;
+    const waiting = [...this.pending.values()].find((command) => !this.goesDirect(command));
     if (!waiting) return;
     // Still waiting? An agent may have read it through the tool meanwhile, or
     // another process delivered it.
@@ -1005,7 +1033,7 @@ export class InboxWake {
     writeQuietly(join(claim, "by"), this.instanceId);
     writeQuietly(join(claim, "pid"), String(process.pid));
     // The ones waiting after it in its thread go in with it, as one turn, each under its own claim.
-    const group = [command, ...(await this.claimTogether(inboxTogether(fresh, command, steering).slice(1)))];
+    const group = [command, ...(await this.claimTogether(inboxTogether(fresh.filter((one) => !this.goesDirect(one)), command, steering).slice(1)))];
     const text = inboxWakeTogetherText(group);
     const giveBack = () => {
       for (const one of group) {
@@ -1071,6 +1099,56 @@ export class InboxWake {
       return;
     }
     await entered();
+  }
+
+  /** A reply for one subagent, handed to it and not to the session; one it could not be handed to goes to the session. */
+  private goesDirect(command: InboxReplyCommand): boolean {
+    return !!command.subagent && typeof this.target.tellSubagent === "function" && !this.noDirect.has(command.id);
+  }
+
+  /** As `deliverNext`, for a reply one subagent gets: the same list, lease, claim and acknowledgement (the Claude Code mod's way). */
+  private async deliverToSubagent(waiting: InboxReplyCommand): Promise<void> {
+    const fresh = await this.pendingNow(0);
+    if (fresh === null || this.disposed) return;
+    const command = fresh.find((candidate) => candidate.id === waiting.id);
+    if (!command) {
+      this.pending.delete(waiting.id);
+      return;
+    }
+    const to = command.subagent;
+    if (!to) {
+      // The Inbox no longer says it is for a subagent: the session's, as any other.
+      this.pending.set(command.id, command);
+      return;
+    }
+    if (this.disposed || !this.holdLease(Date.now())) return;
+    const claim = claimDirOf(this.connection.dataDir, command.id, this.sessionId);
+    try {
+      mkdirSync(join(claim, ".."), { recursive: true, mode: 0o700 });
+      mkdirSync(claim, { mode: 0o700 });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "EEXIST") this.settle(command.id);
+      return;
+    }
+    writeQuietly(join(claim, "by"), this.instanceId);
+    writeQuietly(join(claim, "pid"), String(process.pid));
+    try {
+      await this.target.tellSubagent!(to.id, inboxSubagentWakeText(command));
+    } catch {
+      // It went nowhere: the session gets it instead, with whom it is for.
+      this.noDirect.add(command.id);
+      try {
+        rmSync(claim, { recursive: true, force: true });
+      } catch {
+        // A leftover claim: another process reports it.
+      }
+      return;
+    }
+    writeQuietly(join(claim, "delivered"), new Date().toISOString());
+    this.settle(command.id);
+    this.unacked.add(command.id);
+    await this.target.noteToSession?.(inboxSubagentByPersonText(to, { wrote: inboxWakeCommand(command).body })).catch(() => undefined);
+    await this.acknowledge(command.id);
   }
 
   /**
