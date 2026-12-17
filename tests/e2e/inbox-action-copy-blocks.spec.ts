@@ -386,10 +386,27 @@ test('shots: the two commands with their copy buttons, desktop light and dark, a
   const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch } = devices['Pixel 7'];
   const context = await browser.newContext({ viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, colorScheme: 'light', reducedMotion: 'reduce' });
   try {
+    await context.addInitScript(() => {
+      const w = window as unknown as { __rm: string[] };
+      w.__rm = [];
+      const start = () => new MutationObserver((recs) => {
+        for (const r of recs) for (const n of r.removedNodes) {
+          if (!(n instanceof Element)) continue;
+          if (!(n.matches('button[title="Copy code"]') || n.querySelector('button[title="Copy code"]'))) continue;
+          const t = r.target as Element;
+          w.__rm.push(`${Math.round(performance.now())}ms removed <${n.tagName.toLowerCase()} class=${(n.getAttribute('class') ?? '').slice(0, 60)} ${[...n.attributes].map((a) => a.name).filter((x) => x.startsWith('data-')).join(',')}> from <${t.tagName?.toLowerCase()} class=${(t.getAttribute?.('class') ?? '').slice(0, 60)} ${[...(t.attributes ?? [])].map((a) => a.name).filter((x) => x.startsWith('data-')).join(',')}>`);
+        }
+      }).observe(document.documentElement, { childList: true, subtree: true });
+      if (document.documentElement) start(); else document.addEventListener('DOMContentLoaded', start);
+    });
     const page = await context.newPage();
     const card = await openThread(page, npmThread);
     const buttons = card.locator('[data-action-why] button[title="Copy code"]');
     await expect(buttons).toHaveCount(2);
+    const first = await page.evaluate(() => [Math.round(performance.now()), ...[...document.querySelectorAll('section.ib-pane [data-action-group] [data-action-why] button[title="Copy code"]')].map((b) => `${b.isConnected}:${getComputedStyle(b).opacity}`)]);
+    const viaLocator = [await buttons.nth(0).evaluate((b) => `${b.isConnected}:${getComputedStyle(b).opacity}`), await buttons.nth(1).evaluate((b) => `${b.isConnected}:${getComputedStyle(b).opacity}`)];
+    await page.waitForTimeout(3000);
+    console.log('PROBE', JSON.stringify({ first, viaLocator, rm: await page.evaluate(() => (window as unknown as { __rm: string[] }).__rm), after: await page.evaluate(() => [...document.querySelectorAll('section.ib-pane [data-action-group] [data-action-why] button[title="Copy code"]')].map((b) => getComputedStyle(b).opacity)) }));
     // Both buttons show without a hover on a phone.
     for (const i of [0, 1]) expect(await buttons.nth(i).evaluate((b) => getComputedStyle(b).opacity)).toBe('1');
     await card.locator('[data-action-why] pre').first().scrollIntoViewIfNeeded();
