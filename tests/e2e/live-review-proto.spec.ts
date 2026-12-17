@@ -197,7 +197,7 @@ test('record the box in each state, send the preview, photograph the Review card
   await at.page.context().close();
   await keep('answer', 'Answer waiting');
   // Review shows open questions before finished work: withdraw this one so the item is what stands there.
-  await tell('harbor', { reply_to: asked, agent_session: m.session, body: 'No need to answer that one.', supersedes: [asked] });
+  await tell('harbor', { reply_to: asked, agent_session: m.session, body: 'No need to answer that one.', supersedes: [`${asked}/q-26cba68c@1`] });
 
   at = await chatIn(browser);
   const art = await open(browser);
