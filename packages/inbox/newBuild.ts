@@ -24,6 +24,11 @@ export function holdPress(name: string, value: unknown): () => void {
   };
 }
 
+/** Writes the held presses for the page that comes after this reload (here, and a host's own reload after a deploy). */
+export function keepPresses(): void {
+  if (held.size > 0) sessionStorage.setItem(PRESSES, JSON.stringify(Object.fromEntries(held)));
+}
+
 /** The press of that name held over the reload just made, once. */
 export function takePress<T>(name: string): T | null {
   try {
@@ -91,7 +96,7 @@ export async function reloadOntoNewBuild(error: unknown, deps: NewBuildDeps = pa
     if (!(await deps.gone())) return;
     await deps.reload(() => {
       sessionStorage.setItem(RELOADED, String(Date.now()));
-      if (held.size > 0) sessionStorage.setItem(PRESSES, JSON.stringify(Object.fromEntries(held)));
+      keepPresses();
     });
   } finally {
     checking = false;
