@@ -347,7 +347,8 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
  *  - `own-gate`: a path gate step of its own (guides-show);
  *  - `paths`: the workflow's own `pull_request.paths` (a heavy suite);
  *  - `tag`: release tags only; `no-pr`: the job never runs on a PR (the
- *    workflow has no pull_request trigger, or the job's `if` names only other events).
+ *    workflow has no pull_request trigger, or the job's `if` names only other events);
+ *  - `fork`: a pull request from a fork only (fork-look.yml: the report-only look, scripts/main-look.ts).
  */
 export const JOB_MAP: Record<string, Record<string, string>> = {
   'test.yml': {
@@ -379,6 +380,8 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'dast.yml': { 'passive-baseline': 'no-pr' },
   'deploy.yml': { 'detect-changes': 'no-pr', 'site-lane': 'no-pr', 'deploy-marketing': 'no-pr', 'deploy-portal': 'no-pr', 'deploy-paste': 'no-pr', 'deploy-waitlist': 'no-pr' },
   'guides-show-deploy.yml': { publish: 'no-pr' },
+  'main-look.yml': { look: 'no-pr' },
+  'fork-look.yml': { look: 'fork' },
   'snapshots-sign-check.yml': { 'sign-and-notarize': 'no-pr' },
 };
 
