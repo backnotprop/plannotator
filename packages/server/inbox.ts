@@ -194,7 +194,7 @@ import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delt
 import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
 import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { createThreadUpdates } from "./inbox-thread-updates";
-import { perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
+import { inboxTimerStats, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
@@ -2602,6 +2602,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Additive: the page honours --pn-window-controls-width and -height on :root and names their line in
     // --pn-window-controls-center-y (inbox.css, for a desktop host).
     window_controls: 2,
+    // Additive: what the Inbox's timers did in the last minutes (inbox-perf.ts): names and numbers only.
+    timers: inboxTimerStats(),
   });
 
   /** Which list rows each window already holds, so a list read sends only the changed ones (#2593). */
@@ -6822,21 +6824,21 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   let cloudMovesVersion = 0;
   const deliveryWatch = setInterval(() => syncSection("timer:delivery", () => {
     // Launched threads: respawn a stopped session someone wrote to; read the CLI only while a window watches.
-    launch.sweep(deliveryListeners.size > 0);
-    sessionsOff.check();
+    syncSection("timer:delivery:launch-sweep", () => launch.sweep(deliveryListeners.size > 0));
+    syncSection("timer:delivery:sessions-off", () => sessionsOff.check());
     if (deliveryListeners.size === 0) return;
-    outsideSteps.sync();
+    syncSection("timer:delivery:outside-steps", () => outsideSteps.sync());
     // While a window watches: Rex's read of the panes agents live in stays fresh (what each says it is doing), at most
     // every few seconds; its news moves `rexVersion` below.
-    rexWatch();
-    const launched = launch.signature();
+    syncSection("timer:delivery:rex", () => rexWatch());
+    const launched = syncSection("timer:delivery:launch-signature", () => launch.signature());
     // Swarm: a linked computer's agents as last read here are its members' states there (inbox-swarm-context.ts).
-    const signature = live.deliverySignature() + store.listDeliveryAlerts() + launched + (swarmOn() ? `#${farTags.liveSignature()}` : "");
+    const signature = syncSection("timer:delivery:signature", () => live.deliverySignature() + store.listDeliveryAlerts()) + launched + (swarmOn() ? `#${syncSection("timer:delivery:far-tags", () => farTags.liveSignature())}` : "");
     const presence = live.presenceSignature();
     const sessions = presence !== lastPresenceSignature;
     const moved = sessions || signature !== lastDeliverySignature;
     const labels = live.labelVersion() !== lastLabelVersion;
-    const agentsSignature = `${live.agentsSignature(inboxAgentsEndedSince(live.clock()))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}`;
+    const agentsSignature = `${syncSection("timer:delivery:agents-signature", () => live.agentsSignature(inboxAgentsEndedSince(live.clock())))}#${launched}#${rexVersion()}#${agentStatus.on() ? 1 : 0}#${launchTitleVersion}#${cloudMovesVersion}`;
     const agents = agentsSignature !== lastAgentsSignature;
     lastAgentsSignature = agentsSignature;
     if (!moved && !labels && !agents) return;
@@ -6844,7 +6846,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     lastPresenceSignature = presence;
     lastLabelVersion = live.labelVersion();
     if (moved || agents) askRecheck();
-    for (const listener of deliveryListeners) listener(labels, moved, sessions, agents);
+    syncSection("timer:delivery:listeners", () => {
+      for (const listener of deliveryListeners) listener(labels, moved, sessions, agents);
+    });
   }), INBOX_DELIVERY_WATCH_MS);
   (deliveryWatch as { unref?: () => void }).unref?.();
 
@@ -7682,7 +7686,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   });
   // A command still on its way when the person ends its coordinator is taken back.
   coordinators.subscribe(() => machines?.cancelCoordinatorLinked((id) => coordinators.list().some((c) => c.id === id && !c.ended_at)));
-  const linkedTimer = setInterval(() => void linkedThreads.tick(), 3_000);
+  const linkedTimer = setInterval(() => syncSection("timer:linked-threads", () => void linkedThreads.tick()), 3_000);
   (linkedTimer as { unref?: () => void }).unref?.();
   /** This computer's reads, with those threads beside its own. */
   const withLinked = <R extends typeof coordinatorReads>(reads: R): R => ({
@@ -8702,7 +8706,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const stopArtifactPinEvents = store.onArtifactPinsChange(() => {
     for (const listener of artifactPinListeners) listener();
   });
-  const uploadSweep = setInterval(() => compose.sweep(), INBOX_UPLOAD_SWEEP_MS);
+  const uploadSweep = setInterval(() => syncSection("timer:upload-sweep", () => compose.sweep()), INBOX_UPLOAD_SWEEP_MS);
   (uploadSweep as { unref?: () => void }).unref?.();
 
   let stopRequested = false;

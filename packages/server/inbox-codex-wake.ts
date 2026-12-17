@@ -83,6 +83,7 @@ import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
+import { syncSection } from "./inbox-perf";
 
 
 /** One `codex queue` may take this long. */
@@ -919,7 +920,7 @@ export function createInboxCodexWake(options: {
     sweepQueued = true;
     setTimeout(() => {
       sweepQueued = false;
-      void sweep();
+      syncSection("timer:codex-wake", () => void sweep());
     }, 0);
   });
   // The first look: items left from before a restart. The CLI is probed only when something waits. After the caller has

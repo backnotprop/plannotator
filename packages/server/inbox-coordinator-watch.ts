@@ -55,6 +55,7 @@ import { coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
+import { syncSection } from "./inbox-perf";
 
 export const COORDINATOR_WATCH_MS = 2 * 60_000;
 export const COORDINATOR_WATCH_SETTLE_MS = 15_000;
@@ -296,7 +297,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   const setTimer =
     deps.setTimer ??
     ((fn: () => void, ms: number) => {
-      const handle = setTimeout(fn, ms);
+      const handle = setTimeout(() => syncSection("timer:coordinator-watch", fn), ms);
       (handle as { unref?: () => void }).unref?.();
       return handle;
     });

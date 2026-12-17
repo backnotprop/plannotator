@@ -3415,6 +3415,11 @@ export interface InboxHealth {
    * from an older Inbox).
    */
   window_controls?: number;
+  /**
+   * The Inbox's own timers and named sections over the last few minutes (additive; packages/server/inbox-perf.ts
+   * `inboxTimerStats`): how often each ran, their total and longest run in ms, the costliest first. Names only.
+   */
+  timers?: { name: string; runs: number; ms: number; max_ms: number }[];
 }
 
 /** What an Inbox window reports about its browser's notification permission for its own origin. */
