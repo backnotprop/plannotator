@@ -33,6 +33,7 @@ const until = async (done: () => boolean, ms = 3_000) => {
 /** One computer's Codex wake on a fake Codex CLI (no process runs), counting how often rollouts are looked for and read. */
 function computer(root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-proof-")))) {
   if (!roots.includes(root)) roots.push(root);
+  writeFileSync(join(root, "codex-cli"), "#!/bin/sh\ncat > /dev/null\n", { mode: 0o755 });
   const runs: string[][] = [];
   const environment: AgentEnvironment = {
     platform: "linux",
