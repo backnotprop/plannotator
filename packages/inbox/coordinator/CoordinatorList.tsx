@@ -24,7 +24,6 @@ import { SubagentRow, type SubagentLine } from '../parts/SubagentRow';
 import type { PanelSubagents } from './panelSubagents';
 
 const NO_ASKS: readonly InboxCoordinatorAsk[] = [];
-const NO_NAMES: readonly string[] = [];
 
 /** The tooltip: project, the agent's app and what it runs in, its place, PR and time, the line's quiet facts. */
 export function lineTip(line: CoordinatorLine): string {
@@ -51,7 +50,7 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
 
-const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; place: RowPlace } & PeekProps) {
+const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = statusLineOf(line.entry)?.text ?? null;
   const agent = line.thread.agent;
@@ -105,10 +104,6 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
           {/* The room the Open thread arrow takes, right after the words (the person, 2026-12-17); it lies over this. */}
           <span className="ib-co-goslot" aria-hidden="true" />
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
-          {asks.length > 0 && <>
-            <span className="ib-co-askn" title={`Goals & asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
-            <span className="ib-sr">{`, Goals & asks: ${asks.join(', ')}`}</span>
-          </>}
           <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
           <span className="ib-co-agent"><PlacedHostMark agent={agent} machine={line.machine} /></span>
@@ -251,15 +246,6 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
   const names = useMemo(() => similarNames(lines.lines.map(({ id, row }) =>
     ({ id, name: titleOf(row), project: row.project?.name }))), [lines.lines]);
   const asks = coordinator.asks ?? NO_ASKS;
-  const asksOn = useMemo(() => {
-    const names = new Map<string, string[]>();
-    for (const ask of asks) for (const thread of ask.threads ?? []) {
-      const on = names.get(thread);
-      if (on) on.push(ask.name);
-      else names.set(thread, [ask.name]);
-    }
-    return names;
-  }, [asks]);
   return (
     <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" data-sub-highlight={highlight || undefined}>
       <div className="ib-co-sidehead">
@@ -288,7 +274,7 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]}>
               {(line, place) => 'sub' in line
                 ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToMessage ?? NO_JUMP} />
-                : <Row line={line} parts={names.get(line.id)} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={onPeek} asks={asksOn.get(line.id) ?? NO_NAMES} place={place} />}
+                : <Row line={line} parts={names.get(line.id)} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={onPeek} place={place} />}
             </VisibleRows>
           </WorkerGroup>
         ))}
