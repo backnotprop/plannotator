@@ -409,7 +409,9 @@ import { replyDraftPreview } from "@plannotator/core/inbox-reply-draft";
 import { createInboxReplyDrafts } from "./inbox-reply-drafts";
 import { createInboxCommentDrafts } from "./inbox-comment-drafts";
 import { decidedQueryOf, mergedDecided } from "./inbox-decided";
-import { allLookGood, joinLooks, ownLooksRead, readFarLooks } from "./inbox-looks";
+import { pullReleases } from "./inbox-pull-release";
+import type { InboxLookItem } from "@plannotator/core/inbox-looks";
+import { allLookGood, FAR_RELEASES_READ_MS, joinLooks, ownLooksRead, readFarLooks, readFarReleases } from "./inbox-looks";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
@@ -7964,7 +7966,44 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The linked computer of a thread a coordinator only follows. */
   const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
+  // Review's items: the window's read, and `plannotator inbox coordinator review`.
+  /** The releases of these threads of this computer; only Plannotator's own checkout says which (inbox-pull-release.ts). */
+  const looksReleases = async (threadIds: readonly string[], forMs?: number) => {
+    const threads = [...new Set(threadIds)].flatMap((id) => {
+      const project = store.project(store.message(id)?.project_id ?? "");
+      return project ? [{ id, project }] : [];
+    });
+    const ours = new Set<string>();
+    for (const project of new Set(threads.map((t) => t.project))) {
+      const remote = await projectRepoHost(project.id);
+      if (remote && typeof remote !== "string" && remote.host === "github.com" && remote.path?.toLowerCase() === "backnotprop/plannotator") ours.add(project.id);
+    }
+    return Object.fromEntries(await pullReleases(threads.filter((t) => ours.has(t.project.id)).map((t) => ({ id: t.id, root: t.project.root, pulls: store.threadPulls(t.id) })), forMs));
+  };
+  const looksRead = async ({ linked, of, good }: { linked: boolean; of: string | null; good: boolean }) => {
+    const mine = coordinatorOn() ? coordinators.list() : [];
+    const own = ownLooksRead(store, mine, setAsideDelayMs);
+    const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
+    const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
+    if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
+    const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
+    return { items: joinLooks([own, ...far.parts], only, good, of), away: far.away };
+  };
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
+    releasesOf: async (items) => {
+      // The newest first: what a reader that runs out of time leaves unknown is the oldest.
+      const ids = new Map<string, string[]>();
+      for (const { machine = "", thread } of [...items].sort((a, b) => b.at.localeCompare(a.at))) {
+        const there = ids.get(machine) ?? [];
+        if (!there.includes(thread.id)) ids.set(machine, [...there, thread.id]);
+      }
+      const [own, far] = await Promise.all([looksReleases(ids.get("") ?? []), readFarReleases(machines.decidedPeers(), ids)]);
+      return { ...far, ...own };
+    },
+    review: async (of) => {
+      const { items, away } = await looksRead({ linked: true, of, good: true });
+      return { items, away: away.map((id) => machines.nameOf(id) ?? "a linked computer") };
+    },
     selfId: () => machines.selfId,
     goalFacts,
     items: coordinatorItems,
@@ -9466,21 +9505,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method === "POST") {
           const body = await readBody(req);
           if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+          if (Array.isArray(body.seen)) return json(store.markLooksSeen(body.seen, true));
           if (!Array.isArray(body.good)) throw new InboxError("validation_error", "good: a list of message ids.", { field: "good" });
           return json(allLookGood(store, body.good, setAsideDelayMs));
         }
         if (req.method !== "GET") return json({ error: "Use GET or POST." }, 405);
-        const mine = coordinatorOn() ? coordinators.list() : [];
-        const own = ownLooksRead(store, mine, setAsideDelayMs);
         // A linked computer's read: this one's part as it is, joined there.
-        if (fromDeviceDoor.get(req)) return json({ serverSession, cursor: store.cursor(), ...own });
-        const linked = url.searchParams.get("machines") === "1";
-        const of = url.searchParams.get("coordinator");
-        const [far, others] = await Promise.all([linked ? readFarLooks(machines.decidedPeers()) : { parts: [], away: [] }, linked && of ? machines.farCoordinators.read() : []]);
-        const holder = of ? [...mine, ...others.flat()].find((c) => c.id === of) : null;
-        if (of && !holder) throw new InboxError("coordinator_not_found", `No coordinator ${of}.`);
-        const only = holder ? new Set(holder.managed.flatMap((m) => (m.released_at ? [] : [m.thread_id]))) : null;
-        return json({ serverSession, cursor: store.cursor(), items: joinLooks([own, ...far.parts], only, url.searchParams.get("good") === "1"), away: far.away });
+        if (fromDeviceDoor.get(req)) {
+          const asked = url.searchParams.get("releases");
+          if (asked) return json({ serverSession, releases: await looksReleases(asked.split(","), FAR_RELEASES_READ_MS) });
+          return json({ serverSession, cursor: store.cursor(), ...ownLooksRead(store, coordinatorOn() ? coordinators.list() : [], setAsideDelayMs) });
+        }
+        const read = await looksRead({ linked: url.searchParams.get("machines") === "1", of: url.searchParams.get("coordinator"), good: url.searchParams.get("good") === "1" });
+        return json({ serverSession, cursor: store.cursor(), ...read });
       }
       if (path === "/api/inbox/projects" && req.method === "GET") {
         // `?machines=1`: every linked machine's projects too, as its list last said them, each with its `machine` (as the merged list's).
@@ -11598,6 +11635,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const look = store.markLook(lookMatch[1]!, body.good);
         if (look?.ship) scheduleAckSettle();
         return json({ look });
+      }
+
+      // Review: this version was on the person's screen, or Undo (store `markLooksSeen`).
+      const lookSeenMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/look-seen$/.exec(path);
+      if (lookSeenMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        if (typeof body.seen !== "boolean") throw new InboxError("validation_error", "seen: must be a boolean.", { field: "seen" });
+        const id = lookSeenMatch[1]!;
+        if (!store.message(id)) throw new InboxError("message_not_found", `No message ${id}.`);
+        store.markLooksSeen([id], body.seen);
+        return json({ seen_at: store.message(id)!.look_seen?.at ?? null });
       }
 
       // An action item: the person's Done (with an optional note) or Can't do it
