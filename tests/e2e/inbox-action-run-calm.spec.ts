@@ -137,7 +137,8 @@ async function open(page: Page) {
   await page.goto(`${world.url}/#thread=${world.thread}`);
   await expect(done(page)).toBeVisible();
   await page.waitForTimeout(600);
-  // The sidebar starts closed at this width; the pointer stays away from the left edge (it peeks the sidebar back).
+  // The sidebar closed (it starts open at this width), and the pointer away from the left edge.
+  await page.locator('[data-sidebar="trigger"]:visible').first().click();
   await page.mouse.move(1200, 600);
   await page.waitForTimeout(1200);
   await done(page).scrollIntoViewIfNeeded();
