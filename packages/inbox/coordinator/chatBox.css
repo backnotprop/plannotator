@@ -84,7 +84,7 @@
 /* No message headings in the box: each row names its question. Rows from several messages drop the number too, which
    would read Q1 twice. */
 .ib-chat-context .ib-ranswers-g { display: none; }
-.ib-chat-context .ib-ranswers-l[data-several] .ib-ranswer-n { display: none; }
+.ib-chat-context .ib-ranswers-l:has(> .ib-ranswers-g) .ib-ranswer-n { display: none; }
 .ib-chat-context .ib-ranswers-l[hidden] { display: none; }
 /* A phone's one line for two or more rows: the comments line's look, its arrow at the right end. */
 .pn-inbox .ib-chat-context .ib-ranswers-line {

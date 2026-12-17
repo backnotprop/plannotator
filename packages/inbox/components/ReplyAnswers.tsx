@@ -44,8 +44,8 @@ function useRowsLine(compact: boolean | undefined, count: number, words: string)
   const listId = useId();
   const folds = !!compact && count > 1;
   return {
-    listId,
-    hidden: folds && !open,
+    listId: folds ? listId : undefined,
+    hidden: folds && !open ? true : undefined,
     line: folds ? (
       <button type="button" className="ib-ranswers-line" aria-expanded={open} aria-controls={listId} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}>
         <span>{words}</span>
@@ -107,7 +107,7 @@ export function ReplyAnswers({ answers, onJump, compact }: { answers: readonly D
         {heading}
       </p>
       {rows.line}
-      <ul className="ib-ranswers-l" id={rows.listId} hidden={rows.hidden} data-several={several || undefined}>
+      <ul className="ib-ranswers-l" id={rows.listId} hidden={rows.hidden}>
         {several
           ? groups.map((g) => (
               <Fragment key={g.id}>
