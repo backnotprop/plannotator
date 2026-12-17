@@ -985,7 +985,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const refuse = (why: string) => {
         throw new InboxError("correction_refused", `${thread} is not corrected: ${why}`);
       };
-      if (state === "needs_person") refuse("it needs the person (a question, an action item or a step waits on them). A correction never hides that.");
+      if (state === "needs_person") refuse("it needs the person (a question, an action item or a plan waits on them). A correction never hides that.");
       if (one.failed) refuse("its agent failed. A correction never hides that; look at it, or start it again (coordinator restart).");
       if (as === "waiting" && state !== "stuck") refuse(`--as waiting is for a thread that reads stuck, and it reads ${state}.`);
       const stuck = as === "waiting" ? stuckReadingOf(one, t) : null;
