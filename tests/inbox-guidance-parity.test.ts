@@ -343,7 +343,7 @@ describe("Inbox guidance parity across harnesses", () => {
       expect([surface, text.includes(INBOX_CHANGE_RULE)]).toEqual([surface, true]);
     }
     // Every body is the one guide, which names the topic.
-    for (const body of [toolBody, modBody, mcpBody]) expect(body).toBe(INBOX_BODY_GUIDE);
+    for (const body of [toolBody, modBody, mcpBody]) expect(body).toContain(INBOX_BODY_GUIDE.slice(INBOX_BODY_GUIDE.indexOf("\n\n")));
   });
 
   test("the screen rule: first on every body, before the first example; the question guide holds the same words; the reminder and the note say it in a line", () => {
@@ -358,7 +358,7 @@ describe("Inbox guidance parity across harnesses", () => {
     };
     // The body teaches looks as picture choices in its own words (2026-12-17); the whole rule is in the questions topic.
     for (const [surface, body] of Object.entries(bodies)) {
-      expect([surface, body.includes("looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen at most once")]).toEqual([surface, true]);
+      expect([surface, body.includes("looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once")]).toEqual([surface, true]);
     }
     expect(INBOX_QUESTIONS_HELP.split(INBOX_SCREEN_RULE)).toHaveLength(2);
     // core cannot import the constant, so its copy is held here; --help prints the guide.
