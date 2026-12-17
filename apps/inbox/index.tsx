@@ -3,10 +3,8 @@ import ReactDOM from 'react-dom/client';
 import { IN_DESKTOP, InboxApp, readSettingsAtLoad, watchNewBuild } from '@plannotator/inbox';
 import { onCaughtRenderError, RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import './index.css';
-import { applyLeanHeaders } from './leanHeaders';
 
 readSettingsAtLoad();
-applyLeanHeaders(document.documentElement);
 // A part that cannot arrive because the Inbox was updated under this window: save, and reload onto the new build.
 watchNewBuild();
 // Plannotator Desktop's window: its top strip and heading (inbox.css "Desktop"); "mac": the traffic lights over the page.

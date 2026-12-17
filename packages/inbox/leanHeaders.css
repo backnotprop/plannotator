@@ -1,63 +1,51 @@
-/* Lean headers (draft for the owner's pick; apps/inbox/leanHeaders.ts sets `data-lean` on the root).
-   A: on a computer every header is one height (the Mac app's 46 px, `--ib-host-head-h`), under one hairline, with one
-   title size, one icon size and stroke, even gaps, the agent's face a 20 px mark, and no separators: air does it.
-   B: A, and a file's own bar keeps its name, ⋯ and × in full ink; the file stepper, the pen, comments and full screen
-   stay in place, quiet until the bar is pointed at or focused (always shown on touch). A phone keeps its own bars. */
+/* Lean headers (owner's pick "A · Lean", 2026-12-17). On a computer every pane head is one height (the Mac app's 46 px,
+   `--ib-host-head-h`), under one hairline, with one title size, one icon size and stroke, even gaps, the agent's face a
+   20 px mark, and no separators: air does it. A phone keeps its own bars. `html:root` lifts these over the base heads'
+   own rules (coordinator.css's `.pn-inbox [data-co-chat] .ib-phead`, for one). */
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-co-sidehead, .ib-pr-bar, .ib-co-tabs) {
+  html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-co-sidehead, .ib-pr-bar, .ib-co-tabs, .ib-plist-h) {
     height: var(--ib-host-head-h, 46px); min-height: 0; box-sizing: border-box; border-bottom: 1px solid var(--ib-hair);
   }
-  :root[data-lean~="a"] .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: var(--ib-host-head-h, 46px); }
-  :root[data-lean~="a"] .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: var(--ib-hair); }
-  :root[data-lean~="a"] .pn-inbox .ib-vhead { box-sizing: border-box; background: var(--card); }
-  :root[data-lean~="a"] .pn-inbox .ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: var(--ib-host-head-h, 46px); }
-  :root[data-lean~="a"] .ib-wn { --ib-wn-bar-h: var(--ib-host-head-h, 46px); }
+  html:root .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: var(--ib-host-head-h, 46px); }
+  html:root .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: var(--ib-hair); }
+  html:root .pn-inbox .ib-vhead { box-sizing: border-box; background: var(--card); }
+  html:root .pn-inbox .ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: var(--ib-host-head-h, 46px); }
+  html:root .ib-wn { --ib-wn-bar-h: var(--ib-host-head-h, 46px); }
+  /* A page's head (Drafts, Usage, Artifacts, the grid) at the pane's top as in the Mac app; a page has no pane beside
+     it to share a line with, and its padded column would cut one short, so it has none. */
+  html:root .pn-inbox .ib-dpage { padding-top: 0; }
+  html:root .pn-inbox .ib-dh { border-bottom: 0; }
+  /* Decide's head: the same height and title. */
+  html:root .pn-inbox .ib-dm-head { height: var(--ib-host-head-h, 46px); box-sizing: border-box; padding-block: 0; }
 
   /* One title: 14 px, semibold, no tracking. */
-  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead h1, .ib-bhead h1, .ib-dh h1, .ib-co-sidehead h2, .ib-phead h2.ib-phsubj, .ib-phead h2.ib-phsubj[data-tface], .ib-phead h2.ib-phsubj > .ib-phsubj-t, .ib-vhead .ib-fn, .ib-co-head-name) {
+  html:root .pn-inbox :is(.ib-lhead h1, .ib-bhead h1, .ib-dh h1, .ib-plist-h h1, .ib-dm-head h1, .ib-co-sidehead h2, .ib-phead h2.ib-phsubj, .ib-phead h2.ib-phsubj[data-tface], .ib-phead h2.ib-phsubj > .ib-phsubj-t, .ib-vhead .ib-fn, .ib-co-head-name) {
     font-size: var(--ib-fs-14, 14px); font-weight: 600; letter-spacing: normal;
   }
   /* The coordinator's face and name centred in the bar, as the Threads tab beside it. */
-  :root[data-lean~="a"] .pn-inbox .ib-co-head { gap: 10px; align-items: center; }
+  html:root .pn-inbox .ib-co-head { gap: 10px; align-items: center; }
   /* The list's title is its refresh button: still a 28 px target in 14 px type. */
-  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead-title, .ib-phead button.ib-phsubj-t) { min-height: 28px; }
-  :root[data-lean~="a"] .pn-inbox .ib-phead button.ib-phsubj-t { line-height: 28px; }
-  :root[data-lean~="a"] .pn-inbox .ib-co-head-name { line-height: 20px; }
+  html:root .pn-inbox :is(.ib-lhead-title, .ib-phead button.ib-phsubj-t) { min-height: 28px; }
+  html:root .pn-inbox .ib-phead button.ib-phsubj-t { line-height: 28px; }
+  html:root .pn-inbox .ib-co-head-name { line-height: 20px; }
 
   /* One icon: 16 px, a 1.5 stroke, in 30 px targets with 4 px between them. */
-  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-vhead, .ib-co-sidehead, .ib-co-tabs, .ib-pr-bar) svg.ib-ic {
+  html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-vhead, .ib-co-sidehead, .ib-co-tabs, .ib-pr-bar, .ib-plist-h, .ib-dm-head) svg.ib-ic {
     width: 16px !important; height: 16px !important; stroke-width: 1.5;
   }
-  :root[data-lean~="a"] .pn-inbox :is(.ib-phead, .ib-vhead.ib-file-head) { gap: 4px; }
-  :root[data-lean~="a"] .pn-inbox :is(.ib-phead, .ib-vhead) .ib-vsep { display: none; }
+  html:root .pn-inbox :is(.ib-phead, .ib-vhead.ib-file-head) { gap: 4px; }
+  html:root .pn-inbox :is(.ib-phead, .ib-vhead) .ib-vsep { display: none; }
 
   /* The agent's face: a 20 px mark (agent-mark-scale), 10 px before the title. */
-  :root[data-lean~="a"] .pn-inbox .ib-tface .ib-mk.ib-big { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); }
-  :root[data-lean~="a"] .pn-inbox .ib-tface .ib-mk.ib-big > :is(svg, img) { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
-  :root[data-lean~="a"] .pn-inbox .ib-phead > .ib-tface { margin-left: 6px; }
-  :root[data-lean~="a"] .pn-inbox .ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
-}
+  html:root .pn-inbox .ib-tface .ib-mk.ib-big { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); }
+  html:root .pn-inbox .ib-tface .ib-mk.ib-big > :is(svg, img) { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
+  html:root .pn-inbox .ib-phead > .ib-tface { margin-left: 6px; }
+  html:root .pn-inbox .ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
 
-/* B: what a file's bar does now and then waits, in place, until the bar is pointed at or focused. Nothing moves:
-   only its ink comes. A comment count above 0, an armed pen, an open menu or panel stay in full view. */
-@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
-  :root[data-lean~="b"] .pn-inbox .ib-file-head :is(.ib-stepper, [data-html-annotate-toggle], .ib-vcomments, [data-full-screen-toggle]) {
-    opacity: 0; transition: opacity 120ms ease-out;
-  }
-  :root[data-lean~="b"] .pn-inbox .ib-file-head:is(:hover, :focus-within) :is(.ib-stepper, [data-html-annotate-toggle], .ib-vcomments, [data-full-screen-toggle]),
-  :root[data-lean~="b"] .pn-inbox .ib-file-head :is([aria-pressed="true"], [aria-expanded="true"], .ib-on),
-  :root[data-lean~="b"] .pn-inbox .ib-file-head .ib-vcomments:not([aria-label="Comments, 0"]) {
-    opacity: 1;
-  }
-}
-@media (prefers-reduced-motion: reduce) {
-  :root[data-lean~="b"] .pn-inbox .ib-file-head * { transition: none; }
-}
-
-/* B: ⋯ and × close the file's bar side by side, the quiet ones before them (stepper, pen, comments, full screen), so a
-   faded one leaves no hole between them. The actions' box lends its items to the bar so full screen can sit before ⋯. */
-@media (min-width: 768px) {
-  :root[data-lean~="b"] .pn-inbox .ib-file-head > .ib-file-actions:not([hidden]) { display: contents; }
-  :root[data-lean~="b"] .pn-inbox .ib-file-head :is([data-full-view-more], :has(> [data-full-view-more])) { order: 2; }
-  :root[data-lean~="b"] .pn-inbox .ib-file-head > :last-child { order: 3; }
+  /* Air under the head's line: the list's first section row (or first row) starts as far below it as its box is in
+     from the column's sides, so its rounded box sits framed, not on the line. The coordinator's Threads the same.
+     A row that sticks while the list scrolls stays where it rests, the gap above it the list's ground. */
+  html:root .pn-inbox .ib-main { --ib-head-air: 10px; }
+  html:root .pn-inbox .ib-main .ib-listcol > .ib-lbody, html:root .pn-inbox .ib-main .ib-co-scroll { padding-top: var(--ib-head-air); }
+  html:root .pn-inbox .ib-main .ib-listcol > .ib-lbody :is(.ib-notice-stick, .ib-rvr-gl) { top: var(--ib-head-air); box-shadow: 0 calc(-1 * var(--ib-head-air)) 0 var(--card); }
 }
