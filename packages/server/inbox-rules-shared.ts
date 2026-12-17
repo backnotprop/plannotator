@@ -604,7 +604,8 @@ export function createRulesShared(host: RulesSharedHost) {
         if (!one) return;
         const back = change.inbox?.put_back !== undefined ? putBackChange(one, before, ruleUnits) : null;
         if (back) host.savePrompts(withRuleReplaced(back, before));
-        keepChanges(mergeRuleChanges(changesHeld(), [{ ...one, [change.inbox?.put_back !== undefined ? "back" : "kept"]: new Date(clock()).toISOString() }]));
+        const at = new Date(clock()).toISOString();
+        keepChanges(mergeRuleChanges(changesHeld(), [change.inbox?.put_back !== undefined ? { ...one, back: at } : { ...one, kept: at }]));
         if (!back) return changed();
       } else if (restore) {
         // Apply Undo to the lists as they are now. A concurrent addition or a repeated Undo survives intact.

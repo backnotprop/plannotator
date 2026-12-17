@@ -25,7 +25,7 @@ export function RuleChanges({ rules, onPrompts }: { rules: Rules; onPrompts?: (n
     setBusy(change.id);
     setError(null);
     try {
-      onPrompts?.((await inboxApi.savePrompts({ inbox: { [how]: change.id } })).prompts);
+      onPrompts?.((await inboxApi.savePrompts({ inbox: how === 'put_back' ? { put_back: change.id } : { keep_change: change.id } })).prompts);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'The rules were not saved.');
     } finally {
