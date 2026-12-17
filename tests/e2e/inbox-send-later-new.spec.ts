@@ -131,7 +131,8 @@ const laterRow = (page: Page) => page.locator('.ib-rw[data-row^="ltr_"]');
 async function scheduleFromCompose(page: Page, on: Inbox, pace = 0, pictures = false) {
   const harbor = (await on.list()).projects.find((p) => p.name === 'harbor')!;
   const calm = () => (pace ? page.waitForTimeout(pace) : Promise.resolve());
-  await page.locator('[data-open-compose]:visible').first().click();
+  // The list's own New message (the closed sidebar's button can still be sliding out).
+  await page.locator('main').getByRole('button', { name: 'New message', exact: true }).first().click();
   await expect(dialog(page)).toBeVisible();
   await calm();
   await dialog(page).locator('[data-compose-to]').click();
