@@ -20,7 +20,6 @@ import { useDecisionQueue } from './useDecisionQueue';
 import { decisionName, readAgentDecisions } from '../agentDecisions';
 import { agentNamesNow } from '../agents/agentNames';
 import type { InboxDecided } from '../../shared/inbox/decided';
-import { ContextMarkdown } from '../components/ContextMarkdown';
 import { ReviewItem, type ReviewDraft } from '../coordinator/ReviewItem';
 import { present, feedbackSender } from '../coordinator/reviewActions';
 import '../coordinator/reviewWindow.css';
@@ -58,7 +57,7 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
       return wire;
     },
   });
-  const work = (looks.data?.items ?? noLooks).filter(i => (i.state === 'waiting' || i.state === 'finished') && i.seen_at === null && !gone.includes(i.id));
+  const work = (looks.data?.items ?? noLooks).filter(i => i.state === 'finished' && !i.list?.holds && i.seen_at == null && !gone.includes(i.id));
   const decided = (decidedRead.data?.decided ?? []).filter(d => !d.rule && !gone.includes(d.id));
   const questions = cards?.length ?? 0;
   const ahead = decided.length + work.length;
@@ -93,7 +92,7 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
       : <DecisionMode open key="decide" globalQueue decisions={cards} rows={rows} outbox={outbox} phone={phone}
         start={start.id} startNonce={start.nonce} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
         subscribeQuestions={subscribeQuestions}
-        embedded={{ chat: '', later: () => {}, source: (d, body) => <Source key={d.id} d={d} body={body} shown={setCurrent} open={() => openThread(d.thread.id, d.message.id)} /> }}
+        embedded={{ chat: '', later: () => {}, source: (d) => <Source key={d.id} d={d} shown={setCurrent} open={() => openThread(d.thread.id, d.message.id)} /> }}
         onTuck={(id, _file, q) => openThread(id, q?.messageId)} onClose={() => {}} />}
   </Swipe>;
 
@@ -142,7 +141,7 @@ function Swipe({ on, children }: { on: boolean; children: React.ReactNode }) {
       const dx = e.clientX - at.x;
       if (Math.abs(dx) < 24 || Math.abs(dx) < Math.abs(e.clientY - at.y)) return;
       const send = button('[data-decision-send]');
-      setDrag({ dx, yes: send && !send.disabled && send.textContent === 'Accept recommended' || send.textContent === 'Keep going' ? send.textContent : null });
+      setDrag({ dx, yes: send && !send.disabled && (send.textContent === 'Accept recommended' || send.textContent === 'Keep going') ? send.textContent : null });
     }}
     onPointerUp={end} onPointerCancel={end}>
     {children}
@@ -160,20 +159,15 @@ function QueueGroup({ title, list, current, pick }: { title: string; list: Inbox
 }
 
 /** Who asks, where, when, and the way to the whole story. */
-function Source({ d, body, shown, open }: { d: InboxDecision; body: string; shown: (d: InboxDecision) => void; open: () => void }) {
+function Source({ d, shown, open }: { d: InboxDecision; shown: (d: InboxDecision) => void; open: () => void }) {
   useEffect(() => shown(d), [d, shown]);
-  // The whole explanation above the question, not the first 280 characters of it.
-  const prose = body.split(/^:::/m)[0]!.trim();
-  return <><p className="ib-decide-source">
+  return <p className="ib-decide-source">
     <HostMark host={d.session.host} agent={d.session.session} />
     <b>{agentLabel(d)}</b>
     <span>{projectName(d)}</span>
     <span>{relativeTime(d.message.created_at, Date.now())}</span>
     <button type="button" className="ib-decide-thread" onClick={open}><span dir="auto">{threadName(d)}</span><Icon name="external" size={13} /></button>
-  </p>
-    {prose && <ContextMarkdown className="ib-body ib-decide-why" markdown={prose} messageId={d.message.id}
-      sender={{ author: d.message.author, inline_images: d.pictures.inline, picturesOnly: true }} />}
-  </>;
+  </p>;
 }
 
 function SnoozeButton({ phone, pick }: { phone: boolean; pick: (until: string) => void }) {
