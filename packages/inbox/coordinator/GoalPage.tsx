@@ -119,8 +119,9 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const threads = (goal.threads ?? []).flatMap((id) => (rows.has(id) ? [rows.get(id)!] : []));
   const workers = (goal.threads ?? []).flatMap((id) => lines.byId.get(id) ?? []);
   const alone = workers.length === 1 ? statusLineOf(workers[0]!.entry)?.text : undefined;
-  const paused = !done && goal.paused;
-  const stands = done ? goal.result?.text : paused ? `Paused: ${paused.why}` : (goal.now?.text ?? alone);
+  // Paused on purpose (`ask --pause`): why, above where it stands, until a state resumes it.
+  const paused = done ? undefined : goal.paused?.why;
+  const stands = done ? goal.result?.text : (goal.now?.text ?? alone);
   const release = done ? goalRelease(pulls) : null;
 
   const there = (at: { thread_id: string; message_id: string }) => (at.thread_id === chat.thread_id ? chat.messages.some((m) => m.id === at.message_id) : rows.has(at.thread_id));
@@ -150,8 +151,9 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
             <p dir="auto">{words}</p>
           </button>
           : <div className="ib-goal-asked"><small>You asked</small><p dir="auto">{words}</p></div>)}
-        {(stands || release || (!done && !goal.threads?.length)) && <section>
+        {(stands || paused || release || (!done && !goal.threads?.length)) && <section>
           <small>{done ? 'What was done' : 'Where it stands'}</small>
+          {paused && <p dir="auto">Paused: {paused}</p>}
           {stands && <p dir="auto">{stands}</p>}
           {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
           {!done && !paused && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
