@@ -56,6 +56,8 @@ test("a scheduled reply: unseen by the agent until its time, then sent once as t
   expect(server.store.thread(threadId)!.messages.some((m) => m.body.includes("v3"))).toBe(false);
 
   await Bun.sleep(3500);
+  const seen = ((await (await fetch(`${base}/api/inbox/later/${later.id}`)).json()) as { later: unknown }).later;
+  expect(JSON.stringify(seen)).toContain('"state":"sent"');
   const sent = server.store.thread(threadId)!.messages.filter((m) => m.author.kind === "person");
   expect(sent.map((m) => m.body)).toEqual([words]);
   const row = ((await (await fetch(`${base}/api/inbox/later/${later.id}`)).json()) as { later: { state: string; sent?: { message_id: string } } }).later;
