@@ -511,8 +511,9 @@ export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsS
   FileTiles?(props: { files: readonly ComposeFile[]; onRemove: (key: string) => void; onPutBack?: (key: string) => void }): ReactNode;
   /** The row's +: Attach a file, and Canvas when `onCanvas` is given. */
   PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null; onSkills?: () => void }): ReactNode;
-  Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void }): ReactNode;
-  Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void }): ReactNode;
+  /** `compact`: two or more rows stand behind one line that opens them (a coordinator's box on a phone). */
+  Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean }): ReactNode;
+  Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void; compact?: boolean }): ReactNode;
   QuoteLine?(props: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }): ReactNode;
   Summary?(props: { skip: FootSkip; dropped: number; comments: ReplyBoxComments | null }): ReactNode;
   DraftOffer?(props: { onRestore: () => void }): ReactNode;

@@ -495,7 +495,7 @@ test.skipIf(!hasDom)('coordinator on a phone keeps the way out of a draft confli
 test.skipIf(!hasDom)('a file in the coordinator preview takes no editor row, and returns on refusal', async () => {
   saveElsewhere(ONE, 'The export is attached.', [{ upload_id: 'upl_01', name: 'export.csv', size: 2048, kind: 'file', sha256: 'a'.repeat(64), created_at: STAMP }]);
   const el = await open({ coordinatorChat: true });
-  const expanded = () => el.querySelector('.ib-chatbar[data-extra]');
+  const expanded = () => el.querySelector('.ib-chatbar .ib-rfiles');
   await until(() => !!expanded(), 'the file in the editor');
   const real = globalThis.fetch;
   let release!: () => void;
