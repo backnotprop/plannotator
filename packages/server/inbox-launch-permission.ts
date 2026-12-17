@@ -86,11 +86,13 @@ export type PermissionAnswer =
  */
 export function openPermissionQuestions(store: InboxStore, root: InboxMessage): { message: InboxMessage; at: number }[] {
   const out: { message: InboxMessage; at: number }[] = [];
-  const ids = store.threadMessageIds(root.thread_id);
+  // Only the thread's launches and its permission sessions' messages, never the whole thread: this runs for every launch every second.
+  const ids = store.threadPermissionAskIds(root.thread_id);
+  if (ids.length === 0) return out;
   const others = new Set<string>();
   if (store.hasCoordinatorSwitch(root.thread_id)) {
     const sessionOf = (m: InboxMessage) => m.launch?.session ?? m.to?.session;
-    for (const id of ids) {
+    for (const id of store.threadLaunchMessageIds(root.thread_id)) {
       const launched = store.message(id);
       const session = launched?.launch ? sessionOf(launched) : undefined;
       if (session && session !== sessionOf(root)) others.add(inboxPermissionSession(session));

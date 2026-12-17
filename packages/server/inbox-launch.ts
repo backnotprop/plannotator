@@ -1174,7 +1174,7 @@ export function createInboxLaunch(options: {
     // A resumed session (the saved line's Resume) that took the answer: it was delivered, never "Starting" until a busy poll.
     if (memo.busySeen || root.launch?.adopted_session) return false;
     // The note that the session's questions moved is not the person's: the latest is the message before it.
-    const lastId = [...store.threadMessageIds(root.thread_id)].reverse().find((id) => !store.message(id)?.moved_note && store.message(id)?.ship_note?.kind !== "stop");
+    const lastId = store.threadMessageIds(root.thread_id).findLast((id) => !store.message(id)?.moved_note && store.message(id)?.ship_note?.kind !== "stop");
     const last = lastId ? store.message(lastId) : null;
     // The person's latest, unless it went to another session (re-addressed), or is a routine's skip line or a run that didn't start.
     return last?.author.kind === "person" && (!last.to || last.to.session === root.to?.session) && !(last.scheduled_run && !last.to);

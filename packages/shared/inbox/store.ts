@@ -1037,6 +1037,13 @@ function onlyLookMoved(prev: InboxMessage | undefined, next: InboxMessage): bool
 
 const newestRowFirst = (a: InboxListRow, b: InboxListRow) => b.last_at.localeCompare(a.last_at) || b.thread_id.localeCompare(a.thread_id);
 
+/** Adds `id` to `key`'s set in `map`. */
+function addToSet(map: Map<string, Set<string>>, key: string, id: string): void {
+  const set = map.get(key);
+  if (set) set.add(id);
+  else map.set(key, new Set([id]));
+}
+
 export class InboxStore {
   readonly dir: string;
   /** The live sessions, for the rows' delivery; null (tests, tools): not known, every session counts as there. */
@@ -1059,6 +1066,14 @@ export class InboxStore {
    * in log order: the launch sweep reads these, never every message.
    */
   private readonly launchedRootIds = new Set<string>();
+  /**
+   * By thread, the messages that carried a launch and the ones a permission session wrote (an agent's tool call put to
+   * the person): what a launch's open permission questions are read from (`threadLaunchMessageIds`,
+   * `threadPermissionAskIds`), so the launch sweep never walks a whole thread. Kept as each line is placed; a reader
+   * checks the message as it is now.
+   */
+  private readonly launchMessagesByThread = new Map<string, Set<string>>();
+  private readonly permissionAsksByThread = new Map<string, Set<string>>();
   /** Moves with every change to a launched message (`launchesVersion`). */
   private launchesSeq = 0;
   /** The notes that gave a coordinator's chat to another agent (`coordinator_note` `switch`), in thread order, by thread. */
@@ -1511,6 +1526,8 @@ export class InboxStore {
     if (record.wakes === true && record.author.kind === "agent" && record.author.session) this.wakingSessions.add(record.author.session);
     // A scheduled run's divider is indexed by its routine (`placeScheduledLine`), only its newest run.
     if (record.launch !== undefined && (record.thread_id === record.id || !record.scheduled_run)) this.launchedRootIds.add(record.id);
+    if (record.launch !== undefined) addToSet(this.launchMessagesByThread, record.thread_id, record.id);
+    if (record.author.kind === "agent" && isInboxPermissionSession(record.author.session)) addToSet(this.permissionAsksByThread, record.thread_id, record.id);
     if (record.scheduled_run) this.placeScheduledLine(record);
     if (first && record.coordinator_note?.kind === "switch") this.switchNotes.set(record.thread_id, [...(this.switchNotes.get(record.thread_id) ?? []), record.id]);
     if (record.super_event && record.idempotency_key) this.scheduledKeys.set(record.idempotency_key, record.id);
@@ -1704,6 +1721,26 @@ export class InboxStore {
   /** A thread's message ids in seq order. */
   threadMessageIds(threadId: string): readonly string[] {
     return this.threadMembers.get(threadId) ?? [];
+  }
+
+  /** The ids in a thread that carry a launch now, in thread order. */
+  threadLaunchMessageIds(threadId: string): string[] {
+    return this.inThreadOrder(threadId, this.launchMessagesByThread.get(threadId), (m) => m.launch !== undefined);
+  }
+
+  /** The ids in a thread a permission session wrote (`isInboxPermissionSession`), in thread order. */
+  threadPermissionAskIds(threadId: string): string[] {
+    return this.inThreadOrder(threadId, this.permissionAsksByThread.get(threadId), (m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session));
+  }
+
+  private inThreadOrder(threadId: string, ids: ReadonlySet<string> | undefined, keep: (message: InboxMessage) => boolean): string[] {
+    if (!ids || ids.size === 0) return [];
+    return [...ids]
+      .filter((id) => {
+        const message = this.messages.get(id);
+        return !!message && message.thread_id === threadId && keep(message);
+      })
+      .sort((a, b) => (this.messageSeq.get(a) ?? 0) - (this.messageSeq.get(b) ?? 0));
   }
 
   subscribe(listener: InboxListener): () => void {
@@ -8886,6 +8923,8 @@ export class InboxStore {
     this.messages.clear();
     this.deliveryCandidates.clear();
     this.launchedRootIds.clear();
+    this.launchMessagesByThread.clear();
+    this.permissionAsksByThread.clear();
     this.launchesSeq++;
     this.switchNotes.clear();
     this.scheduledRunByThread.clear();
