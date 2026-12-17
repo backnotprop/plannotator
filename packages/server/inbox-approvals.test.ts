@@ -122,7 +122,7 @@ test("taking approved lines out is named; moving them, or replacing them on thei
   write("packages/inbox/other/New.tsx", ["export const nothing = 1;"]);
   const removed = commit("tidy up");
   const check = checkChange(repo, approved, removed, [yes], map);
-  expect(check.takenBack.map((t) => [t.approval.id, t.files])).toEqual([["msg_1", [{ file: box, lines: 3 }]]]);
+  expect(check.takenBack.map((t) => [t.approval.id, t.files])).toEqual([["msg_1", [{ file: box, lines: 3, gone: added }]]]);
   expect(check.screens).toEqual(["coordinator chat"]);
   // Approved and taken out between two releases: neither end of the range shows it.
   const before = git("rev-parse", `${approved}^1`).trim();
