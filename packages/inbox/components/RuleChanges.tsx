@@ -41,7 +41,7 @@ export function RuleChanges({ rules, onPrompts }: { rules: Rules; onPrompts?: (n
             <span className="ar-rule-t">
               <span className="ar-was">{change.before}</span>
               <span className="ar-how">
-                {agentLabel(change.host)} {change.after === null ? 'removed this' : <>changed this to “{change.after}”</>} · {whenTime(change.at)}
+                {agentLabel(change.host)} {change.after === null ? 'removed this' : 'reworded this'} · {whenTime(change.at)}
               </span>
             </span>
             <button type="button" className="ib-btn ib-sm ar-back" disabled={busy !== null} onClick={() => void settle(change, 'put_back')} data-rule-put-back="">
