@@ -128,11 +128,13 @@ test("an agent with a status mark: the title's face, mark included, names the ag
   await expect(mark).toHaveAttribute('aria-label', 'Asking for permission');
   await expect(article.locator('[data-open-head] .ib-mk')).toBeVisible();
   await expect(pane.locator('[data-message-article] .ib-rxm')).toHaveCount(0);
-  // Over the badge's own corner, past the icon's edge: the pointer reaches the icon's one target, not the fold button.
+  // Over the badge's own corner, past the icon's edge: the pointer reaches the icon's one target.
   const badge = (await mark.boundingBox())!;
   await page.mouse.move(badge.x + badge.width - 2, badge.y + badge.height - 2);
   await expect(page.locator('[data-side].bg-popover')).toHaveText('Claude Code, Asking for permission');
-  await article.locator('[data-open-head] .ib-mk').click();
+  // A press on the message's icon folds the message (the icon takes no pointer; the fold button under the row does).
+  const icon = (await article.locator('[data-open-head] .ib-mk').boundingBox())!;
+  await page.mouse.click(icon.x + icon.width / 2, icon.y + icon.height / 2);
   await expect(pane.locator(`[data-message-article="${id}"]`)).toHaveAttribute('data-folded', '');
 });
 
