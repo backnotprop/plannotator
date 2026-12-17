@@ -445,6 +445,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST launch/:id/retry": "set",
   "POST launch/:id/trust": "set",
   "POST launch/:id/delete": "set",
+  // Opens Terminal there at the press; held for later it would open when nobody asked.
+  "POST launch/:id/open": "now",
   // Stop on a subagent there (inbox-subagents.md): held for later, it would end work nobody meant to stop by then.
   "POST threads/:id/subagents/stop": "now",
   // Another agent's words by command (inbox-agent-command.ts): sent now or refused, never held for an agent to read hours later.
