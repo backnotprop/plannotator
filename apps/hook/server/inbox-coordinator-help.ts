@@ -10,7 +10,7 @@ import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 import { COORDINATOR_MANAGES } from "@plannotator/shared/inbox/coordinator-watch-words";
 
-/** The switch `cloud-agents`, on by default: off, an agent reads nothing of boat or Conductor accounts. */
+/** The switch `cloud-agents`, off by default: off, an agent reads nothing of boat or Conductor accounts. */
 const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
 
 /** What an agent on boat has and lacks: the owner keeps .env files here and wants the coordinator to judge what each agent needs to succeed (2026-12-15). */
