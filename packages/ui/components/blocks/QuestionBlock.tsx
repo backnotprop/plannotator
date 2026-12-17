@@ -326,7 +326,8 @@ export interface QuestionBlockProps {
  * `QuestionBlockProps.compact`: the eyebrow, the prompt, the host's `renderBelowPrompt`, and two buttons in one row.
  * The first answers with the recommended choice exactly as Accept recommended does; the second opens today's full
  * card in place, focus on its first choice. Drawn only for an open question that recommends exactly one choice and
- * has no picture choices; any other question (and any once answered or opened) is the full card.
+ * has no picture choices, context, `Shows:`, choice descriptions or Why; any other question (and any once answered
+ * or opened) is the full card.
  */
 export interface QuestionCompact {
   /** The small label over the prompt, on the full card too. Absent: "Question N of M". */
@@ -642,6 +643,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     && recommendedChoices.length === 1 && !question.choices.some((c) => c.image)
     // A warning (Can't be undone, Stakes) or the person's note shows only on the full card.
     && !question.reversible && !question.stakes && !answer?.note?.trim()
+    // So does what the agent wrote to decide by: context, things to look at, choice descriptions, a Why.
+    && !question.context.trim() && !question.shows && !question.looks?.length && !question.why
+    && !question.choices.some((c) => c.description?.trim())
     ? recommendedChoices[0]!.label
     : null;
   const selected = answered || skipped ? answer!.selected : settledLabels;
