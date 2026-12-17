@@ -217,8 +217,9 @@ async function runAcross(browser: Browser, here: Machine, there: Machine) {
   await expect(line(2).locator('[data-action-run-stop]')).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, `${there.name}-in-${here.name}-after-restart.png`) });
 
-  // Done: the agent on the owning computer gets the runs with the reply.
+  // Done, then Send: the agent on the owning computer gets the runs with the reply.
   await done.click();
+  await page.locator('.ib-pfoot').getByRole('button', { name: 'Send' }).click();
   await expect
     .poll(async () => JSON.stringify(await mcp(there, 'read_thread', { thread_id: thread })), { timeout: 60_000 })
     .toContain('Its commands, as the person ran them here');
