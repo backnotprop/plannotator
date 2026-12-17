@@ -6,7 +6,7 @@
  *  - a thread's subagents, the open one's every step and its own things not read on the machine its session runs on;
  *  - that machine's "they moved" not reaching the windows here, or reaching them without its machine;
  *  - the person's words to one, or their Stop, not reaching the session that runs it; an agent's bare call doing it;
- *  - a machine whose switch is off answering.
+ *  - a machine whose switch is off answering too.
  *
  * Starts Inboxes: CI runs it.
  */
@@ -158,10 +158,12 @@ test("the person writes to one on the other computer, and stops it, from a windo
   }
 }, 60_000);
 
-test("a computer with the switch off answers nothing", async () => {
+test("a computer with the switch off still answers, placed", async () => {
   switched(false);
   try {
-    expect((await fetch(`${at(studio)}/api/inbox/m/${laptop.id}/threads/${laptop.thread}/subagents`)).status).toBe(404);
+    const read = await fetch(`${at(studio)}/api/inbox/m/${laptop.id}/threads/${laptop.thread}/subagents`);
+    expect(read.status).toBe(200);
+    expect(((await read.json()) as { placed?: boolean }).placed).toBe(true);
   } finally {
     switched(true);
   }

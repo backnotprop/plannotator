@@ -168,11 +168,14 @@ test("an Inbox restarted in the middle of a turn keeps that turn's evidence and 
   expect([o.where("held"), o.where("kept"), o.where("cut")]).toEqual(["B", "A", "nothing"]);
 });
 
-test("switched off: nothing is kept, placed or shown", () => {
-  const subs = createInboxSubagents({ on: () => false, threadOf: () => A, turn: () => null, open: () => [A], threadOfId: () => A, isLive: () => true });
+test("switched off: still placed and shown, but none can be written to or stopped", () => {
+  const subs = createInboxSubagents({ on: () => false, threadOf: () => B, turn: () => null, open: () => [A, B], threadOfId: (id) => id, isLive: () => true });
   undo.push(() => subs.close());
+  subs.polled("ses", true);
   subs.take("ses", { agents: [{ id: "a1", name: "Job", state: "working", threads: [A] }] });
-  subs.wrote("ses", A, "a1");
-  expect(subs.read(A)).toMatchObject({ subagents: [], more_finished: 0 });
-  expect(subs.read(A).placed).toBeUndefined();
+  expect(subs.read(A)).toMatchObject({ subagents: [{ name: "Job" }], placed: true });
+  expect(subs.read(B).subagents).toEqual([]);
+  expect(subs.read(A).subagents[0]!.can).toBeUndefined();
+  expect(subs.stop(A, "ses.a1")).toBe(false);
+  expect(subs.ordersFor("ses")).toEqual([]);
 });

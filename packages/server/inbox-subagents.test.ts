@@ -8,7 +8,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
-import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENT_META_KEY, INBOX_SUBAGENTS_DO_FIELD, INBOX_SUBAGENTS_WANTED_FIELD, inboxSubagentWakeText, inboxWakeReplyingLine, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
+import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_SUBAGENT_META_KEY, INBOX_SUBAGENTS_DO_FIELD, INBOX_SUBAGENTS_SEEN_FIELD, INBOX_SUBAGENTS_WANTED_FIELD, inboxSubagentWakeText, inboxWakeReplyingLine, inboxWakeText, type InboxReplyCommand } from "@plannotator/shared/inbox/connection";
 import { startInboxServer } from "./inbox";
 import { createInboxSubagents, INBOX_SUBAGENTS_ENDED_KEPT, type InboxSubagentsOptions } from "./inbox-subagents";
 
@@ -257,7 +257,9 @@ async function inbox(on: boolean) {
   const bridge = async (path: string, body: object) =>
     (await fetch(base + path, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ session: "sess-1", host: "claude-code", ...body }) })).json() as Promise<Record<string, any>>;
   const poll = () => bridge(INBOX_BRIDGE_POLL_PATH, { waitMs: 0, project_path: folder, started_at: Date.now(), busy: true });
-  const asked = (await poll())[INBOX_SUBAGENTS_WANTED_FIELD];
+  const first = await poll();
+  const asked = first[INBOX_SUBAGENTS_WANTED_FIELD];
+  const seen = first[INBOX_SUBAGENTS_SEEN_FIELD];
   const sent = (await client.callTool({
     name: "send_message",
     arguments: { project_path: folder, body: "The lock is never released.", agent_session: "sess-1", agent_host: "claude-code" },
@@ -280,16 +282,19 @@ async function inbox(on: boolean) {
   const get = async (path: string) => (await (await fetch(`${base}/api/inbox/threads/${id}/${path}`)).json()) as any;
   const rows = async () => ((await (await fetch(`${base}/api/inbox/threads`)).json()) as { sections: { threads: { thread_id: string }[] }[] }).sections.flatMap((section) => section.threads);
   const report = (who: string, text: string) => bridge(INBOX_BRIDGE_EVENT_PATH, { type: "subagents", reports: [{ id: who, text }] });
-  return { server, base, id, asked, poll, call, get, rows, bridge, report };
+  return { server, base, id, asked, seen, poll, call, get, rows, bridge, report };
 }
 
-test("off: no session is asked, no name is kept, and the route is unknown", async () => {
-  const { base, id, asked, call } = await inbox(false);
+test("off: every session sends its list and the thread shows them; none is told of the Inbox, named on its message or stopped", async () => {
+  const { base, id, asked, seen, call } = await inbox(false);
   expect(asked).toBeUndefined();
-  expect((await call("send_message", { body: "Next: the lock.", reply_to: id })).text).not.toContain("in its prompt");
+  expect(typeof seen).toBe("string");
+  expect((await call("send_message", { body: "Next: the lock.", reply_to: id })).text).toContain(`If you start a subagent for this thread, put ${id} in its prompt.`);
   const { thread } = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as { thread: { messages: { author: { subagent?: unknown } }[] } };
   expect(thread.messages[0]!.author.subagent).toBeUndefined();
-  expect((await fetch(`${base}/api/inbox/threads/${id}/subagents`)).status).toBe(404);
+  const read = (await (await fetch(`${base}/api/inbox/threads/${id}/subagents`)).json()) as { subagents: { id: string }[]; placed?: boolean };
+  expect([read.subagents.map((one) => one.id), read.placed]).toEqual([["a1"], true]);
+  expect((await fetch(`${base}/api/inbox/threads/${id}/subagents/stop`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ key: "sess-1.a1" }) })).status).not.toBe(200);
 });
 
 test("on: the message says which subagent wrote it, the reply goes to its session, and no row is added for it", async () => {

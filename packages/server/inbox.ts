@@ -6913,9 +6913,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     work: (threadId) => readSubagentWork(store, threadId),
     file: join(dataDir, "inbox", "subagents.json"),
   });
-  // The ones that ended, for the coordinators, here and on linked computers (inbox-subagent-ends.ts).
+  // The ones that ended, for the coordinators (the switch), here and on linked computers (inbox-subagent-ends.ts).
   const subagentEnds = createSubagentEnds();
   subagents.onEnd((end) => {
+    if (!subagentsOn()) return;
     subagentEnds.put(end);
     if (coordinatorHolding(coordinators.list(), end.thread) || coordinators.list().some((c) => !c.ended_at && coordinatorItems.prefs(c.id).followed.some((f) => f.thread === end.thread))) coordinatorWatch?.changed();
   });

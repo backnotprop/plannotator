@@ -1,6 +1,6 @@
 /**
- * A thread's Claude Code subagents on screen (parts/Subagents.tsx, data/subagents.ts): nothing asked while the switch is
- * off; one line that opens to rows; a row's steps read only while it is open; a frame for another thread reads nothing.
+ * A thread's Claude Code subagents on screen (parts/Subagents.tsx, data/subagents.ts): with the switch off a
+ * coordinator's are not asked for, an ordinary thread's are; one line that opens to rows; a row's steps read only while it is open; a frame for another thread reads nothing.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -59,8 +59,8 @@ afterEach(() => {
 });
 
 const settle = () => act(async () => void (await new Promise((resolve) => setTimeout(resolve, 5))));
-function Summary() {
-  const held = useThreadSubagents('msg_A', null, { rows: false, every: true, open: null });
+function Summary({ ordinary = false }: { ordinary?: boolean }) {
+  const held = useThreadSubagents('msg_A', null, { rows: false, every: true, open: null, ordinary });
   return held?.subagents.length ? <Subagents threadId="msg_A" all={held.subagents} onJump={id => jumped.push(id)} /> : null;
 }
 async function show() {
@@ -77,10 +77,14 @@ const press = async (el: Element) => {
   await settle();
 };
 
-test.if(hasDom)('off, nothing is asked and nothing is drawn', async () => {
+test.if(hasDom)('off, a coordinator\'s are neither asked for nor drawn; an ordinary thread\'s are', async () => {
   answer = [one('a1', 'working')];
   const el = await show();
   expect([asked.length, el.childElementCount]).toEqual([0, 0]);
+  act(() => root!.render(<Summary ordinary />));
+  await settle();
+  expect(asked.length).toBe(1);
+  expect(el.querySelector('.ib-sub-sum')).not.toBeNull();
 });
 
 test.if(hasDom)('one line, then rows, then one row’s steps; another thread’s frame reads nothing', async () => {
