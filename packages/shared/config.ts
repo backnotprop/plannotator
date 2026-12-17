@@ -27,12 +27,11 @@ import { execSync } from "child_process";
 import { homedir } from "os";
 
 import type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig } from '@plannotator/core/config-types';
-import { isFaviconStyle, type FaviconStyle } from './favicon';
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
 import { mergeFirstRunSeen, parseAnnotateView, parseFirstRunSeen, parsePermissionMode, type AnnotateView, type FirstRunSeen, type PermissionMode } from '@plannotator/core/config-types';
-export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
+export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig };
 
 /** Single conventional comment label entry stored in config.json */
 export interface CCLabelConfig {
@@ -598,6 +597,11 @@ export interface PlannotatorConfig {
    * "inbox-list-options-intro") moves under `before`. `shownAt` once a page on this computer claimed it
    * (`POST /api/inbox/list-intro`, a compare-and-set): once per machine and version. No `version`: version 1.
    */
+  /**
+   * The Inbox's start view (packages/inbox/simpleIntro.ts): "list" for an Inbox new when it was stamped, "grouped" for
+   * one already in use. Written once by the Inbox; a browser that picked no view draws it.
+   */
+  inboxListStart?: "list" | "grouped";
   inboxListIntro?: { dueAt?: string; shownAt?: string; version?: number; before?: { dueAt?: string; shownAt?: string } };
   /**
    * Inbox voice dictation (approval "inbox-voice"), off unless turned on. Written by Settings → Voice and the
@@ -692,6 +696,13 @@ export interface PlannotatorConfig {
    * agent sends you something (`POST /api/inbox/settings` `{ mark_read_warning: { on } }`), read on every request.
    */
   inboxMarkReadWarning?: boolean;
+  /**
+   * Settings → General → When an agent sends you something → "Put new messages straight into the list" (the owner,
+   * 2026-12-09). Off unless true: off, new agent activity waits behind the list's "N new · Show" line as it always has;
+   * on, it comes straight into the list as Show brings it in. Written by that switch and by the line's one-time tip
+   * (`POST /api/inbox/settings` `{ straight_in: { on } }`), read on every request.
+   */
+  inboxStraightIn?: boolean;
   /**
    * The thread's message rail (packages/inbox/parts/ThreadTickRail.tsx): off unless true. True once the person showed
    * it from the thread's ⋯ menu (or Undo on a hide); false once they hid it (its right-click menu, the ⋯ menu). Written
@@ -836,7 +847,7 @@ export interface PlannotatorConfig {
     notNowAt?: string;
     shownLoad?: string;
     agentNote?: { shownFor?: string[] };
-    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
+    waitingSince?: { review_welcome?: string; theme_chooser?: string; code_review?: string; sound?: string; list_intro?: string; voice?: string; tab_icon?: string; snooze?: string; bro?: string; grill_me_tip?: string; board?: string; steps?: string; agent_rules?: string; list_view?: string; view_choice?: string; simple_intro?: string; smart_suggest?: string; deep_inbox?: string; personal_agents?: string; priority?: string; routines?: string; grid_notice?: string; thread_pane?: string };
     /**
      * Code review's one-time offer (approval "inbox-code-review-offer"), decided as the tab icon's: `dueAt` for someone
      * who used an earlier Inbox, `freshAt` for a fresh install (never due), both written at the first release start that
@@ -872,6 +883,10 @@ export interface PlannotatorConfig {
     list_view?: { shownAt?: string; key?: string };
     /** "Which view do you prefer?" (reveals.ts `view_choice`): claimed once, as the Board's; a pick sets the browser's view. */
     view_choice?: { shownAt?: string; key?: string };
+    /** Simple list's dialogs (reveals.ts `simple_intro`, `smart_suggest`, `deep_inbox`): each claimed once per Inbox. */
+    simple_intro?: { shownAt?: string; key?: string };
+    smart_suggest?: { shownAt?: string; key?: string };
+    deep_inbox?: { shownAt?: string; key?: string };
     /**
      * The tab icon dialog (an update-day dialog): `dueAt` for someone who used an earlier Inbox, `freshAt` for a fresh
      * install (never due), both written at the first release start of the version that ships it; then claimed once.
@@ -885,6 +900,8 @@ export interface PlannotatorConfig {
     sidebar_tip?: { shownAt?: string; key?: string; heldKey?: string; heldAt?: string; holds?: number };
     /** The Swarm tip (packages/shared/inbox/swarm-tip.ts): stamped once when shown, outside the line. */
     swarm_tip?: { shownAt?: string; key?: string };
+    /** The "straight into the list" tip (packages/shared/inbox/held-tip.ts): stamped once when shown, outside the line. */
+    held_tip?: { shownAt?: string; key?: string };
     /** The Search tip (packages/shared/inbox/search-tip.ts): stamped once when shown, outside the line. */
     search_tip?: { shownAt?: string; key?: string };
     /**
@@ -1173,12 +1190,10 @@ export interface PlannotatorConfig {
    */
   todoProvider?: "auto" | "off";
   /**
-   * Selected favicon style for Plannotator application surfaces:
-   * 'glass' (the goggles in glass, the default), 'totman' (the Face icon, the
-   * goggles face that was the default before PR 2975) or 'classic' (the P
-   * icon: dark tile, cream P, yellow stripe; it replaced the old navy P).
+   * The favicon style older releases let people pick ('glass', 'yellow', 'totman'). No longer read or written: there
+   * is one favicon for everybody (core/favicon.ts). A value already in config.json stays there, untouched.
    */
-  favicon?: FaviconStyle;
+  favicon?: unknown;
 }
 
 /** Parse the only server-writable call-review analysis flags. */
@@ -2078,7 +2093,6 @@ export function getServerConfig(
   displayOptions?: DisplayOptions;
   reviewDefaults?: ReviewDefaults;
   theme?: ThemeConfig;
-  favicon?: FaviconStyle;
   reviewAnalysis: NonNullable<PlannotatorConfig["reviewAnalysis"]>;
   gitUser?: string;
   conventionalComments?: boolean;
@@ -2115,7 +2129,6 @@ export function getServerConfig(
     ...displayOptionsAdvert(cfg.displayOptions),
     ...(cfg.reviewDefaults !== undefined && { reviewDefaults: cfg.reviewDefaults }),
     ...(cfg.theme !== undefined && { theme: cfg.theme }),
-    ...(isFaviconStyle(cfg.favicon) && { favicon: cfg.favicon }),
     // These values gate server-side work, so always make the resolved defaults
     // explicit. The client must not revive a stale cookie that disagrees with
     // the server when the config leaves either optional leaf unset.

@@ -24,8 +24,14 @@ export const COORDINATOR_WATCH_CLOSING = "[an id works in every command: plannot
  * inbox-coordinator-made.ts): the whole body. Its wake takes the Inbox's plain notice line (INBOX_MOVED_WAKE_INSTRUCTION,
  * coordinator-words.ts), not COORDINATOR_WATCH_NOTICE: it is about no thread. Not in the plan (draft, 2026-12-05).
  */
-export const COORDINATOR_MADE_NOTE =
-  "The person made this chat a coordinator in their Plannotator Inbox: you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. When the person gives you a piece of work in this chat, log it with `plannotator inbox coordinator ask` in that same turn, before you start on it, with a description in `--details` (what they want, what is decided, what is left): one ask per unit of work that someone has to do and that can be finished (build, fix, design, look into it and report back). A question you answer in the chat, an answer to a question card, a comment, a correction or \"where are we?\" is not an ask: log nothing. Words that add to work already logged go to the agent doing it, not into a new ask, and one piece of work keeps one ask however often it comes up. \"Fix the login redirect on Safari\" is an ask; \"How many agents are running right now?\" is not. Move each ask along: in-progress when its work starts, complete when it is done.\n\n**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.";
+const MADE_BY_PERSON = "The person made this chat a coordinator in their Plannotator Inbox";
+const MADE_REST =
+  ": you start and look after other threads for them from here. Run `plannotator inbox coordinator --help` now to read how, then wait for their words. When the person gives you a piece of work in this chat, log it with `plannotator inbox coordinator ask` in that same turn, before you start on it, with a description in `--details` (what they want, what is decided, what is left): one ask per unit of work that someone has to do and that can be finished (build, fix, design, look into it and report back). A question you answer in the chat, an answer to a question card, a comment, a correction or \"where are we?\" is not an ask: log nothing. Words that add to work already logged go to the agent doing it, not into a new ask, and one piece of work keeps one ask however often it comes up. \"Fix the login redirect on Safari\" is an ask; \"How many agents are running right now?\" is not. Move each ask along: in-progress when its work starts, complete when it is done.\n\n**Getting it done fast.** Your job is to get everything the person asks for done as quickly as it can be done well. No limits and no friction: give every separate piece of work its own agent right away and start them all at the same time, on cloud agents first when the person has them turned on. Never queue work or hold it back to wait for another agent. Agents that touch the same code still all start at once; their changes merge one after another, and conflicts get resolved then. Changes merge by each project's own rules.";
+export const COORDINATOR_MADE_NOTE = MADE_BY_PERSON + MADE_REST;
+/** The same note when another agent made it for the person by command (`by`: that agent's name): never said to be the person's press. */
+export const coordinatorMadeNote = (by: string | null): string => (by ? `Another agent of the person's (${by}) made this chat a coordinator for them in their Plannotator Inbox${MADE_REST}` : COORDINATOR_MADE_NOTE);
+/** Either of the two, whatever follows it. */
+export const isCoordinatorMadeNote = (body: string): boolean => body.startsWith(COORDINATOR_MADE_NOTE) || (body.startsWith("Another agent of the person's (") && body.includes(MADE_REST));
 
 /** One thread as a note names it. */
 export interface CoordinatorWatchThread {
@@ -66,23 +72,15 @@ export const COORDINATOR_ASKS_LINE_IDS = 5;
 /**
  * The asks line under a check's head line and a reminder's lines (the person, 2026-12-15: the coordinator "should know,
  * and get reminders if it needs them, that the user still has asks that are in progress"): the person's messages since
- * the last check that no ask points at, then the asks still open or in progress, their count and the oldest's age.
- * Null when there is neither. `age` words a duration ("2 h").
+ * the last check that no ask points at. Null when there are none. Which open goals look settled is the batch's "Goals to
+ * check" part (coordinator-goal-flags.ts), which took the place of a count of the open ones (2026-12-16).
  */
-export function coordinatorAsksLine(check: { unlogged: readonly string[]; open: number; oldest_ms: number | null }, age: (ms: number) => string): string | null {
-  const parts: string[] = [];
+export function coordinatorAsksLine(check: { unlogged: readonly string[] }): string | null {
   const n = check.unlogged.length;
-  if (n > 0) {
-    const shown = check.unlogged.slice(0, COORDINATOR_ASKS_LINE_IDS).join(", ");
-    const more = n > COORDINATOR_ASKS_LINE_IDS ? ` and ${n - COORDINATOR_ASKS_LINE_IDS} more` : "";
-    parts.push(`The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. If ${n === 1 ? "it gives" : "any of them gives"} you a new piece of work, log it with \`plannotator inbox coordinator ask\`. ${n === 1 ? "If it is a question, an answer, a comment or more on work already logged" : "If they are questions, answers, comments or more on work already logged"}, do nothing. ${n === 1 ? "It is" : "They are"} not named again.`);
-  }
-  if (check.open > 0) {
-    const one = check.open === 1;
-    const oldest = check.oldest_ms === null ? "" : `, ${one ? "" : "the oldest "}asked ${age(check.oldest_ms)} ago`;
-    parts.push(`${check.open} ${one ? "ask is" : "asks are"} still open or in progress${oldest}: move ${one ? "it" : "each"} along with \`ask <key> --state\` as its work starts and ends, or take one that was never work off the list with \`ask <key> --remove\`.`);
-  }
-  return parts.length ? `Asks: ${parts.join(" ")}` : null;
+  if (n === 0) return null;
+  const shown = check.unlogged.slice(0, COORDINATOR_ASKS_LINE_IDS).join(", ");
+  const more = n > COORDINATOR_ASKS_LINE_IDS ? ` and ${n - COORDINATOR_ASKS_LINE_IDS} more` : "";
+  return `Asks: The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. If ${n === 1 ? "it gives" : "any of them gives"} you a new piece of work, log it with \`plannotator inbox coordinator ask\`. ${n === 1 ? "If it is a question, an answer, a comment or more on work already logged" : "If they are questions, answers, comments or more on work already logged"}, do nothing. ${n === 1 ? "It is" : "They are"} not named again.`;
 }
 
 /** An ISO time without its milliseconds ("2026-12-04T09:00:00Z"). */

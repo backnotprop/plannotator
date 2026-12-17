@@ -99,7 +99,7 @@ const textOr = (value: unknown): string | null => (typeof value === "string" && 
 
 /** Whether this coordinator of that machine's started the thread here: what its root says. */
 export function startedByLinked(root: Pick<InboxMessage, "launch" | "coordinator_note"> | null, machine: string, coordinator: string): boolean {
-  return !!root && root.launch?.from?.machine === machine && root.coordinator_note?.coordinator === coordinator && root.coordinator_note.kind === "start";
+  return !!root && root.launch?.from?.machine === machine && root.coordinator_note?.coordinator === coordinator && root.coordinator_note.kind === "start" && !root.coordinator_note.agent;
 }
 
 export interface LinkedDoorDeps {
@@ -127,7 +127,7 @@ export interface LinkedDoorDeps {
   checklists: CoordinatorSteps;
   readings: (threadIds: readonly string[]) => Map<string, LinkedThreadReading>;
   /** A coordinator of this computer read for someone on that one, or acted on by an agent there (inbox-coordinator-agent.ts `fromLinked`). */
-  command: (ask: unknown, by: { session: string; name: string; continues: string[] } | null) => Promise<Record<string, unknown>>;
+  command: (ask: unknown, by: { session: string; name: string; host: string | null; continues: string[] } | null) => Promise<Record<string, unknown>>;
   /** The subagents that ended here. Absent: none. */
   subagentEnds?: Pick<SubagentEnds, "after">;
 }
@@ -221,7 +221,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
       // Only what came with a pass names an agent, and without one nothing is changed (`mayAct`).
       const by = body.acts === true && body.by && typeof body.by === "object" ? (body.by as Record<string, unknown>) : null;
       const session = textOr(by?.session);
-      return deps.command(body.ask, session ? { session, name: `${textOr(by?.name) ?? "An agent"} on ${deps.machineName(machine) ?? "a linked computer"}`, continues: textsOf(by?.continues) } : null);
+      return deps.command(body.ask, session ? { session, name: `${textOr(by?.name) ?? "An agent"} on ${deps.machineName(machine) ?? "a linked computer"}`, host: textOr(by?.host), continues: textsOf(by?.continues) } : null);
     }
     const raw = body.coordinator && typeof body.coordinator === "object" ? (body.coordinator as Record<string, unknown>) : {};
     if (typeof raw.id !== "string" || !COORDINATOR_ID.test(raw.id)) throw bad("coordinator", "a coordinator's id.");

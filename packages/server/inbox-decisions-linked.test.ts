@@ -124,6 +124,13 @@ describe("decision mode on a linked computer's thread", () => {
   /** A question as its own Inbox serves its thread. */
   const question = async (server: InboxServer, threadId: string, messageId: string, key: string) =>
     ((await get(server.port, `/api/inbox/threads/${threadId}`)).thread.messages as Json[]).find((m) => m.id === messageId)!.questions.find((q: Json) => q.key === key) as Json;
+  /** Decide's queue index (summary=1, built bare) lists the full queue's cards in its order; how many. */
+  const indexMatchesQueue = async (port: number) => {
+    const queue = (await get(port, "/api/inbox/decisions?machines=1&queue=1")).decisions as Json[];
+    const index = (await get(port, "/api/inbox/decisions?machines=1&queue=1&summary=1")).decisions as Json[];
+    expect(index).toEqual(queue.map((d) => ({ id: d.id, thread: { id: d.thread.id } })));
+    return index.length;
+  };
   const answer = (key: string, prompt: string, selected: string) => ({ v: 1, key, kind: "single", prompt, selected: [selected] });
 
   test("each computer's merged read lists the other's decisions; picks, un-picks, reasons and Send land there, held while it is away and delivered once", async () => {
@@ -236,7 +243,7 @@ describe("decision mode on a linked computer's thread", () => {
     }
   }, 180_000);
 
-  test("a window's read of the threads it draws: only theirs, and every thread's count on both computers, either way", async () => {
+  test("a window's read of the threads it draws (only theirs, every thread's count) and Decide's queue index, on both computers, either way", async () => {
     const studio = await start(dataDir("studio-counts"));
     const laptop = await start(dataDir("laptop-counts"));
     try {
@@ -258,6 +265,19 @@ describe("decision mode on a linked computer's thread", () => {
         expect(Object.keys(read.counts).sort()).toEqual([onLaptop.thread_id, onStudio.thread_id, another.thread_id].sort());
         // Asked for nothing: counts only.
         expect(((await get(port, "/api/inbox/decisions?machines=1&counts=1")).decisions as Json[]).length).toBe(0);
+        // Decide's queue index (summary=1, built bare): the queue's cards in its order, the other computer's included.
+        expect(await indexMatchesQueue(port)).toBe(6);
+      }
+      // After an answer sent on Laptop, and a thread deleted on Studio: each index still the queue's, on both computers,
+      // the answered question gone from both once the other computer has heard.
+      const [first] = laptop.store.questionsOf(onLaptop.message_id);
+      laptop.store.savePicks(onLaptop.message_id, [{ key: first!.key, revision: first!.revision, answer: answer(first!.key, first!.prompt, first!.choices[0]!.label) }]);
+      laptop.store.sendReply(onLaptop.message_id, { idempotency_key: "index-answer", questions: [{ key: first!.key, revision: first!.revision + 1 }] });
+      studio.store.deleteThread(another.thread_id);
+      for (const port of [studio.port, laptop.port]) {
+        await waitFor("both changes heard", async () => (await merged(port)).length === 3, 15_000);
+        expect(await indexMatchesQueue(port)).toBe(3);
+        expect((await get(port, "/api/inbox/decisions?machines=1&queue=1&summary=1")).decisions.some((d: Json) => d.id === `${onLaptop.message_id}/${first!.key}`)).toBe(false);
       }
     } finally {
       studio.stop();

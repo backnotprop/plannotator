@@ -3,6 +3,8 @@ import { KeyboardSettings } from './KeyboardSettings';
 import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
+import { StraightInRow } from './StraightInRow';
+import { straightInSetting } from '../data/actions/straightIn';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { cookieHostDescription } from '@plannotator/ui/hooks/useCookieHostSetting';
@@ -408,6 +410,8 @@ function GeneralSection({
               </span>
             </div>
           )}
+          {/* New agent activity straight into the list, or behind "N new · Show" (data/actions/straightIn.ts). An older Inbox: no row. */}
+          {straightInSetting(settings) && <StraightInRow saved={straightInSetting(settings)!.on} />}
         </div>
         <div className="ib-note">
           <Icon name="info" />
@@ -473,7 +477,7 @@ function CapabilitiesSection({
   decisionMode: { on: boolean; env?: false | null } | null;
   onToggleDecisionMode?: (next: boolean) => void;
   /** Routines, null where the Inbox has no switch for them. */
-  scheduled: { on: boolean; login?: 'added' | 'unavailable' } | null;
+  scheduled: { on: boolean } | null;
   onToggleScheduled?: (next: boolean) => void;
   /** Code review in the Inbox (approval "inbox-code-review-direction"), null on an Inbox without it. */
   codeReview: { on: boolean } | null;

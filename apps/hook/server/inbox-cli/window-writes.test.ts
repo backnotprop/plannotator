@@ -53,6 +53,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST threads/:id/canvas/files": "not yet",
   "POST threads/:id/canvas/picture": "not yet",
   "POST canvas/jobs/:id": "n/a",
+  // Picks, the reply's Send and reopen answer questions: the person's own (an agent answers none; a coordinator answers
+  // through `coordinator answer`). Whether another agent may answer a question put to the person is not settled.
   "POST messages/:id/picks": "person",
   "POST messages/:id/reopen": "not yet",
   "POST messages/:id/reply": "not yet",
@@ -82,7 +84,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/guide/viewed": "n/a",
   "POST messages/:id/annotations": "not yet",
   "POST threads/:id/message": "not yet",
-  "POST messages": "not yet",
   "POST uploads/reuse": "n/a",
   "POST uploads": "n/a",
   "POST markups": "n/a",
@@ -91,11 +92,9 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST combine/(cmb_[^/]+)/cancel": "not yet",
   "POST combine/(cmb_[^/]+)/undo": "not yet",
   "POST combine/hold": "not yet",
-  "POST launch/:id/stop": "not yet",
-  "POST launch/:id/retry": "not yet",
-  "POST launch/:id/trust": "not yet",
+  // Trust folder: the machine's owner only, after its warning (inbox-launch.md, "Trusting a folder").
+  "POST launch/:id/trust": "person",
   "POST launch/:id/delete": "not yet",
-  "POST threads/:id/subagents/stop": "not yet",
   "POST rex/show": "n/a",
   "POST threads/:id/ask": "not yet",
   "POST threads/:id/ask/seen": "n/a",

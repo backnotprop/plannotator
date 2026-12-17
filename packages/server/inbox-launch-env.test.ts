@@ -74,7 +74,7 @@ describe("the person's Plannotator switches (LAUNCH_SHELL_SWITCHES)", () => {
     PLANNOTATOR_REMOTE: "1",
     PLANNOTATOR_SHARE_URL: "https://share.example.com",
   };
-  const switches = (env: Record<string, string>) => Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith("PLANNOTATOR_") && !["PLANNOTATOR_LAUNCH", "PLANNOTATOR_LAUNCH_KEY", "PLANNOTATOR_INBOX_TOOL", "PLANNOTATOR_DATA_DIR"].includes(name)));
+  const switches = (env: Record<string, string>) => Object.fromEntries(Object.entries(env).filter(([name]) => name.startsWith("PLANNOTATOR_") && !["PLANNOTATOR_LAUNCH", "PLANNOTATOR_LAUNCH_KEY", "PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS", "PLANNOTATOR_INBOX_TOOL", "PLANNOTATOR_DATA_DIR"].includes(name)));
   const listed = Object.fromEntries(LAUNCH_SHELL_SWITCHES.map((name) => [name, shell[name]]));
 
   test("Claude Code: the listed switches reach the session through its settings file, as the shell set them; nothing else does", () => {
@@ -121,6 +121,15 @@ describe("launchSettingsEnv", () => {
   test("copies the shell's own CLAUDE_* values but never a session's, and adds the launch's markers", () => {
     const env = launchSettingsEnv(login, { launchId: "lch_1", key: "k", dataDir: null, fullPermissions: false, bypassAvailable: false });
     expect(env).toEqual({ CLAUDE_CODE_USE_BEDROCK: "1", CLAUDE_CONFIG_DIR: "/Users/me/.claude-work", PATH: "/usr/bin:/bin", PLANNOTATOR_LAUNCH: "lch_1", PLANNOTATOR_LAUNCH_KEY: "k" });
+  });
+
+  // The switch is the Inbox's record, never the file: the session can write the file, and a value there would read as the person's.
+  test("the person's skip-permissions export, or a skip-rm-prompts name in the login, never lands in the file", () => {
+    const input = { launchId: "lch_1", key: "k", dataDir: null, fullPermissions: true, bypassAvailable: true };
+    for (const value of ["1", "true", "0", ""]) {
+      const env = launchSettingsEnv({ ...login, [CLAUDE_SKIP_PERMISSIONS_ENV]: value, PLANNOTATOR_LAUNCH_SKIP_RM_PROMPTS: "lch_1" }, input);
+      expect(Object.keys(env).filter((name) => /SKIP/.test(name))).toEqual([]);
+    }
   });
 
   test("the login PATH reaches the session whoever started its supervisor; the rest of the shell's env never lands in the file", () => {

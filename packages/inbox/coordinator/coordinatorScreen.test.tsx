@@ -105,13 +105,13 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   const panel = document.querySelector('[aria-label="Goals"]')!;
   expect(panel.previousElementSibling?.hasAttribute('data-co-group-of')).toBe(true);
   const rows = () => [...panel.querySelectorAll<HTMLButtonElement>('button[data-co-ask]')];
-  // Unfinished on top, done under it, though its message is newer; one message's requests keep log order.
-  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
+  // The person's order: not started, then in progress, shipped under them though its message is newer.
+  expect(rows().map((r) => r.dataset.coAsk)).toEqual(['hold', 'test', 'verify']);
   // Each reads as a worker row (the person, 2026-12-14): its name on one line, the full name on hover, and no state word
   // on screen (the icon says it; a screen reader still hears it).
-  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Test', 'Hold', 'Verify']);
-  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Test', 'Hold', 'Verify']);
-  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', In progress', ', Open', ', Complete']);
+  expect(rows().map((r) => r.querySelector('.ib-co-askrow-name')!.textContent)).toEqual(['Hold', 'Test', 'Verify']);
+  expect(rows().map((r) => [...r.children].filter((c) => !c.classList.contains('ib-sr')).map((c) => c.textContent).join(''))).toEqual(['Hold', 'Test', 'Verify']);
+  expect(rows().map((r) => r.querySelector('.ib-sr')!.textContent)).toEqual([', Not started', ', In progress', ', Shipped']);
   expect(panel.querySelector('.ib-co-ask-status, [data-co-ask] .ib-ic')).toBeNull();
   // Its heading is Working's: a fold button with no chevron before it, open at first, folding on a press.
   const fold = panel.querySelector<HTMLButtonElement>('.ib-co-gh > .ib-co-fold')!;
@@ -131,7 +131,7 @@ test.skipIf(!hasDom)('Asks follows worker groups and keeps completed links and s
   expect(rows().map((r) => r.dataset.coAsk)).toEqual(['test', 'hold', 'verify']);
 });
 
-test.skipIf(!hasDom)('a goal shows linked activity even without a pull list and filters only when every known worker is stuck', async () => {
+test.skipIf(!hasDom)('a goal says Stuck only when every known worker is stuck', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const stale = line('msg_stale', 'No response', { agentState: 'idle', created_at: iso(300 * MIN), last_agent_at: iso(250 * MIN) }, {}, { why: null });
   // A linked computer on an older version may omit the worker's pull requests.
@@ -147,19 +147,16 @@ test.skipIf(!hasDom)('a goal shows linked activity even without a pull list and 
   ] });
   const show = (other: CoordinatorLine) => <CoordinatorList coordinator={c} lines={linesOf([stale, other, live])} onOpen={() => {}} onJumpToAsk={() => {}} />;
   await render(show(linked));
-  const rows = () => [...host!.querySelectorAll<HTMLButtonElement>('[data-co-ask]')];
-  const filter = host!.querySelector<HTMLButtonElement>('[data-co-stuck-asks]')!;
-  const time = (key: string) => host!.querySelector<HTMLTimeElement>(`[data-co-ask="${key}"] time`)?.getAttribute('datetime');
-  expect(time('blocked')).toBe(linked.thread.last_agent_at!);
-  expect(time('partial')).toBe(live.thread.steps!.at);
-  expect(time('unknown')).toBeUndefined();
-  await act(async () => filter.click());
-  expect(rows().map(row => row.dataset.coAsk)).toEqual(['blocked']);
-  // Recovery on the other computer updates the filter without a change to the coordinator record.
+  const stuck = () => [...host!.querySelectorAll<HTMLElement>('[data-co-ask]:has(.ib-co-ask-stuck)')].map(row => row.dataset.coAsk);
+  expect(stuck()).toEqual(['blocked']);
+  // One in Quiet counts nowhere, so it no longer makes its goal stuck.
+  await rerender(show({ ...linked, entry: { ...linked.entry, quiet_at: iso(MIN) } }));
+  expect(stuck()).toEqual([]);
+  await rerender(show(linked));
+  expect(stuck()).toEqual(['blocked']);
+  // Recovery on the other computer clears it without a change to the coordinator record.
   await rerender(show(line(linked.id, 'Fixed', { running: true })));
-  expect(rows()).toHaveLength(0);
-  await act(async () => filter.click());
-  expect(rows()).toHaveLength(5);
+  expect(stuck()).toEqual([]);
 });
 
 test.skipIf(!hasDom)('a worker counts the asks on it, an ask names its workers, and pointing at or focusing either changes no other row', async () => {
@@ -233,7 +230,7 @@ test.skipIf(!hasDom)("an ask's details show on hover and to a screen reader: rea
   expect(heard('mac')).toBe('Wants: a clean Mac.\nLeft: the dialog.');
   expect(reads).toEqual(Array(2).fill(`/api/inbox/coordinators/${ID}/asks?keys=mac`));
   // The row itself says only what it said: no words of the details, no mark.
-  expect(ask('mac').textContent).toBe('Clean Mac install, Open');
+  expect(ask('mac').textContent).toBe('Clean Mac install, Not started');
 
   unhover(ask('mac'));
   await act(async () => ask('mac').focus());
@@ -503,7 +500,12 @@ for (const phone of [false, true]) {
       setCoordinatorsForTest(true, [c]);
       await render(<div className="pn-inbox"><Chat /></div>);
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
-      else expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
+      else {
+        expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
+        // A computer's header has no Threads button: the list always stands beside the chat, nothing can put it away.
+        expect(host!.querySelector('.ib-co-show')).toBeNull();
+        expect(host!.querySelector('.ib-co-dock')!.hasAttribute('hidden')).toBe(false);
+      }
       const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
       await act(async () => fold.click());
       expect(host!.querySelector('[data-co-ask="mac"]')).toBeNull();
@@ -869,4 +871,35 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
   } finally {
     setCloudAgentsSwitch(false);
   }
+});
+
+test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, and words take precedence over shipping', async () => {
+  const { ReviewItem } = await import('./ReviewItem');
+  const { useState } = await import('react');
+  const pictures = ['Before', 'After'].map(label => ({
+    label, file: { id: label, kind: 'video', name: label } as import('@plannotator/core/inbox-types').InboxAttachmentState,
+  }));
+  let sent = '';
+  function Example() {
+    const [draft, set] = useState<import('./ReviewItem').ReviewDraft>({ words: '', marks: [] });
+    return <ReviewItem item={{ id: 'new', title: 'A wider card', status: 'Ready', words: 'Use the width', summary: '', pictures, start: 1, waiting: true, ships: true }}
+      draft={draft} change={patch => set(old => ({ ...old, ...patch }))} pending={false} thread={() => {}} send={() => { sent = draft.words; }} />;
+  }
+  await render(<Example />);
+  const send = host!.querySelector<HTMLButtonElement>('.ib-look-go')!;
+  expect(send.textContent).toBe('Ship it');
+  expect(host!.querySelector('textarea')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-controls button.ib-co-btn:not([aria-pressed])')!.click());
+  const field = host!.querySelector('textarea')!;
+  expect(host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.disabled).toBe(true);
+  expect(host!.querySelector('video')!.src).toContain('/After/video?version=sent');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep the margin');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-goal-switch button')!.click());
+  expect(host!.querySelector('video')!.src).toContain('/Before/video?version=sent');
+  expect(host!.querySelector('.ib-look-status .ib-look-go')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.click());
+  expect(sent).toBe('Keep the margin');
 });

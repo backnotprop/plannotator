@@ -381,6 +381,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^messages\/([^/]+)\/look$/, window: (m) => `/api/inbox/messages/${m[1]}/look`, machineOnly: true },
+  { method: "POST", route: /^messages\/([^/]+)\/look-seen$/, window: (m) => `/api/inbox/messages/${m[1]}/look-seen`, machineOnly: true },
   // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): a linked machine's window
   // records it on this Inbox's thread. Phones draw no html blocks yet.
   { method: "POST", route: /^messages\/([^/]+)\/action$/, window: (m) => `/api/inbox/messages/${m[1]}/action`, machineOnly: true },
@@ -514,6 +515,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // A thread's Claude Code subagents for a linked machine's window (mark `subagents`, inbox-subagents.md), and its Stop. Writing to one is a reply.
   { method: "GET", route: /^threads\/([^/]+)\/subagents$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents`, machineOnly: true },
   { method: "POST", route: /^threads\/([^/]+)\/subagents\/stop$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents/stop`, machineOnly: true },
+  // Another agent's words into a thread there by command (mark `agent-command`, inbox-agent-command.ts): sent now by the forward, never held.
+  { method: "POST", route: /^threads\/([^/]+)\/tell$/, window: (m) => `/api/inbox/threads/${m[1]}/tell`, machineOnly: true },
   // A thread's side chat for a linked machine's window (mark `side-chat`, inbox-machine-ask.ts): the chats, a thread's
   // chat, a question, what was seen, Stop, and Ask AI's session routes, whose answer streams. `live`: never recorded.
   { method: "GET", route: /^ask$/, window: () => "/api/inbox/ask", machineOnly: true },

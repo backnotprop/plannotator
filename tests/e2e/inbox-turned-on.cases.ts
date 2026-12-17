@@ -16,7 +16,7 @@ import { INBOX_OFF_LINE } from '../../packages/shared/inbox/connection';
 const repo = resolve(__dirname, '../..');
 const SSH = { SSH_CONNECTION: '10.0.0.2 50000 10.0.0.1 22' };
 
-/** The real rule, a scratch HOME and a data dir with no mark. PLANNOTATOR_TEST_SANDBOX keeps a login item's launchctl/systemctl off the machine. */
+/** The real rule, a scratch HOME and a data dir with no mark. PLANNOTATOR_TEST_SANDBOX keeps launchctl/systemctl off the machine. */
 function realRuleEnv(root: string, extra: Record<string, string> = {}): Record<string, string> {
   const home = join(root, 'home');
   mkdirSync(home, { recursive: true });

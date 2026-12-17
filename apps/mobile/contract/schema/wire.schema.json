@@ -4691,6 +4691,10 @@
           "type": "boolean",
           "const": true
         },
+        "skip_rm_prompts": {
+          "type": "boolean",
+          "const": true
+        },
         "own_mode": {
           "type": "boolean",
           "const": true
@@ -4729,6 +4733,10 @@
         },
         "stopped_by_coordinator_at": {
           "type": "string"
+        },
+        "stopped_by_command": {
+          "type": "boolean",
+          "const": true
         },
         "held_reply": {
           "type": "string"
@@ -5688,6 +5696,13 @@
               "type": "null"
             }
           ]
+        },
+        "opened_by": {
+          "type": "string",
+          "enum": [
+            "person"
+          ],
+          "x-open": true
         }
       },
       "required": [
@@ -5763,6 +5778,19 @@
       "required": [
         "word",
         "name"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-looks.ts"
+    },
+    "InboxLookSeen": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at"
       ],
       "additionalProperties": true,
       "x-source": "packages/core/inbox-looks.ts"
@@ -5912,6 +5940,16 @@
             }
           ]
         },
+        "look_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxLookSeen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "moves": {
           "anyOf": [
             {
@@ -6047,6 +6085,7 @@
               "enum": [
                 "answer",
                 "assistant",
+                "made",
                 "plan",
                 "send",
                 "start",
@@ -6055,6 +6094,13 @@
                 "watch"
               ],
               "x-open": true
+            },
+            "why": {
+              "type": "string"
+            },
+            "agent": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

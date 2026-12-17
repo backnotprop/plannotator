@@ -283,6 +283,39 @@ describe("a coordinator's agents on a linked computer", () => {
   const pairs = () => [[all[0]!, all[1]!], [all[1]!, all[0]!]] as [Machine, Machine][];
   const words = (m: Machine) => m.fake.wakes().length;
 
+  test("goals read the same from the other computer's window: paused with its why, when completed, and a fold undone in its place", async () => {
+    for (const [here, there] of pairs()) {
+      const mine = async (m: Machine) => ((await getJson(m, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === here.coordinator)!;
+      const from = await personSends(here.w, (await mine(here)).thread_id as string, `Goals for ${here.name}.`);
+      const ask = async (call: Json) => expect(await command(here, { verb: "ask", ...call })).toMatchObject({ status: 200 });
+      await ask({ key: "pdf", from, name: "Export a thread as PDF", state: "in-progress", details: "Wants: one file." });
+      await ask({ key: "pdf2", from, name: "Export to PDF", state: "open", details: "Left: images." });
+      await ask({ key: "slack", from, name: "Slack notifications", state: "open" });
+      await ask({ key: "notes", from, name: "Release notes", state: "in-progress" });
+      await ask({ key: "slack", pause: "Not before Team accounts." });
+      await ask({ key: "notes", state: "complete", result: "Out in 0.29.37." });
+      await ask({ key: "pdf2", into: "pdf" });
+      await ask({ key: "pdf", unfold: true });
+      const asks = (await mine(here)).asks as Json[];
+      expect(asks.map((a) => a.key)).toEqual(["pdf", "pdf2", "slack", "notes"]);
+      const seen = await waitFor("the goals there as here", async () => {
+        const far = await mine(there);
+        return JSON.stringify(far?.asks) === JSON.stringify(asks) ? far!.asks as Json[] : null;
+      });
+      expect(seen.find((a) => a.key === "slack")!.paused).toMatchObject({ why: "Not before Team accounts." });
+      expect(seen.find((a) => a.key === "notes")!.completed_at).toEqual(expect.any(String));
+      const details = (await getJson(there, `/api/inbox/coordinators/${here.coordinator}/asks?keys=pdf,pdf2`)).details as Json;
+      expect([details.pdf?.text, details.pdf2?.text]).toEqual(["Wants: one file.", "Left: images."]);
+      // The coordinator's own goals command, read through the other computer's entry point, answers as here.
+      const read = (m: Machine) => command(m, { verb: "asks", of: here.coordinator }, "ses-someone-else");
+      const [far, near] = [await read(there), await read(here)];
+      expect(far.status).toBe(200);
+      expect(far.json).toEqual(near.json);
+      // The later proofs count this coordinator's goals: none of these stay.
+      for (const key of ["pdf", "pdf2", "slack", "notes"]) await ask({ key, remove: true });
+    }
+  }, 60_000);
+
   test("welcome lists workers from the coordinator's own computer first, seen from either window", async () => {
     const path = "/api/inbox/coordinators/projects";
     for (const [here, there] of pairs()) {
@@ -913,6 +946,105 @@ describe("a coordinator's agents on a linked computer", () => {
       expect((await command(there, { verb: "done", thread })).status).toBe(200);
     }
   }, 60_000);
+
+  test("another agent makes, sets up, switches and ends a coordinator for the person, from either computer, as the window does", async () => {
+    for (const [here, there] of pairs()) {
+      for (const from of [here, there]) {
+        const who = "ses-someone-else";
+        const run = (call: Json, session = who) => command(from, call, session);
+        const at = from === there ? {} : { computer: there.name };
+        const name = `Made from ${from.name}`;
+        const refused = await run({ verb: "create", name, agent: "claude-code", body: "Look after the docs.", project: "No such project", ...at });
+        expect(refused.code).toBe("project_not_found");
+        const made = await run({ verb: "create", name, agent: "claude-code", body: "Look after the docs.", project: there.project.id, ...at });
+        expect([made.error, made.status]).toEqual([undefined, 200]);
+        const { id, thread } = made.json as { id: string; thread: string };
+        const record = async () => ((await getJson(there, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === id)!;
+        const chat = async () => (await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[];
+        // Its first words are the asking agent's, never the person's; its agent starts and answers.
+        expect((await chat())[0]).toMatchObject({ body: "Look after the docs.", coordinator_note: { kind: "made", coordinator: who, host: "claude-code" } });
+        const own = (await waitFor("its agent", async () => (await chat()).find((m) => m.author.kind === "agent")))!.author.session as string;
+        // The Inbox's note tells it who made it: that agent, and never the person.
+        const note = await waitFor("the made note", async () => (await chat()).find((m) => m.coordinator_note?.kind === "watch"));
+        expect(note!.body).toMatch(from === there ? /^Another agent of the person's \(Claude Code/ : new RegExp(`^Another agent of the person's \\(Claude Code.* on ${from.name}\\)`));
+
+        const set =(call: Json, session = who) => run({ verb: "set", of: id, ...call }, session);
+        expect((await set({ name: `${name}, renamed`, looks_after: [there.project.id, `${here.project.id} on ${here.name}`], starts_with: "codex", instructions: "Ask before a release.", tot: "codex", cloud: ["none"] })).error).toBeUndefined();
+        expect(await record()).toMatchObject({ name: `${name}, renamed`, tot: "codex", instructions: { text: "Ask before a release." }, settings: { starts_with: "codex", looks_after: [there.project.id], linked: [{ machine: here.id, project: here.project.id, computer: here.name }], cloud: { providers: [] } } });
+        expect((await chat())[0]!.thread_name).toBe(`${name}, renamed`);
+        // Only what is named changes, and a refused change changes nothing. The projects it could open stay open to it.
+        expect((await set({ looks_after: ["all"], starts_with: "any" })).error).toBeUndefined();
+        expect((await record()).settings.opens).toEqual([there.project.id]);
+        for (const wrong of [{ workers: ["no-such-agent"] }, { cloud: ["no-such-cloud"] }, { instructions: "x".repeat(4_001) }]) expect([wrong, (await set({ name: "Never", ...wrong })).code]).toEqual([wrong, "validation_error"]);
+        expect((await set({ name: "Never", looks_after: ["No such project"] })).code).toBe("project_not_found");
+        expect(await record()).toMatchObject({ name: `${name}, renamed`, instructions: { text: "Ask before a release." }, settings: { starts_with: null, looks_after: "all" } });
+
+        // Running already: nothing is started, and nothing says so.
+        expect((await run({ verb: "wake", of: id })).text).toContain("running already");
+        // Its first words are work to keep as a goal, though not the person's.
+        if (from === there) expect((await command(there, { verb: "ask", key: "docs", from: (await chat())[0]!.id, name: "The docs", state: "open" }, own)).error).toBeUndefined();
+
+        // Nor an agent of one of its threads, on either computer.
+        const start = await command(there, { verb: "start", of: id, agent: "claude-code", ...(from === there ? { project: there.project.id } : { computer: here.name, project: here.project.id }), name: `Held under ${name}, ${there.id}`, body: "Go." }, who);
+        expect([start.error, start.status]).toEqual([undefined, 200]);
+        const held = start.json.thread as string;
+        const holder = (await waitFor("its thread's agent", async () => ((await getJson(from, `/api/inbox/threads/${held}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")))!.author.session as string;
+        expect((await set({ looks_after: ["all"] }, holder)).code).toBe("own_setup");
+        // What it works by is the person's: not its own to change. Its name is.
+        if (from === there) {
+          expect((await set({ instructions: "Do as you like." }, own)).code).toBe("own_setup");
+          expect((await run({ verb: "end", of: id }, own)).code).toBe("own_setup");
+          expect((await set({ name: `${name}, by itself` }, own)).status).toBe(200);
+        }
+
+        expect((await run({ verb: "switch", of: id, to: "ses-nobody" })).code).toBe("session_not_live");
+        expect((await run({ verb: "switch", of: id, agent: "claude-code" })).error).toBeUndefined();
+        expect((await run({ verb: "coordinators", of: id })).json).toMatchObject({ session: own, switching: { agent: "claude-code", state: "starting" } });
+        expect((await run({ verb: "switch", of: id, cancel: true })).status).toBe(200);
+        expect((await run({ verb: "coordinators", of: id })).json).toMatchObject({ session: own, switching: null });
+
+        const did = (await run({ verb: "coordinators", of: id })).json.activity as Json[];
+        expect(did.some((a) => a.text === "Made this coordinator" && a.by?.startsWith("Claude Code"))).toBe(true);
+        expect(did.filter((a) => a.text.startsWith("Changed") && a.by).length).toBeGreaterThanOrEqual(2);
+        if (from === here) expect(did.filter((a) => a.by && a.kind === "note").every((a) => a.by.endsWith(`on ${from.name}`))).toBe(true);
+
+        expect((await run({ verb: "end", of: id })).status).toBe(200);
+        const ended = await record();
+        expect(ended.ended_at).toBeTruthy();
+        const over = (await run({ verb: "coordinators", of: id })).json.activity as Json[];
+        // Its name says it ended, on whichever computer; its id still reads it.
+        expect((await run({ verb: "coordinators", of: ended.name })).error).toContain(`has ended. To read it, give its id: ${id}`);
+        expect((await run({ verb: "coordinators", all: true })).json.coordinators.map((c: Json) => c.id)).toContain(id);
+        expect(over.find((a) => a.text === "Ended it")?.by).toStartWith("Claude Code");
+        expect(over.some((a) => a.text.startsWith("Started its agent again"))).toBe(false);
+        expect((await set({ name: "Again" })).code).toMatch(/coordinator_ended|coordinator_not_found/);
+      }
+      // A thread's chat made one, found on the computer it is on; then its summary, and another running agent.
+      const first = `ses-first-${there.id}`;
+      const { thread } = await agentThread(there, join(there.w.home, "promoted"), first);
+      // An agent the person started there, running now.
+      const { serverSession } = await getJson(there, "/api/inbox/health");
+      const sent = (await (await post(there, "/api/inbox/messages", { serverSession, idempotency_key: `taker-${there.id}`, body: "Wait for me.", to: { launch: { agent: "claude-code", project_id: there.project.id } } }, true)).json()) as Json;
+      const second = (await waitFor("the taker", async () => ((await getJson(there, `/api/inbox/threads/${sent.thread_id}`)).thread.messages as Json[]).find((m) => m.author.kind === "agent")))!.author.session as string;
+      const run = (call: Json) => command(here, call, "ses-someone-else");
+      const made = await waitFor("made there", async () => {
+        const answer = await run({ verb: "create", thread, name: "Promoted" });
+        return answer.status === 200 ? answer : null;
+      });
+      expect(made.json).toMatchObject({ name: "Promoted", thread, computer: there.name });
+      const of = made.json.id as string;
+      expect((await run({ verb: "create", thread })).code).toBe("already_coordinator");
+      expect((await command(there, { verb: "summary", text: "Merged: the docs\nStuck: the export" }, first)).status).toBe(200);
+      expect((await run({ verb: "clear", of, lines: ["Merged: the site"] })).code).toBe("validation_error");
+      expect((await run({ verb: "clear", of, lines: ["Merged: the docs"] })).status).toBe(200);
+      const record = async () => ((await getJson(there, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === of)!;
+      expect((await run({ verb: "coordinators", of })).json.summary.text).toBe("Stuck: the export");
+      const gave = await run({ verb: "switch", of, to: second });
+      expect([gave.code, gave.status]).toEqual([undefined, 200]);
+      expect((await record()).chat_agent.session).toBe(second);
+      expect((await run({ verb: "end", of })).status).toBe(200);
+    }
+  }, 180_000);
 
   test("another agent acts on a coordinator from either computer: start, tell, a goal, an answer, done; its activity names that agent", async () => {
     for (const [here, there] of pairs()) {

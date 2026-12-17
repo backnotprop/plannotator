@@ -1,4 +1,5 @@
 import { useEffect, useRef } from 'react';
+import { shimmerCopiedElements } from './copyShimmer';
 
 /**
  * Ctrl+C / Cmd+C while a highlight stands in for the person's selection.
@@ -66,16 +67,29 @@ export function writeHighlightCopy(event: ClipboardEvent, text: string): boolean
   return true;
 }
 
-/** While `text` is non-empty, Ctrl+C / Cmd+C copies it (see writeHighlightCopy). */
-export function useHighlightCopy(text: string | null | undefined): void {
+/**
+ * While `text` is non-empty, Ctrl+C / Cmd+C copies it (see writeHighlightCopy).
+ * `getMarks` names the elements that show the highlight: when the copy took
+ * the highlight's words, the copy shimmer plays over them (`utils/copyShimmer`,
+ * a no-op unless the host turned it on).
+ */
+export function useHighlightCopy(text: string | null | undefined, getMarks?: () => readonly Element[] | null | undefined): void {
   const textRef = useRef(text);
   textRef.current = text;
+  const marksRef = useRef(getMarks);
+  marksRef.current = getMarks;
   const active = !!text;
   useEffect(() => {
     if (!active) return;
     const onCopy = (event: ClipboardEvent) => {
       const current = textRef.current;
-      if (current) writeHighlightCopy(event, current);
+      if (current && writeHighlightCopy(event, current) && marksRef.current) {
+        try {
+          shimmerCopiedElements(marksRef.current());
+        } catch {
+          // the light is decoration: the copy already happened
+        }
+      }
     };
     document.addEventListener('copy', onCopy);
     return () => document.removeEventListener('copy', onCopy);
