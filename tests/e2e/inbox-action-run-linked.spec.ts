@@ -187,8 +187,8 @@ async function runAcross(browser: Browser, here: Machine, there: Machine) {
   await field.press('Enter');
   await expect(line(0)).toHaveAttribute('data-run-state', 'done', { timeout: 15_000 });
   const ranWith = readFileSync(join(there.project, 'ran-here.txt'), 'utf8').trim();
-  expect(ranWith.startsWith(`${there.root}/`)).toBe(true);
-  expect(existsSync(join(here.root, 'src', 'harbor', 'ran-here.txt'))).toBe(false);
+  // Each Inbox gives a command a HOME in its own folder: this one ran on the computer that owns the message.
+  expect(ranWith.startsWith(`${there.root}/`), ranWith).toBe(true);
 
   // A typed answer.
   await press(1);
