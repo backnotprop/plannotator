@@ -124,7 +124,8 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     if (script.includes('/reader")"')) return procOf(args[0])?.close?.(), { exitCode: 0, stdout: "" };
     return null;
   };
-  const env = (m: FakeMachine, extra: Record<string, string> = {}) => ({ PATH: options.path ?? process.env.PATH!, HOME: m.home, ...extra });
+  // Without this computer's own git settings: on a Mac they name the Keychain, which git on a machine would then read and write.
+  const env = (m: FakeMachine, extra: Record<string, string> = {}) => ({ PATH: options.path ?? process.env.PATH!, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1", ...extra });
 
   const spawn = (m: FakeMachine, command: string, extra?: Record<string, string>): number => {
     const id = ++proc;
