@@ -223,7 +223,8 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   expect((await on.rows()).filter((row) => row.thread_id === record.id).map((row) => row.later?.state)).toEqual(['waiting']);
   // The row, in harbor, with Claude Code's mark and the task's first words; its line where a preview stands.
   await expect(laterRow(page)).toHaveCount(1);
-  await expect(laterRow(page)).toContainText('Add a retry budget');
+  // Titled as New message named it ("Retry budget"), else by its first words.
+  await expect(laterRow(page)).toContainText('Retry budget');
   await expect(laterRow(page).locator('[data-later-row="waiting"]')).toContainText(/^Sends tomorrow 8:00\sAM$/);
   await page.mouse.move(1250, 990);
   await shot(page, 'N-4-list-waiting-row');
@@ -253,7 +254,6 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   await expect.poll(async () => (await on.later()).find((r) => r.id === record.id)?.state, { timeout: 60_000 }).toBe('sent');
   const sent = (await on.later()).find((r) => r.id === record.id)!.sent as { thread_id: string; message_id: string };
   await expect(page.locator(`section.ib-pane[data-thread-id="${sent.thread_id}"]`)).toBeVisible({ timeout: 30_000 });
-  await expect(laterRow(page)).toHaveCount(0);
   await expect.poll(() => on.fake.starts().length, { timeout: 30_000 }).toBe(1);
   // The agent's first answer, from the session it started.
   const session = on.fake.agents()[0]!.sessionId;
@@ -261,6 +261,7 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   await expect(page.locator(`section.ib-pane[data-thread-id="${sent.thread_id}"]`)).toContainText('per-event try count');
   await page.waitForTimeout(1_500);
   await shot(page, 'N-6-sent-agent-answered');
+  await expect(laterRow(page)).toHaveCount(0);
   // Once: one person message, one start, after the next checks too.
   await page.waitForTimeout(35_000);
   expect(on.fake.starts().length).toBe(1);
