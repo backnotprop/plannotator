@@ -8655,7 +8655,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   const COMMAND_LOGGED = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/(pin|priority|tags|snooze|mark-unread|remove-agent|remove-agent\/undo)$/;
   /** The other changes a command makes that keep no author of their own: an agent's name or face, a project's icon or tags, a tag's rename, delete or restore, a message sent on, an agent's Delete. */
-  const COMMAND_LOGGED_MORE = /^\/api\/inbox\/(?:(agent-faces|artifact-pins|open-in\/file\/attach|combine|tidy|settings\/storage\/old-archived\/delete)|(?:projects|initiatives|messages|launch|scheduled)\/([A-Za-z0-9_-]+)(?:\/(picture|tags|to|delete|stop|restore))?)$/;
+  const COMMAND_LOGGED_MORE = /^\/api\/inbox\/(?:(agent-faces|artifact-pins|open-in\/file\/attach|combine|tidy|settings\/storage\/old-archived\/delete)|(?:projects|initiatives|messages|launch|scheduled|cloud-moves|cloud-agents)\/([A-Za-z0-9_.-]+)(?:\/(picture|tags|to|delete|stop|restore|move|move-cancel|bring-back|test))?)$/;
   const logCommandWrite = (req: Request, body: Record<string, unknown>) => {
     const path = new URL(req.url).pathname;
     const more = req.method === "POST" && body.by ? COMMAND_LOGGED_MORE.exec(path) : null;

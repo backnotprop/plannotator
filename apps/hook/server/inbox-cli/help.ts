@@ -159,6 +159,16 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     undo: "stop has no undo (its next run comes at its time). To delete a restored routine again: the routine tool's delete.",
     now: true,
   },
+  "cloud-agents": {
+    intro: "Agents in the cloud, while the person has cloud agents on (an experimental switch): the paired ones and their Test, and a thread's agent moved to the person's boat account and back.",
+    naming: [
+      "<cloud agent> is its session as list prints it (cloud.…). <thread> is named as in threads; --agent names the session when the thread has more than one.",
+      "Pairing, new pairing codes, keys, the wake address and removing one are the person's, in Settings → Cloud agents: no command does them.",
+    ],
+    shape: "list answers { agents: [{ session, name, host, last_seen_at }] }; test answers { agent, started }; a move answers { thread, session, moved }",
+    undo: "move prints bring-back as its undo; move-cancel and bring-back have none.",
+    now: true,
+  },
   artifacts: {
     intro: "The Artifacts wall: every thread's files, pages and guides, on this computer and on linked ones, and their pins.",
     naming: ["<artifact key> is its key as list prints it. A pin on a linked computer that is asleep waits and goes when it is back.", "Where an artifact is on disk is not shown: plannotator inbox files save <thread> --to <folder> makes a copy."],
