@@ -335,6 +335,7 @@ export function agentAuthor(author: InboxMessageWire["author"], caller: string |
   // Another agent's start or words by command (inbox-agent-command.ts): an agent's of that host, under its host's name,
   // never the person's. The session it names is its own claim, which no connection proved: it never reads as `you`.
   if (author.kind === "person" && note?.agent) return { kind: "agent", name: note.name };
+  if (author.kind === "person" && note?.kind === "made") return { kind: "agent", name: note.name };
   if (author.kind === "person") return { kind: "person" };
   const you = !!caller && author.session === caller;
   return { kind: "agent", name: inboxAgentName(author), ...(you ? { you: true as const } : {}) };
@@ -571,7 +572,7 @@ export function inboxFullReadLines<M extends { viewing?: unknown; sent_from?: un
 export function inboxFullReadAuthor<M extends { author?: unknown; coordinator_note?: unknown }>(message: M): M {
   const author = message.author as { kind?: unknown } | undefined;
   const note = message.coordinator_note as InboxMessageWire["coordinator_note"] | undefined;
-  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan" && !note?.agent)) return message;
+  if (author?.kind !== "person" || (note?.kind !== "assistant" && note?.kind !== "switch" && note?.kind !== "answer" && note?.kind !== "plan" && !note?.agent && note?.kind !== "made")) return message;
   return { ...message, author: agentAuthor(author as InboxMessageWire["author"], null, note) };
 }
 

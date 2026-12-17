@@ -168,8 +168,6 @@ async function world(options: Options = {}) {
     inboxSound: { dialogShownFor: options.version ?? RELEASE },
     inboxListIntro: { shownAt: new Date(Date.now() - days * DAY).toISOString(), version: 2 },
     inboxVoiceIntro: { shownAt: new Date(Date.now() - days * DAY).toISOString() },
-    // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-    favicon: "glass",
     // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
     inboxThemeChooser: { notNeededAt: "2026-10-01T10:00:00.000Z" },
     // Code review's offer (first in the line while `CODE_REVIEW_OFFER_SHOWN`): decided here, so the other dialogs are
@@ -1019,7 +1017,7 @@ describe("the queue with Snooze", () => {
     expect(((await (await picked.post("/api/inbox/list-intro")).json()) as Json).show).toBe(false);
     expect(picked.saved().inboxListIntro.shownAt).toBeUndefined();
     expect(picked.saved().inboxReveals?.lastShownAt).toBeUndefined();
-    // Picked while it waits for its moment: it drops then, as the tab icon dialog does once a favicon is chosen.
+    // Picked while it waits for its moment: it drops then.
     const later = await world({ config: due });
     expect(await later.next()).toBe("list_intro");
     expect((await later.post("/api/inbox/settings", { rows: ["roomy"] })).ok).toBe(true);
@@ -1037,87 +1035,25 @@ describe("the queue with Snooze", () => {
   });
 });
 
-describe("the tab icon dialog (\"Which favicon do you prefer?\", an update-day dialog)", () => {
-  const KEY = "page-key-tab-icon";
-  /** Someone who used an earlier Inbox and never chose a favicon, on the version that ships the dialog. */
-  const unchosen = (over: Options = {}) => world({ ...over, config: { favicon: undefined, ...over.config } });
-
-  test("due for an earlier Inbox's user who never chose a favicon: next, claimed once, the line stamped, no favicon written", async () => {
-    const w = await unchosen();
-    expect(typeof w.saved().inboxReveals.tab_icon.dueAt).toBe("string");
-    expect(await w.next()).toBe("tab_icon");
-    expect((await w.claim("tab_icon", KEY)).show).toBe(true);
-    const config = w.saved();
-    // The claim only stamps it: the dialog's own button saves the favicon, as Settings does.
-    expect(config.favicon).toBeUndefined();
-    expect(config.inboxReveals.tab_icon.shownAt).toBe(config.inboxReveals.lastShownAt);
-    expect(config.inboxReveals.dayShownAt).toBe(config.inboxReveals.lastShownAt);
-    expect(await w.next()).toBeNull();
-    // The same page's retry after a lost answer is shown it again; another tab, window or device never.
-    expect((await w.claim("tab_icon", KEY)).show).toBe(true);
-    expect((await w.claim("tab_icon", "page-key-other")).show).toBe(false);
-    expect((await w.claim("tab_icon")).show).toBe(false);
-    // An update-day dialog has no Not now: the line refuses it and writes nothing.
-    const before = savedBytes(w.dataDir);
-    expect((await w.post("/api/inbox/reveal", { id: "tab_icon", answer: "not_now" })).ok).toBe(false);
-    expect(savedBytes(w.dataDir)).toBe(before);
-  });
-
-  test("a favicon chosen in Settings before its moment: no longer next, and the claim is refused", async () => {
-    const w = await unchosen();
-    expect(await w.next()).toBe("tab_icon");
-    expect((await w.post("/api/inbox/settings", { favicon: "totman" })).ok).toBe(true);
-    // The line moves on to what is behind it (the Board, at day 4).
-    expect(await w.next()).toBe("board");
-    expect((await w.claim("tab_icon", KEY)).show).toBe(false);
+describe("the retired tab icon dialog (one favicon for everybody since 2026-12-16)", () => {
+  test("a release start writes no stamp for it, and one left due by an older release is never next and never shown", async () => {
+    const fresh = await world({ config: { favicon: undefined } });
+    expect(fresh.saved().inboxReveals?.tab_icon).toBeUndefined();
+    const w = await world({ config: { favicon: undefined, inboxReveals: { tab_icon: { dueAt: new Date(Date.now() - DAY).toISOString() } } } });
+    expect(await w.next()).not.toBe("tab_icon");
+    // An older window still claiming it is refused: no dialog.
+    expect((await w.claim("tab_icon", "page-key-tab-icon")).show).not.toBe(true);
     expect(w.saved().inboxReveals.tab_icon.shownAt).toBeUndefined();
-    // Glass chosen counts as chosen too.
-    const glass = await unchosen();
-    expect((await glass.post("/api/inbox/settings", { favicon: "glass" })).ok).toBe(true);
-    expect(await glass.next()).toBe("board");
-  });
-
-  test("a 'classic' left by 0.28.57 (the removed P icon) counts as never chosen: due, and the file keeps it", async () => {
-    const w = await unchosen({ config: { favicon: "classic" as never } });
-    expect(typeof w.saved().inboxReveals.tab_icon.dueAt).toBe("string");
-    expect(await w.next()).toBe("tab_icon");
-    expect(w.saved().favicon).toBe("classic");
-  });
-
-  test("a favicon chosen before the update: nothing written, never asked", async () => {
-    const w = await world({ config: { favicon: "totman" } });
-    expect(w.saved().inboxReveals?.tab_icon).toBeUndefined();
-    expect(await w.next()).toBe("board");
-    expect((await w.claim("tab_icon", KEY)).show).toBe(false);
-  });
-
-  test("a fresh install is marked at its first start and never asked, also once it has been used", async () => {
-    const w = await world({ fresh: true, config: { favicon: undefined } });
-    const mark = w.saved().inboxReveals.tab_icon;
-    expect(mark.dueAt).toBeUndefined();
-    expect(typeof mark.freshAt).toBe("string");
-    expect(await w.next()).toBeNull();
-    expect((await w.claim("tab_icon", KEY)).show).toBe(false);
-  });
-
-  test("a dev build decides nothing; the owner's phone claims", async () => {
-    const dev = await unchosen({ version: "dev" });
-    expect(dev.saved().inboxReveals?.tab_icon).toBeUndefined();
-    const w = await unchosen({ tailnet: "owner" });
-    expect(w.saved().inboxReveals.tab_icon.shownAt).toBeUndefined();
-    const ownerSettings = (await (await w.viaTailnet(OWNER, "/api/inbox/settings?store=0")).json()) as Json;
-    expect(ownerSettings.reveal.next).toBe("tab_icon");
-    expect(((await (await w.viaTailnet(OWNER, "/api/inbox/reveal", { id: "tab_icon" })).json()) as Json).show).toBe(true);
   });
 });
 
-describe("the \"themes\" dialog (approval inbox-theme-chooser): after the tab icon dialog, only on the default theme", () => {
+describe("the \"themes\" dialog (approval inbox-theme-chooser): first of the same-day group, only on the default theme", () => {
   const KEY = "page-key-themes";
   /** Someone still on the default theme, on the version that ships the dialog (the world's own mark taken away). */
   const onDefault = (over: Options = {}) => world({ ...over, config: { inboxThemeChooser: undefined, ...over.config } });
 
-  test("the tab icon dialog done: due at the first start, next ahead of the offers, claimed once, the theme untouched", async () => {
-    // A favicon was chosen (the world's own), and the Board is due too (day 4): this one is ahead of it.
+  test("due at the first start, next ahead of the offers, claimed once, the theme untouched", async () => {
+    // The Board is due too (day 4): this one is ahead of it.
     const w = await onDefault();
     expect(typeof w.saved().inboxThemeChooser.dueAt).toBe("string");
     expect(w.saved().inboxThemeChooser.notNeededAt).toBeUndefined();
@@ -1137,34 +1073,14 @@ describe("the \"themes\" dialog (approval inbox-theme-chooser): after the tab ic
     expect((await w.post("/api/inbox/reveal", { id: "theme_chooser", answer: "not_now" })).ok).toBe(false);
   });
 
-  test("never while the tab icon dialog is still due (the owner: \"The favicon one should come first\"), not even once that one has waited out its patience", async () => {
-    const w = await onDefault({ config: { favicon: undefined } });
-    expect(typeof w.saved().inboxThemeChooser.dueAt).toBe("string");
-    expect(await w.next()).toBe("tab_icon");
-    expect((await w.claim("theme_chooser", KEY)).show).toBe(false);
-    expect(w.saved().inboxReveals.theme_chooser).toBeUndefined();
-    // The tab icon dialog shows: the gap starts, so the themes dialog is not offered on its heels.
-    expect((await w.claim("tab_icon", "page-key-tab-icon")).show).toBe(true);
-    expect(await w.next()).toBeNull();
-    expect((await w.claim("theme_chooser", KEY)).show).toBe(false);
-
-    // A tab icon dialog that never found its moment in 3 days lets the offers pass it, but never this one.
-    const stuck = await onDefault({ config: { favicon: undefined, inboxReveals: { tab_icon: { dueAt: new Date(Date.now() - 4 * DAY).toISOString() }, waitingSince: { tab_icon: new Date(Date.now() - 3 * DAY).toISOString() } } } });
-    expect(await stuck.next()).not.toBe("theme_chooser");
-    expect((await stuck.claim("theme_chooser", KEY)).show).toBe(false);
-    // A favicon chosen in Settings: the tab icon dialog is settled, and this one is next.
-    expect((await stuck.post("/api/inbox/settings", { favicon: "glass" })).ok).toBe(true);
-    expect(await stuck.next()).toBe("theme_chooser");
-  });
-
-  test("the line's gap after the tab icon dialog showed (40 minutes, the line's own; the owner: \"like thirty minutes after\"): then next, and claimed", async () => {
+  test("the line's gap after the dialog before it showed (40 minutes, the line's own; the owner: \"like thirty minutes after\"): then next, and claimed", async () => {
     const shown = new Date(Date.now() - 40 * 60_000 - 1_000).toISOString();
-    const w = await onDefault({ config: { favicon: undefined, inboxReveals: { lastShownAt: shown, dayShownAt: shown, tab_icon: { dueAt: new Date(Date.now() - DAY).toISOString(), shownAt: shown } } } });
+    const w = await onDefault({ config: { inboxReveals: { lastShownAt: shown, dayShownAt: shown } } });
     expect(await w.next()).toBe("theme_chooser");
     expect((await w.claim("theme_chooser", KEY)).show).toBe(true);
     // A minute short of it: not yet, and the page is told when to ask again.
     const early = new Date(Date.now() - 39 * 60_000).toISOString();
-    const soon = await onDefault({ config: { favicon: undefined, inboxReveals: { lastShownAt: early, dayShownAt: early, tab_icon: { dueAt: new Date(Date.now() - DAY).toISOString(), shownAt: early } } } });
+    const soon = await onDefault({ config: { inboxReveals: { lastShownAt: early, dayShownAt: early } } });
     const settings = await soon.settings();
     expect(settings.reveal.next).toBeNull();
     expect(settings.reveal.again_in).toBeGreaterThan(0);

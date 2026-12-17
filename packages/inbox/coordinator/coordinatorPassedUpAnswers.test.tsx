@@ -152,7 +152,7 @@ async function world(workers: number, options: { readMs?: (index: number) => num
   const card = (i: number, n = 0) => document.querySelector<HTMLElement>(`[data-co-passed-up-question="${idOf(i, n)}"]`);
   const choice = (i: number, option: number, n = 0) => card(i, n)?.querySelectorAll<HTMLInputElement>('input[data-question-control]')[option] ?? null;
   /** The first worker's agent asks to run a command. */
-  const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: ':::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
+  const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: '```\necho inside-the-script\ngit push origin main\n```\n\nPurpose: Publish the build\n\n:::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
   return {
     store, asked, chat, replies, refuse, held, before, open, card, choice, prompt,
     /** A question of the first worker's that the coordinator did not bring up. */
@@ -277,13 +277,20 @@ test.skipIf(!hasDom)('a question the coordinator did not bring up is not counted
   const card = () => document.querySelector<HTMLElement>(`[data-co-passed-up^="${prompt.id}/"]`);
   await until(() => w.count() === 'Only questions, 2 open' && card()?.querySelector('[data-perm="once"]'));
   expect(w.count()).toBe('Only questions, 2 open');
+  expect(card()!.textContent).toContain('Publish the build');
+  expect(card()!.textContent).toMatch(/push/i);
+  expect(card()!.textContent).not.toContain('git push origin main');
+  expect(card()!.textContent).toContain('inside-the-script');
   // Its answers arm a moment after it appears (PermissionCard).
   await until(() => card()!.querySelector('[data-perm-armed]'));
   await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());
   await until(() => w.store.questionsOf(prompt.id)[0]!.state === 'sent' && w.count() === 'Only questions, 1 open' && card()?.dataset.coPassedUpState === 'folded');
   expect(w.store.questionsOf(prompt.id)[0]).toMatchObject({ state: 'sent', answer: { selected: ['Allow once'] } });
   expect(w.count()).toBe('Only questions, 1 open');
-  expect(card()!.textContent).toContain('Allow once');
+  expect(card()!.textContent).toMatch(/you approved/i);
+  expect(card()!.textContent).toContain('inside-the-script');
+  await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm-record] button')!.click());
+  expect(card()!.textContent).toContain('git push origin main');
 });
 
 test.skipIf(!hasDom)('a confirmed answer removes the card Send even while the worker thread is still loading', async () => {

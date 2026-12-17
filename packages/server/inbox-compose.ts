@@ -56,6 +56,7 @@ import {
   sweepInboxUploads,
 } from "@plannotator/shared/inbox/uploads";
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
+import { COORDINATOR_NO_GOAL } from "@plannotator/shared/inbox/coordinator";
 import { coordinatorWelcomeOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxLaunch } from "./inbox-launch";
 import { agentCommandNote, agentCommandReplay, agentCommandSend, checkSenderKnown } from "./inbox-agent-command";
@@ -121,7 +122,7 @@ export function createInboxCompose(options: {
   coordinatorWorkers?: () => ReadonlySet<string>;
   coordinator?: {
     on: () => boolean;
-    make: (body: Record<string, unknown>, projects: readonly string[]) => InboxCoordinator;
+    make: (body: Record<string, unknown>, projects: readonly string[], by?: string | null) => InboxCoordinator;
     byChat: (thread: string) => InboxCoordinator | undefined;
   };
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
@@ -212,18 +213,21 @@ export function createInboxCompose(options: {
   const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null): Promise<Response> => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
-    // Only the window route passes a sent callback. An internal or agent start never promotes a thread.
+    // Only the window route and `startCoordinator` pass a sent callback. A coordinator's own start never promotes a thread.
     const setup = sent && body.coordinator !== undefined ? body.coordinator as Record<string, unknown> : undefined;
     const coordinator = setup !== undefined ? options.coordinator : undefined;
     if (setup !== undefined) {
       if (!coordinator?.on()) throw new InboxError("validation_error", "Coordinator is off.");
-      const welcome = coordinatorWelcomeOf(setup?.welcome);
+      const welcome = coordinatorWelcomeOf(setup?.welcome ?? {});
       if (isFieldRefusal(welcome)) throw new InboxError("validation_error", welcome.message, { field: welcome.field });
       if (setup.looks_after !== undefined && setup.looks_after !== "all" && setup.looks_after !== "ticked")
         throw new InboxError("validation_error", "Choose all projects or the ticked projects.", { field: "looks_after" });
       const linked = settingsPatchOf(setup.linked === undefined ? {} : { linked: setup.linked });
       if (isFieldRefusal(linked)) throw new InboxError("validation_error", linked.message, { field: linked.field });
     }
+    // New coordinator with nothing written: it starts and waits for its goal. None of it is the person's words.
+    const noGoal = !!setup && typeof body.body === "string" && body.body.trim() === "" && !(Array.isArray(body.uploads) && body.uploads.length > 0);
+    if (noGoal) body = { ...body, body: COORDINATOR_NO_GOAL, ...(body.thread_name ? {} : { thread_name: "Coordinator", thread_name_auto: true, thread_name_numbered: true }) };
     // A replayed Send answers the thread it wrote, whatever the session's state now.
     const replay = store.personThreadByKey(key);
     if (replay) {
@@ -256,7 +260,8 @@ export function createInboxCompose(options: {
           resolveProject: options.resolveProject,
           from,
           // A coordinator's start is not the person's pick in New message: their saved model and effort stay.
-          ...(coordinatorNote ? { keepLastChoice: true } : {}),
+          // On boat it works on a branch of its own: a coordinator runs several in one repository.
+          ...(coordinatorNote ? { keepLastChoice: true, ownBranch: true, ...(typeof body.start_at === "string" ? { startAt: body.start_at.trim() } : {}) } : {}),
         })
       : null;
     // An own start's agent: its session comes with its pairing, made only after every check below.
@@ -326,6 +331,7 @@ export function createInboxCompose(options: {
         decision_ask: body.decision_ask === true,
         // Settings -> Rows' ask box: the agent also receives how to change the rows (INBOX_ROWS_ASK_BLOCK).
         rows_ask: body.rows_ask === true,
+        ...(noGoal ? { own_words: "" } : {}),
         // New message's other agents (Swarm): one thread, each agent handed it with its own delivery.
         ...(picks.length > 0 ? { tags: picks } : {}),
         ...(prepared ? { launch: prepared.launch } : {}),
@@ -355,7 +361,7 @@ export function createInboxCompose(options: {
       // the goal is already sent. Open the ordinary thread and explain the refusal without sending twice.
       if (coordinator && setup) {
         try {
-          made = coordinator.make({ thread_id: result.message.thread_id, looks_after: setup.looks_after, linked: setup.linked, welcome: setup.welcome }, [...new Set(projects)]);
+          made = coordinator.make({ thread_id: result.message.thread_id, looks_after: setup.looks_after, linked: setup.linked, welcome: setup.welcome }, [...new Set(projects)], coordinatorNote?.kind === "made" ? coordinatorNote.name : null);
         } catch (error) {
           coordinatorError = error instanceof Error ? error.message : "Could not make this chat a coordinator.";
         }
@@ -398,8 +404,8 @@ export function createInboxCompose(options: {
   };
 
   /** A launched thread's Send answer: `launch: { id, state }` (the run line says the rest). */
-  const launchAnswer = (message: { launch?: { id: string; error?: unknown } }) =>
-    message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting" } } : {};
+  const launchAnswer = (message: { launch?: { id: string; error?: unknown; boat_branch?: string; boat_from?: { says: string } } }) =>
+    message.launch ? { launch: { id: message.launch.id, state: message.launch.error ? "failed" : "starting", ...(message.launch.boat_branch ? { branch: message.launch.boat_branch } : {}), ...(message.launch.boat_from ? { starts_from: message.launch.boat_from.says } : {}) } } : {};
 
   /** "Send to another session": a message no session took yet, to a live session of its thread's project. */
   const readdress = (messageId: string, body: Record<string, unknown>): Response => {
@@ -596,7 +602,7 @@ export function createInboxCompose(options: {
    * A coordinator's `start` (inbox-coordinator-run.ts): New message's own Send with a new session in To, from this
    * computer, marked as the coordinator's. Answers what the Send answers.
    */
-  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>, from: InboxLaunchFrom | null = null) => (await startThread(body, from, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string } }>;
+  const startForCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>, from: InboxLaunchFrom | null = null) => (await startThread(body, from, undefined, null, note)).json() as Promise<{ thread_id: string; project?: { name: string }; replayed: boolean; launch?: { state: string; branch?: string } }>;
 
   /**
    * The Inbox assistant's placing (inbox-assistant-router.ts): New message's own Send from this computer, the person's
@@ -604,5 +610,8 @@ export function createInboxCompose(options: {
    */
   const startRouted = async (body: Record<string, unknown>, routed: NonNullable<InboxMessage["routed_by"]>) => (await startThread(body, null, undefined, null, null, routed)).json() as Promise<{ thread_id: string; replayed: boolean }>;
 
-  return { route, sweep, sessionsModel, startForCoordinator, startRouted };
+  /** A coordinator another agent makes for the person (inbox-coordinator-manage.ts): New coordinator's own Send, its first words marked as that agent's. */
+  const startCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => (await startThread(body, null, () => {}, null, note)).json() as Promise<{ thread_id: string; coordinator?: InboxCoordinator; coordinator_error?: string }>;
+
+  return { route, sweep, sessionsModel, startForCoordinator, startRouted, startCoordinator };
 }

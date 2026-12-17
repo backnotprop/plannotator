@@ -28,6 +28,10 @@ test("first stable tag, next release, and missing merge come from local history"
   const pulls = [1, 2, 3].map(number => ({ state: "merged", number, repo: "backnotprop/plannotator", host: "github.com" } as InboxThreadPullWire));
   await goalReleases(cwd, pulls);
   expect(pulls.map(p => p.release)).toEqual(["v1.9.0", "next", undefined]);
+  // Out of time, what is left is unknown, never guessed.
+  const late = [1, 2].map(number => ({ state: "merged", number, repo: "backnotprop/plannotator", host: "github.com" } as InboxThreadPullWire));
+  await goalReleases(cwd, late, 0);
+  expect(late.map(p => p.release)).toEqual([undefined, undefined]);
   // A goal's read: the release, or when the merge in no release yet was made; null when the checkout cannot say.
   const merged = Number(git("log", "-1", "--format=%ct").toString().trim()) * 1000;
   expect(await goalReleaseOf(cwd, 1)).toEqual({ release: "v1.9.0" });
