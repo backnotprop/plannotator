@@ -168,6 +168,7 @@ for (const [width, height] of [[1900, 1000], [390, 844]] as const) {
         const box = page.locator('dialog.ib-dm .ib-dm-draw');
         const drawing = await box.locator('[data-diagram-inline]').boundingBox();
         expect(drawing!.height).toBeGreaterThan(400);
+        await page.screenshot({ path: join(repo, '.local/card-shots', `tall-closed-${width}.png`) });
         await page.locator('dialog.ib-dm [data-decision-prose]').getByRole('button', { name: 'Show all' }).click({ timeout: 10_000 });
         await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(400);
       }
