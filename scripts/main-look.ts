@@ -308,6 +308,13 @@ export async function comment(api: Api, fails: { r: Result; c: Commit }[], passe
 async function look(args: string[]) {
   const t0 = Date.now();
   const deadline = t0 + CONFIG.budgetS * 1000;
+  // Whatever hangs, the look ends itself 2 minutes past its budget, well inside the job's 10, and says so (no verdict: the range stays).
+  setTimeout(() => {
+    const msg = `The look stopped itself ${CONFIG.budgetS + 120} s in: something hung (a test or a git read). No verdict; the next look covers this range again.`;
+    console.log(msg);
+    if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `${msg}\n`);
+    process.exit(0);
+  }, (CONFIG.budgetS + 120) * 1000).unref();
   const opt = (n: string) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
   const env = process.env;
   const onMain = env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_REF === 'refs/heads/main' && !opt('--base');
