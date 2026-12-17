@@ -34,7 +34,7 @@ const JOIN_GHOST_CHARS = 400;
 
 /** Every line an agent reads from `plannotator inbox swarm` (DRAFT, awaiting the owner). */
 export const SWARM_WORDS = {
-  off: "Swarm is off in this Inbox (experimental: PLANNOTATOR_EXPERIMENTAL=swarm).",
+  off: "Swarm is off in this Inbox. The person turns it on in Settings → Capabilities, or asks you to run: plannotator inbox capability swarm on",
   notSwarm: (thread: string) => `Thread ${thread} is not a swarm. The person starts a swarm from New message.`,
   turnedOff: (thread: string) => `The person turned off the swarm of thread ${thread}.`,
   notJoined: "You have not joined a swarm. Join first: plannotator inbox swarm join <thread>.",
