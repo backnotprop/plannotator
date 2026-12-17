@@ -5782,6 +5782,19 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-looks.ts"
     },
+    "InboxLookSeen": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-looks.ts"
+    },
     "InboxLooked": {
       "type": "object",
       "properties": {
@@ -5921,6 +5934,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/InboxLooked"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "look_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxLookSeen"
             },
             {
               "type": "null"
