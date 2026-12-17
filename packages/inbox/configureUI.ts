@@ -3,12 +3,14 @@
  * first render. Imported by App.tsx for this alone.
  */
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
+import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 import { profileLinkCardProvider } from '@plannotator/ui/utils/profileLinkCards';
 import { registerRefCardProvider } from '@plannotator/ui/utils/refCardProviders';
 import { setExcalidrawDrawing } from '@plannotator/ui/utils/excalidraw';
 import { xProfileCardProvider } from '@plannotator/ui/utils/xProfileCards';
 import type { SkillCatalogEntry } from '@plannotator/ui/utils/skillReferences';
 import { inboxApi, REF_CARD_READ_MS, signalWithin } from './api';
+import { withProjectSkills } from './data/skillScope';
 import { createInboxCodeHighlightWorker } from './codeHighlightWorker';
 import { inboxImageSrcResolver } from './images';
 import { inboxUrl } from './inboxUrl';
@@ -45,6 +47,8 @@ configurePlannotatorUI({
   pageMarks: true,
   // The selection toolbar's Copy copies rich text, in messages and attached files (#1972).
   richCopy: true,
+  // Copying selected text plays a light across its highlight once (utils/copyShimmer).
+  copyShimmer: true,
   // The comment box is the small card by the words (approval "inbox-comment-box", round 3; apps/inbox/index.css
   // imports its sheet). Docked, it spans the pane the words are in and never covers the pane's reply bar or box.
   commentCard: { pane: '.ib-fullview, [data-attachment-pane], section.ib-pane', foot: '.ib-pfoot, .ib-fcomp, [data-file-foot]' },
@@ -75,10 +79,11 @@ configurePlannotatorUI({
   codeHighlightWorker: createInboxCodeHighlightWorker(() => import('./codeHighlight.worker?worker&inline').then((module) => new module.default())),
   webmcp: { enabled: false, namePrefix: 'plannotator.' },
   // The `/` and `$` skill picker (composers and comments on attached files)
-  // lists this computer's global skills (approval "inbox-skill-references").
+  // lists this computer's global skills (approval "inbox-skill-references"),
+  // then the skills in the open thread's project folder (data/skillScope.ts).
   skillCatalogTransport: async () => {
     const { skills } = await inboxApi.skills();
-    return Array.isArray(skills) ? (skills as SkillCatalogEntry[]) : [];
+    return withProjectSkills(Array.isArray(skills) ? (skills as SkillCatalogEntry[]) : []);
   },
   // A Send composes ONE skills block for the whole message (skills.ts), so a
   // comment's `$name` stays plain text in the attachments' feedback.
@@ -91,6 +96,9 @@ configurePlannotatorUI({
     },
   },
 });
+
+// The copy shimmer follows Settings → Appearance → Copy shimmer (the same cookie plan review's Display sets).
+followCopyShimmerSetting();
 
 // Hover cards for Linear issue links, and bare identifiers of the workspace's teams as links (linearCards.tsx).
 if (typeof window !== 'undefined') installLinearCards();

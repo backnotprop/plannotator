@@ -1,6 +1,6 @@
 /**
  * The pin on a pinned thread's list row always sits on the row's right, beside the open counts (the action pill,
- * `?N`) and the count in words ("Read"), before them (the owner, 2026-10-31: "They should just always be to the
+ * `?N`) and the count in words ("Draft"), before them (the owner, 2026-10-31: "They should just always be to the
  * right. Just like the questions, just like the action items."). Before, the pin followed the grey preview: right
  * after a short last line ("/sharpen 📌"), and at the right edge only when a long one was cut. Proved in a real
  * Chromium against the compiled binary under a temp HOME and PLANNOTATOR_DATA_DIR; agents write through
@@ -347,13 +347,14 @@ async function everyLook(context: BrowserContext, page: Page, shape: Shape, stat
     // The rows are in the state this pass names (the Sent row is never bold).
     for (const r of rows) if (r.id !== pins.sent) expect(r.unread, `${label}: ${nameOf(r.id)}`).toBe(state === 'unread');
     expectPinsRight(rows, shape, label);
-    // Only the phone row with nothing else for line 3 (unread, the unnamed row: no preview, no count) has its pin on
-    // line 1; read, "Read" gives it a line 3.
+    // Only a phone row with nothing else for line 3 has its pin on line 1: the unnamed row (no preview, no count) and,
+    // read, a row with no preview at all (Quiet draws no count, and no words since 2026-12-16).
     const bare = rows.find((r) => r.id === pins.bare)!;
-    if (shape === 'phone') expect(bare.line, `${label}: the bare row's pin line`).toBe(state === 'unread' ? 'ib-m1' : 'ib-m3');
+    if (shape === 'phone') expect(bare.line, `${label}: the bare row's pin line`).toBe('ib-m1');
+    const lineOne = (r: PinGeometry) => r.id === pins.bare || (shape === 'phone' && state === 'read' && r.previewRight === null);
     // Beside a thread the bare row (no preview) is two lines, its pin at the end of the title's line; compact rows keep line 3.
     if (shape === 'narrow') expect(bare.twoLines, `${label}: the bare row two lines`).toBe(!cookies.includes('compact'));
-    for (const r of rows) if (r.id !== pins.bare) expect(r.line, `${label}: ${nameOf(r.id)}: only the bare row keeps its pin on line 1`).not.toBe('ib-m1');
+    for (const r of rows) if (!lineOne(r)) expect(r.line, `${label}: ${nameOf(r.id)}: only a row with nothing for line 3 keeps its pin on line 1`).not.toBe('ib-m1');
     if (wideShape(shape)) {
       const cq = await expectWideGrid(page, label);
       // Wider counts than 84 px (the 99+ pair unread; docs-site's 12 + 12 in the whole list) widen the column for
@@ -481,7 +482,7 @@ test('a pinned wide list whose counts fit keeps the 84 px counts column, the pin
   }
 });
 
-test('read pinned rows ("Read" in the slot): the pin still before it, at one x', async ({ browser }) => {
+test('read pinned rows (no words in the slot): the pin still at one x', async ({ browser }) => {
   for (const id of Object.values(pins)) if (id !== pins.sent) await post(`/api/inbox/threads/${id}/read`, {});
   await eachShape(browser, 'read');
 });

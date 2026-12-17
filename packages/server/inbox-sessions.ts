@@ -431,15 +431,28 @@ export function cleanInboxSessionLabel(value: unknown): string | null {
 }
 
 /**
- * A label that reads as the person: "You", ignoring case, spacing and zero-width characters. A label is display
+ * A label that reads as the person ("You", "The person"), ignoring case, spacing, punctuation, zero-width characters,
+ * full-width forms, accents and look-alike letters of other scripts. A label is display
  * only, but a message's author shows it where the person's own messages say "You", and Claude Code's comes from
  * the session's transcript, which its own model can append to. An agent's name stays allowed (a session named "Pi"
  * or "Codex" is a real name); the agent's mark beside the name, and "Claude Code · Review" where two sessions share
  * a label, tell those apart.
  */
 export function readsAsYou(label: string): boolean {
-  return label.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, "").toLowerCase() === "you";
+  const plain = label
+    .normalize("NFKC")
+    .replace(/[\s\p{Default_Ignorable_Code_Point}\p{P}\p{S}]+/gu, "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/./gu, (c) => LOOK_ALIKE[c] ?? c);
+  return PERSON_WORDS.has(plain);
 }
+
+/** Letters of other scripts drawn like the Latin ones of "you" and "person". */
+const LOOK_ALIKE: Readonly<Record<string, string>> = { "у": "y", "ү": "y", "ʏ": "y", "γ": "y", "о": "o", "ο": "o", "ᴏ": "o", "օ": "o", "υ": "u", "ս": "u", "ᴜ": "u", "р": "p", "ρ": "p", "е": "e", "ε": "e", "ѕ": "s", "п": "n" };
+/** What the window calls the person, and the words that would read as them: "You", "The person". */
+const PERSON_WORDS: ReadonlySet<string> = new Set(["you", "yourself", "theperson", "person", "me"]);
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const finiteMs = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
@@ -936,15 +949,16 @@ export function createInboxLiveSessions(options: {
    * A session the Inbox wakes itself (Codex) called an Inbox tool: it is live
    * (New message, compose and tags offer it), in the project its
    * `project_path` names. Never over a session whose connection polls. `place`: where it lives (an agy CLI
-   * hand-over's Rex pane); absent leaves what was said before.
+   * hand-over's Rex pane); absent leaves what was said before. `at`: listed as last heard then (a Codex thread a
+   * reply reaches, listed at start: inbox-codex-reachable.ts), and only when it is not listed yet.
    */
-  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxSessionPlace | null } = {}): Promise<void> => {
+  const seenWakeOnly = async (session: string, host: string, projectPath: unknown, said: { place?: InboxSessionPlace | null; at?: number } = {}): Promise<void> => {
     if (!session) return;
     const resolved = await rootOf(projectPath);
     const root = resolved?.root ?? null;
-    const at = now();
+    const at = Math.min(now(), said.at ?? Infinity);
     const known = sessions.get(session);
-    if (known && known.wakeOnly === undefined) return;
+    if (known && (known.wakeOnly === undefined || said.at !== undefined)) return;
     const entry: SeenSession = known ?? {
       host,
       root,
@@ -1748,7 +1762,10 @@ export function createInboxLiveSessions(options: {
    * Send now: the person's reply or message, delivered at once by its
    * session's connection (into the running turn when one runs). Refused when
    * that session's connection does not poll now or cannot deliver into a
-   * running turn (`send_now_unavailable`), or once delivered.
+   * running turn (`send_now_unavailable`). Once delivered it answers the
+   * message as it is: the press asked for what already happened (a window
+   * that had not seen the delivery yet, or a linked machine's outbox sending
+   * it again after the first answer was lost), so it is no failure.
    */
   const sendNow = (messageId: string, session: string | null = null) => {
     const message = store.message(messageId);
@@ -1756,8 +1773,7 @@ export function createInboxLiveSessions(options: {
     // A tagged session's own line (approval "inbox-tag-agents"): its own Send now.
     const tag = session && !store.isOwner(message, session) ? (message.tags?.find((t) => t.session === session) ?? null) : null;
     if (session && !tag && !store.isOwner(message, session)) throw new InboxError("not_addressed", "That session is not one this message goes to.");
-    const delivery = tag ? tag.delivery : message.delivery;
-    if (delivery) throw new InboxError("already_delivered", "That session already took this.", { delivery });
+    if (tag ? tag.delivery : message.delivery) return message;
     const recipient = tag ? { host: tag.host, session: tag.session } : store.recipientOf(message);
     if (!recipient) throw new InboxError("not_addressed", "Only your reply or message to an agent session can be sent now.");
     const connection = connectionOf(recipient.session);
