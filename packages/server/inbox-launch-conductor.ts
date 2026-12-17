@@ -46,7 +46,7 @@ import { writeAgentFileAtomic } from "./agent-files";
 import { conductorLeft, type ConductorLeft } from "./inbox-conductor-left";
 import { ConductorNoAnswer, ConductorRefused, conductorMessageId, type ConductorApi, type ConductorMessage, type ConductorSessionStatus, type ConductorWorkspace } from "./inbox-conductor-api";
 import { readConductorEntry } from "./inbox-conductor-transcript";
-import { stayedWords, type LocalChanges } from "./inbox-launch-boat-work";
+import { largeWords, stayedWords, type LocalChanges } from "./inbox-launch-boat-work";
 import { launchTurnErrorNote, writeLaunchNote, type LaunchHost, type LaunchHostContext, type LaunchHostDelivery, type LaunchHostResult, type LaunchLive, type LaunchPermissionContext, type LaunchTurnError, type LaunchTurnText } from "./inbox-launch-host";
 
 const FILE = "conductor.json";
@@ -651,7 +651,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         const [projects, account] = await Promise.all([api.projects().catch(() => []), api.me().then((who) => who.userId, () => undefined)]);
         if (account) kept.account = account;
         const project = projects.find((p) => conductorRemoteKey(p.gitRemote) === key);
-        const local = await options.changes?.(launch.folder).catch((error: unknown) => (ctx.startLog(launch.id, `Conductor: the changes here could not be read: ${error instanceof Error ? error.message : String(error)}`), { branch: null, patch: null, files: 0, stayed: [], unknown: true as const }));
+        const local = await options.changes?.(launch.folder).catch((error: unknown) => (ctx.startLog(launch.id, `Conductor: the changes here could not be read: ${error instanceof Error ? error.message : String(error)}`), { branch: null, patch: null, files: 0, stayed: [], unknown: true } as LocalChanges));
         const body: Record<string, unknown> = {
           ...(local?.branch ? { branch: local.branch } : {}),
           ...(project ? { projectId: project.id } : { repositoryUrl: `https://${key}` }),
@@ -723,6 +723,7 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
         if (missed.length) note("files", missedWords(missed));
         if (local?.unknown) note("unknown", "This computer doesn't know what GitHub has of this folder, so changes you have only here did not go along. Conductor works from what is on GitHub: push them, then tell it to pull.");
         if (local?.stayed.length) note("stayed", stayedWords(local.stayed, "here"));
+        if (local?.large?.size) note("large", largeWords(local.large, ""));
         if (wentNot) say(launch.id, made.sessionId, started, `Your changes here that aren't on GitHub yet could not be sent to Conductor (${local!.files} ${local!.files === 1 ? "file" : "files"}). It works without them. Push them, then tell it to pull.`, `conductor-changes-${launch.id}`);
         if (deleted(launch.id)) return gone();
         return { ok: true as const, session: made.sessionId, ref: made.sessionId };
