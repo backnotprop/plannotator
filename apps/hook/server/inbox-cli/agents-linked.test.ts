@@ -174,6 +174,17 @@ describe("agents by command, on two linked computers", () => {
     expect((await viaCommand(`/api/inbox/launch/${own.launchId}/trust`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBe(403);
     expect((await viaCommand(`/api/inbox/m/${B}/launch/launch_far/trust`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBeGreaterThanOrEqual(400);
 
+    // The person's Delete in A's window for B's agent at work comes through B's door as the person's and goes; an
+    // agent's command or a bare call through the same door deletes nothing there.
+    const farBusy = await launched(b, "far-busy");
+    const farDelete = `/api/inbox/m/${B}/launch/${farBusy.launchId}/delete`;
+    expect((await viaCommand(farDelete, { method: "POST", body: JSON.stringify({ by: ME, idempotency_key: "far-delete-by-codex" }) })).status).toBeGreaterThanOrEqual(400);
+    expect((await fetch(url(a, farDelete), { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status).toBeGreaterThanOrEqual(400);
+    expect(farBusy.rootOf().launch?.deleted_at ?? null).toBeNull();
+    const pressed = await windowPost(a, farDelete, {});
+    expect([pressed.status, await pressed.text()]).toEqual([200, expect.stringContaining('"ok":true')]);
+    await waitFor("deleted on B", () => !!farBusy.rootOf().launch?.deleted_at, 20_000);
+
     // B away: a stop for its agent is refused now, and nothing waits in A's outbox to stop it later.
     const later = await launched(b, "later");
     await waitFor("listed on A with its Stop", async () => ((await command(a, ["list", "--all"])).json?.agents as Json[] | undefined)?.find((x) => x.id === later.launchId)?.can?.includes("stop") === true, 30_000);
