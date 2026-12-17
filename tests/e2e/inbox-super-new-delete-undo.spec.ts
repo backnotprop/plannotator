@@ -122,3 +122,14 @@ test('New super thread from GitHub, its thread arrives, Delete, and Undo brings 
   await expect(page.getByText(TITLE).first()).toBeVisible();
   expect(errors).toEqual([]);
 });
+
+test("This computer's app search with no Composio key asks for the key in place", async ({ page }) => {
+  await page.goto(url);
+  await openGroup(page);
+  await page.locator('[data-super-add]').first().click();
+  await page.locator('[data-super-source="local"]').click();
+  await page.locator('[data-super-add-app]').click();
+  await expect(page.locator('[data-super-app-needs-key]')).toBeVisible();
+  await expect(page.locator('[data-super-key-input]')).toBeFocused();
+  await expect(page.getByText('No app by that name.')).toHaveCount(0);
+});
