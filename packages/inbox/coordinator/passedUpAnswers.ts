@@ -5,12 +5,13 @@
  * only while its save is on its way, and after it until the record read back is at least that new.
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import type { InboxQuestion } from '@plannotator/core/inbox-types';
 import { questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { InboxApiError, inboxApi } from '../api';
 import { useInboxQueryClient } from '../data/client';
-import { keepSavedQuestions, usePickSave } from '../data/actions/picks';
+import { keepSavedQuestions, skipCloses, unskipAnswer, usePickSave } from '../data/actions/picks';
 import { putThread, readThread } from '../data/queries/thread';
 import { farMachine, heldSendLine, outboxNotApplied } from '../decisions/farThread';
 import { createDecisionSaves } from '../decisions/saves';
@@ -43,8 +44,10 @@ export interface PassedUpAnswers {
   /** What the card shows picked: the pick here not read back yet, else `held` (its thread's copy). */
   answerOf: (id: string, held: InboxQuestion) => QuestionAnswer | null;
   change: (q: InboxQuestion, answer: QuestionAnswer | null) => void;
-  /** Undo of a Skip: the question is open again. */
+  /** Undo of a Skip on its folded line: the question is open again, with the note the skip carried. */
   reopen: (q: InboxQuestion) => void;
+  /** Skipped on its card here: the card stays, for a note or its Send, until its agent is told. */
+  stays: (id: string) => boolean;
   /** A change of it is on its way: the card's own copy is the newest there is. */
   saving: (id: string) => boolean;
   /** What its card says instead of where it goes: it waits for a linked computer, or never applied there. */
@@ -110,8 +113,11 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
   /** The newest revision this window saw of each question it changed, from the card's own copy or a save. */
   const known = useRef(new Map<string, number>());
   const numbers = useRef(new Map<string, number>());
-  /** Undone skips on their way; a pick made meanwhile opens the question too. */
+  /** Changes to a question its Skip closed, on their way: each opens it again. */
   const reopening = useRef(new Set<string>());
+  /** Each question's newest Skip that closes it at once; a later change is another answer, saved as its own. */
+  const closing = useRef(new Map<string, QuestionAnswer>());
+  const [skippedHere, setSkippedHere] = useState<ReadonlySet<string>>(new Set());
   /** Skips that were not saved: the Send tries them again, and says so when they still do not go. */
   const unskipped = useRef(new Set<string>());
   const cards = useRef(new Map<string, { answer: QuestionAnswer; revision: number }>());
@@ -127,10 +133,11 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     live.current.saved = next;
     setSaved(next);
   };
+  const closes = (id: string, answer: QuestionAnswer | null) => answer !== null && closing.current.get(id) === answer;
   const [saves] = useState(() =>
     createDecisionSaves({
       // Skip closes the question at once and wakes no one, as on any card (an older Inbox keeps it picked for the Send).
-      pick: (save) => live.current.pickSave.mutateAsync({ ...save, card: save.answer?.skipped ? 'skip' : reopening.current.has(`${save.messageId}/${save.key}`) ? 'reopen' : undefined }),
+      pick: (save) => live.current.pickSave.mutateAsync({ ...save, card: closes(`${save.messageId}/${save.key}`, save.answer) ? 'skip' : reopening.current.has(`${save.messageId}/${save.key}`) ? 'reopen' : undefined }),
       known: (id) => Math.max(known.current.get(id) ?? 0, live.current.items.find((i) => i.id === id)?.now?.revision ?? 0),
       onPending: setPending,
       onSaved: (id, questions) => {
@@ -171,13 +178,15 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
   const picksNow = (): PassedUpPick[] => {
     const waiting = saves.pending();
     return live.current.items.flatMap((item) => {
-      const parts = item.kind === 'question' && !item.permission && (item.now?.state ?? 'waiting') === 'waiting' ? questionParts(item.id) : null;
+      const parts = item.kind === 'question' && !item.permission ? questionParts(item.id) : null;
       if (!parts || isSentAway(item.id)) return [];
       const mine = live.current.saved.get(item.id);
       const here = mine && mine.revision > (item.now?.revision ?? 0) ? mine : null;
+      // A skip opened again here reads answered until the record says so.
+      if ((item.now?.state ?? 'waiting') !== 'waiting' && !reopening.current.has(item.id) && (!here || here.closed)) return [];
       const answer = waiting.has(item.id) ? waiting.get(item.id)! : here ? here.answer : (item.now?.picked?.answer ?? cards.current.get(item.id)?.answer ?? null);
       if (!answer || isQuestionAnswerEmpty(answer)) return [];
-      if (waiting.has(item.id) ? answer.skipped && !unskipped.current.has(item.id) : here?.closed) return [];
+      if (waiting.has(item.id) ? closes(item.id, answer) && !unskipped.current.has(item.id) : here?.closed) return [];
       return [{ item, messageId: parts.message, key: parts.key, number: here?.number ?? item.now?.picked?.number ?? numbers.current.get(item.id) ?? 1, answer }];
     });
   };
@@ -187,6 +196,14 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     const only = card ? `${card.message_id}/${card.key}` : null;
     // An older linked computer does not say what is picked: the card's own copy does.
     if (card && only && card.state === 'picked' && card.answer) cards.current.set(only, { answer: card.answer, revision: card.revision });
+    // A skip its agent was not told of: sent now, so it opens again as a draft and goes.
+    if (card && only) {
+      const answer = act.current.answerOf(only, card);
+      if (answer?.skipped && isClosed(only, card)) {
+        reopening.current.add(only);
+        saves.put(only, { ...answer });
+      }
+    }
     try {
       const release = await saves.forSend();
       const unsaved = saves.pending();
@@ -251,33 +268,48 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
       setSending(false);
     }
   };
-  const act = useRef({ send });
-  act.current.send = send;
+  /** Its Skip closed it, as far as this window knows: in the thread's copy, or pressed or saved here since. */
+  const isClosed = (id: string, held: InboxQuestion): boolean => {
+    const waiting = saves.pending();
+    if (waiting.has(id)) return closes(id, waiting.get(id)!);
+    const mine = live.current.saved.get(id);
+    return mine && mine.revision > held.revision ? mine.closed : inboxSkipUntold(held);
+  };
+  const answerOf = (id: string, held: InboxQuestion): QuestionAnswer | null => {
+    const waiting = saves.pending();
+    if (waiting.has(id)) return waiting.get(id)!;
+    const mine = live.current.saved.get(id);
+    if (mine && mine.revision > held.revision) return mine.answer;
+    return held.state === 'picked' || inboxSkipUntold(held) ? held.answer : null;
+  };
+  const act = useRef({ send, answerOf });
+  act.current = { send, answerOf };
 
   return useMemo(
     () => ({
       picks: picksNow(),
       sending,
-      answerOf: (id, held) => {
-        if (pending.has(id)) return pending.get(id)!;
-        const mine = saved.get(id);
-        if (mine && mine.revision > held.revision) return mine.answer;
-        return held.state === 'picked' ? held.answer : null;
-      },
+      answerOf,
       change: (q, answer) => {
         const id = `${q.message_id}/${q.key}`;
         known.current.set(id, Math.max(known.current.get(id) ?? 0, q.revision));
         note(id, null);
         if (live.current.heldSends.has(id)) keepHeldSends(new Map([...live.current.heldSends].filter(([other]) => other !== id)));
         numbers.current.set(id, q.position + 1);
-        saves.change(id, answer, q.state === 'picked' ? q.answer : null, q.suggested_text);
+        const before = answerOf(id, q);
+        if (answer && skipCloses(q, before, answer)) {
+          closing.current.set(id, answer);
+          setSkippedHere((now) => new Set(now).add(id));
+        } else if (isClosed(id, q)) reopening.current.add(id);
+        saves.change(id, answer, before, q.suggested_text);
       },
       reopen: (q) => {
         const id = `${q.message_id}/${q.key}`;
         known.current.set(id, Math.max(known.current.get(id) ?? 0, q.revision));
         reopening.current.add(id);
-        saves.put(id, null);
+        saves.put(id, unskipAnswer(answerOf(id, q)));
       },
+      stays: (id) => skippedHere.has(id),
       saving: (id) => pending.has(id),
       lineOf: (id) => {
         const send = heldSends.get(id);
@@ -295,6 +327,6 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
       },
       send: (only) => act.current.send(only),
     }),
-    [items, pending, saved, sending, heldSends, notes, outbox], // eslint-disable-line react-hooks/exhaustive-deps
+    [items, pending, saved, sending, heldSends, notes, outbox, skippedHere], // eslint-disable-line react-hooks/exhaustive-deps
   );
 }
