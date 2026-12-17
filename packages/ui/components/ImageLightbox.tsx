@@ -654,21 +654,19 @@ export const ImageLightbox: React.FC<{
         data-image-lightbox=""
         className="fixed inset-0 z-[200] bg-black/80 text-white backdrop-blur-sm outline-none"
       >
-        {/* Phone only: the framed viewer's round control (its look, name and place in the tab order, first) at the foot, where a thumb reaches it. Wider, the overlay is as it always was. */}
-        {phone && (
-          <button
-            ref={closeRef}
-            type="button"
-            onClick={onClose}
-            aria-label="Close"
-            data-lightbox-close=""
-            className={`absolute bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 z-10 -translate-x-1/2 ${CIRCLE}`}
-          >
-            <svg {...ICON}>
-              <path d="M6 18 18 6M6 6l12 12" />
-            </svg>
-          </button>
-        )}
+        {/* The framed viewer's round control (its look, name and place in the tab order, first): at the foot on a phone, where a thumb reaches it; at the top right on a computer, where a hand looks for it. */}
+        <button
+          ref={closeRef}
+          type="button"
+          onClick={onClose}
+          aria-label="Close"
+          data-lightbox-close=""
+          className={`absolute z-10 ${phone ? 'bottom-[calc(16px+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2' : 'right-5 top-5'} ${CIRCLE}`}
+        >
+          <svg {...ICON}>
+            <path d="M6 18 18 6M6 6l12 12" />
+          </svg>
+        </button>
         {tracked(
           <>
             <ImageZoomStage
