@@ -96,6 +96,8 @@ export interface Ctx<R = Ref> {
   get: (ref: R, path: string) => Promise<Record<string, unknown> | null>;
   /** GET a route of this computer's Inbox (`/api/inbox/…`, with its query): its answer, whatever the status. */
   read: (path: string) => Promise<Answer>;
+  /** GET a route's bytes (a file's download): its status, and its bytes when it answered 200, else its JSON refusal. */
+  bytes: (path: string) => Promise<{ status: number; data: Uint8Array | null; body: Record<string, unknown> | null }>;
   /** Call an agent tool action (`send_message`) as the caller, as `plannotator inbox call` does: its structured result, or it throws the refusal. */
   tool: (action: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }

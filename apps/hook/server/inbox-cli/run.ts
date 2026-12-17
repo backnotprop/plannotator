@@ -158,6 +158,11 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
         return answer?.status === 200 ? answer.body : null;
       },
       read: (path) => request(path),
+      bytes: async (path) => {
+        const response = await route(path);
+        if (response.status === 200) return { status: 200, data: new Uint8Array(await response.arrayBuffer()), body: null };
+        return { status: response.status, data: null, body: (await response.json().catch(() => null)) as Record<string, unknown> | null };
+      },
       tool: async (action, args) => {
         if (!deps.tool) return refuse("not_supported", `${noun} ${command.verb} runs on the person's own computers.`);
         const answer = await deps.tool(action, args, who.by);

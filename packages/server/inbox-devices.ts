@@ -431,6 +431,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/asks$/, window: (m) => `/api/inbox/coordinators/${m[1]}/asks`, machineOnly: true },
   // What a linked computer's coordinator can start agents on (mark `cloud-linked`, inbox-cloud-accounts.ts): linked there.
   { method: "GET", route: /^cloud-accounts\/linked$/, window: () => "/api/inbox/cloud-accounts/linked", machineOnly: true },
+  // Its paired phones (names, kinds, when seen; never a token), for `plannotator inbox phones list` on a linked computer.
+  { method: "GET", route: /^devices$/, window: () => "/api/inbox/devices", machineOnly: true },
   { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
   { method: "GET", route: /^attachments\/([^/]+)\/view$/, window: (m) => `/api/inbox/attachments/${m[1]}/view` },
   // An image's bytes, a video's or a recording's (by Range) and any kind's download (by Range
@@ -2429,6 +2431,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     }
     if (path === "/api/inbox/devices") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      if (crossSiteRead(req)) return crossOrigin();
       return json({ devices: devices.list().filter((d) => d.platform !== AGENT_PLATFORM).map((d) => ({ ...publicDevice(d), app: apps.get(d.id) ?? null })) });
     }
     const revokeMatch = /^\/api\/inbox\/devices\/([A-Za-z0-9_]+)\/revoke$/.exec(path);

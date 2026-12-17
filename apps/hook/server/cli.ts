@@ -1393,7 +1393,7 @@ export const SUBCOMMAND_HELP_ALIASES: Record<string, string> = {
  * invocation for a user-facing subcommand, or null otherwise. Lets the CLI
  * print usage and exit before a subcommand branch can launch the UI.
  */
-const INBOX_OWN_HELP = new Set(["projects", "threads", "questions", "plans", "agents", "subagents", "pulls", "cards", "rules", "settings", "capability", "rows", "export", "icon", "connection"]);
+const INBOX_OWN_HELP = new Set(["projects", "threads", "questions", "plans", "agents", "subagents", "pulls", "cards", "rules", "settings", "files", "machines", "computers", "phones", "capability", "rows", "export", "icon", "connection"]);
 
 export function isSubcommandHelpInvocation(args: string[]): string | null {
   const sub = args[0];

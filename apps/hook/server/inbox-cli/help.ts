@@ -108,6 +108,24 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     writes: true,
     here: true,
   },
+  files: {
+    intro: "A thread's files, as its Files panel shows them, on this computer and on linked ones: list them, print a text one, or save copies.",
+    naming: [
+      "<thread> is named as in threads. <file> is its id (att_…) as list prints it, or its exact name; a name two files share is refused with each id.",
+      "Only the thread's own files are reached. The person's comments and drafts not sent yet are theirs: no command reads them.",
+    ],
+    shape: "list answers { thread, files: [file, …] }; a file is { id, name, kind, size, message, sent_at, shown, changed, missing, approval }.\n  read answers { thread, file, text }; save answers { thread, saved: [{ …file, saved_as }] }",
+  },
+  machines: {
+    intro: "This computer and the computers linked to it (Settings → Linked machines). `computers` is the same command.",
+    naming: ["Linking, unlinking, updating and renaming a computer are the person's, in the window: no command does them."],
+    shape: "list answers { machines: [machine, …] }; a machine is { id, name, self, state, version, last_seen, both_ways, waiting, update }\n  (state: online, connecting, offline, needs_update or revoked; update: the newer version it can take, or null)",
+  },
+  phones: {
+    intro: "The phones paired with the Inbox on this computer and on each linked one (an experimental switch: list says where it is off).",
+    naming: ["--computer <name or id> keeps to one computer. Pairing and removing a phone are the person's, in the window: no command does them."],
+    shape: "list answers { phones: [phone, …], not_listed }; a phone is { id, name, platform, paired_at, last_seen, app_version, computer }",
+  },
   plans: {
     intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
     naming: [
