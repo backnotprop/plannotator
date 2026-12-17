@@ -331,7 +331,7 @@ export async function registerInboxOpenCode2(
   toolDomain: InboxToolDomainLike | undefined,
   v2: V2ContextLike,
   connection: InboxAgentConnection,
-  resolveRoot: (sessionID: string) => Promise<{ root: string }>,
+  resolveRoot: (sessionID: string) => Promise<{ root: string; subagent?: boolean }>,
   options: { signal?: AbortSignal; plugin?: () => InboxLoadedPluginReport | null; launch?: { created: boolean; session: string | null; watchFile?: string | null } } = {},
 ): Promise<boolean> {
   const transform = toolDomain?.transform;
@@ -358,15 +358,21 @@ export async function registerInboxOpenCode2(
       options: { codemode: false },
       // Results are always text: the promise adapter turns a rejected execute into a defect.
       execute: async (input: unknown, toolContext: { sessionID: string }) => {
-        const { root } = await resolveRoot(toolContext.sessionID);
+        const { root, subagent } = await resolveRoot(toolContext.sessionID);
         wakes?.watch(root);
         let cwd = v2.location?.directory ?? process.cwd();
+        let title: unknown;
         try {
-          cwd = (await v2.session?.get?.({ sessionID: toolContext.sessionID }))?.location?.directory ?? cwd;
+          const own = await v2.session?.get?.({ sessionID: toolContext.sessionID });
+          cwd = own?.location?.directory ?? cwd;
+          title = own?.title;
         } catch {
           // The plugin's own folder stands.
         }
-        return { content: (await connection.callTool(input, { sessionId: root, cwd, wakes: wakes !== null })).text };
+        // A subagent (a child session) signs with its root session, as on Claude Code, and says who it is: an answer
+        // for it is handed to its own session (`tellSubagent`), the root's as a fallback.
+        const mark = subagent ? { id: toolContext.sessionID, name: openCodeSessionLabel(title) || "Subagent", ...(wakes ? { direct: true } : {}) } : undefined;
+        return { content: (await connection.callTool(input, { sessionId: root, cwd, wakes: wakes !== null, ...(mark ? { subagent: mark } : {}) })).text };
       },
     });
   });
@@ -480,7 +486,7 @@ class OpenCode2Wakes {
   constructor(
     private readonly v2: V2ContextLike,
     private readonly connection: InboxAgentConnection,
-    private readonly resolveRoot: (sessionID: string) => Promise<{ root: string }>,
+    private readonly resolveRoot: (sessionID: string) => Promise<{ root: string; subagent?: boolean }>,
     /** What this service loaded and what is on disk now (`plugin` on each poll). */
     private readonly pluginReport: () => InboxLoadedPluginReport | null = () => null,
     private readonly launch: { created: boolean; session: string | null; watchFile?: string | null } = { created: false, session: null },
@@ -801,6 +807,26 @@ class OpenCode2Wakes {
               const fallback = `${text}\n\n${inboxRepeatLine(command.id)}`;
               recordInboxDuplicate(command.id, text, fallback);
               await prompt({ sessionID, id: createOpenCodeMessageId(), text: fallback, delivery: "queue", metadata: { source: INBOX_PROMPT_SOURCE } });
+            },
+          }
+        : {}),
+      // A reply for one of its subagents goes into that child session at once: at its next step while it works, as a
+      // new run when it is idle or finished. OpenCode reports the run to this session when it ends (`<background-result>`).
+      // Only a child of this session: an id that is gone or someone else's goes to this session instead.
+      ...(typeof this.v2.session?.prompt === "function"
+        ? {
+            tellSubagent: async (id: string, text: string) => {
+              const prompt = this.v2.session?.prompt;
+              if (typeof prompt !== "function" || id === sessionID || (await this.resolveRoot(id)).root !== sessionID) throw new Error("not a subagent of this session");
+              await prompt({ sessionID: id, id: createOpenCodeMessageId(), text, delivery: "steer", metadata: { source: INBOX_PROMPT_SOURCE } });
+            },
+          }
+        : {}),
+      // What the person wrote to its subagent, as a row that starts no turn: it goes in with the subagent's report.
+      ...(typeof this.v2.session?.synthetic === "function"
+        ? {
+            noteToSession: async (text: string) => {
+              await this.v2.session?.synthetic?.({ sessionID, text, description: text, resume: false, delivery: "steer" });
             },
           }
         : {}),
