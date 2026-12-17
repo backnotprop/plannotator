@@ -711,6 +711,13 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (pointer: coarse) {
   .ib-co-original button { padding-block: 9px; }
 }
+/* The link under the person's message down to the reply: the same line, its arrow turned the other way. The arrow is
+   the button's own `i`, so the up line's arrow (a pseudo-element, either side of the words) never joins it. */
+.ib-co-context.ib-co-replies { margin: -4px 0 0; }
+.ib-co-context.ib-co-replies .ib-co-original button:first-child::before, .ib-co-context.ib-co-replies .ib-co-original button:first-child::after { content: none; }
+/* Compact: the first few words are enough to know the reply (the owner: "a little wide"). */
+.ib-co-replies .ib-co-original button span { max-width: 30ch; }
+.ib-co-replies i { flex: none; font: normal 17px/1 system-ui; color: var(--muted-foreground); }
 
 /* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a picture, files)
    gives the bubble its whole width at once, so it never widens as that part loads. Only the message's own parts: a
@@ -944,4 +951,8 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 @media (max-width: 369px) {
   .pn-inbox .ib-phead[data-worker-tools] [data-pr-button] { display: none; }
+}
+/* With its pull requests and questions both showing, Artifacts would cover the tab's close: it stays in More. */
+@media (min-width: 370px) and (max-width: 389px) {
+  .pn-inbox .ib-phead[data-worker-tools]:has([data-pr-button]):has(.ib-qo-switch) [data-artifacts-button] { display: none; }
 }

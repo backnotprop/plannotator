@@ -823,7 +823,8 @@ for (const phone of [false, true]) {
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
-      const last = pane.locator('[data-message-article]').filter({ hasText: 'The signed build is now live.' });
+      // An agent's article: the message it answers carries its first words too, on the link down to it.
+      const last = pane.locator('[data-message-article][data-author="agent"]').filter({ hasText: 'The signed build is now live.' });
       const link = last.locator('[data-sent-quote]');
       await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
       await link.click();
@@ -831,6 +832,18 @@ for (const phone of [false, true]) {
       await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
       await expect(link).toBeInViewport();
       await expect(link).toBeFocused();
+      // The other way round: the message links down to its replies, the newest on the line.
+      const original = pane.locator(`[data-message-article="${ids[0]}"]`);
+      const down = original.locator('[data-reply-link]');
+      await expect(down).toHaveCount(1);
+      await expect(down).toHaveText(/The signed build is now live\./);
+      await expect(original.getByRole('button', { name: 'Show 1 more reply' })).toBeVisible();
+      await down.scrollIntoViewIfNeeded();
+      if (phone) await down.tap();
+      else await down.press('Enter');
+      await expect(last).toBeFocused();
+      await expect(last).toHaveClass(/ib-q-target/);
+      await expect(last).toBeInViewport();
     } finally {
       await view.close();
       await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
@@ -1048,6 +1061,24 @@ for (const phone of [false, true]) {
       await back();
       await goal.getByRole('button', { name: 'Date layout' }).click();
       await expect(goal).toBeHidden();
+      // Its files stay in the coordinator: the tab's Artifacts button and its ⋯ entry draw them there, from either computer.
+      const grid = view.locator('.ib-co-worker:visible [data-artifacts-view]');
+      const stays = async () => {
+        await expect(grid).toContainText('layout.html');
+        expect(decodeURIComponent(new URL(view.url()).hash)).toContain(`thread=${thread}`);
+      };
+      const tools = view.locator('.ib-co-tools-slot:visible');
+      await tools.locator('[data-artifacts-button]').click();
+      await stays();
+      await view.screenshot({ path: join(shots, `worker-artifacts-${phone ? 'phone' : 'desktop'}.png`) });
+      await tools.locator('[data-artifacts-button]').click();
+      await expect(grid).toHaveCount(0);
+      await tools.locator('[data-thread-more]').click();
+      await view.getByRole('menuitem', { name: 'Artifacts, 1' }).click();
+      await stays();
+      await grid.locator('[data-artifact-kind="html"]').click();
+      // The visible frame: the grid's own thumbnail stays mounted behind the file.
+      await expect(view.locator('.ib-co-dock iframe:visible').first().contentFrame().getByRole('heading', { name: 'Both layouts' })).toBeVisible({ timeout: 30_000 });
       await back();
       // A message in a thread opens there, beside the chat; the person's own shows in the chat.
       await goal.locator(`[data-goal-from="${layout}"]`).click();
