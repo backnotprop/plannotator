@@ -80,7 +80,7 @@ test('as installed, a hundred subagents show only in the thread they work for, i
   const asked = await live('ses-own');
   // Every session is asked for its list; only the switch would also tell each subagent of the Inbox.
   expect([typeof asked.subagents_seen, asked.subagents_wanted]).toEqual(['string', undefined]);
-  await bridge('event', 'ses-own', { type: 'subagents', agents: crew(4, 100, [release]), steps: [step(0, 't1', 'Read', { file_path: '/w/fonts.css' }), step(1, 't2', 'Bash', { command: 'git log v2.3..main' })] });
+  await bridge('event', 'ses-own', { type: 'subagents', agents: crew(4, 100, [release]), steps: [step(0, 't1', 'Read', { file_path: '/w/fonts.css' }), step(1, 't2', 'Bash', { command: 'git log v2.3..main' }), step(2, 't3', 'Read', { file_path: '/w/links.md' }), step(3, 't4', 'Read', { file_path: '/w/sign.sh' })] });
 
   const desk = await browser.newContext({ viewport: { width: 1900, height: 1000 }, deviceScaleFactor: 2, colorScheme: 'light' });
   const page = await desk.newPage();
@@ -104,11 +104,22 @@ test('as installed, a hundred subagents show only in the thread they work for, i
   await page.goto(`${url}#thread=${release}`);
   await alone.locator('button').click();
   await expect(block.locator('[data-co-mark="working"]')).toHaveCount(4);
+  // The newest at work opens by itself. The four started in the same event, so which is newest is the server's clock.
+  const opened = block.locator('[data-co-open]');
+  await expect(opened).toHaveCount(1);
+  const first = (await opened.getAttribute('data-subagent'))!;
+  expect(['a0', 'a1', 'a2', 'a3']).toContain(first);
+  const at = Number(first.slice(1));
   // Live: the next step lands with nothing pressed, in the opened one and in the foot.
-  await bridge('event', 'ses-own', { type: 'subagents', steps: [{ id: 'a0', events: [{ kind: 'tool_end', id: 't1' }, { kind: 'tool', id: 't3', name: 'Bash', input: { command: 'bun test fonts' } }] }] });
-  await expect(block.locator('[data-subagent="a0"] .ib-rsl-list li')).toHaveCount(2);
+  await bridge('event', 'ses-own', { type: 'subagents', steps: [{ id: first, events: [{ kind: 'tool_end', id: `t${at + 1}` }, { kind: 'tool', id: 't9', name: 'Bash', input: { command: 'bun test fonts' } }] }] });
+  await expect(block.locator(`[data-subagent="${first}"] .ib-rsl-list li`)).toHaveCount(2);
   await expect(alone).toContainText('Running the tests');
   await expect(alone).not.toContainText('bun test fonts');
+  // A closed one opens on a press, to its own steps; the one open before closes.
+  const other = `a${(at + 1) % 4}`;
+  await block.locator(`[data-subagent="${other}"] .ib-co-row`).click();
+  await expect(block.locator(`[data-subagent="${other}"] .ib-rsl-list li`)).toHaveCount(1);
+  await expect(block.locator(`[data-subagent="${first}"] .ib-rsl-list`)).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, '2-thread-open.png') });
   await block.getByRole('searchbox').fill('Check page 100');
   await expect(block.locator('[data-subagent="a99"]')).toBeVisible();
