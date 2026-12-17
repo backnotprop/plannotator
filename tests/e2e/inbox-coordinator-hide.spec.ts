@@ -258,6 +258,12 @@ test('a computer: the Threads panel never scrolls sideways, at its narrowest, wi
     expect(await sideways(page)).toEqual({ over: 0, past: [] });
     expect(await panel(page).locator('.ib-co-scroll').evaluate((el) => el.scrollLeft)).toBe(0);
   }
+  // Whatever a row may hold later: one far wider than the panel is cut at its edge, and nothing can scroll to it.
+  await ask(page, 'dark').locator('.ib-co-askrow-name').evaluate((el) => { el.style.cssText = 'flex: none; width: 2000px'; });
+  await ask(page, 'dark').locator('xpath=ancestor::li[1]').locator('.ib-co-go').last().focus();
+  const scroller = panel(page).locator('.ib-co-scroll');
+  expect(await scroller.evaluate((el) => { el.scrollLeft = 400; return [el.scrollWidth - el.clientWidth, el.scrollLeft]; })).toEqual([0, 0]);
+  await ask(page, 'dark').locator('.ib-co-askrow-name').evaluate((el) => { el.style.cssText = ''; });
   await page.mouse.move(1, 1);
   await shot(page, '12-narrow-panel');
   await page.context().close();
