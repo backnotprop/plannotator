@@ -18,7 +18,7 @@ The record of what the person said about things they were shown, so an approved 
 
 - the screens a change touches and what was said about them;
 - screens it changes with no yes of its own;
-- what it **takes back**: lines an approved commit added (its named commits, else the merged pull requests of its thread) that are gone and not found again anywhere the change adds. Exit 3.
+- what it **takes back**: lines an approved commit added (its named commits, else the merged pull requests of its thread) that a later change removed and that are not back, walked change by change, so a screen approved and taken out again inside one release still shows. Exit 3.
 
 It does not compare pictures. A release check reads `approvals export` (no words, no titles, no names) with `check --from <file>`; a missing or unreadable export never blocks.
 

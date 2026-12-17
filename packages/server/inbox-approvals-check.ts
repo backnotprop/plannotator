@@ -113,15 +113,17 @@ export function builtApprovals(cwd: string, head: string, approvals: readonly In
 }
 
 /** `-a,b` of each hunk: the lines of the base file this change removes, and every line it adds anywhere. */
-function removedLines(cwd: string, base: string, head: string, file: string): { at: number[]; added: string[] } {
+function removedLines(cwd: string, base: string, head: string, file: string): { at: number[]; texts: string[]; added: string[] } {
   const at: number[] = [];
+  const texts: string[] = [];
   const added: string[] = [];
   for (const line of (tried(cwd, "diff", "-U0", "--no-renames", base, head, "--", file) ?? "").split("\n")) {
     const hunk = /^@@ -(\d+)(?:,(\d+))? /.exec(line);
     if (hunk) for (let i = 0, n = hunk[2] === undefined ? 1 : Number(hunk[2]); i < n; i++) at.push(Number(hunk[1]) + i);
     else if (line.startsWith("+") && !line.startsWith("+++")) added.push(line.slice(1).trim());
+    else if (line.startsWith("-") && !line.startsWith("---")) texts.push(line.slice(1).trim());
   }
-  return { at, added };
+  return { at, texts, added };
 }
 
 export interface TakenBack {
@@ -139,6 +141,72 @@ export interface ApprovalCheck {
   takenBack: TakenBack[];
 }
 
+/** Who last wrote each line of a file at a commit. */
+function blamed(cwd: string, commit: string, file: string): Map<number, { commit: string; text: string }> {
+  const owner = new Map<number, { commit: string; text: string }>();
+  let by = "";
+  let line = 0;
+  for (const row of (tried(cwd, "blame", "--line-porcelain", commit, "--", file) ?? "").split("\n")) {
+    const header = /^([0-9a-f]{40}) \d+ (\d+)/.exec(row);
+    if (header) [by, line] = [header[1]!, Number(header[2])];
+    else if (row.startsWith("\t")) owner.set(line, { commit: by, text: row.slice(1).trim() });
+  }
+  return owner;
+}
+
+/**
+ * Lines an approved change added that a later one removed, and that are not back at `head`. Walked one change at a
+ * time along `from..head`: a screen approved and taken out again between two releases shows in neither end.
+ */
+function takenBack(cwd: string, from: string, head: string, built: readonly Built[], map: ScreensMap): TakenBack[] {
+  const known = built.filter((b) => b.commits.size);
+  if (!known.length) return [];
+  const drawn = (f: string) => !isTest(f) && (matches(f, map.watched) || matches(f, map.shared));
+  // Only a file an approved change touched can lose approved lines: blame nothing else.
+  const touched = known.map((b) => ({ ...b, files: new Set([...b.commits].flatMap((c) => lines(tried(cwd, "diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", c)))) }));
+  const atHead = new Map<string, Set<string>>();
+  const headLines = (file: string) => {
+    let set = atHead.get(file);
+    if (!set) atHead.set(file, (set = new Set((tried(cwd, "show", `${head}:${file}`) ?? "").split("\n").map((l) => l.trim()))));
+    return set;
+  };
+  const added = new Set((tried(cwd, "diff", "-U0", "--no-renames", from, head) ?? "").split("\n").flatMap((l) => (l.startsWith("+") && !l.startsWith("+++") ? [l.slice(1).trim()] : [])));
+
+  /** What the approved commits added: a step that removes none of it needs no blame. */
+  const theirLines = new Set(
+    touched.flatMap((b) => [...b.commits].flatMap((c) => (tried(cwd, "diff-tree", "-r", "-p", "-U0", "--no-commit-id", "--no-renames", c) ?? "").split("\n").filter((l) => l.startsWith("+")).map((l) => l.slice(1).trim()))),
+  );
+  /** Braces and blank lines say nothing about what a screen shows. */
+  const says = (text: string) => text.replace(/[^A-Za-z0-9]/g, "").length > 3;
+
+  const found = new Map<string, { approval: InboxApproval; files: Map<string, Set<string>> }>();
+  for (const step of lines(git(cwd, "rev-list", "--first-parent", "--reverse", `${from}..${head}`))) {
+    const files = lines(tried(cwd, "diff", "--name-only", "--no-renames", `${step}^1`, step)).filter((f) => drawn(f) && touched.some((b) => b.files.has(f)));
+    if (!files.length) continue;
+    const removals = files.map((file) => ({ file, ...removedLines(cwd, `${step}^1`, step, file) }));
+    const moved = new Set(removals.flatMap((r) => r.added));
+    for (const { file, at, texts } of removals) {
+      if (!texts.some((t) => says(t) && theirLines.has(t) && !moved.has(t) && !added.has(t) && !headLines(file).has(t))) continue;
+      const owner = blamed(cwd, `${step}^1`, file);
+      for (const { approval, commits, files: theirs } of touched) {
+        // The change that built it rewrites nothing of its own.
+        if (!theirs.has(file) || commits.has(step)) continue;
+        for (const n of at) {
+          const was = owner.get(n);
+          if (!was || !commits.has(was.commit) || !says(was.text)) continue;
+          if (moved.has(was.text) || added.has(was.text) || headLines(file).has(was.text)) continue;
+          const entry = found.get(approval.id) ?? { approval, files: new Map<string, Set<string>>() };
+          entry.files.set(file, (entry.files.get(file) ?? new Set()).add(was.text));
+          found.set(approval.id, entry);
+        }
+      }
+    }
+  }
+  return [...found.values()]
+    .map(({ approval, files }) => ({ approval, files: [...files].map(([file, gone]) => ({ file, lines: gone.size })) }))
+    .filter((t) => t.files.reduce((n, f) => n + f.lines, 0) >= TAKEN_LINES);
+}
+
 export function checkChange(cwd: string, base: string, head: string, approvals: readonly InboxApproval[], map: ScreensMap): ApprovalCheck {
   // What the change itself does, not what the base gained since it left.
   const from = tried(cwd, "merge-base", base, head)?.trim() || base;
@@ -150,40 +218,13 @@ export function checkChange(cwd: string, base: string, head: string, approvals: 
   const own = new Set(lines(git(cwd, "rev-list", `${from}..${head}`)));
   const covered = new Set(built.filter((b) => [...b.commits].some((c) => own.has(c))).flatMap((b) => b.screens));
 
-  // Lines an approved commit added, removed here and not found again anywhere the change adds.
-  const older = built.filter((b) => b.commits.size && ![...b.commits].some((c) => own.has(c)));
-  const drawn = changed.filter((f) => !isTest(f) && (matches(f, map.watched) || matches(f, map.shared)));
-  const removals = drawn.map((file) => ({ file, ...removedLines(cwd, from, head, file) }));
-  const reappear = new Set(removals.flatMap((r) => r.added));
-  const taken = new Map<string, TakenBack>();
-  for (const { file, at } of removals) {
-    if (!at.length || !older.length) continue;
-    const owner = new Map<number, { commit: string; text: string }>();
-    let commit = "";
-    let line = 0;
-    for (const row of (tried(cwd, "blame", "--line-porcelain", from, "--", file) ?? "").split("\n")) {
-      const header = /^([0-9a-f]{40}) \d+ (\d+)/.exec(row);
-      if (header) [commit, line] = [header[1]!, Number(header[2])];
-      else if (row.startsWith("\t")) owner.set(line, { commit, text: row.slice(1).trim() });
-    }
-    for (const { approval, commits } of older) {
-      const gone = at.filter((n) => {
-        const was = owner.get(n);
-        // Braces and blank lines say nothing about what a screen shows.
-        return !!was && commits.has(was.commit) && was.text.replace(/[^A-Za-z0-9]/g, "").length > 3 && !reappear.has(was.text);
-      }).length;
-      if (!gone) continue;
-      const entry = taken.get(approval.id) ?? { approval, files: [] };
-      entry.files.push({ file, lines: gone });
-      taken.set(approval.id, entry);
-    }
-  }
+  const taken = takenBack(cwd, from, head, built, map);
   return {
     screens,
     unknown,
     named: named.map((b) => b.approval).sort((a, b) => b.at.localeCompare(a.at)),
     uncovered: screens.filter((s) => !covered.has(s)),
-    takenBack: [...taken.values()].filter((t) => t.files.reduce((n, f) => n + f.lines, 0) >= TAKEN_LINES),
+    takenBack: taken,
   };
 }
 

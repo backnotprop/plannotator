@@ -96,7 +96,7 @@ export function checkWords(check: ApprovalCheck, read: Read): string {
   out.push(check.screens.length ? `Screens touched: ${check.screens.join(", ")}` : "Screens touched: none named.");
   if (check.uncovered.length) out.push(`Changed with no yes of its own: ${check.uncovered.join(", ")}`);
   if (check.named.length) out.push("What they said about these screens, newest first:", ...check.named.slice(0, 20).map((e) => `  ${line(e)}`), ...(check.named.length > 20 ? [`  and ${check.named.length - 20} more`] : []));
-  if (check.unknown.length) out.push("I don't know which screen these belong to:", ...check.unknown.map((f) => `  ${f}`));
+  if (check.unknown.length) out.push(`I don't know which screen ${check.unknown.length} changed files belong to (--json lists them):`, ...check.unknown.slice(0, 8).map((f) => `  ${f}`), ...(check.unknown.length > 8 ? ["  …"] : []));
   out.push("Not checked: whether the screens still look like the pictures.");
   return out.join("\n");
 }

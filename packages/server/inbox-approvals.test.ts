@@ -124,6 +124,9 @@ test("taking approved lines out is named; moving them, or replacing them on thei
   const check = checkChange(repo, approved, removed, [yes], map);
   expect(check.takenBack.map((t) => [t.approval.id, t.files])).toEqual([["msg_1", [{ file: box, lines: 3 }]]]);
   expect(check.screens).toEqual(["coordinator chat"]);
+  // Approved and taken out between two releases: neither end of the range shows it.
+  const before = git("rev-parse", `${approved}^1`).trim();
+  expect(checkChange(repo, before, removed, [yes], map).takenBack.map((t) => t.approval.id)).toEqual(["msg_1"]);
   expect(check.unknown).toEqual(["packages/inbox/other/New.tsx"]);
   // They asked for the new look: the old yes is replaced, so nothing stops.
   expect(checkChange(repo, approved, removed, [{ ...yes, replaced_by: "msg_2" }], map).takenBack).toEqual([]);
