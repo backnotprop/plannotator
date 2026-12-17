@@ -5,6 +5,7 @@ import tailwindcss from '@tailwindcss/vite';
 import * as bridge from '../../packages/ui/components/html-viewer/bridge-script';
 import pkg from '../../package.json';
 import { katexWoff2Only } from '../../build/katex-woff2-only';
+import { inboxImports } from '../../build/inbox-imports';
 import { packedInboxApp } from '../../build/pack-inbox';
 import { diffsWorkerCatalogs } from '../../build/diffs-worker-catalogs';
 import { inboxPageMarks } from '../../build/inbox-page-marks';
@@ -110,11 +111,12 @@ export default mergeConfig(
   defineConfig({
     esbuild: { charset: 'ascii' },
     // The window's sheet keys on page marks, not on :has() anchored on the page (build/inbox-page-marks.ts).
-    plugins: [compactViewerBridge(), excalidrawLocal(path.resolve(__dirname, '../..')), packedInboxApp(), inboxPageMarks()],
+    plugins: [compactViewerBridge(), excalidrawLocal(path.resolve(__dirname, '../..')), inboxImports(pkg.version), packedInboxApp(), inboxPageMarks()],
     resolve: { alias: { '@pierre/diffs': '@pierre/diffs-sem' } },
     // Fonts and pictures over 4 KB are files in the pack, fetched when drawn and cached across releases
     // (build/pack-inbox.ts); smaller ones stay data URLs. The surface (vite.surface.config.ts) keeps inlining all.
-    build: { assetsInlineLimit: 4096 },
+    // Even the small Tots load only when drawn. Opening the picker is the first use of the rest.
+    build: { assetsInlineLimit: (file, content) => !normalizePath(file).includes('/assets/totman/') && content.length < 4096 },
     worker: { plugins: () => [webTreeSitterServedWasm()] },
   }),
 );

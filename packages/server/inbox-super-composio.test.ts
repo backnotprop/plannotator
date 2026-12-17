@@ -812,7 +812,8 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
       body: JSON.stringify({ serverSession: settings.serverSession }),
     });
     await new Promise((r) => setTimeout(r, 20));
-    expect(existsSync(join(dir, "inbox", "super", stripeAId))).toBe(false);
+    // Its ledger stays for the window's Undo (inbox-super-restore.test.ts).
+    expect(existsSync(join(dir, "inbox", "super", stripeAId))).toBe(true);
     expect(deletedTriggerIds).not.toContain("ti_stripe_payment_succeeded");
 
     // 12. Turning Stripe B off cleans up the now-unshared remote trigger!
@@ -1292,6 +1293,7 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
     expect(fromStamps[2]).toBe(Date.parse("2026-12-09T13:57:00.000Z"));
   });
 
+  // Three polls that queue 1,050 messages take 1 to 7 s on a busy machine: past bun's 5 s default.
   test("backlog pagination drains >1,000 newest-first burst across polls without losing older events or sticking cursor", async () => {
     const dir = makeTempDir();
     const vault = memoryVault("keychain");
@@ -1417,7 +1419,7 @@ describe("Super Threads Composio server integration (call budget, 424, shared tr
       body: JSON.stringify({ serverSession: settings.serverSession }),
     });
     expect(seenFroms[seenFroms.length - 1]).toBe(baseNewestMs - 3 * 60 * 1000);
-  });
+  }, 30_000);
 
   test("paper Composio gaps: expired connections + account labels, trigger config_fields & read-only scope options, and per_entity customer grouping", async () => {
     const dir = makeTempDir();

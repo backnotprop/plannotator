@@ -86,9 +86,10 @@ export function agentCliCalls(dir: string): string[] {
 /**
  * The usage reads every Inbox window makes when it opens (the Accounts row): Claude Code's own usage read
  * (`CLAUDE_USAGE_ARGS`, inbox-claude-usage.ts), and OpenCode 2's limits (`OPENCODE_USAGE_ARGS`, as `opencode2` or as an
- * OpenCode 2 `opencode`). tests/agent-cli-stubs.test.ts keeps them equal to the server's.
+ * OpenCode 2 `opencode`), and Antigravity's version, asked before its `agy usage` (which a stub's answer never
+ * reaches). tests/agent-cli-stubs.test.ts keeps them equal to the server's.
  */
-export const WINDOW_READS: readonly string[] = ['claude -p --input-format stream-json --output-format stream-json --verbose --setting-sources  --strict-mcp-config --no-session-persistence', ...['opencode2', 'opencode'].map((bin) => `${bin} api --standalone GET /api/experimental/usage/limits`)];
+export const WINDOW_READS: readonly string[] = ['claude -p --input-format stream-json --output-format stream-json --verbose --setting-sources  --strict-mcp-config --no-session-persistence', ...['opencode2', 'opencode'].map((bin) => `${bin} api --standalone GET /api/experimental/usage/limits`), 'agy --version'];
 
 /** Playwright globalSetup: stubs first on the runner's PATH; the returned teardown fails the run if any was called, but for a window's usage reads (`WINDOW_READS`). */
 export default async function guardAgentClis(): Promise<() => Promise<void>> {

@@ -257,6 +257,7 @@ async function openFromList(on: Page, thread: string, hash: string): Promise<voi
 }
 
 let far: Far;
+let own: SimAgent;
 let ownThread = '';
 
 test.describe.configure({ mode: 'serial' });
@@ -274,7 +275,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   link(studio, laptop);
   far = await threadsOn(laptop);
   // Studio's own thread, for the window's own reads while Laptop is stopped.
-  const own = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
+  own = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
   agents.push(own);
   ownThread = String((await own.send({ project_path: scratchProject(join(studio.root, 'code'), 'fern-api'), subject: 'Fern API rate limits on Studio', body: 'Rate limits are set for the fern-api gateway.' })).thread_id);
   await expect
@@ -307,6 +308,24 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
   // A step in progress: the edge line names it.
   await expect(button).toContainText('Step 2 of 3');
   await expect(button).toContainText('Retry the tide sync');
+  // The live line keeps its place in the sweep while the window is away or the step is out of view.
+  const name = button.locator('[data-steps-live]');
+  const motion = () => name.evaluate((el) => el.getAnimations()[0]?.playState);
+  await expect.poll(motion).toBe('running');
+  await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+  await expect.poll(motion).toBe('paused');
+  await page.evaluate(() => window.dispatchEvent(new Event('focus')));
+  await expect.poll(motion).toBe('running');
+  await name.evaluate((el) => { el.style.translate = '0 200vh'; });
+  await expect.poll(motion).toBe('paused');
+  await name.evaluate((el) => { el.style.translate = ''; });
+  await expect.poll(motion).toBe('running');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  try {
+    await expect.poll(motion).toBeUndefined();
+  } finally {
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  }
   // Read on Laptop, through the forward: Studio's own Steps switch is off.
   expect(requests).toContain(`GET /api/inbox/m/${laptop.id}/threads/${far.harbor.thread}/steps`);
   await button.click();
@@ -494,6 +513,40 @@ test("6. A phone at 390: Laptop's checklist and its review, the same way", async
     await shoot(on, '08-phone-review');
     expect(errors).toEqual([]);
   } finally {
+    await phone.close();
+  }
+});
+
+test('a phone receives local and linked arrivals between the list snapshot and the entry script', async ({ browser }) => {
+  const phone = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  let release!: () => void;
+  const hold = new Promise<void>((done) => (release = done));
+  try {
+    const tab = await phone.newPage();
+    const pictures: string[] = [];
+    tab.on('request', (r) => {
+      if (r.url().includes('tater-sidebar-')) pictures.push(r.url());
+    });
+    await tab.route('**/assets/index-*.js', async (route) => {
+      await hold;
+      await route.continue();
+    });
+    const snapshot = tab.waitForResponse((r) => new URL(r.url()).pathname === '/api/inbox/threads', { timeout: 10_000 });
+    await tab.goto(studio.url, { waitUntil: 'commit' });
+    // The server has already selected the snapshot when it sends headers. Chromium may
+    // wait for the reader in the blocked entry to consume the body before reporting finished.
+    expect((await snapshot).ok()).toBe(true);
+    const [here, there] = await Promise.all([
+      own.send({ project_path: studio.root, subject: 'Studio during load', body: 'Local arrival' }),
+      far.agent.send({ project_path: far.harbor.project, subject: 'Laptop during load', body: 'Linked arrival' }),
+    ]);
+    release();
+    for (const message of [here, there]) {
+      await expect(tab.locator(`.ib-lbody [data-thread-id="${message.thread_id}"]`)).toBeVisible({ timeout: 20_000 });
+    }
+    expect(pictures).toEqual([]);
+  } finally {
+    release();
     await phone.close();
   }
 });

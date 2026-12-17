@@ -109,14 +109,14 @@ test("the coordinator's read: what is linked, from the file alone; its room, fro
   expect(await read()).toEqual({ linked: [{ provider: "boat", account: "stand-in" }, { provider: "conductor", account: "Stand-in" }] });
   expect(seen).toEqual([]);
   expect(await accounts.room()).toEqual([
-    "boat (stand-in): 3 of 100 machines running, 103 starts left today; the Inbox can't start new agents there yet.",
-    "Conductor (Stand-in): linked; the Inbox can't start new agents there yet.",
+    "boat (stand-in): 3 of 100 machines running, 103 starts left today; start agents there with coordinator start --in boat.",
+    "Conductor (Stand-in): linked; the Inbox starts agents there (agent \"conductor\").",
   ]);
 });
 
 test("boat's own answers: no start limit on an unlimited account, and a cost it left out is unknown, not $0", async () => {
   const { accounts } = setup({ limits: { canStart: true, activeSandboxes: 12, maxActiveSandboxes: null, starts: { unlimited: true } }, usage: { groups: [{ value: null, dollars: 3 }], hasMore: true } });
   await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
-  expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; the Inbox can't start new agents there yet."]);
+  expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; start agents there with coordinator start --in boat."]);
   expect((await accounts.view()).accounts[0]!.now?.dollars_today).toBeNull();
 });

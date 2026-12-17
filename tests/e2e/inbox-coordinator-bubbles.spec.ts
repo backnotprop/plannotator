@@ -1,5 +1,5 @@
 /**
- * The coordinator chat's two bubbles: every kind of message inside its bubble, one side's messages close together, a
+ * The coordinator chat's two bubbles: cards filling the column, one side's messages close together, a
  * change of speaker further apart, and nothing hidden adding to a gap. FEED_SHOTS=<dir> also writes pictures.
  */
 import { devices, expect, test, type Locator, type Page } from './inbox-test';
@@ -27,6 +27,7 @@ const bubbles = (pane: Locator) =>
       const body = article.querySelector<HTMLElement>('.ib-body')!;
       const box = article.getBoundingClientRect();
       const bubble = body.getBoundingClientRect();
+      const card = body.querySelector('.question-block')?.getBoundingClientRect();
       const shown = [...article.children].filter((part) => getComputedStyle(part).opacity !== '0' && part.getClientRects().length > 0);
       const out = [...body.querySelectorAll('p, li, pre, img, iframe, .question-block, [data-diagram-block]')].filter((part) => {
         const at = part.getBoundingClientRect();
@@ -45,6 +46,7 @@ const bubbles = (pane: Locator) =>
         // Where what was written starts, under the bubble's top edge.
         start: Math.round([...body.querySelector('[data-print-region="article"]')!.children].map((part) => part.getBoundingClientRect()).find((at) => at.height > 1)!.top - bubble.top),
         files: !!article.querySelector('.ib-attachments'),
+        card: card && { left: Math.round(card.left), right: Math.round(card.right) },
         filled: getComputedStyle(body).backgroundColor !== 'rgba(0, 0, 0, 0)',
       };
     });
@@ -59,7 +61,8 @@ async function expectBubbles(pane: Locator, name: string, touch: boolean) {
   expect(sideways, `${name}: the chat scrolls sideways`).toBeLessThanOrEqual(0);
   rows.forEach((row, i) => {
     const said = `${name}: ${JSON.stringify(row)}`;
-    expect.soft(row.filled, said).toBe(true);
+    expect.soft(row.filled, said).toBe(!row.card);
+    if (row.card) expect.soft(row.card, said).toEqual(feed);
     expect.soft(row.out, said).toEqual([]);
     expect.soft(row.start, said).toBeLessThanOrEqual(12);
     expect.soft(row.empty, said).toBeLessThanOrEqual(1);
@@ -73,7 +76,7 @@ async function expectBubbles(pane: Locator, name: string, touch: boolean) {
   return rows;
 }
 
-test('every message sits in its bubble, with even gaps, on a computer and a phone', async ({ browser }) => {
+test('cards fill the column and other messages keep their bubbles, on a computer and a phone', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-bubbles-');
@@ -101,11 +104,14 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
   mkdirSync(harbor, { recursive: true });
   spawnSync('/usr/bin/git', ['init', '-q'], { cwd: harbor, env: { PATH: '/usr/bin:/bin', HOME: home } });
   const picture = join(harbor, 'download-page.png');
+  const alternate = join(harbor, 'download-dark.png');
   const notes = join(harbor, 'release-notes-2.4.md');
   writeFileSync(notes, '# Harbor 2.4\n\nFaster installs.\n');
   const art = await browser.newPage({ viewport: { width: 800, height: 450 } });
   await art.setContent('<body style="margin:0;display:grid;place-items:center;height:100vh;background:#dfe7f5;font:600 34px system-ui">Download Harbor 2.4</body>');
   await art.screenshot({ path: picture });
+  await art.evaluate(() => { document.body.style.background = '#1d2941'; document.body.style.color = 'white'; });
+  await art.screenshot({ path: alternate });
   await art.close();
   const mcp = async (args: Record<string, unknown>) => {
     const res = await fetch(`http://127.0.0.1:${port}/mcp`, {
@@ -143,12 +149,10 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
   await as(`This is how the page looks:\n\n![The new download page](${picture})`);
   await as('The release notes are ready to read.', { attachments: [notes] });
   await as('> [!NOTE]\n> Apple is slow today.\n\n```mermaid\nflowchart LR\n  A[Merge] --> B[Sign] --> C[Ship]\n```');
-  await as(':::question\nShip 2.4 on Friday, or wait for the signing fix?\n\nSigning waits on Apple, usually a day.\n\n- [ ] Ship Friday without the signing fix\n- [ ] Wait for the signing fix\n\nRecommended: Wait for the signing fix\n:::');
+  await as(`Both layouts are ready.\n\n:::question\nWhich download page should ship?\n\n- [ ] Light — ![Light](${picture})\n- [ ] Dark — ![Dark](${alternate})\n:::`);
   await expect(articles).toHaveCount(10, { timeout: 30_000 });
 
   const send = async (words: string) => {
-    // The box closes once a message is sent: the next one opens it again.
-    await pane.locator('[data-reply-button]').click();
     await pane.getByRole('textbox', { name: /^(Reply|Message)/ }).fill(words);
     await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
     // Landed, not only on its way: what is written next comes after it.
@@ -186,8 +190,17 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
   };
 
   await settled(page);
+  const question = articles.filter({ has: page.locator('.question-block') });
+  const tiles = question.locator('[data-question-tile]');
+  await expect(tiles).toHaveCount(2);
   const rows = await expectBubbles(pane, 'desktop', false);
   expect(rows.map((row) => row.who)).toEqual(['person', ...Array(9).fill('coordinator'), 'person', 'person', 'guest', 'coordinator']);
+  // A pair of landscape options fits side by side with the threads pane open.
+  expect((await tiles.first().boundingBox())!.y).toBe((await tiles.last().boundingBox())!.y);
+  const card = question.locator('.question-block');
+  await card.hover();
+  const box = (await card.boundingBox())!;
+  expect((await question.locator('[data-message-reply]').boundingBox())!.y).toBeGreaterThanOrEqual(box.y + box.height);
   // A short message has a short bubble; the person's starts well right of the coordinator's.
   const short = rows.find((row) => row.words === 'Done.')!;
   expect(short.right - short.left).toBeLessThan(140);
@@ -242,6 +255,15 @@ test('every message sits in its bubble, with even gaps, on a computer and a phon
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await shoot(phone, 'bubbles-phone', { width: 393, height: 3600 });
 
+  // Plans and action items get the same width even without a picture.
+  await as(':::action\nCheck the release notes\n\nWhere: [Release notes](https://example.org/notes)\n:::');
+  await as(':::plan\nShip 2.4\n1. Sign the installer\n2. Publish the release\n:::');
+  for (const selector of ['[data-action-group]', '[data-plan-card]']) {
+    const block = pane.locator(selector).first();
+    await expect(block).toBeVisible();
+    const space = await block.evaluate(el => el.closest('article.ib-message')!.clientWidth - el.getBoundingClientRect().width);
+    expect(Math.abs(space), selector).toBeLessThanOrEqual(1);
+  }
   expect(errors).toEqual([]);
   fake.stopAll();
   await phoneCtx.close();

@@ -6,7 +6,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { INBOX_PROMPT_HOSTS, type InboxPromptsChange } from "@plannotator/core/inbox-types";
-import { createRulesShared, readSharedRules, ruleUnits, rulesOfConfig, type SharedRules } from "./inbox-rules-shared";
+import { createRulesShared, mergeBase, readSharedRules, ruleUnits, rulesOfConfig, settleSharedRules, type SharedRules } from "./inbox-rules-shared";
 
 type Config = { prompts?: { inbox?: { rules?: string | null; runtimes?: Record<string, { rules?: string | null }> } }; inboxRulesBases?: unknown; inboxRulesPrevious?: unknown };
 
@@ -508,6 +508,27 @@ describe("who saved each rule", () => {
   const BOB = { session: "ses-bob", host: "claude-code" };
   const who = (m: ReturnType<typeof machine>) => (m.list().saved_by ?? []).map(({ text, session, host }) => ({ text, session, host }));
 
+  test("undo keeps the original saver and another machine’s edits, even on retry", () => {
+    const a = machine("First.", { pi: "Pi only." });
+    const b = machine();
+    a.shared.save({ inbox: { rules: "First.\nShow a preview.", runtimes: { pi: { rules: "Pi only.\nShow a preview." } } } }, ADA);
+    settle({ a, b });
+    const original = a.list().saved_by![0]!;
+    a.shared.save({ inbox: { remove_rule: original.text } });
+    settle({ a, b });
+    expect(who(b)).toEqual([]);
+    b.type("First.\nAdded elsewhere.");
+    settle({ a, b });
+    const undo: InboxPromptsChange = { inbox: { restore_rule: { ...original, slots: ["shared", "pi"] } } };
+    a.shared.save(undo);
+    a.shared.save(undo);
+    settle({ a, b });
+    expect(a.rules()).toBe("First.\nAdded elsewhere.\nShow a preview.");
+    expect(b.rules()).toBe(a.rules());
+    expect(rulesOfConfig(a.config).runtimes.pi).toBe("Pi only.\nShow a preview.");
+    expect(b.list().saved_by).toEqual([original]);
+  });
+
   test("goes with the rule to the linked machine, moves with a replace, and leaves with the rule everywhere", () => {
     const a = machine("Be brief.");
     const b = machine();
@@ -600,5 +621,45 @@ describe("who saved each rule", () => {
     b.shared.adopt("old", older(old));
     expect(ruleUnits(b.rules()).sort()).toEqual(["Be brief.", "Ship on Fridays.", "Typed there."]);
     expect(who(b)).toEqual([{ text: "Ship on Fridays.", ...BOB }]);
+  });
+});
+
+describe("rules only for coordinators, with a linked Inbox from before them", () => {
+  const ONLY = "Only for coordinators: Never code yourself.";
+  const LIST = `Be brief.\n${ONLY}\nMerge when green.`;
+  /** What an older Inbox holding `mine`, its base with the sender `held`, makes of a list: it reads the plain fields alone. */
+  const olderReads = (mine: string, held: string, { all: _, ...list }: SharedRules) => {
+    const slots = (shared: string) => ({ ...list.rules, shared });
+    const base = mergeBase(slots(mine), list.rules, { ...slots(held), own: 0 }, list.base ?? null);
+    return settleSharedRules(slots(mine), list.rules, base, { mine: [], theirs: list.marks ?? [] }).rules.shared;
+  };
+  /** Its own list, as it sends it: no `all`. */
+  const olderSays = (shared: string | null, extra: Partial<SharedRules> = {}): SharedRules => ({ rules: { shared, runtimes: Object.fromEntries(INBOX_PROMPT_HOSTS.map((h) => [h, null])) as never }, stamp: (clock += 1000), marks: [], ...extra });
+
+  test("it drops the ones it has and is sent no word of them but that; here the list stays whole, whatever it says", () => {
+    const a = machine(LIST);
+    a.shared.adopt("old", olderSays(LIST));
+    const { all, base, ...plain } = a.list("old");
+    expect(all!.rules!.shared).toBe(LIST);
+    expect(JSON.stringify(plain)).not.toContain("coordinators");
+    expect(olderReads(LIST, LIST, a.list("old"))).toBe("Be brief.\nMerge when green.");
+    // Its answers since: without them, with them marked gone for good, then a change of its own.
+    a.shared.adopt("old", olderSays("Be brief.\nMerge when green.", { marks: [{ slot: "shared", text: ONLY, id: "old-1", gone: true }] }));
+    expect(a.rules()).toBe(LIST);
+    a.shared.adopt("old", olderSays("Merge when green.\nShip on Fridays.", { base: { ...a.list("old").base!, stamp: a.list("old").stamp } }));
+    expect(ruleUnits(a.rules())).toEqual(["Merge when green.", ONLY, "Ship on Fridays."]);
+  });
+
+  test("once it updates it takes them back, though it had dropped them and marked them gone; then a removal spreads", () => {
+    const a = machine(LIST);
+    const b = machine("Be brief.\nMerge when green.");
+    const agreed = (shared: string) => ({ shared, runtimes: {}, stamp: 1, own: 1 });
+    Object.assign(a.config, { inboxRulesBases: { b: agreed(LIST) } });
+    Object.assign(b.config, { inboxRulesBases: { a: agreed(LIST) }, inboxRulesMarks: [{ slot: "shared", text: ONLY, id: "old-1", gone: true }] });
+    settle({ a, b });
+    expect([a.rules(), b.rules()].map((rules) => ruleUnits(rules).sort())).toEqual([ruleUnits(LIST).sort(), ruleUnits(LIST).sort()]);
+    b.type("Be brief.\nMerge when green.");
+    settle({ a, b });
+    expect(a.rules()).toBe("Be brief.\nMerge when green.");
   });
 });

@@ -5,7 +5,8 @@
  *
  *   bun run scripts/ci-e2e-main.ts head                          # the head job of a scheduled run
  *   bun run scripts/ci-e2e-main.ts failed <k> <report.json> <out> # a shard that failed, on main
- *   bun run scripts/ci-e2e-main.ts blame                         # the blame job of a red run on main
+ *   bun run scripts/ci-e2e-main.ts hunt                          # e2e-blame.yml: is there a merge to hunt?
+ *   bun run scripts/ci-e2e-main.ts blame                         # e2e-blame.yml: the hunt itself
  *
  * The whole suite runs only in the heavy run: on main every 3 hours, by hand,
  * and before a release.
@@ -19,6 +20,11 @@
  * `failed`: the spec files a failed shard did not pass: those with a failed
  * test in its Playwright report, or all of the shard's specs when there is no
  * report (the shard died or a step before the specs failed).
+ *
+ * `hunt` and `blame` run in .github/workflows/e2e-blame.yml, a workflow of its
+ * own that starts when a heavy run on main ends, so the heavy run's verdict and
+ * a re-run of its failed jobs never wait for the hunt. `hunt` reads the heavy
+ * run (RED_RUN) and says whether to hunt (`huntOf`); `blame` hunts it.
  *
  * `blame`: when a run on main is red, finds the merge that turned it red. It
  * takes the newest earlier run on main that ran its specs and passed (the green
@@ -40,13 +46,13 @@
  * failed spec file to rerun; `note` says which). It never comments on a PR or
  * opens an issue.
  *
- * scripts/ci-e2e-main.test.ts checks the head check, the green run lookup,
- * the report reading, the PR numbers and the search.
+ * scripts/ci-e2e-main.test.ts checks the head check, which runs are hunted,
+ * the green run lookup, the report reading, the PR numbers and the search.
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import { E2E_CONFIG, fileFilter, repoRoot, shardOf } from './ci-e2e-shard';
-import { HEAVY_GATE, isPartial, pagedJobs, titledPartial } from './ci-heavy';
+import { HEAVY_GATE, SHARD_JOB, e2eFailed, isPartial, isShardJob, pagedJobs, titledPartial } from './ci-heavy';
 import type { Report } from './ci-e2e-reuse';
 
 /** The workflow's build job: a run in which it did not run (a scheduled run that skipped) ran no specs. */
@@ -60,7 +66,18 @@ export const LOOKBACK_RUNS = 100;
 /** The events of main's full runs. */
 export const MAIN_EVENTS = ['schedule', 'workflow_dispatch'];
 
-export type Run = { id: number; event: string; head_branch: string; head_sha: string; status: string; conclusion: string | null; display_title?: string };
+export type Run = {
+  id: number;
+  event: string;
+  head_branch: string;
+  head_sha: string;
+  status: string;
+  conclusion: string | null;
+  display_title?: string;
+  path?: string;
+  run_attempt?: number;
+  head_repository?: { full_name: string };
+};
 export type Job = { name: string; status: string; conclusion: string | null };
 
 /** What the script needs from GitHub: a REST call. */
@@ -93,9 +110,7 @@ export function headCovered(runs: Run[], sha: string, selfId: number, jobsOf: (i
   return null;
 }
 
-/** A shard job's name, as inbox-e2e.yml names it, or with the heavy run's prefix (`Inbox window e2e / ...`). */
-export const SHARD_JOB = 'Inbox window (Playwright against the compiled binary, ';
-const isShardJob = (name: string) => name.startsWith(SHARD_JOB) || name.includes(` / ${SHARD_JOB}`);
+export { SHARD_JOB };
 
 /**
  * The run's browser suite passed: its build job and every shard succeeded.
@@ -107,6 +122,27 @@ export function e2eGreen(run: Run, jobsOf: (id: number) => Job[]): boolean {
   const jobs = jobsOf(run.id);
   const shards = jobs.filter((job) => isShardJob(job.name));
   return jobs.some((job) => isBuildJob(job.name) && job.conclusion === 'success') && shards.length > 0 && shards.every((job) => job.conclusion === 'success');
+}
+
+/**
+ * Whether e2e-blame.yml hunts the merge that turned heavy run `red` red: a
+ * finished heavy run on main of `repo` whose browser suite failed. Started by
+ * the run's end, it hunts only once per red commit: not a re-run of the run
+ * (its first attempt's hunt covers it), and not when an earlier heavy run on
+ * the same commit (`sameCommit`) failed its browser suite too (that run's hunt
+ * covers the same range). Started by hand, it hunts the run's latest attempt.
+ * `red` is the attempt that ended, and `jobsOf(red.id)` that attempt's jobs.
+ */
+export function huntOf(red: Run, repo: string, jobsOf: (id: number) => Job[], sameCommit: Run[], byHand: boolean): { hunt: true } | { hunt: false; why: string } {
+  const heavy = (red.path ?? '').split('@')[0] === `.github/workflows/${MAIN_WORKFLOW}`;
+  if (!heavy || red.head_branch !== 'main' || !MAIN_EVENTS.includes(red.event) || red.head_repository?.full_name !== repo) return { hunt: false, why: `run ${red.id} is not a heavy run on main` };
+  if (red.status !== 'completed') return { hunt: false, why: `heavy run ${red.id} is still going` };
+  if (!e2eFailed(jobsOf(red.id))) return { hunt: false, why: `heavy run ${red.id}'s browser suite did not fail` };
+  if (byHand) return { hunt: true };
+  if ((red.run_attempt ?? 1) > 1) return { hunt: false, why: `heavy run ${red.id} attempt ${red.run_attempt} is a re-run: the hunt for its first attempt covers it` };
+  const first = sameCommit.find((run) => run.id < red.id && run.head_sha === red.head_sha && run.head_branch === 'main' && MAIN_EVENTS.includes(run.event) && e2eFailed(jobsOf(run.id)));
+  if (first) return { hunt: false, why: `heavy run ${first.id} on the same commit failed its browser suite first: the hunt for it covers this range` };
+  return { hunt: true };
 }
 
 /** The newest run on main before this one whose browser suite passed (e2eGreen), whose commit `isAncestor` of the red one. */
@@ -123,7 +159,7 @@ type ReportTest = { status?: string };
 type ReportSpec = { file?: string; tests?: ReportTest[] };
 type ReportSuite = { file?: string; specs?: ReportSpec[]; suites?: ReportSuite[] };
 
-/** The spec files of a Playwright JSON report with a failed test, relative to `root`. */
+/** The spec files of a Playwright JSON report with a test that failed (every try), relative to `root`. */
 export function failedSpecs(report: Report, root = repoRoot): string[] {
   const real = (path: string) => (existsSync(path) ? realpathSync(path) : path);
   root = real(root);
@@ -134,7 +170,8 @@ export function failedSpecs(report: Report, root = repoRoot): string[] {
     for (const spec of suite.specs ?? []) {
       const f = spec.file ?? here;
       if (!f) continue;
-      if ((spec.tests ?? []).some((t) => t.status === 'unexpected' || t.status === 'flaky')) failed.add(relative(root, resolve(rootDir, f)).replaceAll('\\', '/'));
+      // A test that failed and passed on its retry (`flaky`) is no break: the hunt's probes run once, so it could blame a merge for it.
+      if ((spec.tests ?? []).some((t) => t.status === 'unexpected')) failed.add(relative(root, resolve(rootDir, f)).replaceAll('\\', '/'));
     }
     for (const child of suite.suites ?? []) walk(child, here);
   };
@@ -258,8 +295,9 @@ export function unpinned(note: string, failed: string[], green: Blame['green'], 
 export function summaryOf(blame: Blame, repo: string): string {
   const link = (sha: string) => `[${sha.slice(0, 9)}](https://github.com/${repo}/commit/${sha})`;
   const prLink = (pr: number | null) => (pr ? `#${pr}` : 'no PR found');
+  const runLink = (id: number) => `[run ${id}](https://github.com/${repo}/actions/runs/${id})`;
   const lines = [`## Which merge turned the browser suite red`, '', `**${blame.verdict}**: ${blame.note}`, ''];
-  if (blame.green) lines.push(`Green: run ${blame.green.run} on ${link(blame.green.sha)}. Red: run ${blame.red.run} on ${link(blame.red.sha)}.`, '');
+  lines.push(`${blame.green ? `Green: ${runLink(blame.green.run)} on ${link(blame.green.sha)}. ` : ''}Red: heavy ${runLink(blame.red.run)} on ${link(blame.red.sha)}.`, '');
   for (const c of blame.culprits) lines.push(`- ${prLink(c.pr)} (${link(c.sha)}, ${c.subject}): ${c.specs.join(', ')}`);
   if (blame.flaky.length) lines.push(`- flaky, passed on a rerun on the red commit: ${blame.flaky.join(', ')}`);
   if (!blame.culprits.length && blame.specs.length) lines.push(`- failed specs: ${blame.specs.join(', ')}`);
@@ -314,6 +352,44 @@ function head(): void {
   if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `run=${run}\n`);
 }
 
+/**
+ * Reads heavy run `id` and whether to hunt it (`huntOf`). With `attempt` (the
+ * one whose end started e2e-blame.yml) it reads that attempt and its jobs, not
+ * the latest: a re-run started before this step must not hide the red one.
+ */
+export function readHunt(github: GitHub, repo: string, id: string, attempt: string, byHand: boolean): { red: Run; verdict: ReturnType<typeof huntOf> } {
+  if (!/^\d+$/.test(id)) throw new Error(`RED_RUN is not a run id: ${JSON.stringify(id)}`);
+  if (attempt && !/^\d+$/.test(attempt)) throw new Error(`RED_ATTEMPT is not an attempt number: ${JSON.stringify(attempt)}`);
+  const at = attempt ? `/attempts/${attempt}` : '';
+  const red = github.api(`repos/${repo}/actions/runs/${id}${at}`) as Run;
+  const latest = jobsFetcher(github, repo);
+  const jobsOf = (runId: number) =>
+    attempt && runId === red.id ? pagedJobs((n) => github.api(`repos/${repo}/actions/runs/${id}${at}/jobs?per_page=100&page=${n}`) as { jobs: Job[]; total_count?: number }) : latest(runId);
+  // The same-commit runs are read only when they can decide it.
+  const sameCommit = byHand ? [] : (github.api(`repos/${repo}/actions/workflows/${MAIN_WORKFLOW}/runs?branch=main&head_sha=${red.head_sha}&per_page=100`) as { workflow_runs: Run[] }).workflow_runs;
+  return { red, verdict: huntOf(red, repo, jobsOf, sameCommit, byHand) };
+}
+
+/** e2e-blame.yml's first step: whether to hunt heavy run RED_RUN, attempt RED_ATTEMPT (`readHunt`), and if so its commit and attempt as outputs. */
+function hunt(): void {
+  const repo = process.env.GITHUB_REPOSITORY ?? '';
+  let verdict: ReturnType<typeof huntOf>;
+  let red: Run | null = null;
+  try {
+    ({ red, verdict } = readHunt(ghCli(), repo, process.env.RED_RUN ?? '', process.env.RED_ATTEMPT ?? '', process.env.GITHUB_EVENT_NAME === 'workflow_dispatch'));
+  } catch (err) {
+    verdict = { hunt: false, why: `the heavy run could not be read: ${String(err).split('\n')[0]}; re-run this job` };
+    process.exitCode = 1;
+  }
+  if (verdict.hunt && red) {
+    report(`e2e blame: heavy run ${red.id} on ${red.head_sha.slice(0, 9)} failed its browser suite; hunting the merge that turned it red.`);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, `hunt=true\nrun=${red.id}\nsha=${red.head_sha}\nattempt=${red.run_attempt ?? 1}\n`);
+  } else {
+    report(`e2e blame: nothing to hunt (${'why' in verdict ? verdict.why : 'no run'}).`);
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'hunt=false\n');
+  }
+}
+
 /** Records the spec files a failed shard did not pass, for the blame job. Never fails the shard. */
 function failed(shard: string, reportPath: string, outPath: string): void {
   let out: { shard: number; specs: string[]; note: string } = { shard: Number(shard), specs: [], note: '' };
@@ -333,6 +409,15 @@ function failed(shard: string, reportPath: string, outPath: string): void {
   mkdirSync(dirname(outPath), { recursive: true });
   writeFileSync(outPath, `${JSON.stringify(out, null, 1)}\n`);
   console.log(`e2e: shard ${shard} failed ${out.specs.length} spec files${out.note ? ` (${out.note})` : ''}.`);
+}
+
+/**
+ * A probe's command: the specs in the shards' image, with no retry. The full run retries a failed test once
+ * (scripts/ci-e2e-shard.ts CI_RETRIES); a probe must see the raw result, or a flaky pass would move the bisection to the
+ * wrong merge. `--retries=0` is given, not left to the config, so a probe of any commit runs once.
+ */
+export function probeArgs(helper: string, dir: string, specs: string[]): string[] {
+  return ['bash', helper, dir, 'bunx', 'playwright', 'test', '-c', E2E_CONFIG, '--reporter=list,json', '--retries=0', ...specs.map(fileFilter)];
 }
 
 /** Reruns specs on a commit in a worktree of its own: built as the build job builds it, run in the shards' image. */
@@ -356,7 +441,7 @@ function realProbe(dir: string): (sha: string, specs: string[]) => ProbeResult {
       ];
       for (const cmd of build) if (!step(cmd)) return { error: `${cmd.slice(0, 3).join(' ')} failed` };
       const out = join(dir, '.local/e2e-blame', `report-${count}-${sha.slice(0, 9)}.json`);
-      step(['bash', helper, dir, 'bunx', 'playwright', 'test', '-c', E2E_CONFIG, '--reporter=list,json', ...present.map(fileFilter)], { PLAYWRIGHT_JSON_OUTPUT_NAME: out });
+      step(probeArgs(helper, dir, present), { PLAYWRIGHT_JSON_OUTPUT_NAME: out });
       if (!existsSync(out)) return { error: 'Playwright wrote no report' };
       const rep = JSON.parse(readFileSync(out, 'utf8')) as Report;
       // A spec that does not load (or a global setup that fails) is a break too.
@@ -368,9 +453,10 @@ function realProbe(dir: string): (sha: string, specs: string[]) => ProbeResult {
   };
 }
 
+/** The hunt for heavy run RED_RUN on commit RED_SHA (from `hunt`), in e2e-blame.yml beside the heavy run. */
 function blame(): void {
   const repo = process.env.GITHUB_REPOSITORY ?? '';
-  const red = { run: Number(process.env.GITHUB_RUN_ID), sha: process.env.GITHUB_SHA ?? '' };
+  const red = { run: Number(process.env.RED_RUN), sha: process.env.RED_SHA ?? '' };
   const outDir = resolve(process.env.BLAME_OUT ?? join(repoRoot, '.local/e2e-blame'));
   const failedDir = resolve(process.env.E2E_FAILED_DIR ?? join(repoRoot, '.local/e2e-failed'));
   mkdirSync(outDir, { recursive: true });
@@ -428,9 +514,10 @@ if (import.meta.main) {
   const [cmd, ...rest] = process.argv.slice(2);
   if (cmd === 'head') head();
   else if (cmd === 'failed' && rest.length === 3) failed(rest[0]!, rest[1]!, rest[2]!);
+  else if (cmd === 'hunt') hunt();
   else if (cmd === 'blame') blame();
   else {
-    console.error('usage: bun run scripts/ci-e2e-main.ts head | failed <shard> <report.json> <out.json> | blame');
+    console.error('usage: bun run scripts/ci-e2e-main.ts head | failed <shard> <report.json> <out.json> | hunt | blame');
     process.exit(2);
   }
 }

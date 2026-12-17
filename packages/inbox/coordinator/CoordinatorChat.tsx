@@ -3,16 +3,18 @@
  * - Under the chat message a thread came from: one line per thread it holds, and the Inbox's own wait card
  *   (components/RowBadge.tsx `WaitCard`) for a thread held up on the person. Drawn into that message's article.
  * - Passed-up questions and plans (PassedUp.tsx): the worker's own card, answered into the worker's thread.
- * Every thread's line and summary line links both ways with its row in the list (coordinatorFocus.ts).
+ * A thread the coordinator points at is filled briefly here too (coordinatorFocus.ts).
  */
 import { useLayoutEffect, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { BarePathContext } from '@plannotator/ui/components/LocalLinkContext';
+import { ContextMarkdown } from '../components/ContextMarkdown';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { placeOf } from '../agents/places';
 import { HostMark } from '../icons';
 import { cardOf, titleOf } from '../components/rowParts';
 import { CoordinatorMark, markWords } from './CoordinatorMark';
-import { linkHandlers, useCoordinatorMarks } from './coordinatorFocus';
+import { useCoordinatorMarks } from './coordinatorFocus';
 import { lineTip } from './CoordinatorList';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { PassedUpView } from './PassedUp';
@@ -22,30 +24,30 @@ type Open = (thread: string) => void;
 
 function NameLink({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
   return (
-    <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(line.id)} {...linkHandlers(line.id)}>
+    <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(line.id)}>
       {titleOf(line.row)}
     </button>
   );
 }
 
-/** One summary line: the first held thread named in it, if any, becomes a link and lends the line its icon. */
-/** One summary line; `end`: what sits at its end (the person's ×), off the text's own box so the text never moves. */
-export function SinceLine({ text, lines, onOpen, end = null }: { text: string; lines: CoordinatorLines; onOpen: Open; end?: ReactNode }) {
+/** Let the Inbox renderer link a worker name in plain prose without rewriting Markdown links or code. */
+export function SinceLine({ text, lines, onOpen, end }: { text: string; lines: CoordinatorLines; onOpen: Open; end: ReactNode }) {
   const named = [...lines.lines].sort((a, b) => titleOf(b.row).length - titleOf(a.row).length).find((l) => titleOf(l.row) && text.includes(titleOf(l.row)));
   const marks = useCoordinatorMarks(named?.id ?? '');
-  if (!named) return <p className="ib-co-since-l" dir="auto"><span className="ib-co-dot" aria-hidden="true" /><span className="ib-co-since-t">{text}</span>{end}</p>;
-  const name = titleOf(named.row);
-  const at = text.indexOf(name);
+  const name = named && titleOf(named.row);
   return (
-    <p className="ib-co-since-l" dir="auto" data-co-since={named.id} {...marks}>
-      <CoordinatorMark mark={named.place.mark} seed={named.id} />
-      <span className="ib-co-since-t">
-        {text.slice(0, at)}
-        <NameLink line={named} onOpen={onOpen} />
-        {text.slice(at + name.length)}
-      </span>
+    <div className="ib-co-since-l" dir="auto" data-co-since={named?.id} {...marks}>
+      <BarePathContext.Provider value={named && name ? {
+        find(words) {
+          const start = words.indexOf(name);
+          return start < 0 ? [] : [{ start, end: start + name.length }];
+        },
+        wrap: () => <NameLink line={named} onOpen={onOpen} />,
+      } : null}>
+        <ContextMarkdown markdown={text} className="ib-body ib-chk-why ib-co-since-t" />
+      </BarePathContext.Provider>
       {end}
-    </p>
+    </div>
   );
 }
 
@@ -54,7 +56,7 @@ function ThreadLine({ line, onOpen }: { line: CoordinatorLine; onOpen: Open }) {
   const card = line.place.group === 'needs_you' ? cardOf(line.row) : undefined;
   return (
     <div className="ib-co-tline-w">
-      <button type="button" className="ib-co-tline" data-co-line={line.id} title={lineTip(line)} onClick={() => onOpen(line.id)} {...linkHandlers(line.id)} {...marks}>
+      <button type="button" className="ib-co-tline" data-co-line={line.id} title={lineTip(line)} onClick={() => onOpen(line.id)} {...marks}>
         <span className="ib-co-elbow" aria-hidden="true" />
         {line.thread.agent?.host && <HostMark host={line.thread.agent.app ?? line.thread.agent.host} place={placeOf(line.thread.agent)} />}
         <span className="ib-co-tname" dir="auto">

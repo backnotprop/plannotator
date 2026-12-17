@@ -208,7 +208,7 @@ test.skipIf(!hasDom)('Rename coordinator starts with the displayed coordinator n
 
 test.skipIf(!hasDom)('the reply field names the coordinator for screen readers too', () =>
   inCoordinatorChat(async () => {
-    await press(host!.querySelector('[data-reply-button]')!);
+    expect(host!.querySelector('[data-reply-button]')).toBeNull();
     const box = host!.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!;
     expect(box.placeholder).toBe('Message Ops desk');
     expect(box.getAttribute('aria-label')).toContain('Ops desk');
@@ -227,3 +227,37 @@ test.skipIf(!hasDom)("Rename coordinator can take its chat's own title: that is 
     await settle();
     expect(posted.filter((p) => p.path.endsWith('/name')).map((p) => p.body.name)).toEqual([THREAD.thread_name]);
   }));
+
+test.skipIf(!hasDom)(`worker controls in the tabs: one heading, no second close, Rename returns focus to More`, async () => {
+  const { WorkerHeader } = await import('./coordinator/workerHeader');
+  await render();
+  const slot = document.createElement('div');
+  document.body.appendChild(slot);
+  try {
+    const mount = (active: boolean) => act(async () => {
+      root!.render(
+        <WorkerHeader.Provider value={{ tight: true, slot: active ? slot : null }}>
+          <ThreadPane coordinatorWorker thread={THREAD} sent={null} onQuestions={() => {}} onChanged={async () => {}}
+            onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} />
+        </WorkerHeader.Provider>,
+      );
+    });
+    await mount(true);
+    expect(host!.querySelectorAll('h2.ib-subject')).toHaveLength(1);
+    expect(host!.querySelector('section.ib-pane')!.getAttribute('aria-label')).toBe(THREAD.thread_name);
+    expect(document.querySelector('[aria-label="Close the thread"]')).toBeNull();
+    const more = slot.querySelector('[data-thread-more]')!;
+    await press(more);
+    await press(menu()!.querySelector('[data-thread-rename-item]')!);
+    const editor = host!.querySelector<HTMLInputElement>('[data-renaming] input')!;
+    expectFocusOn(editor, 'worker rename field');
+    await key(editor, 'Escape');
+    expectFocusOn(more, 'worker menu after cancelling a rename');
+    await mount(false);
+    expect(slot.querySelector('button')).toBeNull();
+    await mount(true);
+    expect(slot.querySelectorAll('[data-thread-more]')).toHaveLength(1);
+  } finally {
+    slot.remove();
+  }
+});

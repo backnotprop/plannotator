@@ -241,7 +241,9 @@ export function AccountAdd({ tool, onTool, rows, machines, onAdded, onClose }: {
     setCopied(null);
     setCodeState('idle');
   };
-  const same = step.kind === 'duplicate' ? rows.find((row) => row.key === `${tool === 'codex' ? 'codex' : 'claude-code'}:${machine ?? 'self'}:${step.sameAs}`) : null;
+  // Codex's Main is keyed `main`, as its reset is; every other row by its number.
+  const sameKey = step.kind === 'duplicate' ? `${tool === 'codex' ? 'codex' : 'claude-code'}:${machine ?? 'self'}:${tool === 'codex' && step.sameAs === 1 ? 'main' : step.sameAs}` : null;
+  const same = sameKey ? rows.find((row) => row.key === sameKey) : null;
   return (
     <div className="ib-ov-add" data-ov-add={step.kind} role="status">
       <span className="ib-ov-end">{step.kind === 'duplicate' ? `That sign-in was ${same?.name ?? 'an account'}, already on the list. Nothing was added.` : step.text}</span>

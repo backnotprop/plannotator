@@ -5,6 +5,7 @@ import { ruleLinesOf, rulesWithLanded, takeRulesEditorWish } from '../agentRules
 import { HostMark, Icon } from '../icons';
 import { usePhone } from '../phone';
 import { Modal } from './Updates';
+import { rulesEvents } from '../coordinator/coordinatorEvents';
 
 type Rules = NonNullable<InboxPromptsSettings['rules']>;
 type Slot = 'shared' | InboxPromptHost;
@@ -26,6 +27,23 @@ export function AgentRulesSection({
   const set = SLOTS.filter((slot) => textOf(slot) !== null);
   useEffect(() => {
     if (takeRulesEditorWish()) setEditing('shared');
+  }, []);
+  // The rules changed elsewhere (an agent's add_rule, another tab, a linked computer: `event: rules`): the list follows.
+  const told = useRef(onPrompts);
+  told.current = onPrompts;
+  useEffect(() => {
+    let turn = 0;
+    const stop = rulesEvents.subscribe(() => {
+      const mine = ++turn;
+      inboxApi.settings().then(
+        (model) => mine === turn && model.prompts && told.current?.(model.prompts),
+        () => {},
+      );
+    });
+    return () => {
+      stop();
+      turn = -1;
+    };
   }, []);
 
   return (
@@ -78,6 +96,13 @@ function RuleLines({ slot, text, shown, onPrompts }: { slot: Slot; text: string;
   const [error, setError] = useState<string | null>(null);
   const elsewhere = new Set(ruleLinesOf(shown).map((rule) => rule.trimEnd()));
   const listed = ruleLinesOf(text).filter((rule) => !elsewhere.has(rule.trimEnd()));
+  // Keyed by the rule (and which copy), not its place: a row stays put when one above it leaves or lands.
+  const copies = new Map<string, number>();
+  const keyOf = (rule: string) => {
+    const copy = (copies.get(rule) ?? 0) + 1;
+    copies.set(rule, copy);
+    return `${copy}:${rule}`;
+  };
   const remove = async (rule: string) => {
     setBusy(rule);
     setError(null);
@@ -93,8 +118,8 @@ function RuleLines({ slot, text, shown, onPrompts }: { slot: Slot; text: string;
     <>
       {listed.length > 0 && (
         <ul className="pm-text ar-rules" data-rules-text={slot}>
-          {listed.map((rule, index) => (
-            <li className="ar-rule" key={`${index}:${rule}`} data-rule="">
+          {listed.map((rule) => (
+            <li className="ar-rule" key={keyOf(rule)} data-rule="">
               <span className="ar-rule-t">{rule.trimEnd()}</span>
               <button type="button" className="ar-rule-x" disabled={busy !== null} onClick={() => void remove(rule)} aria-label={`Remove the rule: ${rule.trim().split('\n')[0]}`} data-rule-remove="">
                 <Icon name="x" size={13} />
@@ -173,6 +198,14 @@ function RulesEditor({ rules, first, onClose, onPrompts }: { rules: Rules; first
   const [error, setError] = useState<string | null>(null);
   const field = useRef<HTMLTextAreaElement>(null);
   const own = saved(slot) !== '';
+  // Changed elsewhere while open: text the person has not touched follows; typed text stays theirs (Save merges).
+  const held = saved(slot);
+  useEffect(() => {
+    if (draft === opened && held !== opened) {
+      setDraft(held);
+      setOpened(held);
+    }
+  }, [held]);
   // No length refuses Save (owner: no limits): the reminder carries as many whole rules as fit, the session's first
   // wake or tool result the rest (server inbox-rules-told.ts).
   const can = !saving && draft.trim() !== saved(slot).trim() && draft.trim() !== '';

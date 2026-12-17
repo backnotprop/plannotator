@@ -1,10 +1,7 @@
 /**
- * The rolling lines under "<agent> is working" (parts/RunSteps.tsx, data/runSteps.ts): what the frames from the
- * Inbox's event stream put on screen. The step before and the step now, the detail under it, the count on the line;
- * a turn the Inbox calls silent says so beside them; the open list; the line left once it is over;
- * and frames merging (a burst, a late frame of an older turn, a new turn). A launch on a linked computer: the same
- * lines, read there and its frames asked for only while a line shows them; an older computer is asked nothing.
- *
+ * The live action and history (parts/WorkLine.tsx, parts/RunSteps.tsx, data/runSteps.ts).
+ * One phrase and count on the line, original labels and details a press away,
+ * silence and completion, and frames merging across turns and linked computers.
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
 import { afterEach, beforeEach, expect, setSystemTime, test } from 'bun:test';
@@ -65,52 +62,38 @@ function render(node: React.ReactNode): HTMLElement {
   return host;
 }
 const frame = (steps: InboxRunSteps) => act(() => takeRunStepsFrame(JSON.stringify(steps)));
-const rows = (el: HTMLElement) => [...el.querySelectorAll('.ib-rsl-reel .ib-rsl-row')].map((r) => `${r.getAttribute('data-s')} ${r.querySelector('.ib-rsl-label')!.textContent}`);
-/** Each line's row counted up from the reel's bottom (0 the bottom, 3 gone), and how many rows the reel holds. */
-const rowsUp = (el: HTMLElement) => [...el.querySelectorAll('.ib-rsl-reel .ib-rsl-row')].map((r) => `${r.getAttribute('data-y')} ${r.querySelector('.ib-rsl-label')!.textContent}`);
-const reelLines = (el: HTMLElement) => el.querySelector('.ib-rsl-reel')!.getAttribute('data-lines');
+const phrase = (el: HTMLElement) => el.querySelector('.ib-work-current')?.textContent;
+const meta = (el: HTMLElement) => el.querySelector('.ib-work-meta')?.textContent;
+const newest = (el: HTMLElement) => el.querySelector('[data-run-steps-reel]')?.getAttribute('aria-description');
 
-test.skipIf(!hasDom)('working: the step before, the step now and its detail; the count joins the line', () => {
+test.skipIf(!hasDom)('a burst shows only the newest action, without its command or output', () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
   expect(el.querySelector('[data-run-steps]')).toBeNull();
-  frame(turn([step(1, 'Read inbox.css', { end: T0 + 1500 }), step(2, 'Edited inbox.css', { end: T0 + 3000 }), step(3, 'Thinking', { detail: 'Two windows can tick at once.' })]));
-  expect(rows(el)).toEqual(['-1 Read inbox.css', '0 Edited inbox.css', '1 Thinking', '2 Two windows can tick at once.']);
-  expect(el.querySelector('.ib-run-text')!.textContent).toBe('Claude Code is working · 3 steps');
-  // A new step rolls the lines up: the same row moves, keyed by its number.
-  const thinking = el.querySelector('.ib-rsl-row[data-s="1"]');
-  frame(turn([step(3, 'Thinking', { end: T0 + 4000, detail: 'Two windows can tick at once.' }), step(4, 'Ran bun test', { detail: '42 passed so far' })]));
-  expect(rows(el)).toEqual(['-2 Read inbox.css', '-1 Edited inbox.css', '0 Thinking', '1 Ran bun test', '2 42 passed so far']);
-  expect(el.querySelector('.ib-rsl-row[data-s="0"]')).toBe(thinking);
+  frame(turn([step(1, 'Read inbox.css'), step(2, 'Edited inbox.css'), step(3, 'Ran bun test', { detail: '42 passed so far' })]));
+  expect(phrase(el)).toBe('Running the tests');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
+  expect(el.textContent).not.toContain('bun test');
+  expect(el.textContent).not.toContain('42 passed');
 });
 
-test.skipIf(!hasDom)('the newest line is always on the bottom row, older ones above it, and the reel holds only the lines it has', () => {
+test.skipIf(!hasDom)('adding output to the current action leaves its visible words in place', () => {
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
-  // One step: one row, the step itself, with no empty rows around it.
-  frame(turn([step(1, 'Read inbox.css')]));
-  expect(rowsUp(el)).toEqual(['0 Read inbox.css']);
-  expect(reelLines(el)).toBe('1');
-  frame(turn([step(1, 'Read inbox.css', { end: T0 + 1500 }), step(2, 'Edited inbox.css')]));
-  expect(rowsUp(el)).toEqual(['1 Read inbox.css', '0 Edited inbox.css']);
-  expect(reelLines(el)).toBe('2');
-  // A third step with no detail: still at the bottom, never in the middle with a blank row under it.
-  frame(turn([step(2, 'Edited inbox.css', { end: T0 + 3000 }), step(3, 'Ran bun test')]));
-  expect(rowsUp(el)).toEqual(['2 Read inbox.css', '1 Edited inbox.css', '0 Ran bun test']);
-  expect(reelLines(el)).toBe('3');
-  // Its detail arrives: the detail is the newest line, at the bottom, with its step right above it.
-  frame(turn([step(3, 'Ran bun test', { detail: '42 passed so far' })]));
-  expect(rowsUp(el)).toEqual(['3 Read inbox.css', '2 Edited inbox.css', '1 Ran bun test', '0 42 passed so far']);
-  // The next step rolls everything up one row; the oldest has left.
-  frame(turn([step(3, 'Ran bun test', { end: T0 + 9000, detail: '42 passed' }), step(4, 'Thinking')]));
-  expect(rowsUp(el)).toEqual(['3 Read inbox.css', '2 Edited inbox.css', '1 Ran bun test', '0 Thinking']);
+  frame(turn([step(1, 'Ran bun test')]));
+  const action = el.querySelector('.ib-work-current');
+  frame(turn([step(1, 'Ran bun test', { detail: '42 passed so far' })]));
+  expect(el.querySelector('.ib-work-current')).toBe(action);
+  expect(el.querySelector('.ib-work-previous')).toBeNull();
+  expect(phrase(el)).toBe('Running the tests');
 });
 
 test.skipIf(!hasDom)('a silent turn (the Inbox’s rule, inbox-run-line.ts): the line says so beside its steps, and the reel keeps its last step', () => {
-  setSystemTime(new Date(T0 + 12 * 60_000));
+  setSystemTime(new Date(T0 + 12 * 60_000 + 500));
   const silent = { ...run, silent: true, silent_since: new Date(T0 + 1000).toISOString() } as InboxRun;
   const el = render(<RunLine run={silent} canOpen={false} onChanged={() => {}} />);
   act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Thinking', { detail: 'Hm.' })])), T0 + 1200));
-  expect(el.querySelector('.ib-run-text')!.textContent).toBe('Claude Code is working · 12 min · 1 step · no output for 11 min');
-  expect(rows(el)).toEqual(['1 Thinking', '2 Hm.']);
+  expect(meta(el)).toBe('12 min');
+  expect(el.querySelector('[data-run-silent]')?.textContent).toBe('no output for 11 min');
+  expect(phrase(el)).toBe('Thinking');
 });
 
 /** A real press: Base UI's Popover opens and closes on the pointer and the click together. */
@@ -232,15 +215,15 @@ test.skipIf(!hasDom)('a working agent on a linked computer: read there, its fram
   await settle();
   // The first read goes to Mac mini through the forward, and its steps are on the line.
   expect(asked[0]!.url).toBe(`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`);
-  expect(rows(el)).toEqual(['0 Read inbox.css', '1 Thinking']);
+  expect(phrase(el)).toBe('Thinking');
   // The window names this launch, once, so the Inbox has Mac mini send its frames.
   expect(watches(asked)).toEqual([[{ machine: MINI, launch_id: LAUNCH }]]);
   // A frame of Mac mini's launch moves the line; a frame of this computer's launch with the same id does not.
   frame({ ...turn([step(2, 'Thinking', { end: T0 + 3000 }), step(3, 'Ran bun test', { detail: '42 passed so far' })]), machine: MINI } as InboxRunSteps);
-  expect(rows(el)).toEqual(['-1 Read inbox.css', '0 Thinking', '1 Ran bun test', '2 42 passed so far']);
-  expect(el.querySelector('.ib-run-text')!.textContent).toBe('Claude Code is working · 3 steps');
+  expect(newest(el)).toContain('Running the tests');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
   frame(turn([step(9, 'A step on this computer')]));
-  expect(rows(el)).toEqual(['-1 Read inbox.css', '0 Thinking', '1 Ran bun test', '2 42 passed so far']);
+  expect(newest(el)).toContain('Running the tests');
   // The thread closes: the window says it shows none.
   act(() => root!.unmount());
   root = null;
@@ -257,10 +240,10 @@ test.skipIf(!hasDom)('a linked computer’s clock: its step’s time counts from
   act(() => takeRunStepsFrame(JSON.stringify(turn([step(300, 'Local')], { launch_id: 'lch_01ABCDEFGHJKMNPQRSTVWXYZ99' })), T0 + 300_000));
   // Mac mini's step began at its 1 s, heard there then, arriving here at this window's 5 min: its clock is behind.
   act(() => takeRunStepsFrame(JSON.stringify({ ...turn([step(1, 'Ran bun test')]), machine: MINI }), T0 + 5 * 60_000));
-  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('1 s');
+  expect(meta(el)).toContain('1 s');
   act(() => setSystemTime(new Date(T0 + 8 * 60_000)));
   frame({ ...turn([step(1, 'Ran bun test')]), machine: MINI } as InboxRunSteps);
-  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('3 min');
+  expect(meta(el)).toContain('3 min');
 });
 
 test.skipIf(!hasDom)('the turn over on a linked computer: under the reply, read there once, and no frames asked for', async () => {
@@ -277,7 +260,7 @@ test.skipIf(!hasDom)('a linked computer away and back mid-turn: the steps it too
   recordRequests(turn([step(1, 'Read a.ts')]));
   const el = render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
   await settle();
-  expect(rows(el)).toEqual(['1 Read a.ts']);
+  expect(phrase(el)).toBe('Reading a.ts');
   const asked = recordRequests(turn([step(1, 'Read a.ts', { end: T0 + 2000 }), step(2, 'Edited a.ts', { end: T0 + 3000 }), step(3, 'Ran bun test')]));
   const client = new QueryClient();
   const heard = (mini: string, old: string) => act(() => void hearMachines(client, [{ id: MINI, self: false, state: mini }, { id: OLD, self: false, state: old }] as MachineView[]));
@@ -287,7 +270,8 @@ test.skipIf(!hasDom)('a linked computer away and back mid-turn: the steps it too
   expect(asked).toEqual([]);
   heard('online', 'online');
   await settle();
-  expect(rows(el)).toEqual(['-1 Read a.ts', '0 Edited a.ts', '1 Ran bun test']);
+  expect(newest(el)).toContain('Running the tests');
+  expect(meta(el)).toMatch(/^\d+ (s|min)$/);
   expect(asked.map((a) => a.url)).toEqual([`/api/inbox/m/${MINI}/launch/${LAUNCH}/steps`]);
 });
 
@@ -326,7 +310,7 @@ test.skipIf(!hasDom)('an older linked computer, or one not listed yet: nothing i
   frame({ ...turn([step(1, 'Read a.ts')]), machine: OLD } as InboxRunSteps);
   expect(el.querySelector('[data-run-steps]')).toBeNull();
   expect(el.querySelector('[data-run-steps-done]')).toBeNull();
-  expect([...el.querySelectorAll('.ib-run-text')].map((t) => t.textContent)).toEqual(['Claude Code is working', 'Claude Code is working']);
+  expect([...el.querySelectorAll('.ib-work-current')].map((t) => t.textContent)).toEqual(['Claude Code is working', 'Claude Code is working']);
   // Updated: its list says the mark, and the line reads it there.
   act(() => setSelfMachine(SELF, [{ id: SELF, self: true, name: 'MacBook' }, { id: OLD, name: 'Old iMac', marks: ['run-steps'], list_cursor: 2, state: 'online' }]));
   await settle();
@@ -352,10 +336,10 @@ test.skipIf(!hasDom)('a window whose clock runs ahead of the Inbox’s (a phone�
   const el = render(<RunLine run={run} canOpen={false} onChanged={() => {}} />);
   // Heard at the Inbox's T0+1 s (the step's start), arriving at this window's T0+5 min 0.2 s.
   act(() => takeRunStepsFrame(JSON.stringify(turn([step(1, 'Ran bun test')])), T0 + 5 * 60_000 + 200));
-  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('1 s');
+  expect(meta(el)).toContain('1 s');
   act(() => setSystemTime(new Date(T0 + 8 * 60_000)));
   frame(turn([step(1, 'Ran bun test')]));
-  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('3 min');
+  expect(meta(el)).toContain('3 min');
 });
 
 test.skipIf(!hasDom)('reopening a linked thread shows the turn completed while it was closed', async () => {
@@ -425,8 +409,8 @@ test.skipIf(!hasDom)('the steps a linked computer sends as it begins to watch fi
   const el = render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
   // Last heard there at its 2 s, sent at its 5 min: taken for a clock's difference, the step would show no time at all.
   act(() => takeRunStepsFrame(JSON.stringify({ ...turn([step(1, 'Read a.ts', { end: T0 + 2000 }), step(2, 'Ran bun test')]), machine: MINI, whole: true }), T0 + 5 * 60_000));
-  expect(rows(el)).toEqual(['0 Read a.ts', '1 Ran bun test']);
-  expect(el.querySelector('.ib-rsl-row[data-s="1"] i')!.textContent).toBe('5 min');
+  expect(phrase(el)).toBe('Running the tests');
+  expect(meta(el)).toContain('5 min');
 });
 
 test.skipIf(!hasDom)('each report of what the tab shows says when, later than the one before', async () => {
@@ -487,10 +471,11 @@ test.skipIf(!hasDom)('a slower first read does not replace newer detail in a lin
   const el = render(<RunLine run={run} machine={MINI} canOpen={false} onChanged={() => {}} />);
   await settle();
   frame({ ...turn([step(1, 'Thinking', { detail: 'New sentence.' })], { heard_at: T0 + 3000 }), machine: MINI, whole: true } as InboxRunSteps);
-  expect(rows(el)).toContain('2 New sentence.');
+  await press(el.querySelector('[data-run-steps-reel]')!);
+  expect(pop()?.textContent).toContain('New sentence.');
   pending.resolve(Response.json({ steps: turn([step(1, 'Thinking', { detail: 'Old sentence.' })]) }));
   await settle();
-  expect(rows(el)).toContain('2 New sentence.');
+  expect(pop()?.textContent).toContain('New sentence.');
 });
 
 test.skipIf(!hasDom)('the thread closed while the Inbox could not be told: the empty set is said again once the window’s stream is back', async () => {
@@ -512,4 +497,85 @@ test.skipIf(!hasDom)('the thread closed while the Inbox could not be told: the e
   act(() => runStepsReconnected());
   await settle();
   expect(watches(asked)).toEqual([[]]);
+});
+
+test.skipIf(!hasDom)('a linked watch stops while hidden or offscreen and resumes on the newest action', async () => {
+  linkMachines();
+  const asked = recordRequests(turn([step(1, 'Read inbox.css')]));
+  const hidden = Object.getOwnPropertyDescriptor(document, 'hidden');
+  const observer = globalThis.IntersectionObserver;
+  let intersect!: (inside: boolean) => void;
+  let away = false;
+  try {
+    Object.defineProperty(document, 'hidden', { configurable: true, get: () => away });
+    globalThis.IntersectionObserver = class {
+      constructor(callback: IntersectionObserverCallback) {
+        intersect = (isIntersecting) => callback([{ isIntersecting } as IntersectionObserverEntry], this as unknown as IntersectionObserver);
+      }
+      observe() {}
+      disconnect() {}
+    } as unknown as typeof IntersectionObserver;
+    const el = render(<RunLine run={run} canOpen={false} machine={MINI} onChanged={() => {}} />);
+    await settle();
+    expect(phrase(el)).toBe('Reading inbox.css');
+    act(() => intersect(false));
+    await settle();
+    expect(watches(asked)).toEqual([[{ machine: MINI, launch_id: LAUNCH }], []]);
+    away = true;
+    act(() => {
+      document.dispatchEvent(new Event('visibilitychange'));
+      intersect(true);
+    });
+    await settle();
+    expect(watches(asked)).toHaveLength(2);
+    const resumed = recordRequests(turn([step(2, 'Ran bun test')]));
+    away = false;
+    act(() => { document.dispatchEvent(new Event('visibilitychange')); });
+    await settle();
+    expect(watches(resumed)).toEqual([[{ machine: MINI, launch_id: LAUNCH }]]);
+    expect(phrase(el)).toBe('Running the tests');
+    expect(el.querySelector('.ib-work-previous')).toBeNull();
+  } finally {
+    globalThis.IntersectionObserver = observer;
+    if (hidden) Object.defineProperty(document, 'hidden', hidden);
+    else Reflect.deleteProperty(document, 'hidden');
+  }
+});
+
+test.skipIf(!hasDom)('a linked Codex wait names only its own group, keeps Stop and never sends a second retry from the window', async () => {
+  const { setCodexAccount, readLinkedUsage } = await import('./usageReads');
+  const machine = 'ibx_01ABCDEFGHJKMNPQRSTVWXYZ00';
+  const at = new Date(T0 + 3600000).toISOString();
+  const usage = { state: 'signed_in' as const, kind: 'chatgpt' as const, plan: 'Plus', limits: [{ window_mins: 300, used_percent: 100, resets_at: at }], resets: { available: 2, use_by: null } };
+  const calls: string[] = [];
+  await readLinkedUsage([{ id: machine, name: 'Mini' }]);
+  setCodexAccount(machine, usage);
+  globalThis.fetch = (async (url: string) => {
+    calls.push(String(url));
+    return Response.json({ outcome: 'reset', account: usage });
+  }) as unknown as typeof fetch;
+  const paused: InboxRun = { ...run, agent: 'codex', state: 'waiting_limit', usage_limit: 'codex', waiting_agents: 13, limit_wait: { id: 'pause', host: 'codex', since: run.since!, resets_at: at } };
+  const el = render(<RunLine run={paused} machine={machine} machineName="Mini" canOpen={false} onChanged={() => {}} />);
+  expect(el.querySelector('[data-run-stop]')).not.toBeNull();
+  expect(el.querySelector('[data-run-retry]')).not.toBeNull();
+  expect(el.querySelector('.ib-run-spin')).toBeNull();
+  const press = el.querySelector<HTMLButtonElement>('[data-limit-reset-use]')!;
+  expect(press.textContent).toContain('13 agents');
+  await act(async () => { press.click(); });
+  expect(calls.filter(url => url.includes(machine + '/codex-reset'))).toHaveLength(1);
+  expect(calls.some(url => url.endsWith('/retry'))).toBe(false);
+  await act(async () => { await readLinkedUsage([]); });
+});
+
+test.skipIf(!hasDom)('Claude in Rex offers Try again once the weekly limit is back', () => {
+  const view = (time: number) => {
+    const paused: InboxRun = { ...run, state: 'waiting_limit', agent: 'claude-code', usage_limit: 'claude-code', rex: { line: 'Rex', stops: true },
+      limit_wait: { id: 'weekly', host: 'claude-code', since: run.since!, resets_at: new Date(time).toISOString() } };
+    return <RunLine run={paused} machine={null} canOpen={false} onChanged={() => {}} />;
+  };
+  const el = render(view(T0 + 3 * 86400000));
+  expect(el.querySelector('[data-run-retry]')).toBeNull();
+  act(() => root!.render(view(T0)));
+  expect(el.querySelector('[data-run-retry]')).not.toBeNull();
+  expect(el.querySelector('[data-run-stop]')).not.toBeNull();
 });

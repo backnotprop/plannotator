@@ -97,7 +97,7 @@ const group = (page: Page) => page.locator('[data-ov-tool="codex"]');
 async function open(page: Page, width = 1440) {
   await page.setViewportSize({ width, height: 900 });
   await page.goto(`${studio.url}#accounts`);
-  await expect(group(page).locator('[data-ov-row="codex:self:1"]')).toBeVisible({ timeout: 20_000 });
+  await expect(group(page).locator('[data-ov-row="codex:self:main"]')).toBeVisible({ timeout: 20_000 });
 }
 
 async function shot(page: Page, name: string) {
@@ -109,12 +109,12 @@ async function shot(page: Page, name: string) {
   }
 }
 
-/** Opens Add account for Codex and names it. The row moves to Codex's group with the focus still on the agent. */
+/** Opens Add account for Codex and names it; the focus stays on the agent. */
 async function startCodex(page: Page, name: string) {
   await page.locator('[data-ov-add-open]').click();
   await page.getByLabel('Account name').fill(name);
   await page.getByLabel('Agent', { exact: true }).selectOption('codex');
-  await expect(page.locator('[data-ov-tool="codex"] + [data-ov-add="name"]')).toBeVisible();
+  await expect(page.locator('[data-ov-add="name"]')).toBeVisible();
   await expect(page.getByLabel('Agent', { exact: true })).toBeFocused();
   await expect(page.getByLabel('Account name')).toHaveValue(name);
 }
@@ -134,11 +134,11 @@ test('on this computer: a link with nothing to type, then the account with its o
   await expect(added).toContainText('7%', { timeout: 20_000 });
   await expect(page.locator('[data-ov-add]')).toHaveCount(0);
   await expect(page.locator('[data-accounts-page]')).not.toContainText('@');
-  await expect(page.locator('[data-ov-row="codex:self:1"] .ib-ov-rm')).toHaveCount(0);
+  await expect(page.locator('[data-ov-row="codex:self:main"] .ib-ov-rm')).toHaveCount(0);
   await shot(page, '3-added');
 
   const [folder] = folders(studio);
-  await added.hover();
+  await added.locator('[aria-expanded="false"]').click();
   await added.getByRole('button', { name: 'Remove side project' }).click();
   await expect(added).toHaveCount(0, { timeout: 20_000 });
   expect(folders(studio)).toEqual([]);

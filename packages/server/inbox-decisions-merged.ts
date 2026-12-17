@@ -12,6 +12,8 @@
  * Pure but `read`, which asks each computer's door.
  */
 
+import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { isInboxId, type InboxDecision } from "@plannotator/core/inbox-types";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
 import { MACHINE_WINDOW_HEADER } from "./inbox-outbox";
@@ -80,6 +82,27 @@ export function mergeDecisions(own: readonly InboxDecision[], far: readonly (rea
   return out;
 }
 
+/**
+ * The all-thread sitting uses the worker's own card, never a second copy in the coordinator chat. A worker's
+ * other questions belong to its coordinator, even when they share a message with one it passed up. Permission
+ * prompts always need the person. One the coordinator asks in its own words (`as`) is that question's card. The store already omitted answered, replaced and closed cards.
+ */
+export function personDecisions(decisions: readonly InboxDecision[], coordinators: readonly InboxCoordinator[]): InboxDecision[] {
+  const held = new Map<string, InboxCoordinatorThread>();
+  for (const c of coordinators) {
+    if (c.ended_at) continue;
+    for (const entry of c.managed) {
+      // A worker stays in the coordinator's panel until released. A newer adoption wins over an old Done.
+      if (!entry.released_at && (!entry.done_at || !held.has(entry.thread_id))) held.set(entry.thread_id, entry);
+    }
+  }
+  const passed = new Set<string>();
+  for (const entry of held.values()) {
+    if (Array.isArray(entry.passed_up)) for (const item of entry.passed_up) if (item?.kind === "question" && !item.as) passed.add(item.id);
+  }
+  return decisions.filter((d) => !held.has(d.thread.id) || passed.has(d.id) || isInboxPermissionSession(d.session.session));
+}
+
 /** What a computer last gave: its decisions, and of the workers it was asked for, those snoozed there. */
 interface FarKept {
   /** The workers it was asked for, as one key: a read for others waits for its own answer as a first read does. */
@@ -134,19 +157,20 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
     inFlight.set(flight, read);
     return read;
   };
-  const readAll = async (asked: ReadonlySet<string>): Promise<{ lists: MergedDecision[][]; snoozed: string[] }> => {
+  const readAll = async (asked: ReadonlySet<string>, fresh = false): Promise<{ lists: MergedDecision[][]; snoozed: string[] }> => {
     const list = [...peers()].filter((peer) => peer.list?.marks.includes(DECISIONS_MARK));
     const known = new Set(list.map((peer) => peer.id));
     for (const id of kept.keys()) if (!known.has(id)) kept.delete(id);
     await Promise.all(
       list.map(async (peer) => {
         if (peer.state !== "online") return;
-        const workers = [...new Set(workersOf(peer.id))].sort();
+        // A request for the queue should never put the IDs of a thousand workers in the URL.
+        const workers = asked.size ? [...new Set(workersOf(peer.id))].filter((id) => asked.has(id)).sort() : [];
         const key = workers.join(",");
         latest.set(peer.id, key);
         const read = refresh(peer, workers, key);
-        // Only a first read waits: after a coordinator's change there, what it last gave answers and is read again behind.
-        if (!kept.has(peer.id)) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
+        // A queue read after a Send needs the answer now. Other reads wait only for a new set of workers.
+        if (fresh || kept.get(peer.id)?.key !== key) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
       }),
     );
     const snoozed: string[] = [];
@@ -171,8 +195,8 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
      * The same, with the decisions of the far workers this read asks for (`worker=`, the window's expanded workers)
      * though snoozed there, and which of them those are (`snoozed_workers`): the person's snooze there stays.
      */
-    readWorkers(asked: ReadonlySet<string>): Promise<{ lists: MergedDecision[][]; snoozed: string[] }> {
-      return readAll(asked);
+    readWorkers(asked: ReadonlySet<string>, fresh = false): Promise<{ lists: MergedDecision[][]; snoozed: string[] }> {
+      return readAll(asked, fresh);
     },
   };
 }

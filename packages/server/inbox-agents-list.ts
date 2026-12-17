@@ -47,12 +47,15 @@ import type { InboxAgentMoved } from "@plannotator/core/inbox-cloud-accounts";
 import { basename } from "node:path";
 import type { InboxFirstSeen } from "./inbox-first-seen";
 import { INBOX_AGENT_FACES_KEPT, INBOX_AGENTS_LISTED_MAX, inboxAgentBadge, inboxBadgeIdsChecked, inboxAgentNamesChecked, inboxRunsInChecked, readInboxAgentFaces, type InboxAgent, type InboxLaunchInner, type InboxAgentsGroup, type InboxRunState } from "@plannotator/core/inbox-types";
-import { contextPercentOf, effortLevelOf, modelIdOf, type InboxAgentSession } from "./inbox-sessions";
+import { contextPercentOf, effortLevelOf, modelIdOf, runsOnOf, type InboxAgentSession } from "./inbox-sessions";
 import { withAgentStatusMark } from "./inbox-agent-mark";
+import { inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
 
 /** A launched session (inbox-launch.ts `agents`). */
 export interface InboxAgentLaunch {
   boat?: InboxAgent["boat"];
+  /** How full its conversation is, in percent, for one that doesn't say it through the mod (on boat). */
+  context?: number;
   launch_id: string;
   session: string;
   thread_id: string;
@@ -202,6 +205,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(entry.live && entry.model !== null ? { model: entry.model } : {}),
       ...(entry.live && entry.effort !== null ? { effort: entry.effort } : {}),
       ...(entry.live && entry.context !== null ? { context: entry.context } : {}),
+      ...(entry.live && entry.runsOn ? { runs_on: entry.runsOn } : {}),
     });
     seen.set(entry.session, entry.firstSeen ?? entry.startedAt);
   }
@@ -236,7 +240,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
     }
     const run = launch.run;
     // Stopped by the person: its last polls may still say working for a while, which it no longer is.
-    const working = run === "starting" || run === "working" || run === "cloning" || (run !== "stopped" && known?.state === "working");
+    const working = run === "starting" || run === "working" || run === "cloning" || (run !== "waiting_limit" && run !== "stopped" && known?.state === "working");
     // A failed start ended it; a failed turn did not (its session runs on, whether or not it is in the live sessions).
     const turnError = run === "failed" && launch.turn_error === true;
     const ended = !known?.live && ((run === "failed" && !turnError) || run === "missing" || run === "clone_failed" || run === "clone_cancelled");
@@ -246,6 +250,7 @@ export function inboxAgentsGroup(evidence: InboxAgentsEvidence, cap = INBOX_AGEN
       ...(ownTitle ? { title: ownTitle } : {}),
       id: launch.launch_id,
       ...(launch.boat ? { boat: launch.boat } : {}),
+      ...(launch.context !== undefined ? { context: launch.context } : {}),
       session,
       launch: { id: launch.launch_id, thread_id: launch.thread_id, started: launch.started, run, ...(turnError ? { turn_error: true as const } : {}), scratch: launch.scratch, ...(launch.inner ? { inner: launch.inner } : {}), ...(launch.rex ? { rex: true as const } : {}), ...(launch.t3 ? { t3: true as const } : {}), ...(launch.orca ? { orca: true as const } : {}), ...(launch.adopted ? { adopted: true as const } : {}) },
       host: known?.host ?? launch.host,
@@ -367,17 +372,21 @@ function movedChecked(agent: InboxAgent): InboxAgent {
 }
 
 function sessionFactsChecked(agent: InboxAgent): InboxAgent {
-  const { model, effort, context, runs_in, boat, ...rest } = agent;
+  const { model, effort, context, runs_on, runs_in, boat, cloud, ...rest } = agent;
+  const facts = inboxCloudFactsChecked(cloud);
   const machine = boat?.machine;
   const runs = inboxRunsInChecked(runs_in);
+  const runsOn = runsOnOf(runs_on);
   const checked = { model: modelIdOf(model), effort: effortLevelOf(effort), context: contextPercentOf(context) };
   return {
     ...rest,
     ...(runs ? { runs_in: runs } : {}),
+    ...(facts ? { cloud: facts } : {}),
     ...(machine === null || (typeof machine === "string" && machine.trim() !== "") ? { boat: { machine } } : {}),
     ...(checked.model === null ? {} : { model: checked.model }),
     ...(checked.effort === null ? {} : { effort: checked.effort }),
     ...(checked.context === null ? {} : { context: checked.context }),
+    ...(runsOn ? { runs_on: runsOn } : {}),
   };
 }
 

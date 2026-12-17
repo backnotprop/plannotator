@@ -515,6 +515,8 @@ export function registerPiInbox(
 	connection: InboxAgentConnection,
 	options: PiInboxOptions & { reminder: string | null; reminderNow?: () => string | null; words?: InboxAgentWords },
 ): void {
+	/** When this session's context last started fresh: this process's start, then each compaction (INBOX_CONTEXT_SINCE_POLL_FIELD). */
+	let contextSince = new Date().toISOString();
 	const spec = inboxAgentTool(connection.tools, { words: options.words ?? inboxAgentWords(null) });
 	const ohMyPi = detectPiHost(pi) === "oh-my-pi";
 	if (!spec) return;
@@ -655,6 +657,7 @@ export function registerPiInbox(
 			return settleEvents && runOpen;
 		},
 		deliver: (text: string, command: InboxReplyCommand) => send(text, command, "followUp"),
+		contextSince: () => contextSince,
 		// Send now while a run is going: a steer, which Pi puts into the run after its current tool calls.
 		steer: (text: string, command: InboxReplyCommand) => send(text, command, "steer"),
 		// The Inbox's side questions (inbox-ask.ts): this session's "Ask this session" bridge, which holds a
@@ -706,6 +709,18 @@ export function registerPiInbox(
 				return null;
 			}
 		},
+		// Whose limit the session uses up, for the Usage page: Pi's provider, and signed in or a key (never the key).
+		// Oh My Pi's registry is its own, so it says nothing.
+		...(ohMyPi
+			? {}
+			: {
+					runsOn: () => {
+						const current = ctx;
+						const model = current && isCtxAlive(current) ? current.model : undefined;
+						if (!current || !model) return null;
+						return { provider: model.provider, name: current.modelRegistry.getProviderDisplayName(model.provider), signed_in: current.modelRegistry.isUsingOAuth(model) };
+					},
+				}),
 		// The session's name, only if someone named it. Asked on every poll, so a later name replaces it.
 		// "" says it has none; null says Pi cannot tell now (a stale ctx, a throw), and the last word stands.
 		label: () => {
@@ -831,6 +846,7 @@ export function registerPiInbox(
 	};
 	pi.on("session_compact", () => {
 		toldOff = false;
+		contextSince = new Date().toISOString();
 	});
 	const reminderOf = piReminderFollower(pi, ohMyPi ? "oh-my-pi" : "pi", options.reminder, options.reminderNow);
 	if (!(options.reminder || ohMyPi)) pi.on("before_agent_start", async (_event, agentCtx: ExtensionContext) => offMessage(agentCtx));

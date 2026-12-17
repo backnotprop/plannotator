@@ -7,7 +7,7 @@
  * In one harbor thread Claude Code asks three questions (a plain one, a Before/After one, a picture choice whose
  * options each have a prototype page, with a file attached) and Codex a pick-any. The focused dialog opens from the
  * thread's open-questions list and draws each question with the thread's own card. Pictures and prototypes open over
- * the dialog; the attached file opens beside the thread while the dialog waits in its pill, and the dialog comes back
+ * the dialog; a file opens beside the thread on desktop and alone on a phone. The dialog comes back
  * on the same card once the file closes. Answers are drafts: nothing is sent until Send is pressed, Send sends only
  * the answered questions (one reply per agent session) and leaves the rest open, and leaving the dialog asks nothing
  * and keeps the drafts on the thread's cards. Last, the Capabilities switch, on by default, hides the way in when off.
@@ -19,7 +19,7 @@
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
-import { chromium, expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { chromium, webkit, expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -133,7 +133,8 @@ async function shot(page: Page, tag: 'desktop' | 'phone', name: string): Promise
   for (const scheme of tag === 'phone' ? (['light'] as const) : (['light', 'dark'] as const)) {
     await page.emulateMedia({ colorScheme: scheme, reducedMotion: 'reduce' });
     await page.waitForTimeout(300);
-    await page.screenshot({ path: join(proofDir, `${name}-${tag}-${scheme}.png`) });
+    const dir = page.context().browser()?.browserType().name() === 'webkit' ? join(proofDir, 'webkit') : proofDir;
+    await page.screenshot({ path: join(dir, `${name}-${tag}-${scheme}.png`) });
   }
   await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'no-preference' });
 }
@@ -255,6 +256,10 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   const dialog = dialogOf(page);
   const send = dialog.locator('[data-decision-send]');
 
+  // The Inbox itself offers no cross-thread sitting on either screen.
+  await expect(page.locator(`.ib-lbody [data-thread-id="${run.thread}"]`)).toBeVisible();
+  await expect(page.locator('[data-decide-head], [data-decide-nav], [data-decision-pill]')).toHaveCount(0);
+
   // 01 · The dialog, on a plain question: the thread's own card, Send there and taking no press yet.
   await openDecide(page, run.thread);
   await goToCard(page, PLAIN);
@@ -300,15 +305,15 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   await expect(proto).toHaveCount(0);
   await expect(dialog).toBeVisible();
 
-  // 06 · An attached file the question links to opens beside the thread; the dialog waits in its pill. The card draws
+  // 06 · The phone leaves the entire toolbar to the file. Desktop keeps Resume beside it. The card draws
   // no file chips: the message's other files are one line (its prototype pages, drawn in place, are not counted).
   const cardId = await card(page).getAttribute('data-decision-card');
-  await expect(card(page).locator('.ib-dm-refs button')).toHaveCount(2);
+  await expect(card(page).locator('.ib-dm-refs button')).toHaveCount(1);
   await expect(card(page).locator('[data-decision-files]')).toHaveText('1 file in this message');
   await card(page).locator('[data-decision-question]').getByText('the rollout plan', { exact: true }).click();
   const pane = page.locator('[data-attachment-pane]');
   await expect(pane).toBeVisible();
-  await expect(page.locator('[data-decision-pill]')).toBeVisible();
+  await expect(page.locator('[data-decision-pill]')).toBeVisible({ visible: tag === 'desktop' });
   await expect(dialog).toBeHidden();
   await shot(page, tag, '06-file-open-dialog-in-its-pill');
 
@@ -316,7 +321,9 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   // the bar's Back to the thread (the side-by-side header's × is not drawn there).
   const closeFile = tag === 'phone' ? pane.getByRole('button', { name: 'Back to the thread', exact: true }) : pane.getByRole('button', { name: /^Close / }).first();
   await expect(closeFile).toBeVisible();
-  await closeFile.click();
+  if (tag === 'phone') await closeFile.tap();
+  else await closeFile.click();
+  await expect(pane).toBeHidden();
   await expect(dialog).toBeVisible();
   await expect(card(page)).toHaveAttribute('data-decision-card', cardId!);
   await expect(page.locator('[data-decision-pill]')).toHaveCount(0);
@@ -392,21 +399,58 @@ test('the desktop walk (1440×900, light and dark): the thread card, pictures, a
   expect(world.errors).toEqual([]);
 });
 
-test('the phone walk (390×844, light): the same, on a phone', async () => {
-  const run = await seed('Harbor search on phones: the last calls');
-  const own = await chromium.launch();
-  try {
-    const context = await own.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });
-    const page = await context.newPage();
-    const errors: string[] = [];
-    page.on('pageerror', (error) => errors.push(error.message));
-    await page.goto(world.url);
-    await walk(page, run, 'phone');
-    expect(errors).toEqual([]);
-    await context.close();
-  } finally {
-    await own.close();
-  }
+for (const engine of [chromium, webkit]) {
+  test(`the phone walk (390×844, light) in ${engine.name()}`, async () => {
+    const run = await seed('Harbor search on phones: the last calls');
+    // WebKit on Linux rejects Chromium keychain flags from the test config.
+    const own = engine === webkit ? await webkit.launch({ args: [] }) : await chromium.launch();
+    try {
+      const context = await own.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });
+      const page = await context.newPage();
+      const errors: string[] = [];
+      page.on('pageerror', (error) => errors.push(error.message));
+      await page.goto(world.url);
+      await walk(page, run, 'phone');
+      expect(errors).toEqual([]);
+      await context.close();
+    } finally {
+      await own.close();
+    }
+  });
+}
+
+test('a named thread shows choices below its picture and opens from the title', async () => {
+  const { page, harbor, codex } = world;
+  const thread = 'Harbor export preview';
+  const asked = await codex.send({
+    project_path: harbor, thread,
+    body: ['The preview is ready.', '', ':::question', 'Which export should ship?', '',
+      '![Preview](shots/layout-a.png)', '', '- [ ] CSV', '- [ ] Parquet', '- [ ] JSON', ':::'].join('\n'),
+  });
+  await openDecide(page, asked.thread_id);
+  const dialog = dialogOf(page);
+  const picture = card(page).locator('img[data-image-src]');
+  await expect.poll(() => picture.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBeGreaterThan(0);
+  const last = option(page, 'JSON');
+  const image = (await picture.boundingBox())!;
+  expect((await option(page, 'CSV').boundingBox())!.y).toBeGreaterThanOrEqual(image.y + image.height);
+  await last.scrollIntoViewIfNeeded();
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(last).toBeInViewport({ ratio: 1 });
+  await picture.click();
+  await expect(page.locator('[data-image-lightbox]')).toBeVisible();
+  await page.keyboard.press('Escape');
+  await dialog.getByRole('button', { name: `Open the thread · ${thread}` }).click();
+  await expect(dialog).not.toBeVisible();
+  const pill = page.locator('[data-decision-pill]');
+  await expect(pill).toBeVisible();
+  const screen = await page.locator('main.ib-main').boundingBox();
+  expect((await pill.boundingBox())!.y).toBeGreaterThanOrEqual(screen!.y + screen!.height);
+  await pill.locator('[data-decision-resume]').click();
+  await expect(dialog).toBeVisible();
+  await dialog.locator('[data-decision-close]').click();
+  await page.setViewportSize({ width: 1440, height: 900 });
 });
 
 test('the Capabilities switch off hides the way in and the route; on brings them back', async () => {

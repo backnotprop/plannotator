@@ -75,43 +75,12 @@ interface SignIn {
   finish: (signedIn: boolean) => Promise<void>;
 }
 
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-const PEER_ROWS_MAX = 200;
-const short = (value: unknown, max: number): string | null => (typeof value === "string" && value !== "" && value.length <= max ? value : null);
-
-function peerAccount(value: unknown): InboxCodexAccount | null {
-  if (!isRecord(value)) return null;
-  if (value.state === "signed_out" || value.state === "missing" || value.state === "unknown") return { state: value.state };
-  if (value.state !== "signed_in" || (value.kind !== "chatgpt" && value.kind !== "api_key" && value.kind !== "other")) return null;
-  const limits = Array.isArray(value.limits)
-    ? value.limits.slice(0, 8).flatMap((limit): InboxCodexLimit[] =>
-        isRecord(limit) && typeof limit.used_percent === "number" && Number.isFinite(limit.used_percent)
-          ? [{ used_percent: limit.used_percent, window_mins: typeof limit.window_mins === "number" && Number.isFinite(limit.window_mins) ? limit.window_mins : null, resets_at: short(limit.resets_at, 64) }]
-          : [],
-      )
-    : null;
-  return { state: "signed_in", kind: value.kind, plan: short(value.plan, 40), limits };
-}
-
-/** A linked machine's answer, picked by name here too: it may be older, newer or hostile. A shape this build can't read is a version apart. */
-export function parsePeerCodexAccounts(value: unknown): InboxMachineCodexAccountsRead {
-  if (!isRecord(value) || value.state !== "accounts" || !Array.isArray(value.accounts)) return { state: "needs_update" };
-  const accounts: InboxCodexAccountRow[] = [];
-  for (const row of value.accounts.slice(0, PEER_ROWS_MAX)) {
-    const account = isRecord(row) ? peerAccount(row.account) : null;
-    const name = isRecord(row) ? short(row.name, 80) : null;
-    if (!isRecord(row) || !account || !name || !Number.isInteger(row.number)) return { state: "needs_update" };
-    accounts.push({ number: row.number as number, name, ...(typeof row.id === "string" && FOLDER_ID.test(row.id) ? { id: row.id } : {}), account });
-  }
-  return { state: "accounts", accounts };
-}
-
 export interface CodexAccountsOptions {
   /** Clear leftovers as the Inbox starts (default). Not while `experimental.accounts` is off: each Add clears them too. */
   sweepAtStart?: boolean;
   environment: () => AgentEnvironment;
-  /** Main's reader: the same one Settings → Agents uses, so the two share a run. */
-  main: InboxCodexAccountReader;
+  /** Main's read: the same one Settings → Agents and the Usage page use, so they share a run. */
+  main: Pick<InboxCodexAccountReader, "read">;
   dataDir: string;
   extraClis?: readonly string[];
   /** Tests give a short one. */

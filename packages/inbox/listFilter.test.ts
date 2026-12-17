@@ -29,6 +29,7 @@ import {
   rowPullMatches,
   rowPullStates,
   rowNotSeen,
+  routineSuperPick,
   settledHeldRead,
   writeListFilter,
   type ListFilter,
@@ -391,5 +392,23 @@ describe('Routine picks (Routine threads, Other threads)', () => {
     expect(appliedFilter(filter, false, false, true)).toBe(filter);
     expect(pickCount(appliedFilter(filter, false, false, true))).toBe(2);
     expect(clearedFrom(filter, false)).toEqual(NO_LIST_FILTER);
+  });
+
+  test('a routine picked in the Super threads group: held until Routines are read, then it applies, or steps aside when absent or Routines are off', () => {
+    const triage = routineSuperPick('sch_triage');
+    const filter: ListFilter = { ...NO_LIST_FILTER, supers: ['sch_super', triage] };
+    const isRoutine = routineThreadTest([{ id: 'sch_triage', thread_id: 'billingToday' } as InboxScheduledRow])!;
+    expect(routineHold({ state: 'pending' }, { routines: [], supers: [triage] })).toBe(true);
+    expect(routineHold({ state: 'pending' }, { routines: [], supers: ['sch_super'] })).toBe(false);
+    // Read and there: the pick applies, and keeps only its routine's thread (never every routine thread).
+    expect(appliedFilter(filter, false, false, true, true, new Set(['sch_triage']))).toBe(filter);
+    expect(ALL.filter((r) => rowMatches(r, { ...NO_LIST_FILTER, supers: [triage] }, NOW, undefined, undefined, isRoutine)).map((r) => r.thread_id)).toEqual(['billingToday']);
+    expect(ALL.filter((r) => rowMatches(r, { ...NO_LIST_FILTER, supers: ['sch_other'] }, NOW, undefined, undefined, isRoutine))).toEqual([]);
+    // Read without it, or Routines off: it steps aside and the super thread pick stays; alone, the list is whole.
+    expect(appliedFilter(filter, false, false, true, true, new Set())).toEqual({ ...filter, supers: ['sch_super'] });
+    expect(appliedFilter(filter, false, false, false, true)).toEqual({ ...filter, supers: ['sch_super'] });
+    expect(pickCount(appliedFilter({ ...NO_LIST_FILTER, supers: [triage] }, false, false, false, true))).toBe(0);
+    // Not read yet: kept (the list is held meanwhile).
+    expect(appliedFilter(filter, false, false, true, true, null)).toBe(filter);
   });
 });

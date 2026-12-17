@@ -14,7 +14,8 @@
  *   `stopped_by_coordinator_at` tells (`ownStop`). `finished`: nothing running or waiting, and all its steps done or a
  *   PR merged (what says so is the key, so one finish is told once: not every turn that ends, and not again after a
  *   later turn that ends on the same reason, unless its agent wrote after a coordinator's `tell`: then that tell is
- *   part of the key). `stale`: nothing moved for 3 hours (Grid's `GRID_STALE_MS`).
+ *   part of the key). `stale`: nothing moved for 3 hours (Grid's `GRID_STALE_MS`), and its agent did not have the last
+ *   word: one that did finished its turn and waits (coordinator-stuck.ts), and its report is told as one.
  * - `reported`: its agent is idle with the last word in the thread, for `COORDINATOR_REPORT_MS`: a report nobody took
  *   up; key: that message. `silent`: its agent reads as working and nothing moved for `COORDINATOR_SILENT_MS`; key:
  *   when it last moved. Working, reported and silent follow each other in ordinary work: each report and each silence
@@ -28,26 +29,19 @@
 import { INBOX_HOST_NAMES, isInboxNote, type InboxMessageWire, type InboxRun } from "@plannotator/core/inbox-types";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import type { CoordinatorEvent, InboxCoordinatorThread } from "./coordinator-types";
+import { agentHadLastWord } from "./coordinator-stuck";
 import { activePulls, ageWords, answeredAt, doingOf, questionId, questionsOf, stateOf, threadName, waiting, type CoordinatorThreadIn } from "./coordinator-view";
 import type { CoordinatorWatchChange, CoordinatorWatchThread } from "./coordinator-watch-words";
 import { GRID_STALE_MS } from "./grid";
 
 export type CoordinatorWatchState = "needs_person" | "failed" | "stopped" | "finished" | "reported" | "silent" | "stale" | "running" | "unknown";
 
-const NEWS: ReadonlySet<string> = new Set(["needs_person", "failed", "stopped", "finished", "reported", "silent", "stale"]);
-/** News told in a note of its own, at most a minute after the last wake. */
-export const COORDINATOR_URGENT: ReadonlySet<string> = new Set(["needs_person", "failed"]);
-/** News that looks off: told in a digest at most 5 minutes after the last wake. The rest waits for the next digest. */
-export const COORDINATOR_OFF: ReadonlySet<string> = new Set(["stopped", "finished", "reported", "silent"]);
 /** Its agent idle this long after its last words there: it is not about to go on or close its steps. */
 export const COORDINATOR_REPORT_MS = 2 * 60_000;
 /** An agent at work with nothing new in its thread for this long is silent. */
 export const COORDINATOR_SILENT_MS = 30 * 60_000;
 const RUNNING: ReadonlySet<string> = new Set(["starting", "cloning", "working", "waiting_answer", "waiting_terminal"]);
 const FAILED: ReadonlySet<string> = new Set(["failed", "clone_failed", "missing"]);
-/** Ordinary work, however its agent rests between turns: going from one to another is no change to tell. */
-const AT_WORK: ReadonlySet<string> = new Set(["running", "reported", "silent"]);
-
 /** The run line says the thread's agent failed: its start, its clone, its last turn, or its CLI is gone. */
 export const coordinatorRunFailed = (run: Pick<InboxRun, "state"> | null | undefined) => !!run && FAILED.has(run.state);
 
@@ -133,6 +127,8 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
     return { state, key, change, person, fields, fingerprint: [state, ...fields.slice(1).map(coordinatorWatchHash)].join(SEP) };
   };
   if (!t.row && !t.thread) return result("unknown");
+  // Stopped on its plan's limit: told once for all of them (coordinator-limits.ts), and it goes on by itself.
+  if (t.row?.plan_limit?.state === "waiting" && !run?.stopped_by_person) return result("running");
   if (run && coordinatorRunFailed(run)) return result("failed", `${run.launch_id}@${run.since ?? ""}`, { kind: "failed", why: run.cause });
   const finishedBy = () => [steps && steps.total > 0 && steps.done >= steps.total ? `all ${steps.total} steps done` : null, ...prs.filter((p) => p.state === "merged").map((p) => `PR ${p.label} merged`)].filter((x): x is string => !!x).join(", ");
   const finished = (said: string) => {
@@ -169,7 +165,9 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
       if (doing === "ended" || t.row?.session_ended === true) return result("stopped", `ended@${t.agent?.last_seen_at ?? ""}`, { kind: "stopped" });
     }
     const moved = coordinatorMovedAt(t);
-    if (now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
+    // It finished its turn and said something: it waits (coordinator-stuck.ts). Its report is told below.
+    const rests = !runs && doing === "idle" && agentHadLastWord(messages);
+    if (!rests && now - moved >= GRID_STALE_MS) return result("stale", String(moved), { kind: "stale" });
     // At work here (not in another of its threads) by its run line or its agent, and not at a prompt it waits on.
     if (runs && t.agentHere && doing !== "blocked" && run?.state !== "waiting_answer" && run?.state !== "waiting_terminal" && now - moved >= COORDINATOR_SILENT_MS) return result("silent", String(moved), { kind: "silent" });
     if (!runs && doing === "idle") {
@@ -183,12 +181,6 @@ export function coordinatorWatchRead(t: CoordinatorThreadIn, run: InboxRun | nul
 
 /** What the watch last told of a thread, as the record keeps it (`InboxCoordinatorThread.told`). */
 type Told = InboxCoordinatorThread["told"];
-
-/** A finish already told (`told.finished`), and the thread now runs again or ended on that same reason. */
-const sameFinish = (state: string, key: string, told: Told) => !!told?.finished && (state === "running" || (state === "finished" && key === told.finished));
-
-/** This same report, silence or open question was told, whatever was told of the thread since. */
-const sameRest = (state: string, key: string, told: Told) => !!key && ((state === "reported" && told?.reported === key) || (state === "silent" && told?.silent === key) || (state === "needs_person" && told?.asked === key));
 
 /** What `told` keeps of the last report, silence, question and crash told, whatever was told since. */
 const lastsOf = (told: Told) => ({ ...(told?.reported ? { reported: told.reported } : {}), ...(told?.silent ? { silent: told.silent } : {}), ...(told?.asked ? { asked: told.asked } : {}), ...(told?.crashed ? { crashed: told.crashed } : {}) });
@@ -225,17 +217,6 @@ export function coordinatorToldStarted(told: Told): NonNullable<Told> | null {
  * agent that failed, asked or reported before that look is news, and one at work is not.
  */
 export const COORDINATOR_TOLD_NEW = Object.freeze({ state: "running", key: "", seen: ["running", "", "", "", ""].join(SEP), at: "" }) as NonNullable<Told>;
-
-/** Whether `read` is news to the coordinator, given what the watch last told it of the thread. */
-export function coordinatorWatchNews(read: CoordinatorWatchRead, told: Told): boolean {
-  if (!told || !NEWS.has(read.state)) return false;
-  const key = coordinatorWatchHash(read.key);
-  if (sameFinish(read.state, key, told) || sameRest(read.state, key, told)) return false;
-  return told.state !== read.state || (told.key ?? "") !== key;
-}
-
-/** The person wrote in the thread since the watch last told of it. */
-export const coordinatorPersonReplied = (read: CoordinatorWatchRead, told: Told) => !!told && !!read.person && (told.person ?? null) !== read.person;
 
 /** What the record keeps once the watch told the coordinator of `read` at `at` (ms), and the last finish, report, silence, question and crash told. */
 export const coordinatorToldOf = (read: CoordinatorWatchRead, was: Told, at: number) => {
@@ -276,28 +257,6 @@ export function coordinatorToldAfterWait(read: CoordinatorWatchRead, was: Told, 
   return { state, key, person, seen: seen.join(SEP), ...(finished ? { finished } : {}), ...lastsOf(was), ...(WAIT_NEWS[event] === read.state ? lastOf(state, key, at) : {}) };
 }
 
-const STATE_WORDS: Record<string, string> = { needs_person: "needs the person", failed: "failed", stopped: "stopped", finished: "finished", reported: "reported", silent: "silent", stale: "not moving", running: "working", unknown: "state not known" };
-
-/** What changed in what a digest shows, in a few words; null when nothing did. */
-export function coordinatorDigestChange(read: CoordinatorWatchRead, told: Told): string | null {
-  const was = (told?.seen ?? "").split(SEP);
-  const now = read.fingerprint.split(SEP);
-  if (told?.seen === read.fingerprint) return null;
-  const words: string[] = [];
-  // A turn on a thread whose finish was told, that ran or ended on the same reason (a tell to it), is not a change.
-  const settled = sameFinish(now[0]!, now[1]!, told) && sameFinish(was[0] ?? "", was[1] ?? "", told);
-  const working = (AT_WORK.has(was[0] ?? "") && now[0] === "running") || sameRest(now[0]!, now[1]!, told);
-  if (!settled && !working && !read.own_stop && (was[0] !== now[0] || was[1] !== now[1])) {
-    const from = was[0] && was[0] !== now[0] ? `${STATE_WORDS[was[0]] ?? was[0]} → ` : "";
-    words.push(read.change ? CHANGE_WORDS[read.change.kind] : read.state === "running" ? "working again" : `${from}${STATE_WORDS[read.state] ?? read.state}`);
-  }
-  if (was[2] !== now[2] && read.fields[2]) words.push(`steps ${read.fields[2]}`);
-  if (was[3] !== now[3] && read.fields[3]) words.push(`${read.fields[3].includes("; ") ? "PRs" : "PR"} ${read.fields[3]}`);
-  if (was[4] !== now[4] && read.fields[4]) words.push("the person replied there");
-  return words.length ? words.join(", ") : null;
-}
-const CHANGE_WORDS: Record<CoordinatorWatchChange["kind"], string> = { needs_person: "now needs the person", failed: "failed", stopped: "stopped", finished: "finished", reported: "its agent wrote here and is idle", silent: "its agent reads as working, nothing new for 30 min", stale: "not moving for 3 h" };
-
 /** One event in a thread after `since` (`remind --on`, `wait --on`). */
 export interface CoordinatorEventHit {
   event: CoordinatorEvent;
@@ -320,7 +279,11 @@ export const coordinatorEndKey = (read: CoordinatorWatchRead) => (read.state ===
 export function coordinatorEventsSince(t: CoordinatorThreadIn, run: InboxRun | null, since: number, now: number, quietMs = 0, ownStop = false, endAt?: number, reportsFrom = 0): CoordinatorEventHit[] {
   const hits: CoordinatorEventHit[] = [];
   const messages = t.thread?.messages ?? [];
-  const at = (id: string) => ms(messages.find((m) => m.id === id)?.created_at);
+  // A held alert (do-it.ts) dates from when it was let go: by its writing it could be older than the last look.
+  const at = (id: string) => {
+    const m = messages.find((m) => m.id === id);
+    return ms(m?.alerted?.at ?? m?.created_at);
+  };
   for (const q of asking(t)) if (at(q.message_id) > since) hits.push({ event: "asked", at: at(q.message_id), detail: "asked the person something", key: questionId(q) });
   for (const q of questionsOf(t)) {
     const answered = ms(answeredAt(t, q));

@@ -474,6 +474,20 @@ button.ib-mut { border-radius: 6px; }
 .ib-brand b { font-weight: 650; font-size: var(--ib-fs-15, 15px); letter-spacing: -0.005em; }
 .ib-brand span { color: var(--muted-foreground); font-weight: 500; font-size: var(--ib-fs-15, 15px); margin-left: -4px; }
 .ib-nav { display: flex; align-items: center; gap: 9px; height: 32px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); color: var(--foreground); font-size: var(--ib-fs-14, 14px); width: 100%; text-align: left; transition: var(--ib-fade-s, var(--ib-ui-fade)); }
+.ib-inbox-entry { display: flex; align-items: center; }
+.ib-inbox-entry .ib-nav { flex: 1 1 0%; width: auto; min-width: 0; }
+.ib-queue-count, .ib-queue-start { font-size: var(--ib-fs-14, 14px); font-weight: 550; font-variant-numeric: tabular-nums; color: var(--primary); }
+.ib-queue-count { flex: none; min-width: 36px; height: 32px; border-radius: var(--ib-rl-sm-s, 7px); padding-inline: 6px; }
+.ib-queue-start { display: flex; flex: none; align-items: center; justify-content: space-between; padding: 0 20px; min-height: 40px; border-bottom: 1px solid var(--ib-hair); }
+.ib-queue-start > span:first-child { color: var(--foreground); }
+.ib-queue-start > span:last-child { display: flex; gap: 4px; align-items: center; }
+.ib-queue-start, .ib-queue-count { background: color-mix(in oklch, var(--primary) 5%, transparent); }
+@media (hover: hover) {
+  .ib-queue-start:hover, .ib-queue-count:hover { background: color-mix(in oklch, var(--primary) 10%, transparent); }
+}
+@media (max-width: 700px), (pointer: coarse) {
+  .ib-queue-start, .ib-queue-count { min-height: 44px; min-width: 44px; padding-inline: 16px; }
+}
 .ib-nav .ib-n { margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 /* The page shown: a lifted card on the ground (the panes' own surface), its icon in the accent; the words stay the text colour. */
 .ib-nav:hover:not(.ib-on):not(:disabled) { background: var(--ib-side-hover-h, transparent); }
@@ -605,6 +619,12 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .ib-sidescroll[data-more] { mask-image: linear-gradient(to bottom, #000 calc(100% - 31px), transparent calc(100% - 3px)); }
 .ib-proj { display: flex; align-items: center; gap: 8px; height: 30px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); font-size: var(--ib-fs-13-5, 13.5px); width: 100%; text-align: left; }
 .ib-proj .ib-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Sidebar agents and coordinator threads. Keep the name in reading order, even where its opening shrinks. */
+.ib-similar-name { display: flex; white-space: pre; }
+.ib-similar-name > span { overflow: hidden; text-overflow: ellipsis; }
+.ib-similar-name > [data-name-detail] { flex: none; max-width: 76%; }
+.ib-similar-name > .ib-name-project { flex: none; max-width: 35%; color: var(--muted-foreground); }
+.ib-similar-name > .ib-name-project ~ [data-name-detail] { flex: 0 1 auto; }
 .ib-proj .ib-n { margin-left: auto; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); font-variant-numeric: tabular-nums; }
 .ib-proj.ib-proj-quiet { color: var(--muted-foreground); }
 /* The project the list shows refreshes it when pressed (click Inbox to refresh): ↻ after its name on hover or keyboard focus, one turn on a click. */
@@ -830,10 +850,12 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .ib-empty-list a { color: var(--primary); text-decoration: none; }
 .ib-empty-list a:hover { text-decoration: underline; }
 .ib-side-foot { margin-top: auto; display: flex; flex-direction: column; gap: 6px; }
-.ib-side-foot[data-held] { visibility: hidden; }
+.ib-side-foot[data-held], .ib-side-item[data-held], .ib-sidescroll[data-held] { visibility: hidden; }
+/* A phone's places sit in the scroll: they show unless held themselves. */
+.ib-sidescroll[data-held] > .ib-side-item:not([data-held]) { visibility: visible; }
 /* The update control (.product/approved/plannotator-updates): one full-width filled primary button above
    Settings, 32 px, no motion, never a percentage, never the error colour. */
-.ib-upd { position: relative; margin: 0 2px 2px; }
+.ib-upd { margin: 0 2px 2px; }
 .pn-inbox .ib-upd-btn { width: 100%; min-width: 0; height: 32px; padding: 0 10px; border-radius: 8px; display: inline-flex; align-items: center; justify-content: center; gap: 8px; font-size: var(--ib-fs-13, 13px); font-weight: 550; background: var(--primary); color: var(--primary-foreground); border: 1px solid var(--primary); white-space: nowrap; overflow: hidden; }
 .ib-upd-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-upd-btn .ib-spin { flex: none; }
@@ -841,9 +863,6 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .pn-inbox .ib-upd-btn:disabled { opacity: 0.55; cursor: default; }
 .pn-inbox .ib-upd-btn.ib-outline { background: transparent; color: var(--foreground); border-color: color-mix(in oklch, var(--foreground) 35%, transparent); }
 .pn-inbox .ib-upd-btn.ib-outline:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); }
-/* Anchored to the button's own width and wrapping inside it: a narrow sidebar never clips it. */
-.ib-upd-tip { position: absolute; bottom: calc(100% + 8px); left: 0; right: 0; white-space: normal; text-align: center; overflow-wrap: anywhere; padding: 5px 9px; border-radius: 6px; border: 1px solid var(--border); background: var(--popover); color: var(--popover-foreground, var(--foreground)); font-size: var(--ib-fs-12-5, 12.5px); opacity: 0; pointer-events: none; z-index: 5; }
-.ib-upd:hover .ib-upd-tip, .ib-upd:focus-within .ib-upd-tip { opacity: 1; }
 .ib-spin { width: 12px; height: 12px; border-radius: 50%; border: 2px solid currentColor; border-right-color: transparent; animation: ib-spin 0.9s linear infinite; }
 @keyframes ib-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ib-spin { animation: none; border-right-color: currentColor; opacity: 0.6; } }
@@ -1196,9 +1215,9 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    least 96px (about nine characters) and the words track gives up its 124px, its words ending in "…" (they are in
    the tooltip), while the tiles and "+N" stay whole on one line and the columns right of the words stay in line. A
    track that can shrink fills up before the title's `1fr` grows, so with room the words keep their 124px and nothing
-   changes. Words with nothing else on the row to say them (Draft, Answered, Read …) have their track fit the words,
+   changes. Words with nothing else on the row to say them (Draft, Working …) have their track fit the words,
    up to 124px, so the title keeps what they do not use (they end on the column's right edge either way). Short of
-   room they keep 4.4em, "Answered" whole at any text size, and the title gives up the difference, down to 56px. Such
+   room they keep 4.4em, "Working" whole at any text size, and the title gives up the difference, down to 56px. Such
    a row's cell drops the size containment below: it would measure the words as nothing. An Undelivered pill has the
    clock before the time to say it waits, so its row keeps the title's 96px and the pill leaves at 72px or less
    (below) rather than shrink to a letter. Its empty cell then fills the column, so its tooltip stays under a resting
@@ -1251,14 +1270,11 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
    one line that never spills. Short of room the preview gives way first, all the way, then the title; each
    ends in "…" (its tooltip shows it whole). The preview's shrink factor is a million, not a thousand: flex shares a
    shortfall by factor times width, so at a thousand the title still lost a fraction of a pixel whenever the preview
-   shrank, and Chrome drew an ellipsis on a title that fit (a 0.06 px cut). The guided review mark keeps only its
-   icon when the cell is narrow (under 300px). */
+   shrank, and Chrome drew an ellipsis on a title that fit (a 0.06 px cut). The guided review mark is its icon alone. */
 .ib-row .ib-subj { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; container-type: inline-size; }
 .ib-row .ib-title { flex: 0 1 auto; min-width: 0; font-size: var(--ib-fs-14-5, 14.5px); line-height: 1.35; letter-spacing: -0.006em; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-pv { flex: 0 1000000 auto; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-subj > .ib-att { flex: none; }
-@container (max-width: 300px) { .ib-row .ib-att .ib-att-l { display: none; } }
-.ib-nrow .ib-att .ib-att-l { display: none; }
 .ib-row .ib-c { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; }
 .ib-row .ib-t { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .ib-row.ib-sent .ib-p, .ib-row.ib-sent .ib-title { color: var(--muted-foreground); font-weight: 400; }
@@ -1323,8 +1339,8 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-nrow .ib-l3 > .ib-att:not(:has(~ .ib-pinmark)) { margin-right: auto; }
 .ib-nrow .ib-l3 > :is(.ib-badge, .ib-c, .ib-pinmark, .ib-att) { flex: none; }
 /* The count in words (`CountWords`; approval "inbox-row-byline", option A, 2026-10-29): the short form, "Draft",
-   "Undelivered 14m", "Read", in a slot of at most 124px (a wide row's column) on every row, so it never takes the
-   subject's room. Longer words ("To Claude Code (another session)") end in "…"; the full words are the tooltip's
+   "Undelivered 14m", "Working", in a slot of at most 124px (a wide row's column) on every row, so it never takes the
+   subject's room. Longer words ("Waiting on bun run test:e2e · 8 min") end in "…"; the full words are the tooltip's
    and the row's name. */
 .ib-c.ib-cwords { display: inline-flex; justify-content: flex-end; align-items: center; max-width: 124px; min-width: 0; flex: none; }
 .ib-cwords > .ib-cs { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 100%; white-space: nowrap; }
@@ -1530,6 +1546,19 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .ib-prlist .ib-notice b { margin-left: 2px; color: var(--primary); font-weight: 500; }
 .ib-prlist .ib-notice:hover b { text-decoration: underline; text-underline-offset: 2px; }
 .pn-inbox .ib-listcol:has(.ib-notice-stick) > .ib-lnew:not([data-edge="bottom"]) > .ib-npill { margin-top: calc(var(--ib-held-h) + 12px); }
+/* The line's one-time "straight into the list" tip (app/heldTip.tsx): a small card hanging from the line, its caret at
+   Show, over the first rows. It covers only its own box and moves nothing. The Swarm tip's look (swarmBadge.css). */
+.ib-held-tip { position: absolute; top: calc(100% - 4px); right: 0; z-index: 9; display: grid; gap: 10px; width: max-content; max-width: min(320px, 100%);
+  padding: 12px 12px 10px 14px; border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow);
+  font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.35; transform-origin: calc(100% - 32px) 0; }
+.ib-held-tip::before { content: ''; position: absolute; top: -5px; right: 27px; width: 10px; height: 10px; background: var(--popover); transform: rotate(45deg);
+  border-radius: 2px 0 0 0; box-shadow: -1px -1px 0 0 color-mix(in oklch, var(--border) 70%, transparent); }
+.ib-held-tip > p { margin: 0; font-weight: 500; }
+.ib-held-tip-acts { display: flex; justify-content: flex-end; gap: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-held-tip { animation: ib-held-tip-in 200ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+}
+@keyframes ib-held-tip-in { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
 /* "Inbox updated to X · Reload" (StalePageNotice, stalePage.ts): the "N new · Show" line, its words one button (Reload)
    and a × beside them. The line's own padding moves into the buttons, so each fills its height. */
 .ib-notice.ib-stale { padding: 0; gap: 0; overflow: hidden; }
@@ -1607,6 +1636,8 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 /* The body lines up with the head row's name: the 24 px mark and its 10 px gap (inbox-polish, item 5). */
 .ib-msg { padding-left: 34px; }
 .ib-attach-h { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); margin: 16px 0 8px; display: flex; align-items: center; gap: 6px; }
+.ib-attach-h.ib-attach-fold { padding: 2px 0; background: none; border: 0; cursor: pointer; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-attach-h.ib-attach-fold:hover, .ib-attach-h.ib-attach-fold:focus-visible { color: var(--foreground); }
 .ib-atts { display: flex; flex-wrap: wrap; gap: 8px; }
 .ib-atts.ib-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
 .ib-atts.ib-tiles .ib-att-t { min-width: 0; }
@@ -2234,10 +2265,10 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-cut + .ib-acct-on { margin-left: 0.3em; }
 .ib-acct-r[data-in-use] .ib-acct-n { color: var(--foreground); font-weight: 600; font-size: var(--ib-fs-14, 14px); }
 /* Usage: limit, bar, figure, one line of detail (the in-use row's other limits, or "resets <time>" at 90%) */
-.ib-acct-use { display: grid; grid-template-columns: 112px 38px; column-gap: 10px; align-items: center; font-size: var(--ib-fs-12-5, 12.5px); }
+.ib-acct-use { display: grid; grid-template-columns: 78px 72px; column-gap: 10px; align-items: center; font-size: var(--ib-fs-12-5, 12.5px); }
 .ib-acct-use i { display: block; height: 4px; border-radius: 99px; background: var(--ib-acct-track); overflow: hidden; }
 .ib-acct-use i::after { content: ""; display: block; height: 100%; width: var(--ib-acct-w); border-radius: 99px; background: var(--ib-acct-fill); }
-.ib-acct-use b { text-align: right; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--foreground); }
+.ib-acct-use b { white-space: nowrap; text-align: right; font-size: var(--ib-fs-13, 13px); font-weight: 600; color: var(--foreground); }
 .ib-acct-use[data-l="hot"] b { color: var(--ib-acct-hot); }
 .ib-acct-use[data-l="hot"] i::after { background: var(--warning); }
 .ib-acct-use[data-quiet] b { font-weight: 500; color: var(--muted-foreground); }
@@ -2268,50 +2299,137 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-quiet { display: flex; align-items: center; min-height: 34px; margin-left: 28px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
 .ib-acct-quiet > p { margin: 0; color: var(--foreground); }
 p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
-/* The sidebar's Accounts row (AccountsPage.tsx): plain until a limit reaches 90%, then that figure with its tool's mark. */
-.ib-usage-fig { margin-left: auto; display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; color: color-mix(in oklab, var(--warning) 70%, var(--foreground)); font-variant-numeric: tabular-nums; white-space: nowrap; }
-.ib-usage-fig .ib-mk path { fill: currentColor; }
-/* Accounts page (AccountsPage.tsx). */
-.ib-ov { --ib-ov-cols: minmax(150px, 1.15fr) repeat(3, minmax(120px, 1fr)); }
-.ib-ov-bar { display: flex; align-items: center; gap: 14px; margin: 10px 0 22px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
-.pn-inbox .ib-ov-refresh { display: inline-flex; align-items: center; gap: 6px; border: 0; background: none; padding: 4px 2px; color: var(--muted-foreground); font: inherit; cursor: pointer; }
-.pn-inbox .ib-ov-refresh:hover:not(:disabled) { color: var(--foreground); }
-.pn-inbox .ib-ov-refresh:disabled { opacity: 0.5; cursor: default; }
+/* Usage by availability. */
+.ib-u-shell, .ib-u-fig, .ib-u-stop { --ib-usage-heat: color-mix(in oklab,var(--warning) 68%,var(--foreground)); --ib-usage-ink: var(--foreground); --ib-usage-dim: var(--muted-foreground); --ib-usage-accent: var(--primary); --ib-usage-ease: cubic-bezier(.23,1,.32,1); font-variant-numeric: tabular-nums }
+.ib-u-fig { margin-left: auto; display: inline-flex; align-items: center; gap: 0; font-weight: 450; font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-usage-ink); white-space: nowrap; }
+.ib-u-fig .ib-mk, .ib-u-fig .ib-mk>* { width: var(--ib-mark-24-g); height: var(--ib-mark-24-g); }
+.ib-u-fig strong { color: var(--ib-usage-heat); font-weight: 600; margin: 0 3px 0 6px; }
+.pn-inbox .ib-u-shell { container-type: inline-size; padding: 26px 36px 48px; font-size: var(--ib-fs-14, 14px); color: var(--ib-usage-ink); line-height: 1.42; }
+.ib-u-wrap { max-width: 680px; margin-inline: auto; }
+.ib-u-header.ib-dh { gap: 10px; margin: 0 0 32px; padding: 0; min-height: 38px; }
+.ib-u-header .ib-sb-trigger { margin-left: -7px; }
+.ib-u-tools,.ib-u-header .ib-u-tool,.ib-u-act,.ib-u-link,.ib-u-ok,.ib-u-stop-acts { display: flex; align-items: center; gap: 6px; }
+.ib-u-header .ib-u-tool { font-size: var(--ib-fs-13, 13px); min-height: 32px; padding-inline: 8px; color: var(--ib-usage-dim); border-radius: 8px; text-decoration: none; font-weight: 475; }
+.ib-u-tools { margin-left: auto; gap: 10px; }
+.ib-u-header .ib-u-add { border: none; color: var(--ib-usage-ink); background: color-mix(in oklab,var(--foreground) 7%,transparent); font-weight: 560; padding-inline: 12px; border-radius: 20px; }
+.ib-u-list h2:not(:first-child) { margin-top: 26px; }
+.ib-u-shell h2 { font-size: var(--ib-fs-14, 14px); letter-spacing: -.01em; font-weight: 610; margin: 0 0 7px; color: var(--ib-usage-dim); }
+.ib-u-list h2:has(+ div [data-hot]) { color: var(--ib-usage-heat); }
+.ib-u-row { position: relative; }
+.pn-inbox .ib-u-summary { text-align: left; padding: 11px 10px; display: flex; align-items: center; border-radius: 10px; gap: 16px; width: 100%; color: var(--ib-usage-ink); line-height: 1.4; font-size: var(--ib-fs-14, 14px); background: transparent; border: 0; }
+.pn-inbox .ib-u-summary { margin-inline: -10px; width: calc(100% + 20px); min-height: 64px; }
+.ib-u-summary>.ib-ic { flex: none; color: var(--ib-usage-dim); }
+.ib-u-id { display: flex; align-items: flex-start; gap: 11px; min-width: 0; margin-right: auto; overflow-wrap: anywhere; }
+.ib-u-id>.ib-mk { margin-top: 2px; }
+.ib-u-id>span { display: grid; gap: 3px; }
+.ib-u-id strong { font-size: var(--ib-fs-15, 15px); letter-spacing: -.012em; font-weight: 595; }
+.ib-u-id>span>span,.ib-u-back,.ib-u-note,.ib-u-act>span,.ib-u-stop .ib-u-secondary,.ib-u-glance>span:last-child { color: var(--ib-usage-dim); font-size: var(--ib-fs-13, 13px); font-weight: 420; }
+.ib-u-glance { width: 255px; display: grid; gap: 3px; flex-shrink: 0; }
+.ib-u-glance>span:first-child,.ib-u-nums { display: flex; align-items: center; gap: 12px; justify-content: space-between; }
+.ib-u-glance strong,.ib-u-nums strong { font-weight: 590; white-space: nowrap; font-size: var(--ib-fs-14, 14px); }
+.ib-u-glance strong { width: 80px; text-align: right; }
+.ib-u-glance>span:last-child { text-align: right; }
+.ib-u-track { display: block; flex: 1; height: 5px; background: color-mix(in oklab,var(--foreground) 10%,transparent); border-radius: 5px; overflow: hidden; }
+.ib-u-track i { display: block; transform-origin: left; height: 100%; background: color-mix(in oklab,var(--ib-usage-accent) 76%,var(--ib-usage-ink)); border-radius: 5px; transition: transform 230ms var(--ib-usage-ease); }
+[data-hot] .ib-u-track i { background: color-mix(in oklab,var(--warning) 90%,var(--ib-usage-ink)); }
+.ib-u-shell [data-hot] :is(.ib-u-nums,.ib-u-glance) strong { color: var(--ib-usage-heat); }
+.ib-u-note { text-align: right; max-width: 55%; margin-right: 30px; }
+.ib-u-act { gap: 12px; min-height: 34px; flex-wrap: wrap; }
+.ib-u-row>.ib-u-act,.ib-u-row>.ib-u-link { margin: 1px 0 0 27px; }
+.ib-u-shell .ib-u-link { color: var(--ib-usage-accent); font-size: var(--ib-fs-13, 13px); font-weight: 500; text-decoration: none; min-height: 30px; }
+.pn-inbox .ib-btn.ib-u-reset,.pn-inbox .ib-u-stop .ib-btn { border: 0; border-radius: 24px; font-size: var(--ib-fs-13, 13px); font-weight: 550; min-height: 34px; padding: 0 15px; justify-content: center; transition: transform 130ms var(--ib-usage-ease); }
+.pn-inbox .ib-btn.ib-u-reset { min-width: 142px; }
+.pn-inbox .ib-u-stop [data-run-retry] { background: transparent; color: var(--ib-usage-ink); padding-inline: 9px; }
+.ib-u-act .ib-u-ok { font-size: var(--ib-fs-14, 14px); font-weight: 600; color: var(--ib-usage-ink); }
+.ib-u-ok svg { color: var(--primary); }
+.ib-u-reveal:not([hidden]) { margin: 5px 30px 16px 27px; }
+.ib-u-more { display: grid; gap: 22px; }
+.ib-u-meter { display: grid; gap: 7px; }
+.ib-u-nums { font-weight: 500; }
+.ib-u-meter .ib-u-track { height: 6px; }
+.ib-u-reveal .ib-u-more { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 18px 30px; }
+.pn-inbox .ib-run:has(.ib-u-stop) { margin: 13px 0 0; display: block; width: 100%; }
+.ib-u-stop { font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
+.ib-u-stop-acts { margin-top: 12px; gap: 6px; }
+.ib-u-stop .ib-u-stop-title { font-weight: 590; display: flex; align-items: center; gap: 8px; }
+.ib-u-stop-title svg { color: var(--ib-usage-heat); }
+.ib-u-stop [data-limit-reset-said] { display: block; margin: 6px 0; color: var(--ib-usage-heat); }
+@media(hover:hover) and (pointer:fine){
+.pn-inbox .ib-u-shell :is(button.ib-u-summary,.ib-u-tool):hover:not(:disabled),.pn-inbox .ib-u-stop [data-run-retry]:hover { background: color-mix(in oklab,var(--foreground) 6%,transparent); }
+.ib-u-link:hover { text-decoration: underline; }
+}
+.ib-u-shell :is(button,a):focus-visible,.ib-u-stop button:focus-visible { outline: 2px solid var(--ib-usage-accent); outline-offset: 2px; }
+@media(prefers-reduced-motion:no-preference){
+.pn-inbox :is(.ib-u-tool,.ib-u-act .ib-btn,.ib-u-stop .ib-btn):active:not(:focus-visible) { transform: scale(.97); }
+}
+@media(prefers-reduced-motion:reduce){.ib-u-track i,.ib-u-shell button,.ib-u-stop button { transition: none!important; }}
+@media(max-width:1000px){.pn-inbox .ib-u-shell { padding: 18px 22px 40px; }}
+@media(max-width:767px){.pn-inbox .ib-u-shell { padding: 0 16px 32px; }.ib-u-header.ib-dh { min-height: 56px; margin-bottom: 18px; }.ib-u-header .ib-u-tool { min-height: 44px; }.pn-inbox .ib-btn.ib-u-reset,.pn-inbox .ib-u-stop .ib-btn { min-height: 44px; }.ib-u-act{ min-height: 44px; }}
+@container (max-width:580px){
+.ib-u-header .ib-u-tool span { display: none; }
+.ib-u-header.ib-dh { gap: 5px; }
+.ib-u-header .ib-u-tools { gap: 6px; }
+.ib-u-header .ib-u-tool:not(.ib-u-add) { padding-inline: 0; width: 36px; justify-content: center; }
+.ib-u-glance { width: 198px; }
+.ib-u-glance>span:last-child { font-size: var(--ib-fs-12, 12px); }
+}
+@container (max-width:460px){
+.ib-u-list h2:not(:first-child) { margin-top: 21px; }
+.ib-u-shell h2 { font-size: var(--ib-fs-13, 13px); margin-bottom: 5px; }
+.pn-inbox .ib-u-summary { gap: 7px; min-height: 64px; padding-block: 10px; }
+.ib-u-glance { width: 164px; }
+.ib-u-glance>span:first-child { gap: 7px; }
+.ib-u-glance strong { font-size: var(--ib-fs-13, 13px); width: 70px; }
+.ib-u-glance>span:last-child { font-size: var(--ib-fs-12, 12px); line-height: 1.5; }
+.ib-u-id { gap: 8px; }
+.ib-u-id strong { font-size: var(--ib-fs-14, 14px); }
+.ib-u-id>span>span { font-size: var(--ib-fs-12, 12px); }
+.ib-u-row>.ib-u-act,.ib-u-row>.ib-u-link { margin-left: 24px; }
+.ib-u-note { margin-right: 2px; max-width: 49%; font-size: var(--ib-fs-12, 12px); }
+.ib-u-act { gap: 8px; }
+.ib-u-act>span { font-size: var(--ib-fs-12, 12px); }
+.ib-u-reveal:not([hidden]) { margin: 5px 0 20px 24px; }
+.ib-u-reveal .ib-u-more { grid-template-columns: 1fr; gap: 15px; }
+.ib-u-header .ib-u-add { padding-inline: 10px; min-height: 34px; }
+.ib-u-header .ib-u-tool:not(.ib-u-add) { width: 38px; }
+.ib-u-glance { width: 45%; }
+}
+@media(max-width:480px) {
+.pn-inbox .ib-u-stop .ib-btn { font-size: var(--ib-fs-12-5, 12.5px); padding: 0 11px; }
+.pn-inbox .ib-u-stop [data-run-retry] { padding: 0 5px; }
+.ib-u-stop-acts { gap: 5px; flex-wrap: wrap; }
+}
+@container(max-width:460px){
+.ib-u-shell .ib-u-glance>span:last-child { font-size: var(--ib-fs-12, 12px); text-wrap: balance; }
+.ib-u-shell .ib-u-glance { width: 48%; }
+.ib-u-reveal .ib-u-meter { gap: 5px; }
+}
+.ib-u-glance>span:last-child { line-height: 1.5; }
+.ib-u-shell .ib-u-id strong { color: var(--ib-usage-ink); }
+.ib-u-shell .ib-u-row .ib-u-summary[aria-expanded=true] { min-height: 56px; }
+.ib-u-shell .ib-u-nums strong { font-variant-numeric: tabular-nums; }
+.ib-u-shell .ib-u-id>span>span { text-wrap: pretty; }
+@container (max-width:365px){.ib-u-shell .ib-u-glance { width: 50%; }.ib-u-shell .ib-u-id>span>span { font-size: var(--ib-fs-12, 12px); }}
+.ib-u-stop-title { margin-bottom: 4px; }
+.ib-u-secondary { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
+.ib-u-stop-acts { flex-wrap: wrap; }
+.ib-u-back:empty, .ib-u-more:empty { display: none; }
+.ib-u-meter, .ib-u-glance, .ib-u-note { min-width: 0; overflow-wrap: anywhere; }
+.ib-u-header .ib-u-tool:not(.ib-u-add) { background: none; border: none; }
+.ib-u-row > .ib-u-link { width: fit-content; }
+.ib-u-shell:has(:focus-visible) .ib-u-track i { transition: none; }
+.ib-ov-act { display: flex; align-items: center; gap: 10px; grid-column: 1 / -1; }
+.pn-inbox .ib-ov-rm { color: var(--destructive); font-weight: 500; min-height: 32px; }
+.ib-ov-add { margin-bottom: 16px; }
+.ib-ov-add[data-ov-add="signing"] { display: flex; align-items: flex-start; }
+.ib-ov-wait { flex: 1; min-width: min(100%,280px); }
+.ib-ov-code { flex-wrap: wrap; }
+.ib-ov-nm { overflow-wrap: anywhere; }
+@media (pointer: coarse) {
+  .pn-inbox .ib-u-header .ib-u-tool, .pn-inbox .ib-u-link, .pn-inbox .ib-ov-rm { min-height: 44px; min-width: 44px; }
+}
+
 .ib-ov-empty, .ib-ov-line { margin: 10px 0 0; color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
-.ib-ov-tool { margin-bottom: 28px; }
-/* Add account's row follows Claude Code's group as if inside it: the group's space moves below the row. */
-.ib-ov-tool:has(+ .ib-ov-add) { margin-bottom: 0; }
-.ib-ov-tool + .ib-ov-add { margin-bottom: 28px; }
-.ib-ov-th, .ib-ov-row { display: grid; grid-template-columns: var(--ib-ov-cols); column-gap: 24px; }
-.ib-ov-th { align-items: end; padding-bottom: 8px; border-bottom: 1px solid var(--ib-hair, var(--border)); }
-.ib-ov-tn { display: flex; align-items: center; gap: 9px; font-size: var(--ib-fs-14, 14px); font-weight: 600; color: var(--foreground); }
-.ib-ov-cl { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 500; }
-.ib-ov-row { align-items: center; padding: 12px 0; border-bottom: 1px solid var(--ib-sep-s, var(--ib-hair)); }
-.ib-ov-who { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.ib-ov-nm { display: flex; align-items: baseline; gap: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); overflow-wrap: anywhere; }
-.ib-ov-plan { font-weight: 400; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
-.ib-ov-sub { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); }
-.ib-ov-row[data-stale] .ib-ov-sub { color: var(--warning); }
-.ib-ov-m { display: grid; grid-template-columns: minmax(0, 1fr) 40px; column-gap: 10px; row-gap: 3px; align-items: center; min-width: 0; }
-.ib-ov-k { display: none; grid-column: 1 / 3; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-weight: 500; }
-.ib-ov-tr { display: block; height: 4px; border-radius: 99px; background: color-mix(in oklch, var(--foreground) 10%, transparent); overflow: hidden; }
-.ib-ov-tr::after { content: ""; display: block; height: 100%; width: var(--ib-ov-w); border-radius: 99px; background: color-mix(in oklch, var(--foreground) 45%, transparent); }
-.ib-ov-pct { text-align: right; font-size: var(--ib-fs-13, 13px); font-weight: 500; font-variant-numeric: tabular-nums; color: var(--foreground); }
-.ib-ov-rs { grid-column: 1 / 3; min-height: 16px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-ov-m[data-high] .ib-ov-tr::after { background: var(--warning); }
-.ib-ov-m[data-high] .ib-ov-pct, .ib-ov-m[data-high] .ib-ov-rs { color: var(--warning); }
-.ib-ov-m[data-expired] .ib-ov-pct { color: var(--muted-foreground); font-weight: 400; }
-.ib-ov-none { grid-column: 1 / 3; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); }
-/* The last column is Remove's: a message that took it too would drop to a second line. */
-.ib-ov-problem { grid-column: 2 / -2; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
-.ib-ov-problem code, .ib-ov-wait code { font-size: 0.95em; }
-.ib-ov-wait code { color: var(--foreground); font-weight: 500; user-select: all; }
-/* Add account and Remove (experimental.accounts; AccountAdd.tsx): inline in the Claude Code group, no dialog. */
-.ib-ov-where { margin-left: auto; display: flex; align-items: center; gap: 14px; }
-.pn-inbox .ib-ov-where a { color: var(--foreground); text-decoration: underline; text-underline-offset: 2px; text-decoration-color: color-mix(in oklch, currentColor 35%, transparent); }
-/* A Pierre icon (filled paths) beside the nav's Heroicons, in their muted colour. */
-.ib-nav .ib-pic { flex: none; color: var(--muted-foreground); }
-.ib-nav.ib-on .ib-pic { color: var(--primary); }
 .pn-inbox .ib-btn.ib-ov-ink { background: var(--foreground); border-color: var(--foreground); color: var(--background); }
 .pn-inbox .ib-ov-txt { border: 0; background: none; padding: 2px; font: inherit; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); cursor: pointer; }
 .pn-inbox .ib-ov-txt:hover:not(:disabled) { color: var(--foreground); }
@@ -2320,28 +2438,13 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-ov-add-in, .ib-ov-add-on { height: 28px; padding: 0 10px; border: 1px solid var(--border); border-radius: 6px; background: var(--background); color: var(--foreground); font: inherit; font-size: var(--ib-fs-13, 13px); }
 .ib-ov-add-in { width: 240px; max-width: 100%; }
 .ib-ov-hint { color: var(--muted-foreground); }
-.ib-ov-add[data-ov-add="signing"] { display: grid; grid-template-columns: var(--ib-ov-cols); column-gap: 24px; }
 .ib-ov-wait { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 8px; }
 .ib-ov-wait-l { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--muted-foreground); }
+/* Codex's sign-in code, typed on its page (AccountAdd.tsx). */
+.ib-ov-wait code { color: var(--foreground); font-weight: 500; font-size: 0.95em; user-select: all; }
 .ib-ov-code { display: flex; gap: 8px; }
 .ib-ov-end { color: var(--warning); font-weight: 500; }
-.ib-ov-act { grid-column: -2 / -1; grid-row: 1; justify-self: end; display: flex; align-items: center; gap: 10px; }
-.pn-inbox .ib-ov-rm { color: var(--destructive); font-weight: 500; opacity: 0; }
-.ib-ov-row:hover .ib-ov-rm, .ib-ov-rm:focus-visible, .ib-ov-act[data-ov-remove="removing"] .ib-ov-rm, .ib-ov-act[data-ov-remove="failed"] .ib-ov-rm { opacity: 1; }
-@media (hover: none) { .pn-inbox .ib-ov-rm { opacity: 1; } }
 .ib-ov-rmfail { color: var(--destructive); font-size: var(--ib-fs-12, 12px); }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  /* The phone's .ib-dpage has no inset. */
-  .ib-ov > :not(.ib-dh) { margin-inline: 16px; }
-  .ib-ov .ib-ov-bar { margin-top: 4px; }
-  .ib-ov-th { grid-template-columns: 1fr; }
-  .ib-ov-cl { display: none; }
-  .ib-ov-row { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; column-gap: 18px; padding: 14px 0; }
-  .ib-ov-who, .ib-ov-problem { grid-column: 1 / -1; }
-  .ib-ov-k { display: block; }
-  .ib-ov-act { grid-row: auto; grid-column: 1 / -1; justify-self: start; }
-  .ib-ov-add[data-ov-add="signing"] { display: flex; flex-direction: column; align-items: stretch; }
-}
 
 .ib-arcblock .ib-arcnone { margin: 14px 0 8px; }
 .ib-arcblock .ib-arcghead { border-bottom: 0; margin: 14px 0 6px; }
@@ -2492,6 +2595,36 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
   :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: transparent; }
 }
 .ib-vhead { display: flex; align-items: center; gap: 12px; padding: 0 14px 0 16px; background: var(--card); border-bottom: 1px solid color-mix(in oklch, var(--border) 60%, transparent); min-width: 0; }
+
+/* Files have one toolbar. The coordinator lends the active file the end of its tab row. */
+.pn-inbox .ib-view[data-tab-file]:not(.ib-fullview) { --ib-vhead-h: 0px; }
+.ib-tab-file-head, .ib-file-head { position: relative; z-index: 9; min-width: 0; }
+.ib-tab-file-head { min-height: 0; }
+.ib-tab-verdict { position: absolute; top: 8px; right: 8px; }
+.ib-tab-verdict:empty { display: none; }
+.pn-inbox .ib-vhead.ib-file-head { gap: 3px; padding-inline: 14px 8px; }
+.ib-file-head .ib-fn { margin-inline-end: 6px; }
+.ib-file-head .ib-stepper { flex: none; margin-right: 6px; }
+.ib-file-head .ib-stepbox { border-color: transparent; background: transparent; padding-inline: 0; }
+.ib-file-head .ib-endnote, .ib-tab-file-head .ib-endnote { position: absolute; top: calc(100% + 6px); right: 8px; background: var(--popover); border-radius: 6px; }
+.ib-file-head .ib-filepeek, .ib-tab-file-head .ib-filepeek, .ib-fvdock > .ib-filepeek {
+  top: calc(100% + 6px); bottom: auto; right: 8px; left: auto; max-width: calc(100% - 16px); pointer-events: auto;
+}
+.ib-fvdock > .ib-filepeek { top: 6px; }
+.ib-tab-file-head .ib-filepeek, .ib-file-head .ib-filepeek { background: var(--popover); border-radius: 10px; box-shadow: var(--ib-float-s); }
+.ib-filepeek > [data-peek-opener] { padding: 4px 8px 0; }
+.ib-filepeek > [data-peek-opener] + [role="grid"] { max-height: min(50vh, 400px); }
+.ib-file-actions { display: flex; align-items: center; gap: 2px; flex: none; }
+.ib-file-actions[hidden] { display: none; }
+.pn-inbox .ib-file-actions .ib-vcomments { background: transparent; border-color: transparent; padding: 0 6px; gap: 4px; height: 30px; min-width: 30px; color: var(--muted-foreground); }
+.pn-inbox .ib-file-actions .ib-vcomments:is(:hover, .ib-on) { background: var(--muted); color: var(--foreground); }
+.ib-fv-name { max-width: min(21vw, 240px); min-width: 0; overflow: hidden; font-size: var(--ib-fs-12-5, 12.5px); padding-inline: 7px; }
+.ib-fvbar:not(.ib-fvbar-phone) .ib-fvpos { order: -1; }
+.ib-fvbar:not(.ib-fvbar-phone) .ib-fv-name { order: -2; }
+@media (max-width: 900px) {
+  .ib-fv-name { display: none; }
+}
+
 .ib-vhead .ib-fn { font-weight: 600; font-size: var(--ib-fs-14, 14px); white-space: nowrap; min-width: 0; overflow: hidden; }
 .ib-vhead .ib-from { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-vhead .ib-sp { flex: 1; }
@@ -2653,7 +2786,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-steppos:hover, .pn-inbox .ib-steppos[aria-expanded="true"] { background: var(--muted); }
 .ib-steppos .ib-stepn { color: var(--muted-foreground); font-variant-numeric: tabular-nums; font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 /* A file still read over a question's choices the carried records cannot place: the count's box, no number yet (filePending.tsx). */
-[data-count-unknown] :is(.ib-vfoot [data-step-label], .ib-fvposb) { visibility: hidden; }
+[data-count-unknown] :is([data-step-label], .ib-fvposb) { visibility: hidden; }
 .ib-steppos .ib-stepnm { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .ib-steppos .ib-ic { color: var(--muted-foreground); flex: none; }
 .ib-endnote { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); background: var(--muted); border-radius: 6px; padding: 3px 8px; white-space: nowrap; opacity: 0; transition: opacity 160ms ease; pointer-events: none; }
@@ -2669,9 +2802,9 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-view.ib-phone .ib-changed { flex-wrap: wrap; padding: 7px 12px; font-size: var(--ib-fs-12-5, 12.5px); }
 @media (prefers-reduced-motion: reduce) { .ib-endnote { transition: none; } }
 .ib-apanel { background: var(--card); border-left: 1px solid color-mix(in oklch, var(--border) 50%, transparent); display: flex; flex-direction: column; min-height: 0; overflow: hidden; }
-/* A download (a PDF, any other file) takes no comments: no panel unless other files have some (AttachmentPane's hasPanel). */
-.ib-view.ib-nopanel .ib-vbody { grid-template-columns: minmax(0, 1fr); }
-.ib-view.ib-nopanel .ib-apanel { display: none; }
+/* A closed panel and a file with no comments support both leave the entire column to the file. */
+.ib-view:is(.ib-nopanel, [data-comments-open="false"]) .ib-vbody { grid-template-columns: minmax(0, 1fr); }
+.ib-view:is(.ib-nopanel, [data-comments-open="false"]) .ib-apanel { display: none; }
 /* A pane too narrow for the panel beside the file (under FOLD_PANEL_BELOW, AttachmentPane.tsx: a file beside the
    thread at about 920 to 1220 px): the panel folds into the header's Comments button and opens over the file's
    right edge, at its docked width, as a phone's opens over the foot. The phone's own rules are in its query below. */
@@ -3212,9 +3345,8 @@ pre code.pn-code[data-keep-layout] {
 .ib-gal-frame img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: scale-down; display: block; }
 .ib-gal-frame.ib-tall img { object-fit: cover; object-position: top center; }
 .ib-gal-frame.ib-tall::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 40px; background: linear-gradient(to bottom, transparent, color-mix(in oklch, var(--muted) 92%, transparent)); pointer-events: none; }
-/* a panorama: cropped from the left at WIDE_IMAGE_RATIO (attachments.ts), fading out on the right, as a tall image fades at its foot */
-.ib-gal-frame.ib-wide img { object-fit: cover; object-position: left center; }
-.ib-gal-frame.ib-wide::after { content: ""; position: absolute; top: 0; bottom: 0; right: 0; width: 56px; background: linear-gradient(to right, transparent, color-mix(in oklch, var(--muted) 92%, transparent)); pointer-events: none; }
+/* a very wide picture (WIDE_IMAGE_RATIO, attachments.ts) shows whole, no crop and no fade (the person, 2026-12-15); one only a few pixels tall keeps a frame to press */
+.ib-gal-frame.ib-wide { min-height: 32px; }
 .ib-gal-item:hover .ib-gal-frame { border-color: color-mix(in oklch, var(--primary) 55%, var(--border)); box-shadow: 0 0 0 3px color-mix(in oklch, var(--primary) 12%, transparent); }
 .ib-gal-item:active .ib-gal-frame { transform: translateY(0.5px); }
 .pn-inbox .ib-gal-item:focus-visible { outline: none; }
@@ -3245,7 +3377,9 @@ pre code.pn-code[data-keep-layout] {
 .pn-inbox .ib-ccard .ib-ta { flex: 1; min-width: 0; margin: 0; min-height: 34px; max-height: 160px; border: 0; border-radius: 8px; background: transparent; padding: 7px 8px; }
 .pn-inbox .ib-ccard .ib-ta:focus, .pn-inbox .ib-ccard .ib-ta:focus-visible { border: 0; box-shadow: none; }
 .pn-inbox .ib-ccard .ib-btn { flex: none; height: 34px; border-radius: 8px; }
-.pn-inbox .ib-ccard .ib-cbtn { gap: 6px; padding: 0 10px; border-color: transparent; background: transparent; color: var(--muted-foreground); }
+/* Mark up is its pencil alone, named for screen readers and in its tooltip (the person, 2026-12-16: "We don't need the
+   words mark up there. The pencil icon works best."): a square the paperclip's size. */
+.pn-inbox .ib-ccard .ib-cbtn { width: 34px; padding: 0; justify-content: center; border-color: transparent; background: transparent; color: var(--muted-foreground); }
 .pn-inbox .ib-ccard .ib-cbtn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-ccard .ib-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-ccard .ib-csave { padding: 0 12px; }
@@ -3390,6 +3524,34 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-imgbar .ib-imgsize { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); padding: 0 8px; font-variant-numeric: tabular-nums; min-width: calc(12.5ch + 16px); text-align: center; white-space: nowrap; }
 .ib-imgbar .ib-imgzoom { min-width: calc(5ch + 4px); text-align: right; padding: 0 4px 0 0; }
 
+/* The file can be a small tab in a very wide window. Keep these rules on
+   the viewer, including the shell drawn while attachments are loading. */
+.ib-view:is([data-attachment-pane], [data-file-pending], .ib-refview) { container: ib-file / inline-size; }
+@container ib-file (width < 780px) {
+  .ib-vhead { gap: 6px; padding-inline: 12px 8px; }
+  .ib-vhead .ib-from { min-width: 0; }
+  .ib-vhead .ib-fn { flex-shrink: 0; max-width: 35%; }
+  .ib-changed { gap: 6px; padding-inline: 12px; }
+  .ib-vfoot { padding-inline: 12px; }
+  .ib-filepeek { max-width: calc(100% - 16px); }
+  .ib-filepeek > * { max-width: 100%; }
+  .ib-codehint-t { white-space: normal; }
+}
+@container ib-file (width < 520px) {
+  .ib-vhead { gap: 4px; }
+  .ib-vhead .ib-fn { flex-shrink: 1; max-width: none; }
+  .ib-vhead .ib-fn + .ib-from { display: none; }
+  .pn-inbox .ib-vhead .ib-viewseg .ib-seg-o { padding-inline: 7px; }
+  .ib-vhead [data-approval-decision] .md\:inline { display: none; }
+  .ib-vidstage, .ib-imgcompose, .ib-docscroll { padding-inline: 10px; }
+  .pn-inbox .ib-imgcompose .ib-ccard .ib-btn { padding-inline: 7px; }
+  .ib-vidcompose .ib-ccard { flex-wrap: wrap; }
+  .pn-inbox .ib-vidcompose .ib-ccard .ib-crowfield { flex-basis: 100%; order: -1; }
+  .ib-vidcompose .ib-ccard .ib-csave { margin-left: auto; }
+  .ib-imgbar { right: 8px; }
+  .ib-imgbar .ib-imgsize { min-width: 0; padding-inline: 4px; }
+}
+
 /* ───────────── Replaced questions (design record, not in this repo; direction A "Quiet") ───────────── */
 /* The old card keeps the answer card's frame (ui QuestionBlock's values) with no controls. */
 .pn-inbox .ib-q { margin: 20px 0; min-width: 0; border-radius: 10px; border: 1px solid color-mix(in oklab, var(--border) 85%, transparent); padding: 12px 14px 10px; background: color-mix(in oklab, var(--background) 35%, var(--card)); }
@@ -3482,9 +3644,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 @media (prefers-reduced-motion: reduce) {
   .ib-hatts:not([hidden]) { animation: none; }
 }
-/* "New": a word in a tinted pill, never only a colour */
-.ib-newtag { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 7px; border-radius: 6px; background: color-mix(in oklch, var(--primary) 15%, transparent); color: var(--primary); font-size: var(--ib-fs-11-5, 11.5px); font-weight: 650; letter-spacing: 0.01em; white-space: nowrap; flex: none; }
-.ib-newtag::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }
 /* A message's head row (design record "inbox-polish", item 5): folded or open, one row with the mark, the
    sender, a third column, what the message holds, and the time, so opening a message moves nothing the person
    clicked. Folded, the whole row is the fold button and the third column is a one-line snippet. Open, it is
@@ -3636,6 +3795,17 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .pn-inbox .ib-phead h2.ib-phsubj[data-renaming] .ib-proj-rename { height: 30px; }
 .ib-phead h2.ib-phsubj[data-open] { white-space: normal; overflow-wrap: anywhere; text-overflow: clip; line-height: 1.4; max-height: calc(5 * 1.4em + 16px); overflow-y: auto; padding-block: 8px; }
 .ib-phead h2.ib-phsubj[data-open] .ib-phsubj-t { white-space: normal; text-overflow: clip; }
+/* The thread's agent's face before the title (thread/TitleFace.tsx; the owner's pick B, 2026-12-16): 30 px, a size up
+   from the messages' 24, the title 17 px beside it, 12 px apart (the bar's 6 px and the title's 6). Its column lines up
+   with the messages' face column, so the title starts right above the names. */
+.ib-phead > .ib-tface { flex: none; display: inline-flex; margin-left: 8px; }
+.ib-tface .ib-mk.ib-big { width: var(--ib-mark-30); height: var(--ib-mark-30); }
+.ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: var(--ib-mark-30-g); height: var(--ib-mark-30-g); }
+.ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
+.ib-phead h2.ib-phsubj[data-tface] { font-size: var(--ib-fs-17, 17px); }
+/* A message whose head draws no face (thread/soleFace.ts): an empty box, so the names and the words stay on the title's
+   line and a face drawn later beside a newcomer's message moves nothing. */
+.ib-fline .ib-mk[data-face-off] { visibility: hidden; }
 .pn-inbox .ib-ptool { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-ptool:hover { background: var(--muted); color: var(--foreground); }
 @media (prefers-reduced-motion: reduce) {
@@ -3670,6 +3840,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 @container ib-thread (max-width: 560px) {
   .pn-inbox .ib-fline { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "mk nm tm" ". sn sn" ". ch ch"; height: auto; min-height: 44px; padding: 8px; row-gap: 2px; }
   .ib-fline > .ib-mk, .ib-fline > .ib-a11y-skip > .ib-mk { grid-area: mk; }
+  /* No face (thread/soleFace.ts): the name on the words' left edge. */
+  .pn-inbox .ib-fline:has(> .ib-mk[data-face-off], > .ib-a11y-skip > .ib-mk[data-face-off]) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nm tm" "sn sn" "ch ch"; }
+  .ib-fline .ib-mk[data-face-off] { display: none; }
   .ib-fl-nm { grid-area: nm; }
   .ib-fl-tm { grid-area: tm; }
   .ib-fl-sn { grid-area: sn; }
@@ -3791,11 +3964,13 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    the actions show, the only clock is Snooze's: the queued tick hides with the time, and the actions keep the time
    cell's right edge. A reply waiting on a busy agent still says so: its "Undelivered" badge stays, and Send now (a paper
    plane, in the wait's blue) is its action. Every other tick stays reachable beside the actions, as before. */
-/* Only while they SHOW (focus or a pointer can draw them unshown: a click's focus, a menu's close), and transparent
-   rather than hidden, so the row's name still says "Queued for …". */
-.ib-rw:is(:has(:focus-visible), [data-action-focus], [data-menu]):has(> .ib-racts) .ib-t .ib-tick[data-tick="queued"] { opacity: 0; pointer-events: none; }
+/* WebKit can omit a visible tick from the button name when its parent has visibility:hidden.
+   Keep the entire queued time cell transparent where the actions cover it. A time below the preview stays visible. */
+.ib-rw:is(:has(:focus-visible), [data-action-focus], [data-menu]):has(> .ib-racts) :is(.ib-row, .ib-nrow .ib-l1, .ib-lrow) .ib-t:has(.ib-tick[data-tick="queued"]),
+.ib-rw:is(:has(:focus-visible), [data-action-focus], [data-menu]):has(> .ib-racts) .ib-t .ib-tick[data-tick="queued"] { visibility: visible; opacity: 0; pointer-events: none; }
 @media (hover: hover) {
-  .ib-rw:hover:has(> .ib-racts) .ib-t .ib-tick[data-tick="queued"] { opacity: 0; pointer-events: none; }
+  .ib-rw:hover:has(> .ib-racts) :is(.ib-row, .ib-nrow .ib-l1, .ib-lrow) .ib-t:has(.ib-tick[data-tick="queued"]),
+  .ib-rw:hover:has(> .ib-racts) .ib-t .ib-tick[data-tick="queued"] { visibility: visible; opacity: 0; pointer-events: none; }
 }
 .pn-inbox .ib-rw:has(> :is(.ib-row, .ib-nrow)):has(.ib-t .ib-tick[data-tick="queued"]) > .ib-racts { right: 12px; }
 /* Its menu open (the clock's Snooze times): the actions stay over the time, as the row keeps its hover fill. They are
@@ -4275,7 +4450,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   .pn-inbox .ib-ccard .ib-btn { height: 44px; min-width: 44px; justify-content: center; }
   .pn-inbox .ib-ccard .ib-cbtn { width: 44px; padding: 0; }
   .pn-inbox .ib-imgcompose .ib-ccard .ib-cclip { width: 44px; height: 44px; }
-  .ib-ccard .ib-cbtn-l { display: none; }
   .ib-ccard .ib-markup, .pn-inbox .ib-kept .ib-kept-img { width: 44px; height: 44px; }
   .pn-inbox .ib-kept.ib-kept-wide .ib-kept-img { width: 56px; }
   /* the drawing's ×: an 18 px mark, a 44 px target */
@@ -4332,7 +4506,7 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
   /* Agents' pill by the title may shrink on a narrow phone (320 px): its label ends in an ellipsis, on the one row. */
   .pn-inbox .ib-spg-h > .ib-cpill { flex-shrink: 1; min-width: 0; }
   .pn-inbox .ib-acct-refresh { min-height: 44px; margin-block: -8px; }
-  .ib-acct-use { grid-template-columns: minmax(0, 1fr) 38px; }
+  .ib-acct-use { grid-template-columns: minmax(0, 1fr) 72px; }
   .ib-acct-r { position: relative; grid-template-columns: 16px minmax(0, 1fr) 112px; min-height: 44px; }
   .ib-acct-sw:not([data-going]) { display: none; }
   .ib-acct-sw[data-going] { position: absolute; left: 6px; top: 50%; margin-top: -9px; }
@@ -4822,6 +4996,9 @@ label.ib-anote-r:hover { background: color-mix(in oklch, var(--muted) 40%, trans
 
 /* What's new's Update on the narrowest phones: the button's name keeps the version. */
 @media (max-width: 379px) { .ib-wn-to { display: none; } }
+
+/* A wide table an agent wrote as html scrolls in its own box, as a Markdown table does: it made the whole thread slide sideways. */
+.ib-body [data-block-type="html"]:has(table) { overflow-x: auto; overscroll-behavior-x: contain; }
 
 /* A picture in a message is drawn whole (approval "inbox-inline-image-fit"; images.ts fitMessageImage): at most the
    column wide, its own width and 70% of the window high (never under 320 px), its shape kept, left-aligned. Its box
@@ -5396,6 +5573,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .ib-cp-folders .ib-cp-list:has(.ib-cp-tick) { grid-template-columns: auto minmax(0, max-content) minmax(min(12ch, 30%), 1fr) max-content; }
 .ib-cp-check[data-sits] { width: auto; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
 .ib-cp-folders .ib-cp-list > .ib-cp-cap-line { grid-column: 1 / -1; margin: 4px 2px; }
+/* The line is inset 2px; a computer's name under it starts where the first one's does. */
+.ib-cp-folders .ib-cp-list > .ib-cp-cap.ib-cp-cap-line { padding-left: 6px; }
 .ib-cp-scratch .ib-cp-trust { color: var(--muted-foreground); }
 /* Under an untrusted scratch row: what the first start asks (the root is the folder to trust). */
 .ib-cp-scratch-hint { grid-column: 2 / -1; padding: 0 8px 6px 0; margin-top: -4px; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.4; color: var(--muted-foreground); }
@@ -5532,6 +5711,7 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 }
 /* Files dragged over the reply box: a dashed outline and "Drop to attach" over the box. */
 .ib-rbox { position: relative; }
+.pn-inbox .ib-pfoot > :is(.ib-rbox, .ib-draft-above)[hidden] { display: none; }
 .pn-inbox .ib-rbox[data-drop-over] { border-style: dashed; border-color: var(--primary); box-shadow: 0 0 0 4px color-mix(in oklch, var(--primary) 22%, transparent); }
 .ib-rdrop { position: absolute; inset: 0; z-index: 5; border-radius: 7px; display: flex; align-items: center; justify-content: center; gap: 8px; background: color-mix(in srgb, color-mix(in srgb, var(--card) 88%, var(--primary)) 88%, transparent); color: var(--primary); font-weight: 600; font-size: var(--ib-fs-13-5, 13.5px); pointer-events: none; }
 /* Files dragged anywhere over the thread: the whole pane is the target ("Drop to attach to your reply"). */
@@ -5542,13 +5722,16 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
 .pn-inbox .ib-cp-clip { display: inline-flex; align-items: center; justify-content: center; width: 34px; height: 34px; border-radius: 7px; color: var(--muted-foreground); cursor: pointer; position: relative; }
 .pn-inbox .ib-cp-clip:hover, .pn-inbox .ib-cp-clip:focus-within { background: var(--muted); color: var(--foreground); }
 /* The Board chip (approval "inbox-compose-board-chip", v3): at the right of the Thread row; on = the primary colour, never a caption. */
-.pn-inbox .ib-cp-board { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; align-self: flex-start; margin: 0 0 0 auto; height: 26px; padding: 0 10px 0 7px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
+/* The row's chips (Coordinator, Board, Ship it): one group at the right; too narrow beside the name, it wraps whole. */
+.ib-cp-chips { display: inline-flex; flex: none; flex-wrap: wrap; justify-content: flex-end; gap: 6px 10px; margin-left: auto; max-width: 100%; }
+.ib-cp-chips:empty { display: none; }
+.pn-inbox .ib-cp-board { position: relative; display: inline-flex; align-items: center; gap: 6px; flex: none; align-self: flex-start; margin: 0; height: 26px; padding: 0 10px 0 7px; border: 0; border-radius: 999px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; box-shadow: inset 0 0 0 1px var(--ib-line); }
 .pn-inbox .ib-cp-board:hover { color: var(--foreground); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--foreground) 22%, transparent); }
 .pn-inbox .ib-cp-board:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-cp-board[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 8%, transparent); box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--primary) 45%, transparent); }
 .ib-cp-board-box { display: inline-flex; align-items: center; justify-content: center; width: 14px; height: 14px; border-radius: 4px; box-shadow: inset 0 0 0 1.5px currentColor; }
 .ib-cp-board[aria-pressed="true"] .ib-cp-board-box { background: var(--primary); color: var(--primary-foreground); box-shadow: none; }
-@media (pointer: coarse) { .pn-inbox .ib-cp-board::after { content: ''; position: absolute; inset: -9px -4px; } }
+@media (pointer: coarse) { .pn-inbox .ib-cp-board::after { content: ''; position: absolute; inset: -9px -4px; } .ib-cp-chips { row-gap: 18px; } }
 /* The person's message sent with the Board chip on: a quiet mark after whom it went to. */
 .ib-m-board { display: inline-flex; align-items: center; gap: 4px; margin-left: 4px; color: var(--muted-foreground); }
 .ib-m-board svg { width: 12px; height: 12px; }
@@ -5647,6 +5830,8 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-cp-thread { min-height: 52px; padding-top: 9px; padding-bottom: 9px; }
   .ib-cp-thread .ib-cp-tol { line-height: 34px; }
   .pn-inbox .ib-cp-board { margin-top: 4px; }
+  .ib-cp-thread { flex-wrap: wrap; row-gap: 4px; }
+  .ib-cp-thread .ib-cp-tnamew { min-width: 8rem; }
   .ib-cp-tname-err, .ib-cp-tname-note { padding-top: 0; flex-basis: 100%; }
   /* 44 px to touch, the words where they were. */
   .pn-inbox .ib-cp-tname-go { position: relative; min-height: 32px; }
@@ -5671,9 +5856,9 @@ dialog.ib-cp:not([data-phone]) .ib-state.ib-cp-trustask { left: auto; right: 12p
   .ib-cp-foot .ib-vline b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
   /* "Listening" is whole or not there: the bars, the clock and the stop button say it, and they take its room. A screen
      reader keeps the status (VoiceFoot). */
-  .ib-cp-foot .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="nearcap"]) b { flex: none; }
+  .ib-cp-foot .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="still-on"]) b { flex: none; }
   @media (max-width: 429px) {
-    .ib-cp-foot .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="nearcap"]) b { display: none; }
+    .ib-cp-foot .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="still-on"]) b { display: none; }
   }
   @media (max-width: 359px) {
     .pn-inbox .ib-cp-foot .ib-cp-send { width: 44px; padding: 0; justify-content: center; }
@@ -6528,6 +6713,18 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .ib-tmove-undo:hover { text-decoration: underline; }
 .pn-inbox .ib-tmove-undo:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-tmove .ib-error { flex-basis: 100%; }
+/* A hand-off, an add, a removal: one block of text. The sentence wraps as words, the time and Undo stay together; in a
+   narrow thread (a phone) they take the next line, with no dot at its start. */
+.ib-tmove.ib-tmove-text { display: block; }
+.ib-tmove-text > svg { display: inline-block; margin-right: 6px; vertical-align: -2px; }
+.ib-tmove-text .ib-tmove-t { display: inline; }
+.ib-tmove-text .ib-tmove-t > .ib-mk { display: inline-flex; margin-right: 5px; vertical-align: -3px; }
+.ib-tmove-when { white-space: nowrap; }
+.ib-tmove-text .ib-error { display: block; }
+@container ib-thread (max-width: 560px) {
+  .ib-tmove-when { display: block; }
+  .ib-tmove-lead { display: none; }
+}
 [data-thread-owner] b { font-weight: 600; color: var(--foreground); }
 
 /* Per-agent delivery under a sent reply (Lines). */
@@ -6962,13 +7159,10 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* After it went into its turn by itself: the check in the delivered tick's colour. */
 .pn-inbox .ib-delivered[data-auto] .ib-dl-main > svg { color: var(--ib-tick-delivered); }
 
-/* ── The view switch (approval "inbox-side-by-side"): "Side by side | Full screen" in the pane header,
-   and full screen's labelled "Side by side" ───────────────────────────────── */
+/* Segmented controls shared by Artifacts and Links. */
 .pn-inbox .ib-viewseg { flex: none; }
 .pn-inbox .ib-viewseg .ib-seg-o { height: 26px; padding: 0 10px; font-size: var(--ib-fs-12-5, 12.5px); }
 .pn-inbox .ib-viewseg .ib-seg-o:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
-.pn-inbox .ib-fvb.ib-fvside { padding: 0 10px 0 8px; gap: 6px; background: var(--muted); color: var(--foreground); font-weight: 550; }
-.pn-inbox .ib-fvb.ib-fvside:hover { background: color-mix(in oklch, var(--muted) 70%, var(--foreground) 12%); }
 
 /* Open questions in one thread (approval "inbox-thread-open-questions", option A): the "N open questions"
    button in the foot's button row and the short list it opens; on a phone the list is a bottom sheet. */
@@ -7044,7 +7238,7 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-oq-reask[data-highlighted] { background: var(--ib-hover-s, var(--ib-hover)); }
 .ib-oq-reask:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .ib-oq-reask[data-disabled] { opacity: 0.55; }
-/* Decision mode's one way in (experimental, thread only): "Decide these N", the list's first row, quiet like Re-ask. */
+/* Decision mode's thread entry: "Decide these N", the list's first row, quiet like Re-ask. */
 .ib-oq-decide { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 34px; padding: 6px 8px; border-radius: var(--ib-lr-sm, 8px); font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--foreground); cursor: default; outline: none; user-select: none; flex: none; }
 .ib-oq-decide > svg { color: var(--muted-foreground); flex: none; }
 .ib-oq-decide > span { flex: 1 1 auto; min-width: 0; }
@@ -7438,6 +7632,9 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 
 .ib-art { padding: 2px 0 28px; }
 .ib-art-load { margin: 24px 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+/* Each section reserves its full height. The window keeps its own row anchor across a reflow. */
+.ib-artbody, .ib-wall { overflow-anchor: none; }
+.ib-art-grid, .ib-wall-grid { position: relative; }
 .ib-art-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(208px, 1fr)); gap: 14px; }
 .ib-pane.ib-withfile .ib-art-grid { grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 12px; }
 .ib-art-cell { min-width: 0; }
@@ -7494,9 +7691,12 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 .ib-art-empty b { font-size: var(--ib-fs-15, 15px); color: var(--foreground); }
 .ib-art-empty-ic { width: 52px; height: 52px; margin-bottom: 6px; display: grid; place-items: center; border-radius: var(--ib-lr-xl); background: var(--muted); color: var(--foreground); }
 /* The view's header: a row under the bar, with no line of its own. The way back, then the switch. */
-.ib-artbar { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 30px 0 22px; }
+.ib-artbar { flex: none; display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 10px 30px 0 22px; }
 .ib-pane.ib-withfile .ib-artbar { padding-left: 12px; padding-right: 20px; }
-.pn-inbox .ib-pane[data-full] .ib-artbar { padding-left: max(22px, calc((100% - 760px) / 2 - 8px)); }
+/* Only prose and Links use the centred reading width. Size cards against the pane. */
+.pn-inbox .ib-pane[data-full] .ib-pbody.ib-artbody[data-size] { padding-inline: 30px; }
+.pn-inbox .ib-pane[data-full] .ib-artbar:not(:has(.ib-wall-size)) { padding-left: max(22px, calc((100% - 760px) / 2 - 8px)); }
+:is(.ib-artbar, .ib-phead, .ib-wall-h) .ib-wall-size { margin-inline-start: auto; flex: none; }
 .pn-inbox .ib-iconbtn.ib-artbar-back { color: var(--muted-foreground); }
 .pn-inbox .ib-iconbtn.ib-artbar-back:hover { color: var(--foreground); }
 .ib-pbody.ib-artbody { padding-top: 12px; }
@@ -7545,11 +7745,12 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 dialog.ib-dm { position: fixed; inset: var(--pn-window-controls-height, 0px) 0 0; margin: auto; width: min(1240px, calc(100vw - 48px)); height: calc(100vh - 48px - var(--pn-window-controls-height, 0px)); max-width: none; max-height: none; padding: 0; border: 0; border-radius: var(--ib-lr-xl, 12px); background: var(--ib-ground, var(--background)); color: var(--foreground); box-shadow: var(--ib-float-shadow); display: none; flex-direction: column; overflow: hidden; }
 dialog.ib-dm[open] { display: flex; }
 dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
-.ib-dm-head { display: flex; align-items: baseline; gap: 12px; padding: 18px 22px 6px; flex: none; }
+.ib-dm-head { display: flex; align-items: center; gap: 12px; padding: 10px 18px; flex: none; }
 .ib-dm-head h1 { margin: 0; font-size: var(--ib-fs-18, 18px); font-weight: 650; }
-/* The thread the sitting is scoped to (thread only): its subject, cut to the head's room before the count is. */
-.ib-dm-scope { font-size: var(--ib-fs-14, 14px); font-weight: 550; color: var(--foreground); min-width: 0; flex: 0 100 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.ib-dm-count { color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-dm-agent { display: inline-flex; align-items: center; gap: 6px; min-width: 0; max-width: 24%; flex-shrink: 0; font-size: var(--ib-fs-14, 14px); }
+.ib-dm-agent b { font-weight: 600; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ib-dm-scope { font-size: var(--ib-fs-14, 14px); font-weight: 550; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-dm-count { color: var(--muted-foreground); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .ib-dm-headacts { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .pn-inbox .ib-dm-x { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; border-radius: 8px; color: var(--muted-foreground); }
 .pn-inbox .ib-dm-x:hover { background: var(--muted); color: var(--foreground); }
@@ -7559,29 +7760,26 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-lnk[aria-pressed="true"], .pn-inbox .ib-dm-lnk[aria-expanded="true"] { background: color-mix(in oklab, var(--primary) 12%, transparent); color: var(--primary); }
 .pn-inbox .ib-dm-x:focus-visible, .pn-inbox .ib-dm-lnk:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 /* The strip: one chip per agent session, a dot per decision. */
-.ib-dm-strip { display: flex; gap: 8px; margin: 0; padding: 6px 22px 12px; list-style: none; overflow-x: auto; flex: none; scrollbar-width: none; }
-.ib-dm-chip { display: inline-flex; align-items: center; gap: 7px; height: 32px; padding: 0 12px 0 8px; border-radius: 999px; background: var(--muted); color: var(--foreground); font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; flex: none; }
+.ib-dm-strip { display: flex; align-items: center; min-width: 0; gap: 6px; margin: 0; padding: 0; list-style: none; overflow-x: auto; scrollbar-width: none; }
+.ib-dm-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 8px; border-radius: 8px; flex: none; }
 .ib-dm-chip[data-on] { background: color-mix(in oklab, var(--primary) 14%, var(--card)); }
-.ib-dm-chipname { max-width: 16em; overflow: hidden; text-overflow: ellipsis; }
 .ib-dm-dots { display: inline-flex; gap: 3px; }
 .ib-dm-dots i { width: 7px; height: 7px; border-radius: 50%; background: color-mix(in oklab, var(--muted-foreground) 45%, transparent); transition: background-color 200ms ease-out; }
 .ib-dm-dots i[data-state="done"] { background: var(--success, oklch(0.6 0.15 150)); }
 .ib-dm-dots i[data-state="current"] { background: var(--primary); }
 .ib-dm-dots i[data-state="later"] { background: transparent; box-shadow: inset 0 0 0 1.5px var(--muted-foreground); }
-.ib-dm-state { font-weight: 600; color: var(--muted-foreground); }
-.ib-dm-state.ib-dm-ok { color: var(--success, oklch(0.55 0.15 150)); }
-.ib-dm-hold-l { color: var(--muted-foreground); font-weight: 500; }
+.ib-dm-hold-l { margin: 0 22px 8px; font-size: var(--ib-fs-14, 14px); color: var(--muted-foreground); font-weight: 500; }
 .ib-dm-hold-l .ib-dm-lnk { min-height: 24px; padding: 0 6px; font-weight: 600; color: var(--primary); }
 .ib-dm-bad { color: var(--destructive); }
 .ib-dm-error { margin: 0 22px 8px; }
 /* What waits for a linked computer: the thread's held-write line, as a status. */
 .ib-dm-held:empty { display: none; }
 .ib-dm-held { margin: 0 22px 8px; }
-/* The stage: the deck (the card, the peek behind it), the overview, or the end screen. */
-.ib-dm-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 4px 22px 22px; }
-.ib-dm-deck { position: relative; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
-.ib-dm-peek { position: absolute; left: 24px; right: 24px; bottom: 36px; height: 40px; border-radius: 0 0 var(--ib-lr-lg, 10px) var(--ib-lr-lg, 10px); background: var(--card); box-shadow: var(--ib-pane-shadow, 0 1px 3px oklch(0 0 0 / 0.12)); translate: 0 9px; opacity: 0.8; }
-.ib-dm-card { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; gap: 0; border-radius: var(--ib-lr-lg, 10px); background: var(--card); box-shadow: var(--ib-pane-shadow, 0 1px 3px oklch(0 0 0 / 0.12)); overflow: hidden; animation: ib-dm-rise 240ms cubic-bezier(0.2, 0.8, 0.2, 1); touch-action: pan-y; }
+/* The stage: the card, the overview, or the end screen. */
+.ib-dm-stage { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.ib-dm-deck { position: relative; padding: 4px 22px 22px; flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
+/* Keep the question's raised picture controls below the prototype window and lightbox. */
+.ib-dm-card { position: relative; z-index: 1; flex: 1 1 auto; min-height: 0; display: flex; border-radius: var(--ib-lr-lg, 10px); background: var(--card); box-shadow: var(--ib-pane-shadow, 0 1px 3px oklch(0 0 0 / 0.12)); overflow: hidden; animation: ib-dm-rise 180ms ease-out; touch-action: pan-y; }
 @keyframes ib-dm-rise { from { opacity: 0; translate: 0 10px; } to { opacity: 1; translate: 0 0; } }
 .ib-dm-card[data-stamped] { animation: ib-dm-leave 240ms ease-in 110ms forwards; }
 @keyframes ib-dm-leave { to { opacity: 0; translate: 0 -14px; } }
@@ -7590,17 +7788,14 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 /* A card whose answer a reply already took (Previous reached it): read only. */
 .ib-dm-sentline { display: flex; align-items: center; gap: 8px; margin: 14px 0 0; padding: 10px 12px; border-radius: var(--ib-lr-sm, 8px); background: var(--muted); color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
 .ib-dm-sentline b { color: var(--foreground); font-weight: 650; }
-.ib-dm-main { flex: 1 1 auto; min-width: 0; overflow-y: auto; padding: 28px 40px 18px; display: flex; flex-direction: column; justify-content: safe center; gap: 12px; }
-.ib-dm-card:not([data-has-picture]) .ib-dm-main { max-width: 920px; margin: 0 auto; width: 100%; box-sizing: border-box; }
+.ib-dm-main { flex: 1 1 auto; max-width: 920px; margin: 0 auto; width: 100%; box-sizing: border-box; min-width: 0; overflow-y: auto; padding: 28px 40px 18px; display: flex; flex-direction: column; justify-content: safe center; gap: 12px; }
+.ib-dm-main > * { flex: none; }
 .pn-inbox .ib-dm-hero { position: relative; flex: 1 1 auto; min-height: 0; display: flex; align-items: center; justify-content: center; border-radius: var(--ib-lr-md, 9px); overflow: hidden; cursor: zoom-in; }
 .ib-dm-hero img { max-width: 100%; max-height: 100%; object-fit: contain; display: block; }
 .ib-dm-zoom { position: absolute; right: 10px; bottom: 10px; display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: 8px; background: var(--card); box-shadow: var(--ib-float-shadow); font-size: var(--ib-fs-13, 13px); font-weight: 600; }
 .ib-dm-thumbs { display: flex; gap: 8px; flex: none; overflow-x: auto; }
 .pn-inbox .ib-dm-thumb { width: 72px; height: 54px; flex: none; border-radius: 7px; overflow: hidden; border: 1px solid var(--border); background: var(--card); }
 .ib-dm-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.ib-dm-who { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
-.ib-dm-who b { color: var(--foreground); font-weight: 600; }
-.ib-dm-subj { display: inline-block; max-width: 22em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 .ib-dm-prompt { margin: 0; font-size: var(--ib-fs-24, 24px); line-height: 1.25; font-weight: 700; letter-spacing: -0.01em; outline: none; }
 .ib-dm-stakes, .ib-dm-stop, .ib-dm-hold { display: flex; align-items: flex-start; gap: 8px; margin: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.45; }
 .ib-dm-stakes svg, .ib-dm-stop svg, .ib-dm-hold svg { flex: none; margin-top: 2px; }
@@ -7644,9 +7839,10 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-ctx { font-size: var(--ib-fs-15, 15px); max-height: 40vh; overflow-y: auto; }
 .ib-dm-ctx img { max-width: 100%; border-radius: 8px; cursor: zoom-in; }
 .ib-dm-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.pn-inbox .ib-dm-open { display: inline-flex; align-items: center; gap: 7px; min-height: 34px; padding: 0 12px; border-radius: 8px; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
-.pn-inbox .ib-dm-open:hover { background: color-mix(in oklab, var(--muted) 80%, var(--foreground) 6%); }
-/* The message's other files: one quiet line, the card's secondary text (as .ib-dm-who), never a chip. */
+.pn-inbox .ib-dm-open { display: inline-flex; align-items: center; min-width: 0; gap: 6px; min-height: 34px; padding: 0 6px; border-radius: 6px; color: var(--muted-foreground); }
+.ib-dm-open svg { flex: none; }
+.pn-inbox .ib-dm-open:hover { color: var(--foreground); background: color-mix(in oklab, var(--muted) 80%, var(--foreground) 6%); }
+/* The message's other files: one quiet line, the card's secondary text, never a chip. */
 .pn-inbox .ib-dm-files { display: inline-flex; align-items: center; min-height: 34px; padding: 0 4px; border-radius: 6px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); font-weight: 400; }
 .pn-inbox .ib-dm-files:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-dm-files:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
@@ -7695,19 +7891,18 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-confirm1 .ib-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-dm-more { display: flex; flex-wrap: wrap; gap: 4px; margin-left: -10px; }
 .ib-dm-more .ib-dm-lnk { color: var(--muted-foreground); }
-.ib-dm-nav { position: relative; z-index: 2; display: flex; align-items: center; gap: 16px; padding: 0 22px 16px; flex: none; }
+.ib-dm-nav { position: relative; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 10px 18px; flex: none; }
 .ib-dm-navsp { flex: 1 1 auto; }
 .ib-dm-send { flex: none; gap: 6px; }
 /* The thread's own question card inside the dialog: the card's width, no extra margin above it. */
 .ib-dm-qcard .question-block { margin-top: 4px; }
-.ib-dm-after { color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); }
 .ib-dm-banner { position: absolute; left: 50%; top: 14px; z-index: 3; translate: -50% 0; display: flex; align-items: center; gap: 8px; max-width: min(640px, calc(100% - 40px)); padding: 10px 14px; border-radius: var(--ib-lr-md, 9px); background: color-mix(in oklab, var(--warning, oklch(0.8 0.15 80)) 22%, var(--card)); font-size: var(--ib-fs-14, 14px); box-shadow: var(--ib-float-shadow); }
 .ib-dm-card:has(.ib-dm-banner) .ib-dm-main { padding-top: 66px; }
 .ib-dm-stamp { position: absolute; left: 50%; top: 42%; z-index: 4; translate: -50% -50%; display: inline-flex; align-items: center; gap: 8px; max-width: 80%; padding: 10px 18px; border-radius: 999px; background: var(--primary); color: var(--primary-foreground); font-size: var(--ib-fs-16, 16px); font-weight: 650; box-shadow: var(--ib-float-shadow); animation: ib-dm-stamp 350ms cubic-bezier(0.2, 0.9, 0.3, 1.2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @keyframes ib-dm-stamp { from { opacity: 0; scale: 0.85; } to { opacity: 1; scale: 1; } }
 .ib-dm-loading { margin: auto; color: var(--muted-foreground); }
 /* The overview ("All"): read only, no bulk accept; a row jumps to its card. */
-.ib-dm-all { flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-content: start; }
+.ib-dm-all { padding: 4px 16px 12px; flex: 1 1 auto; min-height: 0; overflow-y: auto; display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 14px; align-content: start; }
 .ib-dm-allg { padding: 14px; border-radius: var(--ib-lr-lg, 10px); background: var(--card); box-shadow: var(--ib-pane-shadow, 0 1px 3px oklch(0 0 0 / 0.12)); }
 .ib-dm-allg h2 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: var(--ib-fs-14, 14px); font-weight: 650; }
 .ib-dm-allg h2 span { color: var(--muted-foreground); font-weight: 500; }
@@ -7741,24 +7936,35 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 /* The sitting's thread, while another is on screen: cut so the pill keeps its Resume in view. */
 .ib-dm-pill-thread { display: inline-block; flex: 0 1 auto; min-width: 0; max-width: min(28ch, 40vw); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: bottom; }
 /* While the pill floats over a thread, the thread's last lines can still scroll clear of it. */
-.pn-inbox:has(.ib-dm-pill) section.ib-pane .ib-pbody { padding-bottom: 64px; }
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  .pn-inbox:has(.ib-dm-pill) section.ib-pane .ib-pbody { padding-bottom: 64px; }
+}
 .pn-inbox .ib-dm-pill .ib-btn { height: 30px; border-radius: 999px; }
 @media (prefers-reduced-motion: reduce) {
   .ib-dm-card, .ib-dm-card[data-stamped], .ib-dm-stamp, .ib-dm-endmark { animation: none; }
   .ib-dm-dots i { transition: none; }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  /* Resume gets its own row below the phone screen. Even a goal's reply box or the
+     last row of a list can use the full width, and a viewer can cover both. */
+  .pn-inbox:has(.ib-dm-pill) { display: flex; flex-direction: column; }
+  .pn-inbox:has(.ib-dm-pill) > .ib-shell { flex: 1; min-height: 0; }
+  .pn-inbox .ib-dm-pill { position: static; translate: none; z-index: auto; flex: none; align-self: center; margin: 6px 0 max(8px, env(safe-area-inset-bottom)); }
   /* Full screen down to the keyboard's top while it is up (`--ib-vvh`), so a note or an answer is never under it. */
   dialog.ib-dm { width: 100vw; height: calc(var(--ib-vvh, 100dvh) - var(--pn-window-controls-height, 0px)); bottom: calc(100% - var(--ib-vvh, 100%)); border-radius: 0; }
-  .ib-dm-head { padding: max(14px, env(safe-area-inset-top)) 16px 4px; }
-  /* No room beside the count on a phone; the card names the thread under it. */
-  .ib-dm-scope { display: none; }
+  .ib-dm-head { padding: max(4px, env(safe-area-inset-top)) 6px 4px 14px; gap: 4px; }
+  .ib-dm-head:has(.ib-dm-agent) h1, .ib-dm-dots { display: none; }
+  .ib-dm-headacts { gap: 0; }
+  .pn-inbox .ib-dm-headacts .ib-dm-lnk { padding: 0 6px; min-width: 44px; justify-content: center; }
+  .ib-dm-agent { max-width: 28%; }
+  .ib-dm-open .ib-dm-scope { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-height: 1.3; text-align: start; white-space: normal; overflow-wrap: anywhere; }
+  .ib-dm-chip { padding: 0 4px; }
   .pn-inbox .ib-dm-x { width: 44px; height: 44px; }
-  .ib-dm-strip { padding: 4px 16px 10px; }
-  .ib-dm-stage { padding: 0 8px 8px; }
-  .ib-dm-nav { gap: 4px; padding: 0 8px max(8px, env(safe-area-inset-bottom)); }
+  .ib-dm-strip { gap: 1px; }
+  .ib-dm-nav { gap: 2px; padding: 4px 8px max(8px, env(safe-area-inset-bottom)); }
   .ib-dm-nav .ib-dm-lnk { min-height: 44px; min-width: 44px; justify-content: center; }
   .ib-dm-send { min-height: 44px; }
+  .ib-dm-deck { padding: 0 8px 8px; }
   .ib-dm-card { flex-direction: column; overflow-y: auto; }
   .ib-dm-main { padding: 18px 16px 14px; overflow: visible; }
   .ib-dm-prompt { font-size: var(--ib-fs-22, 22px); }
@@ -7767,7 +7973,6 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
   .ib-dm-two .ib-dm-choice { flex: none; min-height: 72px; }
   .ib-dm-choice, .pn-inbox .ib-dm-lnk, .pn-inbox .ib-dm-files, .pn-inbox .ib-dm-open, .pn-inbox .ib-dm-go { min-height: 44px; }
   .ib-dm-ctx { max-height: none; }
-  .ib-dm-peek { display: none; }
   .ib-dm-all { grid-template-columns: 1fr; }
   .pn-inbox .ib-dm-confirm1 .ib-btn { min-height: 44px; }
 }
@@ -8660,55 +8865,11 @@ dialog.ib-dlg.ib-bro.ib-gm h2 code { font-family: var(--font-mono); font-size: 0
   .ib-bro.ib-gm .ib-bi-text { padding: 20px 22px 0; }
 }
 /* GRILL-ME-TIP-END */
-/* "Which view do you prefer?" (ListViewIntro.tsx, layout C): Agents, Smart groups and Simple list in three columns on
-   the well, Agents first and wider, each a small picture of the person's own list in that view (light for everyone,
-   scaled down), its name and tags, one line, and its button (the view in use the filled one). Each column is a subgrid
-   of the same four rows, so the names, lines and buttons line up whatever wraps. */
-dialog.ib-dlg.ib-lvc { width: min(980px, calc(100vw - 32px)); }
-.ib-lvc .ib-dlg-in { padding: 0; }
-.ib-lvc { --lvc-well: color-mix(in oklch, var(--background) 70%, var(--card)); }
-:root.light .ib-lvc { --lvc-well: color-mix(in oklch, var(--muted) 48%, var(--card)); }
-.ib-lvc-head { padding: 20px 22px 0; }
-.ib-lvc-head h2 { margin: 0; font-size: var(--ib-fs-16, 16px); font-weight: 650; }
-.ib-lvc-head h2:focus { outline: none; }
-.ib-lvc-head p { margin: 4px 0 0; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.5; }
-.ib-lvc-choices { display: grid; grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, 1fr); gap: 0 18px; margin-top: 16px; padding: 18px 22px 20px; background: var(--lvc-well); }
-.ib-lvc-col { display: grid; grid-row: span 4; grid-template-rows: subgrid; row-gap: 4px; min-width: 0; }
-.ib-lvc-name { display: flex; align-self: start; align-items: center; flex-wrap: wrap; gap: 4px 6px; font-size: var(--ib-fs-14, 14px); font-weight: 600; }
-/* The tags: text 4.5:1 or more and a 1 px edge 3:1 or more against the well, in light and dark. */
+/* The small tags of the one-time dialogs ("In use" in the tab icon and themes dialogs): text 4.5:1 or more and a 1 px
+   edge 3:1 or more against the card, in light and dark. */
 .ib-lvc-tag { padding: 0 7px; border: 1px solid color-mix(in oklch, var(--primary) 80%, var(--foreground)); border-radius: 999px; background: color-mix(in oklch, var(--primary) 12%, var(--card)); color: color-mix(in oklch, var(--primary) 72%, var(--foreground)); font-size: var(--ib-fs-11, 11px); font-weight: 600; line-height: 1.5; }
-.ib-lvc .ib-lvc-tag { white-space: nowrap; }
-/* The view in use now: the same small tag, plain (the window's text on the card, a grey edge), beside Recommended. */
+/* The choice in use now: the same small tag, plain (the window's text on the card, a grey edge). */
 .ib-lvc-inuse { border-color: color-mix(in oklch, var(--foreground) 56%, var(--card)); background: var(--card); color: var(--foreground); }
-.ib-lvc-line { margin-bottom: 12px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); line-height: 1.45; }
-.pn-inbox .ib-lvc-pick, dialog .ib-lvc-pick { align-self: end; justify-content: center; min-height: 36px; }
-/* The picture: the real list column drawn 400 px wide in a light scope, scaled to the thumbnail (--th-s). Agents' is
-   zoomed out further, so four agents show whole. */
-.ib-lvc-thumb { --th-s: 0.64; position: relative; display: block; height: 250px; margin-bottom: 8px; overflow: hidden; border-radius: 8px; box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 70%, transparent); }
-.ib-lvc-lead .ib-lvc-thumb { --th-s: 0.52; }
-.ib-lvc-frame { position: absolute; left: 0; top: 0; display: flex; width: calc(100% / var(--th-s)); height: calc(100% / var(--th-s)); transform: scale(var(--th-s)); transform-origin: 0 0; background: var(--card); text-align: left; pointer-events: none; }
-/* The rows fade out at the picture's foot, into its own light card, so none is cut mid-line (Agents' only a little). */
-.ib-lvc-frame::after { content: ""; position: absolute; inset: auto 0 0; height: 30%; background: linear-gradient(to bottom, color-mix(in oklch, var(--card) 0%, transparent), var(--card)); }
-.ib-lvc-lead .ib-lvc-frame::after { height: 9%; }
-dialog.ib-lvc .ib-lvc-frame .ib-listcol.ib-lo-list { position: relative; inset: auto; visibility: visible; flex: 1; width: auto; height: 100%; border-right: 0; }
-.ib-lvc-frame .ib-lbody { overflow: hidden; padding-top: 6px; }
-.ib-lvc-frame .ib-lbody > .ib-group > .ib-rw, .ib-lvc-frame .ib-lbody > .ib-group > .ib-mrow, .ib-lvc-frame .ib-lbody > .ib-ag { content-visibility: visible; }
-.ib-lvc-frame :is(.ib-nrow .ib-l2 > .ib-title, .ib-mrow > .ib-m2) { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; }
-.ib-lvc-frame .ib-band .ib-ic { margin-left: auto; }
-.ib-lvc-frame .ib-ract { display: none; }
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  /* A phone: a bottom sheet, Agents across the top, Smart groups and Simple list side by side under it; 44 px buttons. */
-  dialog.ib-dlg.ib-lvc.ib-lvc-phone { margin: auto 8px calc(8px + env(safe-area-inset-bottom)); width: calc(100vw - 16px); max-width: none; }
-  .ib-lvc-phone .ib-lvc-head { padding: 18px 18px 0; }
-  .ib-lvc-phone .ib-lvc-choices { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 18px 12px; padding: 16px 16px 18px; }
-  .ib-lvc-phone .ib-lvc-lead { grid-column: 1 / -1; }
-  .ib-lvc-phone .ib-lvc-col { row-gap: 4px; }
-  .ib-lvc-phone .ib-lvc-thumb { --th-s: 0.4; height: 92px; }
-  .ib-lvc-phone .ib-lvc-lead .ib-lvc-thumb { --th-s: 0.46; height: 250px; }
-  .ib-lvc-phone .ib-lvc-name { font-size: var(--ib-fs-15, 15px); }
-  .ib-lvc-phone .ib-lvc-line { margin-bottom: 10px; }
-  .pn-inbox .ib-lvc-phone .ib-lvc-pick, dialog.ib-lvc-phone .ib-lvc-pick { min-height: 44px; }
-}
 
 /* Code review's one-time offer (approval "code-review-offer-card", the Card): the brand kit's static storm on top
    (an illustration, the same in light and dark), then the title, the lines and the two buttons. Every surface, line,
@@ -9431,7 +9592,6 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 .pn-inbox .ib-fcomp .ib-ccard > .ib-ta { grid-area: field; width: 100%; min-width: 0; box-sizing: border-box; min-height: 52px; max-height: 30vh; padding: 12px 6px 6px; border: 0; background: transparent; box-shadow: none; resize: none; font-size: var(--ib-fs-14, 14px); line-height: 1.5; outline: none; field-sizing: content; }
 .ib-fcomp .ib-ccard > .ib-tipwrap:has(> .ib-cbtn) { grid-area: tools; }
 .pn-inbox .ib-fcomp .ib-ccard .ib-cbtn { height: 30px; width: 30px; margin: 0; padding: 0; justify-content: center; border: 0; background: none; color: var(--muted-foreground); }
-.pn-inbox .ib-fcomp .ib-cbtn-l { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .ib-fcomp-cend { grid-area: end; display: inline-flex; align-items: center; }
 /* The comment button (the same as the comment card's, comment-card.css): the solid primary, squarer than Send's pill
    (8 px, 12 px on a phone), "Comment" and no icon. Empty, only its fill lightens (65% of the primary on the card). */
@@ -9599,9 +9759,9 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 /* Round 3's row (Send's word, the 44 px clip) leaves the status less room: as in compose's foot, "Listening" is whole
    or not there; the level, the clock and Cancel say it, and a screen reader keeps the status (VoiceFoot). */
 .ib-fcomp.ib-phone .ib-vline b { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-fcomp.ib-phone .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="nearcap"]) b { flex: none; }
+.ib-fcomp.ib-phone .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="still-on"]) b { flex: none; }
 @media (max-width: 429px) {
-  .ib-fcomp.ib-phone .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="nearcap"]) b { display: none; }
+  .ib-fcomp.ib-phone .ib-vline:is([data-voice-line="hold"], [data-voice-line="tap"], [data-voice-line="still-on"]) b { display: none; }
 }
 .ib-fcomp.ib-phone .ib-fcomp-chips { flex-wrap: nowrap; min-width: 44px; }
 .ib-fcomp.ib-phone .ib-fcomp-chip { flex: none; height: auto; min-height: 22px; }
@@ -10200,7 +10360,11 @@ textarea[data-field-voice-room] { padding-inline-end: 34px; }
 .ib-vline b { flex: none; font-weight: 600; color: var(--foreground); }
 .ib-vhint { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .ib-vsp { flex: 1; }
-.ib-dttime { flex: none; font-variant-numeric: tabular-nums; font-weight: 500; color: var(--foreground); }
+/* Elapsed time stays next to the mic. The transcribed portion fits under it, even in a phone's short row. */
+.ib-dttime { flex: none; text-align: end; line-height: 1.1; font-variant-numeric: tabular-nums; font-weight: 500; color: var(--foreground); }
+.ib-vprogress { display: block; color: var(--muted-foreground); font-size: var(--ib-fs-11, 11px); }
+/* A quiet mic stays on. The dot stays with the clock where the status word has stepped aside. */
+.ib-vline[data-voice-line="still-on"] .ib-dttime::before { content: ""; display: inline-block; vertical-align: 0.1em; width: 0.55em; height: 0.55em; border-radius: 50%; background: var(--destructive); margin-inline-end: 5px; }
 /* The bars give way in a tight row, oldest first (the newest are at the right), so the clock and the button never move. */
 .ib-vbars { flex: 0 1 auto; min-width: 0; overflow: hidden; display: flex; align-items: center; justify-content: flex-end; gap: 2px; height: 22px; }
 .ib-vbars > span { flex: none; width: 2px; height: 20px; border-radius: 1px; background: color-mix(in oklch, var(--muted-foreground) 45%, transparent); transform: scaleY(0.08); }
@@ -10311,6 +10475,8 @@ dialog.ib-pqi .ib-listcol.ib-pqi-list { position: relative; inset: auto; visibil
 /* Settings → Voice. */
 .ib-vpage-note { margin: 10px 0 0; font-size: var(--ib-fs-13, 13px); line-height: 1.5; color: var(--muted-foreground); }
 .ib-vkeyctl { flex: 0 1 300px; min-width: 0; }
+/* An own server: a home address with its port (http://192.168.1.20:8000) reads in full; its key field keeps the same edge. */
+[data-voice-address] .ib-vkeyctl, [data-voice-address] ~ .ib-vkeyrow .ib-vkeyctl { flex-basis: 340px; }
 .pn-inbox .ib-vkey { flex: 1; min-width: 0; height: 32px; padding: 0 10px; border: 1px solid var(--ib-line); border-radius: 7px; background: var(--background); color: var(--foreground); font-family: var(--font-mono); font-size: var(--ib-fs-13, 13px); }
 .pn-inbox .ib-vkey:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
@@ -10585,6 +10751,13 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .pn-inbox :is(.ib-rpick-name, .ib-rpick-tick, .ib-rpick-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-rpick-more { display: block; width: 100%; height: 34px; margin-top: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+/* The ended sessions' one quiet line (endedFold.ts): "12 ended", its arrow at the right end, turned up while open. */
+.pn-inbox .ib-rpick-fold { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); text-align: left; cursor: pointer; }
+.ib-rpick-fold-c { flex: none; transition: transform 120ms ease; }
+.ib-rpick-fold[aria-expanded="true"] .ib-rpick-fold-c { transform: rotate(180deg); }
+@media (hover: hover) { .pn-inbox .ib-rpick-fold:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+.pn-inbox .ib-rpick-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pn-inbox .ib-sheet-fold { height: 44px; padding: 0 18px 0 16px; border-radius: 0; font-size: var(--ib-fs-13, 13px); }
 /* Remove on an agent's row (approval "inbox-remove-agent-from-thread", proposal B): quiet words between the name and
    the circle while the row is hovered or holds focus. Hidden it takes no room; shown it takes the name's (the name
    cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. On a screen that can
@@ -11628,9 +11801,6 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-art-w-more .ib-reuse-card { right: 44px; }
 .ib-art-w:hover .ib-reuse-card, .ib-art-w:focus-within .ib-reuse-card, .pn-inbox .ib-reuse-card.ib-reuse-on { opacity: 1; }
 /* The viewer: the pane header's icon button, and a button of full screen's toolbar. */
-.pn-inbox .ib-reuse-pane { width: 30px; height: 30px; border-radius: 7px; }
-.pn-inbox .ib-reuse-bar { width: 30px; height: 30px; border-radius: 7px; }
-.ib-fvbar-phone .ib-reuse-bar { width: 44px !important; height: 44px !important; }
 /* A phone's HTML page opens clear, the pill and the toolbar in one row (approval "inbox-html-attachments-phone"): no room
    until the pill opens the card, so AttachmentPane draws no bar button while the pill shows (`phonePillShown`). */
 /* A screen with no hover: nothing new rests on the thread's pictures; the viewer holds the button. */
@@ -12284,9 +12454,8 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-rrow { display: flex; flex-wrap: nowrap; align-items: center; gap: 4px; padding: 6px 10px 10px 12px; }
 .ib-rlead { display: flex; align-items: center; gap: 4px; flex: none; }
 .pn-inbox .ib-rsend { position: relative; height: 34px; padding: 0 18px; margin-right: 6px; border-radius: 999px; font-weight: 600; }
-/* While it sends the spinner takes the word's place, and Send keeps its width. */
-.pn-inbox .ib-rsend > .ib-spin { position: absolute; left: 50%; top: 50%; margin: -6px 0 0 -6px; color: var(--primary-foreground); }
-.pn-inbox .ib-rsend:has(> .ib-spin) > .ib-rsend-w { visibility: hidden; }
+/* The thread announces progress on the message. Keep the button label in place. */
+.pn-inbox .ib-rsend > .ib-spin { display: none; }
 .pn-inbox .ib-rrow :is(.ib-rclip, .ib-vmic, .ib-ricon) { width: 32px; height: 32px; border-radius: 8px; }
 .pn-inbox .ib-ricon { display: inline-flex; align-items: center; justify-content: center; flex: none; position: relative; padding: 0; border: 0; background: transparent; color: var(--muted-foreground); font: inherit; cursor: pointer; }
 .pn-inbox .ib-ricon:hover { background: var(--muted); color: var(--foreground); }
@@ -12341,6 +12510,7 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 .ib-rmid[data-hint] > .ib-rlayer { visibility: hidden; }
 @container ib-rmid (max-width: 470px) { .ib-rmid > .ib-vline .ib-vhint { display: none; } }
 @container ib-rmid (max-width: 110px) { .ib-rmid > .ib-vline .ib-vbars { display: none; } }
+@container ib-rmid (max-width: 200px) { .ib-rmid > .ib-vline:has(.ib-vprogress) :is(b, .ib-vsp) { display: none; } }
 @container ib-rmid (max-width: 180px) { .ib-rmid > .ib-vline b { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); } }
 /* The mic's spinner only for a step that takes a while (150 ms), so a quick one never flashes it. */
 .pn-inbox .ib-rrow .ib-vmic .ib-spin { animation-name: ib-spin, ib-rfade-in; animation-duration: 0.8s, 1ms; animation-delay: 0s, 150ms; animation-iteration-count: infinite, 1; animation-fill-mode: none, backwards; animation-timing-function: linear, linear; }
@@ -13327,7 +13497,25 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-day + .ib-wall-day { margin-top: 22px; }
 .ib-wall-day-h { margin: 0 0 10px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); }
 .ib-wall-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(168px, 1fr)); gap: 18px 12px; }
-.ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 24px 16px; }
+/* Keep the default dimensions on each surface, including the compact pinned row. */
+.ib-artbody[data-size='mini'] .ib-art .ib-art-grid, .ib-wall[data-size='mini'] .ib-wall-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 112px), 1fr)); gap: 9px;
+}
+.ib-artbody[data-size='large'] .ib-art .ib-art-grid, .ib-wall[data-size='large'] .ib-wall-grid {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 440px), 1fr)); gap: 18px;
+}
+/* Mini has the same geometry before a picture arrives and after a row is reused. */
+.pn-inbox :is(.ib-art-tile, .ib-wall-tile).ib-art-mini {
+  display: block; position: relative; width: 100%; padding: 3px; font-size: var(--ib-fs-12, 12px);
+  line-height: 1.5; font-weight: 500; text-align: start; border-radius: 7px;
+}
+.ib-art-mini > :is(img, i) { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 5px; background: var(--muted); }
+.ib-art-mini > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 2px 0; }
+.ib-art-mini::after { content: attr(data-badge); position: absolute; bottom: calc(1.5em + 11px); right: 7px; padding: 1px 4px; color: white; background: rgb(0 0 0 / 65%); border-radius: 4px; }
+.ib-art-mini:not([data-badge])::after { display: none; }
+.pn-inbox .ib-wall-tile.ib-art-mini:focus-visible { outline: 2px solid var(--ring); }
+.ib-artbody[data-size='large'] .ib-art-prev { aspect-ratio: 16 / 10; }
+.ib-artbody[data-size='large'] .ib-art-f-img :is(img, video) { object-fit: contain; object-position: center; }
 .ib-wall-cell { position: relative; min-width: 0; }
 .pn-inbox .ib-wall-tile { position: relative; display: flex; flex-direction: column; gap: 8px; width: 100%; padding: 0; text-align: left; color: inherit; border-radius: 10px; }
 .pn-inbox .ib-wall-tile:focus-visible { outline: none; }
@@ -13394,10 +13582,12 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .ib-wall-cap { display: flex; flex-direction: column; gap: 1px; min-width: 0; padding: 0 2px; }
 .ib-wall-cap-nm { font-size: var(--ib-fs-13, 13px); font-weight: 550; color: var(--foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ib-wall-cap-sub { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.ib-wall[data-size='small'] .ib-wall-cap-th { display: none; }
+.ib-wall[data-size='standard'] .ib-wall-cap-th { display: none; }
 .pn-inbox .ib-apin-wall { top: 7px; left: 7px; width: 26px; height: 26px; }
 .ib-wall-cell:is(:hover, :focus-within) .ib-apin-wall, .pn-inbox .ib-apin-wall.ib-apin-on { opacity: 1; }
-.ib-wall-more { display: flex; justify-content: center; padding: 20px 0; }
+/* Reserve the button's row when the last page arrives. Otherwise the browser
+   clamps scrollTop before the grid can measure the additional rows. */
+.ib-wall-more { display: flex; align-items: center; justify-content: center; height: 60px; }
 .pn-inbox .ib-wall-linkbtn { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-decoration: underline; text-underline-offset: 3px; }
 .pn-inbox .ib-wall-linkbtn:hover { color: var(--foreground); }
 /* Show more and Loading… in one cell, the other hidden: the button keeps the wider one's width. */
@@ -13421,8 +13611,16 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   .ib-wall-bar > * { flex: none; }
   .pn-inbox .ib-wall-type { height: 36px; }
   .ib-wall-day { padding: 0 12px; }
-  .ib-wall-grid, .ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
-  .ib-wall[data-size='small'] .ib-wall-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px 6px; }
+  .ib-wall-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 10px; }
+  .ib-artbody[data-size='mini'] .ib-art .ib-art-grid, .ib-wall[data-size='mini'] .ib-wall-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px 6px; }
+  .ib-artbody[data-size='large'] .ib-art .ib-art-grid, .ib-wall[data-size='large'] .ib-wall-grid { grid-template-columns: minmax(0, 1fr); gap: 14px; }
+  .pn-inbox .ib-wall-sizeb { width: 36px; height: 36px; }
+  .ib-phead[data-artifacts-on]:has(.ib-wall-size) .ib-pback-l { display: none; }
+  .pn-inbox .ib-phead[data-artifacts-on]:has(.ib-wall-size) .ib-pback { justify-content: center; padding: 0; flex: none; width: 44px; }
+  .pn-inbox .ib-phead:has(.ib-wall-size) .ib-artswitch .ib-seg-o { padding: 0 6px; font-size: var(--ib-fs-13, 13px); }
+  @media (max-width: 379px) {
+    .ib-phead:has(.ib-wall-size) .ib-artswitch-n { display: none; }
+  }
   .ib-wall-stage { border-radius: 8px; }
   .pn-inbox .ib-wall-tile { gap: 6px; }
   .ib-wall-cap-nm { font-size: var(--ib-fs-12, 12px); }
@@ -13444,11 +13642,10 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 :is(.ib-nrow .ib-l3, .ib-m3):has(.ib-prc .ib-cnt) { overflow: visible; }
 :is(.ib-nrow .ib-l3, .ib-m3):has(.ib-prc .ib-cnt) > .ib-pv { overflow: hidden; }
 @media (pointer: coarse) { .ib-prmark::before { content: ''; position: absolute; inset: -14px -10px; } }
-/* The Done pile (DoneEnd.tsx): how a row ended, at the PR mark's place, quietly; a checklist's end muted. */
-.ib-done-end { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; color: var(--foreground); }
+/* The Done pile (DoneEnd.tsx): a finished checklist's end beside the PR mark, muted. A PR is its icon alone. */
+.ib-done-end { display: inline-flex; align-items: center; gap: 6px; flex: none; white-space: nowrap; color: var(--muted-foreground); }
 .ib-row .ib-cw .ib-done-end { margin-left: 8px; }
 .ib-row .ib-cw .ib-done-end .ib-prmark { margin-left: 0; }
-.ib-done-end[data-done-end="steps"] { color: var(--muted-foreground); }
 /* A phone's bands are flush: the Done band keeps the desktop's gap under the Snoozed band, so the two never touch. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-lbody .ib-group[data-section-id="snoozed"] + .ib-group[data-section-id="done"] { margin-top: 12px; }
@@ -13803,7 +14000,8 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 /* Reactions on every agent message (approval "inbox-reactions-every-message", 2026-11-24; thread/ReactStrip.tsx,
    thread/MessageReactHost.tsx). The face sits in the message head's buttons, between Reply and ⋯, the same size as
    they are, and shows on hover only, by CSS alone: hidden and taking no pointer at rest; its place is kept on every
-   message head, face or not, so times and Reply line up and nothing moves when it shows. Opened, its strip drops
+   agent message's head, face or not, so nothing moves when it shows; the person's own messages have no face and no gap
+   for one (the person, 2026-12-15). Opened, its strip drops
    below the head, right edge on the face's, so Reply, the time and New stay uncovered. */
 /* Above the body's own `relative z-50` viewer wrapper, so the opened strip is not under the first line. */
 .ib-rface-slot { position: relative; z-index: 51; display: inline-flex; width: 26px; margin: 0 -5px 0 -3px; pointer-events: none; }
@@ -13869,31 +14067,13 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-apv-phone { display: inline-flex; align-items: center; gap: 6px; flex-shrink: 0; height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--success); color: var(--success-foreground, #fff); font-size: var(--ib-fs-15, 15px); font-weight: 500; }
 .pn-inbox .ib-apv-phone:disabled { opacity: 0.6; }
 
-/* Rolling lines (parts/RunSteps.tsx). */
+/* Action history and completed turns (parts/RunSteps.tsx). */
 .ib-rsl { flex: 1 0 100%; min-width: 0; padding-left: 18px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); }
-.pn-inbox .ib-rsl-reel { position: relative; display: block; width: 100%; max-width: 560px; height: 63px; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; overflow: hidden; cursor: pointer; border-radius: 5px; }
-.pn-inbox .ib-rsl-reel[data-lines="1"] { height: 21px; }
-.pn-inbox .ib-rsl-reel[data-lines="2"] { height: 42px; }
-.pn-inbox .ib-rsl-reel:focus-visible, .pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-/* The newest line sits on the bottom row (data-y 0); older ones roll up and fade (1, 2); 3 has left. */
-.ib-rsl-row { position: absolute; left: 0; right: 0; bottom: 0; height: 21px; line-height: 21px; display: flex; gap: 10px; white-space: nowrap; opacity: .55; transition: transform .34s cubic-bezier(.22, 1, .36, 1), opacity .34s ease-out; }
-.ib-rsl-row .ib-rsl-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-.ib-rsl-row i, .ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
-.ib-rsl-row[data-y="1"] { transform: translateY(-21px); }
-.ib-rsl-row[data-y="2"] { transform: translateY(-42px); opacity: .35; }
-.ib-rsl-row[data-y="3"] { transform: translateY(-63px); opacity: 0; }
-.ib-rsl-row[data-s="1"] { opacity: 1; color: var(--foreground); animation: ib-rsl-in .34s cubic-bezier(.22, 1, .36, 1); }
-.ib-rsl-row.ib-rsl-dt { animation: ib-rsl-dt .5s ease-out; }
-.ib-rsl-row[data-failed] .ib-rsl-label { color: var(--destructive); }
-@keyframes ib-rsl-in { from { transform: translateY(21px); opacity: 0; } }
-@keyframes ib-rsl-dt { 0%, 60% { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) {
-  .ib-rsl-row { transition: opacity .2s; }
-  .ib-rsl-row[data-s="1"], .ib-rsl-row.ib-rsl-dt { animation: ib-rsl-fade .2s; }
-  @keyframes ib-rsl-fade { from { opacity: 0; } }
-}
+.pn-inbox .ib-rsl-sum:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
+.ib-rsl-list i { flex: none; margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; opacity: .75; }
 /* Leave room for the popup’s 8px padding and 1px border on each end. */
-.ib-rsl-list { list-style: none; margin: 0; padding: 0; max-height: min(240px, 50vh, var(--available-height) - 18px); overflow: auto; }
+/* Leave a pixel below the newest row for scroll rounding on short phone screens. */
+.ib-rsl-list { list-style: none; margin: 0; padding: 0 0 1px; max-height: min(240px, 50vh, var(--available-height) - 18px); overflow: auto; }
 /* Every step, in a popover on the line that opened it (parts/RunSteps.tsx): never a panel below the messages. */
 .ib-rsl-pos { z-index: 80; outline: none; }
 .ib-rsl-pop { width: min(520px, calc(100vw - 24px)); padding: 8px 12px; border-radius: 10px; border: 1px solid var(--border); background: var(--popover); color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); box-shadow: 0 10px 28px -14px color-mix(in oklch, var(--foreground) 45%, transparent); transform-origin: var(--transform-origin, bottom left); animation: ib-st-in 160ms var(--ib-st-calm, ease-out) both; outline: none; }
@@ -13908,6 +14088,108 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-rsl-sum { margin-top: 2px; padding: 2px 4px; margin-left: -4px; border: 0; background: none; color: inherit; font: inherit; border-radius: 5px; cursor: pointer; }
 .pn-inbox .ib-rsl-sum:hover, .pn-inbox .ib-rsl-sum[data-popup-open] { color: var(--foreground); background: color-mix(in oklch, var(--muted) 70%, transparent); }
 .ib-rsl-done { margin-top: 8px; padding-left: 0; }
+
+/* Worker rows: a thread or a subagent in a coordinator's Threads panel (coordinator/CoordinatorList.tsx), and the subagents
+   under a thread (parts/SubagentRow.tsx). coordinator.css, loaded later, adds what only the panel has. */
+.ib-co-row {
+  display: flex; flex-direction: column; justify-content: center; gap: 1px; width: 100%; min-height: 32px; padding: 0 8px;
+  border: 0; border-radius: 6px; background: none; color: inherit; text-align: left; cursor: pointer; font: inherit;
+}
+.ib-co-l1 { display: flex; align-items: center; gap: 6px; min-width: 0; height: 22px; }
+.ib-co-l1 > .ib-co-mark { margin-right: 2px; }
+/* Only when a line must give way: the status line goes first, cut where the row's end begins, so every cut line ends at one
+   x (the person, 2026-12-15); the name keeps its room up to 70% of the line. */
+.ib-co-name { flex: 0 0 auto; max-width: 70%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.ib-co-status {
+  flex: 0 1 auto; min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px);
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 22px;
+}
+.ib-co-row[data-co-group="needs_you"] .ib-co-status { color: var(--co-amber, var(--ib-st-amber, var(--warning))); }
+.ib-co-row[data-co-group="stuck"] .ib-co-status { color: var(--co-red, var(--destructive)); }
+/* The row's end: the agent mark and the step count, two fixed columns on the row's right edge. */
+.ib-co-agent { margin-left: auto; flex: none; width: 16px; display: inline-flex; align-items: center; justify-content: center; }
+.ib-co-agent .ib-mk { transform: scale(0.82); }
+/* Where the agent runs (agents/AgentPlace.tsx): boat's or Conductor's badge on the icon's corner, and no words. */
+.ib-mkplace { position: relative; isolation: isolate; display: inline-flex; flex: none; width: 16px; height: 16px; }
+.ib-co-steps { flex: none; width: 22px; text-align: right; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); font-variant-numeric: tabular-nums; }
+
+/* The state marks: 16 px, one column. */
+.ib-co-mark { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; color: var(--muted-foreground); }
+.ib-co-mark[data-co-mark="action"] { color: var(--co-amber, var(--ib-st-amber, var(--warning))); }
+.ib-co-mark[data-co-mark="stuck"] { color: var(--co-red, var(--destructive)); }
+.ib-co-mark[data-co-mark="shipped"] { color: var(--success); }
+.ib-co-mark[data-co-mark="working"], .ib-co-mark[data-co-mark="idle"] { color: var(--primary); }
+.ib-co-ring { width: 11px; height: 11px; border-radius: 50%; border: 1.5px solid color-mix(in oklch, currentColor 30%, transparent); border-top-color: currentColor; }
+.ib-co-mark[data-co-mark="idle"] .ib-co-ring { border-color: color-mix(in oklch, var(--muted-foreground) 55%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-co-mark[data-co-mark="working"] .ib-co-ring { animation: ib-run-spin 1.4s linear infinite; }
+}
+/* The Inbox's question bubble alone in the state column: centred in it, not on an icon's corner. */
+.ib-co-ask { position: relative; width: 16px; height: 16px; isolation: isolate; }
+.ib-co-ask > .ib-rxm { right: auto !important; bottom: auto !important; left: 50%; top: 50%; translate: -50% -50%; }
+.ib-co-row:hover { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+.ib-co-row:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-li { position: relative; border-radius: 6px; }
+.ib-co-li[data-co-open] { background: var(--ib-sel); }
+.ib-co-li[data-co-open] > .ib-co-row:hover { background: none; }
+.ib-co-peek { --co-open-pad: 8px; padding: 0 8px 8px 32px; font-size: var(--ib-fs-12-5, 12.5px); }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-row { min-height: 44px; }
+}
+
+/* A Claude Code session's subagents (parts/Subagents.tsx, parts/SubagentRow.tsx). */
+.ib-work-strip { container-type: inline-size; }
+.ib-work-window > span:has(.ib-work-who) { display: flex; min-width: 0; gap: .3em; }
+.ib-work-who, .ib-work-who + span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ib-work-who { max-width: 43%; flex: none; color: var(--foreground); font-weight: 550; }
+.pn-inbox :is(.ib-sub-sum, .ib-sub-receipt, .ib-sub-close) {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12-5, 12.5px);
+  border-radius: 7px; cursor: pointer; padding: 4px; min-height: 32px;
+}
+.pn-inbox .ib-sub-sum {
+  padding-inline: 8px; flex: none; color: var(--foreground); font-weight: 500; font-variant-numeric: tabular-nums;
+  background: color-mix(in oklch, var(--foreground) 5%, transparent);
+}
+.pn-inbox .ib-sub-sum[data-sub-attention], .pn-inbox .ib-sub-sum[data-popup-open] {
+  color: var(--primary); background: color-mix(in oklch, var(--primary) 10%, transparent);
+}
+.pn-inbox :is(.ib-sub-sum, .ib-sub-receipt, .ib-sub-close):hover { color: var(--foreground); background: var(--ib-hover); }
+.ib-sub-marker { margin: 4px 0 6px; }
+.pn-inbox .ib-sub.ib-rsl-pop {
+  display: flex; flex-direction: column; padding: 6px; font-size: var(--ib-fs-13, 13px);
+  width: min(432px, calc(100vw - 16px)); max-height: min(540px, 72dvh, var(--available-height, 72dvh));
+}
+.ib-sub-head { display: flex; align-items: center; gap: 6px; padding-inline: 10px 4px; }
+.ib-sub-head strong { color: var(--foreground); font-weight: 550; font-size: var(--ib-fs-14, 14px); }
+.ib-sub-head .ib-sub-close { margin-left: auto; min-width: 32px; }
+.pn-inbox .ib-sub-search { flex: none; display: block; min-width: 0; margin: 6px 8px; padding: 8px 10px; font: inherit; font-size: var(--ib-fs-13, 13px); background: var(--muted); color: var(--foreground); border: 1px solid var(--border); border-radius: 7px; }
+.ib-sub .ib-co-scroll { min-height: 0; padding: 3px; overflow-y: auto; overscroll-behavior: contain; }
+.ib-sub .ib-co-gh { font-size: var(--ib-fs-12-5, 12.5px); font-weight: 500; color: var(--muted-foreground); padding: 8px 8px 4px; }
+.ib-sub ul { list-style: none; margin: 0; padding: 0; }
+.ib-sub .ib-co-row, .ib-sub .ib-co-peek { color: var(--foreground); }
+.ib-sub-report { white-space: pre-wrap; overflow-wrap: anywhere; padding: 6px 0; }
+.ib-co-side[data-sub-highlight] [data-subagent] { background: color-mix(in oklch, var(--primary) 9%, transparent); }
+@container (max-width: 500px) {
+  .ib-sub-word { display: none; }
+  .pn-inbox .ib-sub-sum { padding-inline: 5px; }
+}
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox :is(.ib-sub-sum, .ib-sub-close, .ib-sub-receipt, .ib-sub .ib-co-row) { min-height: 44px; min-width: 44px; }
+  .pn-inbox .ib-sub-search { font-size: var(--ib-fs-16-in, 16px); }
+}
+.ib-sub-sign { display: inline-flex; align-items: center; gap: 4px; flex: 0 1 auto; min-width: 12px; overflow: hidden; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); white-space: nowrap; }
+.ib-sub-sign > span:first-child { flex: none; }
+.ib-sub-sign > span[dir] { overflow: hidden; text-overflow: ellipsis; }
+.ib-sub-now { color: var(--muted-foreground); overflow-wrap: anywhere; padding-bottom: 4px; }
+.pn-inbox :is(.ib-sub-asked, .ib-sub-sent) { display: flex; gap: 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; border-radius: 6px; cursor: pointer; }
+.pn-inbox .ib-sub-asked { margin: 0 0 4px -4px; padding: 2px 4px; color: var(--ib-st-amber, var(--warning)); }
+.pn-inbox .ib-sub-asked:hover { text-decoration: underline; text-underline-offset: 2px; }
+.pn-inbox .ib-sub-sent { width: 100%; padding: 4px 10px; }
+.pn-inbox .ib-sub-sent:hover { background: color-mix(in oklch, var(--muted) 60%, transparent); }
+.ib-sub-sent span { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ib-sub-sent i { flex: none; font-style: normal; opacity: .75; }
+.pn-inbox :is(.ib-sub-sum, .ib-sub-receipt, .ib-sub-close, .ib-sub-asked, .ib-sub-sent):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 
 /* ─────────────── Desktop (Plannotator Desktop's window; shell/DesktopRail.tsx) ───────────────
    The person, 2026-12-14, "the Codex way": the window's buttons, then a strip with the sidebar toggle and Back and
@@ -13973,3 +14255,88 @@ html[data-desktop] .ib-brand .ib-brand-desk {
   .ib-place[data-place-alt] :is(.ib-place-status, .ib-place-mark) { animation: none; }
   .ib-place[data-place-alt] :is(.ib-place-mark, .ib-place-hit) { top: -25%; bottom: auto; }
 }
+
+/* The receipt and the run share a baseline. A pending send already occupies that space. */
+.ib-send-status { display: block; color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.5; margin-top: 10px; }
+.ib-message[data-send-tail] .ib-msg > :is(.ib-send-status, .ib-run, .ib-delivered) { min-height: 26px; }
+/* Without a run, Take back can arrive one paint after Saved. Give all three
+   states the button's height from the first paint of the reply. */
+.ib-pane:not([data-co-chat]) .ib-message:last-of-type:not([data-send-tail]) .ib-msg > :is(.ib-send-status, .ib-delivered:not(.ib-undl)) {
+  min-height: 26px;
+  align-content: center;
+}
+/* A phone's receipt wraps. Give Sending the same two lines, with Take back
+   beside the text. Longer explanations and recovery actions can still grow. */
+@media (max-width: 480px) {
+  .pn-inbox .ib-pane .ib-message:last-of-type:not([data-send-tail]) .ib-msg > :is(.ib-send-status, .ib-delivered[data-delivery="saved"]:not(.ib-undl)) {
+    line-height: 1.5;
+    min-height: 2lh;
+  }
+  .pn-inbox .ib-pane:not([data-co-chat]) .ib-message:last-of-type .ib-delivered[data-delivery="saved"]:not(.ib-undl, [data-link-command]) > .ib-dl-main {
+    flex: 1 1 0;
+  }
+}
+.ib-message[data-sending]:has(.ib-run) .ib-send-status { display: none; }
+.ib-pfoot[data-sending-reply]:not([data-next-reply]) :is([data-reply-files], [data-reply-files-count]) { display: none; }
+.ib-pane:not([data-co-chat]):not(:has(> .ib-pfoot > [data-work-strip])) [data-send-tail] .ib-msg:not(:has(> :is(.ib-send-status, .ib-run, .ib-delivered, .ib-undl)))::after { content: ''; display: block; height: var(--ib-work-room, 36px); }
+/* While the feed follows its end, the browser must not anchor to an earlier paragraph. */
+.ib-pbody[data-follow-end] { overflow-anchor: none; }
+
+/* New coordinator shares New message's To and Send. Only the welcome scrolls when space is tight. */
+.pn-inbox dialog.ib-cp[data-co-welcome="open"]:not([data-phone]) {
+  top: max(12px, 4dvh);
+  max-height: calc(100dvh - max(24px, 8dvh));
+}
+.ib-cp-welcome { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px; border-bottom: 1px solid var(--ib-line); }
+.pn-inbox dialog.ib-cp[data-co-welcome="open"] .ib-cp-body { flex: none; max-height: 22dvh; }
+.pn-inbox dialog.ib-cp[data-co-welcome="open"] .ib-cp-field :is(.ib-rtext,.ib-rmirror) { min-height: 1.6em; max-height: 16dvh; }
+.pn-inbox dialog.ib-cp[data-phone][data-co-welcome="open"] .ib-cp-pcard { flex: none; }
+dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14px; border: 0; }
+.ib-co-fold { display: block; flex: none; padding: 10px 16px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: left; min-height: 44px; }
+.ib-co-fold:hover { color: var(--foreground); }
+.pn-inbox .ib-co-pagemain > .ib-wc ~ * { display: none; }
+.ib-co-pagemain > [data-welcome-open] { align-self: flex-start; }
+
+/* Usage setup for agents already in the Inbox. */
+.ib-u-fig.ib-uo-nav { color:var(--ib-usage-accent);font-weight:530; }
+.ib-u-shell .ib-uo { margin-top:30px; }
+.ib-u-shell .ib-uo[data-full] { margin-top:52px; }
+.ib-uo-head {display:flex; align-items:center;justify-content:space-between;gap:12px;}
+.ib-u-shell .ib-uo h2 {margin:0;}
+.ib-u-shell .ib-uo[data-full] h2 {color:var(--foreground);font-size:var(--ib-fs-20, 20px);line-height:1.25;letter-spacing:-.028em;font-weight:630;}
+.ib-uo p {margin:0;color:var(--ib-usage-dim);line-height:1.48;text-wrap:pretty;}
+.ib-uo-rows {margin-top:3px;}
+.ib-uo[data-full] .ib-uo-rows {margin-top:22px;}
+.ib-uo-row {display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:6px 11px;padding:15px 0;}
+.ib-uo-row>.ib-mk {align-self:start;margin-top:3px;}
+.ib-uo-row strong {font-size:var(--ib-fs-15, 15px);font-weight:595;letter-spacing:-.012em;}
+.ib-uo-row div>span {font-size:var(--ib-fs-14, 14px);color:var(--ib-usage-dim);}
+.ib-uo-row p {font-size:var(--ib-fs-13-5, 13.5px);margin-top:3px;}
+.pn-inbox .ib-uo-row a,.pn-inbox .ib-uo button {border:0;display:inline-flex;align-items:center;justify-content:center;gap:9px;padding:0 12px;min-height:34px;line-height:1.35;font-weight:535;background:transparent;color:var(--foreground);font-size:var(--ib-fs-13, 13px);border-radius:9px;transition:transform 140ms var(--ib-usage-ease),background-color 140ms ease-out;}
+.pn-inbox .ib-uo .ib-uo-enable {background:var(--primary);color:var(--primary-foreground);border-radius:20px; padding-inline:19px;}
+.pn-inbox .ib-uo .ib-uo-command {background:color-mix(in oklab,var(--foreground) 5.5%,transparent);color:var(--foreground);}
+.ib-uo-row a {text-decoration:underline;text-underline-offset:3px;}
+.ib-uo-row .ib-uo-command code {user-select:text;}
+.ib-uo-command svg {color:var(--ib-usage-dim);}
+.ib-uo-command code {font-size:var(--ib-fs-12-5, 12.5px);color:inherit;background:none;padding:0;letter-spacing:-.018em;font-weight:470;}
+.pn-inbox .ib-uo .ib-uo-reopen,.pn-inbox .ib-uo .ib-uo-later {color:var(--ib-usage-dim);font-weight:475;padding-inline:9px;}
+.pn-inbox .ib-uo .ib-uo-later {margin-right:-9px;}
+.pn-inbox .ib-uo .ib-uo-reopen {margin-left:-9px;font-size:var(--ib-fs-14, 14px);}
+@media(hover:hover) and (pointer:fine){
+.pn-inbox .ib-uo button:not(.ib-uo-enable):hover {background:color-mix(in oklab,var(--foreground) 9%,transparent);color:var(--foreground);}
+.pn-inbox .ib-uo .ib-uo-enable:hover {background:color-mix(in oklab,var(--primary) 90%,var(--foreground));}
+}
+@media(prefers-reduced-motion:no-preference){.pn-inbox .ib-uo button:active {transform:scale(.975)}}
+@container (max-width:590px){
+.ib-u-shell .ib-uo[data-full] {margin-top:24px;}
+.ib-u-shell .ib-uo {margin-top:20px;}
+.ib-u-shell .ib-uo[data-full] h2 {font-size:var(--ib-fs-18, 18px);}
+.ib-uo[data-full] .ib-uo-rows {margin-top:16px;}
+.ib-uo-row {grid-template-columns:16px 1fr;gap:10px 9px;padding:12px 0;}
+.ib-uo-row strong {font-size:var(--ib-fs-14, 14px);}
+.ib-uo-row p {font-size:var(--ib-fs-13, 13px);}
+.pn-inbox .ib-uo :is(button,a) {min-height:44px;}
+.pn-inbox .ib-uo-row :is(button,a) {grid-column:2;justify-self:start;}
+}
+.ib-vaddrctl { flex-wrap: wrap; }
+.ib-vaddr-err { flex-basis: 100%; contain: inline-size; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--destructive); }
