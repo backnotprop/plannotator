@@ -121,6 +121,8 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const alone = workers.length === 1 ? statusLineOf(workers[0]!.entry)?.text : undefined;
   const stands = done ? goal.result?.text : (goal.now?.text ?? alone);
   const release = done ? goalRelease(pulls) : null;
+  // Paused on purpose (`ask --pause`): why, where it stands, until a state resumes it.
+  const paused = !done ? goal.paused?.why : undefined;
 
   const there = (at: { thread_id: string; message_id: string }) => (at.thread_id === chat.thread_id ? chat.messages.some((m) => m.id === at.message_id) : rows.has(at.thread_id));
   const links = (goal.links ?? []).filter((link) => link.kind === 'pull' || link.kind === 'url' || there(link));
@@ -149,8 +151,9 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
             <p dir="auto">{words}</p>
           </button>
           : <div className="ib-goal-asked"><small>You asked</small><p dir="auto">{words}</p></div>)}
-        {(stands || release || (!done && !goal.threads?.length)) && <section>
+        {(stands || paused || release || (!done && !goal.threads?.length)) && <section>
           <small>{done ? 'What was done' : 'Where it stands'}</small>
+          {paused && <p dir="auto">Paused: {paused}</p>}
           {stands && <p dir="auto">{stands}</p>}
           {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
           {!done && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}

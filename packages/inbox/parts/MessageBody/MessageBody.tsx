@@ -11,6 +11,7 @@ import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useInitiativePeek } from '../../components/InitiativePeek';
 import type { Block } from '@plannotator/ui/types';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
+import { PicturesLightbox } from '../../choicePictures';
 import { ImageResolverContext } from '@plannotator/ui/components/ImageResolverContext';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
 import { ImageRowsContext } from '@plannotator/ui/components/imageRow';
@@ -123,7 +124,7 @@ export function MessageBody({
   // Hover cards for issue, PR and MR links in the body (ui RefHoverCard).
   const refCard = useRefHoverCards(bodyRef);
   const { refsOn, openFileRefRef } = useFileRefs({ message, projectRoot, onOpenFileRef, onOpenAttachment });
-  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenUncapturedImage, openFileRefRef });
+  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenUncapturedImage, openFileRefRef });
   // A code span's hover reads on the message's own machine, under its Code review switch (one set with this
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.
   useLinkedReadsRev();
@@ -222,7 +223,7 @@ export function MessageBody({
         disableCodePathValidation
         imageBaseDir={imageBaseDir}
         onImageClick={onImageClick}
-        onQuestionPictureZoom={onOpenOptionSet ? onZoomChoice : undefined}
+        onQuestionPictureZoom={onZoomChoice}
         resolveLocalLink={resolveLocalLink}
         refRepo={refRepo}
         refUserLink={refUserLink}
@@ -287,6 +288,7 @@ export function MessageBody({
       )}
       <InlineReuseLayer bodyRef={bodyRef} />
       {fallback && createPortal(<ImageLightbox src={fallback.src} alt={fallback.alt} onClose={() => setFallback(null)} />, document.body)}
+      {zoomed && createPortal(<PicturesLightbox {...zoomed} onClose={() => setZoomed(null)} />, document.body)}
     </div>
     </FileRefCodeSpans>
     </OpenInCodeSpans>

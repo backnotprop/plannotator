@@ -1,7 +1,9 @@
 /**
  * Plannotator Inbox: the threads the person put in the list's Priority group.
  *
- *   inbox/priority.json   { v: 1, threads: [{ thread_id, at }], off: [{ thread_id, at }] }, 0600, written whole (temp, then rename)
+ *   inbox/priority.json   { v: 1, threads: [{ thread_id, at, by? }], off: [{ thread_id, at }] }, 0600, written whole (temp, then rename)
+ *
+ * `by`: an add an agent made by command, so the window can say who.
  *
  * A file outside the store's JSONL, like pins and snoozes: it belongs to the
  * person and the window, and must never enter the event log, which agents'
@@ -12,7 +14,7 @@
 
 import { chmodSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { isInboxId, type InboxPriorityBefore, type InboxPriorityEntry } from "@plannotator/core/inbox-types";
+import { isInboxId, type InboxLineBy, type InboxPriorityBefore, type InboxPriorityEntry } from "@plannotator/core/inbox-types";
 import { InboxError } from "./schema";
 
 export const INBOX_PRIORITY_FILE = "priority.json";
@@ -31,11 +33,12 @@ function entries(value: unknown): InboxPriorityEntry[] {
   const out: InboxPriorityEntry[] = [];
   const seen = new Set<string>();
   for (const item of value as unknown[]) {
-    const entry = item as { thread_id?: unknown; at?: unknown } | null;
+    const entry = item as { thread_id?: unknown; at?: unknown; by?: unknown } | null;
     if (!entry || typeof entry !== "object" || !isInboxId("msg", entry.thread_id) || typeof entry.at !== "string") continue;
     if (seen.has(entry.thread_id)) continue;
     seen.add(entry.thread_id);
-    out.push({ thread_id: entry.thread_id, at: entry.at });
+    const by = entry.by && typeof entry.by === "object" && !Array.isArray(entry.by) ? (entry.by as InboxLineBy) : null;
+    out.push({ thread_id: entry.thread_id, at: entry.at, ...(by ? { by } : {}) });
   }
   return out;
 }
@@ -100,7 +103,7 @@ export function writeInboxPriority(inboxDirPath: string, state: InboxPrioritySta
     }
     return;
   }
-  const wire = (list: readonly InboxPriorityEntry[]) => list.map(({ thread_id, at }) => ({ thread_id, at }));
+  const wire = (list: readonly InboxPriorityEntry[]) => list.map(({ thread_id, at, by }) => ({ thread_id, at, ...(by ? { by } : {}) }));
   const temp = `${path}.${process.pid}.tmp`;
   writeFileSync(temp, `${JSON.stringify({ v: 1, threads: wire(state.threads), off: wire(state.off) })}\n`, { mode: 0o600 });
   // `mode` applies only when the file is created: a temp file a crash left keeps its old mode.

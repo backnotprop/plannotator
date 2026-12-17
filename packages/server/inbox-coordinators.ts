@@ -28,6 +28,7 @@ import type {
   CoordinatorWoke,
   InboxCoordinator,
   InboxCoordinatorAsk,
+  InboxCoordinatorGoalKeep,
   InboxCoordinatorAskDetails,
   InboxCoordinatorAskSource,
   InboxCoordinatorActivity,
@@ -43,6 +44,7 @@ import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, CO
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
 import { goalSourcesOf } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { boundedReview, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
+import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
 import { workerOnly, workerSessions } from "@plannotator/shared/inbox/coordinator-agent-scope";
@@ -97,6 +99,8 @@ export interface InboxCoordinatorStore {
   // The coordinator's parts: its commands' route (inbox-coordinator-agent.ts) calls these.
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setQuiet(id: string, threadId: string, quiet: boolean, now?: Date): InboxCoordinatorThread | null;
+  /** The coordinator's correction of how a live thread reads (`correct`); null takes it back. Null answer: it does not hold the thread live. */
+  setCorrected(id: string, threadId: string, corrected: NonNullable<InboxCoordinatorThread["corrected"]> | null): InboxCoordinatorThread | null;
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
   /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. `from`: the messages they name, already read. */
   setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date, from?: InboxCoordinatorAskSource[]): InboxCoordinatorAsk;
@@ -106,6 +110,19 @@ export interface InboxCoordinatorStore {
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
   /** Its choice about these versions of Review's items; null: none. `instead`: the versions of every choice about those items until now, which it takes the place of. */
   setReview(id: string, items: readonly Pick<InboxLookListed, "item" | "version">[], instead: ReadonlySet<string>, choice: Pick<InboxLookListed, "choice" | "why" | "holds"> | null, now?: Date): void;
+  /** `ask <key> --keep`: one more flag it keeps the goal open through (coordinator-goal-flags.ts); null: no such ask. */
+  keepAsk(id: string, key: string, keep: InboxCoordinatorGoalKeep): InboxCoordinatorAsk | null;
+  /**
+   * `ask <from> --into <into>`: `into` takes `from`'s threads and `block` added under its description, `from` leaves the
+   * list, and the fold is kept on `into` whole (`folded`), so `unfoldAsk` puts both back. Null: either is not there.
+   */
+  foldAsk(id: string, from: string, into: string, block: string, now?: Date): InboxCoordinatorAsk | null;
+  /** `ask <key> --unfold`: the last fold on it undone; null: none to undo. The caller checks the folded goal's key is free. */
+  unfoldAsk(id: string, key: string, now?: Date): { into: InboxCoordinatorAsk; back: InboxCoordinatorAsk } | null;
+  /** `ask <key> --pause "<why>"` (a why) or any `--state` after it (null): null when it has no ask by that key. */
+  pauseAsk(id: string, key: string, why: string | null, now?: Date): InboxCoordinatorAsk | null;
+  /** A batch named these goals for these flags: one more time for the same flag, else the first. */
+  nameAsks(id: string, named: readonly { key: string; fact: string }[], now?: Date): void;
   /** The summary; null clears it. Cut at its caps. */
   setSummary(id: string, text: string | null, now?: Date): InboxCoordinator;
   /** An item already passed up keeps its first words and time. Null: it does not hold the thread. */
@@ -265,12 +282,15 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const e = value as (Partial<InboxCoordinatorThread> & { flagged?: unknown }) | null;
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "sent" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
-  const { told: rawTold, done_at, released_at, quiet_at, status_line, flagged, passed_up, ...rest } = e;
+  const { told: rawTold, done_at, released_at, quiet_at, corrected: rawCorrected, status_line, flagged, passed_up, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
       ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...toldLastsOf(rawTold), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
+  const corrected = rawCorrected && typeof rawCorrected === "object" && (rawCorrected.as === "waiting" || rawCorrected.as === "working") && isText(rawCorrected.at) && Number.isFinite(Date.parse(rawCorrected.at))
+    ? { as: rawCorrected.as, at: rawCorrected.at, ...(cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line) ? { why: cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line)! } : {}), ...(isText(rawCorrected.stuck) ? { stuck: rawCorrected.stuck.slice(0, 400) } : {}) }
+    : null;
   // A file written by hand, or by two writers, may hold the same id twice: the first is kept.
   const passed = [...(Array.isArray(passed_up) ? passed_up.map(passedUpOf) : []), ...(Array.isArray(flagged) ? flagged.map(flagAsPassedUp) : [])]
     .filter((p, i, all): p is InboxCoordinatorPassedUp => p !== null && all.findIndex((q) => q?.id === p.id) === i);
@@ -282,6 +302,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
     added_at: e.added_at,
     ...(done_at ? { done_at } : {}),
     ...(isText(quiet_at) && Number.isFinite(Date.parse(quiet_at)) ? { quiet_at } : {}),
+    ...(corrected ? { corrected } : {}),
     ...(released_at ? { released_at } : {}),
     ...(told ? { told } : {}),
     ...(line ? { status_line: line } : {}),
@@ -645,6 +666,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       }
       return { ...entry };
     },
+    setCorrected(id, threadId, corrected) {
+      const entry = heldEntry(live(id), threadId);
+      if (!entry) return null;
+      if (corrected) entry.corrected = { ...corrected };
+      else if (entry.corrected === undefined) return structuredClone(entry);
+      else delete entry.corrected;
+      save();
+      return structuredClone(entry);
+    },
     setStatusLine(id, threadId, text, now = new Date()) {
       const entry = heldEntry(live(id), threadId);
       if (!entry) return null;
@@ -676,6 +706,12 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
           return askOf(id, current);
         }
         if (ask.result) current.result = ask.result;
+        // Reopened: what it came to no longer holds (a completion by mistake).
+        else if (current.state === "complete" && ask.state !== "complete") delete current.result;
+        if (ask.state === "complete" && current.state !== "complete") {
+          current.completed_at = now.toISOString();
+          delete current.paused;
+        } else if (ask.state !== "complete") delete current.completed_at;
         for (const field of ["now", "quote", "links", "pictures"] as const) {
           if (given[field] === undefined) delete current[field];
           else Object.assign(current, { [field]: structuredClone(given[field]) });
@@ -688,7 +724,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         return askOf(id, current);
       }
       const { threads, now: stands, quote, links, pictures, ...rest } = ask;
-      const added = { ...rest, ...(stands ? { now: stands } : {}), ...(quote ? { quote } : {}), ...(links?.length ? { links: structuredClone(links) } : {}), ...(pictures?.length ? { pictures: structuredClone(pictures) } : {}), ...(threads?.length ? { threads: [...threads] } : {}) };
+      const added = { ...rest, ...(stands ? { now: stands } : {}), ...(quote ? { quote } : {}), ...(links?.length ? { links: structuredClone(links) } : {}), ...(pictures?.length ? { pictures: structuredClone(pictures) } : {}), ...(threads?.length ? { threads: [...threads] } : {}), ...(rest.state === "complete" ? { completed_at: now.toISOString() } : {}) };
       asks.push(added);
       // None given: what an ask once removed under this key left behind is not this one's.
       keepDetails(id, ask.key, askDetailsText(details), now, from);
@@ -717,6 +753,85 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       if (review.length) c.review = review;
       else delete c.review;
       save();
+    },
+    keepAsk(id, key, keep) {
+      const item = live(id).asks?.find((one) => one.key === key);
+      if (!item) return null;
+      item.kept = goalKeptWith(item.kept, keep);
+      save();
+      return askOf(id, item);
+    },
+    pauseAsk(id, key, why, now = new Date()) {
+      const c = live(id);
+      const ask = c.asks?.find((a) => a.key === key);
+      if (!ask) return null;
+      if (why === null) {
+        if (!ask.paused) return askOf(id, ask);
+        delete ask.paused;
+      } else ask.paused = { why, at: now.toISOString() };
+      save();
+      return askOf(id, ask);
+    },
+    foldAsk(id, fromKey, intoKey, block, now = new Date()) {
+      const c = live(id);
+      const asks = c.asks ?? [];
+      const from = asks.find((a) => a.key === fromKey);
+      const into = asks.find((a) => a.key === intoKey);
+      if (!from || !into || from === into) return null;
+      const kept = loadDetails().get(id);
+      const { details_at: _read, ...goal } = structuredClone(from);
+      const own = kept?.get(intoKey)?.text ?? null;
+      const added = askDetailsText(block) ?? "";
+      const fold = { goal, details: kept?.get(fromKey)?.text ?? null, threads: [...(into.threads ?? [])], own_details: own, at: now.toISOString(), index: asks.indexOf(from), after: asks[asks.indexOf(from) - 1]?.key ?? null, block: added };
+      const threads = [...new Set([...(into.threads ?? []), ...(from.threads ?? [])])];
+      if (threads.length) into.threads = threads;
+      // Every fold stays undoable: no limit drops an old one (ops, 2026-12-16: no silent limits).
+      into.folded = [...(into.folded ?? []), fold];
+      asks.splice(asks.indexOf(from), 1);
+      keepDetails(id, intoKey, [own, added].filter(Boolean).join("\n\n") || null, now);
+      keepDetails(id, fromKey, null, now);
+      save();
+      return askOf(id, into);
+    },
+    unfoldAsk(id, key, now = new Date()) {
+      const c = live(id);
+      const into = c.asks?.find((a) => a.key === key);
+      const fold = into?.folded?.at(-1);
+      if (!into || !fold) return null;
+      into.folded!.pop();
+      if (!into.folded!.length) delete into.folded;
+      // Only what the fold added goes: the threads that came with the folded goal and its block in the description. A
+      // thread or words added after the fold stay (ops, 2026-12-16: undoing must never lose what changed since).
+      const came = (fold.goal.threads ?? []).filter((t) => !fold.threads.includes(t));
+      const threads = (into.threads ?? []).filter((t) => !came.includes(t));
+      if (threads.length) into.threads = threads;
+      else delete into.threads;
+      const back = structuredClone(fold.goal);
+      // Back after the goal it followed, wherever that is now; first if it was first; by number only when that goal is gone.
+      const list = c.asks!;
+      const neighbour = fold.after ? list.findIndex((a) => a.key === fold.after) : -1;
+      const at = fold.after === null ? 0 : neighbour >= 0 ? neighbour + 1 : Math.min(fold.index ?? list.length, list.length);
+      list.splice(at, 0, back);
+      // The fold's block comes out wherever it now stands; a description rewritten since, without it, stays as it is.
+      const text = loadDetails().get(id)?.get(key)?.text;
+      if (text && fold.block && text.includes(fold.block)) {
+        const left = (text.includes(`\n\n${fold.block}`) ? text.replace(`\n\n${fold.block}`, "") : text.replace(fold.block, "")).trim();
+        keepDetails(id, key, left || null, now);
+      }
+      keepDetails(id, back.key, fold.details, now);
+      save();
+      return { into: askOf(id, into), back: askOf(id, back) };
+    },
+    nameAsks(id, named, now = new Date()) {
+      const c = live(id);
+      let changed = false;
+      for (const one of named) {
+        const item = c.asks?.find((a) => a.key === one.key);
+        if (!item) continue;
+        item.named = { fact: one.fact, times: item.named?.fact === one.fact ? item.named.times + 1 : 1, at: now.toISOString() };
+        changed = true;
+      }
+      if (changed) save();
     },
     setSummary(id, text, now = new Date()) {
       const c = live(id);

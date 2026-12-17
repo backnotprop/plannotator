@@ -59,7 +59,7 @@ plannotator inbox coordinator --of "<name>" stop | done | close | adopt | releas
 plannotator inbox coordinator --of "<name>" pass-up <message>[/<key>] --why "<sentence>"
 \`\`\`
 
-\`answer\` and \`plan start\` speak for the person. Use them only when the person decided it: they told you, they answered the same thing before, or a rule of theirs says so. Name that in \`--why\`. You cannot answer a question you asked yourself. \`status\`, \`summary\`, \`point\`, \`open\`, \`pass\` and \`wait\` stay the coordinator's own. What each command does and its other flags: \`plannotator inbox coordinator --of "<name>" --help\`.
+\`answer\` and \`plan start\` speak for the person. Use them only when the person decided it: they told you, they answered the same thing before, or a rule of theirs says so. Name that in \`--why\`. You cannot answer a question you asked yourself. \`status\`, \`point\`, \`open\`, \`pass\` and \`wait\` stay the coordinator's own. What each command does and its other flags: \`plannotator inbox coordinator --of "<name>" --help\`.
 
 Exit 0 done, 1 refused (\`<code>: <message>\` on stderr), 2 bad usage.
 `;

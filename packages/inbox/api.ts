@@ -88,7 +88,7 @@ export type { CardsModel } from './cardsWire';
 import type { InboxAskChat } from './askChatWire';
 export type { InboxAskChat } from './askChatWire';
 import { gzipped, wholeBody } from './apiBody';
-import { WITHIN, fetchFor, sendReadMs, withinFor } from './apiWrite';
+import { WITHIN, fetchFor, sendReadMs, watchUpload, withinFor } from './apiWrite';
 import { referencedFileUrl, type OpenInFileCode, type OpenInFileScope, type ReferencedFileScope, type ReferencedFileView } from './openInWire';
 export { InboxApiError };
 import type { InboxSearchAnswer, InboxSearchFrom, InboxSearchGroupId, InboxSearchSort, InboxSearchStatus } from '@plannotator/core/inbox-search';
@@ -127,11 +127,11 @@ import { threadHeader, threadOfMessage } from './forwardThread';
  * A dialog of the line of one-time dialogs, as the Inbox names it (the queue: packages/shared/inbox/reveals.ts, server
  * side): the update-day dialogs, then the offers. A registered dialog (Bro mode, List view) adds its id here.
  */
-export type InboxRevealId = 'review_welcome' | 'theme_chooser' | 'code_review' | 'sound' | 'list_intro' | 'voice' | 'tab_icon' | 'snooze' | 'bro' | 'grill_me_tip' | 'board' | 'agent_rules' | 'star' | 'view_choice' | 'personal_agents' | 'priority' | 'routines' | 'grid_notice' | 'thread_pane';
+export type InboxRevealId = 'review_welcome' | 'theme_chooser' | 'code_review' | 'sound' | 'list_intro' | 'voice' | 'tab_icon' | 'snooze' | 'bro' | 'grill_me_tip' | 'board' | 'agent_rules' | 'star' | 'view_choice' | 'simple_intro' | 'smart_suggest' | 'deep_inbox' | 'personal_agents' | 'priority' | 'routines' | 'grid_notice' | 'thread_pane';
 /** What the line claims (`POST /api/inbox/reveal`): every offer, and the tab icon, the one update-day dialog claimed through the line. */
 export type InboxRevealOfferId = Exclude<InboxRevealId, 'sound' | 'list_intro' | 'voice'>;
 /** What a page claims through `POST /api/inbox/reveal`: Snooze, an offer, the agent note, the Launch tip or the Sidebar tip (both outside the line). */
-export type InboxRevealClaimId = InboxRevealOfferId | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'search_tip' | 'rail_tip' | 'old_claude_code' | 'swarm_tip';
+export type InboxRevealClaimId = InboxRevealOfferId | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'search_tip' | 'rail_tip' | 'old_claude_code' | 'swarm_tip' | 'held_tip';
 
 /**
  * This page load's id, sent with every read and write (`X-Plannotator-Load`): the Inbox keeps it with a one-time
@@ -348,7 +348,7 @@ export interface SettingsModel {
   list_intro?: { due: boolean };
   /** The one-time Snooze announcement waits to be claimed by this page (POST /api/inbox/snooze-intro). Absent from an older Inbox. */
   snooze_intro?: { due: boolean };
-  reveal?: { next: InboxRevealId | null; ahead?: InboxRevealId[]; setup?: boolean; line?: boolean; aside?: InboxRevealId[]; launch_tip?: boolean; sidebar_tip?: boolean; search_tip?: boolean; rail_tip?: boolean; /** The launch dialog is due here (launchDialog.tsx). */ launch?: boolean; /** ms until a date can change the line, or null (reveals.ts `revealAgainAt`). */ again_in?: number | null };
+  reveal?: { next: InboxRevealId | null; ahead?: InboxRevealId[]; setup?: boolean; line?: boolean; aside?: InboxRevealId[]; launch_tip?: boolean; sidebar_tip?: boolean; search_tip?: boolean; rail_tip?: boolean; /** The "straight into the list" tip (app/heldTip.tsx). */ held_tip?: boolean; /** The launch dialog is due here (launchDialog.tsx). */ launch?: boolean; /** ms until a date can change the line, or null (reveals.ts `revealAgainAt`). */ again_in?: number | null; /** The view a browser that picked none draws (listView.ts). */ list_start?: 'list' | 'grouped' };
   /** Voice dictation (config.json inboxVoice). Absent from an Inbox that predates it. */
   voice?: InboxVoiceSettings;
   /** Settings → About: update notices and automatic updates (`env`: the env var decides). Absent from an older Inbox. */
@@ -1061,7 +1061,7 @@ export function uploadFile(
     const xhr = new XMLHttpRequest();
     xhr.open('POST', inboxUrl('/uploads', query, options.machine));
     xhr.setRequestHeader('Content-Type', 'application/octet-stream');
-    xhr.upload.onprogress = (event) => options.onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size);
+    watchUpload(xhr, (event) => options.onProgress?.(event.loaded, event.lengthComputable ? event.total : file.size), () => reject(new InboxApiError(0, 'network', 'Not attached: the upload stopped.')));
     xhr.onload = () => {
       let body: Record<string, unknown> = {};
       try {
@@ -1176,8 +1176,8 @@ export const inboxApi = {
     if (project) query.set('project', project);
     return get<InboxActivityModel>(inboxUrl('/activity', query.toString()));
   },
-  /** Decision mode (on unless Settings › Capabilities turns it off): every decision waiting on the person, in queue order. 404 while it is off. */
-  decisions: (workers: string[] = []) => get<InboxDecisionsModel>(inboxUrl('/decisions', 'machines=1' + workers.map((id) => '&worker=' + encodeURIComponent(id)).join(''))).then(rememberDecisionMachines),
+  /** Decision mode (on unless Settings › Capabilities turns it off): the decisions waiting on the person, in queue order; with `threads`, only theirs and every thread's count (`counts`; an older Inbox answers all). 404 while it is off. */
+  decisions: (workers: string[] = [], threads?: readonly string[]) => get<InboxDecisionsModel>(inboxUrl('/decisions', 'machines=1' + workers.map((id) => '&worker=' + encodeURIComponent(id)).join('') + (threads ? '&counts=1' + threads.map((id) => '&thread=' + encodeURIComponent(id)).join('') : ''))).then(rememberDecisionMachines),
   /** Tidy: who it would ask in the list's (or the Board's) scope, or about picked `threads`, and the last run; `machine`: a linked machine's. */
   tidy: (project: string | null, surface: 'list' | 'board', machine?: string | null, threads?: readonly string[]) =>
     get<InboxTidyPlan>(inboxUrl('/tidy', new URLSearchParams({ ...(surface === 'board' ? { surface } : {}), ...(project ? { project } : {}), ...(threads ? { threads: threads.join(',') } : {}) }).toString(), machine)),
@@ -1740,8 +1740,8 @@ export const inboxApi = {
       () => undefined,
     ),
   saveVoice: (change: { on?: boolean; phones_only?: boolean; engine?: InboxVoiceEngine }) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/settings'), { voice: change }),
-  /** Only on this computer; the answer never holds the key. Null removes it. */
-  saveVoiceKey: (key: string | null) => post<{ key: InboxVoiceKeyState }>(inboxUrl('/voice/key'), { key }),
+  /** Only on this computer; the answer never holds the key. Null removes it. `server`: the own server's key, never OpenAI's; saveVoiceAddress: its address (null removes it). */
+  saveVoiceKey: (key: string | null, server = false, address?: string) => post<{ key: InboxVoiceKeyState }>(inboxUrl('/voice/key'), server ? { key, for: 'server', address } : { key }), saveVoiceAddress: (address: string | null) => post<{ voice: InboxVoiceSettings }>(inboxUrl('/voice/address'), { address }),
   voiceStatus: (fresh: boolean) => get<InboxVoiceStatus>(inboxUrl('/voice/status', fresh ? 'fresh=1' : undefined)),
   /**
    * The clip, to the Inbox that serves this window: never a `machine`, so audio is never forwarded, even for a thread

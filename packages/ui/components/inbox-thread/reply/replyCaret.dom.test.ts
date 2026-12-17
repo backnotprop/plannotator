@@ -4,7 +4,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
-import { afterEach, test } from 'bun:test';
+import { afterEach, expect, test } from 'bun:test';
 import { expectFocusOn } from '../../../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
@@ -33,4 +33,16 @@ test.skipIf(!hasDom)('a box drawn by the next frame gets the keyboard, and one a
   add('button').focus();
   await frame();
   expectFocusOn(ref.current);
+});
+
+test.skipIf(!hasDom)('the reply box keeps the focus it was given, but never takes it back from a person who left', async () => {
+  const text = add('textarea');
+  const twoFrames = () => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)));
+  focusReplyEnd({ current: text });
+  await twoFrames();
+  expect(document.activeElement === text).toBe(true);
+  focusReplyEnd({ current: text });
+  text.blur();
+  await twoFrames();
+  expect(document.activeElement === text).toBe(false);
 });

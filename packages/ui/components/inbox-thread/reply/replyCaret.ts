@@ -17,13 +17,13 @@ function caretAtEnd(text: HTMLTextAreaElement): void {
  * the box's capped region (approval "inbox-reply-box", D1), not in the field.
  */
 export function focusReplyEnd(textRef: { readonly current: HTMLTextAreaElement | null }): void {
-  const now = textRef.current;
-  if (now) caretAtEnd(now);
-  const took = now !== null && document.activeElement === now;
+  const first = textRef.current;
+  if (first) caretAtEnd(first);
+  const took = !!first && first.ownerDocument.activeElement === first;
   requestAnimationFrame(() => {
     const text = textRef.current;
-    // Escape came before this frame and let go of the box: it stays let go.
-    if (!text || (took && text === now && document.activeElement === document.body)) return;
+    // Left in the meantime (Escape right after Reply): it is not pulled back. One whose focus a closing menu took still gets it.
+    if (!text || (took && text === first && text.ownerDocument.activeElement === text.ownerDocument.body)) return;
     caretAtEnd(text);
     text.scrollTop = text.scrollHeight;
     const region = text.closest<HTMLElement>('[data-reply-scroll]');

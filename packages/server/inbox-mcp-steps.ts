@@ -33,6 +33,7 @@ import {
 } from "@plannotator/core/inbox-types";
 import { INBOX_STEPS_FIELD_DESCRIPTION, INBOX_STEPS_LEAD } from "@plannotator/shared/inbox/connection";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { correctionWords, type StepCorrection } from "@plannotator/shared/inbox/step-corrections";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { sessionWho, shortTime, type SessionNameOf } from "./inbox-mcp-read";
 import { guarded, okComplete } from "./inbox-mcp-result";
@@ -93,10 +94,13 @@ export function waitingAloneLine(store: InboxStore, threadId: string, steps: rea
 }
 
 /** "2 of 5 done; doing: Replay the failures" for a list. */
-export function stepsProgressText(record: Pick<InboxSteps, "steps">): string {
+export function stepsProgressText(record: Pick<InboxSteps, "steps"> & { kept?: StepCorrection[] }): string {
   const { done, total, doing } = inboxStepsProgress(record.steps);
-  return `${done} of ${total} done${doing ? `; doing: ${doing}` : ""}`;
+  const progress = `${done} of ${total} done${doing ? `; doing: ${doing}` : ""}`;
+  return record.kept ? `${keptWords(record.kept)} ${progress}` : progress;
 }
+
+const keptWords = (kept: StepCorrection[]) => `Kept the coordinator's changes. ${kept.map(correctionWords).join(" ")}`;
 
 /**
  * Checks a list before a send, with everything the store's `setThreadSteps` would refuse it for but the thread (the
@@ -123,6 +127,7 @@ export function threadStepsText(store: InboxStore, threadId: string, reader: str
   for (const list of lists) {
     const whose = list.agent.session === reader ? "Your steps" : `Steps of ${list.agent.session ? sessionWho(inboxAgentName(list.agent), list.agent.session, names?.(list.agent.session)) : `${inboxAgentName(list.agent)} (${list.agent.session})`}`;
     out.push(`${whose} (${stepsProgressText(list)}; updated ${shortTime(list.updated_at)}):`);
+    for (const change of store.stepHistory(list)) out.push(correctionWords(change));
     for (const step of list.steps) {
       const when = step.status === "done" ? ` (${shortTime(step.at)})` : "";
       out.push(`- ${step.status}: ${step.step}${step.note ? ` · ${step.note}` : ""}${when}`);
@@ -175,11 +180,14 @@ export function registerInboxStepsTool(server: McpServer, context: InboxStepsMcp
         // No record: an empty list from a session that never had one here; nothing written.
         const steps = record?.steps ?? [];
         const threadId = record?.thread_id ?? context.store.message(named)?.thread_id ?? named;
-        const verb = steps.length === 0 ? (changed ? "Cleared your steps" : "No steps to clear") : changed ? "Steps saved" : "Steps unchanged";
+        const saved = steps.length === 0 ? (changed ? "Cleared your steps" : "No steps to clear") : changed ? "Steps saved" : "Steps unchanged";
+        const verb = record?.kept ? `${keptWords(record.kept)} ${saved}` : saved;
         const progress = steps.length > 0 ? `: ${stepsProgressText({ steps })}` : "";
+        if (record?.kept) context.store.acknowledgeStepCorrections(record.id, record.kept);
         return okComplete(`${verb} in thread ${threadId}${progress}. Nothing was sent to the person.${waitingAloneLine(context.store, threadId, steps)}`, {
           thread_id: threadId,
           changed,
+          ...(record?.kept ? { kept: record.kept } : {}),
           ...inboxStepsProgress(steps),
           steps,
         });
