@@ -883,6 +883,55 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
   }
 });
 
+test.skipIf(!hasDom)("a waiting thread's card in the chat says its question, opens Decide on it, and is the next one once that is answered", async () => {
+  const { CoordinatorUnder } = await import('./CoordinatorChat');
+  const { PassedUpAnswersProvider } = await import('./passedUpAnswers');
+  const pane = document.createElement('section');
+  pane.className = 'ib-pane';
+  pane.setAttribute('data-thread-id', 'msg_chat');
+  pane.innerHTML = '<article data-message-article="msg_say"></article>';
+  document.body.appendChild(pane);
+  const holds = { message_id: 'msg_ask', key: 'q-1', position: 0, prompt: 'May it go on staging tonight?', stopped: null, holds_up: ['the demo', 'release notes'] };
+  const stops = { message_id: 'msg_ask', key: 'q-2', position: 1, prompt: 'Which account pays for it?', stopped: 'I cannot sign in', holds_up: [] };
+  const worker = (waits: (typeof holds | typeof stops)[], section: string) => {
+    const l = line('msg_worker', 'Staging', { open: waits.length, prompt: waits[0]?.prompt ?? null, section });
+    return { ...l, row: { ...l.row, section, questions: { open: waits.length, holds_up: [] }, waits } as unknown as InboxListRow };
+  };
+  const decided: [string, string, boolean][] = [];
+  const opened: string[] = [];
+  const decide = (available: boolean) => ({ watch: () => () => {}, available: () => available, open: (thread: string, id: string, opener: HTMLElement) => void decided.push([thread, id, opener.isConnected]) });
+  const draw = (l: CoordinatorLine, available = true, passed: string[] = []) => {
+    const entry = { ...l.entry, passed_up: passed.map((id) => ({ id, kind: 'question', prompt: 'x', why: 'y', from_message_id: 'msg_say', at: iso(MIN), now: { state: 'waiting' } })) } as unknown as InboxCoordinatorThread;
+    return (
+      <PassedUpAnswersProvider value={{ stays: () => false, saving: () => false } as never}>
+        <CoordinatorUnder coordinator={coordinator({ managed: [entry] })} lines={linesOf([{ ...l, entry }])} messageIds={new Set(['msg_say'])} onOpen={(id) => opened.push(id)} decide={decide(available)} />
+      </PassedUpAnswersProvider>
+    );
+  };
+  const cards = () => [...pane.querySelectorAll<HTMLButtonElement>('[data-co-wait]')];
+  globalThis.fetch = (() => new Promise(() => {})) as unknown as typeof fetch;
+  // Two wait: one card, for the one that stops the agent.
+  await render(draw(worker([holds, stops], 'stopped')));
+  expect(cards().map((c) => [c.dataset.coWait, c.dataset.kind])).toEqual([['msg_ask/q-2', 'stop']]);
+  expect(cards()[0]!.textContent).toContain(stops.prompt);
+  await act(async () => cards()[0]!.click());
+  expect(decided).toEqual([['msg_worker', 'msg_ask/q-2', true]]);
+  // Answered: the other one's, then none.
+  await rerender(draw(worker([holds], 'holding')));
+  expect(cards().map((c) => [c.dataset.coWait, c.dataset.kind])).toEqual([['msg_ask/q-1', 'hold']]);
+  expect(cards()[0]!.textContent).toContain('The demo, Release notes');
+  // Nothing to decide here (Decision mode off, an older linked Inbox): the press opens the thread.
+  await rerender(draw(worker([holds], 'holding'), false));
+  await act(async () => cards()[0]!.click());
+  expect(opened).toEqual(['msg_worker']);
+  expect(decided).toHaveLength(1);
+  // Its whole card is under the same message: no second one.
+  await rerender(draw(worker([holds], 'holding'), true, ['msg_ask/q-1']));
+  expect(cards()).toHaveLength(0);
+  await rerender(draw(worker([], 'quiet')));
+  expect(cards()).toHaveLength(0);
+});
+
 test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, and words take precedence over shipping', async () => {
   const { ReviewItem } = await import('./ReviewItem');
   const { useState } = await import('react');
