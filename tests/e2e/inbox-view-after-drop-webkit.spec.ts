@@ -25,6 +25,8 @@ for (const view of VIEWS) {
       const context = await browser.newContext({ ...devices['iPhone 13'] });
       const page = await context.newPage();
       try {
+        const logs: string[] = [];
+        page.on('console', (message) => logs.push(message.text().slice(0, 200)));
         const line = await dropLine(context, page);
         await openThread(page);
         await writeReply(page, WORDS);
@@ -38,6 +40,10 @@ for (const view of VIEWS) {
         expect(page.url()).toContain('file=');
         await page.goBack();
         await expect(replyBox(page)).toHaveValue(WORDS);
+      } catch (error) {
+        const shown = await page.locator('[data-attachment-pane]').first().innerText().catch(() => '(no pane)');
+        console.log(`[diag] ${view.name}: loads=${line.loads()} notice=${await failed(page).count()} url=${page.url()} pane=${shown.slice(0, 120).replace(/\s+/g, ' ')} console=${logs.slice(-6).join(' | ')}`);
+        throw error;
       } finally {
         await context.close().catch(() => {});
       }
