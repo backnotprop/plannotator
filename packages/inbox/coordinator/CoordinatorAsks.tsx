@@ -72,7 +72,7 @@ function allStuck(ask: InboxCoordinatorAsk, threads: Props['threads']) {
  * person, 2026-12-16: "a little confused by all these open goals and them having an assigned Claude agent"). Its tooltip is the whole name
  * and those threads, then the coordinator's details of it, which a screen reader hears as the row's description. A
  * row whose whole name shows, with neither, has none (the person, 2026-12-15: one saying the same is redundant).
- * Pointed at or focused, its end has links to the message that asked it and, once answered, the answer (the person,
+ * Pointed at or focused, links to the message that asked it and, once answered, the answer follow its name (the person,
  * 2026-12-17).
  */
 const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected, onPress, chat, answerThread, answerMessage, onShow, place }: Pick<Props, 'coordinator' | 'threads' | 'onShow'> & { ask: InboxCoordinatorAsk; stuck: boolean; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void; chat: string; answerThread?: string; answerMessage?: string; place: RowPlace }) {
@@ -94,6 +94,7 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected
           onPointerEnter={read} onFocus={read} onClick={() => onPress(ask)}>
           <GoalIcon kind={kind} />
           <span className="ib-co-askrow-name" dir="auto">{ask.name}</span>
+          <span className="ib-co-goslot" aria-hidden="true" />
           <span className="ib-sr">{`, ${labels[kind]}`}{paused ? `, ${ask.paused!.why}` : ''}{names ? `, ${names}` : ''}</span>
           {stuck && <span className="ib-co-ask-stuck"><span className="ib-sr">All workers </span>Stuck</span>}
         </button>
