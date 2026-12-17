@@ -53,6 +53,13 @@ export function ActionRunRow({
     if (failed) setOpen(true);
   }, [failed]);
 
+  // The press took the command's block (and its Run) away: focus goes to this line's Stop, not to the page.
+  const stopRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const at = document.activeElement;
+    if (!at || at === document.body) stopRef.current?.focus({ preventScroll: true });
+  }, []);
+
   const head = command.split('\n')[0]!.trim() + (command.trim().includes('\n') ? ' …' : '');
   const link = run && live ? inboxRunLink(run.lines, run.partial) : null;
   const question = run && run.state === 'running' ? inboxRunQuestion(run) : null;
@@ -82,7 +89,7 @@ export function ActionRunRow({
           {time}
         </span>
         {live || stoppable ? (
-          <button type="button" className="ib-btn ib-ghost ib-sm ib-acr-stop" aria-disabled={pressing || !run || undefined} onClick={() => !pressing && run && onStop()} data-action-run-stop="">
+          <button ref={stopRef} type="button" className="ib-btn ib-ghost ib-sm ib-acr-stop" aria-disabled={pressing || !run || undefined} onClick={() => !pressing && run && onStop()} data-action-run-stop="">
             Stop
           </button>
         ) : (
