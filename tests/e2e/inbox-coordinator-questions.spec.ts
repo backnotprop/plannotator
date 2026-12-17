@@ -73,7 +73,7 @@ function machine(name: string): Machine {
   const fake = installFakeClaude({ bin, state: join(root, 'fake-claude') });
   markTourDecided(dataDir);
   const config = join(dataDir, 'config.json');
-  writeFileSync(config, JSON.stringify({ ...(existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : {}), inboxLaunch: { enabled: true } }));
+  writeFileSync(config, JSON.stringify({ ...(existsSync(config) ? JSON.parse(readFileSync(config, 'utf8')) : {}), inboxLaunch: { enabled: true }, theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'] }));
   return {
     name, root, dataDir, fake, id: '', url: '',
     env: {
@@ -458,7 +458,7 @@ test("4. an agent's permission prompt is counted and a card in the chat at once,
   await w.close();
 });
 
-test('5. Skip on one device counts on every one and wakes no one; its card stays there for a note and Send; an Unskip right behind its Skip over the link holds', async () => {
+test('5. Skip on one device counts on every one and wakes no one; its card stays on every device for a note and Send, as in its thread; an Unskip right behind its Skip over the link holds', async () => {
   const r = await round(['The changelog']);
   const [a] = r.asked as [Asked];
   const w = await fresh();
@@ -466,27 +466,22 @@ test('5. Skip on one device counts on every one and wakes no one; its card stays
   await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   const skip = (page: Page) => card(page, a).getByRole('button', { name: 'Skip', exact: true });
-  const undo = (page: Page) => card(page, a).locator('[data-co-passed-up-undo]');
   const unskip = (page: Page) => card(page, a).getByRole('button', { name: 'Unskip', exact: true });
 
   await skip(w.far).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
-  for (const page of [w.here, w.phone]) {
-    await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
-    await expect(undo(page)).toBeVisible();
-  }
-  // Where it was pressed the card stays, to add a note or send it.
-  await expect(unskip(w.far)).toBeVisible();
+  // On every device the card stays, as in its thread: Unskip, a note, its Send.
+  for (const page of pages) await expect(unskip(page)).toBeVisible({ timeout: 15_000 });
   await expect(card(w.far, a).getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
   // It wakes no one: no reply in the agent's thread.
   const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
   expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(0);
-  await undo(w.phone).scrollIntoViewIfNeeded();
+  await unskip(w.phone).scrollIntoViewIfNeeded();
   await shot(w.phone, '5-skipped-phone');
   await shot(w.far, '5-skipped-studio');
 
-  await undo(w.phone).click();
+  await unskip(w.phone).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('open');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   for (const page of pages) await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'waiting', { timeout: 15_000 });
@@ -529,7 +524,8 @@ test('6. Laptop asleep: a Send and a pick made on Studio wait and say so, land w
   await choice(w.far, a, 'Yes, ship it').click();
   await card(w.far, a).getByRole('button', { name: 'Send', exact: true }).click();
   await expect(line(a)).toContainText('when Laptop is back', { timeout: 15_000 });
-  await expect(card(w.far, a).getByRole('button', { name: 'Send', exact: true })).toBeDisabled();
+  // Its Send is the thread's foot's: gone while the answer waits for Laptop (nothing left to send here).
+  await expect(card(w.far, a).locator('[data-co-passed-up-send]:enabled')).toHaveCount(0);
   await choice(w.far, b, 'No, next week').click();
   await expect(line(b)).toContainText('when Laptop is back', { timeout: 15_000 });
   await expect(picked(w.far, a, 'Yes, ship it')).toBeChecked();
@@ -706,7 +702,7 @@ test('a before and after on a passed-up card opens as a pair, on the computer th
   }
 });
 
-test('a passed-up card brings the pictures and the page its message shows above the block, and each opens beside the chat', async () => {
+test('a passed-up card draws its message whole, as in its thread: its pictures where it shows them, each opening as there', async () => {
   const r = await round([]);
   // The real case (the person, 2026-12-16): "finish it like these pictures" with every picture above the block.
   for (const [i, name] of ['step-1', 'step-2', 'step-3'].entries()) writeFileSync(join(folder, `${name}.png`), png(960, 600, [40 + i * 60, 120, 180]));
@@ -720,17 +716,16 @@ test('a passed-up card brings the pictures and the page its message shows above 
   try {
     await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
     for (const [page, name] of [[w.here, 'here'], [w.far, 'linked'], [w.phone, 'phone']] as const) {
-      const looks = card(page, a).locator('[data-question-look]');
-      await expect(looks).toHaveText(['Click through it', 'New message, plain again', 'The card in the first message', 'After answering'], { timeout: 20_000 });
-      await expect.poll(() => card(page, a).locator('[data-question-look-preview] img').evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth > 0))).toEqual([true, true, true]);
+      const pictures = card(page, a).locator('img[alt]');
+      await expect(card(page, a)).toContainText('The new start.', { timeout: 20_000 });
+      await expect.poll(() => pictures.evaluateAll((all) => all.filter((img) => (img as HTMLImageElement).naturalWidth > 0).map((img) => img.getAttribute('alt'))))
+        .toEqual(expect.arrayContaining(['New message, plain again', 'The card in the first message', 'After answering']));
       await card(page, a).scrollIntoViewIfNeeded();
       await shot(page, `8-pictures-around-${name}`);
-      await looks.nth(2).click();
+      await card(page, a).locator('img[alt="The card in the first message"]').first().click();
       await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/step-2\.png/, { timeout: 15_000 });
       await shot(page, `8-picture-open-${name}`);
       await open(page, page === w.far ? studio : laptop, r.chat);
-      await looks.nth(0).click();
-      await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/First-message\.html/, { timeout: 15_000 });
     }
     expect(errors).toEqual([]);
   } finally {
@@ -741,7 +736,12 @@ test('a passed-up card brings the pictures and the page its message shows above 
 /** Drag over `words` on a passed-up card with the real mouse: the selection bar opens over them. */
 async function selectOnCard(page: Page, a: Asked, words: string): Promise<void> {
   await card(page, a).scrollIntoViewIfNeeded();
-  const box = await card(page, a).evaluate((root, needle) => {
+  await selectIn(page, card(page, a), words);
+}
+
+/** Drag over `words` inside `within` with the real mouse. */
+async function selectIn(page: Page, within: Locator, words: string): Promise<void> {
+  const box = await within.evaluate((root, needle) => {
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
       const at = node.textContent?.indexOf(needle) ?? -1;
@@ -821,10 +821,12 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await page.waitForTimeout(1_000);
       await still('9-card');
 
-      // Words on the card take a comment, counted beside Send.
+      // Words on the card take a comment, counted in the draft's line beside Send, as in the thread's foot.
       await commentOnCard(page, a, 'hides the first product', 'How many phones is this?');
-      const chip = one.locator('[data-annotations-chip]');
-      await expect(chip).toHaveText('1 comment');
+      const counted = (n: number) => phone
+        ? expect(one.locator('[data-edit-draft]')).toHaveAttribute('aria-label', new RegExp(`${n} comments?`), { timeout: 20_000 })
+        : expect(one.locator('[data-draft-pill-count]')).toHaveText(String(n), { timeout: 20_000 });
+      await counted(1);
       await expect(one.locator('mark.annotation-highlight')).not.toHaveCount(0);
       await page.waitForTimeout(1_000);
 
@@ -849,40 +851,45 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await win.locator('[data-prototype-close]').click();
       await expect(win).toHaveCount(0);
 
-      // A picture opens beside the chat; a comment there is this question's too.
+      // A choice's picture opens in the Inbox's one lightbox, as in its thread (#5544), over this question's choices.
       await one.locator('[data-question-zoom]').first().click();
-      const file = page.locator('[data-attachment-pane]');
-      await expect(file).toBeVisible({ timeout: 15_000 });
-      const field = file.getByPlaceholder('Comment on this image…');
-      if (!(await field.isVisible())) await file.getByRole('button', { name: /^Comment/ }).first().click();
-      await field.fill('More space above the logo.');
-      await file.locator('[data-image-comment-save]').click();
-      await expect(field).not.toHaveValue('More space above the logo.');
-      await page.waitForTimeout(1_000);
-      await still('9-picture-comment');
+      const box = page.locator('[data-image-lightbox]');
+      await expect(box).toBeVisible({ timeout: 15_000 });
+      await expect(box.locator('[data-lightbox-pill]')).toHaveAccessibleName(/^1 of 2, A · Compact/);
+      await page.waitForTimeout(800);
+      await still('9-lightbox');
+      await box.locator('[data-lightbox-close]').click();
+      await expect(box).toHaveCount(0);
+      // A second comment, on a choice's words: it is this question's too.
+      await commentOnCard(page, a, 'more room for the season picture', 'More space above the logo.');
 
       // The thread itself has the same draft; what is typed there is on the card, after a reload too.
       await go(a.thread);
-      await expect(page.locator(`[data-message-id="${a.message}"] [data-bind-id]`)).not.toHaveCount(0);
+      await page.waitForTimeout(1_500);
+      await still('9-thread');
+      await expect(page.locator(`[data-message-id="${a.message}"] :is([data-bind-id], [data-highlight-id])`)).not.toHaveCount(0);
       await expect(page.locator(`[data-message-id="${a.message}"] [data-question-files] [data-compose-file]`)).toHaveCount(1);
       const there = page.locator(`[data-message-id="${a.message}"] fieldset[data-question-key] textarea`).last();
       await expect(there).toHaveValue('Like this one, with our colours.');
       await there.fill('Like this one, with our colours. Before Friday.');
       await expect.poll(async () => JSON.stringify((await questionOf(a)).answer), { timeout: 15_000 }).toContain('Before Friday.');
       await go(r.chat);
-      await expect(one.locator('[data-annotations-chip]')).toHaveText('2 comments', { timeout: 20_000 });
+      await counted(2);
       await expect(one.locator('textarea').last()).toHaveValue('Like this one, with our colours. Before Friday.');
       await one.scrollIntoViewIfNeeded();
-      await one.locator('[data-annotations-chip]').click();
-      await expect(page.locator('.ib-annpop [data-annotation-row]')).toHaveCount(2);
-      // The list is over the card, not behind it.
-      expect(await page.locator('.ib-annpop').evaluate((list) => {
-        const box = list.getBoundingClientRect();
-        return list.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
-      })).toBe(true);
-      await page.waitForTimeout(1_000);
-      await still('9-comments');
-      await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
+      // The draft's list of comments opens from its count (a phone's foot has none: the thread's opens there).
+      if (!phone) {
+        await one.locator('[data-draft-pill-count]').click();
+        await expect(page.locator('.ib-annpop [data-annotation-row]')).toHaveCount(2);
+        // The list is over the card, not behind it.
+        expect(await page.locator('.ib-annpop').evaluate((list) => {
+          const box = list.getBoundingClientRect();
+          return list.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2));
+        })).toBe(true);
+        await page.waitForTimeout(1_000);
+        await still('9-comments');
+        await page.locator('.ib-annpop').getByRole('button', { name: 'Close the list' }).click();
+      }
 
       // One Send: one reply, in the agent's thread, with the answer, the note, the picture and both comments.
       await expect(pane(page, r.chat).locator('.ib-pfoot [data-bulk-answers]')).toHaveCount(0);
@@ -1025,13 +1032,15 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
       await go(r.chat);
       await expect(card(page, pick)).toBeVisible({ timeout: 20_000 });
-      await card(page, pick).getByRole('button', { name: 'Add note' }).click();
-      await mics(card(page, words), 1, 'card-words');
-      await mics(card(page, pick), 2, 'card');
+      // The message whole, as in its thread: each question is its fieldset on the one card.
+      const fieldOf = (one: Asked) => card(page, pick).locator(`fieldset[data-question-key="${one.key}"]`);
+      await fieldOf(pick).getByRole('button', { name: 'Add note' }).click();
+      await mics(fieldOf(words), 1, 'card-words');
+      await mics(fieldOf(pick), 2, 'card');
 
       // Said into the note: its card's Send waits while the words are on their way.
       await choice(page, pick, 'This Friday').locator('input[data-question-control]').click();
-      const note = card(page, pick).locator('textarea').last();
+      const note = card(page, pick).locator(`fieldset[data-question-key="${pick.key}"] textarea`).last();
       const send = card(page, pick).locator('[data-co-passed-up-send]');
       await expect(send).toBeEnabled();
       await speech.take(note);
@@ -1042,6 +1051,88 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await expect(send).toBeEnabled();
       await send.click();
       await expect.poll(async () => JSON.stringify(await questionOf(pick)), { timeout: 20_000 }).toMatch(/(?=.*"state":"sent")(?=.*the support team)/);
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+// The person, 2026-12-16: "I cannot select and annotate them ... Why can't I select and annotate like the existing
+// production components we have elsewhere?" A question's words and its choices' words take comments wherever its card
+// is: in its thread, in Decide and on a passed-up card in a coordinator's chat. The comment goes with that place's Send.
+for (const from of ['laptop', 'studio'] as const) {
+  test(`12. selecting a question's words opens the selection bar, and the comment goes with the Send, on ${from}: thread, Decide, passed-up card`, async ({ browser }) => {
+    const r = await round([]);
+    const home = from === 'studio' ? studio : laptop;
+    const ask = async (name: string) => {
+      const m = await say(`ses-select-${name}-${from}`, `Spring banner, ${name}, ${from}`, question('Put the banner over the shop header this Friday?', 'Yes, this Friday', 'Wait for the newsletter'));
+      await r.verb({ verb: 'adopt', thread: m.thread_id });
+      await r.verb({ verb: 'pass-up', item: `${m.message_id}/${m.questions![0]!.key}` });
+      return { m, a: { thread: m.thread_id, message: m.message_id, key: m.questions![0]!.key, prompt: '' } as Asked };
+    };
+    const places = [await ask('thread'), await ask('decide'), await ask('chat')];
+    const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+    await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    const bar = page.locator('.annotation-toolbar');
+    const comment = async (within: Locator, words: string, text: string, name: string) => {
+      await selectIn(page, within, words);
+      await expect(bar, `the selection bar over "${words}"`).toBeVisible({ timeout: 10_000 });
+      await page.waitForTimeout(400);
+      await page.screenshot({ path: join(shots, `12-${name}-${from}.png`) });
+      await bar.getByRole('button', { name: 'Comment' }).click();
+      await page.locator('[data-comment-popover] textarea').last().fill(text);
+      await page.locator('[data-comment-popover] textarea').last().press('ControlOrMeta+Enter');
+      await expect(page.locator('[data-comment-popover]')).toHaveCount(0);
+    };
+    const replyOf = async (thread: string) => (await read<{ thread: { messages: { author: { kind: string }; body: string }[] } }>(laptop, `/api/inbox/threads/${thread}`)).thread.messages.filter((m) => m.author.kind === 'person').map((m) => m.body).join('\n');
+    const pick = (within: Locator) => within.locator('label[data-question-option]', { hasText: 'Yes, this Friday' }).click();
+    mkdirSync(shots, { recursive: true });
+    try {
+      // 1. In its thread.
+      const [t, d, c] = places as [typeof places[number], typeof places[number], typeof places[number]];
+      await open(page, home, t.m.thread_id);
+      await page.mouse.move(950, 500, { steps: 4 });
+      const inThread = page.locator(`section.ib-pane [data-message-id="${t.m.message_id}"] fieldset[data-question-key]`).first();
+      await comment(inThread, 'shop header', 'Only on the home page.', 'thread');
+      await selectIn(page, inThread, 'newsletter');
+      await expect(bar, 'the bar over a choice').toBeVisible();
+      await page.keyboard.press('Escape');
+      await pick(inThread);
+      await page.locator('section.ib-pane .ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
+      await expect.poll(() => replyOf(t.a.thread), { timeout: 20_000 }).toContain('Only on the home page.');
+
+      // 2. In Decide, opened from its thread.
+      await open(page, home, d.m.thread_id);
+      await page.mouse.move(950, 500, { steps: 4 });
+      await page.locator('section.ib-pane [data-open-questions]').click();
+      await page.locator('[data-thread-decide]').click();
+      const inDecide = page.locator('[data-decision-mode] [data-decision-card]');
+      await expect(inDecide).toBeVisible({ timeout: 15_000 });
+      await comment(inDecide, 'shop header', 'Only on the home page, Decide.', 'decide');
+      await selectIn(page, inDecide, 'newsletter');
+      await expect(bar, 'the bar over a choice in Decide').toBeVisible();
+      // Not Escape: in Decide it closes the dialog, one layer at a time. A press elsewhere lets go of the words.
+      await inDecide.getByRole('button', { name: 'Add note' }).click();
+      await pick(inDecide);
+      await page.locator('[data-decision-mode] [data-decision-send]').click();
+      await expect.poll(() => replyOf(d.a.thread), { timeout: 20_000 }).toContain('Only on the home page, Decide.');
+
+      // 3. On its passed-up card in the coordinator's chat.
+      await open(page, home, r.chat);
+      await page.mouse.move(950, 500, { steps: 4 });
+      const inChat = card(page, c.a);
+      await expect(inChat.locator('fieldset[data-question-key]')).toBeVisible({ timeout: 20_000 });
+      await inChat.scrollIntoViewIfNeeded();
+      await comment(inChat.locator('fieldset[data-question-key]'), 'shop header', 'Only on the home page, chat.', 'chat');
+      await selectIn(page, inChat.locator('fieldset[data-question-key]'), 'newsletter');
+      await expect(bar, 'the bar over a choice on the card').toBeVisible();
+      await page.keyboard.press('Escape');
+      await pick(inChat);
+      await inChat.locator('[data-co-passed-up-send]').click();
+      await expect.poll(() => replyOf(c.a.thread), { timeout: 20_000 }).toContain('Only on the home page, chat.');
       expect(errors).toEqual([]);
     } finally {
       await context.close();

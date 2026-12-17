@@ -193,10 +193,11 @@
 
 /* No second frame around the worker's own card. */
 .ib-co-pu { min-width: 0; margin: 8px 0 4px; }
-.ib-co-pu-who { display: flex; align-items: center; gap: 7px; margin: 0 0 6px 2px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
-.ib-co-pu-who .ib-mk { transform: scale(0.82); }
 .ib-co-pu-why { margin: 0 0 8px 2px; font-size: var(--ib-fs-14, 14px); overflow-wrap: anywhere; }
 .ib-co-pu-card { min-width: 0; max-width: 640px; }
+/* The thread's head over a card drawn alone; in the chat its card keeps both edges on the chat's column. */
+.pn-inbox .ib-co-pu.ib-qo-group { margin-top: 10px; padding-top: 0; border-top: 0; }
+.pn-inbox .ib-co-pu .ib-qo-cards { padding-left: 0; }
 /* The foot's list of comments opens over the card and what is above it, as the reply box's does over its thread:
    Viewer draws itself at z-50, so each card's body stacks by itself, and an open list lifts its whole card. */
 .ib-co-pu-card .ib-body { isolation: isolate; }
@@ -673,9 +674,10 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 
 /* Words take the room they need, up to the limit. A part with a shape of its own (code, a table, a picture, files)
-   gives the bubble its whole width at once, so it never widens as that part loads. */
+   gives the bubble its whole width at once, so it never widens as that part loads. Only the message's own parts: a
+   passed-up card under it (`.ib-co-under`) draws a whole message of its own. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"] { --co-max: calc(100% - var(--co-side)); --co-cols: fit-content(var(--co-max)) minmax(0, 1fr); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(.ib-attachments, .ib-rvcard, .ib-msg :is(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img)) {
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:has(> :is(.ib-attachments, .ib-rvcard), > :not(.ib-co-under) :is(.ib-attachments, .ib-rvcard), > .ib-msg :is(pre, table, iframe, video, audio, .question-block, [data-block-type="directive"], [data-block-type="html"], [data-block-type="math"], [data-block-type="alert"], [data-diagram-block], [data-print-region="article"] img)) {
   --co-max: calc(100% - var(--co-side-wide, var(--co-side))); --co-cols: minmax(0, var(--co-max)) minmax(0, 1fr); --co-w: 100%;
 }
 .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) { display: grid; align-items: start; column-gap: 6px; }

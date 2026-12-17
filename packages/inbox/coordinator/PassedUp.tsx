@@ -11,10 +11,7 @@ import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThrea
 import { newUuid } from '@plannotator/ui/utils/uuid';
 import { passedUpNow, questionParts } from '../../shared/inbox/coordinator-pass-up';
 import { inboxApi, type ThreadModel } from '../api';
-import { threadLinkAttachments } from '../artifacts';
-import { AnnotationsChip } from '../components/AnnotationsChip';
 import { CommentPictures } from '../commentPictures';
-import { DontAskCards } from '../components/DontAsk';
 import { useOtherFieldVoice } from '../components/FieldVoice';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { agentName, whenTime } from '../format';
@@ -31,7 +28,20 @@ import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
 import { WorkerLinks } from './workerLinks';
 import { answerWords } from '../decisions/model';
-import { MessageBody } from '../parts/MessageBody/MessageBody';
+import { MessageView } from '../parts/MessageView';
+import { drawMessageBody } from '../parts/MessageBodyView';
+import { QuestionGroupHead } from '../thread/QuestionGroupHead';
+import { passedUpActs, passedUpBodyData, passedUpHeadData, type PassedUpWiring } from './passedUpBody';
+import { drawMessageHead } from '../parts/MessageHead';
+import { ClosedReplyButtons } from '../thread/ClosedReplyButtons';
+import { OpenQuestionsButton } from '../components/OpenQuestions';
+import { DraftFootNote, unsentWords } from '../components/DraftLabel';
+import { AnnotationsList } from '../components/AnnotationsChip';
+import type { CopyMenuHost } from '../components/CopyMenus';
+import { threadOpenQuestions } from '../openQuestions';
+import { threadLink } from '../rowMenu';
+import { usePhone } from '../phone';
+import type { Decide } from './WaitingCard';
 import { PlanCard } from '../plan/PlanCard';
 import type { PlanDecisionSwitch, SharedPlanThread } from '../plan/planShare';
 import { useCoordinatorMarks } from './coordinatorFocus';
@@ -39,6 +49,27 @@ import type { CoordinatorLine } from './useCoordinatorLines';
 import { PASSED_UP_READ_MS as READ_MS, type PassedUpItem } from './passedUpItems';
 
 type Open = (thread: string) => void;
+
+/** The message an item stands for: a question's message, else the item's own. */
+export const itemMessage = (item: PassedUpItem): string => (item.kind === 'question' ? questionParts(item.id)?.message : null) ?? item.id;
+
+/** Items passed up from one message, in order: the first draws the message, with the rest as its siblings. */
+export function byItemMessage<T extends PassedUpItem>(items: readonly T[]): { item: T; siblings: T[] }[] {
+  const out = new Map<string, { item: T; siblings: T[] }>();
+  for (const item of items) {
+    const at = out.get(itemMessage(item));
+    if (at && item.kind === 'question' && at.item.kind === 'question' && !item.permission && !at.item.permission) at.siblings.push(item);
+    else if (!at) out.set(itemMessage(item), { item, siblings: [] });
+    else out.set(item.id, { item, siblings: [] });
+  }
+  return [...out.values()];
+}
+
+/** The siblings' questions on the message, still waiting there. */
+function siblingQuestions(message: InboxMessageWire, siblings: readonly PassedUpItem[], first: InboxQuestion): InboxQuestion[] {
+  const keys = new Set(siblings.map((s) => questionParts(s.id)?.key));
+  return (message.questions ?? []).filter((x) => x.key !== first.key && keys.has(x.key) && (x.state === 'open' || x.state === 'picked'));
+}
 
 /**
  * The worker's thread, whose own card is drawn. Read again when the Inbox says the item stands somewhere else than this
@@ -88,27 +119,6 @@ function planReplyAt(thread: InboxThread, messageId: string, inWords: boolean): 
   return (inWords ? later.find((m) => !isInboxNote(m)) : later.find((m) => m.plan_result?.message_id === messageId))?.created_at ?? null;
 }
 
-function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
-  const author = message.author;
-  const name = agentName(author);
-  const threadName = line ? titleOf(line.row) : item.now?.thread_name;
-  return (
-    <div className="ib-co-pu-who">
-      <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
-      <span dir="auto">
-        {item.kind === 'plan' ? `${name}’s plan in ` : `${name} asks in `}
-        <a className="ib-co-link" dir="auto" href={'#thread=' + item.thread_id} data-local-link="" onClick={event => {
-          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-          event.preventDefault();
-          onOpen(item.thread_id);
-        }}>
-          {threadName ?? 'its thread'}
-        </a>
-      </span>
-    </div>
-  );
-}
-
 function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }: { message: InboxMessageWire; item: PassedUpItem; answer: string; at: string | null; skipped: InboxQuestion | null; onUndo: () => void; onOpen: Open; foldRef: { current: HTMLButtonElement | null } }) {
   const here = usePassedUpAnswersHere();
   const fold = (
@@ -137,74 +147,130 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
   );
 }
 
-function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; held: HeldThread; line: CoordinatorLine | null; onSent: () => void }) {
+/** The thread's own message head (parts/MessageHead.tsx), over a passed-up item: its ↩ and links open the thread. */
+function ThreadHead({ message, thread, threadName, onOpen }: { message: InboxMessageWire; thread: InboxThread; threadName: string; onOpen: Open }) {
+  const phone = usePhone();
+  const open = () => onOpen(thread.thread_id);
+  const acts = useRef(passedUpActs({ change: () => {}, tryPrototype: open, openThread: open, comments: { annotations: [], onSave: async () => false } }));
+  const copy = useRef<CopyMenuHost>({ thread, phone, linkOf: (messageId) => threadLink(thread.thread_id, null, window.location.origin, messageId) });
+  copy.current = { thread, phone, linkOf: (messageId) => threadLink(thread.thread_id, null, window.location.origin, messageId) };
+  return <MessageView data={passedUpHeadData({ message, threadName, phone, acts, copy })} draw={drawMessageHead} />;
+}
+
+/**
+ * A passed-up question's message, drawn whole as its thread draws it, over that thread's draft, with the thread's own
+ * foot under it: Send, Edit draft, the open questions and the draft's line. `questions`: those passed up from this
+ * message (each drawn once, the message once); its Send sends each one answered, each to the agent that asked.
+ */
+function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone }: { message: InboxMessageWire; questions: readonly InboxQuestion[]; held: HeldThread; onSent: () => void; onOpen: Open; decide?: Decide; alone: boolean }) {
   const thread = held.thread;
-  // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
+  const q = questions[0]!;
+  const phone = usePhone();
+  // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and its Send takes it.
   const here = usePassedUpAnswersHere();
   const openWorker = useContext(WorkerLinks);
-  const id = `${message.id}/${q.key}`;
-  const answer = here.answerOf(id, q);
+  const idOf = (x: InboxQuestion) => `${message.id}/${x.key}`;
+  const answerOf = (x: InboxQuestion) => here.answerOf(idOf(x), x);
+  const answered = questions.filter((x) => answerOf(x));
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed' | 'uploading'>('idle');
   const sending = sendState === 'sending' || here.sending;
-  const away = here.sentAway(id);
-  const waits = here.lineOf(id);
-  const answers = useMemo(() => new Map(answer ? [[q.key, answer]] : []), [answer, q.key]);
-  // A picture, film or page the card names opens beside the chat, in the thread's own file pane: a comment there is the thread's.
-  const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view: 'side' } }) : undefined;
+  const away = questions.every((x) => here.sentAway(idOf(x)));
+  const waits = questions.map((x) => here.lineOf(idOf(x))).find(Boolean) ?? null;
+  // A picture, film or page the card names opens as in its thread (fileView.ts: full screen with its Reply, unless the
+  // person chose side by side), in that thread's own viewer: a comment there is the thread's.
+  const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view: null } }) : undefined;
   const cardRef = useRef<HTMLDivElement | null>(null);
+  const sendRef = useRef<HTMLButtonElement | null>(null);
   const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile });
-  const [trying, setTrying] = useState(false);
+  const [trying, setTrying] = useState<string | null>(null);
   // Words being said into one of its fields: Send waits for them.
   const voice = useOtherFieldVoice();
   const going = away ? 0 : comments.chip.records.length;
   const send = async () => {
-    if ((!answer && going === 0) || sending || away || voice.busyNow()) return;
+    if ((answered.length === 0 && going === 0) || sending || away || voice.busyNow()) return;
     onSent();
     setSendState('sending');
-    const sent = await here.send(q).catch(() => ({ left: true, uploading: undefined }));
-    setSendState(sent.uploading ? 'uploading' : sent.left ? 'failed' : 'idle');
+    let state: 'idle' | 'failed' | 'uploading' = 'idle';
+    for (const x of answered.length > 0 ? answered : [q]) {
+      const sent = await here.send(x).catch(() => ({ left: true, uploading: undefined }));
+      if (sent.uploading) state = 'uploading';
+      else if (sent.left) state = 'failed';
+    }
+    setSendState(state);
   };
-  const agent = agentName(message.author);
+  // The thread's own parts draw it; what they call is the chat's wiring (passedUpBody.ts).
+  const wire: PassedUpWiring = {
+    change: (key, next) => {
+      const x = message.questions?.find((one) => one.key === key);
+      if (!x) return;
+      setSendState((now) => (now === 'sending' ? now : 'idle'));
+      here.change(x, next);
+    },
+    openFile: openFile ? (file) => openFile(file) : undefined,
+    tryPrototype: (key) => setTrying(key),
+    openThread: () => onOpen(thread.thread_id),
+    comments: comments.body,
+  };
+  const acts = useRef(passedUpActs(wire));
+  acts.current = passedUpActs(wire);
+  const name = agentName(message.author);
+  const data = passedUpBodyData({ thread, message, answerOf: (x) => (message.questions ?? []).some((one) => one.key === x.key) ? answerOf(x) : x.answer, readOnly: sending || away, name, comments: sending || away ? null : comments.body, acts, only: alone ? q.key : undefined });
   const said = sendState === 'uploading' ? UPLOADING_LINE : sendState === 'failed' ? 'Couldn’t send. Try again.' : null;
+  // The thread's foot (components/Thread.tsx): its buttons, its open questions, its draft's line, here for this message.
+  const picks = (message.questions ?? []).filter((x) => answerOf(x) && !answerOf(x)!.skipped).length;
+  const skipped = (message.questions ?? []).filter((x) => answerOf(x)?.skipped).length;
+  // While it goes the Send stays (busy), so focus stays on it until the card folds.
+  const draft = !away && (answered.length > 0 || going > 0 || sendState === 'sending');
+  const unsent = { reply: false, picks, comments: going, skipped };
+  const noteId = `ib-co-pu-draft-${message.id}`;
+  const open = threadOpenQuestions(thread.messages, () => true).questions;
+  const first = open[0];
+  const deciding = first && decide?.available(thread.thread_id, first.id) ? { count: open.length, onDecide: () => decide.open(thread.thread_id, first.id, cardRef.current ?? document.body) } : null;
+  const list = comments.chip.list;
+  // The thread's Send, named for the chat's own lookups (its tests, the questions view).
+  useLayoutEffect(() => sendRef.current?.setAttribute('data-co-passed-up-send', ''));
   return (
-    <div ref={cardRef} className="ib-co-pu-card" data-co-passed-up-question={id}>
+    <div ref={cardRef} className="ib-co-pu-card" data-co-passed-up-question={idOf(q)}>
       <CommentPictures thread={thread.thread_id} records={comments.records}>
-        <DontAskCards message={message} on>
-          {voice.wrap(<MessageBody
-            message={message}
-            onlyQuestion={q.key}
-            projectRoot={thread.project.root}
-            repo={thread.project.repo ?? null}
-            readOnly={sending || away}
-            answers={answers}
-            onPick={(key, next) => {
-              if (key !== q.key) return;
-              setSendState((now) => (now === 'sending' ? now : 'idle'));
-              here.change(q, next);
-            }}
-            skipStays
-            footerFor={() => null}
-            threadAttachments={threadLinkAttachments(thread.messages)}
-            onOpenInlineImage={openFile ? (image) => openFile(image) : undefined}
-            onOpenAttachment={(attachment) => openFile?.(attachment)}
-            onTryPrototype={() => setTrying(true)}
-            comments={sending || away ? undefined : comments.body}
-          />)}
-        </DontAskCards>
+        {voice.wrap(<MessageView data={data} draw={drawMessageBody} />)}
       </CommentPictures>
+      <div className="ib-co-pu-foot">
+        <div className="ib-acts ib-footrow" data-foot-row="">
+          <div className="ib-footbtns" data-foot-buttons="">
+            <ClosedReplyButtons phone={phone} draft={draft} draftCount={picks + skipped + going} draftWords={unsentWords(unsent, false)} footStatusIds={noteId}
+              openBox={() => onOpen(thread.thread_id)} busy={sending || away || voice.busy} onSend={() => void send()} sendRef={sendRef} />
+            {open.length > 0 && (
+              <OpenQuestionsButton questions={open} decide={deciding} phone={phone} measure={() => new Map()} rowForm={phone ? 'count' : 'short'}
+                onPick={(oq) => {
+                  const field = oq.messageId === message.id ? cardRef.current?.querySelector<HTMLElement>(`[data-question-key="${CSS.escape(oq.key)}"]`) : null;
+                  if (field) field.scrollIntoView({ block: 'center' });
+                  else onOpen(thread.thread_id);
+                }} />
+            )}
+          </div>
+          {draft && !phone && (
+            <div className="ib-footstatus" data-foot-status="">
+              <DraftFootNote id={noteId} unsent={unsent} onComments={() => comments.chip.onList(list ? null : { at: null })} commentsOpen={!!list} />
+            </div>
+          )}
+        </div>
+        {list && (
+          <div className="ib-annat ib-annfoot">
+            <div className="ib-annat-in">
+              <AnnotationsList {...comments.chip} at={list.at} press={list.press} onClose={() => comments.chip.onList(null)} />
+            </div>
+          </div>
+        )}
+        {(waits ?? said ?? comments.line) && (
+          <span className="ib-co-pu-to" dir="auto">
+            {waits ?? said ?? comments.line}
+          </span>
+        )}
+      </div>
       {trying && createPortal(
-        <DecisionPrototype proto={{ messageId: message.id, key: q.key }} held={held} answers={answer} onPick={(next) => here.change(q, next)} onClose={() => setTrying(false)} />,
+        <DecisionPrototype proto={{ messageId: message.id, key: trying }} held={held} answers={answerOf(message.questions!.find((x) => x.key === trying) ?? q)} onPick={(next) => wire.change(trying, next)} onClose={() => setTrying(null)} />,
         cardRef.current?.closest('.pn-inbox') ?? document.body,
       )}
-      <div className="ib-co-pu-foot">
-        <button type="button" className="ib-btn ib-pri" disabled={(!answer && going === 0) || sending || away || voice.busy} onClick={() => void send()} data-co-passed-up-send="">
-          Send
-        </button>
-        {!away && <AnnotationsChip {...comments.chip} />}
-        <span className="ib-co-pu-to" dir="auto">
-          {waits ?? said ?? (comments.line ? comments.line : `Goes to ${agent}${line ? ` in ${titleOf(line.row)}` : ''}`)}
-        </span>
-      </div>
     </div>
   );
 }
@@ -271,13 +337,16 @@ function viewOf(item: PassedUpItem, held: HeldThread | null, failed: boolean): V
   return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id, inWords), skipped: null };
 }
 
-export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
+/**
+ * One passed-up item, or the first of those passed up from one message (`siblings`, the rest): its message is drawn
+ * once, as its thread draws it.
+ */
+export function PassedUpView({ item, siblings = [], line, onOpen, decide, alone = false }: { item: PassedUpItem; siblings?: readonly PassedUpItem[]; line: CoordinatorLine | null; onOpen: Open; decide?: Decide; /** In the chat's "Only the questions": drawn alone, as the thread's own questions view draws a card. */ alone?: boolean }) {
   const { held, failed, retry, client } = useWorkerThread(item, line?.row.last_at ?? null);
   const marks = useCoordinatorMarks(item.thread_id);
-  const here = usePassedUpAnswersHere();
   const now = viewOf(item, held, failed);
-  // Skipped on its card just now: the card stays, its note and Send in reach, until its agent is told.
-  const view: View = now.kind === 'folded' && now.skipped && held && here.stays(item.id) ? { kind: 'waiting', held, message: now.message, q: now.skipped } : now;
+  // Skipped and its agent not told: the card stays, as in its thread (Unskip, a note, its Send).
+  const view: View = now.kind === 'folded' && now.skipped && held ? { kind: 'waiting', held, message: now.message, q: now.skipped } : now;
   const foldRef = useRef<HTMLButtonElement | null>(null);
   const boxRef = useRef<HTMLDivElement | null>(null);
   const hadFocus = useRef(false);
@@ -332,19 +401,29 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
       // An answer can beat the read of the worker. Never draw its old live buttons in a folded row.
       const state = view.message.questions?.[0]?.state;
       return (
-        <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="folded" {...marks}>
-          {permission && held && (state === 'sent' || state === 'closed' || state === 'superseded')
-            ? <ThreadPermissionCard attachCommand={held?.attach_command} message={view.message} thread={held.thread} machine={item.machine} onChanged={() => onSent(null)} />
-            : <Folded message={view.message} item={item} answer={permission ? 'Answered' : view.answer} at={view.at} skipped={view.skipped} onUndo={noteFocus} onOpen={onOpen} foldRef={foldRef} />}
-        </div>
+        <>
+          <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="folded" {...marks}>
+            {permission && held && (state === 'sent' || state === 'closed' || state === 'superseded')
+              ? <ThreadPermissionCard attachCommand={held?.attach_command} message={view.message} thread={held.thread} machine={item.machine} onChanged={() => onSent(null)} />
+              : <Folded message={view.message} item={item} answer={permission ? 'Answered' : view.answer} at={view.at} skipped={view.skipped} onUndo={noteFocus} onOpen={onOpen} foldRef={foldRef} />}
+          </div>
+          {/* Answered: the next one passed up from its message draws the message now. */}
+          {siblings[0] && <PassedUpView item={siblings[0]} siblings={siblings.slice(1)} line={line} onOpen={onOpen} decide={decide} alone={alone} />}
+        </>
       );
     }
     case 'waiting':
       return (
-        <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="waiting" {...marks}>
-          <Who message={view.message} item={item} line={line} onOpen={onOpen} />
+        <div ref={boxRef} className={alone ? 'ib-co-pu ib-qo-group' : 'ib-co-pu ib-message'} data-co-passed-up={item.id} data-co-passed-up-state="waiting" data-author={alone ? undefined : 'agent'} {...marks}>
           {item.why && item.why !== item.prompt && <p className="ib-co-pu-why" dir="auto">{item.why}</p>}
-          {permission ? <ThreadPermissionCard attachCommand={held?.attach_command} message={view.message} machine={item.machine} thread={view.held.thread} onChanged={() => onSent(null)} /> : view.q ? <QuestionCard message={view.message} q={view.q} held={view.held} line={line} onSent={noteFocus} /> : <PlanItem message={view.message} thread={view.held.thread} onOpen={onOpen} onSent={onSent} />}
+          {alone ? (
+            <QuestionGroupHead message={view.message} shown={`${agentName(view.message.author)} · ${line ? titleOf(line.row) : 'its thread'}`} onJump={() => onOpen(item.thread_id)} />
+          ) : (
+            <ThreadHead message={view.message} thread={view.held.thread} threadName={line ? titleOf(line.row) : 'its thread'} onOpen={onOpen} />
+          )}
+          <div className={alone ? 'ib-qo-cards' : 'ib-msg'}>
+          {permission ? <ThreadPermissionCard attachCommand={held?.attach_command} message={view.message} machine={item.machine} thread={view.held.thread} onChanged={() => onSent(null)} /> : view.q ? <QuestionCard message={view.message} questions={[view.q, ...siblingQuestions(view.message, siblings, view.q)]} held={view.held} onSent={noteFocus} onOpen={onOpen} decide={decide} alone={alone} /> : <PlanItem message={view.message} thread={view.held.thread} onOpen={onOpen} onSent={onSent} />}
+          </div>
         </div>
       );
   }

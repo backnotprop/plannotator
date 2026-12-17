@@ -17,7 +17,7 @@ import { CoordinatorMark, markWords } from './CoordinatorMark';
 import { useCoordinatorMarks } from './coordinatorFocus';
 import { lineTip } from './CoordinatorList';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
-import { PassedUpView } from './PassedUp';
+import { PassedUpView, byItemMessage } from './PassedUp';
 import { passedUpOf } from './passedUpItems';
 import { WaitingCard, type Decide } from './WaitingCard';
 
@@ -115,16 +115,16 @@ export function CoordinatorUnder({ coordinator, lines, messageIds, onOpen, decid
   for (const line of lines.lines) if (line.entry.from_message_id && messageIds.has(line.entry.from_message_id)) at(line.entry.from_message_id).lines.push(line);
   const loosePassed = passed.filter((p) => !(p.from && messageIds.has(p.from)));
   for (const item of passed) if (item.from && messageIds.has(item.from)) at(item.from).passed.push(item);
-  const passedView = (item: (typeof passed)[number]) => <PassedUpView key={`${item.thread_id}:${item.id}`} item={item} line={lines.byId.get(item.thread_id) ?? null} onOpen={onOpen} />;
+  const passedView = ({ item, siblings }: { item: (typeof passed)[number]; siblings: (typeof passed)[number][] }) => <PassedUpView key={`${item.thread_id}:${item.id}`} item={item} siblings={siblings} line={lines.byId.get(item.thread_id) ?? null} onOpen={onOpen} decide={decide} />;
   return (
     <>
-      {loosePassed.length > 0 && <div className="ib-co-loose">{loosePassed.map(passedView)}</div>}
+      {loosePassed.length > 0 && <div className="ib-co-loose">{byItemMessage(loosePassed).map(passedView)}</div>}
       {[...byMessage].map(([messageId, under]) => (
         <Under key={messageId} chatId={coordinator.thread_id} messageId={messageId}>
           {under.lines.map((line) => (
             <ThreadLine key={line.id} line={line} onOpen={onOpen} decide={decide} drawn={new Set(under.passed.map((p) => p.id))} />
           ))}
-          {under.passed.map(passedView)}
+          {byItemMessage(under.passed).map(passedView)}
         </Under>
       ))}
     </>

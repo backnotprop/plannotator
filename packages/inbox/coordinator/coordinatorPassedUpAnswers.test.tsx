@@ -150,7 +150,8 @@ async function world(workers: number, options: { readMs?: (index: number) => num
     await act(async () => root!.render(<QueryClientProvider client={client}><div className="pn-inbox"><Chat /></div></QueryClientProvider>));
   };
   const card = (i: number, n = 0) => document.querySelector<HTMLElement>(`[data-co-passed-up-question="${idOf(i, n)}"]`);
-  const choice = (i: number, option: number, n = 0) => card(i, n)?.querySelectorAll<HTMLInputElement>('input[data-question-control]')[option] ?? null;
+  // One message's questions are one card, drawn whole as in its thread: a question is its fieldset there.
+  const choice = (i: number, option: number, n = 0) => document.querySelector(`[data-co-passed-up-question^="${asked[i]!.id}/"] fieldset[data-question-key="${store.questionsOf(asked[i]!.id)[n]!.key}"]`)?.querySelectorAll<HTMLInputElement>('input[data-question-control]')[option] ?? null;
   /** The first worker's agent asks to run a command. */
   const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: '```\necho inside-the-script\ngit push origin main\n```\n\nPurpose: Publish the build\n\n:::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
   return {
@@ -397,18 +398,18 @@ test.skipIf(!hasDom)('Unskip opens the question again, pressed after the Skip sa
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
 });
 
-test.skipIf(!hasDom)('a question skipped before this window opened is its folded line, whose Undo opens it again', async () => {
+test.skipIf(!hasDom)('a question skipped before this window opened is still its card, as in its thread, whose Unskip opens it again', async () => {
   const w = await world(1, { chatAsks: false });
   const q = w.state(0);
   w.store.savePicks(w.asked[0]!.id, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: [], skipped: true } }], { skipNow: true });
   await w.open();
-  await until(() => document.querySelector('[data-co-passed-up-undo]'));
-  expect(w.card(0)).toBeNull();
-  const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
+  await until(() => cardButton(w.card(0), 'Unskip'));
+  expect(document.querySelector('[data-co-passed-up-fold]')).toBeNull();
+  const undo = cardButton(w.card(0), 'Unskip')!;
   await act(async () => (undo.focus(), undo.click()));
   await until(() => w.state(0).state === 'open' && w.card(0));
   expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
-  expect(w.card(0)!.contains(document.activeElement)).toBe(true);
+  expect(cardButton(w.card(0), 'Skip')).toBeTruthy();
 });
 
 const heldEntry = (key: string, route: string, state: string, more: Record<string, unknown> = {}) =>
@@ -460,7 +461,7 @@ test.skipIf(!hasDom)('a Send while the linked machine is away waits behind the p
   expect(w.held.bodies).toHaveLength(2);
   // Sent, waiting for that machine: nothing left for the Send, and the card says so.
   await frame('ob_2', `messages/${w.asked[0]!.id}/reply`, 'queued');
-  expect(w.cardSend(0)!.disabled).toBe(true);
+  expect(w.cardSend(0)?.disabled ?? true).toBe(true);
   expect(foot()).toContain('Sending to');
   w.held.on = false;
   apply(0);
@@ -494,8 +495,8 @@ test.skipIf(!hasDom)('two answers to one message, one of them sent elsewhere mea
   const first = w.state(0);
   // Sent from another device a moment before this Send: this window has not heard.
   w.before.reply = () => w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: first.key, revision: first.revision }] });
+  // One Send under their message sends both.
   await w.press(0);
-  await w.press(0, 1);
   await until(() => w.state(0, 1).state === 'sent');
   expect(w.state(0, 1)).toMatchObject({ state: 'sent', answer: { selected: ['Red'] } });
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });

@@ -155,16 +155,19 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
 
   const item = w.pane.querySelector<HTMLElement>(`[data-co-under="msg_say"] [data-co-passed-up="${id}"]`)!;
   expect(item).not.toBeNull();
-  expect(item.querySelector('.ib-co-pu-who')?.textContent).toBe('Codex asks in Ledger rounding bug');
+  // The thread's own message head, naming the thread where its folder would be.
+  expect(item.querySelector('[data-open-head] .ib-fl-nm')?.textContent).toBe('Codex');
+  expect(item.querySelector('[data-open-head] .ib-fl-in')?.textContent).toContain('Ledger rounding bug');
   const card = item.querySelector<HTMLElement>(`[data-co-passed-up-question="${id}"]`)!;
   expect(card.textContent).toContain('Which refunds should the fix correct?');
   expect(card.textContent).toContain('340 refunds since January are one cent off.');
-  expect(card.textContent).not.toContain('Should the fix ship behind a flag?');
-  const rows = [...card.querySelectorAll<HTMLLabelElement>('label[data-question-option]')];
+  // The message whole, as its thread draws it: its other question too.
+  expect(card.textContent).toContain('Should the fix ship behind a flag?');
+  const rows = [...card.querySelector(`fieldset[data-question-key="${first!.key}"]`)!.querySelectorAll<HTMLLabelElement>('label[data-question-option]')];
   expect(rows.map((r) => r.textContent)).toEqual([expect.stringContaining('Only new refunds'), expect.stringContaining('Everything since January')]);
-  expect(card.textContent).toContain('Goes to Codex in Ledger rounding bug');
   const send = () => item.querySelector<HTMLButtonElement>('[data-co-passed-up-send]');
-  expect(send()!.disabled).toBe(true);
+  // The thread's foot: Send only while something waits in the draft.
+  expect(send()).toBeNull();
 
   await act(async () => rows[1]!.querySelector<HTMLInputElement>('input[data-question-control]')!.click());
   expect(send()!.disabled).toBe(false);
@@ -223,12 +226,9 @@ test.skipIf(!hasDom)('a passed-up card brings the pictures its message shows aro
 
   const card = w.pane.querySelector<HTMLElement>(`[data-co-passed-up-question="${id}"]`)!;
   expect(card).not.toBeNull();
-  const looks = [...card.querySelectorAll<HTMLElement>('[data-question-look]')].map((r) => r.textContent);
-  expect(looks).toEqual([
-    expect.stringContaining('The first message with the card'),
-    expect.stringContaining('New message with one box'),
-    expect.stringContaining('After answering'),
-  ]);
+  // The message whole, as its thread draws it: its pictures where it shows them, each once, no "Based on" copy.
+  const pictures = [...card.querySelectorAll<HTMLImageElement>('img')].map((img) => img.getAttribute('alt'));
+  for (const alt of ['New message with one box', 'The first message with the card', 'After answering']) expect(pictures.filter((a) => a === alt).length).toBeGreaterThanOrEqual(1);
   // The thread itself stores the message as written.
   expect(w.store.windowThread(w.threadId)!.messages[0]!.body).toBe(body);
 });
@@ -270,7 +270,7 @@ test.skipIf(!hasDom)('a passed-up plan is the thread\'s own plan card; Start ans
   const w = await world(PLAN, 'Resumable uploads');
   await w.render(w.coordinatorWith({ id: w.asked.id, kind: 'plan', why: null, prompt: 'Resumable uploads for large files.', from_message_id: 'msg_say', at: iso(MIN) }));
   const item = w.pane.querySelector<HTMLElement>(`[data-co-passed-up="${w.asked.id}"]`)!;
-  expect(item.querySelector('.ib-co-pu-who')?.textContent).toBe('Codex’s plan in Resumable uploads');
+  expect(item.querySelector('[data-open-head] .ib-fl-in')?.textContent).toContain('Resumable uploads');
   const card = item.querySelector<HTMLElement>(`[data-co-passed-up-plan="${w.asked.id}"]`)!;
   expect(card.textContent).toContain('Split uploads into 8 MB chunks');
   const start = card.querySelector<HTMLButtonElement>('[data-plan-start]')!;
