@@ -123,8 +123,8 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
       {/* Straight to the thread, past the row's details (the person, 2026-12-17). */}
       <span className="ib-co-gos">
         <RowGo title="Open thread" label={`Open thread: ${title}`} onPress={() => onOpen(line.id)} />
+        {onHide && <RowHide name={title} onPress={() => onHide(line.id)} />}
       </span>
-      {onHide && <RowHide name={title} onPress={() => onHide(line.id)} />}
       {peekOpen && (
         <PeekHide.Provider value={onHide ? () => onHide(line.id) : null}>
           <CoordinatorPeek

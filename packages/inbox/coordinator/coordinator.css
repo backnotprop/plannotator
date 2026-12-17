@@ -74,18 +74,19 @@
 .ib-co-askrow:is([data-kind="doing"], [data-kind="todo"]) > .pn-space-icon { color: var(--primary); }
 .ib-co-askrow[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
 .ib-co-askrow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-/* A row's "Asked ↗" and "Answer ↗" (RowGo.tsx), right after its name, as a thread row's arrow (the person, 2026-12-17).
-   Their room is empty until the row or a link is pointed at or holds the keyboard's focus; then it takes their width, so
-   a long name is cut before them and nothing lies on it. */
+/* A goal row's "Asked ↗", "Answer ↗" (RowGo.tsx) and Hide: one group right after its name. Nothing moves when the row is
+   pointed at (the person, 2026-12-17): no room is made, and where a long name leaves none the group sits at the row's end,
+   over the name's tail, on the row's own hover colour. */
 .ib-co-asks li { position: relative; }
 .ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-gos { opacity: 1; pointer-events: auto; }
-.ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
-.ib-co-askrow > .ib-co-goslot { width: 0; margin-inline-start: -8px; font-size: var(--ib-fs-12, 12px); anchor-name: --co-ask-go; }
-.ib-co-asks li:is(:hover, :has(:focus-visible), :has(> .ib-co-gos:focus-within)) > .ib-co-askrow > .ib-co-goslot { width: 5em; margin-inline-start: 0; }
-.ib-co-asks li:is(:hover, :has(:focus-visible), :has(> .ib-co-gos:focus-within)):has(.ib-co-go + .ib-co-go) > .ib-co-askrow > .ib-co-goslot { width: 10.6em; }
+.ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
+.ib-co-askrow > .ib-co-goslot { width: 0; margin-inline-start: -8px; anchor-name: --co-ask-go; }
+.ib-co-asks .ib-co-gos { --co-cover: color-mix(in srgb, var(--muted) 75%, var(--card)); background: var(--co-cover); border-radius: 5px; }
+.ib-co-asks .ib-co-gos::before { content: ''; position: absolute; inset: 0 100% 0 auto; width: 8px; background: linear-gradient(to right, transparent, var(--co-cover)); }
 @supports (anchor-name: --co-go) {
-  .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; }
+  .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; margin-left: 8px; position-try-fallbacks: --co-ask-end; }
 }
+@position-try --co-ask-end { left: auto; right: 4px; margin-left: 0; }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-askrow { min-height: 44px; }
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
@@ -133,6 +134,7 @@
 .ib-co-row:not(:has(.ib-co-goslot)):is(:hover, :focus-visible):has(+ .ib-co-gos) .ib-co-steps,
 .ib-co-row:not(:has(.ib-co-goslot)):has(+ .ib-co-gos:is(:hover, :focus-within)) .ib-co-steps { visibility: hidden; }
 .ib-co-goslot { flex: none; width: 24px; height: 22px; anchor-name: --co-go; }
+.ib-co-row:has(~ .ib-co-gos > .ib-co-hide) .ib-co-goslot { width: 50px; }
 /* Every row's slot has one name: a link's anchor is the one inside its own `<li>`, its containing block. */
 @supports (anchor-name: --co-go) {
   .ib-co-row:has(.ib-co-goslot) + .ib-co-gos { position-anchor: --co-go; top: anchor(top); left: anchor(left); right: auto; }
@@ -141,27 +143,16 @@
 .ib-co-li:not([data-co-open]) > .ib-co-row:has(+ .ib-co-gos:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 @media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-gos, .ib-co-goslot { display: none; } }
 
-/* Hide (RowHide.tsx), at a row's right end while the row is pointed at or focused: over a thread row's step count, and
-   on a goal row the name makes room for it. Where nothing hovers, the drop-down and the goal page hide instead. */
+/* Hide (RowHide.tsx), in a row's group of quick links. Where nothing hovers, the drop-down and the goal page hide. */
 .ib-co-hide {
-  position: absolute; top: 5px; right: 6px; display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0;
-  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); cursor: pointer; opacity: 0; pointer-events: none;
+  display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0;
+  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); cursor: pointer;
 }
 .ib-co-hide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
 .ib-co-hide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
-.ib-co-row:is(:hover, :focus-visible) ~ .ib-co-hide, .ib-co-gos:is(:hover, :focus-within) ~ .ib-co-hide, .ib-co-hide:is(:hover, :focus-visible),
-.ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-hide { opacity: 1; pointer-events: auto; }
-.ib-co-row:has(~ .ib-co-hide):is(:hover, :focus-visible) .ib-co-steps,
-.ib-co-row:has(~ .ib-co-hide:is(:hover, :focus-visible)) .ib-co-steps,
-.ib-co-row:has(~ .ib-co-gos:is(:hover, :focus-within)):has(~ .ib-co-hide) .ib-co-steps { visibility: hidden; }
-.ib-co-li:not([data-co-open]) > .ib-co-row:has(~ .ib-co-hide:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 .ib-goal-hide { display: none; }
 .ib-goal-hide { align-items: center; gap: 6px; align-self: flex-start; padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
-@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
-  .ib-co-asks li:is(:hover, :has(:focus-visible)):has(> .ib-co-hide) > .ib-co-askrow { padding-right: 36px; }
-}
 @media (hover: none), (pointer: coarse), (max-width: 767px) {
-  .ib-co-hide { display: none; }
   .ib-goal-hide { display: inline-flex; min-height: 44px; }
 }
 

@@ -104,7 +104,7 @@ test.beforeAll(async () => {
 
   chat = await say(laptop, CHAT_SESSION, { subject: 'Release desk', body: 'I am keeping an eye on the release, the search index and the sign-in fix.' });
   waiting = await say(laptop, 'ses-signing', { subject: 'Signing fix for the Windows build', body: ':::question\nShip the signing fix now, or wait for Monday?\n\n- [ ] Now\n- [ ] Monday\n:::' });
-  working = await say(laptop, 'ses-search', { subject: 'Docs search index is too large to load on a phone', body: 'Halving the index now.', steps: [{ step: 'Measure', status: 'done' }, { step: 'Split the index', status: 'doing' }, { step: 'Check on a phone', status: 'todo' }] });
+  working = await say(laptop, 'ses-search', { subject: 'Docs search index is too large to load on a phone and times out on a slow connection', body: 'Halving the index now.', steps: [{ step: 'Measure', status: 'done' }, { step: 'Split the index', status: 'doing' }, { step: 'Check on a phone', status: 'todo' }] });
   changelog = await say(laptop, 'ses-changelog', { subject: 'Changelog for 4.2', body: 'Drafting it from the merged work.', steps: [{ step: 'Collect changes', status: 'done' }, { step: 'Write it', status: 'doing' }] });
   finished = await say(laptop, 'ses-old', { subject: 'Old theme cleanup', body: 'Merged.', steps: [{ step: 'Ship it', status: 'done' }] });
 
@@ -118,7 +118,7 @@ test.beforeAll(async () => {
   const wrote = await window(`/api/inbox/messages/${chatFirst}/reply`, { idempotency_key: 'asks', words: 'Get 4.2 out, make search fit on a phone, and look at dark mode some day.' });
   expect(wrote.status, await wrote.clone().text()).toBe(200);
   const from = ((await wrote.json()) as { reply: { id: string } }).reply.id;
-  for (const [key, name, state] of [['release', 'Release 4.2', 'in-progress'], ['search', 'Search fits on a phone', 'in-progress'], ['dark', 'Dark mode for the docs site, when there is time', 'open']]) {
+  for (const [key, name, state] of [['release', 'Release 4.2', 'in-progress'], ['search', 'Search fits on a phone', 'in-progress'], ['dark', 'Dark mode for the docs site, when there is time, with the same colours on the blog', 'open']]) {
     await coordinatorSays({ verb: 'ask', key, from, name, state });
   }
 });
@@ -131,6 +131,20 @@ const ask = (page: Page, key: string) => panel(page).locator(`[data-co-ask="${ke
 const hidden = (page: Page) => panel(page).locator('.ib-co-hidden');
 const hiddenRow = (page: Page, id: string) => panel(page).locator(`[data-co-hidden="${id}"]`);
 const hideOn = (page: Page, el: ReturnType<typeof row>) => el.locator('xpath=ancestor::li[1]').locator('.ib-co-hide');
+
+/** Pointing at a row moves nothing in it, and Hide is right beside the row's other hover action, inside the panel. */
+async function hoverHoldsStill(page: Page, el: ReturnType<typeof row>, name: string): Promise<void> {
+  const li = el.locator('xpath=ancestor::li[1]');
+  await page.mouse.move(1, 1);
+  const before = await li.locator(name).boundingBox();
+  await el.hover();
+  expect(await li.locator(name).boundingBox()).toEqual(before);
+  const arrow = (await li.locator('.ib-co-go').last().boundingBox())!;
+  const hide = (await li.locator('.ib-co-hide').boundingBox())!;
+  expect(Math.abs(hide.x - (arrow.x + arrow.width))).toBeLessThanOrEqual(3);
+  const list = (await panel(page).boundingBox())!;
+  expect(hide.x + hide.width).toBeLessThanOrEqual(list.x + list.width);
+}
 
 async function shot(page: Page, name: string): Promise<void> {
   await page.waitForTimeout(500);
@@ -163,20 +177,20 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await here.mouse.move(1, 1);
   await shot(here, '01-today');
 
-  // Studio's window on Laptop's coordinator: the thread that needs the person, and one still working.
-  await row(here, waiting).hover();
-  await shot(here, '02-hide-on-a-thread');
-  await hideOn(here, row(here, waiting)).click();
-  await expect(row(here, waiting)).toHaveCount(0);
-  await row(here, changelog).hover();
-  await hideOn(here, row(here, changelog)).click();
-  await expect(row(here, changelog)).toHaveCount(0);
-  await ask(here, 'dark').hover();
-  await shot(here, '03-hide-on-a-goal');
-  await hideOn(here, ask(here, 'dark')).click();
-  await expect(ask(here, 'dark')).toHaveCount(0);
+  // Studio's window on Laptop's coordinator. Short and long names, threads and goals: one group of hover actions.
+  for (const [el, name, picture] of [[row(here, changelog), '.ib-co-name', '02-thread-short'], [row(here, working), '.ib-co-name', '03-thread-long'], [ask(here, 'release'), '.ib-co-askrow-name', '04-goal-short'], [ask(here, 'dark'), '.ib-co-askrow-name', '05-goal-long']] as const) {
+    await hoverHoldsStill(here, el, name);
+    await shot(here, picture);
+  }
+
+  // The thread that needs the person, one still working, and a goal.
+  for (const el of [row(here, waiting), row(here, changelog), ask(here, 'dark')]) {
+    await el.hover();
+    await hideOn(here, el).click();
+    await expect(el).toHaveCount(0);
+  }
   await here.mouse.move(1, 1);
-  await shot(here, '04-hidden-folded');
+  await shot(here, '06-hidden-folded');
 
   // Laptop, where the coordinator lives, has the same three.
   for (const thread of [waiting, changelog]) await expect(row(there, thread)).toHaveCount(0, { timeout: 20_000 });
@@ -196,7 +210,7 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await hidden(here).locator('.ib-co-hiddenfold').click();
   for (const id of [waiting, changelog, 'ask:dark']) await expect(hiddenRow(here, id.replace('ask:', ''))).toBeVisible();
   await here.mouse.move(1, 1);
-  await shot(here, '05-hidden-open');
+  await shot(here, '07-hidden-open');
 
   // Unhide on Laptop: back in its section on both.
   await hidden(there).locator('.ib-co-hiddenfold').click();
@@ -205,7 +219,7 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await expect(row(here, waiting)).toBeVisible({ timeout: 20_000 });
   await expect(hidden(here).locator('.ib-co-hiddenfold')).toHaveText('Hidden 2');
   await here.mouse.move(1, 1);
-  await shot(here, '06-after-unhide');
+  await shot(here, '08-after-unhide');
 
   // And a goal, from Studio.
   await hiddenRow(here, 'dark').locator('xpath=ancestor::li[1]').locator('.ib-co-unhide').click();
@@ -222,21 +236,21 @@ test('a phone: hide a thread from its drop-down and a goal from its page', async
   await row(phone, working).tap();
   const hide = panel(phone).locator(`[data-co-peek="${working}"] .ib-co-peekhide`);
   await expect(hide).toBeVisible({ timeout: 20_000 });
-  await shot(phone, '07-phone-thread-hide');
+  await shot(phone, '09-phone-thread-hide');
   await hide.tap();
   await expect(row(phone, working)).toHaveCount(0);
 
   await ask(phone, 'search').tap();
   const onPage = phone.locator('.ib-goal-hide').first();
   await expect(onPage).toHaveText('Hide', { timeout: 20_000 });
-  await shot(phone, '08-phone-goal-hide');
+  await shot(phone, '10-phone-goal-hide');
   await onPage.tap();
   await expect(onPage).toHaveText('Unhide');
   await phone.getByRole('tab', { name: /^Threads/ }).tap();
   await expect(ask(phone, 'search')).toHaveCount(0);
   await hidden(phone).locator('.ib-co-hiddenfold').tap();
   await expect(hiddenRow(phone, working)).toBeVisible();
-  await shot(phone, '09-phone-hidden-open');
+  await shot(phone, '11-phone-hidden-open');
   await hiddenRow(phone, working).locator('xpath=ancestor::li[1]').locator('.ib-co-unhide').tap();
   await expect(row(phone, working)).toBeVisible();
   await phone.context().close();

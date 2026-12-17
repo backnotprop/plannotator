@@ -75,8 +75,8 @@ function allStuck(ask: InboxCoordinatorAsk, threads: Props['threads']) {
  * person, 2026-12-16: "a little confused by all these open goals and them having an assigned Claude agent"). Its tooltip is the whole name
  * and those threads, then the coordinator's details of it, which a screen reader hears as the row's description. A
  * row whose whole name shows, with neither, has none (the person, 2026-12-15: one saying the same is redundant).
- * Pointed at or focused, links to the message that asked it and, once answered, the answer follow its name (the person,
- * 2026-12-17).
+ * Pointed at or focused, links to the message that asked it and, once answered, the answer follow its name, then Hide
+ * (the person, 2026-12-17).
  */
 const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected, onPress, onHide, chat, answerThread, answerMessage, onShow, place }: Pick<Props, 'coordinator' | 'threads' | 'onShow' | 'onHide'> & { ask: InboxCoordinatorAsk; stuck: boolean; selected: boolean; onPress: (ask: InboxCoordinatorAsk) => void; chat: string; answerThread?: string; answerMessage?: string; place: RowPlace }) {
   const row = useRef<HTMLButtonElement>(null);
@@ -105,8 +105,8 @@ const AskRow = memo(function AskRow({ coordinator, ask, threads, stuck, selected
       <span className="ib-co-gos">
         <RowGo word="Asked" label={`Where you asked: ${ask.name}`} title="Where you asked" onPress={() => onShow({ thread_id: chat, message_id: ask.message_id })} />
         {answerThread && answerMessage && <RowGo word="Answer" label={`The answer: ${ask.name}`} title="The answer" onPress={() => onShow({ thread_id: answerThread, message_id: answerMessage })} />}
+        {onHide && <RowHide name={ask.name} onPress={() => onHide(ask.key)} />}
       </span>
-      {onHide && <RowHide name={ask.name} onPress={() => onHide(ask.key)} />}
       {text && <span id={describedBy} hidden>{text}</span>}
     </li>
   );

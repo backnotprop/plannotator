@@ -1,9 +1,8 @@
 import { Icon } from '../icons';
 
 /**
- * Hide, at a row's right end: a sibling of the row's own button inside its positioned `<li>`, shown while the row is
- * pointed at or focused (coordinator.css `.ib-co-hide`). A touch screen and the phone hide from the row's drop-down or
- * the goal's page instead.
+ * Hide, last in a row's `.ib-co-gos`, beside its quick links (the person, 2026-12-17: "any action on hover should be
+ * next to each other"). A touch screen and the phone hide from the row's drop-down or the goal's page instead.
  */
 export function RowHide({ name, onPress }: { name: string; onPress: () => void }) {
   return (
