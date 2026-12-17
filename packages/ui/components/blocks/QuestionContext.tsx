@@ -18,14 +18,15 @@ const QUESTION_CONTEXT_CSS = `
 .question-context > * { margin-top: 0.5rem; margin-bottom: 0.5rem; }
 .question-context > :first-child { margin-top: 0; }
 .question-context > :last-child { margin-bottom: 0; }
-.question-context p:where(:not([data-diagram-block] *)), .question-context .text-sm { font-size: 13px; line-height: 1.5; }
-/* A diagram's labels are paragraphs measured before they land here: these rules would clip them. */
+.question-context p, .question-context .text-sm { font-size: 13px; line-height: 1.5; }
 /* Context lines stay lines ("Stopped: …" then "Holds up: …"), as the
    authoring guide writes them; the parser keeps them as soft breaks. */
-.question-context p:where(:not([data-diagram-block] *)) { white-space: pre-line; }
-.question-context p:where(:not([data-diagram-block] *)), .question-context [data-question-context-list] span { color: inherit; }
+.question-context p { white-space: pre-line; }
+.question-context p, .question-context [data-question-context-list] span { color: inherit; }
 .question-context h1, .question-context h2, .question-context h3 { margin: 0.75rem 0 0.25rem; font-size: 14px; }
 .question-context h3 { font-size: 13.5px; }
+/* A diagram's labels are paragraphs, measured before they land here: the rules above would clip them. */
+.question-context [data-diagram-block] p { font-size: inherit; line-height: inherit; white-space: inherit; color: inherit; }
 `;
 
 /**
