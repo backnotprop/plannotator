@@ -23,10 +23,21 @@ function sizes() {
   };
 }
 
+/** What a try-out of the Decide page never draws: swapped for nothing, so the one file stays small. */
+const UNUSED = /^(mermaid|@mermaid-js\/|@excalidraw\/|@viz-js\/|@shikijs\/(langs|themes)|elkjs|cytoscape)|-face\.js$/;
+function without() {
+  return {
+    name: 'try-without',
+    enforce: 'pre' as const,
+    resolveId: (id: string) => (UNUSED.test(id) ? { id: '\0none', syntheticNamedExports: true } : null),
+    load: (id: string) => (id === '\0none' ? 'export default {};' : null),
+  };
+}
+
 export default mergeConfig(
   sharedConfig,
   defineConfig({
-    plugins: [inboxPageMarks(), sizes(), viteSingleFile()],
+    plugins: [without(), inboxPageMarks(), sizes(), viteSingleFile()],
     resolve: { alias: [{ find: /^@pierre\/diffs$/, replacement: '@pierre/diffs-sem' }] },
     build: {
       emptyOutDir: true,

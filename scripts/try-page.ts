@@ -139,7 +139,7 @@ async function main() {
   // Answers last: they change what the server holds.
   await visit(1900, 1000, false, 'decide=a', async (p) => {
     for (let i = 0; i < 8; i++) {
-      const accept = p.locator('.ib-decide [data-decision-card]').getByRole('button', { name: /^Accept recommended/ });
+      const accept = p.locator('.ib-decide').getByRole('button', { name: /^Accept recommended/ });
       if (await accept.count()) await accept.first().click().catch(() => {});
       await p.locator('.ib-decide').getByRole('button', { name: /^Send$/ }).first().click({ timeout: 2500 }).catch(() => {});
       await p.waitForTimeout(2500);
@@ -171,9 +171,7 @@ async function main() {
       await p.waitForTimeout(2500);
       await p.screenshot({ path: join(out, `${name}-${look}.png`) });
     }
-    const accept = card.getByRole('button', { name: /^Accept recommended/ });
-    if (await accept.count()) await accept.first().click();
-    await p.locator('.ib-decide').getByRole('button', { name: /^Send$/ }).first().click({ timeout: 2500 }).catch(() => console.log('no Send'));
+    await p.locator('.ib-decide').getByRole('button', { name: /^Accept recommended/ }).first().click({ timeout: 4000 }).catch(() => console.log('no Accept'));
     await p.waitForTimeout(3000);
     await p.screenshot({ path: join(out, `${name}-answered.png`) });
     console.log(name, 'after answer', (await card.first().innerText().catch(() => '')).slice(0, 60).replace(/\n/g, ' '));
