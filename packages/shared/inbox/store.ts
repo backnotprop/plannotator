@@ -2934,7 +2934,8 @@ export class InboxStore {
     // A combined project's rows read the project it went into.
     const project = this.projectsById.get(this.canonicalProjectId(root.project_id));
     if (!project) return null;
-    const messages = this.threadMessages(threadId);
+    // A run's report is no message the person sees (`isInboxRunNote`): never the row's last line, time, tick or look.
+    const messages = this.threadMessages(threadId).filter((m) => !isInboxRunNote(m));
     const seqOf = (m: InboxMessage) => this.messageSeq.get(m.id) ?? 0;
     let lastPersonSeq = 0;
     let lastAgentAt: string | null = null;
