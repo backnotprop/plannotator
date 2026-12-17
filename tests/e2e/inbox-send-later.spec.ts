@@ -234,25 +234,6 @@ test('A: the + menu and a hold on Send schedule a reply; it sends once at its ti
   await expect(page.locator('[data-later-act="ok"]')).toBeVisible();
   await page.mouse.move(1250, 60);
   await page.screenshot({ path: join(shots, 'A-8-agent-needs-ok.png'), scale: 'css' });
-  const real = await on.later();
-  // Late and couldn't be sent, drawn from rows shaped as the server keeps them (no service worker, so the route is heard).
-  const plain = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark', serviceWorkers: 'block' });
-  const late = await plain.newPage();
-  await late.route(/\/api\/inbox\/later(\?|$)/, async (route) => {
-    const now = Date.now();
-    const base = real[0]!;
-    await route.fulfill({ json: { later: [
-      { ...base, id: 'ltr_late', needs_ok: undefined, by: { kind: 'person' }, words: 'Merge the rate limit change after the load test.', state: 'sent', send_at: new Date(now - 3_600_000).toISOString(), sent: { message_id: msg.id, thread_id: other, at: new Date(now - 60_000).toISOString(), late: true } },
-      { ...base, id: 'ltr_failed', needs_ok: undefined, by: { kind: 'person' }, words: 'Start the reindex on the staging tables.', state: 'failed', send_at: new Date(now - 600_000).toISOString(), failed: { reason: 'The thread was archived.', code: 'thread_archived', at: new Date(now - 600_000).toISOString() } },
-    ] } });
-  });
-  await late.goto(on.url);
-  await late.locator(`[data-thread-id="${other}"]`).first().click();
-  await expect(late.locator('[data-later-line="failed"]')).toBeVisible({ timeout: 30_000 });
-  await expect(late.locator('[data-later-line="sent"]')).toContainText('Sent late, your Mac was asleep');
-  await late.mouse.move(1250, 60);
-  await late.screenshot({ path: join(shots, 'A-9-late-and-failed.png') });
-  await plain.close();
   expect(errors).toEqual([]);
   await context.close();
 });
@@ -275,4 +256,35 @@ test('phone: + → Send later opens the times as a sheet', async ({ browser }) =
   await expect(page.locator('[data-later-at]')).toBeVisible();
   await shot(page, 'phone-2-time-picked');
   await context.close();
+});
+
+test('late and couldn\'t be sent: the thread\'s lines, drawn from rows shaped as the server keeps them', async ({ browser }) => {
+  test.setTimeout(120_000);
+  const on = inbox();
+  const ids = await seed(on);
+  const other = ids[1]!;
+  const msg = (await on.messages(other)).at(-1)!;
+  const res = await fetch(`${on.base}/api/inbox/later`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind: 'reply', message_id: msg.id, request: { words: 'Keep the bulk action.', questions: [] }, send_at: new Date(Date.now() + 86_400_000).toISOString() }) });
+  expect(res.status).toBe(200);
+  const real = await on.later();
+  // No service worker, so the route is heard.
+  const plain = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark', serviceWorkers: 'block' });
+  const late = await plain.newPage();
+  await late.route(/\/api\/inbox\/later(\?|$)/, async (route) => {
+    const now = Date.now();
+    const base = real[0]!;
+    await route.fulfill({ json: { later: [
+      { ...base, id: 'ltr_late', needs_ok: undefined, by: { kind: 'person' }, words: 'Merge the rate limit change after the load test.', state: 'sent', send_at: new Date(now - 3_600_000).toISOString(), sent: { message_id: msg.id, thread_id: other, at: new Date(now - 60_000).toISOString(), late: true } },
+      { ...base, id: 'ltr_failed', needs_ok: undefined, by: { kind: 'person' }, words: 'Start the reindex on the staging tables.', state: 'failed', send_at: new Date(now - 600_000).toISOString(), failed: { reason: 'The thread was archived.', code: 'thread_archived', at: new Date(now - 600_000).toISOString() } },
+    ] } });
+  });
+  await late.goto(on.url);
+  await late.locator(`[data-thread-id="${other}"]`).first().waitFor();
+  await closeSidebar(late);
+  await late.locator(`[data-thread-id="${other}"]`).first().click();
+  await expect(late.locator('[data-later-line="failed"]')).toBeVisible({ timeout: 30_000 });
+  await expect(late.locator('[data-later-line="sent"]')).toContainText('Sent late, your Mac was asleep');
+  await late.mouse.move(1250, 60);
+  await late.screenshot({ path: join(shots, 'A-9-late-and-failed.png') });
+  await plain.close();
 });
