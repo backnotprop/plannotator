@@ -4757,7 +4757,7 @@ export class InboxStore {
           return state === "open" || (r.kind !== "action" && state === "picked");
         })
         .map((r) => ({ kind: r.kind === "action" ? ("action" as const) : ("question" as const), position: r.position, prompt: r.prompt }));
-      const body = composeInboxActionsReply({ reported: sent, all: all.map((r) => sent.find((x) => x.id === r.id) ?? r), stillOpen });
+      const body = composeInboxActionsReply({ reported: sent, all: all.map((r) => sent.find((x) => x.id === r.id) ?? r), stillOpen, runs: this.actionRunsOf(message.id) });
       const reply: InboxMessage = {
         id: replyId,
         project_id: message.project_id,
@@ -7346,6 +7346,22 @@ export class InboxStore {
     return out;
   }
 
+  /**
+   * The commands of a message's action items as the person ran them, in words per item key (server
+   * inbox-run-routes.ts sets it; the runs and their journal live there). The reply that reports an item carries them:
+   * a run from an action item sends the agent nothing by itself. Unset (a store without runs): nothing.
+   */
+  actionRunWords: ((messageId: string) => Readonly<Record<string, string>>) | null = null;
+
+  private actionRunsOf(messageId: string): Readonly<Record<string, string>> | undefined {
+    try {
+      return this.actionRunWords?.(messageId);
+    } catch {
+      // The report goes without them rather than not at all.
+      return undefined;
+    }
+  }
+
   /** The reply's "Action items you asked for" for the action items it sends, one group per asking message, in thread order. */
   private stagedActionsSection(message: InboxMessage, sent: readonly InboxQuestionRecord[], stillOpen: readonly InboxQuestionRecord[]): string {
     if (sent.length === 0) return "";
@@ -7357,6 +7373,7 @@ export class InboxStore {
         message_id: id,
         reported: sent.filter((r) => r.message_id === id),
         all: this.questionRecords(id).filter((r) => r.kind === "action").map((r) => sent.find((x) => x.id === r.id) ?? r),
+        runs: this.actionRunsOf(id),
       }));
     // The asking session's action items still open (its questions' still-open line is the reply's own), each
     // named with its message when that is not the one the reply answers: A1 is per message, so never two items.
