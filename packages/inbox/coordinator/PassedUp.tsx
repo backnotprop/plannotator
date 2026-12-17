@@ -2,7 +2,7 @@
  * A passed-up question or plan, drawn with the worker's own card in the coordinator's chat. Its answer is the person's
  * reply in the worker's thread carrying only this item, never the thread's other drafts.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { inboxPlanStates, parseInboxPlanBlock } from '@plannotator/core/inbox-actions';
 import { isInboxNote, type InboxMessageWire, type InboxQuestion, type InboxThread } from '@plannotator/core/inbox-types';
 import { newUuid } from '@plannotator/ui/utils/uuid';
@@ -18,6 +18,7 @@ import { readWithRetries } from '../decisions/readRetry';
 import { useSittingThread } from '../decisions/sittingThread';
 import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
+import { WorkerLinks } from './workerLinks';
 import { answerWords } from '../decisions/model';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import { PlanCard } from '../plan/PlanCard';
@@ -124,6 +125,7 @@ function Folded({ message, item, answer, at, skipped, onUndo, onOpen, foldRef }:
 function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMessageWire; q: InboxQuestion; thread: InboxThread; line: CoordinatorLine | null; onSent: () => void }) {
   // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
   const here = usePassedUpAnswersHere();
+  const openWorker = useContext(WorkerLinks);
   const id = `${message.id}/${q.key}`;
   const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed'>('idle');
@@ -139,6 +141,9 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
     setSendState(left > 0 ? 'failed' : 'idle');
   };
   const agent = agentName(message.author);
+  // A picture, film or page the card names opens beside the chat, as its picture choices do.
+  const openFile = openWorker ? (file: { id: string; name: string }) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus: null, view: 'side' } }) : undefined;
+  const threadFiles = useMemo(() => thread.messages.flatMap((m) => m.attachments ?? []), [thread.messages]);
   return (
     <div className="ib-co-pu-card" data-co-passed-up-question={id}>
       <MessageBody
@@ -155,7 +160,9 @@ function QuestionCard({ message, q, thread, line, onSent }: { message: InboxMess
           here.change(q, next);
         }}
         footerFor={() => null}
-        onOpenAttachment={() => {}}
+        threadAttachments={threadFiles}
+        onOpenInlineImage={openFile}
+        onOpenAttachment={(attachment) => openFile?.(attachment)}
       />
       <div className="ib-co-pu-foot">
         <button type="button" className="ib-btn ib-pri" disabled={!answer || sending || away} onClick={() => void send()} data-co-passed-up-send="">
