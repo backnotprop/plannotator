@@ -267,7 +267,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
     await phone.close();
   }
 
-  // Laptop's asks link to their threads in Studio's window as in Laptop's own: the count, and the goal under the mouse changes alone.
+  // Laptop's asks show in Studio's window as in Laptop's own, and the goal under the mouse changes alone.
   await pressOn(`/api/inbox/messages/${chat}/reply`, { idempotency_key: 'linked-ask', words: 'Finish the changelog first.' });
   const inChat = (await (await fetch(`${base(laptop)}/api/inbox/threads/${chat}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json()) as { thread: { messages: { id: string; author: { kind: string } }[] } };
   const from = inChat.thread.messages.find((m) => m.author.kind === 'person')!.id;
@@ -277,7 +277,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   const linked = await context.newPage();
   await linked.goto(`${studio.url}#thread=${chat}`);
   const list = linked.locator('[data-coordinator-list]').first();
-  await expect(list.locator(`[data-co-row="${workers[0]}"] .ib-co-askn`)).toHaveText('1', { timeout: 30_000 });
+  await expect(list.locator('[data-co-ask="changelog"]')).toBeVisible({ timeout: 30_000 });
   await list.locator('[data-co-ask="changelog"]').hover({ position: { x: 40, y: 16 } });
   for (const worker of workers.slice(0, 2)) {
     await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('opacity', '1');
@@ -364,7 +364,7 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   await press(field);
   await expect(field).toBeFocused();
   await expect(mic).toBeVisible();
-  // The short message stays on the same row as Add and the mic, even when Send becomes primary.
+  // The field has a row of its own over Add and the mic, and they stay put when Send becomes primary.
   // The phone's hidden sidebar can keep paused Tot animations. Only the field needs to be still.
   await expect.poll(() => box.evaluate(el => el.getAnimations({ subtree: true }).some(
     a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity,
@@ -379,9 +379,8 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   const arrow = (await send.boundingBox())!;
   expect((await box.boundingBox())!.height).toBeCloseTo(empty.height, 0);
   expect(dictate.x).toBeCloseTo(before.x, 0);
-  expect(add.x).toBeLessThan(input.x);
-  expect(input.y + input.height / 2).toBeGreaterThan(add.y);
-  expect(input.y + input.height / 2).toBeLessThan(add.y + add.height);
+  expect(add.y).toBeGreaterThanOrEqual(input.y + input.height - 1);
+  expect(Math.abs(add.y + add.height / 2 - dictate.y - dictate.height / 2)).toBeLessThan(2);
   expect(dictate.x).toBeGreaterThan(empty.x + empty.width / 2);
   expect(arrow.x).toBeGreaterThanOrEqual(dictate.x + dictate.width);
   expect(arrow.x + arrow.width).toBeLessThanOrEqual(empty.x + empty.width);
@@ -398,13 +397,13 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   }, { timeout: 20_000 }).toEqual(['person', words]);
 }
 
-test("3. From Studio's window, Laptop's chat aligns both speakers, and its Tot is picked on Laptop's record", async () => {
+test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
   const remoteReply = chatPane.locator('article[data-author="agent"]').first();
   await expect(remoteReply).toHaveAccessibleName(/Release week/);
-  await expect(remoteReply.locator('.ib-co-byline bdi')).toHaveText('Release week');
+  await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
   await sendFromLinkedChat(chatPane, laptop, chat, 'Ship the changelog once Bob Tully signs off.', false);
   // Its Tot, from Studio's window, kept on Laptop's record.
   const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
@@ -488,7 +487,7 @@ test('5. On a phone the remote author stays accessible while Tot changes and rep
     await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
     const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
     await expect(reply).toHaveAccessibleName(/Docs desk/);
-    await expect(reply.locator('.ib-co-byline bdi')).toHaveText('Docs desk');
+    await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
 
     // The phone on Laptop and the open window on Studio follow the same record, in both directions.
     const head = pane.locator('[data-co-head] .ib-co-face');
@@ -820,14 +819,6 @@ for (const phone of [false, true]) {
       if (phone) await quotes.last().tap();
       else await quotes.last().press('Enter');
       await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
-      // The jump reveals the original even if it was behind “Show earlier”.
-      // The original, the reply preview and the answer share a left edge in both directions.
-      const original = pane.locator(`[data-message-article="${ids[2]}"] .ib-body`);
-      const answer = pane.locator('article.ib-message').filter({ has: view.locator(`[data-sent-quote="${ids[2]}"]`) }).locator('.ib-body');
-      const sourceBox = (await original.boundingBox({ timeout: 5000 }))!;
-      const text = (await answer.boundingBox({ timeout: 5000 }))!;
-      expect([text.x, text.width]).toEqual([sourceBox.x, sourceBox.width]);
-      expect((await quotes.last().boundingBox({ timeout: 5000 }))!.x).toBe(text.x);
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
@@ -960,7 +951,6 @@ test('a linked coordinator shows the comments on a message together and opens th
     const summary = row.locator('.ib-co-person > summary');
     await expect(summary).toBeVisible();
     await expect(summary).toContainText('6 comments');
-    expect((await summary.boundingBox())!.width).toBe((await row.boundingBox())!.width);
     await expect(summary).toHaveAccessibleName(/Which edition/);
     await expect(row.locator('[data-sent-row]').first()).toBeHidden();
     await pane.locator(`[data-sent-quote="${reply.id}"]`).tap();

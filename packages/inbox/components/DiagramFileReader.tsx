@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
-import { ReferencedFilePane, type OpenFileRef } from './ReferencedFilePane';
+import type { OpenFileRef } from './ReferencedFilePane';
+import { ReferencedFilePane } from './referencedFilePaneLazy';
 
 /** Reuse the Inbox file viewer in the expanded drawing, scoped to the message that supplied this edition. */
 export function diagramFileReader(threadId: string | undefined, messageId: string) {

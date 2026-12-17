@@ -57,6 +57,10 @@ async function main() {
   await picture('harbor', 'settings-before.png', settings(false));
   await picture('harbor', 'settings-after.png', settings(true));
 
+  await picture('harbor', 'cart-today.png', page(bar('Your cart') + `<div style="padding:52px;color:#9a9388">Your cart is empty.</div>`));
+  mkdirSync(join(projects['harbor']!, 'notes'), { recursive: true });
+  writeFileSync(join(projects['harbor']!, 'notes', 'checkout.md'), ['# Checkout notes', '', 'What the cart page saw last month:', '', '| Came from | Visits | Left without buying |', '| --- | --- | --- |', '| Header icon, first visit | 4,120 | 81% |', '| Product page | 9,870 | 38% |', '| Email link | 1,240 | 44% |', '', '## What both versions keep', '', '- The same header and total line', '- One press back to the shop'].join('\n'));
+
   const agent = (name: string, host: string) => SimAgent.connect({ binary, env, name, host });
   const claude = await agent('Claude Code', 'claude-code');
   const codex = await agent('Codex', 'codex');
@@ -79,6 +83,7 @@ async function main() {
     '- [ ] A · One button — ![One button](shots/cart-a.png) A short message and one way back to the shop.',
     '- [ ] B · Suggestions — ![Suggestions](shots/cart-b.png) Three products under the message.', '',
     'Recommended: B · Suggestions', 'Stopped: the checkout cannot ship without this screen',
+    'Shows: ![The empty cart today](shots/cart-today.png)', 'Shows: [Checkout notes](notes/checkout.md)',
   ])].join('\n') });
   await opencode.send({ project_path: projects['harbor']!, thread: 'Search logs', body: ['The log exporter is ready once the formats are picked.', '', ':::question-multi', 'Which formats should the search logs export?', '', '- [ ] CSV', '- [ ] Parquet', '- [ ] JSON lines', '', 'Recommended: CSV', ':::'].join('\n') });
   await claude.send({ project_path: projects['harbor']!, thread: 'Settings page tidy', body: 'The three notification switches now sit together.\n\n![Before](shots/settings-before.png)\n\n![After](shots/settings-after.png)' });
@@ -123,18 +128,21 @@ async function main() {
     await context.close();
   };
   const walk = async (p: Page) => {
-    for (let i = 0; i < 8; i++) {
-      await p.locator('.ib-decide').getByRole('button', { name: /^(Later|Next)/ }).first().click({ timeout: 2500 }).catch(() => {});
-      await p.waitForTimeout(1200);
+    const page_ = p.locator('.ib-decide');
+    const tap = async (l: ReturnType<typeof p.locator>) => { await l.first().click({ timeout: 2500 }).catch(() => {}); await p.waitForTimeout(1500); };
+    // The thread in place, and each thing under "Based on", so their answers are recorded.
+    await tap(page_.locator('.ib-decide-source .ib-decide-thread'));
+    await tap(page_.getByRole('button', { name: 'Back to the decision' }));
+    await tap(page_.getByText('Checkout notes').last());
+    await tap(p.getByRole('button', { name: 'Close file' }));
+    for (let i = 0; i < 12; i++) {
+      await tap(page_.getByRole('button', { name: 'Next', exact: true }));
+      await tap(page_.locator('.ib-decide-source .ib-decide-thread'));
+      await tap(page_.getByRole('button', { name: 'Back to the decision' }));
     }
-    await p.locator('.ib-decide .ib-flip button').last().click({ timeout: 2500 }).catch(() => {});
-    await p.waitForTimeout(1500);
-    for (let i = 0; i < 4; i++) {
-      await p.locator('.ib-decide-went [data-decision-send]').click({ timeout: 2500 }).catch(() => {});
-      await p.waitForTimeout(1200);
-    }
+    for (let i = 0; i < 4; i++) await tap(page_.locator('.ib-decide-went [data-decision-send]'));
   };
-  for (const look of ['a', 'b', 'c']) await visit(1900, 1000, false, `decide=${look}`, walk);
+  await visit(1900, 1000, false, 'decide=a', walk);
   await visit(390, 844, true, 'decide=a', walk);
   // Answers last: they change what the server holds.
   await visit(1900, 1000, false, 'decide=a', async (p) => {
@@ -166,11 +174,18 @@ async function main() {
     await p.screenshot({ path: join(out, `${name}.png`) });
     const card = p.locator('.ib-decide [data-decision-card]');
     console.log(name, 'card', await card.count(), (await card.first().innerText().catch(() => '')).slice(0, 60).replace(/\n/g, ' '));
-    for (const look of ['B', 'C']) {
-      await p.locator('#try-bar button', { hasText: look }).click().catch((e) => console.log('no switch', String(e).slice(0, 100)));
+    const shot = async (label: string, open: () => Promise<void>, close: () => Promise<void>) => {
+      await open().catch((e) => console.log(name, 'no', label, String(e).slice(0, 120)));
       await p.waitForTimeout(2500);
-      await p.screenshot({ path: join(out, `${name}-${look}.png`) });
-    }
+      await p.screenshot({ path: join(out, `${name}-${label}.png`) });
+      await close().catch(() => {});
+      await p.waitForTimeout(1200);
+    };
+    await shot('list', () => p.locator('.ib-decide-where').click({ timeout: 4000 }), () => p.keyboard.press('Escape'));
+    await shot('file', () => p.locator('.ib-decide').getByText('Checkout notes').last().click({ timeout: 4000 }), () => p.getByRole('button', { name: 'Close file' }).click({ timeout: 4000 }));
+    await shot('thread', () => p.locator('.ib-decide-source .ib-decide-thread').first().click({ timeout: 4000 }), () => p.getByRole('button', { name: 'Back to the decision' }).click({ timeout: 4000 }));
+    await shot('next', () => p.locator('.ib-decide').getByRole('button', { name: 'Next', exact: true }).click({ timeout: 4000 }), () => p.locator('.ib-decide').getByRole('button', { name: 'Back', exact: true }).click({ timeout: 4000 }));
+    console.log(name, 'where', await p.locator('.ib-decide-where').innerText().catch(() => 'none'));
     await p.locator('.ib-decide').getByRole('button', { name: /^Accept recommended/ }).first().click({ timeout: 4000 }).catch(() => console.log('no Accept'));
     await p.waitForTimeout(3000);
     await p.screenshot({ path: join(out, `${name}-answered.png`) });

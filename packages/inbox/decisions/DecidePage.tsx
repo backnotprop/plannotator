@@ -1,7 +1,8 @@
 /**
- * PROTOTYPE (design/decide-page, not for merge): the Decide page. Today's Review card (DecisionMode embedded) over every
- * thread's open questions, then the finished work nobody has seen. `look`: a, one card; b, the card beside its thread;
- * c, the queue down the side.
+ * PROTOTYPE (design/decide-page, not for merge): the Decide page, built from the owner's Paper comments (2026-12-17). It
+ * covers the whole app; one decision in the middle, one dropdown to see and jump between the rest, back and next in the
+ * bottom bar. Today's Review card (DecisionMode embedded) over every thread's open questions, then what agents are
+ * going ahead with. The thread in place of the card is DecideThread.tsx; full-screen files are DecideFile.tsx.
  */
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -26,18 +27,17 @@ import { present, feedbackSender } from '../coordinator/reviewActions';
 import '../coordinator/reviewWindow.css';
 import '../coordinator/reviewItem.css';
 import './decidePage.css';
+import { DecideThread } from './DecideThread';
+import { DecideFile } from './DecideFile';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { inboxDecidePageShortcuts } from '../shortcuts/decidePage.shortcuts';
 import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget, singleKeysLive } from '../shortcuts/guards';
 
 const noLooks: InboxLookItem[] = [];
-/** Look b draws this page in two places of the window; the pile stays as it was. */
-let keptPile: 'waits' | 'going' = 'waits';
-const projectName = (d: InboxDecision) => d.thread.project.name;
 const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
+const decidedWords = (d: InboxDecided) => (d.text.charAt(0).toUpperCase() + d.text.slice(1)).replaceAll('`', '');
 
-export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions, host, outbox, openThread }: {
-  look: 'a' | 'b' | 'c';
+export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host, outbox, openThread, leave }: {
   item?: string | null;
   phone: boolean;
   rows: ReadonlyMap<string, InboxListRow>;
@@ -45,16 +45,19 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
   host: { snooze: (threadId: string, until: string) => void };
   outbox: ThreadSlotHost['outbox'];
   openThread: (threadId: string, messageId?: string, replace?: boolean) => void;
+  leave: () => void;
 }) {
   const queue = useDecisionQueue(true, true, rows, () => {});
   const cards = queue.cards;
   const [current, setCurrent] = useState<InboxDecision | null>(null);
   const [start, setStart] = useState<{ id: string | null; nonce: number }>({ id: null, nonce: 0 });
-  // Two piles: what waits for the person, and what agents are already going ahead with.
-  const [pile, setPile] = useState<'waits' | 'going'>(wanted === 'going' || wanted === 'finished' ? 'going' : keptPile);
-  keptPile = pile;
+  // Questions wait for the person; what agents are going ahead with comes after them, in the same line.
+  const [going, setGoing] = useState(wanted === 'going' || wanted === 'finished');
   const [gone, setGone] = useState<string[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
+  // The card turned into its thread (DecideThread), and a file opened full screen (DecideFile).
+  const [inThread, setInThread] = useState<{ threadId: string; messageId?: string } | null>(null);
+  const [file, setFile] = useState<{ threadId: string; id: string } | null>(null);
   const decidedRead = useQuery({ queryKey: ['decide-decided'], queryFn: ({ signal }) => readAgentDecisions(signal) });
   const looks = useQuery({
     queryKey: ['decide-looks'],
@@ -66,31 +69,32 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
   });
   const work = (looks.data?.items ?? noLooks).filter(i => i.state === 'finished' && !i.list?.holds && i.seen_at == null && !gone.includes(i.id));
   const decided = (decidedRead.data?.decided ?? []).filter(d => !d.rule && !gone.includes(d.id));
-  const questions = cards?.length ?? 0;
-  const ahead = decided.length + work.length;
-  const showWork = pile === 'going';
-  const line = !showWork ? undefined : picked ? decided.find(d => d.id === picked) : wanted === 'finished' ? undefined : decided[0];
+  const ahead: Ahead[] = [
+    ...decided.map(d => ({ id: d.id, title: decidedWords(d), thread: d.thread.subject, mark: d.agent })),
+    ...work.map(w => ({ id: w.id, title: w.title, thread: w.thread.thread_name || w.thread.subject || w.title, mark: null })),
+  ];
+  const questions = cards ?? [];
+  const showWork = going || (!!cards && !cards.length && ahead.length > 0);
+  const line = !showWork ? undefined : picked ? decided.find(d => d.id === picked) : decided[0];
   const item = !showWork || line ? undefined : work.find(w => w.id === picked) ?? work[0];
   const threadId = line?.thread.id ?? item?.thread.id ?? (showWork ? null : current?.thread.id ?? null);
-  const messageId = line?.message_id ?? item?.id ?? current?.message.id;
   const drop = (id: string) => { setPicked(null); setGone(g => [...g, id]); };
-  useEffect(() => {
-    if (look === 'b' && threadId) openThread(threadId, messageId, true);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [look, threadId, messageId]);
 
-  const head = <header>
-    <h1 className="ib-decide-title">Decide</h1>
-    <div className="ib-flip" role="group" aria-label="Which pile">
-      <button type="button" aria-pressed={!showWork} onClick={() => setPile('waits')}>{phone ? 'Waits' : 'Waits for you'} {questions > 0 && <span>{questions}</span>}</button>
-      <button type="button" aria-pressed={showWork} onClick={() => { setPile('going'); setPicked(null); }}>Going ahead {ahead > 0 && <span data-quiet="">{ahead}</span>}</button>
-    </div>
-    {threadId && <div className="ib-review-tools">
-      {showWork && gone.length > 0 && <button type="button" className="ib-co-btn" onClick={() => setGone(g => g.slice(0, -1))}>Undo</button>}
-      <SnoozeButton phone={phone} pick={until => host.snooze(threadId, until)} />
-      <SendToButton phone={phone} rows={rows} from={threadId} />
-    </div>}
-  </header>;
+  // Where the person is, and the one line that back and next walk: the questions, then what goes ahead.
+  const order = [...questions.map(d => d.id), ...ahead.map(a => a.id)];
+  const at = order.indexOf((showWork ? line?.id ?? item?.id : current?.id) ?? '');
+  const jump = (id: string) => {
+    setInThread(null);
+    if (questions.some(d => d.id === id)) {
+      setGoing(false);
+      setStart(s => ({ id, nonce: s.nonce + 1 }));
+    } else {
+      setGoing(true);
+      setPicked(id);
+    }
+  };
+  const nav = { back: at > 0 ? () => jump(order[at - 1]!) : undefined, next: at >= 0 && at < order.length - 1 ? () => jump(order[at + 1]!) : undefined };
+  const where = at < 0 ? null : showWork ? `Going ahead ${at - questions.length + 1} of ${ahead.length}` : `${at + 1} of ${questions.length}`;
 
   useShortcutScope({
     scope: inboxDecidePageShortcuts,
@@ -100,39 +104,49 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
     },
   });
 
-  const card = <div className="ib-decide-swipe">
-    {line ? <WentAhead key={line.id} row={line} fine={() => drop(line.id)} openThread={openThread} />
-      : item ? <Finished key={item.id} item={item} openThread={openThread} /> : showWork || (cards && !cards.length)
-      ? <p className="ib-review-done" role="status">That’s everything.</p>
-      : <DecisionMode open key="decide" globalQueue decisions={cards} rows={rows} outbox={outbox} phone={phone}
-        start={start.id} startNonce={start.nonce} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
-        subscribeQuestions={subscribeQuestions}
-        embedded={{ chat: '', later: () => {}, source: (d) => <Source key={d.id} d={d} shown={setCurrent} open={() => openThread(d.thread.id, d.message.id)} /> }}
-        onTuck={(id, _file, q) => openThread(id, q?.messageId)} onClose={() => {}} />}
-  </div>;
+  return <section className="ib-review-window ib-decide" aria-label="Decide">
+    <div className="ib-decide-top">
+      {where && <Menu.Root>
+        <Menu.Trigger className="ib-decide-act ib-decide-where">{where}<Icon name="chevD" size={13} /></Menu.Trigger>
+        <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="start" sideOffset={6}>
+          <Menu.Popup className="ib-pm ib-decide-list">
+            <Group title="Stopped" list={questions.filter(c => c.question.stopped !== null)} current={order[at]} pick={jump} />
+            <Group title="Holding up work" list={questions.filter(c => c.question.stopped === null && c.question.holds_up.length > 0)} current={order[at]} pick={jump} />
+            <Group title="Waiting" list={questions.filter(c => c.question.stopped === null && !c.question.holds_up.length)} current={order[at]} pick={jump} />
+            {ahead.length > 0 && <Menu.Group>
+              <Menu.GroupLabel className="ib-decide-group">Going ahead</Menu.GroupLabel>
+              {ahead.map(a => <Menu.Item key={a.id} className="ib-pmi ib-decide-row" aria-current={a.id === order[at] || undefined} onClick={() => jump(a.id)}>
+                <span>{a.mark && <HostMark host={a.mark.host} agent={a.mark.session} />}</span><b>{a.title}</b><small>{a.thread}</small>
+              </Menu.Item>)}
+            </Menu.Group>}
+          </Menu.Popup>
+        </Menu.Positioner></Menu.Portal>
+      </Menu.Root>}
+      <div className="ib-review-tools">
+        {showWork && gone.length > 0 && <button type="button" className="ib-co-btn" onClick={() => setGone(g => g.slice(0, -1))}>Undo</button>}
+        {threadId && <><SnoozeButton phone={phone} pick={until => host.snooze(threadId, until)} />
+          <SendToButton phone={phone} rows={rows} from={threadId} /></>}
+        <button type="button" className="ib-decide-act" data-decide-close="" aria-label="Close Decide" onClick={leave}><Icon name="close" size={17} /></button>
+      </div>
+    </div>
 
-  return <section className="ib-review-window ib-decide" data-look={look} aria-label="Decide">
-    {head}
-    {look === 'c' ? <div className="ib-decide-split">
-      <nav className="ib-decide-queue" aria-label="Both piles">
-        <QueueGroup title="Stopped" list={(cards ?? []).filter(c => c.question.stopped !== null)} current={showWork ? null : current?.id} pick={pickCard} />
-        <QueueGroup title="Holding up work" list={(cards ?? []).filter(c => c.question.stopped === null && c.question.holds_up.length > 0)} current={showWork ? null : current?.id} pick={pickCard} />
-        <QueueGroup title="Waiting" list={(cards ?? []).filter(c => c.question.stopped === null && !c.question.holds_up.length)} current={showWork ? null : current?.id} pick={pickCard} />
-        {ahead > 0 && <><h2>Going ahead</h2>
-          {decided.map(d => <button type="button" key={d.id} aria-current={d.id === line?.id} onClick={() => { setPile('going'); setPicked(d.id); }}>
-            <HostMark host={d.agent.host} agent={d.agent.session} /><b>{(d.text.charAt(0).toUpperCase() + d.text.slice(1)).replaceAll('`', '')}</b><small>{d.thread.subject}</small></button>)}
-          {work.map(w => <button type="button" key={w.key} aria-current={w.id === item?.id} onClick={() => { setPile('going'); setPicked(w.id); }}>
-            <b>{w.title}</b><small>{w.thread.thread_name || w.thread.subject}</small></button>)}
-        </>}
-      </nav>
-      <div className="ib-decide-card">{card}</div>
-    </div> : card}
+    <div className="ib-decide-swipe" data-away={inThread ? '' : undefined}>
+      {line ? <WentAhead key={line.id} row={line} nav={nav} fine={() => drop(line.id)} openThread={(id, messageId) => setInThread({ threadId: id, messageId })} />
+        : item ? <><Finished key={item.id} item={item} openThread={(id, messageId) => setInThread({ threadId: id, messageId })} /><div className="ib-look-foot" data-decision-nav=""><Steps {...nav} /></div></>
+        : showWork || (cards && !cards.length) ? <p className="ib-review-done" role="status">That’s everything.</p>
+        : <DecisionMode open key="decide" globalQueue decisions={cards} rows={rows} outbox={outbox} phone={phone}
+          start={start.id} startNonce={start.nonce} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
+          subscribeQuestions={subscribeQuestions}
+          embedded={{ chat: '', later: () => {}, nav, source: (d) => <Source key={d.id} d={d} shown={setCurrent} open={() => setInThread({ threadId: d.thread.id, messageId: d.message.id })} /> }}
+          onTuck={(id, opened, q) => {
+            if (typeof opened === 'string') setFile({ threadId: id, id: opened });
+            else if (opened) openThread(id, opened.messageId);
+            else setInThread({ threadId: id, messageId: q?.messageId });
+          }} onClose={leave} />}
+    </div>
+    {inThread && <DecideThread threadId={inThread.threadId} messageId={inThread.messageId} back={() => setInThread(null)} />}
+    {file && <DecideFile threadId={file.threadId} id={file.id} close={() => setFile(null)} />}
   </section>;
-
-  function pickCard(id: string) {
-    setPile('waits');
-    setStart(s => ({ id, nonce: s.nonce + 1 }));
-  }
 }
 
 /** The control a Decide key would act on, when the key is the page's: not typed into a field, held down, or over a menu. */
@@ -150,12 +164,24 @@ const choices = (event: KeyboardEvent) => decideKeyTarget(event, '.ib-decide .ib
 const sendPicked = (event: KeyboardEvent) => decideKeyTarget(event, '.ib-decide [data-decision-send]:not(:disabled)')
   .find(button => document.querySelector('.ib-decide .ib-dm-card [data-question-control]:checked') && button.textContent !== 'Accept recommended');
 
-function QueueGroup({ title, list, current, pick }: { title: string; list: InboxDecision[]; current?: string | null; pick: (id: string) => void }) {
+type Ahead = { id: string; title: string; thread: string; mark: InboxDecided['agent'] | null };
+
+function Group({ title, list, current, pick }: { title: string; list: InboxDecision[]; current?: string; pick: (id: string) => void }) {
   if (!list.length) return null;
-  return <><h2>{title}</h2>{list.map(d => <button type="button" key={d.id} aria-current={d.id === current} onClick={() => pick(d.id)}>
-    <HostMark host={d.session.host} agent={d.session.session} />
-    <b>{d.question.prompt}</b><small>{threadName(d)}</small>
-  </button>)}</>;
+  return <Menu.Group>
+    <Menu.GroupLabel className="ib-decide-group">{title}</Menu.GroupLabel>
+    {list.map(d => <Menu.Item key={d.id} className="ib-pmi ib-decide-row" aria-current={d.id === current || undefined} onClick={() => pick(d.id)}>
+      <span><HostMark host={d.session.host} agent={d.session.session} /></span><b>{d.question.prompt}</b><small>{threadName(d)}</small>
+    </Menu.Item>)}
+  </Menu.Group>;
+}
+
+/** Back and next, where Later was. */
+function Steps({ back, next }: { back?: () => void; next?: () => void }) {
+  return <>
+    <button type="button" className="ib-co-btn ib-decide-step" aria-label="Back" disabled={!back} onClick={back}><Icon name="back" size={17} /></button>
+    <button type="button" className="ib-co-btn ib-decide-step" aria-label="Next" disabled={!next} onClick={next}><Icon name="chevR" size={17} /></button>
+  </>;
 }
 
 /** Who asks, where, when, and the way to the whole story. */
@@ -164,9 +190,9 @@ function Source({ d, shown, open }: { d: InboxDecision; shown: (d: InboxDecision
   return <p className="ib-decide-source">
     <HostMark host={d.session.host} agent={d.session.session} />
     <b>{agentLabel(d)}</b>
-    <span>{projectName(d)}</span>
+    <span>{d.thread.project.name}</span>
     <span>{relativeTime(d.message.created_at, Date.now())}</span>
-    <button type="button" className="ib-decide-thread" onClick={open}><span dir="auto">{threadName(d)}</span><Icon name="external" size={13} /></button>
+    <button type="button" className="ib-decide-thread" onClick={open}><span dir="auto">{threadName(d)}</span><Icon name="chevR" size={13} /></button>
   </p>;
 }
 
@@ -206,7 +232,7 @@ function SendToButton({ phone, rows, from }: { phone: boolean; rows: ReadonlyMap
 }
 
 /** Something an agent decided without asking: keep going, or say what to change. Nothing waits on it. */
-function WentAhead({ row, fine, openThread }: { row: InboxDecided; fine: () => void; openThread: (threadId: string, messageId?: string) => void }) {
+function WentAhead({ row, nav, fine, openThread }: { row: InboxDecided; nav: { back?: () => void; next?: () => void }; fine: () => void; openThread: (threadId: string, messageId?: string) => void }) {
   const [words, setWords] = useState('');
   // What the agent said around its decision, so the card stands alone.
   const thread = useQuery({ queryKey: ['decide-went', row.thread.id], queryFn: async () => (await inboxApi.thread(row.thread.id)).thread });
@@ -219,13 +245,14 @@ function WentAhead({ row, fine, openThread }: { row: InboxDecided; fine: () => v
         <b>{decisionName(row, agentNamesNow())}</b>
         <span>{row.project.name}</span>
         <span>{relativeTime(row.at, Date.now())}</span>
-        <button type="button" className="ib-decide-thread" onClick={() => openThread(row.thread.id, row.message_id)}><span dir="auto">{name}</span><Icon name="external" size={13} /></button>
+        <button type="button" className="ib-decide-thread" onClick={() => openThread(row.thread.id, row.message_id)}><span dir="auto">{name}</span><Icon name="chevR" size={13} /></button>
       </p>
       {around && <ContextMarkdown className="ib-body ib-decide-around" markdown={around} />}
       <small>Going ahead unless you change it</small>
       <h2 dir="auto">{(row.text.charAt(0).toUpperCase() + row.text.slice(1)).replaceAll('`', '')}</h2>
     </article>
     <div className="ib-look-foot" data-decision-nav="">
+      <Steps {...nav} />
       <div className="ib-look-field"><textarea rows={1} dir="auto" aria-label="What to change" placeholder="Change it…" value={words} onChange={e => setWords(e.target.value)} /></div>
       <button type="button" className="ib-look-go" data-decision-send="" onClick={fine}>{words.trim() ? 'Send change' : 'Keep going'}</button>
     </div>

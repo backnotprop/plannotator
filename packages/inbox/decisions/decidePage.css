@@ -1,44 +1,49 @@
-/* The chat's column (coordinator.css sets it too, but that file may not be loaded here). */
-.ib-decide { --co-feed: 1440px; }
+/* The whole window: nothing of the Inbox shows behind (the owner, 2026-12-17). One column in the middle. */
+.pn-inbox .ib-review-window.ib-decide { --co-feed: 1440px; position: fixed; inset: 0; z-index: 70; background: var(--card); }
 .pn-inbox .ib-decide .ib-dm-main .ib-body :is(p, li), .ib-decide-around p { max-width: 92ch; }
-.ib-decide > header .ib-decide-title { margin: 0; font-size: var(--ib-fs-18, 18px); font-weight: 650; }
-.ib-decide-count { color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); font-variant-numeric: tabular-nums; }
+.ib-decide-top { display: flex; align-items: center; gap: 8px; width: min(100% - 24px, var(--co-feed) + 8px); margin: 0 auto; padding: calc(env(safe-area-inset-top) + 10px) 0 4px; }
 .pn-inbox .ib-decide-act { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
 .pn-inbox .ib-decide-act:hover, .pn-inbox .ib-decide-act[data-popup-open] { background: var(--muted); }
+.ib-decide-where { font-variant-numeric: tabular-nums; }
+.ib-decide-list { width: min(440px, 100vw - 24px); max-height: min(70vh, 640px); overflow-y: auto; }
+.ib-decide-group { padding: 10px 8px 4px; font-size: var(--ib-fs-12, 12px); font-weight: 600; color: var(--muted-foreground); }
+.pn-inbox .ib-decide-list .ib-decide-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 8px; height: auto; padding: 7px 8px; align-items: center; }
+.pn-inbox .ib-decide-list .ib-decide-row[aria-current] { background: color-mix(in oklab, var(--primary) 14%, transparent); }
+.ib-decide-row b { grid-column: 2; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.ib-decide-row small { grid-column: 2; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ib-decide-source { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 10px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }
 .ib-decide-source b { color: var(--foreground); font-weight: 600; }
 .pn-inbox .ib-decide-thread { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--primary); }
-/* One page on the chat's background, the card in the chat's column (`--co-feed`) at its middle. The queue stands in the
-   margin beside it, part of the page: no box, no line. */
-.ib-decide-split { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(0, calc(var(--co-feed) + 40px)) minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); flex: 1; min-height: 0; }
-.ib-decide-queue { width: 100%; max-width: 340px; min-height: 0; overflow-y: auto; padding: 8px; box-sizing: border-box; }
-.ib-decide-queue h2 { margin: 12px 8px 4px; font-size: var(--ib-fs-12, 12px); font-weight: 600; color: var(--muted-foreground); }
-.pn-inbox .ib-decide-queue button { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 8px; width: 100%; padding: 8px; border-radius: 8px; text-align: start; align-items: center; }
-.ib-decide-queue button[aria-current=true] { background: color-mix(in oklab, var(--primary) 14%, transparent); }
-.ib-decide-queue b { grid-column: 2; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ib-decide-queue small { grid-column: 2; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.ib-decide-card { flex: 1; min-width: 0; display: flex; flex-direction: column; overflow: hidden; }
-.ib-decide-card > dialog.ib-dm[open] { position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none; container: look / inline-size; width: min(100% - 32px, var(--co-feed) + 8px); margin: 0 auto; background: transparent; border-radius: 0; }
-.ib-decide[data-look=b] { flex: 1 1 50%; border-right: 1px solid var(--ib-hair); }
-@media (max-width: 760px) {
-  .ib-decide-queue { display: none; }
-  .ib-decide-split { display: flex; }
-}
 .ib-decide-swipe { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.ib-decide-swipe > dialog.ib-dm[open] { position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none; container: look / inline-size; width: min(100% - 32px, var(--co-feed) + 8px); margin: 0 auto; background: transparent; border-radius: 0; }
-.ib-decide-swipe .ib-dm-deck { margin: 0; padding-inline: 0; }
-.ib-decide-swipe > dialog .ib-look-foot[data-decision-nav] { padding-inline: 4px; }
-.ib-decide-swipe .ib-dm-card { box-shadow: none; }
+.ib-decide-swipe[data-away] { display: none; }
+.pn-inbox .ib-decide .ib-decide-swipe > dialog.ib-dm[open] { position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none; container: look / inline-size; width: min(100% - 32px, var(--co-feed) + 8px); max-width: none; margin: 0 auto; background: transparent; border: 0; border-radius: 0; }
+.pn-inbox .ib-decide .ib-dm-deck { margin: 0; padding-inline: 0; }
+.pn-inbox .ib-decide .ib-dm-card { box-shadow: none; border-radius: 0; background: transparent; }
+.pn-inbox .ib-decide .ib-dm-main { justify-content: flex-start; max-width: none; padding: 14px 4px 8px; }
+/* The bottom bar: back and next, a field no wider than a line of typing, the button; together in the middle. */
+.pn-inbox .ib-decide .ib-look-foot[data-decision-nav] { justify-content: center; gap: 8px; width: min(100% - 32px, var(--co-feed) + 8px); margin-inline: auto; padding-inline: 4px; border: 0; }
+.pn-inbox .ib-decide-swipe > dialog .ib-look-foot[data-decision-nav] { width: 100%; }
+.pn-inbox .ib-decide .ib-look-field { flex: 0 1 560px; }
+.pn-inbox .ib-decide-step { min-width: 36px; justify-content: center; }
+.pn-inbox .ib-decide-step:disabled { opacity: .35; }
+.ib-decide-thread-view { display: flex; flex: 1; flex-direction: column; min-height: 0; width: min(100% - 32px, var(--co-feed) + 8px); margin: 0 auto; }
+.ib-decide-thread-view > button { align-self: flex-start; }
+.ib-decide-thread-view > div { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 4px 40px; }
+.ib-decide-thread-view article { padding: 14px 0; }
+.ib-decide-file { width: min(1200px, 100vw - 32px); height: calc(100dvh - 32px); max-width: none; max-height: none; padding: 0; border: 0; border-radius: 12px; background: var(--card); color: var(--foreground); display: flex; flex-direction: column; }
+.ib-decide-file::backdrop { background: rgb(0 0 0 / .7); }
+.ib-decide-file header { display: flex; align-items: center; justify-content: space-between; padding: 8px 10px 8px 18px; }
+.ib-decide-file > div { flex: 1; min-height: 0; overflow: auto; padding: 8px 28px 28px; }
+.ib-decide-file img { display: block; max-width: 100%; margin: 0 auto; }
+.ib-decide-file iframe { width: 100%; height: 100%; border: 0; }
+@media (max-width: 760px) {
+  .pn-inbox .ib-decide .ib-look-field { flex: 1 1 auto; }
+  .ib-decide-file { width: 100vw; height: 100dvh; border-radius: 0; }
+}
 .ib-decide-went { display: flex; flex: 1; flex-direction: column; width: min(100% - 32px, var(--co-feed) + 8px); min-height: 0; margin: 0 auto; }
 .ib-decide-went article { flex: 1; overflow-y: auto; min-height: 0; padding: 14px 4px 18px; }
 .ib-decide-around { margin: 0 0 14px; max-width: 78ch; }
 .ib-decide-went small { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-weight: 600; }
 .ib-decide-went h2 { margin: 6px 0 0; font-size: var(--ib-fs-18, 18px); font-weight: 600; line-height: 1.45; }
-.ib-decide > header .ib-flip { display: inline-flex; gap: 2px; padding: 2px; border-radius: 10px; background: color-mix(in oklch, var(--foreground) 5%, transparent); }
-.pn-inbox .ib-decide > header .ib-flip button { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; padding: 0 12px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--muted-foreground); }
-.pn-inbox .ib-decide > header .ib-flip button[aria-pressed=true] { background: color-mix(in oklch, var(--foreground) 9%, transparent); color: var(--foreground); }
-.ib-decide > header .ib-flip span { color: var(--primary); font-variant-numeric: tabular-nums; }
-.ib-decide > header .ib-flip span[data-quiet] { color: var(--muted-foreground); }
-.ib-decide-went .ib-look-foot[data-decision-nav] { padding-inline: 4px; }
 /* The title takes focus when a card opens; no box around it. */
 .pn-inbox .ib-decide .ib-dm-card [tabindex="-1"]:focus-visible { outline: none; }

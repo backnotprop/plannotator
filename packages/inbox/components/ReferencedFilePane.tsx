@@ -37,6 +37,7 @@ import { SkillFilePane } from './SkillFilePane';
 import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAttachmentView';
 import type { FileRef } from '../fileRefs';
 import { fileNotFoundSentence, fileNotFoundShort, fileNotFoundWords } from '../fileMissingWords';
+import { useAskAgain } from '../askAgain';
 
 const noop = () => {};
 const NO_ANNOTATIONS: [] = [];
@@ -128,6 +129,9 @@ function ReferencedFile({
   const [loaded, setLoaded] = useState<{ key: string; view: ReferencedFileView } | null>(null);
   /** The view could not be read (a network or server error): its words, never a claim about where the file is. */
   const [failed, setFailed] = useState<string | null>(null);
+  /** The read got no answer (the line was down, the Inbox stopped for a moment): once a read does, the view reads again. */
+  const [lost, setLost] = useState<string | null>(null);
+  const [attempt, setAttempt] = useState(0);
   const [error, setError] = useState<string | null>(null);
   const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId, ...(fileRef.from ? { from: fileRef.from } : {}) }), [threadId, fileRef.messageId, fileRef.from]);
   const key = `${threadId}\u0000${fileRef.messageId}\u0000${fileRef.from ?? ""}\u0000${fileRef.path}`;
@@ -138,6 +142,7 @@ function ReferencedFile({
     let live = true;
     setLoaded(null);
     setFailed(null);
+    setLost(null);
     setError(null);
     inboxApi
       .referencedFile(scope, fileRef.path)
@@ -152,13 +157,18 @@ function ReferencedFile({
         if (!inspect && answer.found && answer.attachment_id) void attachedRef.current(answer.attachment_id, null);
         else setLoaded({ key, view: answer });
       })
-      .catch((cause) => live && setFailed(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.'));
+      .catch((cause) => {
+        if (!live) return;
+        setFailed(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.');
+        if (!(cause instanceof InboxApiError)) setLost(key);
+      });
     return () => {
       live = false;
     };
     // `key` names the message and the path.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [threadId, key, inspect]);
+  }, [threadId, key, inspect, attempt]);
+  useAskAgain(lost === key ? key : null, () => inboxApi.referencedFile(scope, fileRef.path), () => setAttempt((n) => n + 1));
 
   const sectionRef = useRef<HTMLElement>(null);
   const videoRef = useRef<VideoAttachmentViewHandle>(null);

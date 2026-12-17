@@ -61,6 +61,7 @@ import { installFakeCodexLaunch } from '../helpers/fake-codex-launch';
 import { installFakeOpenCodeLaunch } from '../helpers/fake-opencode-launch';
 import { installFakeVibeLaunch } from '../helpers/fake-vibe-launch';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { WINDOW_READS } from './agent-cli-stubs';
 import { nextPostAnswer } from './page-answer';
 
 const repo = resolve(__dirname, '../..');
@@ -295,7 +296,8 @@ test('flag off: no start rows and the launch routes answer 404; an old Claude Co
   await expect(dialog(page).locator('[data-compose-note="held"] b')).toHaveText(/^Claude Code 2\.1\.200 is too old for Plannotator \S+\.$/);
   await expect(dialog(page).locator('[data-compose-note="held"] p')).toHaveText('A session started now would never answer. Update Claude Code to 2.1.314 or newer.');
   await expect(dialog(page).locator('[data-compose-send]')).toHaveAttribute('aria-disabled', 'true');
-  expect(world.fake.calls().every((c) => c.argv[0] === '--version')).toBe(true);
+  // Its version, and the usage read every window makes: never a start.
+  expect(world.fake.calls().filter((c) => c.argv[0] !== '--version' && !WINDOW_READS.includes(['claude', ...c.argv].join(' ')))).toEqual([]);
   await page.keyboard.press('Escape');
   await expect(dialog(page)).toBeHidden();
   world.fake.configure({ version: '2.1.326' });

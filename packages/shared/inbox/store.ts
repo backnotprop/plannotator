@@ -2778,7 +2778,8 @@ export class InboxStore {
     return [...new Set([...routed, ...personRoots])].filter((rootId) => rootId !== exceptRoot && !this.isResolved(rootId));
   }
 
-  thread(threadId: string): InboxThread | null {
+  /** `forAgent`: with the reports of runs and saved secrets, which an agent that is not woken only gets by reading. */
+  thread(threadId: string, forAgent = false): InboxThread | null {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId || root.taken_back_at) return null;
     const project = this.shownProject(root.project_id);
@@ -2791,7 +2792,7 @@ export class InboxStore {
       resolved_at: root.resolved_at,
       // The note carrying a 👍 to the agent is not listed: the ack on the message it marks says it.
       messages: this.threadMessages(threadId)
-        .filter((m) => !isUnlistedNote(m))
+        .filter((m) => !isUnlistedNote(m) || (forAgent && isInboxRunNote(m)))
         .map((m) => this.wire(m)),
     };
   }
@@ -2934,7 +2935,8 @@ export class InboxStore {
     // A combined project's rows read the project it went into.
     const project = this.projectsById.get(this.canonicalProjectId(root.project_id));
     if (!project) return null;
-    const messages = this.threadMessages(threadId);
+    // A run's report is no message the person sees (`isInboxRunNote`): never the row's last line, time, tick or look.
+    const messages = this.threadMessages(threadId).filter((m) => !isInboxRunNote(m));
     const seqOf = (m: InboxMessage) => this.messageSeq.get(m.id) ?? 0;
     let lastPersonSeq = 0;
     let lastAgentAt: string | null = null;
@@ -5270,7 +5272,7 @@ export class InboxStore {
    * reads as that take-back would leave it, not sent yet (`recordsHeldBack`, as an agent's export reads it).
    */
   agentThread(threadId: string, caller: string | null = null, heldBack = false): InboxThread | null {
-    const thread = this.thread(threadId);
+    const thread = this.thread(threadId, true);
     if (!thread) return null;
     return permissionThreadForReader({
       ...thread,

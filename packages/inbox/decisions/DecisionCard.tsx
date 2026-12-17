@@ -20,7 +20,7 @@ import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { agentName } from '../format';
 import { Icon } from '../icons';
 import { ContextMarkdown } from '../components/ContextMarkdown';
-import { FoldedProse } from './FoldedProse';
+import { DrawBox, FoldedProse } from './FoldedProse';
 import { useRefRepo } from '../links';
 import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
@@ -131,6 +131,9 @@ const NO_ANSWERS: MessageBodyProps['answers'] = new Map();
 const noop = () => {};
 const noFooter = () => null;
 
+
+/** A part of the explanation: a drawn one stands in its own box. */
+const Part = ({ drawn, children }: { drawn: boolean; children: ReactNode }) => drawn ? <DrawBox>{children}</DrawBox> : <div>{children}</div>;
 export function DecisionCard(props: DecisionCardProps) {
   const { decision } = props;
   const q = decision.question;
@@ -264,7 +267,7 @@ export function DecisionCard(props: DecisionCardProps) {
             {!isPermissionDecision(decision) && (props.body ? prose && (
               <FoldedProse key={decision.id} cardHasContext={!!q.context?.trim()}>
                 {proseParts(prose).map((part, i) => (
-                  <div key={i} className={part.drawn ? 'ib-dm-draw' : undefined}>
+                  <Part key={i} drawn={part.drawn}>
                     <MessageBody
                       message={{ ...props.body!.message, body: part.text }}
                       projectRoot={props.body!.projectRoot}
@@ -280,7 +283,7 @@ export function DecisionCard(props: DecisionCardProps) {
                       onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
                       onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
                     />
-                  </div>
+                  </Part>
                 ))}
               </FoldedProse>
             ) : decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>)}

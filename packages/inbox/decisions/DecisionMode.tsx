@@ -118,7 +118,7 @@ export interface DecisionModeProps {
   /** From the Inbox list, the visible card is the entire reply. Advance after an explicit Send. */
   globalQueue?: boolean;
   /** Inside coordinator Review, the surrounding header stays available. */
-  embedded?: { chat: string; later: () => void; source: (decision: InboxDecision, body: string, flush: () => void) => React.ReactNode };
+  embedded?: { chat: string; later: () => void; nav?: { back?: () => void; next?: () => void }; source: (decision: InboxDecision, body: string, flush: () => void) => React.ReactNode };
   phone: boolean;
   /** Read the projection again now. */
   refresh: () => void;
@@ -1308,7 +1308,7 @@ export function DecisionMode(props: DecisionModeProps) {
       {props.embedded ? current && <ReviewQuestionFoot key={current.id} question={current.question} permission={isPermissionDecision(current)}
         staged={!!staged} changed={mustShow(current.id)} disabled={sendingAny || otherVoice.busy || !held || !!sentAnswer}
         change={answer => changeAnswer(current, current.question.key, answer, false)}
-        later={() => after ? later(current.id) : props.embedded?.later()}
+        later={() => after ? later(current.id) : props.embedded?.later()} nav={props.embedded.nav}
         send={() => {
           if (mustShow(current.id)) return tryAgain(current.id);
           void sendGroups([current.id]);

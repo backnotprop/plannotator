@@ -46,6 +46,7 @@ import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
 import { takeBoardChanged } from './board/boardChanged';
 import { WarmWindowParts } from './lazyParts';
+import { useAskAgain } from './askAgain';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { TIP_DELAY_MS } from './components/Tip';
 import { configStore } from '@plannotator/ui/config';
@@ -53,7 +54,6 @@ import { selectionToolbarShowing } from './selectionToolbar';
 import { storage } from '@plannotator/ui/utils/storage';
 import { setSidebarSectionOpen } from './sidebarSections';
 import { inboxPullIsOpen, inboxPullStacks, type InboxDecision, type InboxHealth, type InboxListRow, type InboxReplyDraftRow, type InboxListSection, type InboxQuestion, type InboxAgentRow, type InboxAgentsModel, type InboxPull, type InboxPullStack, type InboxTourChange, type InboxComposeLaunch, type InboxReaction, type InboxRestartAgents } from '@plannotator/core/inbox-types';
-import { DecisionMode } from './decisions/DecisionMode';
 import { DecidePage } from './decisions/DecidePage';
 import { DecisionPill } from './decisions/entry';
 import {
@@ -113,7 +113,8 @@ import { plural, shortAgentName, tildePath } from './format';
 import { copyMarkdown, threadCopyCount, threadMarkdown } from './copyMarkdown';
 import { shellLine, type ConnectContext } from './harnesses';
 import { Sidebar } from './components/Sidebar';
-import { ActivityChart } from './components/ActivityChart';
+import { ActivityChart, ComposeDialog, DecisionMode, ReviewPane } from './appParts';
+import { holdPress, takePress } from './newBuild';
 import { FilePanels } from './components/filePanel';
 import { AccountsProvider } from './useAccounts';
 import { WaitingAgents, usePlanRecovery } from './planRecovery';
@@ -157,7 +158,8 @@ import { useSystemProjects } from './system/projects';
 import { systemDropped, systemEscapeTo, systemKept } from './system/route';
 import { feedbackCopiedToast, feedbackPrompt } from './feedbackPrompt';
 import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
-import { RoutineChangedLine, ScheduledRoute, useRoutinesRow } from './scheduled/ScheduledPage';
+import { useRoutinesRow } from './scheduled/ScheduledNav';
+import { RoutineChangedLine } from './scheduled/ChangedLine';
 import { HiddenPage, spacesShown, useGridOn } from './app/hiddenPages';
 import { isFirstRun, QuietPane, SuperDialogHost, useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
@@ -181,7 +183,7 @@ import { launchTipDue } from './compose/launchTip';
 import { useLaunchTipClaim } from './data/actions/launchTip';
 import { type RevealFeature, turnOnFromReveal as turnOnRevealFeature } from './revealTurnOn';
 import { NativeDiagramProvider } from '@plannotator/ui/components/diagram/NativeDiagramProvider';
-import { canOfferClaudeUsage, capabilityListener } from './capabilities';
+import { capabilityListener } from './capabilities';
 import { openSnoozeMenu } from './snoozeIntroTry';
 import { adoptSavedRows, hearRowsEvent, listLookReadMark, readListLook, writeListLookOptions } from './listLook';
 import { adoptSavedSidebar, hearSidebarEvent, sidebarLayoutReadMark, useSidebarCustomizerOpen } from './sidebarLayout';
@@ -192,7 +194,6 @@ import { heldTipDue, straightInRead, useHeldTipHost, useNoticeWithHeldTip } from
 import { SidebarTipCard } from './components/SidebarTipCard';
 import { SidebarCustomizer } from './components/SidebarCustomizer';
 import { customizerDrawnItems } from './sidebarItems';
-import { ReviewPane } from './components/ReviewPane';
 import { AboutBlock, FailedDialog, GeneralUpdateRow, RestartDialog, UpdateDialog, WhatsNewPage, type WhatsNewError } from './components/Updates';
 import { unsentReply } from './unsent';
 import { STALE_HEALTH_MS, useStalePage } from './stalePage';
@@ -200,7 +201,7 @@ import { StalePageNotice } from './components/StalePageNotice';
 import { ReconnectingLine, useReconnectLineShown } from './components/ReconnectingLine';
 import { InboxToast, type InboxToastModel, toastSpeech } from './components/Toast';
 import { saveTour as saveTourChange, TOUR_DECIDED_COOKIE } from './tour/saveTour';
-import { focusFirst, landFocusAfterTour } from './focusLanding';
+import { focusFirst, focusWhenDrawn, landFocusAfterTour } from './focusLanding';
 import { projectWrites } from './projectWrites';
 import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
@@ -240,7 +241,7 @@ import { adoptSavedType } from './inboxFont';
 import { adoptSavedReactions, hearReactionsEvent, onSavedReactionsFailed, reactionsReadMark } from './reactions';
 import type { SettingsSection } from './settingsRoute';
 import { hiddenKnownAnswers } from './feedbackKnown';
-import { ComposeDialog, type ComposeHeld, type ComposeJoined, type ComposeRequest, type ComposeSent } from './compose/ComposeDialog';
+import type { ComposeHeld, ComposeJoined, ComposeRequest, ComposeSent } from './compose/ComposeDialog';
 import { heldLaunchToast } from './compose/heldLaunch';
 import { ArtifactsWall, wallRowRoute } from './components/ArtifactsWall';
 import { readArtifactPins, sayArtifactPinHeld } from './artifactPins';
@@ -248,8 +249,7 @@ import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agent
 import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
 import { useBoardWrites } from './board/boardWrites';
 import { pullsPageAddress } from './pulls/localRoute';
-import { preloadPages, AccountsPage, BoardPage, PullsPage, ReviewsOff, SettingsPage, SheetPage, StackPage } from './windowPages';
-import { PullReview } from './pulls/PullReview';
+import { preloadPages, AccountsPage, BoardPage, PullReview, PullsPage, ScheduledRoute, ReviewsOff, SettingsPage, SheetPage, StackPage } from './windowPages';
 import { usePulls, useRefCardReviews, useRowsAfterStore } from './pulls/usePulls';
 import type { SheetView } from './prs/SheetPage';
 import { tileOpens } from './prs/sheetModel';
@@ -1051,6 +1051,8 @@ function Inbox() {
       .catch(() => {});
   }, [noteLineAgain]);
 
+  /** The words a failed settings read put on Settings: the next read that succeeds takes them away, never a failed save's. */
+  const settingsReadError = useRef<string | null>(null);
   const refreshSettings = useCallback(async () => {
     void readAgentFaces();
     try {
@@ -1072,8 +1074,13 @@ function Inbox() {
       noteLineAgain(next.reveal);
       setSettings((current) => settingsTaken(current, next));
       setSettingsReadFailed(false);
+      const failedWith = settingsReadError.current;
+      settingsReadError.current = null;
+      if (failedWith !== null) setSettingsError((shown) => (shown === failedWith ? null : shown));
     } catch (cause) {
-      setSettingsError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      settingsReadError.current = message;
+      setSettingsError(message);
       setSettingsReadFailed(true);
     }
   }, []);
@@ -1861,6 +1868,8 @@ function Inbox() {
       void loadUpdateDetails();
     }
   }, [route.page, refreshSettings, loadUpdateDetails]);
+  // Settings open on a read that got no answer: read again once the line is back, and its words go.
+  useAskAgain(route.page === 'settings' && settingsReadFailed ? 'settings' : null, () => inboxApi.settings(), () => void refreshSettings());
   // While Settings shows, General's and About's version rows follow the update control as it moves
   // (available, installing, failed, checking failing), not only what they read when Settings opened.
   // Only when the key changes: opening Settings already reads them (the effect above).
@@ -1907,8 +1916,9 @@ function Inbox() {
     // open is where the person was, so it has focus once the thread has drawn.
     if (to.file) {
       const mark = inputMark();
+      // The pane may still be arriving (its own chunk): it takes focus once drawn.
       setTimeout(() => {
-        if (!actedSince(mark) && !document.activeElement?.closest('[data-attachment-pane], .ib-side')) focusFirst(['[data-attachment-pane]']);
+        if (!actedSince(mark)) focusWhenDrawn(['[data-attachment-pane]'], undefined, (active) => !active?.closest('[data-attachment-pane], .ib-side'));
       }, 300);
     }
   };
@@ -2079,6 +2089,16 @@ function Inbox() {
     composeOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setCompose(request);
   };
+  // A New message pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
+  useEffect(() => {
+    if (!compose || ComposeDialog.part.isLoaded()) return;
+    return holdPress('compose', compose);
+  }, [compose]);
+  useEffect(() => {
+    const again = takePress<ComposeRequest>('compose');
+    if (again) openCompose(again);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the window starts
+  }, []);
   // A failed clone's Change the URL (E5, from its run line): New message with the URL in the folder menu's filter.
   useEffect(() => {
     const onClone = (event: Event) => {
@@ -3215,7 +3235,8 @@ function Inbox() {
   const refreshRef = useRef<(() => void) | null>(null);
   const appKeyAllowed = (event: KeyboardEvent, onTouchPhone = false) => appKeyAllowedOn(event, routeRef.current.page, onTouchPhone);
   /** Focus the first of `selectors` on screen once the page it is on has drawn (two frames: the route, then its layout). */
-  const focusSoon = (selectors: readonly string[]) => requestAnimationFrame(() => requestAnimationFrame(() => focusFirst(selectors)));
+  // A page a key opens may still be arriving (its own chunk): focus waits for it (focusWhenDrawn).
+  const focusSoon = (selectors: readonly string[]) => requestAnimationFrame(() => requestAnimationFrame(() => focusWhenDrawn(selectors)));
   /**
    * Focus on the list: the open thread's row, else the first row (G I, and the "Skip to the list" link). The list is
    * hidden under a thread in full screen: it comes back first, so its row can take focus.
@@ -3436,7 +3457,6 @@ function Inbox() {
       if (retry) clearTimeout(retry);
     };
   }, [whatsNewVersion, whatsNewRetry]);
-  const canEnableUsage = canOfferClaudeUsage(settings?.experimental?.accounts);
   const { toggleTool, toggleCookieHost, toggleBoard, toggleFloatDrafts, toggleMarkReadWarning, toggleSteps, toggleCodeReview, toggleFullInbox, toggleSystem, toggleChapterDiagrams, toggleScheduled, toggleDecisionMode, toggleExperimental, tailscaleBusy, toggleTailscale, deleteThread, deleteProject } =
     useSettingsSaves({ setSettings, setError: setSettingsError, refresh: refreshSettings, adoptStore, readStore, refreshList });
   const scheduledOn = useRoutinesRow(settings, settingsReadFailed);
@@ -4782,10 +4802,11 @@ function Inbox() {
   /** A PR's Back, opened from the board in Reviews, from the board, or from a stack's page. */
   const prsBack = (from: Route): Route =>
     from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, view: from.view, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
-  const decidePage = (look: string) => (
-    <DecidePage key="decide-page" look={look as 'a' | 'b' | 'c'} item={route.decideItem} phone={phone} rows={latestRows} subscribeQuestions={subscribeQuestions} outbox={outbox}
+  const decidePage = () => (
+    <DecidePage key="decide-page" item={route.decideItem} phone={phone} rows={latestRows} subscribeQuestions={subscribeQuestions} outbox={outbox}
       host={{ snooze: (threadId, until) => { void inboxApi.snooze(threadId, until).then(() => refreshList(true)); } }}
-      openThread={(threadId, messageId, replace) => writeRoute({ page: 'inbox', project: null, thread: threadId, msg: messageId ?? null, decide: replace ? 'b' : undefined }, replace ? { replace: true } : undefined)} />
+      openThread={(threadId, messageId) => writeRoute({ page: 'inbox', project: null, thread: threadId, msg: messageId ?? null })}
+      leave={() => writeRoute({ page: 'inbox', project: null, thread: null })} />
   );
   let main: ReactNode;
   const keepList = route.page === 'settings' || route.page === 'accounts';
@@ -5090,7 +5111,7 @@ function Inbox() {
   } else if (route.page === 'scheduled') {
     main = <ScheduledRoute route={route} settings={settings} rows={windowRows} phone={phone} stacked={stack.thread} onToast={showToast} />;
   } else if (route.page === 'decide') {
-    main = decidePage(route.decide ?? 'a');
+    main = decidePage();
   } else if (route.page === 'artifacts') {
     // The Artifacts wall (approval "inbox-artifact-stars"): a tile opens its file or guided review in its thread; Back comes here.
     main = (
@@ -5102,7 +5123,7 @@ function Inbox() {
       />
     );
   } else if (route.page === 'accounts') {
-    main = <AccountsPage phone={phone} threads={windowRows} adding={settings?.experimental?.accounts?.on === true} enable={canEnableUsage ? () => toggleExperimental(true, 'accounts') : undefined} error={settingsError} />;
+    main = <AccountsPage phone={phone} threads={windowRows} />;
   } else if (route.page === 'drafts') {
     main = (
       <DraftsPage
@@ -5158,8 +5179,7 @@ function Inbox() {
       <>
         {/* Full screen keeps the list for J/K, G I and its scroll position. */}
         {!fileOpen && !fromCard && route.reviews && pullsShown && reviewsList(route.reviews.project, route.reviews.view, route.thread)}
-        {listPage && route.decide === 'b' && decidePage('b')}
-        {listPage && route.decide !== 'b' && <InboxList columnId="ib-list"
+        {listPage && <InboxList columnId="ib-list"
           scope={route.project}
           // One project's list: its window name, the path beside it.
           title={listTitle}
@@ -5410,7 +5430,7 @@ function Inbox() {
             }
             // The Agents section (approval "inbox-agents-section"): an agent filters the list to its threads, as a machine does (a second click shows
             // everything again); Add agent is New message with a new session chosen (plain New message where nothing can start here); Add machine, Settings → Machines.
-            agentRows={windowRows} canEnableUsage={canEnableUsage}
+            agentRows={windowRows}
             // Picked: its list, as a machine's (no thread open). Cleared: everything, the thread on screen kept.
             onAgentFilter={(agentId) =>
               agentId

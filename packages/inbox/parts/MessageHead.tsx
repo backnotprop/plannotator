@@ -15,7 +15,7 @@ import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
   message: InboxMessageWire;
-  coordinatorReply?: 'first' | 'continuation';
+  coordinatorReply?: boolean;
   phone: boolean;
   one: boolean;
   isNew: boolean;
@@ -89,12 +89,7 @@ export function drawMessageHead(d: MessageHeadData) {
         onKeyDown={(event) => acts.current.closeHeaderOnEscape(message.id)(event)}
       />
     ) : null;
-  const stamp = (
-    <Tip content={d.fullWhen}>
-      <span data-full-when="">{time}</span>
-    </Tip>
-  );
-  const menu = (
+  return (
     <MessageMenu
       phone={d.phone}
       newest={d.copy}
@@ -161,7 +156,9 @@ export function drawMessageHead(d: MessageHeadData) {
             </>
           )}
           <span className="ib-fl-tm">
-            {d.coordinatorReply !== 'first' && stamp}
+            <Tip content={d.fullWhen}>
+              <span data-full-when="">{time}</span>
+            </Tip>
             {d.live && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
               <Tip content="Reply">
                 <button
@@ -182,15 +179,5 @@ export function drawMessageHead(d: MessageHeadData) {
         </div>
       )}
     />
-  );
-  if (d.coordinatorReply !== 'first') return menu;
-  return (
-    <>
-      <div className="ib-co-byline">
-        <bdi aria-hidden="true">{name}</bdi>
-        {stamp}
-      </div>
-      {menu}
-    </>
   );
 }

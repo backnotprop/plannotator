@@ -175,6 +175,7 @@ packages/inbox/whatsNewLink.test.tsx
 packages/inbox/whatsNewPanel.test.tsx
 packages/inbox/whatsNewHeader.test.tsx
 packages/inbox/whatsNewTailnet.test.tsx
+packages/inbox/windowSettled.test.ts
 packages/inbox/whatsNewImages.test.tsx
 packages/inbox/replaced.test.tsx
 packages/inbox/answeredInReply.test.tsx
@@ -207,6 +208,7 @@ packages/inbox/components/reconnectingLine.test.tsx
 packages/inbox/thread/assistantRelay.test.tsx
 packages/inbox/thread/reconnectFoot.test.tsx
 packages/inbox/thread/reconnectHang.test.tsx
+packages/inbox/thread/useAttachmentView.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
 packages/inbox/thread/shipItFoot.test.tsx

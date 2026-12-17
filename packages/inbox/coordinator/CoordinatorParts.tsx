@@ -5,7 +5,7 @@
  *
  * - `CoordinatorNotice`: restart notices, passed-up items and related workers attached to chat messages.
  * - `CoordinatorPassedUp`: the passed-up items in the chat's "Only the questions".
- * - `CoordinatorHead`: persistent identity and the Threads button (an icon on narrow screens).
+ * - `CoordinatorHead`: persistent identity and the narrow layout's Threads button, an icon there.
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat.
  */
@@ -44,6 +44,7 @@ import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageO
 import { usePassedUpCount } from './passedUpAnswers';
 import { passedUpOf } from './passedUpItems';
 import { useCoordinatorLines } from './useCoordinatorLines';
+import { shownLines } from './hiddenRows';
 export { TotMark } from './TotMark';
 import { ReviewSwitch } from './ReviewWindow';
 import type { Review } from './useReview';
@@ -82,29 +83,26 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   speakers?: ReadonlyMap<string, string> | null;
   review?: Review;
   showList?: () => void;
-  threadsVisible?: boolean;
 }
 
-export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, threadsVisible, review }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, review }: HeaderProps) {
   const last = thread.messages.at(-1);
   const answered = last?.author.kind === 'agent' && !last.coordinator_guest && last.author.session && speakers?.has(last.author.session);
   const prompt = run?.state === 'waiting_answer' || (run?.state === 'waiting_terminal' && run.rex?.waiting !== 'auth');
   const turn = run?.state === 'working' || run?.state === 'starting' ? 'working' : !run && answered ? 'done' : undefined;
   const lines = useCoordinatorLines(coordinator);
   const waiting = usePassedUpCount(passedUpOf(coordinator));
-  const threadsLabel = compact ? 'Threads' : threadsVisible ? 'Hide Threads' : 'Show Threads';
-  const pending = coordinator.says_now ? waiting : (lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0);
+  const pending = coordinator.says_now ? waiting : (shownLines(lines.groups.find((g) => g.group === 'needs_you')?.lines ?? [], coordinator.hidden).length);
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
       <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} prompt={prompt} obscured={obscured} />
       {review?.enabled && <ReviewSwitch review={review} />}
-      {/* Review covers the chat and its Threads on a computer, so the button shows with the chat only. */}
-      {showList && (compact || !review?.active) && (
-        <Tip content={threadsLabel}>
-          <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-expanded={compact ? undefined : threadsVisible} aria-label={compact && pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : threadsLabel} onClick={showList} data-co-phone-toggle={compact ? '' : undefined}>
+      {compact && (
+        <Tip content="Threads">
+          <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">
             <Icon name="contents" size={17} />
-            {!threadsVisible && pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
+            {pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
           </button>
         </Tip>
       )}

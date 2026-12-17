@@ -108,6 +108,9 @@
 }
 
 /* A coordinator's first message: words on the chat's ground, what they can change in one quiet card under them. */
+/* The card is a wide part, as a question is: its bubble takes the wide width at once and the card fills it (a bubble
+   that fits its words would squeeze the card to a column). */
+.pn-inbox [data-co-chat] .ib-message[data-co-reply][data-co-first] { --co-max: calc(100% - var(--co-side-wide, var(--co-side))); --co-cols: minmax(0, var(--co-max)) minmax(0, 1fr); --co-w: 100%; }
 .pn-inbox [data-co-chat] .ib-message[data-co-first] > .ib-msg > .ib-body { width: 100%; }
 .pn-inbox [data-co-first] .ib-wc { margin: 4px 0 6px; gap: 14px; }
 .pn-inbox [data-co-first] .ib-body { white-space: normal; }
