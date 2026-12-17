@@ -106,7 +106,7 @@ describe("who may call", () => {
 
   test("the cloud agents' door does not carry the route", async () => {
     const handle = async () => new Response("{}");
-    await expect(inboxAgentRouteAction(handle, { host: "claude-code", session: "ses_coord" }, "route", { method: "POST", path: INBOX_COORDINATOR_AGENT_ROUTE, body: { verb: "list" } }, true)).rejects.toThrow(/method, path/);
+    await expect(inboxAgentRouteAction(handle, { host: "claude-code", session: "ses_coord" }, "route", { method: "POST", path: INBOX_COORDINATOR_AGENT_ROUTE, body: { verb: "list" } })).rejects.toThrow(/method, path/);
   });
 
   test("only the session that owns the chat now: another session, a former owner, an ended coordinator are refused", async () => {
@@ -887,6 +887,19 @@ describe("coordinator asks", () => {
     expect(await text({ ...create, key: "done", state: "complete" })).not.toContain("no description yet");
   });
 
+  test("--answer keeps the message that told the person, only an agent's and only while complete", async () => {
+    const { call, dir, id } = setup({ chat: thread("msg_chat", "Chat", [THREADS.msg_chat!.messages[0]!, msg("msg_chat", "msg_told", 2, "Two are running.", 1)]) });
+    const saved = () => createInboxCoordinators(dir).get(id)!.asks![0]!.answer;
+    expect((await call({ ...create, state: "complete", result: "Two are running.", answer: "msg_told" }))!.status).toBe(200);
+    expect(saved()).toEqual({ thread_id: "msg_chat", message_id: "msg_told" });
+    // The person's own message never stands as the answer.
+    expect(await call({ verb: "ask", key: "mac", answer: "msg_chat" })).toMatchObject({ status: 422, json: { field: "answer" } });
+    expect(saved()).toEqual({ thread_id: "msg_chat", message_id: "msg_told" });
+    await call({ verb: "ask", key: "mac", state: "in-progress" });
+    expect(saved()).toBeUndefined();
+    expect(await call({ verb: "ask", key: "mac", answer: "msg_told" })).toMatchObject({ status: 422, json: { field: "answer" } });
+  });
+
   test("--show names a goal's pictures in order, at any state, and a bad one changes nothing", async () => {
     const files = [1, 2, 3].map(i => ({ id: "att_" + String(i).padStart(26, "0"), kind: i === 3 ? "video" : "image", name: `shot-${i}.png` }));
     const { call, dir, id } = setup({ chat: thread("msg_chat", "Chat", [
@@ -1042,7 +1055,7 @@ describe("coordinator asks", () => {
     // Long, with lines of its own: nothing is cut.
     const long = `Wants: "a Mac that never had it".\n\nDecided: ${"macOS 15 only. ".repeat(4000)}end`;
     const made = await call({ ...create, threads: ["msg_led"], details: `\u0007${long}\n` });
-    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", state: "open", result: null, now: null, quote: null, links: [], pictures: [], details: { at: expect.any(String) }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat" } });
+    expect(made!.json.json).toEqual({ key: "mac", name: "Test on a Mac", state: "open", result: null, answer: null, now: null, quote: null, links: [], pictures: [], details: { at: expect.any(String) }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat" } });
     expect(updates).toBe(1);
     await call({ ...create, key: "plain", name: "No notes" });
     const list = (await call({ verb: "asks" }))!.json;
@@ -1051,7 +1064,7 @@ describe("coordinator asks", () => {
     // Another change leaves them alone.
     await call({ verb: "ask", key: "mac", state: "in-progress" });
     const one = (await call({ verb: "asks", key: "mac" }))!.json;
-    expect(one.json).toEqual({ key: "mac", name: "Test on a Mac", state: "in-progress", result: null, now: null, quote: null, links: [], pictures: [], details: { text: long, at: made!.json.json.details.at }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat", at: at(20), words: "Where are we?" } });
+    expect(one.json).toEqual({ key: "mac", name: "Test on a Mac", state: "in-progress", result: null, answer: null, now: null, quote: null, links: [], pictures: [], details: { text: long, at: made!.json.json.details.at }, threads: [{ id: "msg_led", name: "Ledger rounding bug" }], message: { id: "msg_chat", at: at(20), words: "Where are we?" } });
     for (const part of ["mac  in-progress  Test on a Mac", "Wants:", "msg_led  Ledger rounding bug", "The person's message (msg_chat, 20 h ago):\n  Where are we?"]) expect(one.text).toContain(part);
     // A new coordinator process, the Inbox restarted: still there.
     expect(createInboxCoordinators(dir).askDetails(id, ["mac", "plain"])).toEqual({ mac: one.json.details });

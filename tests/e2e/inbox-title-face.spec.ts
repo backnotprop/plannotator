@@ -1,9 +1,10 @@
 /**
- * The agent's face beside a thread's title and none on its messages (thread/TitleFace.tsx, thread/soleFace.ts), in a
- * real browser against compiled Inboxes on loopback, Studio linked to Laptop through the real CLI pairing.
+ * The agent's face beside a thread's title and its small icon on each of its messages (thread/TitleFace.tsx,
+ * parts/MessageHead.tsx `HeadMark`), in a real browser against compiled Inboxes on loopback, Studio linked to Laptop
+ * through the real CLI pairing.
  *
- *  1. A thread on Laptop, read in Studio's window: the face beside the title, no face on any message head, and the
- *     title starting right above the names; the same as a thread of Studio's own.
+ *  1. A thread on Laptop, read in Studio's window: the face beside the title, every agent message's icon, no arrow on
+ *     the person's, and the title starting right above the names; the same as a thread of Studio's own.
  *  2. Its pictures held back two seconds: nothing in the bar or the first message moves when they come.
  *  3. A second agent joins the open thread: the first message's name and words stay where they were; the newcomer's
  *     head draws its face.
@@ -94,7 +95,7 @@ const geometry = () =>
       firstWords: r(el.querySelector('[data-message-article] .ib-msg .ib-body, [data-message-article] .ib-fl-sn')),
     };
   });
-const marks = () => pane().locator('[data-message-article] .ib-fline').evaluateAll((lines) => lines.map((l) => (l.querySelector(':scope > .ib-mk, :scope > .ib-a11y-skip > .ib-mk')?.hasAttribute('data-face-off') ? 'none' : 'mark')));
+const marks = () => pane().locator('[data-message-article] .ib-fline').evaluateAll((lines) => lines.map((l) => (l.querySelector(':scope > .ib-mk, :scope > .ib-a11y-skip > .ib-mk')?.hasAttribute('data-mark-bare') ? 'none' : 'mark')));
 
 test.describe.configure({ mode: 'serial' });
 
@@ -121,7 +122,7 @@ test.afterAll(async () => {
   }
 });
 
-test('a thread on the linked computer: the face beside the title, none on the messages, the title above the names', async () => {
+test('a thread on the linked computer: the face beside the title, each agent message its icon, the title above the names', async () => {
   const far = await thread(laptop, await agentOn(laptop, 'Claude Code', 'claude-code'), 'harbor rollout on Laptop', 'Release batch');
   const near = await thread(studio, await agentOn(studio, 'Claude Code', 'claude-code'), 'harbor rollout on Studio', 'Release batch');
   await expect.poll(async () => (await (await fetch(`${base(studio)}/api/inbox/threads?machines=1`)).text()).includes(far.id), { timeout: 20_000 }).toBe(true);
@@ -131,7 +132,7 @@ test('a thread on the linked computer: the face beside the title, none on the me
     await page.locator(`.ib-lbody [data-thread-id="${t.id}"]`).first().click();
     await expect(pane().locator('.ib-phead [data-title-face] .ib-mk')).toBeVisible();
     await expect(pane().locator('[data-message-article]')).toHaveCount(3);
-    expect(await marks(), where).toEqual(['none', 'none', 'none']);
+    expect(await marks(), where).toEqual(['mark', 'none', 'mark']);
     const g = (seen[where] = await geometry());
     expect(g.face).toMatchObject({ w: 30, h: 30 });
     for (const x of g.names) expect(Math.abs(x - g.title), `${where}: a name ${x} under the title ${g.title}`).toBeLessThanOrEqual(2);
@@ -161,7 +162,7 @@ test('pictures held back, then a second agent joining: nothing the person reads 
   expect({ title: held.title, face: held.face, x: held.firstName?.x }).toEqual({ title: before.title, face: before.face, x: before.firstName?.x });
   for (const x of held.names) expect(Math.abs(x - held.title)).toBeLessThanOrEqual(2);
   const heads = (await marks()).length;
-  expect(await marks()).toEqual(Array(heads).fill('none'));
+  expect(await marks()).toEqual(['mark', 'none', 'mark']);
 
   const codex = await agentOn(studio, 'Codex', 'codex');
   await codex.send({ project_path: scratchProject(join(studio.root, 'code'), 'harbor'), reply_to: t.last, body: 'The index now weights the last edit.' });
@@ -172,6 +173,6 @@ test('pictures held back, then a second agent joining: nothing the person reads 
   // (the thread's sessions line, which a second agent brings above the messages, is not the face's to hold).
   const at = (g: typeof held) => ({ name: g.firstName && { x: g.firstName.x, w: g.firstName.w, h: g.firstName.h }, words: g.firstWords && { x: g.firstWords.x, w: g.firstWords.w, h: g.firstWords.h, below: g.firstWords.y - g.firstName!.y } });
   expect(at(after)).toEqual(at(held));
-  expect(await marks()).toEqual([...Array(heads).fill('none'), 'mark']);
+  expect(await marks()).toEqual(['mark', 'none', 'mark', 'mark']);
   await page.unroute(/\/(api\/inbox\/agent-faces|icon-sets\/|api\/inbox\/own-icons?\/)|\.(png|webp|svg)(\?|$)/);
 });

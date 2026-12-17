@@ -152,7 +152,13 @@ function LookPage({ file, html }: { file: InboxAttachmentState; html: string }) 
   );
 }
 
-/** A file's words: the Markdown it is, its page, or its text, on the viewer's own surface. `onRead`: it was read, never that it failed. */
+/** A diagram file as the fence that draws it, with more backticks than any run in the file. */
+function diagramFence(kind: 'mermaid' | 'graphviz', source: string): string {
+  const ticks = '`'.repeat(Math.max(3, ...(source.match(/`+/g) ?? []).map((run) => run.length + 1)));
+  return `${ticks}${kind === 'graphviz' ? 'dot' : kind}\n${source.replace(/\n+$/, '')}\n${ticks}`;
+}
+
+/** A file's words: the Markdown it is, its page, its diagram, or its text, on the viewer's own surface. */
 export function LookText({ file, onRead }: { file: InboxAttachmentState; onRead?: () => void }) {
   const source = useInboxFileSource();
   const tell = useRef(onRead);
@@ -176,6 +182,7 @@ export function LookText({ file, onRead }: { file: InboxAttachmentState; onRead?
   if (!read) return null;
   if (file.kind === 'html' && read.html !== null) return <LookPage file={file} html={read.html} />;
   if (file.kind === 'markdown') return <ContextMarkdown className="ib-body ib-dm-look-doc" markdown={read.text} messageId={file.message_id} />;
+  if (file.kind === 'mermaid' || file.kind === 'graphviz') return <ContextMarkdown className="ib-body ib-dm-look-doc" markdown={diagramFence(file.kind, read.text)} />;
   return <pre className="ib-dm-look-text">{read.text}</pre>;
 }
 

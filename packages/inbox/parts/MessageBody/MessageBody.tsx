@@ -280,7 +280,7 @@ export function MessageBody({
         <div className="ib-tg-marks" ref={tagLayerRef} aria-hidden="true" data-tag-marks="">
           {tagMarks.map((mark, index) => (
             <span key={index} className="ib-tg-mark" style={{ left: mark.left, top: mark.top, width: mark.size, height: mark.size }}>
-              <HostMark host={tagAgents.get(mark.label)?.host} agent={tagAgents.get(mark.label)?.session} />
+              <HostMark host={tagAgents.get(mark.label)?.host} agent={tagAgents.get(mark.label)?.session} noStatus />
             </span>
           ))}
         </div>

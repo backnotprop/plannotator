@@ -1,11 +1,11 @@
 /**
- * The face beside the title and the messages' faces (thread/soleFace.ts, thread/TitleFace.tsx): the real thread pane,
- * a fetch stand-in, no Inbox started.
+ * The face beside the title and the messages' icons (thread/TitleFace.tsx, parts/MessageHead.tsx `HeadMark`): the
+ * real thread pane, a fetch stand-in, no Inbox started.
  *
- * What this catches: a one-agent thread still drawing a small face on its messages (open or folded) or the person's
- * reply arrow; a thread with two agents losing the faces that say who wrote; a second agent joining an open thread
- * taking away or adding the first one's faces under the reader; a face beside the title without the words a screen
- * reader says.
+ * What this catches: an agent message losing its small icon (open or folded), with one agent or several; a message's
+ * icon carrying its agent's live status mark (the spinner the owner found broken-looking: only the title's face shows
+ * what the agent is doing); the person's reply arrow coming back; a face beside the title without its status or the
+ * words a screen reader says.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -28,6 +28,7 @@ if (hasDom) {
 }
 const { ThreadPane } = (hasDom ? await import('../components/Thread') : {}) as typeof import('../components/Thread');
 const { replyDraftUnsaved } = (hasDom ? await import('../replyDraft') : {}) as typeof import('../replyDraft');
+const { setInboxAgents } = (hasDom ? await import('../agentsList') : {}) as typeof import('../agentsList');
 
 const PROJECT: InboxProject = { id: 'prj_1', key: 'harbor-abcdef', name: 'harbor', root: '/work/harbor', created_at: '2026-12-01T10:00:00.000Z' };
 const T = 'msg_01M4H6G73M9H3Z32T859E72DPY';
@@ -68,6 +69,7 @@ afterEach(async () => {
   host = null;
   for (let i = 0; i < 100 && replyDraftUnsaved(); i += 1) await new Promise((resolve) => setTimeout(resolve, 10));
   globalThis.fetch = realFetch;
+  setInboxAgents(null);
 });
 
 const settle = async () => {
@@ -88,37 +90,35 @@ async function render(thread: InboxThread) {
   await settle();
 }
 
-/** Each message's head, open or folded: its name, and whether it draws a mark (a face, the arrow) or an empty box. */
+/** Each message's head, open or folded: its name, and its mark (`face`, `status` when it carries a live mark, `none` for an empty box). */
 const heads = () =>
   [...document.querySelectorAll<HTMLElement>('[data-message-article] .ib-fline')].map((line) => {
     const mark = line.querySelector(':scope > .ib-mk, :scope > .ib-a11y-skip > .ib-mk')!;
-    return [line.querySelector('.ib-fl-nm')?.textContent, mark.hasAttribute('data-face-off') ? 'none' : 'mark'] as const;
+    return [line.querySelector('.ib-fl-nm')?.textContent, mark.hasAttribute('data-mark-bare') ? 'none' : mark.querySelector('.ib-rxm') ? 'status' : 'face'] as const;
   });
 const titleFace = () => document.querySelector('.ib-phead [data-title-face]');
+/** The agents list with these sessions working, as the window's agents read says. */
+const working = (...sessions: { session: string; host: string }[]) =>
+  setInboxAgents([{ agents: sessions.map((a, i) => ({ id: `lch_${i}`, ...a, state: 'working', rex_mark: { state: 'working' } })) as never, total: sessions.length, ended_today: 0 }]);
 
-test.skipIf(!hasDom)('one agent: its face beside the title, none on its messages, and no arrow on the person\'s', async () => {
+test.skipIf(!hasDom)("one agent at work: each of its messages draws its still icon, the title's face alone its status, the person's no arrow", async () => {
+  working(CLAUDE);
   await render(threadOf([message(CLAUDE, 1), message(YOU, 2), message(CLAUDE, 3)]));
-  expect(heads()).toEqual([['Claude Code', 'none'], ['You', 'none'], ['Claude Code', 'none']]);
-  expect(titleFace()?.querySelector('.ib-mk')).not.toBeNull();
-  expect(titleFace()?.querySelector('.ib-sr')?.textContent).toStartWith('Claude Code');
+  expect(heads()).toEqual([['Claude Code', 'face'], ['You', 'none'], ['Claude Code', 'face']]);
+  expect(titleFace()?.querySelector('.ib-rxm')).not.toBeNull();
+  expect(titleFace()?.querySelector('.ib-sr')?.textContent).toBe('Claude Code, Working. ');
+  // Nowhere else in the pane (messages, the sessions pile): the title's face alone moves.
+  expect([...document.querySelectorAll('.ib-rxm')].filter((el) => !el.closest('[data-title-face]'))).toHaveLength(0);
 });
 
-test.skipIf(!hasDom)('two agents: every message keeps the face that says who wrote it', async () => {
+test.skipIf(!hasDom)('several agents at work: every message keeps the icon that says who wrote it, none moving', async () => {
+  working(CLAUDE, CODEX);
   await render(threadOf([message(CLAUDE, 1), message(CODEX, 2), message(YOU, 3), message(CLAUDE, 4)]));
-  expect(heads()).toEqual([['Claude Code', 'mark'], ['Codex', 'mark'], ['You', 'mark'], ['Claude Code', 'mark']]);
-  expect(titleFace()).not.toBeNull();
-});
-
-test.skipIf(!hasDom)('a second agent joining an open thread: the first one\'s messages stay as they were, the newcomer\'s draws its face; the next opening shows every face', async () => {
-  const first = [message(CLAUDE, 1), message(YOU, 2), message(CLAUDE, 3)];
-  await render(threadOf(first));
-  const joined = [...first, message(CODEX, 4)];
-  await render(threadOf(joined));
-  expect(heads()).toEqual([['Claude Code', 'none'], ['You', 'none'], ['Claude Code', 'none'], ['Codex', 'mark']]);
-  act(() => root!.unmount());
-  root = createRoot(host!);
-  await render(threadOf(joined));
-  expect(heads().map(([, mark]) => mark)).toEqual(['mark', 'mark', 'mark', 'mark']);
+  expect(heads()).toEqual([['Claude Code', 'face'], ['Codex', 'face'], ['You', 'none'], ['Claude Code', 'face']]);
+  expect(document.querySelector('.ib-ss-pile')?.querySelectorAll('.ib-mk')).toHaveLength(2);
+  expect(titleFace()?.querySelector('.ib-rxm')).not.toBeNull();
+  // Nowhere else in the pane (messages, the sessions pile): the title's face alone moves.
+  expect([...document.querySelectorAll('.ib-rxm')].filter((el) => !el.closest('[data-title-face]'))).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)("the title's face is the agent the thread belongs to and stays it as others write", async () => {
