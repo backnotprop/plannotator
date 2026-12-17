@@ -9,6 +9,7 @@ import { useLookSeen } from './useLookSeen';
 import { Icon } from '../icons';
 import { GoalMediaSwitch } from './GoalResult';
 import { LookText } from '../decisions/DecisionLook';
+import { isLivePreview, LiveLook } from './LiveLook';
 import { SourceLink, type Source } from './QuestionSource';
 
 export interface ReviewPicture {
@@ -49,12 +50,13 @@ export interface ReviewItemProps {
   thread: () => void;
   source?: Source;
   send: () => void;
+  approve?: () => void;
   pending: boolean;
   error?: string;
 }
 
 /** Only the selected state loads full size. A mark stays with its exact sent file. */
-export function ReviewItem({ item, draft, change, thread, source, send, pending, error, active = true, onSeen, step }: ReviewItemProps) {
+export function ReviewItem({ item, draft, change, thread, source, send, approve, pending, error, active = true, onSeen, step }: ReviewItemProps) {
   const [loaded, setLoaded] = useState<string>();
   const touch = useRef<{ x: number; y: number } | null>(null);
   const stage = useRef<HTMLDivElement>(null);
@@ -76,7 +78,8 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
   }, [index, zoom]);
   const picture = item.pictures[index];
   const file = picture?.file;
-  const ready = !item.pictures.length || (index === item.start && file && loaded === file.id && !failure);
+  const preview = item.pictures.find(isLivePreview);
+  const ready = preview ? loaded === preview.file.id : !item.pictures.length || (index === item.start && file && loaded === file.id && !failure);
   useLookSeen(stage, item.id, active && ready ? onSeen : undefined);
   useLayoutEffect(() => {
     const img = image.current;
@@ -136,11 +139,15 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
           <div className="ib-look-status" data-waiting={item.ships || undefined}>
             {item.status && <div>{item.status}</div>}
             {item.ships && !editing && <button type="button" className="ib-look-go" disabled={pending} onClick={send}>{pending ? 'Sending…' : 'Ship it'}</button>}
+            {preview && approve && !item.ships && !editing && <button type="button" className="ib-look-go" disabled={pending} onClick={approve}>Approve</button>}
             {source && source.name !== item.title && <SourceLink source={source} open={thread} />}
           </div>
         </div>}
       </div>
       <div className="ib-look-result">
+        {preview ? <LiveLook preview={preview} pictures={item.pictures} onRead={() => setLoaded(preview.file.id)}
+          tools={!editing && <button type="button" className="ib-co-btn" onClick={() => openComment()}><Icon name="comment" size={16} /> Comment</button>} />
+        : <>
         <div className="ib-look-controls" ref={context}>
           {item.pictures.length > 1 && <GoalMediaSwitch labels={item.pictures.map(p => p.label)} active={index} choose={choose} />}
           <span className="ib-look-spacer" />
@@ -148,8 +155,9 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
           {!zoom && file?.kind === 'image' && <button type="button" ref={enlarge} className="ib-iconbtn" aria-label={'Enlarge ' + picture.label} onClick={() => setZoom(true)}><Icon name="expand" size={16} /></button>}
           {zoom && <button type="button" className="ib-iconbtn" aria-label="Close picture" autoFocus onClick={close}><Icon name="x" size={18} /></button>}
         </div>
-      <div className="ib-look-media" ref={stage} onLoadCapture={() => file && setLoaded(file.id)}>
-      {item.pictures.length > 0 && <div className="ib-look-view" key={file?.id}>
+        </>}
+      <div className="ib-look-media" ref={stage} data-live={preview ? '' : undefined} onLoadCapture={() => file && !preview && setLoaded(file.id)}>
+      {!preview && item.pictures.length > 0 && <div className="ib-look-view" key={file?.id}>
         {!file || failure ? <p role="status">{failure || 'Picture unavailable'}</p>
           : file.kind === 'html' ? <LookText file={file} onRead={() => setLoaded(file.id)} />
           : file.kind === 'video' ? <video onLoadedData={() => setLoaded(file.id)} controls playsInline preload="metadata" src={attachmentVideoUrl(file, 'sent')} />
