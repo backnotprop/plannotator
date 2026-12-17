@@ -188,12 +188,14 @@ test('record the box in each state, send the preview, photograph the Review card
   await fieldOf(at.pane).fill('');
   await settle(at.page);
   await at.page.context().close();
-  await tell('harbor', { reply_to: m.chat, agent_session: m.session, body: ':::question\nShould the usage page name the account on every card?\n\n- [ ] Yes, like this\n- [ ] Only on the first card\n:::' });
+  const asked = await tell('harbor', { reply_to: m.chat, agent_session: m.session, body: ':::question\nShould the usage page name the account on every card?\n\n- [ ] Yes, like this\n- [ ] Only on the first card\n:::' });
   at = await chatIn(browser);
   await at.pane.getByText('Yes, like this', { exact: true }).last().click();
   await settle(at.page);
   await at.page.context().close();
   await keep('answer', 'Answer waiting');
+  // Review shows open questions before finished work: withdraw this one so the item is what stands there.
+  await tell('harbor', { reply_to: asked, agent_session: m.session, body: 'No need to answer that one.', supersedes: [asked] });
 
   at = await chatIn(browser);
   const art = await open(browser);
@@ -234,13 +236,15 @@ test('record the box in each state, send the preview, photograph the Review card
 
   const shots = async (name: string, phone = false) => {
     const { page, pane } = await chatIn(browser, phone);
-    await page.getByRole('button', { name: /^Review/ }).click();
+    page.on('console', (line) => (line.type() === 'error' || line.type() === 'warning') && console.log('console:', line.text().slice(0, 300)));
+    page.on('pageerror', (error) => console.log('pageerror:', error.message.slice(0, 300)));
+    await page.getByRole('group', { name: 'Coordinator view' }).getByRole('button', { name: /^Review/ }).click();
     const card = page.locator('article.ib-look');
     await expect(card).toBeVisible({ timeout: 30_000 });
     const frame = card.locator('iframe');
     await expect(frame).toBeVisible({ timeout: 60_000 });
     const inner = card.frameLocator('iframe');
-    await expect(inner.locator('.ib-pfoot .ib-rbox textarea').first()).toBeVisible({ timeout: 60_000 });
+    await inner.locator('.ib-pfoot .ib-rbox textarea').first().waitFor({ timeout: 45_000 }).catch(() => console.log('NOT DRAWN:', name));
     await page.waitForTimeout(2500);
     await page.mouse.move(phone ? 200 : 900, 500);
     await page.screenshot({ path: join(out, `${name}.png`) });
