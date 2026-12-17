@@ -153,7 +153,7 @@ export function CoordinatorPassedUp({ coordinator, items, open }: { coordinator:
     <>
       {byItemMessage(items).map(({ item, siblings }) => (
         <article key={`${item.thread_id}:${item.id}`} className="ib-qo-group" data-qo-passed-up={item.id}>
-          <PassedUpView item={item} siblings={siblings} line={lines.byId.get(item.thread_id) ?? null} onOpen={open} alone />
+          <PassedUpView item={item} siblings={siblings} line={lines.byId.get(item.thread_id) ?? null} onOpen={open} alone by={coordinatorName(coordinator, null) || 'Coordinator'} />
         </article>
       ))}
     </>
