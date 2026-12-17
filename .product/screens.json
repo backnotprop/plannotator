@@ -1,0 +1,11 @@
+{
+  "watched": ["packages/inbox/**/*.{tsx,css}", "packages/ui/**/*.{tsx,css}", "apps/inbox/**/*.{tsx,css,html}"],
+  "shared": ["packages/inbox/inbox.css", "packages/ui/theme.css", "packages/ui/themes/**/*.css"],
+  "screens": {
+    "list": ["packages/inbox/components/{InboxList,FullInboxRow,PinnedRow,ProjectRow,ReplyRow,RowAgents,RowBadge,RowHoverActs,RowMenu,ListFilter,ListFilterSections,ListNewPill,ListViewSaid,rowParts,rowMarks}.tsx"],
+    "thread": ["packages/inbox/threadPane/**/*.{tsx,css}", "packages/ui/components/inbox-thread/**/*.{tsx,css}"],
+    "question card": ["packages/ui/components/blocks/Question*.{tsx,css}", "packages/ui/components/blocks/question*.{ts,tsx,css}", "packages/core/question-block.ts"],
+    "coordinator chat": ["packages/inbox/coordinator/**/*.{tsx,css}"],
+    "Decide": ["packages/inbox/decisions/**/*.{tsx,css}"]
+  }
+}
