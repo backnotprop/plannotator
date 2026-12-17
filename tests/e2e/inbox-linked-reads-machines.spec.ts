@@ -599,3 +599,41 @@ test('7. An older peer: no checklist, arrows, picture preview or Viewed on its t
   await shoot(page, '09-older-peer');
   expect(errors).toEqual([]);
 });
+
+test('message-only addresses find a reply on either computer and leave missing links as text', async ({ browser }) => {
+  const missing = 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA';
+  for (const [host, agent, project, parent, reader, writer] of [
+    [laptop, far.agent, far.harbor.project, far.harbor.thread, studio, own],
+    [studio, own, join(studio.root, 'code', 'fern-api'), ownThread, laptop, far.agent],
+  ] as const) {
+    const { message_id: reply } = await agent.send({ project_path: project, reply_to: parent, body: 'The limit is now 50.' });
+    expect(reply).not.toBe(parent);
+    const note = await writer.send({
+      project_path: reader.root, subject: 'Limit decision',
+      body: `See [the decision](#msg=${reply}) and [an old link](#msg=${missing}).`,
+    });
+    const tab = await browser.newPage(reader === laptop ? { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true } : {});
+    try {
+      for (const m of [reader, host]) {
+        await tab.goto(`${m.url}#msg=${reply}`);
+        await expect(tab.locator(`[data-message-id="${reply}"]`)).toBeInViewport();
+        await expect.poll(() => new URL(tab.url()).hash).toBe(`#thread=${parent}`);
+      }
+      await tab.goto(`${reader.url}#thread=${note.thread_id}`);
+      const body = tab.locator(`[data-message-id="${note.message_id}"]`);
+      const link = body.locator(`a[href="#thread=${parent}&msg=${reply}"]`);
+      await expect(link).toContainText('the decision');
+      await expect(body).toContainText('an old link');
+      await expect(body.locator('a').filter({ hasText: 'an old link' })).toHaveCount(0);
+      if (reader === laptop) await link.tap();
+      else await link.click();
+      await expect(tab.locator(`[data-message-id="${reply}"]`)).toBeInViewport();
+      await tab.goBack();
+      await expect(body).toBeVisible();
+      await tab.goto(`${reader.url}#msg=${missing}`);
+      await expect(tab.getByText('Couldn’t find that message.', { exact: true }).first()).toBeVisible();
+    } finally {
+      await tab.close();
+    }
+  }
+});

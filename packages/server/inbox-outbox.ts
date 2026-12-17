@@ -52,6 +52,7 @@
 
 import { mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { JsonLines } from "@plannotator/shared/inbox/devices";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
@@ -299,6 +300,10 @@ export function replyIsStale(messages: readonly InboxMessage[], seenThroughSeq: 
  */
 export type DoorWriteKind = "append" | "set" | "file" | "forge" | "now" | "draft" | "local";
 
+/** What the window says by itself while the person only looks (Review's seen): an `auto` write, so nobody is told it waits, or that an older computer refused it. */
+const passive = (entry: Pick<OutboxEntry, "route" | "body">): boolean =>
+  /^messages\/[^/]+\/look-seen$/.test(entry.route) || (entry.route === "looks" && Array.isArray((entry.body as { seen?: unknown } | null)?.seen));
+
 export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/seen": "set",
   // Grid's look (inbox-grid-seen.ts): each field keeps its larger value, so a held look lands as of then.
@@ -370,6 +375,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/ack": "set",
   // Review's Looks good (mark `looks`): a state on the message; a second copy changes nothing.
   "POST messages/:id/look": "set",
+  // Review: it was on their screen (mark `looks-seen`). About that one version, so one held for days is still true.
+  "POST messages/:id/look-seen": "set",
   "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
@@ -412,6 +419,14 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST projects/:id/read": "set",
   "POST projects/:id/unread": "set",
   "POST projects/:id/resolve": "set",
+  // A linked machine's project (mark `project-writes`): Rename… and Reset name, Combine and its Undo, its picture or
+  // icon, on the machine whose project it is. Each says a state there; a second copy changes nothing. A picture past
+  // the outbox's bound goes now, while that machine is online, or not at all. Delete goes now from a press, or not at
+  // all: held, it would also delete the threads written there after the press.
+  "POST projects/:id/name": "set",
+  "POST projects/:id/combine": "set",
+  "POST projects/:id/picture": "set",
+  "POST projects/:id/delete": "now",
   "POST uploads/reuse": "local",
   "POST uploads": "file",
   "POST markups": "file",
@@ -432,6 +447,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST launch/:id/delete": "set",
   // Stop on a subagent there (inbox-subagents.md): held for later, it would end work nobody meant to stop by then.
   "POST threads/:id/subagents/stop": "now",
+  // Another agent's words by command (inbox-agent-command.ts): sent now or refused, never held for an agent to read hours later.
+  "POST threads/:id/tell": "now",
   // Show in Rex for an agent on another machine (inbox-rex-far.ts): a press that moves Rex's app now; held for later it
   // would move it when nobody asked.
   "POST rex/show": "now",
@@ -559,6 +576,7 @@ export const DOOR_WRITE_POLICY: Readonly<Record<string, DoorWritePolicy>> = {
   "POST threads/:id/canvas/undo": { refreshList: false },
   "POST spaces": { refreshList: false },
   "POST spaces/:id/events": { refreshList: false },
+  "POST projects/:id/picture": { oversizeDirect: true },
 };
 
 const DOOR_WRITE_ROUTES = Object.entries(DOOR_WRITES).flatMap(([name, kind]) =>
@@ -599,6 +617,25 @@ export function writeOfThread(entry: Pick<OutboxEntry, "route" | "thread">, thre
  */
 export function forwardsNow(route: string, body: Record<string, unknown>): boolean {
   return doorWriteKind(route) === "now" || (route === "tidy" && inboxTidyWords(body.words) !== "");
+}
+
+/**
+ * The send-now writes a command makes on a linked computer: `plannotator inbox projects delete` and `threads delete`;
+ * `agents stop|resume` and `subagents stop`; `agents start|message` and `subagents message` (`messages`, `threads/:id/tell`).
+ * Held while that computer is away, a delete would also take what was written there after the command said it was done,
+ * and a stop or a start would act hours later with nobody looking.
+ */
+const COMMAND_NOW = /^(?:(?:projects|threads)\/[^/]+\/delete|launch\/[^/]+\/(?:stop|retry)|threads\/[^/]+\/subagents\/stop|messages|threads\/[^/]+\/tell)$/;
+
+/**
+ * A send-now write from a command on this computer, which goes as a press in the window does (online only): one of
+ * `COMMAND_NOW`, with the agent mark every command sends (inbox-route-fetch.ts), no page's Origin, and the caller it
+ * names (`by`, kept there with this computer's name). A paired cloud agent never reaches the forward: the agent door
+ * carries none of its routes (inbox-agent-routes.ts).
+ */
+export function commandSendsNow(req: Request, route: string, body: Record<string, unknown>): boolean {
+  const by = body.by;
+  return COMMAND_NOW.test(route) && req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER && !req.headers.get("origin") && !!by && typeof by === "object" && !Array.isArray(by);
 }
 
 /**
@@ -784,6 +821,7 @@ export class InboxOutbox {
       }
       return { entry: existing, fresh: false };
     }
+    auto ||= passive({ route, body });
     const n = Math.max(0, ...this.list(machine).map((e) => e.n)) + 1;
     const after = auto ? [] : reliedOn(this.list(machine, "pending"), route, body);
     const entry = this.save({

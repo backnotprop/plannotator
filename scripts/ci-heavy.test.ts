@@ -75,7 +75,7 @@ describe('the heavy run summary', () => {
     const needs = Object.fromEntries(order.map((id) => [id, { result: 'success' }]));
     expect(failedSuites({ ...needs, head: { result: 'skipped' } }, order)).toEqual([]);
     expect(failedSuites({ ...needs, dast: { result: 'failure' }, windows: { result: 'cancelled' } }, order)).toEqual(['windows', 'dast']);
-    expect(failedSuites({ ...needs, relay: { result: 'skipped' } }, order), 'a suite that did not run is not green').toEqual(['relay']);
+    expect(failedSuites({ ...needs, 'inbox-pi': { result: 'skipped' } }, order), 'a suite that did not run is not green').toEqual(['inbox-pi']);
     const { windows: _left, ...withoutWindows } = needs;
     expect(failedSuites(withoutWindows, order), 'a suite heavy-ci does not need is not green').toEqual(['windows']);
     expect(resultOf(withoutWindows, 'windows')).toBe('missing');
@@ -198,7 +198,7 @@ describe('heavy.yml', () => {
 
   test('its check needs every suite it calls, and never runs in a cancelled run', () => {
     const suites = Object.entries(wf.jobs).filter(([, j]) => j.uses).map(([id]) => id);
-    expect(suites.length).toBeGreaterThanOrEqual(9);
+    expect(suites.length).toBeGreaterThanOrEqual(7);
     expect([...(wf.jobs['heavy-ci']!.needs ?? [])].filter((id) => id !== 'head' && id !== 'pick').sort()).toEqual(suites.sort());
     expect(wf.jobs['heavy-ci']!.if).not.toContain('always()');
     expect(wf.jobs['heavy-ci']!.if).toContain('!cancelled()');

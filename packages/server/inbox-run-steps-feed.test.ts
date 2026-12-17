@@ -227,3 +227,29 @@ test("Codex's command without the shell it runs in, in a step and a job alike; a
   feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: "/bin/zsh -lc 'bun test'" } });
   expect(steps.read(L)!.steps.at(-1)!.label).toBe("Ran bun test");
 });
+
+test("open actions keep multiline writing and commands through tool updates and completion", () => {
+  const { steps, feeds } = setup();
+  const script = 'cd "/w/our app"; C(){ plannotator inbox coordinator "$@"; }; X=1 C merge\n' + "echo x\n".repeat(110) + 'echo done';
+  const intro = "First paragraph.\n".repeat(300);
+  feeds.codex(L, "turn/started", {});
+  feeds.codex(L, "item/agentMessage/delta", { delta: intro });
+  feeds.codex(L, "item/agentMessage/delta", { delta: "I’ll check the link." });
+  feeds.codex(L, "item/started", { item: { type: "commandExecution", id: "c1", command: script } });
+  const [writing, command] = steps.read(L)!.steps;
+  expect(writing!.body).toBe(intro + "I’ll check the link.");
+  expect(command).toMatchObject({ body: script });
+  expect(command!.description).toBeUndefined();
+  feeds.claude(L, [
+    { kind: "turn_start" },
+    { kind: "tool", id: "a", name: "Bash" },
+    { kind: "tool", id: "a", name: "Bash", input: { command: script, description: "Merge the linked reply fix" } },
+    { kind: "tool_end", id: "a", detail: "Done" },
+    { kind: "tool", id: "b", name: "Bash", input: { command: script } },
+  ]);
+  expect(steps.read(L)!.steps).toMatchObject([
+    { description: "Merge the linked reply fix", body: script, detail: "Done" },
+    { body: script },
+  ]);
+  expect(steps.read(L)!.steps[1]!.description).toBeUndefined();
+});

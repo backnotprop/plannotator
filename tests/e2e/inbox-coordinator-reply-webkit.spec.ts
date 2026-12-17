@@ -406,9 +406,9 @@ for (const phone of [true, false]) {
       const pill = p.locator('[data-new-pill]:not([aria-hidden="true"])');
       await expect(pill).toHaveCount(1, { timeout: 20_000 });
       const clear = async () => {
-        const [a, b] = [(await pill.boundingBox())!, (await p.locator(':scope > .ib-pfoot > .ib-rbox').first().boundingBox())!];
+        const [a, b] = [(await pill.boundingBox())!, (await p.locator(':scope > .ib-pfoot').boundingBox())!];
         if (a.x + a.width <= b.x || b.x + b.width <= a.x) return;
-        // Over it, and just over it: not adrift in the middle of the messages.
+        // Just over the foot (the box and the line's room): not adrift in the middle of the messages.
         expect(b.y - (a.y + a.height)).toBeGreaterThanOrEqual(4);
         expect(b.y - (a.y + a.height)).toBeLessThanOrEqual(40);
       };
@@ -534,14 +534,13 @@ test('a coordinator draft survives Escape and reload, and Reply quotes the lates
     const { chat } = await openCoordinator(page, session, 'The release notes are ready.');
     const p = pane(page, chat);
     const field = p.locator('.ib-rbox textarea');
-    const hand = p.locator('.ib-rbox [data-ack]');
     await expect(field).toBeVisible();
     await expect(field).not.toBeFocused();
-    await expect(hand).toHaveAccessibleName('Looks good');
+    // No 👍 in a coordinator's box (the person, 2026-12-15); it stays on a message.
+    await expect(p.locator('.ib-rbox [data-ack]')).toHaveCount(0);
     await field.click();
     const draft = 'Check the dates before publishing.';
     await field.fill(draft);
-    await expect(hand).toHaveCount(0);
     await field.press('Escape');
     await expect(field).not.toBeFocused();
     await expect(field).toHaveValue(draft);

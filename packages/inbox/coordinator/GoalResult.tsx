@@ -35,6 +35,16 @@ export function GoalPictures({ message, exclude }: { message: InboxMessageWire; 
   </div> : null;
 }
 
+export function GoalMediaSwitch({ labels, active, choose }: {
+  labels: readonly string[];
+  active: number;
+  choose: (index: number) => void;
+}) {
+  return <div className="ib-goal-switch" role="group" aria-label="Views">
+    {labels.map((label, i) => <button key={i} type="button" className="ib-co-btn" aria-pressed={active === i} onClick={() => choose(i)}>{label}</button>)}
+  </div>;
+}
+
 export function GoalResult({ result, messages, previous }: {
   result: NonNullable<InboxCoordinatorAsk['result']>;
   messages: readonly InboxMessageWire[];
@@ -50,9 +60,7 @@ export function GoalResult({ result, messages, previous }: {
   return <section className="ib-goal-result">
     {previous && <small>Previous result</small>}
     <p>{result.text}</p>
-    {pair && <div className="ib-goal-switch">
-      {['Before', 'After'].map((label, i) => <button key={label} className="ib-co-btn" aria-pressed={before === (i === 0)} onClick={() => setBefore(i === 0)}>{label}</button>)}
-    </div>}
+    {pair && <GoalMediaSwitch labels={['Before', 'After']} active={before ? 0 : 1} choose={i => setBefore(i === 0)} />}
     <div className="ib-goal-compare">
       {files.map((file, i) => {
         const label = pair ? (i ? 'After' : 'Before') : 'result';

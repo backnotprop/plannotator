@@ -18,11 +18,12 @@ import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** The commands anyone here may run with `--of`. `inbox` only to read it (`readsInbox`). */
-const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "person", "agent", "asks", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
-export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: string }): boolean => READS.has(ask.verb) && !ask.handled && (ask.op === undefined || ask.op === "settings" || ask.op === "threads");
+const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "steps", "person", "agent", "asks", "review", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
+export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: string; steps?: string[] }): boolean =>
+  READS.has(ask.verb) && ask.steps === undefined && !ask.handled && (ask.op === undefined || ask.op === "settings" || ask.op === "threads");
 
 /** The commands another agent of the person's may run on it. The rest are how it speaks to the person, or waits. */
-const ACTS: ReadonlySet<string> = new Set(["start", "send", "tell", "adopt", "release", "done", "quiet", "unquiet", "stop", "restart", "close", "ask", "answer", "plan", "pass-up", "take-back", "remind", "forget", "follow", "unfollow", "inbox"]);
+const ACTS: ReadonlySet<string> = new Set(["start", "send", "tell", "steps", "adopt", "release", "done", "quiet", "unquiet", "correct", "stop", "restart", "close", "ask", "answer", "plan", "pass-up", "take-back", "remind", "forget", "follow", "unfollow", "inbox"]);
 export const actsOnCoordinator = (ask: { verb: string }): boolean => ACTS.has(ask.verb);
 
 /** What its activity says of a command that writes no line of its own. */
@@ -67,7 +68,7 @@ export interface CoordinatorOverview {
   chat: string;
   ended_at: string | null;
   agent: { host: string | null; doing: string | null } | null;
-  /** How many of its threads are in each state, the ones marked done too; `quiet` counts those among them it put in Quiet. Null: not known. */
+  /** How many of its threads are in each state, the ones marked done too; `quiet` counts those it put in Quiet, in no other count unless they need the person. Null: not known. */
   threads: Record<string, number> | null;
   goals: { open: number; "in-progress": number; complete: number } | null;
   reminders: number;
@@ -90,7 +91,7 @@ export function overviewOf(c: InboxCoordinator, input: { name: string | null; ag
   const counts: Record<string, number> = { ...Object.fromEntries([...COORDINATOR_STATES, "done"].map((state) => [state, 0])), quiet: 0 };
   for (const t of input.threads) {
     const state = stateOf(t, input.now);
-    counts[state] = (counts[state] ?? 0) + 1;
+    if (state !== "quiet") counts[state] = (counts[state] ?? 0) + 1;
     if (inListState(t, "quiet", input.now)) counts.quiet! += 1;
   }
   return {
