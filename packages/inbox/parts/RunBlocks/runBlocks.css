@@ -135,8 +135,16 @@
   .pn-inbox .ib-btn.ib-sm.ib-acr-stop { height: 36px; }
   .pn-inbox .ib-acr-link .ib-acr-host, .pn-inbox .ib-acr-link .ib-acr-l { display: none; }
   .pn-inbox .ib-acr-s { display: inline; }
-  .pn-inbox .ib-acr-code .ib-ic { display: none; }
   .pn-inbox .ib-acr-run[data-run-state="running"] .ib-acr-time { display: none; }
   .pn-inbox .ib-acr-input { height: 36px; font-size: 16px; max-width: none; }
   .pn-inbox .ib-acr-panel { padding-left: 12px; }
+  /* A sign-in code or a question's field goes on a second line, so the link, the whole code with its Copy, Stop and
+     the arrow all fit (the line grows once, when it asks). */
+  .pn-inbox .ib-acr-row:has(.ib-acr-code, .ib-acr-input) { height: auto; min-height: 48px; flex-wrap: wrap; padding-block: 6px 10px; row-gap: 0; }
+  .pn-inbox .ib-acr-row:has(.ib-acr-code, .ib-acr-input) :is(.ib-acr-now, .ib-acr-ask) { display: contents; }
+  .pn-inbox .ib-acr-row:has(.ib-acr-code, .ib-acr-input) .ib-acr-stop { margin-left: auto; }
+  .pn-inbox .ib-acr-row:has(.ib-acr-code, .ib-acr-input)::after { content: ""; order: 9; flex-basis: 100%; }
+  .pn-inbox .ib-acr-row .ib-acr-code, .pn-inbox .ib-acr-row .ib-acr-input { order: 10; height: 36px; margin: 6px 0 0 22px; }
+  .pn-inbox .ib-acr-row .ib-acr-input { flex: 1 1 auto; min-width: 0; }
+  .pn-inbox .ib-acr-row .ib-acr-q { flex: 1 1 0; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }

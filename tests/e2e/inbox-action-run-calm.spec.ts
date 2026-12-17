@@ -11,8 +11,8 @@
  *
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
-import { expect, test, type Page } from './inbox-test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { expect, test, type Locator, type Page } from './inbox-test';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { scratchProject } from '../../scripts/inbox-sim';
@@ -45,6 +45,8 @@ const SCRIPTS: Record<string, string> = {
     'if [ "$a" = y ]; then echo "Published to https://preview.example.com/$1"; else echo "Not published: you said no."; exit 1; fi',
     '',
   ].join('\n'),
+  'log-in.sh': 'printf "Password for charlie@example.com on docs.example.com: "\nread p\necho\necho "Signed in to $1."\n',
+  'migrate.sh': 'printf "The $1 staging database has 3 migrations that rename columns the nightly reporting job reads; apply them now and restart the workers? [y/N] "\nread a\necho "You said $a."\n',
 };
 const COMMANDS = ['./scripts/sync-docs.sh harbor', './scripts/sign-in.sh fern-api', './scripts/publish.sh quill-docs'];
 const ITEM = [
@@ -56,7 +58,8 @@ const ITEM = [
   ':::',
 ].join('\n');
 
-let world: { url: string; thread: string; message: string };
+type Say = (project: string, session: string, args: Record<string, unknown>) => Promise<{ thread_id: string; message_id: string }>;
+let world: { url: string; thread: string; message: string; root: string; say: Say };
 
 test.describe.configure({ mode: 'serial' });
 test.use({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
@@ -79,7 +82,7 @@ test.beforeAll(async () => {
   expect(started.status, started.stderr).toBe(0);
   rememberInboxOf(dataDir);
   const url = started.stdout.trim().replace(/\/$/, '');
-  const say = async (project: string, session: string, args: Record<string, unknown>) => {
+  const say: Say = async (project, session, args) => {
     const res = await fetch(`${url}/mcp`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
@@ -99,7 +102,7 @@ test.beforeAll(async () => {
   ];
   for (const [i, [project, subject]] of others.entries()) await say(project, `ses_calm_other_${i}`, { subject, body: `${subject}. Nothing to answer.` });
   const item = await say('harbor', 'ses_calm_item', { subject: 'Docs setup for harbor, fern-api and quill-docs', body: `The three docs projects need one setup step each on your computer.\n\n${ITEM}` });
-  world = { url, thread: item.thread_id, message: item.message_id };
+  world = { url, thread: item.thread_id, message: item.message_id, root, say };
 });
 
 test.afterAll(async () => {
@@ -240,16 +243,95 @@ test('three commands, one after the other: the item keeps its height while each 
   if (shots && video) renameSync(await video.path(), join(shots, `film-${today ? 'today' : 'new'}.webm`));
 });
 
-test('on a phone: the same line, the sign-in link a press away', async ({ browser }) => {
-  test.skip(today || !shots, 'pictures only');
-  const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: 'dark', deviceScaleFactor: 2, isMobile: true, hasTouch: true });
-  const page = await context.newPage();
-  await page.goto(`${world.url}/#thread=${world.thread}`);
-  await expect(done(page)).toBeVisible();
-  await rowOf(page, 1).locator('[data-action-run-again]').click();
-  await expect(page.locator('[data-run-open]')).toBeVisible({ timeout: 10_000 });
-  await page.locator('[data-action-card]').first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
-  await page.waitForTimeout(300);
-  await page.screenshot({ path: join(shots!, '8-phone.png') });
-  await context.close();
-});
+/** Each part is drawn whole inside the line and inside the screen, and none covers another. */
+async function allFit(page: Page, row: Locator, parts: Locator[]) {
+  const line = (await row.boundingBox())!;
+  const right = Math.min(line.x + line.width, page.viewportSize()!.width) + 0.5;
+  const boxes = [];
+  for (const part of parts) {
+    await expect(part).toBeVisible();
+    const b = (await part.boundingBox())!;
+    expect(b.x, await part.evaluate((el) => el.outerHTML.slice(0, 80))).toBeGreaterThanOrEqual(line.x - 0.5);
+    expect(b.x + b.width, await part.evaluate((el) => el.outerHTML.slice(0, 80))).toBeLessThanOrEqual(right);
+    boxes.push(b);
+  }
+  for (const [i, a] of boxes.entries())
+    for (const b of boxes.slice(i + 1)) expect(a.x + a.width <= b.x + 0.5 || b.x + b.width <= a.x + 0.5 || a.y + a.height <= b.y + 0.5 || b.y + b.height <= a.y + 0.5).toBe(true);
+}
+
+/** Every file under a folder, as text. */
+const everyFile = (dir: string): string[] =>
+  readdirSync(dir).flatMap((name) => {
+    const at = join(dir, name);
+    const info = statSync(at, { throwIfNoEntry: false });
+    return !info ? [] : info.isDirectory() ? everyFile(at) : info.isFile() ? [readFileSync(at, 'latin1')] : [];
+  });
+
+const PHONE_COMMANDS = ['./scripts/sync-docs.sh harbor --include-drafts --since 2026-12-01 --output ./build/docs-preview --verbose', './scripts/log-in.sh quill-docs', './scripts/migrate.sh fern-api'];
+const PASSWORD = 'quill-pw-7731-harbor';
+
+for (const width of [390, 360]) {
+  test(`on a phone ${width} px wide: the sign-in link, the whole code with its Copy, Stop and the arrow; a long command, a long question, a password`, async ({ browser }) => {
+    test.skip(today, 'pictures of today only');
+    const context = await browser.newContext({ viewport: { width, height: 844 }, colorScheme: 'dark', deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+    const page = await context.newPage();
+    await page.goto(`${world.url}/#thread=${world.thread}`);
+    await expect(done(page)).toBeVisible();
+    const signIn = rowOf(page, 1);
+    await expect(signIn.locator('[data-action-run-again]')).toBeVisible({ timeout: 20_000 });
+    await signIn.locator('[data-action-run-again]').click();
+    await expect(signIn.locator('[data-run-code]')).toBeVisible({ timeout: 10_000 });
+    await allFit(page, signIn, [signIn.locator('[data-run-open]'), signIn.locator('[data-run-code] code'), signIn.locator('[data-run-code] .ib-ic'), signIn.locator('[data-action-run-stop]'), signIn.locator('[data-run-more-toggle]')]);
+    if (shots) {
+      await page.locator('[data-action-card]').first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(shots, width === 390 ? '8-phone-v2.png' : '8-phone-360.png') });
+    }
+
+    // A second item: a long command, a long question with its field, a password.
+    const item = await world.say('harbor', `ses_calm_phone_${width}`, {
+      subject: `Phone steps at ${width}`,
+      body: ['Three more steps.', '', ':::action', 'Sync, sign in and migrate', '', ...PHONE_COMMANDS.flatMap((c) => ['```sh', c, '```', '']), ':::'].join('\n'),
+    });
+    await page.goto(`${world.url}/#thread=${item.thread_id}`);
+    const row = (i: number) => page.locator('[data-action-run-row]').filter({ hasText: i === 0 ? 'Syncing' : PHONE_COMMANDS[i]!.split(' ')[0]! });
+    const press = (i: number) => page.locator('[data-action-why] [data-block-id]').filter({ has: page.locator('code', { hasText: PHONE_COMMANDS[i]! }) }).locator('[data-action-run-start]').click();
+    const ended = (i: number) => page.locator('div.ib-acr-run').filter({ hasText: PHONE_COMMANDS[i]!.split(' ')[0]! });
+    await expect(done(page)).toBeVisible();
+
+    await press(0);
+    const sync = page.locator('[data-action-run-row]').first();
+    await expect(sync).toContainText('Syncing', { timeout: 10_000 });
+    await allFit(page, sync, [sync.locator('[data-run-now]'), sync.locator('[data-action-run-stop]'), sync.locator('[data-run-more-toggle]')]);
+    await expect(sync.locator('[data-action-run-again]')).toBeVisible({ timeout: 20_000 });
+    await allFit(page, sync, [sync.locator('.ib-acr-cmd'), sync.locator('.ib-acr-time'), sync.locator('[data-action-run-again]'), sync.locator('[data-run-more-toggle]')]);
+
+    await press(2);
+    const migrate = row(2);
+    await expect(migrate.locator('[data-run-answer]')).toBeVisible({ timeout: 10_000 });
+    await allFit(page, migrate, [migrate.locator('.ib-acr-q'), migrate.locator('[data-run-answer]'), migrate.locator('[data-action-run-stop]'), migrate.locator('[data-run-more-toggle]')]);
+    expect((await migrate.locator('[data-run-answer]').boundingBox())!.width).toBeGreaterThan(200);
+    if (shots) await page.screenshot({ path: join(shots, `9-phone-question-${width}.png`) });
+    await migrate.locator('[data-run-answer]').fill('y');
+    await migrate.locator('[data-run-answer]').press('Enter');
+    await expect(ended(2)).toHaveAttribute('data-run-state', 'done', { timeout: 10_000 });
+
+    await press(1);
+    const logIn = row(1);
+    const field = logIn.locator('[data-run-answer]');
+    await expect(field).toBeVisible({ timeout: 10_000 });
+    await expect(field).toHaveAttribute('type', 'password');
+    await allFit(page, logIn, [logIn.locator('.ib-acr-q'), field, logIn.locator('[data-action-run-stop]'), logIn.locator('[data-run-more-toggle]')]);
+    if (shots) await page.screenshot({ path: join(shots, `9-phone-password-${width}.png`) });
+    await field.fill(PASSWORD);
+    await field.press('Enter');
+    await expect(ended(1)).toHaveAttribute('data-run-state', 'done', { timeout: 10_000 });
+    // The password is in no view, and in no file the Inbox keeps.
+    await logIn.locator('[data-run-more-toggle]').click();
+    await expect(page.locator('[data-run-panel]')).toContainText('Signed in to quill-docs.');
+    expect(await page.content()).not.toContain(PASSWORD);
+    expect(JSON.stringify(await (await fetch(`${world.url}/api/inbox/messages/${item.message_id}/run`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json())).not.toContain(PASSWORD);
+    expect(everyFile(world.root).some((text) => text.includes(PASSWORD))).toBe(false);
+    await context.close();
+  });
+}
