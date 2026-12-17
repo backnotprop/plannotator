@@ -6,7 +6,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { followEnd } from './followEnd';
 
 type Listener = (event?: unknown) => void;
-const real = { ResizeObserver: globalThis.ResizeObserver, MutationObserver: globalThis.MutationObserver, window: globalThis.window, document: globalThis.document, requestAnimationFrame: globalThis.requestAnimationFrame };
+const real = { ResizeObserver: globalThis.ResizeObserver, MutationObserver: globalThis.MutationObserver, window: globalThis.window, document: globalThis.document };
 let resized: Listener[] = [];
 
 beforeEach(() => {
@@ -20,8 +20,6 @@ beforeEach(() => {
     disconnect() {}
   } as unknown as typeof ResizeObserver;
   globalThis.MutationObserver = undefined as unknown as typeof MutationObserver;
-  // No frames here, whether or not a DOM is loaded (DOM_TESTS=1): each check below runs at once, never on a frame to come.
-  globalThis.requestAnimationFrame = undefined as unknown as typeof requestAnimationFrame;
   globalThis.window = { addEventListener() {}, removeEventListener() {} } as unknown as typeof window;
   globalThis.document = { getSelection: () => null } as unknown as typeof document;
 });
