@@ -26,7 +26,7 @@
 .ib-usage-tg[data-setup] { color: var(--primary); }
 
 /* The panel (inside the app's tooltip): one block per account, a line per limit. */
-.ib-up { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: flex; flex-direction: column; width: 288px; max-width: calc(100vw - 24px); padding: 6px 4px 4px; white-space: normal; font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
+.ib-up { --ib-usage-heat: color-mix(in oklab, var(--warning) 80%, var(--foreground)); display: flex; flex-direction: column; width: 320px; max-width: calc(100vw - 24px); padding: 6px 4px 4px; white-space: normal; font-size: var(--ib-fs-12-5, 12.5px); line-height: 18px; font-variant-numeric: tabular-nums; color: var(--muted-foreground); }
 .ib-up-head { display: flex; justify-content: space-between; align-items: baseline; padding-bottom: 6px; }
 .ib-up-head > strong { color: var(--popover-foreground); font-weight: 600; font-size: var(--ib-fs-13, 13px); }
 .ib-up-acct { display: flex; flex-direction: column; gap: 2px; padding: 7px 0; border-top: 1px solid color-mix(in oklch, var(--border) 55%, transparent); }
@@ -35,7 +35,7 @@
 .ib-up-who > strong { color: var(--popover-foreground); font-weight: 550; white-space: nowrap; }
 .ib-up-name { margin-left: -4px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .ib-up-side { margin-left: auto; padding-left: 8px; white-space: nowrap; }
-.ib-up-limit { display: grid; grid-template-columns: minmax(0, 1fr) 56px 38px 76px; align-items: center; column-gap: 8px; padding-left: 22px; }
+.ib-up-limit { display: grid; grid-template-columns: minmax(0, 1fr) 52px 36px 96px; align-items: center; column-gap: 8px; padding-left: 22px; }
 .ib-up-label { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-up-track { position: relative; height: 3px; border-radius: 2px; overflow: hidden; background: color-mix(in oklab, var(--foreground) 14%, transparent); }
 .ib-up-track > i { position: absolute; inset: 0; transform-origin: left; border-radius: inherit; background: color-mix(in oklab, var(--foreground) 72%, transparent); }
