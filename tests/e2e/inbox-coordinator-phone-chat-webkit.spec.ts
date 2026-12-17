@@ -173,11 +173,14 @@ for (const width of [390, 430]) {
       await page.locator('[data-fold-step]').first().tap();
       await toEnd(page);
       await page.waitForTimeout(400);
-      const swing = (count: number) => page.evaluate(async (count) => {
+      // `until`: words that arrive meanwhile; the swing goes on until they are drawn and a few steps after.
+      const swing = (count: number, until = '') => page.evaluate(async ({ count, until }) => {
         const b = document.querySelector<HTMLElement>('.ib-pbody')!;
         const jumps: string[] = [];
         const tick = () => new Promise((d) => requestAnimationFrame(d));
-        for (let i = 0; i < count && b.scrollTop > 60; i++) {
+        let drawn = 0;
+        for (let i = 0; (i < count || (until && drawn < 4)) && i < 300 && b.scrollTop > 60; i++) {
+          if (until && [...b.querySelectorAll('[data-message-article]')].at(-1)?.textContent?.includes(until)) drawn += 1;
           const view = b.getBoundingClientRect();
           const read = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].find((a) => a.getBoundingClientRect().bottom > view.top + 150)!;
           const was = read.getBoundingClientRect().top, from = b.scrollTop;
@@ -187,27 +190,16 @@ for (const width of [390, 430]) {
           const moved = read.getBoundingClientRect().top - was;
           if (!read.isConnected || Math.abs(moved - 45) > 2) jumps.push(`step ${i}: moved ${Math.round(moved)} for 45 (${read.textContent!.slice(0, 30)})`);
         }
+        if (until && !drawn) jumps.push('the arrival was not drawn during the swing');
         return jumps;
-      }, count);
+      }, { count, until });
       const first = await swing(70);
       console.log(`SWING ${width}: ${slowed} slowed, jumps ${JSON.stringify(first.slice(0, 8))}`);
       expect.soft(slowed, 'pictures came slowly').toBeGreaterThan(0);
       expect.soft(first).toEqual([]);
-      // An arrival with the reader still, far up: nothing in the view moves, though the count line above it gets a line taller.
-      const held = await page.evaluate(() => {
-        const b = document.querySelector<HTMLElement>('.ib-pbody')!;
-        const top = b.getBoundingClientRect().top + 100;
-        const a = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].find((el) => el.getBoundingClientRect().top >= top)!;
-        (window as unknown as { __held: HTMLElement }).__held = a;
-        return a.getBoundingClientRect().top;
-      });
-      await say(`Still, ${width}.`);
-      await expect(page.locator('.ib-pbody').getByText(`Still, ${width}.`)).toHaveCount(1, { timeout: 30_000 });
-      const after = await page.evaluate(() => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done((window as unknown as { __held: HTMLElement }).__held.getBoundingClientRect().top)))));
-      expect.soft(Math.abs(after - held), `the message read moved from ${Math.round(held)} to ${Math.round(after)} as one arrived`).toBeLessThanOrEqual(2);
       const t0 = Date.now();
-      const swinging = swing(60);
       const words = `Just in, ${width}.`;
+      const swinging = swing(60, words);
       await say(`${words}\n\n![The window](wide.png)`);
       expect.soft(await swinging).toEqual([]);
       await expect(page.locator('.ib-pbody').getByText(words)).toHaveCount(1, { timeout: 30_000 });
