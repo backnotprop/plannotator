@@ -883,9 +883,11 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await one.scrollIntoViewIfNeeded();
       // The draft's list of comments opens from its count (a phone's foot has none: the thread's opens there).
       if (!phone) {
-        // The chat's box floats over the feed's end: the card's foot is pressed where the person sees it, mid-view.
-        await one.locator('[data-draft-pill-count]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
-        await one.locator('[data-draft-pill-count]').click();
+        // Its comments link: the words "2 comments" on a wide foot, the pill's count on a squeezed one (as the thread's foot).
+        // The chat's box floats over the feed's end: it is pressed where the person sees it, mid-view.
+        const list = one.locator('.ib-comments-link').filter({ visible: true }).first();
+        await list.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await list.click();
         await expect(page.locator('.ib-annpop [data-annotation-row]')).toHaveCount(2);
         // The list is over the card, not behind it.
         expect(await page.locator('.ib-annpop').evaluate((list) => {
