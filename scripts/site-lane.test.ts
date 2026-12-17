@@ -104,11 +104,15 @@ describe('what the lane takes', () => {
     for (const p of [
       'apps/marketing/public/assets/icon-sets/v1/index.json', 'apps/marketing/public/assets/decisions/v1/banner-dark.png',
       'apps/marketing/public/assets/inbox-film-poster.jpg', 'apps/marketing/src/lib/inbox-cloud-agent.md', 'apps/marketing/src/pages/[inbox]/muse.md.ts',
-      'apps/marketing/public/launch.json', 'apps/marketing/public/launch/product-hunt-2026.webp',
+      'apps/marketing/public/launch/product-hunt-2026.webp',
     ]) {
       const r = laneRange([ch(p)], READS);
       expect(!r.eligible && r.why, p).toContain('PUSH_RUNTIME_SITE');
     }
+  });
+
+  test('launch.json takes the lane (its checks: launch-json.test.ts with the site, launch-switch.test.ts always)', () => {
+    expect(laneRange([ch('apps/marketing/public/launch.json')], READS)).toEqual({ eligible: true });
   });
 
   test('docs alone, app code alone or nothing are not the lane', () => {
@@ -171,6 +175,7 @@ describe("the push's range is every commit since the last passed Test run", () =
   const icons = commit('apps/marketing/public/assets/icon-sets/v1/index.json');
   commit('packages/server/inbox.ts');
   const site3 = commit('apps/marketing/src/styles/spaces/page.css');
+  const launch = commit('apps/marketing/public/launch.json');
   const RUN = 900;
 
   const decide = (head: string, passed: string | null, opts: { env?: Record<string, string>; fails?: boolean } = {}) => {
@@ -198,6 +203,14 @@ describe("the push's range is every commit since the last passed Test run", () =
   test('a commit Test has not passed yet to app code the site does not read does not hold the site', async () => {
     expect(await decide(site3, icons)).toMatchObject({ eligible: true, base: icons, head: site3 });
     expect((await decide(site3, icons)).changes?.map((c) => c.path).sort()).toEqual(['apps/marketing/src/styles/spaces/page.css', 'packages/server/inbox.ts']);
+  });
+
+  test("with the push's own base (PUSH_BEFORE), only the pushed commits are judged: an untested change to a file the site reads, merged before, does not hold it", async () => {
+    expect(await why(site2, site)).toContain('packages/ui/shortcuts.ts');
+    expect(await decide(site2, site, { env: { PUSH_BEFORE: code } })).toMatchObject({ eligible: true, base: code, head: site2 });
+    expect(await decide(launch, null, { env: { PUSH_BEFORE: site3 } })).toMatchObject({ eligible: true, base: site3, head: launch });
+    expect(await why(site2, null, { env: { PUSH_BEFORE: site } })).toContain('packages/ui/shortcuts.ts');
+    expect(await why(site2, site, { env: { PUSH_BEFORE: code, GITHUB_REF: 'refs/heads/other' } })).toContain('not a push to main');
   });
 
   test('(c) a runtime site file in the range waits for Test', async () => {
@@ -239,6 +252,12 @@ describe("the lane's checks", () => {
       unit: ['apps/marketing/llms.test.ts', 'apps/marketing/security-build.test.ts', 'packages/shared/html-assets.test.ts', 'packages/ui/A.test.tsx'],
       dom: ['packages/ui/A.test.tsx'],
     });
+  });
+
+  test("a push the range judged site-only runs the site's own tests when a PR would plan it wider", () => {
+    const own = { unit: ['apps/marketing/launch-json.test.ts', ...SITE_GUARDS], dom: [] };
+    expect(laneTests(fake({ mode: 'all', reasons: ['x'] }), own)).toEqual({ eligible: true, ...own });
+    expect(laneTests(fake({ mode: 'subset' }), own)).toEqual({ eligible: true, ...own });
   });
 
   test('a change a PR would test in full, or would not plan as website-only (a heavy lane, a gated job), is not the lane', () => {
