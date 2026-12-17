@@ -15,25 +15,26 @@ One entry per visible change:
 | What it covers | A short list of what those pictures show, so a yes is never stretched to a PR title |
 | Your answer | Your own words and the message they are in. If an agent only passed it on, it says **relayed** |
 | Replaces | An earlier entry this one overrides (an evening "no" replaces the morning's yes) |
-| Pull requests | All that build it. One PR can carry several changes; one change can take several PRs |
+| Built by | The commits and pull requests that make it, either or both: a commit pushed straight to main counts the same as a PR. One can carry several changes; one change can take several |
+| Shipped in | The commit that carries it on main, and the release that first includes that commit |
 | Status | asked for → approved as a picture → built → seen running → shipped |
 
 Side states: **differs** (the build no longer matches), **taken back**, **out for a fault** (data lost, sent twice or people stuck: it may come out at once with a reason, you are told within the hour, and it stays open until it is put back).
 
 Silence, a skip and an unanswered card are never a yes. A yes to an idea is not a yes to how it looks.
 
-**How it gets written.** By itself, from what you already do: picking a picture on a question card, Approve or Looks good in Review, a yes on a Before/After card. Threads already list their PRs. You fill in nothing. A yes you give in a chat is added by the coordinator, marked relayed, with your quote.
+**How it gets written.** By itself, from what you already do: picking a picture on a question card, Approve or Looks good in Review, a yes on a Before/After card. Threads already list their PRs, and the agent names the commits it pushed. You fill in nothing. A yes you give in a chat is added by the coordinator, marked relayed, with your quote.
 
 **Where it lives.** In the Inbox store, on the computer that owns the thread, like Review's marks today. Linked computers read them joined and send changes to the owner, so it works the same on every computer and the phone. Approved pictures are kept: storage cleanup never removes them.
 
 **How agents and checks read it** (commands only, no new words in the tool every agent reads):
 
 - `plannotator inbox approvals list | show <id>`
-- `plannotator inbox approvals check --pr 5705` and `check --range v0.29.37..v0.29.38` answer three lists:
+- `plannotator inbox approvals check --pr 5705`, `check --commit <sha>` and `check --range v0.29.37..v0.29.38` answer three lists. A range is judged commit by commit, so a push with no PR is checked like any other:
   1. visible changes with **no approval**,
   2. approved screens that now **differ**, with both pictures and what differs,
   3. approved things this **takes back** (also by hiding it or switching it off).
-- `plannotator inbox approvals export` writes a small file for the release check on GitHub, which cannot reach your Inbox: ids, PR numbers, picture hashes and verdicts. Never your words or pictures, because the repository is public.
+- `plannotator inbox approvals export` writes a small file for the release check on GitHub, which cannot reach your Inbox: ids, PR numbers, commit ids, picture hashes and verdicts. Never your words or pictures, because the repository is public.
 
 To know which screens a PR touches, the repository keeps a short map of screen → files. A change in shared styles or a shared part counts for every screen that uses it.
 
@@ -61,7 +62,7 @@ The Review card draws the real screen from the branch's build instead of a pictu
 
 | When | Who runs the check | What happens |
 | --- | --- | --- |
-| Before a merge | the coordinator, or ops | Lists 1–3. You hear about 2 and 3 with both pictures |
+| Before a merge or a push to main | the coordinator, or ops | Lists 1–3. You hear about 2 and 3 with both pictures |
 | Before pinning a release | ops | Same, over the whole range |
 | The release itself | the release check on GitHub | **Only list 3 stops it.** Lists 1 and 2 never block on their own |
 
