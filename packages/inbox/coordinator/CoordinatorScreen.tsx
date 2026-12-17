@@ -2,7 +2,7 @@
  * have their own focus and reading positions. The window route stays on the coordinator. */
 import { isEditableTarget } from '../shortcuts/guards';
 import { AgentFile, BehindChatFile, FileTools } from './fileTools';
-import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
 import { backTo } from '../history';
@@ -22,16 +22,6 @@ import { draftAnswerWords } from '../components/ReplyAnswers';
 import { WorkerLinks } from './workerLinks';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
-
-/** The heading opens the recap drawn with the notice's existing worker data. */
-export const RecapContext = createContext<{ open: boolean; setOpen: (open: boolean) => void } | null>(null);
-
-export function CoordinatorRecap({ children, owner }: { children: ReactNode; owner?: string }) {
-  const [shown, setShown] = useState<string | null>(null);
-  if (shown && shown !== owner) setShown(null);
-  const value = owner ? { open: shown === owner, setOpen: (open: boolean) => setShown(open ? owner : null) } : null;
-  return <RecapContext.Provider value={value}>{children}</RecapContext.Provider>;
-}
 
 interface ScreenProps {
   thread: InboxThread;
@@ -216,12 +206,11 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setWideTabs(false);
   }
   // Keep the transcript at the same React position, without the header, notice
-  // (including its native Recap dialog), worker projections or dock off the page.
+  // worker projections or dock off the page.
   if (!coordinator || away) return (
     <PassedUpAnswersProvider value={answers}>
     <AgentFile.Provider value={null}>
     <StatusOnTop.Provider value={null}>
-      <CoordinatorRecap>
         <PaneScopeContext.Provider value={scope}>
           <WorkerLinks.Provider value={null}>
             <BehindChatFile.Provider value={false}>
@@ -229,7 +218,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
             </BehindChatFile.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
-      </CoordinatorRecap>
       {null}
     </StatusOnTop.Provider>
     </AgentFile.Provider>
@@ -329,7 +317,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <PassedUpAnswersProvider value={answers}>
     <AgentFile.Provider value={agentFile}>
     <StatusOnTop.Provider value={onTop}>
-      <CoordinatorRecap owner={coordinator.id}>
         {/* The file lives in the dock but keeps its owning thread’s keys, even when the chat is covered. */}
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
@@ -349,7 +336,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
             </BehindChatFile.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
-      </CoordinatorRecap>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
         <CoordinatorSidePart.Part key={coordinator.id} {...props} host={host} target={target} show={show} compact={narrow} visible={!narrow || showSide} obscured={pane.props.parked || pane.props.covered}
           showWorkers={showWorkers} chatFile={chatFile} wide={wide} onWide={() => setWideTabs(!wide)} onJumpToAsk={jumpToAsk} onCompact={setCompact} onBack={() => back()} workerFocus={workerFocus && scope.active} onWorkerFocus={setWorkerFocus} openOutside={open} />

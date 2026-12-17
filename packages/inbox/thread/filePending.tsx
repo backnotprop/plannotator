@@ -240,7 +240,7 @@ export function FilePanePending(props: FilePanePendingProps) {
         />
       ) : (
         <ViewHead file={state} version="current" from={fromWords} pin={props.pin} open={false} onOpenChange={noop}
-          stepper={set ? null : stepper} pending surface={props.openIn} onKeepView={props.onSide} onFull={props.onFull}
+          stepper={countUnknown ? null : stepper} pending surface={props.openIn} onKeepView={props.onSide} onFull={props.onFull}
           onClose={props.onClose} annotate={kind === 'html' && !readOnly ? { armed: false, onToggleArmed: noop } : null}>
           {takesComments && <PaneCommentsButton buttonRef={commentsRef} open={open} count={0} earlier={0} controls="" onToggle={noop} onEscape={noop} />}
         </ViewHead>

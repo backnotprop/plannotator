@@ -242,7 +242,6 @@ export interface AttachmentPaneProps {
    * ends say "Last option" / "First option". Absent: the thread's files.
    */
   optionSet?: OptionSet | null;
-  optionPick?: { picked: boolean; pick: () => void };
   /**
    * The file's place in `steps` when the host knows it: a picture two choices
    * share is in an option set twice, and only the host knows which choice was
@@ -2159,12 +2158,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const from = (isVideo && inboxVideoMeta(attachment)) || (inline
     ? `${props.fromPerson ? 'You' : props.agent} · ${sentAt}` : `from ${props.agent} in ${props.projectName}`);
   const stepper = multi ? {
-    steps, index, choices: optionSet?.choices, optionPick: props.optionPick,
+    steps, index,
     peek: allSteps !== steps ? { steps: allSteps, index: allIndex, onGo: (target: number) => goTo(target, 'menu', allSteps) } : undefined,
     menuOpen, onMenuOpenChange: setMenuOpen, onStep: step, onGo: (target: number) => goTo(target, 'menu'), endNote, annotationCounts,
   } : null;
-  // A question's picture caption and Pick belong to the question. A touch tablet has its own swipe controls.
-  const bottom = !!optionSet || !!touch.bar;
   return (
     <section
       ref={sectionRef}
@@ -2291,7 +2288,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         <div aria-hidden="true" data-host-head="">{hasPanel && inHostSlot(hosted.comments, commentsButton)}</div>
       ) : (
         <ViewHead file={attachment} version={effectiveVersion} versions={versionAction} from={from}
-          stepper={bottom ? null : stepper} surface={props.openIn} pin={props.pin} annotate={annotate}
+          stepper={touch.bar ? null : stepper} surface={props.openIn} pin={props.pin} annotate={annotate}
           open={moreOpen} onOpenChange={setMoreOpen} onKeepView={() => props.onKeepView?.()}
           onFull={() => toggleFull()} onClose={close} end={approval.head}>
           {hasPanel && commentsButton}
@@ -2875,7 +2872,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         />
       )}
       {full ? null : <div />}
-      {stepper && bottom && (!full || touch.bar) ? (
+      {stepper && touch.bar ? (
         <div className="ib-vfoot" data-view-foot="" data-touch-bar={touch.bar ?? undefined}>
           <AttachmentStepper {...stepper} />
         </div>
