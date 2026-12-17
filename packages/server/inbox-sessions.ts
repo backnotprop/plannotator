@@ -431,15 +431,28 @@ export function cleanInboxSessionLabel(value: unknown): string | null {
 }
 
 /**
- * A label that reads as the person: "You", ignoring case, spacing and zero-width characters. A label is display
+ * A label that reads as the person ("You", "The person"), ignoring case, spacing, punctuation, zero-width characters,
+ * full-width forms, accents and look-alike letters of other scripts. A label is display
  * only, but a message's author shows it where the person's own messages say "You", and Claude Code's comes from
  * the session's transcript, which its own model can append to. An agent's name stays allowed (a session named "Pi"
  * or "Codex" is a real name); the agent's mark beside the name, and "Claude Code · Review" where two sessions share
  * a label, tell those apart.
  */
 export function readsAsYou(label: string): boolean {
-  return label.replace(/[\s\p{Default_Ignorable_Code_Point}]+/gu, "").toLowerCase() === "you";
+  const plain = label
+    .normalize("NFKC")
+    .replace(/[\s\p{Default_Ignorable_Code_Point}\p{P}\p{S}]+/gu, "")
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .replace(/./gu, (c) => LOOK_ALIKE[c] ?? c);
+  return PERSON_WORDS.has(plain);
 }
+
+/** Letters of other scripts drawn like the Latin ones of "you" and "person". */
+const LOOK_ALIKE: Readonly<Record<string, string>> = { "у": "y", "ү": "y", "ʏ": "y", "γ": "y", "о": "o", "ο": "o", "ᴏ": "o", "օ": "o", "υ": "u", "ս": "u", "ᴜ": "u", "р": "p", "ρ": "p", "е": "e", "ε": "e", "ѕ": "s", "п": "n" };
+/** What the window calls the person, and the words that would read as them: "You", "The person". */
+const PERSON_WORDS: ReadonlySet<string> = new Set(["you", "yourself", "theperson", "person", "me"]);
 
 const iso = (ms: number) => new Date(ms).toISOString();
 const finiteMs = (value: unknown): number | null => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : null);
