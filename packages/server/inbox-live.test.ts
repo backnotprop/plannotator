@@ -150,6 +150,8 @@ function pin(id: string, text: string, pageUrl: string | undefined, selector: st
   };
 }
 
+const PNG = Uint8Array.from(atob("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg=="), (c) => c.charCodeAt(0));
+
 describe("checkInboxLiveUrl", () => {
   test("takes http on a loopback host, and drops the fragment", () => {
     expect(checkInboxLiveUrl("http://localhost:5173/checkout?step=2#total", []).href).toBe("http://localhost:5173/checkout?step=2");
@@ -236,9 +238,10 @@ describe("an option's prototype is a running app", () => {
 
     const shown = await thread(server, sent.structured.thread_id);
     expect(shown.messages[0]!.live_sites).toEqual([{ id, url: app.url, opened_by: "agent", opened_at: expect.any(String) }]);
-    // #2258's list and the person's own open are not here: only the prototype window opens a site, by its id.
-    expect((await fetch(`${base(server)}/api/inbox/threads/${sent.structured.thread_id}/live`)).status).toBe(404);
-    expect((await post(server, `/api/inbox/threads/${sent.structured.thread_id}/live`, { url: app.url, serverSession: server.serverSession })).status).toBe(404);
+    // #2258's list is not here, and Desktop's browser naming a site gets its id only: no proxy, nothing recorded.
+    expect((await fetch(`${base(server)}/api/inbox/threads/${sent.structured.thread_id}/live`)).status).toBe(405);
+    const named = await post(server, `/api/inbox/threads/${sent.structured.thread_id}/live`, { url: app.url, serverSession: server.serverSession });
+    expect(await named.json()).toEqual({ site: { id, url: app.url } });
 
     const site = await openSite(server, sent.structured.thread_id, id);
     expect(site.token).toMatch(/^[0-9a-f]{32}$/);
@@ -577,6 +580,42 @@ describe("the person comments on a running-app prototype", () => {
     expect(record.live).toEqual({ site_id: id, url: app.url, page_url: "/" });
     expect(record.message_id).toBe(sent.structured.message_id);
     expect(record.sent_reply_id).toBeNull();
+  });
+
+  test("Desktop's browser: any http(s) site by its origin, kept as the person's; a picture alone is a comment; Send carries them under their own heading", async () => {
+    const { project, dataDir } = world();
+    const server = await start(dataDir);
+    const client = await agent(server);
+    const sent = await send(client, project, {});
+    const threadId = sent.structured.thread_id;
+    const live = `/api/inbox/threads/${threadId}/live`;
+    for (const url of ["file:///etc/passwd", "javascript:alert(1)", "https://user:pw@example.com/", "nope"]) {
+      expect([url, (await post(server, live, { url })).status]).toEqual([url, 422]);
+    }
+    const opened = (await (await post(server, live, { url: "https://example.com/pricing?plan=team#top" })).json()) as { site: { id: string; url: string } };
+    expect(opened.site).toEqual({ id: inboxLiveSiteId("https://example.com/"), url: "https://example.com/" });
+    const route = `${live}/${opened.site.id}/annotations`;
+    expect((await post(server, route, { annotation: pin("ann-b", "Say per seat", "/pricing", "#team"), url: "https://other.example/" })).status).toBe(422);
+    expect((await post(server, route, { annotation: pin("ann-b", "", "/pricing", "#team"), url: opened.site.url })).status).toBe(422);
+    const saved = (await (await post(server, route, { annotation: pin("ann-b", "Say per seat", "/pricing", "#team"), url: opened.site.url })).json()) as { annotation: InboxAnnotationRecord };
+    expect(saved.annotation.live).toEqual({ site_id: opened.site.id, url: opened.site.url, page_url: "/pricing", opened_by: "person" });
+    const upload = (await (await fetch(`${base(server)}/api/inbox/uploads?name=page.png`, { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: PNG })).json()) as { upload: { upload_id: string; name: string } };
+    const picture = { path: `${upload.upload.upload_id}/${upload.upload.name}`, name: upload.upload.name };
+    const shot = await post(server, route, { annotation: { ...pin("ann-s", "", "/pricing", "#team"), type: "GLOBAL_COMMENT", images: [picture] }, url: opened.site.url });
+    expect(shot.status).toBe(200);
+    expect((await thread(server, threadId)).messages[0]!.live_sites ?? []).toEqual([]);
+
+    const records = await pending(server, threadId);
+    expect(records).toHaveLength(2);
+    const feedback = attachmentFeedback(records, [], new Map(), project);
+    const reply = await post(server, `/api/inbox/messages/${sent.structured.message_id}/reply`, { serverSession: server.serverSession, idempotency_key: "browser-send", words: "", feedback, annotation_ids: records.map((r) => r.id) });
+    expect(reply.status).toBe(200);
+    const body = (await tool(client, "read_thread", { thread_id: threadId, agent_session: "ses_shop" })).text;
+    expect(body).toContain("# Feedback on web pages");
+    expect(body).not.toContain("# Feedback on your running app");
+    expect(body).toContain("## https://example.com/");
+    expect(body).toContain("Say per seat");
+    expect(body).toContain(picture.name);
   });
 
   test("Send carries the comments by page with each element's context; the agent reads them in read_thread", async () => {

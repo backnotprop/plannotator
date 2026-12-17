@@ -332,6 +332,7 @@ describe('drawn', () => {
     const article = el.querySelector('[data-message-article="msg_1"]')!;
     expect(article.querySelector('.ib-fl-nm')!.textContent).toBe('An agent');
     expect(article.querySelector('[data-script-mark]')).toBeNull();
-    expect(article.querySelector('svg[data-icon="code"]')).not.toBeNull();
+    // Its one agent's mark is beside the title (thread/TitleFace.tsx), its message draws none of its own.
+    expect(el.querySelector('.ib-phead [data-title-face] svg[data-icon="code"]')).not.toBeNull();
   });
 });

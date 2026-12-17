@@ -12,6 +12,7 @@ import { ThreadWait } from '../components/ThreadWait';
 import { ThreadGone } from './ThreadGone';
 import { fullExitFile, fullFromSide } from '../fullScreenOrigin';
 import { useHeldThread } from '../data/queries/thread';
+import { useSkillScope } from '../data/skillScope';
 import { drawnSection } from '../held';
 import { machineOf } from '../inboxUrl';
 import { threadStepsRead } from '../linkedReads';
@@ -55,6 +56,8 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const setup = useInitialSetup(onPage ? threadId : null, shown.current === threadId);
   const ready = !setup.preparing && !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending;
   useEffect(() => { if (ready) shown.current = threadId; }, [ready, threadId]);
+  // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
+  useSkillScope(active ? threadId : null);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
   const activeRef = useRef(active);
   activeRef.current = active;
@@ -158,16 +161,16 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
               ? {
                   on: stepsRead,
                   subscribe: host.stepsBus.subscribe,
-                  // The checklist head's Board icon (part 4): the card that links this thread, while the Board is on.
-                  boardCard: (() => {
-                    const card = host.boardEnabled === true && host.cards ? threadBoardCard(host.cards.cards, thread.thread_id) : null;
+                  // The checklist head's Board icon (part 4): the card of the checklist's session that links this thread, while the Board is on.
+                  boardCard: (session: string | null) => {
+                    const card = host.boardEnabled === true && host.cards ? threadBoardCard(host.cards.cards, thread.thread_id, session) : null;
                     if (!card) return null;
                     return {
                       title: card.title,
                       onOpen: () =>
                         fromCard === card.id ? host.backToCard() : go({ page: 'board', project: null, thread: null, board: 'lanes', card: card.id }),
                     };
-                  })(),
+                  },
                 }
               : null
           }

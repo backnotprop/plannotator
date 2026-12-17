@@ -171,7 +171,7 @@ export function writeInboxWorld(options: InboxWorldOptions): InboxWorld {
     const q = openQuestions(id).find((x) => x.kind !== "action");
     const message = store.message(id);
     if (!q || !message || message.author.kind !== "agent") return;
-    const sent = store.sendMessage({ project_id: message.project_id, author: message.author, body: `${words(5)}\n\n${questionBlock(n++)}`, reply_to: id, supersedes: [`${id}/${q.key}`] });
+    const sent = store.sendMessage({ project_id: message.project_id, author: message.author, body: `${words(5)}\n\n${questionBlock(n++)}`, reply_to: id, supersedes: [`${id}/${q.key}${q.state === "picked" ? `@${q.revision}` : ""}`] });
     agentMessages.push(sent.message.id);
   };
 

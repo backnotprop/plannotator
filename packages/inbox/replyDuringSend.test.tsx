@@ -886,3 +886,34 @@ test.skipIf(!hasDom)('words typed while a worker answer travels stay out of the 
   expect(replyPosts.map(p => p.words)).toEqual([WORDS]);
   expect(state(el).words).toBe('Separate draft');
 });
+
+/** A plain Enter in the box: whether the field keeps it, as a new line. */
+const enterKey = (el: HTMLElement) => {
+  const event = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+  act(() => void el.querySelector<HTMLTextAreaElement>('.ib-rbox textarea')!.dispatchEvent(event));
+  return !event.defaultPrevented;
+};
+
+test.skipIf(!hasDom)('in a coordinator’s chat Enter sends, two quick ones once, and an empty box’s Enter says and sends nothing', async () => {
+  const release = holdReplies();
+  const el = await mount(false, true);
+  try {
+    expect(state(el).words).toBe(WORDS);
+    expect(enterKey(el)).toBe(false);
+    expect(enterKey(el)).toBe(false);
+  } finally {
+    release();
+  }
+  await until(() => stored.size === 1 && !busy(el), LIMIT * 6);
+  await settle(3);
+  expect(enterKey(el)).toBe(false);
+  await settle(3);
+  expect([replyPosts.map((p) => p.words), state(el).line, state(el).words]).toEqual([[WORDS], null, '']);
+});
+
+test.skipIf(!hasDom)('in an ordinary thread Enter is a new line', async () => {
+  const el = await open();
+  expect(enterKey(el)).toBe(true);
+  await settle(2);
+  expect(replyPosts.length).toBe(0);
+});
