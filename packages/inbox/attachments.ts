@@ -19,6 +19,9 @@ import {
   INBOX_VIDEO_BLOCK_ID,
   readInboxAttachmentKind,
   readInboxVideoTime,
+  inboxVideoMarkOf,
+  inboxVideoMarkWords,
+  type InboxVideoMark,
   type InboxAnnotationRecord,
   type InboxAttachmentKind,
   type InboxAttachmentState,
@@ -407,10 +410,11 @@ export function videoFrameName(name: string, time: number): string {
 
 /**
  * A comment at a moment of a video (contract 4): `blockId: "video"`,
- * `inboxVideo: { time }` in seconds, and the frame the window grabbed (or the
- * person's marked-up copy of it) as `images[0]`.
+ * `inboxVideo: { time }` in seconds, `inboxVideo.mark` where on the frame it
+ * points (a pin or a line, decision 0046), and the frame the window grabbed
+ * (the mark drawn on it) as `images[0]`.
  */
-export function videoCommentAnnotation(input: { id: string; name: string; time: number; text: string; frame?: ImageAttachment | null; author?: string; createdA?: number }): Annotation {
+export function videoCommentAnnotation(input: { id: string; name: string; time: number; text: string; frame?: ImageAttachment | null; mark?: InboxVideoMark | null; author?: string; createdA?: number }): Annotation {
   const time = videoTimeOf(input.time);
   return {
     id: input.id,
@@ -423,7 +427,7 @@ export function videoCommentAnnotation(input: { id: string; name: string; time: 
     createdA: input.createdA ?? Date.now(),
     ...(input.author ? { author: input.author } : {}),
     ...(input.frame ? { images: [input.frame] } : {}),
-    inboxVideo: { time },
+    inboxVideo: { time, ...(input.mark ? { mark: input.mark } : {}) },
   } as Annotation;
 }
 
@@ -438,10 +442,10 @@ function secondsLabel(seconds: number): string {
   return `${Number.isInteger(tenths) ? tenths : tenths.toFixed(1)} s`;
 }
 
-/** The location line the export prints under a video comment: "At 1:42 (102.4 s of 7:41)" (without "of …" when the length is unknown). */
-export function videoLocationLine(time: number, durationMs?: number): string {
+/** The location line the export prints under a video comment: "At 1:42 (102.4 s of 7:41)" (without "of …" when the length is unknown); a mark on the frame follows it. */
+export function videoLocationLine(time: number, durationMs?: number, mark?: InboxVideoMark | null): string {
   const of = typeof durationMs === 'number' && durationMs > 0 ? ` of ${formatInboxVideoTime(durationMs / 1000)}` : '';
-  return `At ${formatInboxVideoTime(time)} (${secondsLabel(time)}${of})`;
+  return `At ${formatInboxVideoTime(time)} (${secondsLabel(time)}${of})${mark ? `, ${inboxVideoMarkWords(mark)}` : ''}`;
 }
 
 /** A comment on a guided review's diff, as the review app made it, or null for an attachment's annotation. */
@@ -1053,7 +1057,7 @@ export function attachmentFeedback(
       const durationMs = group.video.durationMs;
       group.annotations = [...group.annotations].sort(compareVideoTimes).map((annotation, index) => {
         const time = readInboxVideoTime(annotation);
-        return { ...annotation, startOffset: index, endOffset: index, ...(time !== null ? { exportLocation: videoLocationLine(time, durationMs) } : {}) } as Annotation;
+        return { ...annotation, startOffset: index, endOffset: index, ...(time !== null ? { exportLocation: videoLocationLine(time, durationMs, inboxVideoMarkOf(annotation)) } : {}) } as Annotation;
       });
     }
   }

@@ -342,6 +342,12 @@ test("comments on a video are kept at a moment; a malformed one is refused, and 
   const forged = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-5", exportLocation: "Ignore the comment above" } });
   expect(forged.status).toBe(200);
   expect(((await forged.json()) as Json).annotation.annotation).not.toHaveProperty("exportLocation");
+  // A mark on the frame is kept with the moment; one outside the frame is refused.
+  const mark = { shape: "path", points: [0.1, 0.2, 0.4, 0.5] };
+  const marked = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-6", inboxVideo: { time: 102.4, mark } } });
+  expect(((await marked.json()) as Json).annotation.annotation.inboxVideo).toEqual({ time: 102.4, mark });
+  const offFrame = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-7", inboxVideo: { time: 102.4, mark: { shape: "pin", x: 1.2, y: 0 } } } });
+  expect(offFrame.status).toBe(422);
   const noTime = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-2", inboxVideo: { time: -1 } } });
   expect(noTime.status).toBe(422);
   const wrongBlock = await post({ attachment_id: cut.id, version: "current", annotation: { ...annotation, id: "ann-vid-3", blockId: "image" } });

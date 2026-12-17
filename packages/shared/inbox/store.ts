@@ -194,6 +194,7 @@ import {
   readInboxAttachmentKind,
   readInboxDiagramId,
   readInboxVideoTime,
+  readInboxVideoMark,
   type InboxAnnotationRecord,
   type InboxAttachment,
   type InboxDraftFile,
@@ -7991,6 +7992,10 @@ export class InboxStore {
       }
       if (readInboxVideoTime(annotation) === null) {
         throw new InboxError("validation_error", "annotation.inboxVideo.time: the moment in seconds from the start (a number, 0 or more).", { field: "annotation.inboxVideo" });
+      }
+      const mark = (annotation as { inboxVideo?: { mark?: unknown } }).inboxVideo?.mark;
+      if (mark !== undefined && readInboxVideoMark(mark) === null) {
+        throw new InboxError("validation_error", "annotation.inboxVideo.mark: a pin or a line, in fractions 0 to 1 of the frame.", { field: "annotation.inboxVideo" });
       }
     }
     if (this.closedByArchive(hit.message)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
