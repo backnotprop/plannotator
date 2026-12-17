@@ -153,6 +153,11 @@ export function replyInProgress(): boolean {
  * being swiped or resting open on its action (rowSwipe.ts `rowSwipeInHand`: never a dialog under a finger).
  */
 export function listIntroHeldBack(): boolean {
-  if (modalOpen() || replyInProgress() || replyBeingWritten() || rowSwipeInHand()) return true;
+  return replyInProgress() || replyBeingWritten() || overPage();
+}
+
+/** Something is over the page or in hand: a dialog, a modal panel, an image full size, a pinned card, a row under a finger. */
+export function overPage(): boolean {
+  if (modalOpen() || rowSwipeInHand()) return true;
   return document.querySelector('[role="dialog"][aria-modal="true"], [data-image-lightbox], [data-ref-card-pinned]') !== null;
 }
