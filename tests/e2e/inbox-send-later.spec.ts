@@ -154,6 +154,8 @@ test('A: the + menu and a hold on Send schedule a reply; it sends once at its ti
   await page.locator('[data-reply-plus-menu] [data-snooze-pick-time]').click();
   await expect(page.locator('[data-reply-plus-menu] [data-snooze-picker]')).toBeVisible();
   await expect(page.locator('[data-snooze-go]')).toHaveText('Send then');
+  // Both lists rest on whole rows: none is cut through the middle.
+  expect(await page.evaluate(() => [...document.querySelectorAll<HTMLElement>('[data-reply-plus-menu] [data-snooze-list]')].map((list) => list.scrollTop % list.querySelector<HTMLElement>('[role="option"]')!.offsetHeight))).toEqual([0, 0]);
   await page.screenshot({ path: join(shots, 'A-3-picker.png'), scale: 'css' });
   await page.locator('[data-reply-plus-menu] [data-snooze-back]').click();
   await page.locator('[data-reply-plus-menu] [data-snooze-choice="hour"]').click();
@@ -161,6 +163,10 @@ test('A: the + menu and a hold on Send schedule a reply; it sends once at its ti
   await page.mouse.move(1250, 60);
   await page.screenshot({ path: join(shots, 'A-4-time-picked.png'), scale: 'css' });
   await page.locator('.ib-rbox').first().screenshot({ path: join(shots, 'A-4-time-picked-2x.png'), scale: 'device' });
+  // The + menu's row says the time picked and opens the times to change it.
+  await page.locator('[data-reply-plus]').click();
+  await expect(page.locator('[data-reply-plus-item="later"] [data-later-row-at]')).toHaveText(await page.locator('[data-later-at] .ib-later-at-w').innerText());
+  await page.keyboard.press('Escape');
   // One press on the time takes it back; pick it again.
   await page.locator('[data-later-at]').click();
   await expect(page.locator('[data-later-at]')).toHaveCount(0);

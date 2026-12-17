@@ -10622,10 +10622,10 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-zp { display: flex; flex-direction: column; gap: 8px; width: 256px; padding: 2px 4px 4px; }
 .ib-zlists { display: grid; grid-template-columns: 1.15fr 1fr; }
 /* Real lists: the wheel, a touch and a drag scroll them; the scrollbar is the platform's thin one. */
-.ib-zcol { position: relative; display: flex; flex-direction: column; height: 182px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 2px; outline: none; border-radius: var(--ib-rl-xs-s, 5px); -webkit-overflow-scrolling: touch; }
+.ib-zcol { position: relative; display: flex; flex-direction: column; height: 180px; overflow-y: auto; scroll-snap-type: y proximity; overscroll-behavior: contain; scrollbar-width: thin; padding: 0 2px; outline: none; border-radius: var(--ib-rl-xs-s, 5px); -webkit-overflow-scrolling: touch; }
 .ib-zcol:focus-visible { box-shadow: inset 0 0 0 2px var(--ring); }
 .ib-zcol + .ib-zcol { border-left: 1px solid var(--border); border-radius: 0; }
-.ib-zli { flex: none; display: flex; align-items: center; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); color: var(--foreground); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
+.ib-zli { flex: none; scroll-snap-align: start; display: flex; align-items: center; height: 30px; padding: 0 8px; border-radius: var(--ib-rl-xs-s, 5px); color: var(--foreground); white-space: nowrap; font-variant-numeric: tabular-nums; cursor: default; user-select: none; }
 .ib-zli:hover { background: var(--ib-hover-s, color-mix(in oklch, var(--muted) 80%, transparent)); }
 .ib-zli[data-on], .ib-zli[data-on]:hover { background: color-mix(in oklch, var(--primary) 26%, transparent); font-weight: 550; }
 .ib-zfoot { display: flex; justify-content: flex-end; }
@@ -14386,7 +14386,7 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .ib-later-hold > * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* A time picked: Send and the time read as one pill; a press on the time takes it back. */
 .pn-inbox .ib-later-send[data-later-armed] { display: inline-flex; align-items: center; flex: none; margin-right: 6px; }
-.pn-inbox .ib-later-send[data-later-armed] .ib-rsend { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 12px; }
+.pn-inbox .ib-later-send[data-later-armed] :is(.ib-rsend, [data-compose-send]) { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 12px; }
 .pn-inbox .ib-later-at { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 9px; border: 0; margin: 0 0 0 1px; border-radius: 0 999px 999px 0; background: var(--primary); color: var(--primary-foreground); font: inherit; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
 .pn-inbox .ib-later-at .ib-ic { opacity: 0.7; }
 .pn-inbox .ib-later-at:hover .ib-ic { opacity: 1; }

@@ -106,10 +106,12 @@ export function SnoozeTimes({ view, onView, onBack, onPick, onClose, title = 'Sn
   );
 }
 
-/** Places the highlighted option in the middle of its list, as far as the list's ends allow. */
+/** Places the highlighted option in the middle of its list, as far as the list's ends allow, on a whole row (no row cut in half). */
 function centre(list: HTMLElement | null): void {
   const option = list?.querySelector<HTMLElement>('[aria-selected="true"]');
-  if (list && option) list.scrollTop = option.offsetTop - (list.clientHeight - option.offsetHeight) / 2;
+  if (!list || !option || !option.offsetHeight) return;
+  const row = option.offsetHeight;
+  list.scrollTop = Math.round((option.offsetTop - (list.clientHeight - row) / 2) / row) * row;
 }
 
 /** How far PageUp and PageDown move: about the lists' height. */

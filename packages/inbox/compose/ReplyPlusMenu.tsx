@@ -16,7 +16,8 @@ import { Menu } from '@base-ui/react/menu';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import type { SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
-import { laterArm } from '../data/later';
+import { laterArm, useLaterArmed } from '../data/later';
+import { inboxLaterWhen } from '@plannotator/core/inbox-later';
 import { LaterTimes, useLaterBox } from './SendLater';
 
 /** A phone's picker offers the photo library and Files (compose/ComposeFiles.tsx, the paperclip's). */
@@ -29,6 +30,7 @@ export function ReplyPlusMenu({
   onCanvas,
   onSkills,
   inputData = 'data-reply-attach',
+  triggerClass = 'ib-ricon ib-rplus',
 }: {
   phone: boolean;
   iconSize: number;
@@ -40,11 +42,16 @@ export function ReplyPlusMenu({
   onSkills?: () => void;
   /** A `data-*` attribute for the file input, for tests and the page's own lookups. */
   inputData?: string;
+  /** New message's foot draws it as its paperclip was. */
+  triggerClass?: string;
 }) {
   const [open, setOpen] = useState(false);
   // Send later (SendLater.tsx): its row swaps the menu in place for the times, as Snooze's does in ⋯.
   const laterBox = useLaterBox();
   const [later, setLater] = useState<SnoozeView | null>(null);
+  // A time already picked shows on the row, which opens the times to change it (the × on Send takes it back).
+  const armed = useLaterArmed(laterBox ?? '');
+  const pickedAt = laterBox && armed && 'at' in armed ? armed.at : null;
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   // Skills puts the caret back in the field. Returning focus to Add would hide its picker.
@@ -63,7 +70,7 @@ export function ReplyPlusMenu({
         setOpen(next);
       }} modal={false}>
         <Tip content="Add" when={() => !open}>
-          <Menu.Trigger ref={trigger} className="ib-ricon ib-rplus" aria-label="Add" data-reply-plus="" data-open={open ? '' : undefined}>
+          <Menu.Trigger ref={trigger} className={triggerClass} aria-label="Add" data-reply-plus="" data-open={open ? '' : undefined}>
             <Icon name="plus" size={iconSize} />
           </Menu.Trigger>
         </Tip>
@@ -97,6 +104,10 @@ export function ReplyPlusMenu({
                 <Menu.Item className="ib-pmi" label="Send later" closeOnClick={false} onClick={() => setLater('times')} data-reply-plus-item="later">
                   <Icon name="clock" size={15} />
                   Send later
+                  <span className="ib-zsub">
+                    {pickedAt && <span className="ib-tagm-n" data-later-row-at="">{inboxLaterWhen(pickedAt)}</span>}
+                    <Icon name="chevR" size={13} />
+                  </span>
                 </Menu.Item>
               )}
               </>
