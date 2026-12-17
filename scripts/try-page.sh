@@ -6,5 +6,6 @@ bun run build:review >/dev/null
 bun run build:hook >/dev/null
 bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --no-compile-autoload-tsconfig --no-compile-autoload-package-json --define '__CLI_VERSION__="0.0.0-dev"' --outfile .local/plannotator
 bunx playwright install chromium >/dev/null 2>&1 || true
-bun run --cwd apps/inbox node --max-old-space-size=4096 node_modules/vite/bin/vite.js build -c vite.try.config.ts 2>&1 | tail -8
+(cd apps/inbox && node --max-old-space-size=4096 node_modules/vite/bin/vite.js build -c vite.try.config.ts) 2>&1 | tail -20
+ls -l .local/try-build/
 bun run scripts/try-page.ts
