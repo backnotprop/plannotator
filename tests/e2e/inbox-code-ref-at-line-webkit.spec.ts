@@ -103,12 +103,15 @@ test('a line reference opens the file pane already at its lines, desktop and pho
     for (const size of ['w1900', 'phone'] as const) {
       for (let run = 0; run < 3; run += 1) {
         const { first, second } = await openAtLine(browser, url, sent.thread_id as string, sent.message_id as string, size, run === 0);
-        // From the first frame the file scrolls in (before it, WebKit lays it out unstyled): line 412 in view, never moving.
-        const scrolled = first.filter((f) => f.sc !== 'none');
+        // WebKit may lay the file out unstyled for a frame, then make it a scroller at its top: the line is placed in
+        // that layout, after this frame's sample was taken. From the next frame on, line 412 is in view and never moves
+        // (a plain draw swapped for the highlighted one used to put it back at the top), and its row is never redrawn.
+        const scrolled = first.filter((f) => f.sc !== 'none').slice(1);
         const tops = scrolled.map((f) => f.top);
+        expect(new Set(first.map((f) => f.row)).size, `${size}: line 412 is drawn once, highlighted`).toBe(1);
         results.push(`${size} run ${run}: 412 ${JSON.stringify(first.slice(0, 6))}; 120 last in view ${second.at(-1)?.inView}`);
         console.log(results.at(-1));
-        expect(scrolled[0]?.inView, `${size}: the first frame that scrolls shows line 412: ${JSON.stringify(first.slice(0, 6))}`).toBe(true);
+        expect(scrolled[0]?.inView, `${size}: line 412 is in view once the file scrolls: ${JSON.stringify(first.slice(0, 6))}`).toBe(true);
         expect(Math.max(...tops) - Math.min(...tops), `${size}: line 412 never moves: ${tops.slice(0, 12).join(',')}`).toBeLessThanOrEqual(1);
         if (second.length) expect(second.at(-1)!.inView, `${size}: the second reference brings line 120 into view`).toBe(true);
       }
