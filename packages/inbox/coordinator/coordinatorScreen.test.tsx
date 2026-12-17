@@ -617,7 +617,7 @@ for (const phone of [false, true]) {
 test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
   const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
-  // Off (the hidden switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
+  // Off (the switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
   for (const [on, linked] of [[false, [{ provider: 'boat', account: 'dana-reyes' }]], [true, []], [true, [{ provider: 'boat', account: 'dana-reyes' }]]] as const) {
     setCloudAgentsSwitch(on);
     const asked: string[] = [];

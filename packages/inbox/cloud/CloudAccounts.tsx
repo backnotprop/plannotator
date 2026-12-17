@@ -5,20 +5,23 @@
  * nothing here starts an agent or a machine.
  */
 import { useEffect, useId, useState, type FormEvent } from 'react';
-import type { InboxCloudAccount, InboxCloudAccounts, InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
+import { INBOX_BOAT_KEY_ACTIONS, type InboxCloudAccount, type InboxCloudAccounts, type InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
 import { get, post } from '../api';
 import { inboxUrl } from '../inboxUrl';
 import { CloudAccountMark } from './accountMarks';
+import { CopyBox } from './CloudSetup';
+import { Icon } from '../icons';
 
 const NAME: Record<InboxCloudProvider, string> = { boat: 'boat', conductor: 'Conductor' };
 const WHAT: Record<InboxCloudProvider, string> = {
-  boat: "Use a key made with boat's ci preset: it can only make and delete its own machines.",
-  conductor: 'A Conductor key can do anything your Conductor account can.',
+  boat: 'Agents there get all that your default boat environment holds, its sign-ins and secrets too.',
+  conductor: 'Agents there get the variables and agent sign-ins you set in Conductor, secrets too. Treat the key like your whole account: Conductor names no limits for it.',
 };
-const MAKE_KEY: Record<InboxCloudProvider, string> = {
-  boat: 'https://docs.boat.dev/api-keys/scopes',
+const KEYS: Record<InboxCloudProvider, string> = {
+  boat: 'https://boat.dev/dashboard?tab=api-keys',
   conductor: 'https://app.conductor.build/home/api-keys',
 };
+const BOAT_KEY_COMMAND = `boat api-key create plannotator-inbox --ttl 365d --actions ${INBOX_BOAT_KEY_ACTIONS.join(',')}`;
 const PLACEHOLDER: Record<InboxCloudProvider, string> = { boat: 'boat_…', conductor: 'Conductor key' };
 const STORE: Record<string, string> = { keychain: "this computer's Keychain", 'secret-service': "this computer's keyring", dpapi: 'Windows, for your account', file: 'a file only you can read' };
 
@@ -57,6 +60,8 @@ export function CloudAccountsSection() {
 function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAccounts: (next: InboxCloudAccount[]) => void }) {
   const { provider } = account;
   const [replacing, setReplacing] = useState(false);
+  /** "Make a key" is open: the command for one, and what it can do. Most people have a key to paste. */
+  const [making, setMaking] = useState(false);
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,9 +105,15 @@ function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAcc
             </label>
             <span className="ib-desc">
               Paste a key once. It stays in {STORE.keychain}. {WHAT[provider]}{' '}
-              <a className="ib-lnk" href={MAKE_KEY[provider]} target="_blank" rel="noreferrer noopener">
-                Make a key on {NAME[provider]} ↗
-              </a>
+              {provider === 'boat' ? (
+                <button type="button" className="ib-lnk ib-cla-how" aria-expanded={making} aria-controls={`${id}-make`} onClick={() => setMaking((open) => !open)} data-cloud-make-key="">
+                  Make a key <Icon name="chevD" size={12} />
+                </button>
+              ) : (
+                <a className="ib-lnk ib-cla-how" href={KEYS.conductor} target="_blank" rel="noreferrer noopener">
+                  Make a key on Conductor ↗
+                </a>
+              )}
             </span>
             {note}
           </span>
@@ -118,6 +129,17 @@ function AccountRow({ account, onAccounts }: { account: InboxCloudAccount; onAcc
             )}
           </span>
         </form>
+        {provider === 'boat' && making && (
+          <div className="ib-cla-make" id={`${id}-make`}>
+            <CopyBox text={BOAT_KEY_COMMAND} data="boat-key" label="Run this in a terminal, then paste the key above" />
+            <p className="ib-desc">
+              This key can start machines, and use or delete any on your boat account.{' '}
+              <a className="ib-lnk" href={KEYS.boat} target="_blank" rel="noreferrer noopener">
+                Your keys on boat ↗
+              </a>
+            </p>
+          </div>
+        )}
       </div>
     );
   }
