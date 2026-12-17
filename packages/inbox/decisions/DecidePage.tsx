@@ -129,8 +129,8 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
             <Group title="Waiting" list={questions.filter(c => c.question.stopped === null && !c.question.holds_up.length)} current={order[at]} pick={jump} />
             {ahead.length > 0 && <Menu.Group>
               <Menu.GroupLabel className="ib-decide-group">Going ahead</Menu.GroupLabel>
-              {ahead.map(a => <Menu.Item key={a.id} className="ib-pmi ib-decide-row" aria-current={a.id === order[at] || undefined} onClick={() => jump(a.id)}>
-                <span>{a.mark && <HostMark host={a.mark.host} agent={a.mark.session} />}</span><b>{plain(a.title)}</b><small>{a.thread}</small>{a.id === order[at] && <Icon name="check" size={14} />}
+              {ahead.map(a => <Menu.Item key={a.id} className="ib-pmi ib-decide-row" aria-current={a.id === order[at] || undefined} data-here={a.id === order[at] || undefined} onClick={() => jump(a.id)}>
+                <span>{a.mark && <HostMark host={a.mark.host} agent={a.mark.session} />}</span><b>{plain(a.title)}</b><small>{a.thread}</small>{a.id === order[at] && <Icon name="check" size={17} />}
               </Menu.Item>)}
             </Menu.Group>}
           </Menu.Popup>
@@ -181,8 +181,8 @@ function Group({ title, list, current, pick }: { title: string; list: InboxDecis
   if (!list.length) return null;
   return <Menu.Group>
     <Menu.GroupLabel className="ib-decide-group">{title}</Menu.GroupLabel>
-    {list.map(d => <Menu.Item key={d.id} className="ib-pmi ib-decide-row" aria-current={d.id === current || undefined} onClick={() => pick(d.id)}>
-      <span><HostMark host={d.session.host} agent={d.session.session} /></span><b>{plain(d.question.prompt)}</b><small>{threadName(d)}</small>{d.id === current && <Icon name="check" size={14} />}
+    {list.map(d => <Menu.Item key={d.id} className="ib-pmi ib-decide-row" aria-current={d.id === current || undefined} data-here={d.id === current || undefined} onClick={() => pick(d.id)}>
+      <span><HostMark host={d.session.host} agent={d.session.session} /></span><b>{plain(d.question.prompt)}</b><small>{threadName(d)}</small>{d.id === current && <Icon name="check" size={17} />}
     </Menu.Item>)}
   </Menu.Group>;
 }
