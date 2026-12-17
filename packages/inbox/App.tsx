@@ -112,6 +112,7 @@ import { copyMarkdown, threadCopyCount, threadMarkdown } from './copyMarkdown';
 import { shellLine, type ConnectContext } from './harnesses';
 import { Sidebar } from './components/Sidebar';
 import { ActivityChart, ComposeDialog, DecisionMode, ReviewPane } from './appParts';
+import { holdPress, takePress } from './newBuild';
 import { FilePanels } from './components/filePanel';
 import { AccountsProvider } from './useAccounts';
 import { WaitingAgents, usePlanRecovery } from './planRecovery';
@@ -2077,6 +2078,16 @@ function Inbox() {
     composeOpener.current = opener ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     setCompose(request);
   };
+  // A New message pressed while its part is on its way is done again after a reload onto a new build (newBuild.ts).
+  useEffect(() => {
+    if (!compose || ComposeDialog.part.isLoaded()) return;
+    return holdPress('compose', compose);
+  }, [compose]);
+  useEffect(() => {
+    const again = takePress<ComposeRequest>('compose');
+    if (again) openCompose(again);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once, as the window starts
+  }, []);
   // A failed clone's Change the URL (E5, from its run line): New message with the URL in the folder menu's filter.
   useEffect(() => {
     const onClone = (event: Event) => {

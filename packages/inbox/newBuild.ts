@@ -3,14 +3,42 @@
  * the window loads on first use (a file's pane, Settings, compose) can no longer arrive. When one fails and the
  * window's own entry script is gone from the server too (an update, not a dropped line, which the part itself retries:
  * lazyParts.tsx PanePart), the window saves what the person wrote and reloads onto the new build, at most once a
- * minute. The address brings back what was open. If anything cannot be saved, the part's own "This page was updated.
- * Reload to see this" stays instead.
+ * minute. The address brings back what was open; a press the address does not hold (New message) is held while its
+ * part is on its way (`holdPress`) and done once after the reload (`takePress`). If anything cannot be saved, the
+ * part's own "This page was updated. Reload to see this" stays instead.
  */
 import { listenLazyFailures } from '@plannotator/ui/components/LazyBlockBoundary';
 import { pageReload, reloadOntoInbox } from './stalePage';
 import { leaveOnPurpose } from './unsent';
 
 const RELOADED = 'plannotator-inbox-reloaded-onto-build';
+const PRESSES = 'plannotator-inbox-press-after-reload';
+
+const held = new Map<string, unknown>();
+
+/** A press whose part is on its way, kept over a reload onto a new build. Returns its release. */
+export function holdPress(name: string, value: unknown): () => void {
+  held.set(name, value);
+  return () => {
+    if (held.get(name) === value) held.delete(name);
+  };
+}
+
+/** The press of that name held over the reload just made, once. */
+export function takePress<T>(name: string): T | null {
+  try {
+    const all = JSON.parse(sessionStorage.getItem(PRESSES) ?? 'null') as Record<string, T> | null;
+    if (!all || !(name in all)) return null;
+    const value = all[name]!;
+    delete all[name];
+    if (Object.keys(all).length > 0) sessionStorage.setItem(PRESSES, JSON.stringify(all));
+    else sessionStorage.removeItem(PRESSES);
+    return value;
+  } catch {
+    return null;
+  }
+}
+
 const ONCE_MS = 60_000;
 
 const CHUNK_FAILED = /dynamically imported module|Importing a module script failed|error loading dynamically imported|Unable to preload CSS/i;
@@ -61,7 +89,10 @@ export async function reloadOntoNewBuild(error: unknown, deps: NewBuildDeps = pa
   checking = true;
   try {
     if (!(await deps.gone())) return;
-    await deps.reload(() => sessionStorage.setItem(RELOADED, String(Date.now())));
+    await deps.reload(() => {
+      sessionStorage.setItem(RELOADED, String(Date.now()));
+      if (held.size > 0) sessionStorage.setItem(PRESSES, JSON.stringify(Object.fromEntries(held)));
+    });
   } finally {
     checking = false;
   }

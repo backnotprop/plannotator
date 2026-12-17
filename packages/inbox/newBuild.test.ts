@@ -1,11 +1,11 @@
 /**
  * A window open across an update of its Inbox (QA 0.29.39, fault 1): a part pressed after the update cannot arrive,
  * its file name is gone. What regresses: the window stays on "This page was updated" instead of reloading onto the new
- * build; or it reloads for a dropped line (the entry is still there), for an error that is not a missing part, or over
+ * build; or the press that found it (New message) is lost over the reload, or done twice; or it reloads for a dropped line (the entry is still there), for an error that is not a missing part, or over
  * and over.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { reloadOntoNewBuild, type NewBuildDeps } from './newBuild';
+import { holdPress, reloadOntoNewBuild, takePress, type NewBuildDeps } from './newBuild';
 
 const missing = new TypeError('Failed to fetch dynamically imported module: http://localhost:19432/assets/AttachmentPane-CojFtoWk.js');
 const store = new Map<string, string>();
@@ -53,4 +53,16 @@ test('a dropped line (the entry still there), another error, or words that could
   const later = world(true);
   await reloadOntoNewBuild(missing, later.deps);
   expect(later.reloads.length).toBe(1);
+});
+
+test('a New message pressed while its part was on its way is done once after the reload; one let go before is not', async () => {
+  const release = holdPress('compose', { body: 'Ship it' });
+  await reloadOntoNewBuild(missing, world(true).deps);
+  release();
+  expect(takePress<{ body: string }>('compose')).toEqual({ body: 'Ship it' });
+  expect(takePress('compose')).toBeNull();
+  sessionStorage.removeItem('plannotator-inbox-reloaded-onto-build');
+  holdPress('compose', {})();
+  await reloadOntoNewBuild(missing, world(true).deps);
+  expect(takePress('compose')).toBeNull();
 });
