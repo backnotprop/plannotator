@@ -3,7 +3,7 @@
 import { COMMANDS, NOUNS } from "./table";
 
 /** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
-const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string; now?: true }> = {
+const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string; now?: true; writes?: true; here?: true }> = {
   projects: {
     intro: "The projects in the Inbox's sidebar, on this computer and on linked ones.",
     naming: [
@@ -66,6 +66,48 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     undo: "stop and message have no undo: a stopped subagent's session goes on without it. --key <any string> makes a rerun send once.",
     now: true,
   },
+  pulls: {
+    intro: "Pull requests: a thread's, as its card shows them, and the Pull requests page's, on this computer and on linked ones.",
+    naming: [
+      "<thread> is named as in threads. <ref> is owner/repo#123 (GitHub), group/project!45 (GitLab), or the PR's URL.",
+      "  A change to a linked computer's thread that is away waits and goes when it is back.",
+      "add and remove record you as who added or removed the PR, never the person. Approve, merge and close are the person's.",
+    ],
+    shape:
+      "list answers { thread, pulls: [pull, …], removed }; a pull is { ref, url, title, state, checks, review, problem, added_by, added_at }\n  (state unknown: not read from the forge yet).\n  overview answers { pulls: [{ ref, url, title, author, state, view, docket, checks, review, updated_at, computer }, …], total, next }",
+    undo: "add and remove print the command that undoes them.",
+  },
+  cards: {
+    intro: "The Board's cards, while the person has the Board on (Settings → Capabilities); while it is off each command says so. To make, move, link, ship or drop a card: plannotator card --help.",
+    naming: ["<project> is named as in projects; --computer keeps to one computer. <card> is its id (crd_…) or its exact title."],
+    shape: "list answers { cards: [card, …], total }; show answers { card }. A card is { id, title, column, project, threads, prs, you, said, moved_at, computer }",
+  },
+  rules: {
+    intro: "The person's rules for agents (Settings → Prompts), one list on every linked computer. A rule is the person's word to every agent.",
+    naming: [
+      "<rule> is its number in rules list, or its exact words.",
+      "add, change and remove go through add_rule and reach no further: add, change or remove a rule only when the person asked you to.",
+      "  They run as your session (--session <host>:<id> when your shell names none); a rule only for coordinators comes only from a coordinator.",
+    ],
+    shape: "list answers { rules: [rule, …] }; a rule is { n, text, applies, saved_by } (applies: everyone, coordinators, or the one agent kind whose own list holds it). A change answers { rule, before }",
+    undo: "Each change prints the rule as it was before and the command that undoes it.",
+    here: true,
+  },
+  settings: {
+    intro: "The window's Settings, one key at a time, on this computer (each computer has its own, as in the window).",
+    naming: [
+      "<key> is one of settings list's keys. who says who may change it: agent (you), person (only the person, in the window),",
+      "  capability (plannotator inbox capability, when the person asks) or rows (plannotator inbox rows).",
+      "Permissions, what reaches the person or what they see of agents, what is sent or shared, keys and accounts, linked",
+      "  computers and phones, the person's words to agents and every hidden or experimental switch are the person's: set",
+      "  refuses them (person_only) and says where they are.",
+      "source is where the value comes from: environment, Claude Code's settings, config file, or default.",
+    ],
+    shape: "list answers { settings: [setting, …] }; show answers { setting }. A setting is { key, where, means, value, source, who, values }.\n  set answers { ok, setting, value, before, undo, by }",
+    undo: "set prints the value before and the command that undoes it.",
+    writes: true,
+    here: true,
+  },
   plans: {
     intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
     naming: [
@@ -96,7 +138,7 @@ export function nounPage(noun: string): string {
     lines.push(`  ${c.verb}${c.args ? ` ${c.args}` : ""}`, `      ${c.help}`, `      ${self} inbox ${noun} ${c.example}`);
   }
   // A noun that only reads says nothing of changes.
-  const writes = commands.some((c) => c.route || c.tool);
+  const writes = page.writes === true || commands.some((c) => c.route || c.tool);
   lines.push(
     "",
     ...page.naming,
@@ -106,7 +148,9 @@ export function nounPage(noun: string): string {
           `--json: one JSON answer. ${page.shape};`,
           ...(page.now
             ? ['  a change answers { "ok": true, …, "undo": null, "by": … }; one that changes nothing, "changed": false; an error, { "error": { code, message } }.']
-            : [
+            : page.here
+              ? ['  a change answers { "ok": true, …, "undo": "<command>", "by": … }; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.']
+              : [
                 '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
                 '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
               ]),
