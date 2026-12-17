@@ -9,7 +9,7 @@ The Inbox details are split by topic. Read the foundation guide for command, ser
 - [`inbox-plan-card.md`](inbox-plan-card.md) — the plan card: an agent's `:::plan` block, Start and Send back (the reply's `plan`), versions, the checklist hand-off, folding a long plan, "Plan waiting on you".
 - [`inbox-compose.md`](inbox-compose.md) — composing messages and routing them to agents.
 - [`inbox-launch.md`](inbox-launch.md) — starting Claude Code, Pi or Codex from New message (on by default; Settings → Agents' switch, `inboxLaunch.enabled`), the run line, Stop, Open and Delete.
-- [`inbox-routines.md`](inbox-routines.md) — routines: a saved prompt an agent runs on a schedule, every run in one thread (Settings → Capabilities, `inboxScheduledThreads`, off by default); the clock, missed runs, the agents' `routine` tool, start at login, linked machines.
+- [`inbox-routines.md`](inbox-routines.md) — routines: a saved prompt an agent runs on a schedule, every run in one thread (Settings → Capabilities, `inboxScheduledThreads`, off by default); the clock, missed runs, the agents' `routine` tool, the login session, linked machines.
 - [`inbox-super-threads.md`](inbox-super-threads.md) — Super Threads: event-driven threads from external sources (Step 1: GitHub, every event, no AI; experimental switch `super`, off by default); shared clock, per-thread sidecar ledger, 2s/10s pacer firewall, and `/api/inbox/super*` routes.
 - [`inbox-files-and-guides.md`](inbox-files-and-guides.md) — attachments, annotations, images, and guided reviews.
 - [`inbox-notifications-and-agents.md`](inbox-notifications-and-agents.md) — search, event streams, notifications, Board, and agent connections.

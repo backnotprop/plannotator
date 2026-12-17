@@ -153,7 +153,7 @@ function LookPage({ file, html }: { file: InboxAttachmentState; html: string }) 
 }
 
 /** A file's words: the Markdown it is, its page, or its text, on the viewer's own surface. */
-function LookText({ file }: { file: InboxAttachmentState }) {
+export function LookText({ file }: { file: InboxAttachmentState }) {
   const source = useInboxFileSource();
   const [read, setRead] = useState<{ text: string; html: string | null } | null>(null);
   useEffect(() => {
