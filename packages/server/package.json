@@ -44,6 +44,7 @@
     "./plannotator-account": "./plannotator-account.ts",
     "./plannotator-account-login": "./plannotator-account-login.ts",
     "./computer-name": "./computer-name.ts",
+    "./inbox-rules-changes": "./inbox-rules-changes.ts",
     "./inbox-rules-shared": "./inbox-rules-shared.ts",
     "./inbox-secret-vault": "./inbox-secret-vault.ts",
     "./inbox-tailscale": "./inbox-tailscale.ts",
