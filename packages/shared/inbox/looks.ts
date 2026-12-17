@@ -72,8 +72,8 @@ export function threadLooks(store: InboxStore, threadId: string): InboxLookVersi
     const marked = () => (replies ??= store.repliesWithComments(threadId));
     looks = inboxLooksOf(threadId, messages.flatMap((m): InboxLookMessage[] => {
       if (m.taken_back_at) return [];
-      const base = { id: m.id, at: m.created_at, views: [], mark: null, looked: null, acked: null, answers: null, words: null };
-      if (m.author.kind === "agent") return [{ ...base, by: "agent", views: lookViews(store, m), mark: m.look ?? null, looked: m.looked ?? null, acked: m.ack && !m.ack.reaction ? m.ack.at : null }];
+      const base = { id: m.id, at: m.created_at, views: [], mark: null, looked: null, seen: null, acked: null, answers: null, words: null };
+      if (m.author.kind === "agent") return [{ ...base, by: "agent", views: lookViews(store, m), mark: m.look ?? null, looked: m.looked ?? null, seen: m.look_seen?.at ?? null, acked: m.ack && !m.ack.reaction ? m.ack.at : null }];
       if (!isInboxPersonSend(m) || m.coordinator_note || isLookShipNote(m)) return [];
       return [{ ...base, by: "person", answers: m.reply_to, words: personWords(store, m, marked) }];
     }), merged);
@@ -107,7 +107,7 @@ export function ownLooks(store: InboxStore, threadIds: Iterable<string>, undoMs:
     const ships = lookShips(store, threadId);
     // A coordinator's briefing is not the person's words: its goal brings those.
     const first = isInboxPersonSend(root) && !root.coordinator_note ? (root.own_words ?? replyWords(root.body)).trim() : "";
-    for (const { key, state, newest, earlier, sentBack } of looks) {
+    for (const { key, state, newest, earlier, seenAt, sentBack, said } of looks) {
       const message = store.message(newest.id)!;
       if (message.author.kind !== "agent") continue;
       const { host, name, session } = message.author;
@@ -117,13 +117,16 @@ export function ownLooks(store: InboxStore, threadIds: Iterable<string>, undoMs:
         title: newest.mark?.name ?? root.thread_name ?? subject ?? "",
         at: newest.at,
         asked: sentBack ? { ...sentBack, thread_id: threadId, sent_back: true } : first ? { text: first, at: root.created_at, message_id: root.id, thread_id: threadId, sent_back: false } : null,
+        ...(said ? { said } : {}),
         line: inboxDecisionExcerpt(message.body),
         views: newest.views,
         earlier: earlier.map(({ message: m, said }) => ({ id: m.id, at: m.at, views: m.views, said })),
         pulls, ships,
         goal: null,
+        list: null,
         thread: { id: threadId, subject, thread_name: root.thread_name ?? null, project: { id: project.id, name: project.name } },
         agent: { host, name, session },
+        seen_at: seenAt,
         looked: newest.looked ? { at: newest.looked.at, undo_until: newest.looked.ship && newest.looked.note_id ? null : new Date(Date.parse(newest.looked.at) + undoMs).toISOString() } : null,
       });
     }
