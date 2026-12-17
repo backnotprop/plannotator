@@ -10,7 +10,7 @@ import { useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useInitiativePeek } from '../../components/InitiativePeek';
 import type { Block } from '@plannotator/ui/types';
-import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
+import { ImageLightbox } from '../../viewerParts';
 import { PicturesLightbox } from '../../choicePictures';
 import { ImageResolverContext } from '@plannotator/ui/components/ImageResolverContext';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';

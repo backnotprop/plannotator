@@ -36,7 +36,7 @@ function Meter({ limit, now, stale }: { limit: UsageLimit; now: Date; stale: boo
   );
 }
 
-/** Remove on an added account's row (experimental.accounts): signs that folder out, then deletes it. Main has none. */
+/** Remove on an added account's row: signs that folder out, then deletes it. Main has none. */
 function RemoveAccount({ tool, removable, name, onRemoved }: { tool: AccountTool; removable: { id: string; machine: string | null }; name: string; onRemoved: () => void }) {
   const [state, setState] = useState<'idle' | 'removing' | 'failed'>('idle');
   const remove = async () => {
@@ -141,26 +141,26 @@ function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; 
   );
 }
 
-export function AccountsPage({ phone, adding = false, threads, enable, error }: {
+export function AccountsPage({ phone, threads }: {
   phone: boolean;
-  adding?: boolean;
   threads?: readonly InboxListRow[];
-  enable?: () => Promise<void>;
-  error?: string | null;
 }) {
-  const { groups: readings, busy, newest, now, refresh, switched, readIfNone } = useOverview();
-  const setup = useUsageSetup(readings, threads, !!enable);
+  const { groups: readings, busy, newest, now, refresh, readIfNone } = useOverview();
+  const setup = useUsageSetup(readings, threads);
   const { groups } = setup;
   const { machines, view } = useAccounts();
   /** The agent the open Add row is for; null while it is closed. */
   const [addTool, setAddTool] = useState<AccountTool | null>(toolOfHeldSignIn);
   const readAgain = () => refresh(true);
+  // Add account signs in with the agent's own CLI: offered only where Claude Code or Codex answered.
+  const claudeFound = view?.state === 'accounts' || machines.some((machine) => machine.read?.state === 'accounts');
+  const codexFound = readings.some((group) => group.tool === 'codex');
   const add =
-    adding && addTool ? (
+    addTool ? (
       <AccountAdd
         key="add"
         tool={addTool}
-        onTool={groups.some((group) => group.tool === 'codex') ? setAddTool : null}
+        onTool={claudeFound && codexFound ? setAddTool : null}
         rows={groups.find((group) => group.tool === (addTool === 'codex' ? 'codex' : 'claude-code'))?.rows ?? []}
         machines={machines.map(({ id, name }) => ({ id, name }))}
         onAdded={readAgain}
@@ -169,11 +169,6 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
     ) : null;
   // Opening the page reads nothing more: the reads keep their timing, and Refresh is here.
   useEffect(() => readIfNone(), [readIfNone]);
-  // Several accounts turned on or off since the last read: what it answered no longer stands.
-  const claudeRead = view ? view.state !== 'off' : null;
-  useEffect(() => {
-    if (claudeRead !== null && claudeRead !== adding) switched();
-  }, [claudeRead, adding, switched]);
   const clock = new Date(now);
 
   const rows = usageAccounts(groups);
@@ -190,14 +185,14 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
           </button>
           <div className="ib-u-tools">
             {/* Only while that page lists accounts: without them it is the Linear key and the Plannotator account. */}
-            {(adding || machines.some((machine) => machine.read?.state === 'accounts')) && (
+            {claudeFound && (
               <a className="ib-u-tool" href="#settings/accounts" aria-label="Account settings" title="Account settings" data-ov-settings-link="">
                 <Icon name="settings" size={16} />
                 <span>Account settings</span>
               </a>
             )}
-            {adding && (
-              <button type="button" className="ib-u-tool ib-u-add" data-ov-add-open="" disabled={addTool !== null} onClick={() => setAddTool('claude')}>
+            {(claudeFound || codexFound) && (
+              <button type="button" className="ib-u-tool ib-u-add" data-ov-add-open="" disabled={addTool !== null} onClick={() => setAddTool(claudeFound ? 'claude' : 'codex')}>
                 <Icon name="plus" size={16} />
                 Add account
               </button>
@@ -207,7 +202,7 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
         {add}
         {groups.length === 0 && !setup.steps.length && !busy && (
           <p className="ib-ov-empty">
-            {adding ? 'No Claude Code, Codex, Antigravity or OpenCode account found on this computer.' : 'No Codex, Antigravity or OpenCode account found on this computer.'}
+            No Claude Code, Codex, Antigravity or OpenCode account found on this computer.
           </p>
         )}
         {groups.map(
@@ -222,19 +217,19 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
         <div className="ib-u-list">
           {rows.flatMap((account, i) => [
             rows.length > 1 && account.section !== rows[i - 1]?.section && <h2 key={account.section}>{account.section}</h2>,
-            <AccountRow key={account.row.removable ? `${account.row.key}:${account.row.removable.id}` : account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={adding ? readAgain : null} />,
+            <AccountRow key={account.row.removable ? `${account.row.key}:${account.row.removable.id}` : account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={readAgain} />,
           ])}
         </div>
-        <UsageSetup setup={setup} enable={enable && (async () => { await enable(); switched(); })} error={error} />
+        <UsageSetup setup={setup} />
       </div>
     </section>
   );
 }
 
-export function AccountsRow({ on, onOpen, threads, canEnable }: { on: boolean; onOpen: () => void; threads?: readonly InboxListRow[]; canEnable?: boolean }) {
+export function AccountsRow({ on, onOpen, threads }: { on: boolean; onOpen: () => void; threads?: readonly InboxListRow[] }) {
   const { groups } = useOverview();
   const near = overviewNearLimit(groups);
-  const { first, later } = useUsageSetup(groups, threads, canEnable);
+  const { first, later } = useUsageSetup(groups, threads);
   return (
     <button
       type="button"

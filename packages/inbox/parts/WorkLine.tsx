@@ -113,7 +113,8 @@ function Goal({ list, edge, more }: { list: InboxStepsWire; edge: EdgeLine; more
 }
 
 export function WorkLine({ run, machine, session, pending, workers, fallback = 'Working', ...props }: WorkLineProps) {
-  const active = !!run && run.state === 'working';
+  // `quiet`: its session works in other open threads too, so what it does now is no one thread's (server inbox-shared-session.ts).
+  const active = !!run && run.state === 'working' && !run.quiet;
   const shared = workers?.since != null;
   const { ref, visible } = useRunVisible(active || shared);
   const subs = useThreadSubagents(shared && visible ? workers.thread : null, machine, { rows: 'live', open: null, every: false });

@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { isValidElement, useEffect, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { KeyboardSettings } from './KeyboardSettings';
 import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
@@ -41,6 +41,8 @@ import { useVoiceSettings, voiceWhere } from '../voice';
 import { RowsSection, rowsSummary, type RowsSectionProps } from './RowsSettings';
 import { useListLook } from '../listLook';
 import { DecisionData } from './DecisionData';
+import { ActivityChart } from '../appParts';
+import { usePartReady } from '../lazyParts';
 import type { SystemProjectRow } from '@plannotator/core/inbox-system';
 import { openSystemSetup } from '../system/opener';
 import { systemStateWords } from '../system/projects';
@@ -51,7 +53,6 @@ import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
 import { AssistantSettings } from '../assistant/AssistantSettings';
 import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
 import { SuperSwitchRow } from '../super/SuperSwitchRow';
-import { AccountsSwitchRow } from './AccountsSwitchRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -646,7 +647,6 @@ function CapabilitiesSection({
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
-            <AccountsSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
@@ -1149,7 +1149,7 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'accounts':
         body = (
           <>
-            <AccountsSection machine={machines.find((machine) => machine.self)?.name} claude={settings.experimental?.accounts?.on === true} />
+            <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
             <PlannotatorAccountSettings />
           </>
@@ -1230,12 +1230,7 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'activity':
         // The chart on top, the decision numbers under it (approval "settings-storage-activity"). DecisionData asks
         // the server to count when it mounts, so only this section, while shown, ever asks.
-        body = (
-          <>
-            {props.activity}
-            <DecisionData />
-          </>
-        );
+        body = <ActivityBody chart={props.activity} />;
         break;
       case 'about':
         body = about;
@@ -1359,7 +1354,7 @@ export function SettingsPage(props: SettingsPageProps) {
             <h1 ref={heading} tabIndex={-1}>
               {SETTINGS_SECTION_LABEL[section]}
             </h1>
-            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh claude={settings.experimental?.accounts?.on === true} />}
+            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh />}
           </div>
         ) : (
           <h1 ref={heading} tabIndex={-1}>
@@ -1423,5 +1418,21 @@ export function SettingsPage(props: SettingsPageProps) {
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * Activity: the chart, and the decision numbers under it, drawn together once the chart's own chunk is in (a first open
+ * before the window has warmed it), so the numbers never draw first and jump down when the chart arrives.
+ */
+function ActivityBody({ chart }: { chart: ReactNode }) {
+  const lazy = isValidElement(chart) && chart.type === ActivityChart;
+  const ready = usePartReady(ActivityChart.part, lazy);
+  if (lazy && !ready) return null;
+  return (
+    <>
+      {chart}
+      <DecisionData />
+    </>
   );
 }

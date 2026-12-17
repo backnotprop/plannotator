@@ -34,6 +34,8 @@ export interface OutsideStepsDeps {
   state(session: string): OutsideState | null;
   /** Whether the turn it is in is this thread's (a session may have several). */
   belongs(session: string, thread: string, turnItem: string | undefined): boolean;
+  /** The session works in other open threads too (inbox-shared-session.ts): its steps are no one thread's. */
+  quiet(session: string, thread: string): boolean;
   now(): number;
 }
 
@@ -43,6 +45,8 @@ interface Track {
   startedAt: number;
   endedAt: number;
   waiting: OutsideState["blocked"] | null;
+  /** Its turn is open only while the session waits on the person in its terminal: no steps, no working line. */
+  quiet: boolean;
 }
 
 export function createOutsideSteps(deps: OutsideStepsDeps) {
@@ -52,6 +56,8 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
   const listeners = new Set<(session: string) => void>();
 
   const threadsOf = (session: string): string[] => [...deps.watched()].filter((thread) => deps.agentOf(thread) === session);
+  /** A thread shown that shows its steps: only then is the session asked for them. */
+  const wanted = (session: string): boolean => threadsOf(session).some((thread) => !deps.quiet(session, thread));
 
   const drop = (thread: string, track: Track): void => {
     // Ended before it goes: a window that shows it hears that.
@@ -77,8 +83,15 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     }
     if (!session) return null;
     const state = deps.state(session);
-    if (!track) tracks.set(thread, (track = { session, open: false, startedAt: 0, endedAt: 0, waiting: null }));
-    if (track.open) {
+    if (!track) tracks.set(thread, (track = { session, open: false, startedAt: 0, endedAt: 0, waiting: null, quiet: false }));
+    const quiet = deps.quiet(session, thread);
+    if (track.open && track.quiet !== quiet) end(thread, track);
+    track.quiet = quiet;
+    if (quiet) {
+      // A wait on the person is news, not a log: said as today, for as long as it waits.
+      if (track.open && !state?.blocked) end(thread, track);
+      else if (!track.open && state?.blocked) start(thread, track, deps.now());
+    } else if (track.open) {
       // Its steps can say a turn before its `busy` does: only an idle that began after this turn did ends it.
       if (!state || (state.busy === false && state.idleSince !== null && state.idleSince >= track.startedAt)) end(thread, track);
     } else if (state?.busy === true && state.busySince !== null && state.busySince > track.endedAt && deps.belongs(session, thread, state.turnItem)) {
@@ -103,7 +116,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     watchChanged(): void {
       this.sync();
       const sessions = new Set([...deps.watched()].map((thread) => deps.agentOf(thread)));
-      for (const session of sessions) if (session && !told.has(session)) for (const listener of listeners) listener(session);
+      for (const session of sessions) if (session && !told.has(session) && wanted(session)) for (const listener of listeners) listener(session);
     },
     /** Hears each session that is to be told at once. */
     onWanted(listener: (session: string) => void): () => void {
@@ -112,15 +125,15 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     },
     /** This connection of the session has not been told yet: its poll is answered at once. */
     due(session: string, connection: unknown): boolean {
-      return threadsOf(session).length > 0 && (!told.has(session) || told.get(session) !== connection);
+      return wanted(session) && (!told.has(session) || told.get(session) !== connection);
     },
     /** A poll of the session is answered now: whether it says `steps_wanted`. Once it does not, its steps go. */
     answer(session: string, connection: unknown): boolean {
-      if (threadsOf(session).length > 0) {
+      if (wanted(session)) {
         told.set(session, connection);
         return true;
       }
-      if (told.delete(session)) for (const [thread, track] of tracks) if (track.session === session) drop(thread, track);
+      if (told.delete(session)) for (const [thread, track] of tracks) if (track.session === session && !track.quiet) drop(thread, track);
       return false;
     },
     /** The session's steps, as its connection sends a launched one's. */
@@ -131,7 +144,7 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
         for (const event of list) {
           const kind = (event as { kind?: unknown } | null)?.kind;
           const track = settle(thread);
-          if (!track || track.session !== session) break;
+          if (!track || track.session !== session || track.quiet) break;
           if (kind === "turn_start") {
             if (deps.belongs(session, thread, deps.state(session)?.turnItem)) start(thread, track, deps.now());
             else if (track.open) end(thread, track);

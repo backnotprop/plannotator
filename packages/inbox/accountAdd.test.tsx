@@ -1,19 +1,17 @@
 /**
- * Add account and Remove on the Accounts page (experimental.accounts; components/AccountAdd.tsx, AccountsPage.tsx),
+ * Add account and Remove on the Accounts page (components/AccountAdd.tsx, AccountsPage.tsx),
  * against a stand-in Inbox: no real Claude Code or Codex, no real Inbox.
  */
 import { afterEach, expect, test } from 'bun:test';
-import { act, useEffect, useState } from 'react';
+import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 
 const hasDom = typeof document !== 'undefined';
 const { AccountsPage } = (hasDom ? await import('./components/AccountsPage') : {}) as typeof import('./components/AccountsPage');
 const { AccountsRow } = (hasDom ? await import('./components/AccountsPage') : {}) as typeof import('./components/AccountsPage');
-const { AccountsSwitchRow } = (hasDom ? await import('./components/AccountsSwitchRow') : {}) as typeof import('./components/AccountsSwitchRow');
 const { AccountsProvider } = (hasDom ? await import('./useAccounts') : {}) as typeof import('./useAccounts');
-const { OverviewProvider, useOverview } = (hasDom ? await import('./useOverview') : {}) as typeof import('./useOverview');
+const { OverviewProvider } = (hasDom ? await import('./useOverview') : {}) as typeof import('./useOverview');
 const { forgetUsageReads } = (hasDom ? await import('./usageReads') : {}) as typeof import('./usageReads');
-const { useSettingsSaves } = (hasDom ? await import('./data/actions/settings') : {}) as typeof import('./data/actions/settings');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
 const realFetch = globalThis.fetch;
@@ -88,7 +86,7 @@ async function until(check: () => boolean, what: string, ms = 6000) {
   }
 }
 
-async function page(adding: boolean, rows = true) {
+async function page(rows = true) {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -97,7 +95,7 @@ async function page(adding: boolean, rows = true) {
       <SidebarProvider>
         <AccountsProvider>
           <OverviewProvider>
-            <AccountsPage phone={false} adding={adding} />
+            <AccountsPage phone={false} />
           </OverviewProvider>
         </AccountsProvider>
       </SidebarProvider>,
@@ -116,23 +114,21 @@ const type = (input: HTMLInputElement, value: string) =>
 const click = (el: Element | null) => act(() => (el as HTMLElement).click());
 const button = (el: HTMLElement, words: string) => [...el.querySelectorAll('button')].find((b) => b.textContent === words) ?? null;
 
-test.skipIf(!hasDom)('with the switch off there is no Add account, no Remove and no Account settings (that page would list no account); on, all', async () => {
-  inbox();
+test.skipIf(!hasDom)('Add account is offered only where Claude Code or Codex answered', async () => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const path = String(input);
+    if (path === '/api/inbox/accounts') return Response.json({ state: 'not_installed', tool: 'claude' });
+    if (path === '/api/inbox/accounts/codex') return Response.json({ state: 'accounts', accounts: [{ number: 1, name: 'Main', account: { state: 'missing' } }] });
+    return Response.json(path.startsWith('/api/inbox/machines') ? { machines: [] } : { usage: { state: 'missing' } });
+  }) as typeof fetch;
   const el = await page(false);
-  expect(el.querySelector('[data-ov-add-open]')).toBeNull();
-  expect(el.querySelector('.ib-ov-rm')).toBeNull();
-  expect(el.querySelector('[data-ov-settings-link]')).toBeNull();
-  act(() => root!.unmount());
-  host!.remove();
-  inbox();
-  const on = await page(true);
-  expect(on.querySelector('[data-ov-add-open]')).not.toBeNull();
-  expect(on.querySelector('[data-ov-settings-link]')!.getAttribute('href')).toBe('#settings/accounts');
+  await until(() => el.querySelector('.ib-ov-empty') !== null, 'the empty page');
+  expect(el.querySelector('[data-ov-add-open], [data-ov-settings-link]')).toBeNull();
 }, 20_000);
 
 test.skipIf(!hasDom)('Add account: the name goes to the sign-in, the row follows it, and once done the accounts are read again with the new one in them', async () => {
   const { asked, world } = inbox();
-  const el = await page(true);
+  const el = await page();
   await click(el.querySelector('[data-ov-add-open]'));
   await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
   await click(button(el, 'Sign in with Claude'));
@@ -147,7 +143,7 @@ test.skipIf(!hasDom)('Add account: the name goes to the sign-in, the row follows
 
 test.skipIf(!hasDom)('Cancel while signing in stops that sign-in', async () => {
   const { asked } = inbox();
-  const el = await page(true);
+  const el = await page();
   await click(el.querySelector('[data-ov-add-open]'));
   await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
   await click(button(el, 'Sign in with Claude'));
@@ -159,7 +155,7 @@ test.skipIf(!hasDom)('Cancel while signing in stops that sign-in', async () => {
 
 test.skipIf(!hasDom)('the same account again adds nothing and names the row it already is', async () => {
   const { world } = inbox({ signIn: { state: 'duplicate', sameAs: 2 } });
-  const el = await page(true);
+  const el = await page();
   await click(el.querySelector('[data-ov-add-open]'));
   await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'again');
   await click(button(el, 'Sign in with Claude'));
@@ -171,7 +167,7 @@ test.skipIf(!hasDom)('the same account again adds nothing and names the row it a
 
 test.skipIf(!hasDom)('Remove: only an added account has it; it removes that folder and reads again, and a failed sign-out keeps the row and says so', async () => {
   const { asked } = inbox();
-  const el = await page(true);
+  const el = await page();
   expect(el.querySelector('[data-ov-row="claude-code:self:1"] .ib-ov-rm')).toBeNull();
   await click(el.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
   await click(el.querySelector('[aria-label="Remove work"]'));
@@ -181,7 +177,7 @@ test.skipIf(!hasDom)('Remove: only an added account has it; it removes that fold
   act(() => root!.unmount());
   host!.remove();
   inbox({ remove: 'failed' });
-  const again = await page(true);
+  const again = await page();
   await click(again.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
   await click(again.querySelector('[aria-label="Remove work"]'));
   await until(() => again.querySelector('[data-ov-remove="failed"]') !== null, 'the failure');
@@ -192,7 +188,7 @@ test.skipIf(!hasDom)('Remove: only an added account has it; it removes that fold
 test.skipIf(!hasDom)('removing an account in the middle leaves the one that moves up into its number with a working Remove, closed', async () => {
   const { world } = inbox();
   world.accounts.push(account(3, 'side', 'acc-side'));
-  const el = await page(true);
+  const el = await page();
   await click(el.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
   await click(el.querySelector('[aria-label="Remove work"]'));
   await until(() => el.querySelector('[aria-label="Remove work"]') === null && rowKeys(el).length === 2, 'the row to go');
@@ -205,8 +201,9 @@ test.skipIf(!hasDom)('removing an account in the middle leaves the one that move
 
 test.skipIf(!hasDom)('a name typed before the first read lands is still there once Claude Code\'s rows arrive', async () => {
   let land = () => {};
-  inbox({ held: new Promise<void>((go) => (land = go)) });
-  const el = await page(true, false);
+  inbox({ held: new Promise<void>((go) => (land = go)), codex: [codexRow(1, 'Main')] });
+  const el = await page(false);
+  await until(() => el.querySelector('[data-ov-add-open]') !== null, 'Codex');
   await click(el.querySelector('[data-ov-add-open]'));
   await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
   land();
@@ -217,7 +214,7 @@ test.skipIf(!hasDom)('a name typed before the first read lands is still there on
 test.skipIf(!hasDom)('a link that hands the sign-in back by itself has no code box, only the link and the private-window tip; one whose page shows a code has the box', async () => {
   for (const code of [false, true]) {
     inbox({ code });
-    const el = await page(true);
+    const el = await page();
     await click(el.querySelector('[data-ov-add-open]'));
     await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
     await click(button(el, 'Sign in with Claude'));
@@ -234,7 +231,7 @@ test.skipIf(!hasDom)('a link that hands the sign-in back by itself has no code b
 
 async function signingIn(name = 'side') {
   const stand = inbox();
-  const el = await page(true);
+  const el = await page();
   await click(el.querySelector('[data-ov-add-open]'));
   await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, name);
   await click(button(el, 'Sign in with Claude'));
@@ -255,7 +252,7 @@ test.skipIf(!hasDom)('leave the page mid-sign-in and come back: the row is still
       <SidebarProvider>
         <AccountsProvider>
           <OverviewProvider>
-            <AccountsPage phone={false} adding />
+            <AccountsPage phone={false} />
           </OverviewProvider>
         </AccountsProvider>
       </SidebarProvider>,
@@ -294,7 +291,7 @@ const codexRows = (el: HTMLElement) => [...el.querySelectorAll('[data-ov-tool="c
 
 test.skipIf(!hasDom)('a Codex account: picked in the same row, which moves to the Codex group; the page shows the code to type there, then the account with Remove', async () => {
   const { asked, world } = inbox({ codex: [codexRow(1, 'Main')] });
-  const el = await page(true);
+  const el = await page();
   await until(() => codexRows(el).length === 1, 'Codex');
   click(el.querySelector('[data-ov-add-open]'));
   type(el.querySelector('input[aria-label="Account name"]')!, 'spare');
@@ -318,7 +315,7 @@ test.skipIf(!hasDom)('a Codex account: picked in the same row, which moves to th
 
 test.skipIf(!hasDom)("Codex's Remove goes to Codex's route, the same account again names its Codex row, and without Codex here there is nothing to pick", async () => {
   const { asked, world } = inbox({ codex: [codexRow(1, 'Main'), codexRow(2, 'old', 'cdx-old')], signIn: { state: 'duplicate', sameAs: 1 } });
-  const el = await page(true);
+  const el = await page();
   await until(() => codexRows(el).length === 2, 'Codex');
   click(el.querySelector('[aria-label="Remove old"]'));
   await until(() => codexRows(el).length === 1, 'the account to go');
@@ -339,106 +336,10 @@ test.skipIf(!hasDom)("Codex's Remove goes to Codex's route, the same account aga
   host!.remove();
   forgetUsageReads();
   inbox();
-  const none = await page(true);
+  const none = await page();
   click(none.querySelector('[data-ov-add-open]'));
   expect(none.querySelector('select[aria-label="Agent"]')).toBeNull();
 });
-
-test.skipIf(!hasDom)('turned on or off while a read is out: that read was answered for the switch as it was, so it is asked again', async () => {
-  let on = false;
-  let held: (() => void)[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    if (!String(input).startsWith('/api/inbox/accounts') || /\/(codex|antigravity)$/.test(String(input))) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
-    const answer = on ? { state: 'accounts', accounts: [{ ...account(1, 'Main'), usage: usage(95) }] } : { state: 'off' };
-    await new Promise<void>((go) => held.push(go));
-    return json(answer);
-  }) as typeof fetch;
-  /** Asks for the first read at once, as opening the Usage page does. */
-  const Opened = () => {
-    const { readIfNone } = useOverview();
-    useEffect(() => readIfNone(), [readIfNone]);
-    return null;
-  };
-  const draw = () =>
-    root!.render(
-      <AccountsProvider>
-        <OverviewProvider>
-          <AccountsSwitchRow experimental={{ accounts: { on, env: null } }} onToggleExperimental={() => {}} />
-          <AccountsRow on={false} onOpen={() => {}} />
-          <Opened />
-        </OverviewProvider>
-      </AccountsProvider>,
-    );
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
-  const letGo = () => {
-    for (const go of held.splice(0)) go();
-  };
-  act(draw);
-  await until(() => held.length === 1, 'the first read');
-  const figure = () => host!.querySelector('[data-accounts-figure]')?.textContent;
-  // On while the first read, answered as off, is still out; then off while the next one, answered as on, is.
-  for (const [next, shown] of [[true, undefined], [false, '95% used']] as const) {
-    on = next;
-    act(draw);
-    letGo();
-    await until(() => held.length === 1, 'the read the switch asked for');
-    expect(figure()).toBe(shown);
-  }
-  letGo();
-  await until(() => figure() === undefined, 'the figure to go');
-}, 20_000);
-
-test.skipIf(!hasDom)('turned on or off and read before the save reached the Inbox: read again once it has', async () => {
-  let on = false;
-  let reads = 0;
-  let save: (() => void) | null = null;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    if (init?.method === 'POST') {
-      const next = (JSON.parse(String(init.body)) as { experimental: { accounts: boolean } }).experimental.accounts;
-      await new Promise<void>((go) => (save = go));
-      on = next;
-      return json({ experimental: { accounts: { on, env: null } } });
-    }
-    if (!String(input).startsWith('/api/inbox/accounts') || /\/(codex|antigravity)$/.test(String(input))) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
-    reads += 1;
-    return json(on ? { state: 'accounts', accounts: [{ ...account(1, 'Main'), usage: usage(95) }] } : { state: 'off' });
-  }) as typeof fetch;
-  const Page = () => {
-    const [settings, setSettings] = useState({ experimental: { accounts: { on: false, env: null } } } as never as import('./api').SettingsModel | null);
-    const nothing = async () => {};
-    const { toggleExperimental } = useSettingsSaves({ setSettings, setError: () => {}, refresh: nothing, adoptStore: () => {}, readStore: () => {}, refreshList: nothing });
-    return (
-      <AccountsProvider>
-        <OverviewProvider>
-          <AccountsSwitchRow experimental={settings!.experimental!} onToggleExperimental={(next, feature) => void toggleExperimental(next, feature)} />
-          <AccountsRow on={false} onOpen={() => {}} />
-        </OverviewProvider>
-      </AccountsProvider>
-    );
-  };
-  host = document.createElement('div');
-  document.body.appendChild(host);
-  root = createRoot(host);
-  act(() => root!.render(<Page />));
-  const figure = () => host!.querySelector('[data-accounts-figure]')?.textContent;
-  for (const shown of ['95% used', undefined]) {
-    const before = reads;
-    await click(host.querySelector<HTMLElement>('[role="switch"]')!);
-    await until(() => reads > before && save !== null, 'the read the switch asked for');
-    await act(async () => void (await new Promise((done) => setTimeout(done, 50))));
-    save!();
-    save = null;
-    await until(() => figure() === shown, shown ? 'the figure to come' : 'the figure to go');
-  }
-  // Nothing goes on asking once the two agree.
-  const settled = reads;
-  await act(async () => void (await new Promise((done) => setTimeout(done, 100))));
-  expect(reads).toBe(settled);
-}, 20_000);
 
 test.skipIf(!hasDom)('Usage shows the owner’s full wait count even when the sidebar has no rows, and preserves the receipt after reordering', async () => {
   const { asked } = inbox();
@@ -454,7 +355,7 @@ test.skipIf(!hasDom)('Usage shows the owner’s full wait count even when the si
     return before(input,init);
   }) as typeof fetch;
   try {
-    const el = await page(true);
+    const el = await page();
     const button = el.querySelector<HTMLButtonElement>('[data-limit-reset-use]')!;
     expect(button.textContent).toContain('13 agents');
     await click(button);
@@ -467,14 +368,13 @@ test.skipIf(!hasDom)('Usage shows the owner’s full wait count even when the si
   }
 });
 
-test.skipIf(!hasDom)('usage setup copies only a command, can be put aside, and leaves a real reading alone when Claude is enabled', async () => {
+test.skipIf(!hasDom)('usage setup copies only a command, can be put aside, and a sign-in made since replaces its step with the reading', async () => {
   const { forgetUsageReads } = await import('./usageReads');
   const { foldUsageSetup } = await import('./useUsageSetup');
   const savedClipboard = Object.getOwnPropertyDescriptor(navigator, 'clipboard');
   const copies: string[] = [];
   const writes: string[] = [];
-  let presses = 0;
-  let on = false;
+  let signedIn = false;
   const writers = ['claude-code', 'codex'].map(host => ({ author: { kind: 'agent', host } })) as import('@plannotator/core/inbox-types').InboxListRow[];
   Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: async (text: string) => void copies.push(text) } });
   globalThis.fetch = (async (input, init) => {
@@ -483,43 +383,28 @@ test.skipIf(!hasDom)('usage setup copies only a command, can be put aside, and l
     if (path.startsWith('/api/inbox/machines')) return Response.json({ machines: [] });
     if (path === '/api/inbox/accounts/codex') return Response.json({ state: 'accounts', accounts: [{ number: 1, name: 'Main', account: { state: 'signed_out' } }] });
     if (path.includes('/antigravity') || path.includes('/opencode')) return Response.json({ usage: { state: 'missing' } });
-    if (path.startsWith('/api/inbox/accounts')) return Response.json(on ? { state: 'accounts', accounts: [account(1, 'Main')] } : { state: 'off' });
+    if (path.startsWith('/api/inbox/accounts')) return Response.json({ state: 'accounts', accounts: [signedIn ? account(1, 'Main') : { ...account(1, 'Main'), usageStatus: 'no_credentials', usage: null }] });
     return Response.json({});
   }) as typeof fetch;
-  function Setup() {
-    const [adding, add] = useState(false);
-    const enable = async () => {
-      presses++;
-      on = true;
-      add(true);
-    };
-    return (
-      <>
-        <AccountsRow on threads={writers} onOpen={() => {}} canEnable={!adding} />
-        <AccountsPage phone={false} threads={writers} adding={adding} enable={adding ? undefined : enable} />
-      </>
-    );
-  }
   try {
     forgetUsageReads();
     host = document.body.appendChild(document.createElement('div'));
     const el = host;
     act(() => {
       root = createRoot(el);
-      root.render(<SidebarProvider><AccountsProvider><OverviewProvider><Setup /></OverviewProvider></AccountsProvider></SidebarProvider>);
+      root.render(<SidebarProvider><AccountsProvider><OverviewProvider><AccountsRow on threads={writers} onOpen={() => {}} /><AccountsPage phone={false} threads={writers} /></OverviewProvider></AccountsProvider></SidebarProvider>);
     });
     await until(() => !!el.querySelector('.ib-uo-nav') && !!el.querySelector('.ib-uo-command'), 'setup on the page and in the sidebar');
     expect(el.querySelector('[data-ov-row]')).toBeNull();
     await act(async () => (el.querySelector('.ib-uo-command') as HTMLElement).click());
-    expect(copies).toEqual(['codex login']);
+    expect(copies).toEqual(['claude auth login']);
     click(el.querySelector('.ib-uo-later'));
     expect(el.querySelector('.ib-uo-nav, .ib-uo-command')).toBeNull();
     click(el.querySelector('.ib-uo-reopen'));
-    expect(presses).toBe(0);
-    await act(async () => (el.querySelector('.ib-uo-enable') as HTMLElement).click());
-    await until(() => !!el.querySelector('[data-ov-row="claude-code:self:1"]'), 'Claude usage after saving');
-    expect(presses).toBe(1);
-    expect(el.querySelector('.ib-uo-nav, .ib-uo-enable')).toBeNull();
+    signedIn = true;
+    await click(el.querySelector('[data-ov-refresh]'));
+    await until(() => !!el.querySelector('[data-ov-row="claude-code:self:1"]'), 'Claude usage once signed in');
+    expect(el.querySelector('.ib-uo-nav')).toBeNull();
     expect(el.querySelectorAll('[data-usage-step]')).toHaveLength(1);
     expect(writes).toEqual([]);
   } finally {

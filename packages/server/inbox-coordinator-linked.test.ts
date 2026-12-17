@@ -645,6 +645,9 @@ describe("a coordinator's agents on a linked computer", () => {
       const why = "Published on Friday.";
       const update = (other: string) => mcp(there, { ...worker, thread_id: thread, steps: [{ step, status: "waiting" }, { step: "Review", status: other }] }, "steps");
       expect(await update("doing")).toContain("Steps saved");
+      // A step left waiting on the other computer asks the person nothing: once its count is read here, still no.
+      await waitFor("the checklist read here", async () => ((await command(here, { verb: "show", thread })).text.includes("[waiting]") ? true : undefined));
+      expect((await command(here, { verb: "show", thread })).json.state).toBe("working");
       const before = words(there);
       const list = { verb: "steps", thread };
       const fix = { ...list, steps: [step], as: "done", why };

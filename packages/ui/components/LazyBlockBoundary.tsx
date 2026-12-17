@@ -15,6 +15,16 @@ import React, { useEffect, useState } from 'react';
  *
  * With no error it renders its children and nothing else.
  */
+let onLazyFailure: ((error: unknown) => void) | null = null;
+
+/**
+ * The page that hosts these parts hears each failure (the Inbox window: a part whose file is gone because the server
+ * was updated under it, `newBuild.ts`). One listener; null removes it.
+ */
+export function listenLazyFailures(listener: ((error: unknown) => void) | null): void {
+  onLazyFailure = listener;
+}
+
 export class LazyBlockBoundary extends React.Component<
   { fallback: (notice: React.ReactNode) => React.ReactNode; children: React.ReactNode },
   { failed: boolean; error: unknown }
@@ -27,6 +37,7 @@ export class LazyBlockBoundary extends React.Component<
 
   componentDidCatch(error: unknown) {
     console.error('[plannotator] A part of the page could not load:', error);
+    onLazyFailure?.(error);
   }
 
   render() {
