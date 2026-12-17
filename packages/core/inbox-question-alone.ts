@@ -101,9 +101,16 @@ export function questionAround(markdown: string, key: string): QuestionAroundIte
   return out;
 }
 
+/** A fence the message draws as a picture of something. */
+const DRAWN_FENCE_RE = /^ {0,3}(`{3,}|~{3,})[ \t]*(?:mermaid|dot|graphviz|svg|html|plannotator-diagram)\b[^\n]*\n[\s\S]*?^ {0,3}\1[ \t]*$/gm;
+
+/** `text` with its pictures and drawn diagrams taken out: they are about the question they stand before. */
+const words = (text: string) => text.replace(DRAWN_FENCE_RE, "").replace(PICTURE_RE, "").replace(/\n[ \t]*(\n[ \t]*)+\n/g, "\n\n").trim();
+
 /**
  * What the message says about the question `key`, as written: the text before its first block, and, for a later
- * question, the text between the block before it and its own. "" when there is none or no such question.
+ * question, that opening's words (its pictures and diagrams stay with the first question) and the text between the
+ * block before it and its own. "" when there is none or no such question.
  */
 export function questionProse(markdown: string, key: string): string {
   if (typeof markdown !== "string" || !markdown.includes(":::question")) return "";
@@ -113,7 +120,9 @@ export function questionProse(markdown: string, key: string): string {
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const between = (from: number, to: number) => lines.slice(from, to).join("\n").trim();
   const before = blocks.filter((b) => b.endLine < own.startLine);
-  return [between(0, blocks[0]!.startLine - 1), before.length ? between(before.at(-1)!.endLine, own.startLine - 1) : ""].filter(Boolean).join("\n\n");
+  const opening = between(0, blocks[0]!.startLine - 1);
+  if (!before.length) return opening;
+  return [words(opening), between(before.at(-1)!.endLine, own.startLine - 1)].filter(Boolean).join("\n\n");
 }
 
 /**

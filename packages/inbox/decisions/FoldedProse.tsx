@@ -5,12 +5,18 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from '../icons';
 
-/** Taller than this folds; less where the card says enough of its own, so a long opening never buries its choices. */
+/**
+ * Taller than this folds: less where the card says enough of its own, so a long opening never buries its choices; more
+ * on a tall window, where a picture and the table under it both fit above the choices.
+ */
 const FOLD_PX = 300;
+const FOLD_PX_TALL = 640;
 const FOLD_PX_BESIDE_CONTEXT = 140;
 
 export function FoldedProse({ hold, cardHasContext, children }: { hold: boolean; cardHasContext: boolean; children: ReactNode }) {
-  const fold = cardHasContext ? FOLD_PX_BESIDE_CONTEXT : FOLD_PX;
+  // Read once, so the box keeps its size while the card is up.
+  const [tall] = useState(() => Math.max(FOLD_PX, Math.min(FOLD_PX_TALL, window.innerHeight - 560)));
+  const fold = cardHasContext ? FOLD_PX_BESIDE_CONTEXT : tall;
   const inner = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);

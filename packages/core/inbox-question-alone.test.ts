@@ -83,9 +83,9 @@ test("a sound comes as a link, which opens; a film linked by name comes as a fil
   expect(questionAround(body, parseInboxQuestionBlocks(body)[0]!.key).map((i) => [i.kind, i.src])).toEqual([["link", "/a/chime.mp3"], ["image", "walk.mp4"], ["image", "/a/shot.png"]]);
 });
 
-test("a later question's explanation is the message's opening and the words above its own card, not the other card's", () => {
-  const body = "Opening.\n\n:::question\nFirst?\n\n- [ ] Yes\n- [ ] No\n:::\n\nAbout the second.\n\n:::question\nSecond?\n\n- [ ] Yes\n- [ ] No\n:::\n\nAfter everything.";
+test("a later question's explanation is the opening's words and the words above its own card, not the other card's words or diagram", () => {
+  const body = "Opening.\n\n```mermaid\nflowchart LR\n  A --> B\n```\n\n![First only](/a.png)\n\n:::question\nFirst?\n\n- [ ] Yes\n- [ ] No\n:::\n\nAbout the second.\n\n:::question\nSecond?\n\n- [ ] Yes\n- [ ] No\n:::\n\nAfter everything.";
   const [first, second] = parseInboxQuestionBlocks(body);
-  expect(questionProse(body, first!.key)).toBe("Opening.");
+  expect(questionProse(body, first!.key)).toContain("flowchart LR");
   expect(questionProse(body, second!.key)).toBe("Opening.\n\nAbout the second.");
 });
