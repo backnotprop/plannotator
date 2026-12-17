@@ -15,6 +15,13 @@
 .ib-chat-tools { grid-area: 2 / 2 / 3 / 4; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 /* At its usual 9rem, never wider (more room would spell out the step), and narrower when the row is full. */
 .pn-inbox .ib-chat-tools .ib-st-edge { flex: 0 1 calc(9rem - var(--ib-st-room, 0px)); min-width: 0; justify-content: flex-end; }
+/* Where the line shows "Step n of m", what would wrap out of sight is not laid out, so no blank stands after it. Where
+   there is no room for a name (a phone with several answers waiting), its mark stands alone, never half a word. */
+.ib-chat-tools .ib-st-words:has(> .ib-st-at) > :is(.ib-st-lead, .ib-st-trail) { display: none; }
+.ib-chat-tools .ib-st-edge { container: chat-step / inline-size; }
+@container chat-step (max-width: 5.5rem) {
+  .ib-chat-tools .ib-st-words > :is(.ib-st-lead, .ib-st-trail, .ib-st-more) { display: none; }
+}
 .ib-chat-tools:empty { display: none; }
 .pn-inbox .ib-chat-tools .ib-btn { padding-inline: 6px; height: var(--chat-size); border: none; background: transparent; }
 .ib-chat-tools .ib-oq-chev { display: none; }
