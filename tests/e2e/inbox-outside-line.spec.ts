@@ -58,6 +58,13 @@ async function open(browser: Browser, phone = false): Promise<Page> {
   return page;
 }
 
+/** A picture of a desktop window, the closed sidebar slid back in if the page's load had it out. */
+async function shoot(page: Page, name: string): Promise<void> {
+  await page.mouse.move(1201, 501);
+  await page.waitForTimeout(800);
+  await page.screenshot({ path: join(shotsDir, name) });
+}
+
 const cli = (m: Machine, ...args: string[]) => {
   const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.home, encoding: 'utf8', timeout: 60_000 });
   expect(run.status, run.stderr).toBe(0);
@@ -181,22 +188,19 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
       await expect(p.locator('[data-run-stop]')).toHaveCount(0);
       await expect(strip(p).locator('.ib-rstop')).toHaveCount(0);
     }
-    await desk.waitForTimeout(400);
-    await desk.screenshot({ path: join(shotsDir, `${shots}-1-working.png`) });
+    await shoot(desk, `${shots}-1-working.png`);
     await phone.screenshot({ path: join(shotsDir, `${shots}-1-working-phone.png`) });
     await desk.locator('[data-run-steps-reel]').click();
     const list = desk.locator('[data-run-steps-pop] [data-run-steps-list] li');
     await expect(list).toHaveCount(3);
     await expect(list.nth(2)).toContainText('Ran bun test berths');
-    await desk.waitForTimeout(300);
-    await desk.screenshot({ path: join(shotsDir, `${shots}-2-steps.png`) });
+    await shoot(desk, `${shots}-2-steps.png`);
     await desk.locator('[data-run-steps-reel]').click();
 
     // It asks in its own terminal: the line says what for, until it is answered there.
     await state(there, true, 'permission');
     for (const p of [desk, phone]) await expect(strip(p).locator('.ib-work-current')).toHaveText('Waiting for your permission in the agent');
-    await desk.waitForTimeout(400);
-    await desk.screenshot({ path: join(shotsDir, `${shots}-3-waiting.png`) });
+    await shoot(desk, `${shots}-3-waiting.png`);
     await phone.screenshot({ path: join(shotsDir, `${shots}-3-waiting-phone.png`) });
     await state(there, true);
     for (const p of [desk, phone]) await expect(strip(p).locator('.ib-work-current')).toHaveText('Running the tests');
@@ -220,11 +224,11 @@ test('the list, while a session opened by hand works', async ({ browser }) => {
   await state(studio, true);
   const desk = await open(browser);
   await desk.goto(studio.url);
-  await expect(desk.getByText('Berths on Studio').first()).toBeVisible({ timeout: 15_000 });
+  // Both threads tell, ask nothing: they wait folded under Quiet.
+  await desk.getByText('Quiet', { exact: true }).first().click();
+  await expect(desk.locator('text=Berths on Studio >> visible=true').first()).toBeVisible({ timeout: 15_000 });
   await desk.waitForTimeout(1_500);
-  await desk.mouse.move(1201, 501);
-  await desk.waitForTimeout(800);
-  await desk.screenshot({ path: join(shotsDir, 'list.png') });
+  await shoot(desk, 'list.png');
   await desk.context().close();
   await state(studio, false);
 });
@@ -244,8 +248,7 @@ test('a session opened by hand that was made a coordinator has the line in its c
     await steps(laptop, tool(`c-${here.name}`, 'Bash', { command: 'bun test berths' }));
     await expect(chat.locator('[data-work-strip] .ib-work-current')).toHaveText('Running the tests');
     await expect(desk.locator('[data-run-stop]')).toHaveCount(0);
-    await desk.waitForTimeout(400);
-    await desk.screenshot({ path: join(shotsDir, `coordinator-in-${here.name.toLowerCase()}.png`) });
+    await shoot(desk, `coordinator-in-${here.name.toLowerCase()}.png`);
     await desk.context().close();
   }
   await state(laptop, false);
