@@ -175,13 +175,13 @@ const watchFrames = (page: Page) => page.evaluate(() => {
   const read = [...pane.querySelectorAll('article.ib-message')].find((a) => a.getBoundingClientRect().bottom > body.top + 80)!;
   const tick = () => {
     const top = (el: Element | null) => Math.round((el?.getBoundingClientRect().top ?? -1) * 10) / 10;
-    w.frames.push({ line: !!pane.querySelector('.ib-pfoot [data-work-strip]'), foot: top(pane.querySelector('.ib-pfoot')), box: top(pane.querySelector('.ib-pfoot .ib-rbox')), read: top(read) });
+    w.frames.push({ line: !!pane.querySelector('.ib-pfoot [data-work-strip]'), typed: !!(pane.querySelector('.ib-pfoot .ib-rbox textarea') as HTMLTextAreaElement | null)?.value, foot: top(pane.querySelector('.ib-pfoot')), box: top(pane.querySelector('.ib-pfoot .ib-rbox')), read: top(read) });
     if (w.watching) requestAnimationFrame(tick);
   };
   tick();
 });
 const framesSeen = (page: Page) => page.evaluate(() => {
-  const w = window as unknown as { frames: { line: boolean; foot: number; box: number; read: number }[]; watching: boolean };
+  const w = window as unknown as { frames: { line: boolean; typed: boolean; foot: number; box: number; read: number }[]; watching: boolean };
   w.watching = false;
   return w.frames;
 });
@@ -300,8 +300,10 @@ test('the line comes and goes over the box and nothing else moves; a press says 
   await expect(lineOf(pane).locator('.ib-work-current')).toHaveText('Run the chat tests', { timeout: 30_000 });
   let frames = await framesSeen(page);
   expect(places(frames, 'line')).toEqual([false, true]);
-  expect(places(frames, 'foot')).toHaveLength(1);
-  expect(places(frames, 'box')).toHaveLength(1);
+  // The box opens while words are in it and closes on Send; from then on the line comes and nothing moves.
+  const resting = frames.filter((frame) => !frame.typed);
+  expect(places(resting, 'foot')).toHaveLength(1);
+  expect(places(resting, 'box')).toHaveLength(1);
   await shoot(page, '2-working');
   await expectNoScrollbar(pane);
 

@@ -6,12 +6,13 @@
  */
 import type { InboxAttachment, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { QuestionShows } from '@plannotator/core/question-block';
-import { useMemo } from 'react';
+import { useCallback, useMemo, useRef, type RefObject } from 'react';
 import { lookIsPicture, lookKindOf, QuestionLooksHost, type QuestionLooksHostValue } from '@plannotator/ui/components/blocks/QuestionLooks';
 import type { FileRef } from '../../fileRefs';
 import { messageAttachmentForLink, projectFileOfLink } from '../../links';
 import { holdVideoStart } from '../../components/videoStart';
 import { prototypeStart } from '../../prototypes';
+import type { MessageBodyProps } from './types';
 
 type LookPlace = { message: Pick<InboxMessageWire, 'attachments' | 'inline_images' | 'base_path'>; projectRoot: string; threadAttachments?: readonly InboxAttachment[] };
 
@@ -42,6 +43,19 @@ export function useLooksHost(
 type OpenFull = (attachment: InboxAttachment, start?: string) => void;
 /** A project file the message only names: the same, read from the project. */
 type OpenNamed = (ref: FileRef) => void;
+
+/** How a card's files open over the whole window, the same functions from draw to draw: an attachment, and a project file where those can be read. */
+export function useFullOpeners(
+  onOpenAttachment: MessageBodyProps['onOpenAttachment'],
+  openFileRef: RefObject<OpenNamed | undefined>,
+  named: boolean,
+): { onOpenFull: OpenFull; onOpenNamed?: OpenNamed } {
+  const openRef = useRef(onOpenAttachment);
+  openRef.current = onOpenAttachment;
+  const onOpenFull = useCallback<OpenFull>((attachment, start) => openRef.current(attachment, start, 'full'), []);
+  const openNamed = useCallback<OpenNamed>((ref) => openFileRef.current?.(ref), [openFileRef]);
+  return { onOpenFull, onOpenNamed: named ? openNamed : undefined };
+}
 
 /** The thread's host: a captured recording opens in the viewer, a file over the window, the rest by the row's own way; and the open row. */
 export function threadLooksHost(openFile: string | null | undefined, place: LookPlace, onOpenInlineImage?: (image: InboxInlineImage) => void, onOpenFull?: OpenFull, onOpenNamed?: OpenNamed): QuestionLooksHostValue {
