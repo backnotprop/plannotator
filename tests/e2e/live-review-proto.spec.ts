@@ -39,7 +39,9 @@ async function tell(project: string, args: Record<string, unknown>): Promise<str
   const text = await res.text();
   expect(res.status, text).toBe(200);
   expect(text, text).not.toContain('"isError":true');
-  return /msg_[0-9A-Z]{26}/.exec(text)![0];
+  // A reply's answer names its thread too: the new message is the other id.
+  const ids = text.match(/msg_[0-9A-Z]{26}/g)!;
+  return ids.find((id) => id !== args.reply_to) ?? ids[0]!;
 }
 
 async function open(browser: Browser, phone = false): Promise<Page> {
