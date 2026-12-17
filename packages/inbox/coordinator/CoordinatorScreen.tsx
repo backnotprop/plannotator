@@ -23,6 +23,7 @@ import { CoordinatorBoundary, CoordinatorHeadPart, CoordinatorFirstPart, Coordin
 import { passedUpOf, usePassedUpStates, type PassedUpItem } from './passedUpItems';
 import { PassedUpAnswersProvider, usePassedUpAnswers } from './passedUpAnswers';
 import { WorkerLinks } from './workerLinks';
+import { sendAlongWith } from '../thread/replyQueue';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
 
@@ -81,6 +82,11 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
   const items = useMemo(() => (coordinator && !away ? passedUpOf(coordinator) : NO_ITEMS), [coordinator, away]);
   const passed = usePassedUpStates(items);
   const answers = usePassedUpAnswers(items);
+  // The chat's own Send carries every card's pick too, each to the agent that asked (passedUpAnswers.ts `sendPicked`).
+  const sendPicked = useRef(answers.sendPicked);
+  sendPicked.current = answers.sendPicked;
+  const chatOn = !!coordinator && !away;
+  useEffect(() => (chatOn ? sendAlongWith(thread.thread_id, () => void sendPicked.current()) : undefined), [chatOn, thread.thread_id]);
   const fileNow = pane.props.file ?? null;
   const refNow = fileNow ? null : (pane.props.namedFile ?? null);
   const fileKey = fileNow ? JSON.stringify(fileNow) : refNow ? `ref:${JSON.stringify(refNow)}` : '';

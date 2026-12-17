@@ -5,7 +5,7 @@
  * Laptop too. Agents speak through the Inbox's own routes. Nothing else is faked but the `claude` one thread launches.
  *
  *  1. Count: only what the coordinator brought up counts, the same on every device and after a reload.
- *  2. Answer and clear: picks outlive a reload and show on the other devices; the chat's one Send delivers each to the
+ *  2. Answer and clear: picks outlive a reload and show on the other devices; a card's Send, or the chat's, delivers each to the
  *     agent that asked; every count clears everywhere with no reload. Answered on Laptop, then from Studio.
  *  3. Answered in the agent's own thread, or by the coordinator: the same clears.
  *  4. An agent's permission prompt: counted and a card in the chat at once, answered there.
@@ -228,7 +228,7 @@ test('1. only what the coordinator brought up counts, the same on each device an
 });
 
 for (const from of ['laptop', 'studio', 'phone'] as const) {
-  test(`2. answered in the coordinator's chat on ${from}: picks outlive a reload, each card's Send reaches its agent, the box's only the coordinator, every count clears everywhere`, async () => {
+  test(`2. answered in the coordinator's chat on ${from}: picks outlive a reload, the chat's Send takes each card's pick to its agent, every count clears everywhere`, async () => {
     const r = await round(['The changelog', 'The signing fix']);
     const [a, b] = r.asked as [Asked, Asked];
     const w = await fresh();
@@ -248,7 +248,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await choice(page, b, 'No, next week').click();
     await page.locator(`article[data-message-article="${r.own.message}"] label[data-question-option]`, { hasText: 'Thursday' }).first().click();
     await expect.poll(async () => (await questionOf(r.own)).state, { timeout: 10_000 }).toBe('picked');
-    // The chat's own pick is in the box's draft. The other two wait for their cards' Sends, so they still count.
+    // The chat's own pick is in the box's draft. The other two wait for a Send, so they still count.
     await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
     await shot(page, `2-${from}-picked`);
     await page.reload();
@@ -278,15 +278,8 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await page.waitForTimeout(1500);
     await shot(page, `2-${from}-after-send`);
     await expect(field).toHaveValue('One more thing.');
-    // The box's Send left both cards as they were; each goes with its own, and the words stay in the box.
-    expect([(await questionOf(a)).state, (await questionOf(b)).state]).toEqual(['picked', 'picked']);
-    for (const one of [a, b]) {
-      const own = card(page, one).locator('[data-co-passed-up-send]');
-      await expect(own).toBeEnabled({ timeout: 15_000 });
-      if (from === 'phone') await own.tap();
-      else await own.click();
-      await expect.poll(async () => (await questionOf(one)).state, { timeout: 15_000 }).toBe('sent');
-    }
+    // The box's Send took both cards' picks too, each to the agent that asked; the words typed meanwhile stay in the box.
+    await expect.poll(async () => [(await questionOf(a)).state, (await questionOf(b)).state], { timeout: 15_000 }).toEqual(['sent', 'sent']);
     await expect(field).toHaveValue('One more thing.');
     expect((await questionOf(a)).answer?.selected).toEqual(['Yes, ship it']);
     expect((await questionOf(b)).answer?.selected).toEqual(['No, next week']);
@@ -365,7 +358,8 @@ test('the chat never slides sideways on a computer, before a passed-up card come
 });
 
 for (const from of ['laptop', 'studio', 'phone'] as const) {
-  test(`one answer has one Send, and words to the coordinator never go with it, on ${from}`, async () => {
+  // The person, 2026-12-16: "if I had answered some of the proxied questions down below, when I hit send, they get sent as well."
+  test(`a card's Send takes its answer alone; the chat's Send takes the words and every card's pick, each to its agent, on ${from}`, async () => {
     const r = await round(['The catalog', 'The digest']);
     const [a, b] = r.asked as [Asked, Asked];
     const w = await fresh();
@@ -398,13 +392,29 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       expect(told[0]).toContain('Yes, ship it');
       expect(told[0]).not.toContain('release notes');
 
-      await send.click();
+      // Enter in the box (a phone's Send: Enter is a new line there): the words to the coordinator, and b's pick to
+      // its own agent, one reply each.
+      const go = () => (from === 'phone' ? send.tap() : field.press('Enter'));
+      await go();
       await expect.poll(async () => (await repliesOf(r.chat)).length, { timeout: 15_000 }).toBe(before + 1);
-      expect((await repliesOf(r.chat)).at(-1)).toContain('Please publish the release notes.');
-      expect((await questionOf(b)).state).toBe('picked');
-      expect(await repliesOf(b.thread)).toEqual([]);
-      await expect(card(page, b).locator('[data-co-passed-up-send]')).toBeEnabled();
-      await expect(picked(page, b, 'No, next week')).toBeChecked();
+      const words = (await repliesOf(r.chat)).at(-1)!;
+      expect(words).toContain('Please publish the release notes.');
+      expect(words).not.toContain('No, next week');
+      await expect.poll(async () => (await questionOf(b)).state, { timeout: 15_000 }).toBe('sent');
+      const toB = await repliesOf(b.thread);
+      expect(toB).toHaveLength(1);
+      expect(toB[0]).toContain('No, next week');
+      expect(toB[0]).not.toContain('release notes');
+      expect(await repliesOf(a.thread)).toHaveLength(1);
+      await expect(card(page, b)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: join(shots, `chat-send-${from}.png`) });
+      // Nothing picked: the chat's Send is the words alone.
+      await field.fill('Thanks.');
+      await send.click();
+      await expect.poll(async () => (await repliesOf(r.chat)).length, { timeout: 15_000 }).toBe(before + 2);
+      expect(await repliesOf(b.thread)).toHaveLength(1);
+      expect(errors).toEqual([]);
     } finally {
       await w.close();
     }
@@ -879,7 +889,11 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await one.scrollIntoViewIfNeeded();
       // The draft's list of comments opens from its count (a phone's foot has none: the thread's opens there).
       if (!phone) {
-        await one.locator('[data-draft-pill-count]').click();
+        // Its comments link: the words "2 comments" on a wide foot, the pill's count on a squeezed one (as the thread's foot).
+        // The chat's box floats over the feed's end: it is pressed where the person sees it, mid-view.
+        const list = one.locator('.ib-comments-link').filter({ visible: true }).first();
+        await list.evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        await list.click();
         await expect(page.locator('.ib-annpop [data-annotation-row]')).toHaveCount(2);
         // The list is over the card, not behind it.
         expect(await page.locator('.ib-annpop').evaluate((list) => {
@@ -893,6 +907,7 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 
       // One Send: one reply, in the agent's thread, with the answer, the note, the picture and both comments.
       await expect(pane(page, r.chat).locator('.ib-pfoot [data-bulk-answers]')).toHaveCount(0);
+      await one.locator('[data-co-passed-up-send]').evaluate((el) => el.scrollIntoView({ block: 'center' }));
       await one.locator('[data-co-passed-up-send]').click();
       await expect.poll(async () => (await questionOf(a)).state, { timeout: 20_000 }).toBe('sent');
       const { thread } = await read<{ thread: { messages: { author: { kind: string }; body: string; attachments?: { kind: string }[] }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
@@ -1006,11 +1021,12 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await expect(all).toHaveCount(fields);
       for (const field of await all.all()) {
         await expect(micOf(field)).toBeVisible();
-        const [box, at] = [(await field.boundingBox())!, (await micOf(field).boundingBox())!];
-        expect(at.x).toBeGreaterThan(box.x + box.width / 2);
-        expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
-        expect(at.y + at.height / 2).toBeGreaterThan(box.y);
-        expect(at.y + at.height / 2).toBeLessThan(box.y + box.height);
+        // Inside its field at the right, once a field just opened has its height.
+        await expect.poll(async () => {
+          const [box, at] = [(await field.boundingBox())!, (await micOf(field).boundingBox())!];
+          const y = at.y + at.height / 2;
+          return at.x > box.x + box.width / 2 && at.x + at.width <= box.x + box.width + 0.5 && y > box.y && y < box.y + box.height;
+        }, { timeout: 5_000 }).toBe(true);
       }
       await within.first().scrollIntoViewIfNeeded();
       await page.waitForTimeout(600);
