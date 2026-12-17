@@ -626,11 +626,9 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox .ib-co-opened-view:hover { text-decoration-color: currentColor; }
 
 /* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
-.pn-inbox [data-co-chat] { --co-feed: 760px; --co-box: 1080px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
+.pn-inbox [data-co-chat] { --co-feed: 760px; --co-bubble: color-mix(in oklch, var(--foreground) 7%, var(--card)); }
 .pn-inbox.dark [data-co-chat], .dark .pn-inbox [data-co-chat] { --co-bubble: color-mix(in oklch, var(--foreground) 11%, var(--card)); }
 .pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
-/* The box and its line are as wide as drawn in "A · Line above", wider than the column of messages. */
-.pn-inbox [data-co-chat] > .ib-pfoot { padding-inline: max(20px, calc((100% - var(--co-box)) / 2)); }
 .pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
 /* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
    above"; this chat only). The feed runs under the foot by the foot's height (`--co-foot`, measured by floatingFoot.ts), with
