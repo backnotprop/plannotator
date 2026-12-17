@@ -2,7 +2,9 @@
  * The thread's count-and-time line, at the top of its messages. A message that arrives can make it a line taller ("1 new
  * since you looked" wraps on a phone), and WebKit has no scroll anchoring: a reader further down saw the whole thread
  * move 20 px down as the message came in. When the line is above the view and changes height, what is in the view is
- * put back where it was before the frame is painted. A browser that anchored it already finds nothing to move.
+ * put back where it was before the frame is painted. A browser that anchored it already finds nothing to move. Not
+ * while a place is held (threadPlace.ts `holdPlace`, which turns the view's anchoring off): it puts the view back itself,
+ * and a scroll it did not make would end it.
  */
 import { Component, createRef, type ReactNode, type RefObject } from 'react';
 
@@ -14,7 +16,7 @@ export class ThreadMetaLine extends Component<{ body: RefObject<HTMLElement | nu
   getSnapshotBeforeUpdate(): Held {
     const body = this.props.body.current;
     const line = this.line.current;
-    if (!body || !line) return null;
+    if (!body || !line || body.style.overflowAnchor === 'none') return null;
     const view = body.getBoundingClientRect();
     if (view.height === 0 || line.getBoundingClientRect().bottom > view.top) return null;
     let el = document.elementFromPoint?.(view.left + view.width / 2, view.top + view.height / 3) as HTMLElement | null;
