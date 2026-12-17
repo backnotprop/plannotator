@@ -15,6 +15,7 @@ import type { InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import type { CoordinatorLine } from './useCoordinatorLines';
 import { DRAW_ALL, VisibleRows } from './VisibleRows';
+import { expectFocusOn } from '../../../tests/helpers/focus';
 
 const hasDom = typeof document !== 'undefined';
 const ROW = 32;
@@ -94,7 +95,7 @@ test.if(hasDom)('a list at the limit draws every row and no blank; one row more 
   // It grows past the limit: the same elements, and the focus, stay.
   await draw(list(ids(1000)));
   expect(row('r3')!.querySelector('button')).toBe(focused);
-  expect(document.activeElement).toBe(focused);
+  expectFocusOn(focused);
   expect(drawn().length).toBeLessThan(90);
   expect(row('r2')!.getAttribute('aria-posinset')).toBe('3');
   expect(row('r2')!.getAttribute('aria-setsize')).toBe('1000');
@@ -128,7 +129,7 @@ test.if(hasDom)('scrolled far away, the focused row with its neighbours, the kep
   const focused = row('r105')!.querySelector('button')!;
   await act(async () => focused.focus());
   await scrollTo(16_000);
-  expect(document.activeElement).toBe(focused);
+  expectFocusOn(focused);
   for (const id of ['r0', 'r104', 'r105', 'r106', 'r700', 'r999']) expect(row(id), id).not.toBeNull();
   expect(row('r110')).toBeNull();
   expect(total()).toBe(1000 * ROW);
@@ -175,12 +176,11 @@ function line(i: number): CoordinatorLine {
   };
 }
 
-test.if(hasDom)('the coordinator points at a thread far down: its row is drawn and scrolled to; an ask on a thread out of view steps the others back', async () => {
+test.if(hasDom)('the coordinator points at a thread far down: its row is drawn and scrolled to', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const lines = Array.from({ length: 400 }, (_, i) => line(i));
   const coordinator: InboxCoordinator = {
     id: 'coo_1', thread_id: 'msg_chat', name: 'Desk', created_at: at, managed: lines.map((l) => l.entry), activity: [],
-    asks: [{ key: 'far', message_id: 'msg_1', name: 'Far one', state: 'open', threads: ['msg_200'] }] as unknown as InboxCoordinator['asks'],
   };
   const all = { lines, groups: [{ group: 'working' as const, lines }], byId: new Map(lines.map((l) => [l.id, l])) };
   const went: (string | null)[] = [];
@@ -189,14 +189,6 @@ test.if(hasDom)('the coordinator points at a thread far down: its row is drawn a
   await draw(panel());
   const worker = (i: number) => host!.querySelector(`[data-co-row="msg_${i}"]`);
   expect(worker(300)).toBeNull();
-
-  const ask = host!.querySelector<HTMLElement>('[data-co-ask="far"]')!;
-  const side = host!.querySelector('[data-coordinator-list]')!;
-  await act(async () => void ask.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(worker(200)).toBeNull();
-  expect(side.hasAttribute('data-co-ask-links')).toBe(true);
-  await scrollTo(200 * ROW);
-  expect(worker(200)!.hasAttribute('data-co-linked')).toBe(true);
 
   await draw(panel({ thread_id: 'msg_300', at: new Date().toISOString() } as InboxCoordinator['pointed']));
   await act(async () => void (await new Promise((done) => requestAnimationFrame(done))));

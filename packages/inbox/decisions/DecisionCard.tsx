@@ -10,15 +10,14 @@
  *
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
-import type { InboxAttachment, InboxDecision, InboxInlineImage, InboxMessageWire, InboxProjectRepo } from '@plannotator/core/inbox-types';
+import type { InboxAttachment, InboxDecision, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
-import { agentName, formatCount, shortTime } from '../format';
-import { HostMark, Icon } from '../icons';
-import { inboxUrl, machineOf } from '../inboxUrl';
-import { Tip } from '../components/Tip';
+import { agentName } from '../format';
+import { Icon } from '../icons';
 import { ContextMarkdown } from '../components/ContextMarkdown';
 import { useRefRepo } from '../links';
 import { useMentionLink } from '../mentionLinks';
@@ -28,6 +27,7 @@ import { answerWords } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
 import { DontAskCards } from '../components/DontAsk';
 import { QuestionPictures } from '../commentPictures';
+import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
 
 /**
@@ -39,19 +39,6 @@ export function sentence(text: string | null | undefined): string | null {
   const trimmed = text?.trim();
   if (!trimmed) return null;
   return /^[a-z]+[,;:.!?]?(?:\s|$)/.test(trimmed) ? trimmed.charAt(0).toUpperCase() + trimmed.slice(1) : trimmed;
-}
-
-/** A picture the dialog's viewer shows. */
-export interface CardPicture {
-  name: string;
-  src: string;
-  /** The picture's own alt text, where its name is something else (a picture choice is named by its choice). */
-  alt?: string;
-}
-
-/** Where an attached file's picture loads from. */
-export function attachmentPictureUrl(attachmentId: string): string {
-  return inboxUrl(`/attachments/${encodeURIComponent(attachmentId)}/image`, undefined, machineOf(attachmentId));
 }
 
 /** The context without the `Stopped:` and `Holds up:` lines (drawn as their own lines under the prompt). */
@@ -93,16 +80,16 @@ export interface DecisionCardProps {
   reason?: string;
   /** The person typed the reason. */
   onReason?: (text: string) => void;
-  /** "Open the thread", or an attached file that is not a picture: decision mode tucks into its pill meanwhile. */
-  onOpenThread: (fileId?: string) => void;
+  /** An attached file opens beside the thread while Decide is tucked away. */
+  onOpenThread: (fileId: string) => void;
   /** The line "51 files in this message": the thread opens on the message itself, the dialog in its pill. */
   onOpenMessage: () => void;
   /** A file the message names, opened beside the thread as from the thread's card. */
   onOpenFileRef: (ref: FileRef) => void;
   /** A picture opens in the dialog's viewer. */
-  onImage: (pictures: CardPicture[], index: number) => void;
+  onImage: (pictures: LightboxPicture[], index: number) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
-  onOptionSet: (key: string, image: InboxInlineImage, choice: number) => void;
+  onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
   onTryPrototype: (key: string) => void;
   /** Escape walked out of a field the card opened: report it so the dialog does not close too. */
@@ -111,6 +98,8 @@ export interface DecisionCardProps {
   sent?: boolean;
   /** Its group's reply is on its way: drawn read only until it lands (a pick would race the Send). */
   sending?: boolean;
+  /** In the Inbox queue the action stays visible until the person presses Send. */
+  staged?: InboxQuestion['action_result'];
 }
 
 export function DecisionCard(props: DecisionCardProps) {
@@ -188,7 +177,6 @@ export function DecisionCard(props: DecisionCardProps) {
 
   const author = decision.message.author;
   const name = agentName(author);
-  const badge = q.stopped !== null ? <span className="ib-badge ib-b-stop">Stopped</span> : q.holds_up.length > 0 ? <span className="ib-badge ib-b-hold">Holds up {formatCount(q.holds_up.length)}</span> : null;
   // The message's other files: one quiet line, never a chip (cardFiles.ts); none, no line.
   const filesLine = cardFilesLine(decisionCardFiles(decision, { root: props.body?.projectRoot, base: props.body?.message.base_path }).length);
 
@@ -209,19 +197,6 @@ export function DecisionCard(props: DecisionCardProps) {
       {/* On a phone the viewer is drawn above the card: first in the page too, so Tab goes as the eye does. */}
       {stacked && lookPane}
       <div className="ib-dm-main">
-        {/* Who and where. */}
-        <div className="ib-dm-who">
-          <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
-          <b>{name}</b>
-          <span>· {decision.thread.project.name}</span>
-          {decision.thread.subject && (
-            <Tip content={decision.thread.subject} cut>
-              <span className="ib-dm-subj">· {decision.thread.subject}</span>
-            </Tip>
-          )}
-          <span>· {shortTime(decision.message.created_at)}</span>
-          {badge}
-        </div>
         {kind !== 'action' ? (
           <>
             {decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>}
@@ -299,17 +274,13 @@ export function DecisionCard(props: DecisionCardProps) {
         )}
         {/* No chip for the message's other files (the owner, 2026-12-01, "One quiet line"): what the question draws in
             place stays in the question card, the rest is one line that opens the thread on the message. */}
-        <div className="ib-dm-refs">
-          <button type="button" className="ib-dm-open" data-decision-open-thread="" onClick={() => props.onOpenThread()}>
-            <Icon name="comment" size={15} />
-            Open the thread
-          </button>
-          {filesLine && props.body && (
+        {filesLine && props.body && (
+          <div className="ib-dm-refs">
             <button type="button" className="ib-dm-files" data-decision-files="" onClick={props.onOpenMessage}>
               {filesLine}
             </button>
-          )}
-        </div>
+          </div>
+        )}
 
         {kind === 'action' && locked && (
           <p className="ib-dm-sentline" data-decision-sent={props.sending && !props.sent ? undefined : ''} data-decision-sending={props.sending && !props.sent ? '' : undefined}>
@@ -335,6 +306,12 @@ export function DecisionCard(props: DecisionCardProps) {
                     Copy
                   </button>
                 </div>
+              )}
+              {props.staged && (
+                <p className="ib-dm-sentline" role="status">
+                  <b>Draft</b> {props.staged.outcome === 'cant' ? "Can't do it" : props.staged.outcome === 'skip' ? 'Skipped' : 'Done'}
+                  {props.staged.note && <span>{props.staged.note}</span>}
+                </p>
               )}
               <div className="ib-dm-actbtns">
                 <button type="button" className="ib-btn ib-pri" data-decision-done="" onClick={() => props.onAction({ outcome: 'done' })}>

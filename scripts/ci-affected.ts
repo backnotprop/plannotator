@@ -38,7 +38,10 @@
  * lane); `all`, or a subset over LIGHT_MAX_LANES lanes, becomes `smoke`: that
  * lane, every test file the PR changes or adds, and its nearest other tests
  * (ownTests): all that import a changed file (LIGHT_DIRECT_LANES), the rest
- * in at most LIGHT_OWN_LANES more (lightPlan). When the picker
+ * in at most LIGHT_OWN_LANES more (lightPlan). A change to the Inbox window's
+ * code (WINDOW_PATHS, or a packages/ui file the window imports) also runs the
+ * window tests (windowTests: the DOM tests that mount the App, the thread pane
+ * or a real Inbox) in DOM lanes of their own size. When the picker
  * cannot tell what changed, a light run runs every lane. CI_AFFECTED=off and a
  * PR's `ci:full` label run every lane (lightRun). A heavy run (CI_TIER=heavy: heavy.yml's call, a manual run) is
  * `all` without planning.
@@ -334,8 +337,9 @@ export const GATE_JOB: Record<string, string> = { 'test.yml': 'plan', 'browser-s
 /**
  * How every job of every workflow is decided on a PR. scripts/ci-affected-map.test.ts
  * fails on a job missing here, and checks each kind against the workflow:
- *  - `always`: every PR (the picker's own jobs, Gitleaks);
- *  - `code`: every PR but a docs-only or a website-only one (test.yml checks);
+ *  - `always`: every PR (the picker's own jobs, which read whether it is a draft);
+ *  - `ready`: every PR that is not a draft (Gitleaks);
+ *  - `code`: every ready PR but a docs-only or a website-only one (test.yml checks);
  *  - `heavy`: the heavy run only, never a PR or a push (test.yml's heavy jobs);
  *  - `site`: a website-only PR or push, and the heavy run (test.yml site);
  *  - `lanes`: the plan's lane list (test.yml unit, dom);
@@ -351,7 +355,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
     'opencode-v2': 'heavy', 'claude-code-mod': 'heavy', 'guides-show': 'heavy', 'portal-budget': 'heavy',
   },
   'browser-smoke.yml': { gate: 'always', smoke: 'gate:smoke' },
-  'security.yml': { changes: 'always', gitleaks: 'always', semgrep: 'gate:semgrep', trivy: 'gate:trivy', zizmor: 'gate:zizmor' },
+  'security.yml': { changes: 'always', gitleaks: 'ready', semgrep: 'gate:semgrep', trivy: 'gate:trivy', zizmor: 'gate:zizmor' },
   'windows.yml': {
     gate: 'always', 'uninstall-windows': 'gate:uninstall', 'qwen-installers-windows': 'gate:qwen', 'diagram-engine-windows': 'gate:diagram_engine',
     'claude-code-mod-windows': 'gate:claude_code_mod', 'pi-extension-ai-runtime-windows': 'gate:pi_runtime',
@@ -365,13 +369,13 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'inbox-pi.yml': { 'inbox-pi': 'no-pr' },
   'inbox-claude-code.yml': { 'inbox-claude-code': 'no-pr' },
   'inbox-login-session.yml': { build: 'no-pr', 'login-session-macos': 'no-pr' },
-  'relay.yml': { relay: 'no-pr' },
   'mobile-contract.yml': { contract: 'paths' },
   'e2e-slice.yml': { plan: 'no-pr', slice: 'no-pr' },
-  'inbox-e2e.yml': { build: 'no-pr', plan: 'no-pr', 'inbox-window-e2e': 'no-pr', blame: 'no-pr' },
+  'inbox-e2e.yml': { build: 'no-pr', plan: 'no-pr', 'inbox-window-e2e': 'no-pr' },
+  'e2e-blame.yml': { blame: 'no-pr' },
   'heavy.yml': {
-    head: 'no-pr', pick: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
-    'inbox-claude-code': 'no-pr', relay: 'no-pr', 'inbox-login-session': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',
+    head: 'no-pr', pick: 'no-pr', apps: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
+    'inbox-claude-code': 'no-pr', 'inbox-login-session': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',
   },
   'dast.yml': { 'passive-baseline': 'no-pr' },
   'deploy.yml': { 'detect-changes': 'no-pr', 'site-lane': 'no-pr', 'deploy-marketing': 'no-pr', 'deploy-portal': 'no-pr', 'deploy-paste': 'no-pr', 'deploy-waitlist': 'no-pr' },
@@ -1395,7 +1399,47 @@ export const heavyOnlyOff = (gates: Decision[]): Decision[] => gates.map((d) => 
  */
 export const DIRECT_OWN = new Set<Own['why']>(['same name', 'same folder', 'importer']);
 
-export function lightPlan(plan: Plan, fixed: string[], own: Own[] = []): Plan {
+/**
+ * The Inbox window and the code it talks to. A light run of a change to a
+ * source file here (not a test) also runs the window tests (windowTests): they
+ * mount the whole App, start an Inbox or render the thread pane, so they reach
+ * Thread.tsx, api.ts and data/actions/* only through App, or by a faked URL,
+ * never as direct importers. #5117 (Skip), #5242 (the first read's address)
+ * and #5174 passed their PR checks and broke these tests on main. The
+ * packages/ui files the window's code imports (WINDOW_ENTRY's import closure)
+ * count too; in 150 merges to 2026-12-15 they added 3 PRs to the 108 the
+ * paths below already caught.
+ */
+export const WINDOW_PATHS = ['packages/inbox/**', 'packages/server/inbox*.ts', 'packages/shared/inbox/**', 'packages/core/inbox-*.ts', 'packages/core/question-block.ts'];
+export const WINDOW_ENTRY = 'packages/inbox/App.tsx';
+/** A DOM-list test that imports one of these is a window test: the App, the thread pane, or the helper that starts an Inbox. */
+export const WINDOW_TEST_ROOTS = [WINDOW_ENTRY, 'packages/inbox/components/Thread.tsx', 'tests/helpers/inbox-dom-server.ts'];
+/**
+ * DOM files per lane on a light run with the window tests. Measured on three
+ * heavy runs to 2026-12-15: 200 window tests, 27 min on one runner (8 s a
+ * file); Bun's --shard deals files out by name, not time, so at 40 a lane
+ * (6 lanes) the slowest holds about 7.5 min of tests, plus 2 of setup. The
+ * lanes may pass DOM_SHARDS, up to LIGHT_DIRECT_LANES: a lane runs its share
+ * of the planned files (ci-test-lane.ts affectedRuns).
+ */
+export const WINDOW_FILES_PER_LANE = 40;
+
+export type WindowTests = { trigger: string; tests: string[] };
+
+/** The window tests a change needs on a light run, with the changed file that asks for them; null when it touches none of the window's code. */
+export function windowTests(g: Graph, changes: Change[], tests: string[]): WindowTests | null {
+  let ui: Set<string> | null = null;
+  const trigger = changes.map((c) => c.path).find((f) => {
+    if (!CODE_RE.test(f) || TEST_RE.test(f) || f.includes('/testing/')) return false;
+    if (WINDOW_PATHS.some((p) => match(p, f))) return true;
+    return f.startsWith('packages/ui/') && (ui ??= closureOf(g, [WINDOW_ENTRY])).has(f);
+  });
+  if (!trigger) return null;
+  const list = new Set(domList());
+  return { trigger, tests: tests.filter((t) => list.has(t) && WINDOW_TEST_ROOTS.some((r) => g.graph[t]?.imports.includes(r))) };
+}
+
+export function lightPlan(plan: Plan, fixed: string[], own: Own[] = [], window: WindowTests | null = null): Plan {
   const p = { ...plan, gates: heavyOnlyOff(plan.gates) };
   if (p.mode === 'docs' || p.mode === 'site') return p;
   const browser = browserNote(p.changed);
@@ -1416,6 +1460,18 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = []): Plan {
       dom: domLanes ? { lanes: lanesOf('dom', domLanes), files: uniq([...domFiles, ...fixedDom]), shards: domLanes } : { lanes: [], files: [], shards: 0 },
     };
   };
+  // The window tests (windowTests) join the DOM lanes, a lane per WINDOW_FILES_PER_LANE, outside LIGHT_MAX_LANES.
+  const withWindow = (q: Plan): Plan => {
+    if (!window?.tests.length) return q;
+    const files = uniq([...q.dom.files, ...window.tests, ...fixedDom]);
+    const n = Math.min(LIGHT_DIRECT_LANES, Math.max(q.dom.shards, Math.ceil(files.length / WINDOW_FILES_PER_LANE)));
+    return {
+      ...q,
+      notes: [...q.notes, `${window.trigger} is Inbox window code: its ${window.tests.length} window tests run in ${n} DOM lanes`],
+      dom: { lanes: lanesOf('dom', n), files, shards: n },
+      ...(q.own ? { own: { ...q.own, left: q.own.left.filter((o) => !files.includes(o.path)) } } : {}),
+    };
+  };
 
   if (p.mode === 'subset') {
     // A tree-scanning test in a heavy lane would start that lane on every change: it waits for the heavy run.
@@ -1428,7 +1484,7 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = []): Plan {
     const domLanes = Math.min(DOM_SHARDS, Math.ceil(dom.length / DOM_FILES_PER_LANE));
     const heavyLanes = new Set(heavy.map((f) => heavyLane(f))).size;
     const lanes = unitLanes(extraUnit) + heavyLanes + domLanes;
-    if (lanes <= LIGHT_MAX_LANES) return { ...p, ...shape(unit, extraUnit, heavy, dom, domLanes) };
+    if (lanes <= LIGHT_MAX_LANES) return withWindow({ ...p, ...shape(unit, extraUnit, heavy, dom, domLanes) });
     p.reasons = [`the affected tests need ${lanes} lanes, over the light limit of ${LIGHT_MAX_LANES}`, ...p.reasons];
   }
 
@@ -1504,7 +1560,7 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = []): Plan {
   // The test files that reach the change: all of them when the plan said `all` (a manifest, a workflow...).
   const affected = p.mode === 'all' ? p.tests.length : p.tests.filter((t) => t.why === 'changed' || t.why === 'reached').length;
   const why = p.mode === 'all' ? p.reasons[0] ?? 'the plan says all' : p.reasons[0]!;
-  return {
+  return withWindow({
     ...p,
     mode: 'smoke',
     reasons: [why, ...p.reasons.filter((r) => r !== why)],
@@ -1516,7 +1572,7 @@ export function lightPlan(plan: Plan, fixed: string[], own: Own[] = []): Plan {
     ],
     own: { run: ran, left },
     ...shape(run.unit, extraUnit, run.heavy, run.dom, domLanes),
-  };
+  });
 }
 
 /** The line a light run gets when none of the tests that reach its change ran. */
@@ -1693,7 +1749,7 @@ async function ciPlan() {
     try {
       g ??= buildGraph();
       const tests = testFiles(g);
-      p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests));
+      p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests), windowTests(g, changes, tests));
     } catch (e) {
       const all = allPlan(`the light plan failed: ${(e as Error).message.split('\n')[0]}`);
       p = { ...all, gates: heavyOnlyOff(all.gates), notes: ['the tree-wide lane or the PR\'s own tests could not be worked out, so every lane of Test runs (more testing, not less)'] };
@@ -1765,7 +1821,7 @@ function localPrint(args: string[]) {
   // --light: what a light CI run (a PR, a push to main) runs of that plan.
   if (args.includes('--light')) {
     const tests = testFiles(g);
-    p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests));
+    p = lightPlan(p, lightFixed(lightSmoke(), scannerTests(g, tests)), ownTests(g, changes, tests, p.tests), windowTests(g, changes, tests));
   }
   // Browser smoke and Windows run only in the heavy run: a light run never starts them, whatever their gates would say.
   const heavyOnly = (ds: Decision[]) => (args.includes('--light') ? ds.map((d) => ({ ...d, run: false, why: 'the heavy run only (heavy.yml)' })) : ds);

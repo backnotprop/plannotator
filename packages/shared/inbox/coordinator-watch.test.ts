@@ -1,58 +1,24 @@
 /**
- * The watch's words (coordinator-watch-words.ts): each line in the plan's form (WORDS-DRAFT v1 §3a, §3b, v2 §3c, §5),
- * third-party text quoted, and the bounds. What regresses if one fails: a note that tells a coordinator "finished" for a
- * turn that ended, a digest whose head line no longer picks its notice, a recap whose counts leave a thread out, a
+ * The watch's words (coordinator-watch-words.ts): each line in the plan's form (WORDS-DRAFT v2 §3c, §5; a batch's: coordinator-batch.test.ts),
+ * third-party text quoted, and the bounds. What regresses if one fails: a reminder that no longer
+ * picks its notice, a recap whose counts leave a thread out, a
  * duration the commands misread.
  */
-import { describe, expect, test } from "bun:test";
+import { expect, test } from "bun:test";
 import {
-  COORDINATOR_DIGEST_NOTICE,
   COORDINATOR_MADE_NOTE,
   COORDINATOR_REMINDER_NOTICE,
-  COORDINATOR_WATCH_NOTE_LINES,
   COORDINATOR_WATCH_NOTICE,
-  coordinatorDigest,
   coordinatorDuration,
   coordinatorDurationWords,
   coordinatorRecap,
   coordinatorReminderLine,
-  coordinatorWatchLine,
-  coordinatorWatchNote,
   coordinatorWatchNoticeOf,
 } from "./coordinator-watch-words";
-import { coordinatorDigestChange, coordinatorWatchHash } from "./coordinator-watch";
 import { coordinatorWakeOf } from "./coordinator-words";
 import { INBOX_MOVED_WAKE_INSTRUCTION, inboxWakeText } from "./connection";
 
 const quill = { id: "msg_01QUILL", name: "Fix broken links in the guides", agent: "Claude Code", project: "quill-docs", steps: { done: 4, total: 5 } };
-
-describe("the change note", () => {
-  test("each kind in the plan's form; finished says what says so", () => {
-    expect(coordinatorWatchLine(quill, { kind: "finished", said: "PR #212 merged" })).toBe('Finished: "Fix broken links in the guides" (Claude Code in quill-docs, msg_01QUILL). PR #212 merged.');
-    expect(coordinatorWatchLine(quill, { kind: "stale" })).toBe('Not moving: "Fix broken links in the guides" (Claude Code in quill-docs, msg_01QUILL). Nothing new for 3 h, steps 4/5.');
-    expect(coordinatorWatchLine({ ...quill, project: 'x" (y)' }, { kind: "failed", why: 'codex said "no"\nretry' })).toBe('Failed: "Fix broken links in the guides" (Claude Code in x y, msg_01QUILL). "codex said \\"no\\" retry"');
-  });
-
-  test("past its lines, one overflow line; the closing line last", () => {
-    const body = coordinatorWatchNote(Array.from({ length: COORDINATOR_WATCH_NOTE_LINES + 3 }, (_, i) => `line ${i}`));
-    expect(body.split("\n")).toHaveLength(COORDINATOR_WATCH_NOTE_LINES + 3);
-    expect(body).toContain("And 3 more: plannotator inbox coordinator list");
-    expect(body.endsWith("· help: plannotator inbox coordinator --help]")).toBe(true);
-    expect(coordinatorWatchNoticeOf(body)).toBe(COORDINATOR_WATCH_NOTICE);
-  });
-});
-
-test("a digest: its head line picks its notice; changed threads first; nothing changed says so; 'not seen' only counts what moved since the person was here", () => {
-  const base = { state: "working", pr: null, question: null, last_word: "20 min", line: null, wonder: null };
-  const threads = [{ ...base, thread: { ...quill, id: "msg_A" }, changed: null }, { ...base, thread: quill, state: "merged", pr: "#212 merged", changed: "finished", line: { text: "PR open", age: "3 h" } }];
-  const body = coordinatorDigest({ since: "09:15", last_here: "15 h", unseen: 1, threads });
-  const [head, first, second] = body.split("\n");
-  expect(head).toBe("2 open threads, 1 changed since 09:15. The person was last here 15 h ago and has not seen 1 of the changes.");
-  expect(first).toBe('msg_01QUILL "Fix broken links in the guides": merged, Claude Code in quill-docs, steps 4/5, PR #212 merged, last word 20 min ago. Your line, 3 h old: "PR open". Changed: finished.');
-  expect(second).toEndWith("Changed: nothing.");
-  expect(coordinatorWatchNoticeOf(body)).toBe(COORDINATOR_DIGEST_NOTICE);
-  expect(coordinatorDigest({ since: "09:15", last_here: "5 min", unseen: 0, threads }).split("\n")[0]).toBe("2 open threads, 1 changed since 09:15. The person was last here 5 min ago.");
-});
 
 test("a reminder's line, and its notice; its time in the local form --at was typed in; one on a thread no longer held says it was dropped", () => {
   const line = coordinatorReminderLine({ id: "rem_7k2", note: "tell Charlie the links fix is out", hit: { thread: quill, detail: "had #212 merged" }, at: null });
@@ -89,14 +55,8 @@ test("the note that the chat was just made a coordinator wakes it as the Inbox's
     "",
     "[thread msg_01CHAT]",
   ]);
-  // A change note still takes its own line.
-  expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, "Failed: x", "Codex")!.notice).toBe(COORDINATOR_WATCH_NOTICE);
-});
-
-test("a digest names a state change as the old and the new state, never a vague 'state changed'", () => {
-  const read = { state: "unknown" as const, key: "", change: null, person: null, fields: ["unknown", "", "", "", ""], fingerprint: "unknown\u001f\u001f\u001f\u001f" };
-  const told = { state: "stopped", at: "2026-12-04T09:00:00Z", key: coordinatorWatchHash("stop@"), seen: `stopped\u001f${coordinatorWatchHash("stop@")}\u001f\u001f\u001f` };
-  expect(coordinatorDigestChange(read, told)).toBe("stopped → state not known");
+  // A batch still takes its own line.
+  expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, "Batch since 09:00: x", "Codex")!.notice).toBe(COORDINATOR_WATCH_NOTICE);
 });
 
 test("durations as the commands take and print them", () => {

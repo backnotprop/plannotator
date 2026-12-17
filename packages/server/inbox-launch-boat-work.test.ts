@@ -3,14 +3,17 @@
  * run, in a folder per machine); its file URLs are that folder. What these guard: the folder there is the folder here,
  * what the agent did comes into the person's folder as if it had worked there, and no line anybody wrote is ever lost.
  */
-import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, expect, test, setDefaultTimeout } from "bun:test";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fakeBoat, FAKE_BOAT_KEY } from "../../tests/helpers/fake-boat";
 import { boatAccount, boatMachine, type BoatMachine } from "./inbox-boat-machine";
 import type { BoatPlace } from "./inbox-launch-boat";
-import { createLaunchBoatWork, remoteThere } from "./inbox-launch-boat-work";
+import { createBoatLanding, createLaunchBoatWork, remoteThere } from "./inbox-launch-boat-work";
+
+// Real git and real processes, many of them, on a busy runner.
+setDefaultTimeout(30_000);
 
 const cleanup: (() => void | Promise<void>)[] = [];
 afterEach(async () => {
@@ -93,14 +96,16 @@ async function world() {
       },
     };
   };
-  const work = createLaunchBoatWork({ machine });
+  const came: number[] = [];
+  const work = createLaunchBoatWork({ machine, landing: createBoatLanding({ came: (_launch, commits) => void came.push(commits) }) });
   const requests = () => boat.calls.length + files.put + files.get;
   let n = 0;
   const place = async (here: string): Promise<BoatPlace & { onBoat: (script: string) => string }> => {
-    const id = await account.make(`m${++n}`);
+    const me = ++n;
+    const id = await account.make(`m${me}`);
     const home = realpathSync(boat.machines.get(id)!.home);
     const there = `${home}/project`;
-    const launchId = `lnc_${n}`;
+    const launchId = `lnc_${me}`;
     return {
       launchId,
       machine: id,
@@ -111,7 +116,7 @@ async function world() {
       onBoat: (script: string) => sh(there, script, { HOME: home }),
     };
   };
-  return { boat, work, place, requests, files, loseNext: () => void (loseNext = true) };
+  return { boat, work, came, place, requests, files, loseNext: () => void (loseNext = true) };
 }
 
 /** A repository with history, every kind of uncommitted change, an exec file, a symlink, odd names and ignored files. */
@@ -292,6 +297,8 @@ test("the person committed meanwhile: the agent's commits go on top of theirs; t
   sh(here, "perl -pi -e 's/^19$/nineteen by person/' n.txt && git commit -qam 'person: nineteen'");
   await w.work.bring(p);
   expect(sh(here, "git log --format=%s")).toBe("agent: b\nagent: two\nperson: nineteen\nbase");
+  // Counted as the agent's, for who looks it up: not the person's own between them.
+  expect(w.came).toEqual([2]);
   expect(readFileSync(join(here, "n.txt"), "utf8")).toContain("two by agent");
   expect(readFileSync(join(here, "n.txt"), "utf8")).toContain("nineteen by person");
   expect(sh(here, "git status --porcelain")).toBe("");
@@ -448,7 +455,8 @@ test("a dropped answer and an Inbox stopped in the middle: the folder is as it w
   // The bring stops after the files came in but before the commit landed (git's index is locked here).
   p.onBoat("printf 'c\\n' > c.txt && git add c.txt && git commit -qm 'agent: c' && printf 'u\\n' > u.txt");
   writeFileSync(join(here, ".git/index.lock"), "");
-  await expect(w.work.bring(p)).rejects.toThrow();
+  await w.work.bring(p);
+  expect(w.work.landing!.waiting(p)).toBe(1);
   expect(sh(here, "git log --format=%s -1")).toBe("two");
   rmSync(join(here, ".git/index.lock"));
   await w.work.bring(p);
@@ -737,3 +745,63 @@ for (let seed = 1; seed <= Number(process.env.BOAT_WORK_SEEDS ?? 4); seed++) tes
     if (sh(here, "git rev-parse HEAD") !== p.onBoat("git rev-parse HEAD")) bad("heads differ after send");
   }
 }, 120_000);
+
+test("many agents on one folder: one read for all who wait, none lost, and what is kept for them goes with the last", async () => {
+  const w = await world();
+  const here = project();
+  const agents = await Promise.all(Array.from({ length: 8 }, () => w.place(here)));
+  // Beside each other, as the Inbox's launches are.
+  const launches = temp("launches");
+  for (const [i, p] of agents.entries()) p.dir = join(launches, `l${i}`), mkdirSync(p.dir);
+  await Promise.all(agents.map((p) => w.work.send(p)));
+  for (let round = 0; round < 2; round++) {
+    // Each its own file and commit, all one shared file, the person too, all coming back at once.
+    agents.forEach((p, i) => p.onBoat(`printf 'r${round} a${i}\\n' > own-${i}.txt && git add own-${i}.txt && git commit -qm 'r${round} a${i}' && printf 'r${round} a${i}\\n' > shared.txt`));
+    writeFileSync(join(here, "person.txt"), `person ${round}\n`);
+    const coming = agents.map((p) => w.work.bring(p));
+    writeFileSync(join(here, "person-late.txt"), `late ${round}\n`);
+    await Promise.all(coming);
+    expect(readFileSync(join(here, "person.txt"), "utf8")).toBe(`person ${round}\n`);
+    expect(readFileSync(join(here, "person-late.txt"), "utf8")).toBe(`late ${round}\n`);
+    const log = sh(here, "git log --format=%s -40");
+    agents.forEach((_, i) => {
+      expect(readFileSync(join(here, `own-${i}.txt`), "utf8")).toBe(`r${round} a${i}\n`);
+      expect(log).toContain(`r${round} a${i}`);
+    });
+    // One version of the shared file is there, every other one kept.
+    const blobs = sh(here, "git rev-list --objects --all HEAD");
+    const there = readFileSync(join(here, "shared.txt"), "utf8");
+    agents.forEach((_, i) => {
+      const body = `r${round} a${i}\n`;
+      if (there === body) return;
+      const id = Bun.spawnSync(["git", "hash-object", "--stdin"], { stdin: new TextEncoder().encode(body) }).stdout.toString().trim();
+      expect(blobs).toContain(id);
+    });
+    await Promise.all(agents.map((p) => w.work.send(p)));
+    const mine = JSON.stringify(listing(here, (path) => /^(\.env|node_modules|debug\.log)/.test(path)));
+    for (const p of agents) expect(JSON.stringify(listing(p.there))).toBe(mine);
+  }
+  for (const p of agents.slice(1)) await w.work.landing!.finish(p);
+  agents[0]!.onBoat("printf 'last\\n' > last.txt");
+  await w.work.bring(agents[0]!);
+  expect(readFileSync(join(here, "last.txt"), "utf8")).toBe("last\n");
+  await w.work.landing!.finish(agents[0]!);
+  expect(readdirSync(join(launches, "boat-folders"))).toEqual([]);
+}, 120_000);
+
+test("a change within the second of the last commit, to a file that stays as long, still goes and comes", async () => {
+  const w = await world();
+  for (let tries = 0; ; tries++) {
+    const here = temp("second");
+    // From the start of a second, so the commit and the change fall in it.
+    await Bun.sleep(1_005 - (Date.now() % 1_000));
+    const second = Math.floor(Date.now() / 1000);
+    sh(here, "git init -q -b main && printf 'aaaa\\n' > a.txt && git add a.txt && git commit -qm base && printf 'bbbb\\n' > a.txt");
+    const p = await w.place(here);
+    if (Math.floor(statSync(join(here, "a.txt")).mtimeMs / 1000) !== second && tries < 5) continue;
+    await Bun.sleep(1_100);
+    await w.work.send(p);
+    expect(readFileSync(join(p.there, "a.txt"), "utf8")).toBe("bbbb\n");
+    return;
+  }
+}, 30_000);

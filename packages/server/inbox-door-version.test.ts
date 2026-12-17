@@ -32,8 +32,9 @@ function door(answer: (path: string) => Response = () => Response.json({ ok: tru
     port: () => 1,
     registry: () => ({ v: 1, pid: process.pid, port: 1, url: "", version: "dev", token: "t".repeat(64), serverSession: "0".repeat(32), startedAt: "" }),
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
-    // Every row this Inbox can answer is there: the `spaces` switch on.
+    // Every row this Inbox can answer is there: the `spaces` and `super` switches on.
     spacesOn: () => true,
+    superOn: () => true,
     dispatch: async (req) => {
       const path = new URL(req.url).pathname;
       handed.push({ path, headers: req.headers });
@@ -76,7 +77,7 @@ function concrete(row: { route: string; pattern: string }): string | null {
 
 describe("the route table: one source for health.door.routes", () => {
   test("every row is plain words that the door answers with the entry it came from, for the token the row names", () => {
-    const own = new Set(["POST pair", "POST revoke", "GET accounts", "GET agent-read", "GET agent-file", "GET agent-search", "GET agent-threads", "GET taggable-agents", "POST far-wake", "POST agent-reply", "POST far-delivered", "POST agent-close", "GET agent-look", "POST swarm", "GET update", "POST update", "POST link-back", "POST unlink", "POST link-through-ask", "POST link-through-offer", "POST link-through-introduce", "GET accounts-claude", "POST accounts-claude-add", "POST accounts-claude-code", "POST accounts-claude-remove"]);
+    const own = new Set(["POST pair", "POST revoke", "GET accounts", "GET accounts-antigravity", "GET accounts-opencode", "GET accounts-codex", "POST accounts-codex-reset", "GET agent-read", "GET agent-file", "GET agent-search", "GET agent-threads", "POST coordinator-linked", "GET taggable-agents", "POST far-wake", "POST agent-reply", "POST far-delivered", "POST agent-close", "GET agent-look", "POST swarm", "GET update", "POST update", "POST link-back", "POST unlink", "POST link-through-ask", "POST link-through-offer", "POST link-through-introduce", "GET accounts-claude", "POST accounts-claude-add", "POST accounts-claude-code", "POST accounts-claude-remove"]);
     const rows = doorRouteTable();
     expect(new Set(rows.map((row) => row.name)).size).toBe(rows.length);
     for (const row of rows) {

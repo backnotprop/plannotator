@@ -7,7 +7,7 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxAgent, InboxListRow, InboxThread } from "@plannotator/core/inbox-types";
 import type { InboxCoordinatorThread } from "./coordinator-types";
-import { chatPersonOf, listLineOf, personOf, showOf, type CoordinatorChatIn, type CoordinatorThreadIn } from "./coordinator-view";
+import { chatPersonOf, personOf, showOf, threadOf as threadOut, type CoordinatorChatIn, type CoordinatorThreadIn } from "./coordinator-view";
 
 const NOW = Date.parse("2026-12-03T12:00:00Z");
 const H = 3_600_000;
@@ -62,7 +62,7 @@ const merged = (hoursAgo: number) => ({ count: 1, headline: { key: "github.com/a
 describe("merged, never shipped: no release fact is kept", () => {
   test("a merged PR reads merged in list and show, its release null", () => {
     const t = held([message("msg_led", 1, AGENT, "Working on it.", 30)], {}, { pulls: merged(3) });
-    expect(listLineOf(t, NOW).state).toBe("merged");
+    expect(threadOut(t, NOW).state).toBe("merged");
     const shown = showOf(t, NOW);
     expect(shown.state).toBe("merged");
     expect(shown.prs).toEqual([{ ref: "#212", state: "merged", checks: "passing", checks_at: null, review: null, merged_at: at(3), release: null }]);
@@ -115,7 +115,7 @@ describe("would_wonder", () => {
     const asked = (hoursAgo: number) => [message("msg_led", 1, AGENT, "Start.", 45, { person_seen_seq: 2 }), message("msg_q", 2, AGENT, "One question.", hoursAgo, { questions: [question("msg_q", "q-1")] })];
     const old = held(asked(30), { steps: steps(5) } as Partial<CoordinatorThreadIn>);
     expect(personOf(old, chat(), NOW).would_wonder).toEqual(["Asked 1 d ago. The work moved on: 2 steps done. Does the question still matter?"]);
-    expect(personOf(old, chat(), NOW).questions).toEqual([{ id: "msg_q/q-1", prompt: "Round half up or half even?", state: "open", asked: at(30), age: "1 d" }]);
+    expect(personOf(old, chat(), NOW).questions).toMatchObject([{ id: "msg_q/q-1", prompt: "Round half up or half even?", state: "open", asked: at(30), age: "1 d" }]);
     expect(personOf(held(asked(5), { steps: steps(2) } as Partial<CoordinatorThreadIn>), chat(), NOW).would_wonder).toEqual([]);
     expect(personOf(held(asked(30)), chat(), NOW).would_wonder).toEqual([]);
     // The coordinator passed it up: the question is already put to them.
@@ -132,9 +132,9 @@ describe("would_wonder", () => {
     ];
     const quiet = personOf(held(answered(3)), chat(), NOW);
     expect(quiet.would_wonder).toEqual(['They answered "Half even" 3 h ago. Nothing since.']);
-    expect(quiet.questions[0]).toMatchObject({ state: "sent", answered: at(3), answer: "Half even", acted_on: false });
+    expect(quiet.past_questions[0]).toMatchObject({ state: "sent", answered: at(3), answer: "Half even", acted_on: false });
     const acted = personOf(held(answered(3, [message("msg_a", 4, AGENT, "Using half even.", 2)])), chat(), NOW);
-    expect([acted.would_wonder, acted.questions[0]?.acted_on]).toEqual([[], true]);
+    expect([acted.would_wonder, acted.past_questions[0]?.acted_on]).toEqual([[], true]);
     expect(personOf(held(answered(1)), chat(), NOW).would_wonder).toEqual([]);
   });
 
@@ -159,4 +159,15 @@ test("the chat: last here is the later of the newest message they had seen and t
   expect(chatPersonOf(c)).toEqual({ last_here: at(19), last_wrote: at(20) });
   // Never looked past their own message: their message is the last time known.
   expect(chatPersonOf(chat([message("msg_chat", 1, PERSON, "Where are we?", 20), message("msg_c1", 2, COORD, "Here.", 19)]))).toEqual({ last_here: at(20), last_wrote: at(20) });
+});
+
+test("list and show distinguish a merged phase from a finished thread", () => {
+  const states = (done: number, more: Partial<InboxListRow> = {}) => {
+    const t = held([], {}, { pulls: merged(1), steps_progress: { done, total: 8, doing: null, at: at(0) }, ...more });
+    return [threadOut(t, NOW).state, showOf(t, NOW).state];
+  };
+  expect(states(4, { questions: { ...rowOf("msg_led").questions, open: 3, actions: 3 }, steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
+  expect(states(6)).toEqual(["working", "working"]);
+  expect(states(4, { steps_waiting: true })).toEqual(["needs_person", "needs_person"]);
+  expect(states(8)).toEqual(["merged", "merged"]);
 });

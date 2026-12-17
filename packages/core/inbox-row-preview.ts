@@ -13,19 +13,22 @@
  * Pure, and bounded: the text is cut at a word near `INBOX_ROW_PREVIEW_MAX` characters, whatever the body's size.
  */
 
-import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, replyWords, SENT_COMMENTS } from './inbox-folding';
+import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, joinAnswers, replyWords, SENT_COMMENTS } from './inbox-folding';
 import type { InboxMessage, InboxQuestion } from './inbox-types';
 import { skillReactionText } from './inbox-skill-reaction';
+import { artifactActionsPreview } from './artifact-action';
 import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
 
 /** The longest the row's line is (characters, before its "…"): two lines of a three-line row, one wide row. */
 export const INBOX_ROW_PREVIEW_MAX = 160;
 
 /** A message's words for its row (`firstWords`, of the person's own words on a reply). The store keeps these per record. */
-export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'body' | 'skill_reaction'>): string {
+export function inboxRowPreviewWords(message: Pick<InboxMessage, 'author' | 'body' | 'skill_reaction'> & Partial<Pick<InboxMessage, 'page_actions'>>): string {
   // A skill emoji's reply: its words "🦃 /bro" (inbox-skill-reaction.ts).
   const reaction = skillReactionText(message);
   if (reaction) return reaction;
+  // "Sent from the page" (artifact-action.ts): what was pressed, never the agent's lead line.
+  if (message.page_actions) return firstWords(artifactActionsPreview(message.page_actions.actions), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
   // Twice the cut of kept text is plenty: the rest of a long body is never read.
   return firstWords(message.author.kind === 'person' ? replyWords(message.body) : message.body, INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);
 }
@@ -76,7 +79,7 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     const picked = answers.filter((q) => q.answer!.skipped !== true);
     // A note-only answer reads as its note, the sent reply's "Note: …" (no empty part between the semicolons).
     const said = picked.map((q) => answerWords(q.answer!) || (q.answer!.note?.trim() ? `Note: ${q.answer!.note.trim()}` : '')).filter(Boolean);
-    if (said.length > 0) return cut(`You answered: ${said.join('; ')}`);
+    if (said.length > 0) return cut(`You answered: ${joinAnswers(said)}`);
     if (answers.length > 0 && picked.length === 0) return `You skipped ${answers.length} ${answers.length === 1 ? 'question' : 'questions'}`;
     // Only comments: they are the person's words (the Last sent view reads them the same way, inbox-last-sent.ts).
     const commented = firstWords((input.comments?.() ?? []).join('\n\n'), INBOX_ROW_PREVIEW_MAX, INBOX_ROW_PREVIEW_MAX * 2);

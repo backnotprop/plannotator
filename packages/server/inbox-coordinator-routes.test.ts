@@ -26,12 +26,13 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-type Root = CoordinatorChatRoot & { thread_name?: string | null };
+type Root = CoordinatorChatRoot & { thread_name?: string | null; to?: { session: string } };
 const ROOTS: Record<string, Root> = {
   msg_chat: { id: "msg_chat", thread_id: "msg_chat", started_by_person: true, launch: { id: "lch_1" }, thread_name: "Release week" },
   msg_chat2: { id: "msg_chat2", thread_id: "msg_chat2", started_by_person: true, launch: { id: "lch_2" } },
   msg_agent: { id: "msg_agent", thread_id: "msg_agent" },
   msg_typed: { id: "msg_typed", thread_id: "msg_typed", started_by_person: true },
+  msg_addressed: { id: "msg_addressed", thread_id: "msg_addressed", to: { session: "ses_running" } },
   msg_dry: { id: "msg_dry", thread_id: "msg_dry" },
   msg_routine: { id: "msg_routine", thread_id: "msg_routine", scheduled_run: { run: 1 } },
   msg_ghost: { id: "msg_ghost", thread_id: "msg_ghost", ghost_of: "msg_agent" },
@@ -62,12 +63,14 @@ function setup(start: { on?: boolean } = {}) {
   const machines = new WeakMap<Request, { window: boolean }>();
   // Each linked computer's live coordinators, as the window's `machines=1` read gets them.
   const far: InboxCoordinator[][] = [];
+  const farDetails: Record<string, Record<string, { text: string; at: string }>> = {};
   const coordinators = createInboxCoordinators(dir);
   // The Inbox's notes to a chat's agent, as the store would write them (its owner: the session the launch started).
   const tells: { threadId: string; input: Parameters<CoordinatorMadeStore["tellAsCoordinator"]>[1] }[] = [];
   // What each Save that changed the instructions told the chat's agent.
   const saves: (string | null)[] = [];
   const projects: unknown[] = [];
+  const setups: InboxCoordinator[] = [];
   const notes: CoordinatorMadeStore = {
     threadOwner: (threadId) => ({ host: "codex", session: `ses_${threadId}` }),
     tellAsCoordinator: (threadId, input) => {
@@ -88,6 +91,7 @@ function setup(start: { on?: boolean } = {}) {
     fromDeviceDoor: (req) => doors.has(req),
     machineDoor: (req) => machines.get(req) ?? null,
     far: async () => far,
+    farAskDetails: async (id) => farDetails[id] ?? {},
     holds: (threadId) => threadId in ROOTS,
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status, headers: { "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff" } }),
@@ -97,6 +101,7 @@ function setup(start: { on?: boolean } = {}) {
       if (state.failNote) throw new Error("disk full");
       saves.push(c.instructions?.text ?? null);
     },
+    onSetup: (c) => setups.push(c),
     onProjects: async (c) => {
       await state.slowProjects;
       projects.push(c.settings);
@@ -130,7 +135,7 @@ function setup(start: { on?: boolean } = {}) {
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, tells, saves, projects, far, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, route, setups, call, tells, saves, projects, far, farDetails, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -169,7 +174,9 @@ describe("a linked computer's window (mark `coordinators`)", () => {
     expect(coordinators.get(live.id)?.instructions?.text).toBe("Propose first.");
     // Its Tot, picked in the linked computer's window, is kept here, on the coordinator's own computer.
     expect((await call(at(live.id, "tot"), { ...window, body: { tot: "artist" } }))?.json.coordinator.tot).toBe("artist");
-    expect((await call("/api/inbox/coordinators", { window: false, machine: { window: false } }))?.json.coordinators[0].tot).toBe("artist");
+    // A newer linked window can offer a Tot this owner does not have. The saved choice survives the refusal.
+    expect(await call(at(live.id, "tot"), { ...window, body: { tot: "future-tot" } })).toMatchObject({ status: 422, json: { field: "tot" } });
+    expect((await call("/api/inbox/coordinators", bare))?.json.coordinators[0].tot).toBe("artist");
     expect((await call(at(live.id, "tot"), { ...bare, body: { tot: "detective" } }))?.json.code).toBe("window_only");
     expect((await call(at(live.id, "instructions"), { ...bare, body: { instructions: "Mine" } }))?.json.code).toBe("window_only");
     expect((await call("/api/inbox/coordinators", { ...window, body: { thread_id: "msg_chat2" } }))?.status).toBe(404);
@@ -196,6 +203,42 @@ describe("a linked computer's window (mark `coordinators`)", () => {
     ]);
     expect((await call("/api/inbox/coordinators"))?.json.coordinators.map((c: InboxCoordinator) => c.id)).toEqual([own.id]);
     expect((await call("/api/inbox/coordinators?machines=1", { window: false, machine: { window: true } }))?.json.coordinators.map((c: InboxCoordinator) => c.id)).toEqual([own.id]);
+  });
+});
+
+describe("the asks' details a window reads", () => {
+  const asksOf = (id: string, keys: string) => `/api/inbox/coordinators/${id}/asks?keys=${keys}`;
+  test("the list marks them and never carries them, for hundreds of asks too; a read gives the asks it names", async () => {
+    const { call, coordinators } = setup();
+    const c = coordinators.make({ thread_id: "msg_chat", name: null });
+    const long = "Wants it whole. ".repeat(250);
+    for (let i = 0; i < 200; i++) coordinators.setAsk(c.id, { key: `a${i}`, state: "open", message_id: "msg_chat", name: `Ask ${i}` }, i === 2 ? undefined : `${i}: ${long}`);
+    const list = JSON.stringify((await call("/api/inbox/coordinators"))!.json);
+    expect(list).not.toContain("Wants it whole.");
+    expect(list.length).toBeLessThan(40_000);
+    const read = await call(asksOf(c.id, "a1,a2,a199,nope"));
+    expect(Object.keys(read!.json.details)).toEqual(["a1", "a199"]);
+    expect(read!.json.details.a1).toEqual({ text: `1: ${long}`.trim(), at: coordinators.get(c.id)!.asks![1]!.details_at });
+    // A window draws a tooltip: far past one, it is cut there (the coordinator's own read never is).
+    coordinators.setAsk(c.id, { key: "a1", state: "open", message_id: "msg_chat", name: "Ask 1" }, "x".repeat(100_000));
+    expect((await call(asksOf(c.id, "a1")))!.json.details.a1.text.length).toBe(20_001);
+    for (const keys of ["", "two%20words", Array.from({ length: 51 }, (_, i) => `a${i}`).join(",")]) expect((await call(asksOf(c.id, keys)))!.status).toBe(422);
+  });
+
+  test("the window's own read, or a linked computer's through the door; never an agent's call, a phone's, or while off", async () => {
+    const { call, coordinators, state, farDetails } = setup();
+    const c = coordinators.make({ thread_id: "msg_chat", name: null });
+    coordinators.setAsk(c.id, { key: "mac", state: "open", message_id: "msg_chat", name: "Clean Mac" }, "Wants: a clean Mac.");
+    expect((await call(asksOf(c.id, "mac"), { window: false }))!.json.code).toBe("window_only");
+    expect((await call(asksOf(c.id, "mac"), { window: false, door: true }))!.status).toBe(404);
+    expect((await call(asksOf(c.id, "mac"), { window: false, machine: { window: false } }))!.json.details.mac.text).toBe("Wants: a clean Mac.");
+    // One that lives on a linked computer: read there, for this window; that computer's door never asks a third.
+    const far = "coo_01KBZ000000000000000000FAR";
+    farDetails[far] = { docs: { text: "Wants: the docs.", at: "2026-12-14T09:00:00.000Z" } };
+    expect((await call(asksOf(far, "docs")))!.json.details).toEqual(farDetails[far]);
+    expect((await call(asksOf(far, "docs"), { window: false, machine: { window: true } }))!.status).toBe(404);
+    state.on = false;
+    expect((await call(asksOf(c.id, "mac")))!.status).toBe(404);
   });
 });
 
@@ -579,5 +622,83 @@ describe("a coordinator whose own session is not running (coordinator-wake.ts)",
     state.on = false;
     expect(await call(path, { body: {} })).toEqual({ status: 404, json: { error: "Not found", code: "not_found" } });
     expect(state.restarts).toEqual([]);
+  });
+});
+
+describe("welcome answers share the coordinator's setup", () => {
+  const worker = { machine: "ibx_01KBZ0000000000000000000AB", agent: "codex" };
+  const cloud = { providers: ["boat", "conductor"], rule: "Only for long tests." };
+
+  test("first Send to an addressed session exposes one complete record to the first wake", () => {
+    const { route, coordinators, tells, dir } = setup();
+    const seen: InboxCoordinator[] = [];
+    coordinators.subscribe(() => seen.push(...coordinators.list()));
+    const welcome = { workers: [worker], instructions: "  Reply in German.  ", cloud };
+    const made = route.make({ thread_id: "msg_addressed", looks_after: "ticked", welcome }, ["prj_a"]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ welcome: "done", instructions: { text: "Reply in German." }, settings: { workers: [worker], cloud, looks_after: ["prj_a"] } });
+    expect(createInboxCoordinators(dir).get(made.id)).toEqual(seen[0]);
+    expect(tells).toHaveLength(1);
+  });
+
+  test("a welcome cannot claim another coordinator's session, even before its owner reaches the store", () => {
+    const { route, coordinators } = setup();
+    route.make({ thread_id: "msg_typed" });
+    expect(() => route.make({ thread_id: "msg_addressed", welcome: {} })).toThrow();
+    expect(coordinators.list()).toHaveLength(1);
+    const other = setup().route;
+    other.make({ thread_id: "msg_addressed", welcome: {} });
+    expect(() => other.make({ thread_id: "msg_typed", welcome: {} })).toThrow();
+  });
+
+  test("folding a promotion on its first goal adds no extra setup note", async () => {
+    const { route, call, setups, tells, coordinators } = setup();
+    const c = route.make({ thread_id: "msg_chat" });
+    expect((await call(`/api/inbox/coordinators/${c.id}/settings`, { body: { settings: {}, welcome: "done" } }))?.status).toBe(200);
+    expect(coordinators.get(c.id)?.welcome).toBe("done");
+    expect(setups).toHaveLength(0);
+    expect(tells).toHaveLength(1);
+  });
+
+  test("a promoted chat waits for the card, an older one does not, and a linked window can change both", async () => {
+    const { call, coordinators, dir, setups, saves } = setup();
+    const old = coordinators.make({ thread_id: "msg_chat2", name: null });
+    const made = (await call("/api/inbox/coordinators", { body: { thread_id: "msg_chat" } }))!.json.coordinator;
+    expect(createInboxCoordinators(dir).get(old.id)?.welcome).toBeUndefined();
+    expect(made.welcome).toBe("pending");
+    const window = { window: false, machine: { window: true } };
+    const save = (id: string, body: Record<string, unknown>) => call(`/api/inbox/coordinators/${id}/settings`, { ...window, body });
+    const body = { settings: { workers: [], cloud }, welcome: "done", instructions: "Check first." };
+    const writes: InboxCoordinator[] = [];
+    coordinators.subscribe(() => writes.push(coordinators.get(made.id)!));
+    expect((await save(made.id, body))?.status).toBe(200);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ welcome: "done", settings: body.settings, instructions: { text: body.instructions } });
+    expect(setups).toEqual(writes);
+    expect(saves).toEqual([]);
+    await save(made.id, body);
+    expect(setups).toHaveLength(1);
+    await save(made.id, { settings: { starts_with: "pi" } });
+    expect(createInboxCoordinators(dir).get(made.id)?.settings?.workers).toEqual([]);
+    await save(made.id, { settings: { workers: null, cloud: null }, instructions: null });
+    const cleared = createInboxCoordinators(dir).get(made.id)!;
+    expect(cleared.settings?.workers).toBeUndefined();
+    expect(cleared.settings?.cloud).toBeUndefined();
+    expect(cleared.instructions).toBeUndefined();
+    expect(cleared.settings?.starts_with).toBe("pi");
+    expect((await save(old.id, body))?.json.coordinator.welcome).toBe("done");
+  });
+
+  test("invalid answers neither create a partial setup nor fold a promotion", async () => {
+    const { route, call, setups, coordinators } = setup();
+    expect(() => route.make({ thread_id: "msg_chat", welcome: { workers: [worker], instructions: 3 } })).toThrow();
+    expect(coordinators.list()).toHaveLength(0);
+    const c = route.make({ thread_id: "msg_chat" });
+    for (const rejected of [{ instructions: "x".repeat(4001) }, { welcome: "pending" }, { settings: { cloud: { providers: ["bogus"], rule: "" } } }]) {
+      const body = { settings: { workers: [worker] }, instructions: "German", welcome: "done", ...rejected };
+      expect((await call(`/api/inbox/coordinators/${c.id}/settings`, { body }))?.status).toBe(422);
+    }
+    expect(coordinators.get(c.id)).toEqual(c);
+    expect(setups).toHaveLength(0);
   });
 });

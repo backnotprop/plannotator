@@ -147,7 +147,7 @@ function NoKeys() {
  * Beside a review's reader: the review's keys win while it is on screen. Drawn once its chunk is in (the reader's, so
  * at once beside a drawn reader), never through Suspense, so it never holds the reader or its failure notice.
  */
-export function ReviewKeysHere(props: { diff: string; viewed: boolean }) {
+export function ReviewKeysHere(props: { diff: string; viewed: boolean; onOpenChapter?: (index: number) => void }) {
   const [ready, setReady] = useState(ReviewKeysPart.isLoaded);
   useEffect(() => {
     if (ready) return;
@@ -181,8 +181,8 @@ export const ReviewsSettingsPart = lazyPart(() => import('#reviews-settings'));
 
 const PARTS = [GuideReaderPart, SearchPalettePart, PlatformPostPart];
 
-/** Once the window is idle after its first paint: fetch the parts, one per idle slot. Draws nothing. */
-export function WarmWindowParts() {
+/** Start the other pages on mount, then warm the heavier readers one per idle slot. Draws nothing. */
+export function WarmWindowParts({ preloadPages }: { preloadPages: () => Promise<unknown> }) {
   useEffect(() => {
     let cancelled = false;
     let cancel = () => {};
@@ -203,11 +203,11 @@ export function WarmWindowParts() {
         cancel = () => clearTimeout(id);
       }
     };
-    next(0);
+    void preloadPages().catch(() => {}).finally(() => next(0));
     return () => {
       cancelled = true;
       cancel();
     };
-  }, []);
+  }, [preloadPages]);
   return null;
 }

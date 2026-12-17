@@ -4,7 +4,7 @@
  * tests/helpers/inbox-dom-server.ts in its `decisions` mode, which writes no config.json, so the default holds, and
  * seeds Claude Code asking two questions, one Stopped, and Codex asking one in the same thread).
  *
- * What is proved: on by default, and no global way in (no sidebar row, no list-header button); the one way in,
+ * What is proved: Decision mode on by default with only the thread entry,
  * "Decide these N" in a thread's open-questions list ("Decide this one" with one); the Capabilities switch off hides it
  * and the route. Each card is the thread's own question card, and its answer is the thread's draft ("Draft"). Nothing
  * sends without the person's press (the old 5 s Hold is gone): Send sends only what is answered, one reply per agent
@@ -83,7 +83,7 @@ async function agentSends(send: Record<string, unknown>): Promise<string> {
 }
 
 /** One seeded world per test (and one to spare): raise it with each test added. */
-const TESTS = 30;
+const TESTS = 32;
 
 beforeAll(async () => {
   if (!hasDom) return;
@@ -276,7 +276,7 @@ async function openQuestionsOf(el: HTMLElement, threadId: string): Promise<HTMLE
   return document.querySelector<HTMLElement>('[data-open-questions-list]')!;
 }
 
-/** Decision mode's one way in (thread only): the thread's open-questions list, then "Decide these N". */
+/** Decision mode from a thread: the thread's open-questions list, then "Decide these N". */
 async function openDecide(el: HTMLElement, threadId = world.decide.a) {
   const list = await openQuestionsOf(el, threadId);
   await until(() => list.querySelector('[data-thread-decide]') !== null, 'Decide these N');
@@ -331,7 +331,10 @@ test.skipIf(!hasDom)('on by default with no global way in; the Capabilities swit
   expect((await api<InboxDecisionsModel>('/api/inbox/decisions')).decisions).toHaveLength(3);
   await settle();
   expect(el.querySelector('[data-decide-nav]')).toBeNull();
-  expect(el.querySelector('[data-decide-head]')).toBeNull();
+  // Even folding the only group with waiting questions must not add an entry above the list.
+  act(() => el.querySelector<HTMLButtonElement>('[data-section-id="stopped"] .ib-band')!.click());
+  await settle();
+  expect(el.querySelector('[data-decide-head], [data-decision-pill]')).toBeNull();
   expect([...el.querySelectorAll('button')].some((b) => /^Decide\b/.test(b.textContent?.trim() ?? ''))).toBe(false);
   unmountApp();
   // Settings › Capabilities: the switch reads on; a press turns it off.
@@ -348,6 +351,7 @@ test.skipIf(!hasDom)('on by default with no global way in; the Capabilities swit
     const off = await renderApp(`#thread=${world.decide.a}`);
     const list = await openQuestionsOf(off, world.decide.a);
     await settle();
+    expect(off.querySelector('[data-decide-nav], [data-decide-head]')).toBeNull();
     expect(list.querySelectorAll('[data-open-question]')).toHaveLength(3);
     expect(list.querySelector('[data-thread-decide]')).toBeNull();
     expect(document.querySelector('[data-decision-mode]')).toBeNull();
@@ -382,8 +386,10 @@ test.skipIf(!hasDom)('the thread\'s way in: "Decide these N" at the top of its o
     await until(() => one.querySelector('[data-thread-decide]') !== null, 'Decide this one');
     expect(one.querySelector('[data-thread-decide]')!.textContent?.trim()).toBe('Decide this one');
     await openDecide(other, single);
-    expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('1 of 1');
-    closeDialog();
+    expect(prompt()).toBe('Bump the lockfile now?');
+    expect(dialog()!.querySelector('[data-decision-head], [data-decision-overview], [data-decision-strip], [data-decision-next], [data-decision-previous]')).toBeNull();
+    expect(dialog()!.querySelector('[data-decision-open-thread]')).not.toBeNull();
+    act(() => dialog()!.querySelector<HTMLButtonElement>('[data-decision-later]')!.click());
     await until(() => dialog() === null, 'the dialog to close');
   } finally {
     await apiPost(`/api/inbox/messages/${single}/resolve`, { resolved: true });
@@ -396,11 +402,15 @@ test.skipIf(!hasDom)("the dialog from a thread holds only that thread's decision
     expect((await api<InboxDecisionsModel>('/api/inbox/decisions')).decisions).toHaveLength(5);
     const el = await renderApp(`#thread=${world.decide.a}`);
     await openDecide(el);
-    expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('1 of 3 · 2 agents waiting');
+    expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('1 of 3');
     // The thread's card, only this question's: its key, not the message's other question.
     const keys = (await questionsOf(world.decide.a)).map((q) => q.key);
     expect([...cardEl()!.querySelectorAll('fieldset[data-question-key]')].map((f) => f.getAttribute('data-question-key'))).toEqual([keys[0]!]);
     expect(prompt()).toBe('Which way should the worker go on a Stripe 409?');
+    const progress = dialog()!.querySelectorAll('[data-decision-nav] [data-decision-strip] li');
+    expect(progress).toHaveLength(2);
+    expect(progress[0]!.getAttribute('aria-label')).toContain('Claude Code');
+    expect(progress[1]!.getAttribute('aria-label')).toContain('Codex');
     // The head names the thread it is scoped to.
     const subject = (await api<{ thread: InboxThread }>(`/api/inbox/threads/${world.decide.a}`)).thread.subject;
     expect(subject).toBeTruthy();
@@ -409,14 +419,11 @@ test.skipIf(!hasDom)("the dialog from a thread holds only that thread's decision
     await until(() => dialog()!.querySelector('[data-decision-all]') !== null, 'the overview');
     const prompts = [...dialog()!.querySelectorAll('.ib-dm-allp')].map((p) => p.textContent?.trim());
     expect(prompts).toEqual(['Which way should the worker go on a Stripe 409?', 'Page on-call after 5 tries?', 'Ship the new flag off by default?']);
-    // One chip per agent session in the thread, each named by its agent.
-    expect(dialog()!.querySelectorAll('[data-decision-chip]')).toHaveLength(2);
-    expect([...dialog()!.querySelectorAll('[data-decision-chip] .ib-dm-chipname')].map((n) => n.textContent)).toEqual(['Claude Code', 'Codex']);
     // The other thread's Decide opens its own two once this sitting ends.
     closeDialog();
     await until(() => dialog() === null, 'the dialog to close');
     await openDecide(el, elsewhere);
-    expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('1 of 2 · 1 agent waiting');
+    expect(dialog()!.querySelector('[data-decision-head]')!.textContent).toContain('1 of 2');
   } finally {
     await apiPost(`/api/inbox/messages/${elsewhere}/resolve`, { resolved: true });
   }
@@ -483,8 +490,48 @@ test.skipIf(!hasDom)('Send sends only what is answered, one reply per agent sess
   // Nothing more to send; the open one is still in the sitting.
   await until(() => sendButton().disabled, 'nothing left to send');
   expect(dialog()).not.toBeNull();
-  await goTo('Page on-call after 5 tries?');
+  await until(() => prompt() === 'Page on-call after 5 tries?', 'the open card without navigating');
   expect(checkedChoice()).toBeUndefined();
+}, 30_000);
+
+test.skipIf(!hasDom)('the thread closes Decide on the last Send', async () => {
+  const el = await renderApp();
+  await openDecide(el);
+  for (let i = 0; i < 3; i++) {
+    await until(() => options().length > 0, 'a question');
+    const before = prompt();
+    choose(optionText(options()[0]!));
+    await until(() => prompt() !== before, 'the next card or the summary');
+  }
+  await until(() => !!dialog()?.querySelector('[data-decision-end]') && !sendButton().disabled, 'Send ready');
+  act(() => sendButton().click());
+  await until(() => !dialog(), 'closed on Send');
+  expect(replies()).toHaveLength(2);
+}, 30_000);
+
+test.skipIf(!hasDom)('the last thread answer stays editable on failure and a follow-up after retry does not reopen Decide', async () => {
+  const el = await renderApp();
+  await openDecide(el);
+  choose('Retry with the same key');
+  await until(() => prompt() === 'Page on-call after 5 tries?', 'the second card');
+  choose('Yes, page on-call');
+  await until(() => prompt() === 'Ship the new flag off by default?', 'the last card');
+  choose('Yes');
+  await until(() => !!dialog()?.querySelector('[data-decision-end]'), 'the draft summary');
+  intercept = (path) => path.endsWith('/reply') && path.includes(world.decide.b) ? { status: 500, body: { error: 'Write failed' } } : null;
+  act(() => sendButton().click());
+  await until(() => !!checkedChoice() && !!dialog()?.querySelector('[role="alert"]'), 'the failed pick and error');
+  expect(prompt()).toBe('Ship the new flag off by default?');
+  expect(optionText(checkedChoice()!)).toContain('Yes');
+  intercept = null;
+  act(() => sendButton().click());
+  await until(() => !dialog(), 'closed after retry');
+  expect(replies().filter(r => r.path.includes(world.decide.a))).toHaveLength(1);
+  const follow = await agentSends({ project: world.project, session: world.decide.sessionA, reply_to: world.decide.a,
+    body: ':::question\nKeep the key?\n\n- [ ] Yes\n- [ ] No\n:::' });
+  await pokeQuestion((await questionsOf(follow))[0]!);
+  await until(() => el.querySelector('[data-inbox-nav] .ib-n')?.textContent === '1', 'new question counted');
+  expect(dialog()).toBeNull();
 }, 30_000);
 
 test.skipIf(!hasDom)('closing asks nothing and sends nothing: every answer stays a draft on its card in the thread; Escape closes the same way', async () => {
@@ -738,7 +785,7 @@ test.skipIf(!hasDom)('a follow-up question after a send goes in a reply of its o
   });
   const q = (await questionsOf(followUp))[0]!;
   await pokeQuestion(q);
-  await until(() => dialog()!.querySelector('[data-decision-head]')!.textContent!.includes(' of 4 '), 'the follow-up in the queue');
+  await until(() => dialog()!.querySelector('[data-decision-head]')!.textContent!.includes(' of 4'), 'the follow-up in the queue');
   await goTo('Keep the old key for a day?');
   choose('Keep it');
   await until(async () => (await questionsOf(followUp))[0]?.state === 'picked', 'the follow-up picked');
@@ -764,7 +811,7 @@ test.skipIf(!hasDom)("a thread with a reply draft: Send leaves it untouched and 
     choose('Yes, page on-call');
     await until(() => !sendButton().disabled, 'Send');
     act(() => sendButton().click());
-    await until(() => chipA()?.querySelector('[data-decision-draft]') !== null, 'the draft line');
+    await until(() => !!chipA()?.querySelector('[data-decision-draft]'), 'the draft line');
     expect(replies().filter((r) => r.path.includes(world.decide.a))).toHaveLength(0);
     expect((await questionsOf(world.decide.a)).map((q) => q.state)).toEqual(['picked', 'picked']);
     expect((await api<{ draft: { body: string } | null }>(`/api/inbox/threads/${thread}/draft`)).draft?.body).toBe('My own words for Claude.');
@@ -786,13 +833,13 @@ test.skipIf(!hasDom)('the reply draft discarded since: the next Send sends', asy
   choose('Yes, page on-call');
   await until(() => !sendButton().disabled, 'Send');
   act(() => sendButton().click());
-  await until(() => chipA()?.querySelector('[data-decision-draft]') !== null, 'the draft line');
+  await until(() => !!chipA()?.querySelector('[data-decision-draft]'), 'the draft line');
   await apiPost(`/api/inbox/threads/${thread}/draft/delete`, {});
   await until(() => !sendButton().disabled, 'Send again');
   act(() => sendButton().click());
   await until(async () => (await questionsOf(world.decide.a)).every((q) => q.state === 'sent'), 'the reply');
   expect(replies().filter((r) => r.path.includes(world.decide.a))).toHaveLength(1);
-  await until(() => chipA().querySelector('[data-decision-draft]') === null, 'the draft line gone');
+  await until(() => !chipA()?.querySelector('[data-decision-draft]'), 'the draft line gone');
 }, 40_000);
 
 test.skipIf(!hasDom)('comments made on a message after the window read it are read fresh before a send: the reply goes from the thread; a draft check that fails sends nothing', async () => {
@@ -806,7 +853,7 @@ test.skipIf(!hasDom)('comments made on a message after the window read it are re
   try {
     await until(() => !sendButton().disabled, 'Send');
     act(() => sendButton().click());
-    await until(() => chipB().querySelector('[data-decision-draft]') !== null, 'the draft line, from the fresh read');
+    await until(() => !!chipB()?.querySelector('[data-decision-draft]'), 'the draft line, from the fresh read');
     expect(replies()).toHaveLength(0);
     expect((await questionsOf(world.decide.b))[0]!.state).toBe('picked');
   } finally {
@@ -866,7 +913,7 @@ test.skipIf(!hasDom)('a Send that fails is said on its chip, the answers stay dr
   await goTo('Ship the new flag off by default?');
   await until(() => cardEl()!.hasAttribute('data-sent'), 'the card read only while sending');
   release();
-  await until(() => chipB().textContent?.includes('Not sent') === true, 'the failure');
+  await until(() => chipB()?.textContent?.includes('Not sent') === true, 'the failure');
   await until(() => !cardEl()!.hasAttribute('data-sent'), 'the lock cleared');
   expect(prompt()).toBe('Ship the new flag off by default?');
   expect(options().some((o) => !radioOf(o).disabled)).toBe(true);
@@ -883,10 +930,10 @@ test.skipIf(!hasDom)('an unchanged retry replays its key; a changed answer takes
   choose('Yes');
   await until(() => !sendButton().disabled, 'Send');
   act(() => sendButton().click());
-  await until(() => chipB().textContent?.includes('Not sent') === true, 'the failure');
+  await until(() => chipB()?.textContent?.includes('Not sent') === true, 'the failure');
   act(() => button(chipB(), 'Try again').click());
   await until(() => replies().length === 2, 'the retry');
-  await until(() => chipB().textContent?.includes('Not sent') === true, 'the second failure');
+  await until(() => chipB()?.textContent?.includes('Not sent') === true, 'the second failure');
   const [first, second] = replies();
   expect(second!.body.idempotency_key).toBe(first!.body.idempotency_key);
   // The person changes the answer, then the Inbox takes it: a new key, so the server cannot replay the old one.
@@ -944,6 +991,7 @@ test.skipIf(!hasDom)("an action item's Done waits in the thread's draft, sends n
   // Staged in the draft, not sent: past the actions route's own Undo window (400 ms here), it is still the person's.
   await sleep(900);
   expect((await questionsOf(action))[0]!.state).toBe('picked');
+  expect(sendButton().disabled).toBe(false);
   const undo = dialog()!.querySelector('[data-decision-undo]') as HTMLButtonElement;
   expect(undo).not.toBeNull();
   act(() => undo.click());

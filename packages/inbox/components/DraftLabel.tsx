@@ -130,7 +130,7 @@ export function DraftStamp({
   disabled = false,
 }: {
   savedAt: string | null;
-  onDiscard: () => void;
+  onDiscard?: () => void;
   /** A Send is out: Discard does nothing, so it cannot be pressed (as a floater's bin, FloaterBox.tsx). */
   disabled?: boolean;
   /** The box's words are longer than a draft holds: not saved, said in place of "Saved …". */
@@ -145,7 +145,7 @@ export function DraftStamp({
       <span className="ib-draft-saved" role="status">
         {tooLong ? DRAFT_NOT_SAVED_TOO_LONG : failed ? DRAFT_NOT_SAVED_FAILED : `Saved ${shortTime(savedAt!)}`}
       </span>
-      {!tooLong && savedAt !== null && (
+      {onDiscard && !tooLong && savedAt !== null && (
         <button type="button" className="ib-draft-discard" data-draft-discard="" onClick={onDiscard} disabled={disabled}>
           Discard
         </button>

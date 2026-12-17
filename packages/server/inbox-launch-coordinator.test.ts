@@ -19,10 +19,12 @@ import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { FAKE, fakeLaunchHost } from "../../tests/helpers/fake-launch-host";
 import { createCoordinatorRun } from "./inbox-coordinator-run";
+import { createInboxThreadAgents } from "./inbox-thread-agent";
 import { doingOf, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { agentStopped, personStoppedRefusal } from "./inbox-coordinator-stop";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createInboxCoordinators } from "./inbox-coordinators";
+import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { createCoordinatorWatch } from "./inbox-coordinator-watch";
 import { createInboxLaunch } from "./inbox-launch";
 import { INBOX_REX_RESUME_AFTER_BOOT_MS } from "./inbox-rex-resume";
@@ -123,6 +125,8 @@ function coordinatorOver(w: Awaited<ReturnType<typeof started>>, engine = w.laun
     coordinators,
     root: (threadId) => w.store.message(threadId),
     threadOwner: (threadId) => w.store.threadOwner(threadId),
+    agents: createInboxThreadAgents({ store: w.store, appWriter: (id) => engine.appWriter(id), continues: () => [], there: () => true, selfId: () => null }),
+    handedOn: (threadId) => w.store.threadHolder(threadId)?.message_id !== threadId,
     projects: () => w.store.listProjects(),
     trusts: () => true,
     home: "/home/charlie",
@@ -131,7 +135,7 @@ function coordinatorOver(w: Awaited<ReturnType<typeof started>>, engine = w.laun
     },
     tell: (threadId, input) => w.store.tellAsCoordinator(threadId, input),
     newestChatMessage: () => null,
-    launches: { run: (id) => engine.threadRun(id), root: (id) => engine.rootRun(id), stop: (id) => engine.stopThread(id), retry: (id) => engine.retryThread(id) },
+    launches: { run: (id, session) => engine.threadRun(id, session), root: (id) => engine.rootRun(id), stop: (id) => engine.stopThread(id), retry: (id) => engine.retryThread(id) },
     now: () => w.clock.now,
   });
   const verb = (name: "stop" | "restart") => run({ verb: name, thread: w.thread.id }, coordinators.get(c.id)!, "ses_coord");
@@ -418,6 +422,7 @@ function watchOver(w: Awaited<ReturnType<typeof started>>) {
   const watch = createCoordinatorWatch({
     on: () => true,
     coordinators,
+    items: createCoordinatorItems(w.dataDir),
     look: () => null,
     threads: () => [],
     run: (id) => w.launch.threadRun(id)?.run ?? null,

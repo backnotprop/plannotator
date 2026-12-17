@@ -8,7 +8,7 @@
  * that match no spec today are fine: a rule may name a spec a pending PR adds.
  *
  * The slice is a net under a PR, not the proof: the whole suite still runs on
- * main every two hours (inbox-e2e.yml), and its blame job names the merge
+ * main in the heavy run (heavy.yml), and e2e-blame.yml names the merge
  * that turned main red. Keep rules short and by name where the specs are
  * named by area; never list one spec per source file here.
  */
@@ -267,7 +267,7 @@ export const SLICE_RULES: SliceRule[] = [
     ],
     specs: ['inbox-machines.spec.ts', 'inbox-machine-update.spec.ts', 'inbox-phones.spec.ts', 'inbox-accounts*.spec.ts', 'inbox-snooze-machines.spec.ts', 'inbox-reply-drafts-machines.spec.ts', 'inbox-machines-agent-read.spec.ts', 'inbox-cloud-*.spec.ts', 'inbox-routines-machines.spec.ts', 'inbox-artifact-pins-machines.spec.ts', 'inbox-linked-reads-machines.spec.ts', 'inbox-canvas-machines.spec.ts'],
   },
-  { name: 'Inbox: guided reviews', stopgap: true, paths: ['packages/inbox/guide/**', 'packages/server/inbox-guides*'], specs: ['inbox-guides.spec.ts', 'inbox-request-guide.spec.ts'] },
+  { name: 'Inbox: guided reviews', stopgap: true, paths: ['packages/inbox/guide/**', 'packages/server/inbox-guides*'], specs: ['inbox-guides.spec.ts', 'inbox-request-guide.spec.ts', 'inbox-guide-j-unfolds.spec.ts'] },
   { name: 'Inbox: Ask window', stopgap: true, paths: ['packages/inbox/ask/**', 'packages/server/inbox-ask*'], specs: ['inbox-ask-window.spec.ts', 'inbox-reask.spec.ts'] },
   { name: 'Inbox: search', stopgap: true, paths: ['packages/inbox/search/**'], specs: ['inbox-search*.spec.ts', 'inbox-feedback-search*.spec.ts'] },
   {

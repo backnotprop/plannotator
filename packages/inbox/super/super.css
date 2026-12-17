@@ -15,6 +15,26 @@
 .sp-side-mk { display: inline-flex; align-items: center; flex: none; box-sizing: border-box; width: calc(18px + (var(--sp-side-n, 1) - 1) * 12px); padding-left: 1.5px; }
 .ib-side-sec-tail .sp-new { color: var(--primary); font-weight: 600; white-space: nowrap; }
 .sp-list .ib-proj { gap: 8px; }
+/* A linked computer that does not answer: its super threads dimmed as the list dims its threads (inbox.css .ib-row[data-away]). */
+.sp-list .ib-proj[data-away] > * { opacity: 0.55; }
+/* In the Routines row's place (Sidebar.tsx): the header reads as the nav rows beside it (.ib-nav). */
+.pn-inbox .sp-sec > .ib-secrow { margin-top: 0; }
+.pn-inbox .sp-sec .ib-side-sec { height: 32px; font-size: var(--ib-fs-14, 14px); font-weight: 400; color: var(--foreground); }
+.pn-inbox .sp-sec .ib-side-sec > svg.ib-ic { color: var(--muted-foreground); }
+@media (hover: hover) {
+  .pn-inbox .sp-sec .ib-secrow:hover > .ib-side-sec { background: var(--ib-side-hover-h, transparent); }
+}
+/* Above the sidebar's scroll on a computer: a long list scrolls in place, so Agents, Projects and the foot keep their room
+   (the 3 px keep the selected row's ring, as .ib-sidescroll does). */
+.pn-inbox .ib-side > .ib-side-item .sp-sec .sp-list { max-height: 40vh; overflow-y: auto; overscroll-behavior: contain; padding: 0 3px 3px; margin: 0 -3px -3px; }
+.pn-inbox .ib-side > .ib-side-item .sp-sec .sp-list > .ib-proj { flex-shrink: 0; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .sp-sec .ib-side-sec { height: 44px; font-size: var(--ib-fs-15-5, 15.5px); }
+}
+/* The phone's sheet: a nav row there too, not a section heading. */
+.pn-inbox .ib-sb-sheet-in .ib-sidescroll .sp-sec > .ib-secrow { margin-top: 0; }
+.pn-inbox .ib-sb-sheet-in .ib-sidescroll .sp-sec > .ib-secrow > .ib-side-sec { font-size: var(--ib-fs-15-5, 15.5px); font-weight: 400; }
+.pn-inbox .ib-sb-sheet-in .sp-sec .ib-side-sec-tail { margin-left: auto; }
 
 /* A super thread's top line in its thread: one button; Settings shows on hover or focus. */
 .sp-top { display: flex; align-items: center; gap: 6px; min-width: 0; flex: 1 1 auto; height: 30px; margin: 0 -8px; padding: 0 8px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); text-align: left; cursor: pointer; }

@@ -22,6 +22,12 @@ export const PRESS_SETTLE_MS = 400;
 
 /** How long after a wheel, a finger or a scroll key a scroll is still the person's (a flick runs on after the finger). */
 const HAND_MS = 1500;
+/**
+ * How long after the view was last put at the end a scroll up with no hand on it is the browser's. WebKit on a phone
+ * moves the view up a line or so after a Send, with the thread's and the view's sizes unchanged (traced: 20 px, 86 ms
+ * after the last write). A wheel, a finger, a scroll key and a press in the thread are the person's at once.
+ */
+const BROWSER_MS = 300;
 /** Back at the end, after a scroll up: at it, but for a browser's rounding. */
 const BACK_PX = 2;
 const SCROLL_KEYS = new Set(['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End']);
@@ -59,38 +65,65 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
   let lastEnd = -1;
   /** When the person last scrolled by hand (a wheel, a finger, a scroll key). */
   let handAt = -Infinity;
+  /** When a change last put the view at the end, or found it there. */
+  let settledAt = -Infinity;
 
   const end = () => Math.max(0, body.scrollHeight - body.clientHeight);
 
+  const following = (active: boolean) => {
+    on = active;
+    body.toggleAttribute?.('data-follow-end', active);
+  };
+  let verify: number | null = null;
+  const cancel = () => {
+    if (verify !== null) cancelAnimationFrame(verify);
+    verify = null;
+  };
   const settle = () => {
     if (!on || pressing !== null || body.clientHeight === 0) return;
     const to = end();
     const top = first?.isConnected ? Math.max(0, landingTop(first, phone())) : to;
     heldAtFirst = top < to;
     const want = Math.min(to, top);
-    if (Math.abs(body.scrollTop - want) > 0.5) body.scrollTop = want;
+    if (Math.abs(body.scrollTop - want) > 0.5) {
+      body.scrollTop = want;
+      // WebKit can apply a pending layout adjustment after this write, even with
+      // unchanged scrollHeight. Check the last write before the next paint.
+      if (verify === null && typeof requestAnimationFrame === 'function') {
+        verify = requestAnimationFrame(() => {
+          verify = null;
+          settle();
+        });
+      }
+    }
     last = body.scrollTop;
     lastEnd = to;
+    settledAt = performance.now();
   };
 
   const start = () => {
     if (pressing !== null && pressing !== true) clearTimeout(pressing);
     pressing = null;
-    on = true;
+    following(true);
     sent = true;
     away = false;
     first = null;
     // A hand from before the press is not a scroll away from the end.
     handAt = -Infinity;
+    cancel();
     settle();
   };
 
   const stop = () => {
-    on = false;
+    cancel();
+    following(false);
     first = null;
   };
 
   const onScroll = () => {
+    // The check of the last write is still to come: it puts right a move of the browser's. A wheel, a finger and a
+    // scroll key end that check themselves, so the person's own scroll is never taken for one.
+    if (verify !== null && pressing === null) return;
     const was = last;
     const now = body.scrollTop;
     // Not a move yet: `last` stays, so a slow scroll of many small steps adds up.
@@ -101,7 +134,8 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     lastEnd = to;
     // The layout changed with it: the browser moved the view, not the person, unless their hand is on it (traced in
     // WebKit on a phone: the delivery line went, the view came up, and the working line was drawn, all in one frame).
-    if (on && changed && pressing === null && performance.now() - handAt > HAND_MS) return settle();
+    const moment = performance.now();
+    if (on && pressing === null && moment - handAt > HAND_MS && (changed || (now < was && moment - settledAt < BROWSER_MS))) return settle();
     const short = to - now;
     if (now < was) {
       if (short <= 1) return;
@@ -112,7 +146,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     if (short > BACK_PX) return stop();
     away = false;
     if (!sent) return;
-    on = true;
+    following(true);
     first = null;
   };
 
@@ -140,6 +174,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     release();
   };
   const hand = () => {
+    cancel();
     handAt = performance.now();
   };
   const onWheel = (event: WheelEvent) => {
@@ -153,7 +188,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
     if (event.key === 'Enter' || event.key === ' ') pressed();
   };
 
-  const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(settle) : null;
+  const sizes = typeof ResizeObserver === 'function' ? new ResizeObserver(() => settle()) : null;
   sizes?.observe(body);
   for (const child of body.children) sizes?.observe(child);
   // A part that comes or goes is followed at once, before the frame it is in is painted.
@@ -183,6 +218,7 @@ export function followEnd(body: HTMLElement, phone: () => boolean = () => false)
       if (pressing !== null) arrivedInPress = true;
       // One still not seen keeps its place at the top, and so does one the person is reading there.
       if (!first?.isConnected || (!heldAtFirst && first.hasAttribute('data-sighted'))) first = article;
+      settle();
       return true;
     },
     settle,

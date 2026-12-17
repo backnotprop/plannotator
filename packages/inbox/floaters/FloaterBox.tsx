@@ -37,7 +37,7 @@ import { INBOX_REPLY_SKILL_AUDIENCE, inboxSkillFilter, inboxSkillsBlock, withSki
 import { activeHandoff, threadParticipants } from '../tags';
 import { errorText } from '../toastError';
 import { useVoiceSession } from '../voice';
-import { floaterName, onFloaterEvent, peekText } from './model';
+import { floaterName, messagePeekText, onFloaterEvent } from './model';
 import { quoteLineText, quoteToSend } from '../replyQuote';
 
 const NO_UPLOADS: readonly InboxDraftFile[] = [];
@@ -111,7 +111,7 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
     },
   });
   const filesSaved = useRef('');
-  const voice = useVoiceSession();
+  const voice = useVoiceSession(true, undefined, undefined, `reply:${threadId}`);
   // The window shows only while its store is not minimized: this box opening is the window opening.
   useLayoutEffect(() => {
     if (!phone) frame.setMinimized(false);
@@ -210,13 +210,13 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
   // Another window, a phone, or an agent.
   useEffect(
     () =>
-      onFloaterEvent((kind, changed) => {
+      onFloaterEvent((kind, changed, revision) => {
         if (kind === 'record') {
           readThread();
           return;
         }
-        if (changed !== threadId) return;
-        void draft.reload(() => ({ text: textRef.current, files: files.draftFiles(textRef.current) })).then((answer) => {
+        if (kind !== 'reconnect' && changed !== threadId) return;
+        void draft.reload(() => ({ text: textRef.current, files: files.draftFiles(textRef.current) }), revision).then((answer) => {
           // Words of the person's held for another computer, put to them now as the conflict: in the box.
           if (answer?.offered !== undefined) {
             setText(answer.offered);
@@ -321,8 +321,12 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
       const away = answer.held ? linkedMachineFacts(machineOf(threadId) ?? '') : null;
       onSent(target.author.kind === 'agent' ? (target.author.name ?? agentLabel) : agentLabel, answer.held ? heldWords(away && { name: away.name, state: away.state as MachineView['state'] }) : null);
     } catch (cause) {
-      if (claimed) draft.release();
-      if (textRef.current.trim() !== '') draft.save(textRef.current, files.draftFiles(textRef.current));
+      if (claimed) {
+        draft.release();
+        // Another window wrote here meanwhile: both are kept, as the conflict (the save below then waits on the choice).
+        await draft.keepRefused(threadId, textRef.current);
+      }
+      if (textRef.current.trim() !== '') draft.saveNow(textRef.current, files.draftFiles(textRef.current));
       setError(errorText(cause, 'That did not send. Your words are still here.'));
     } finally {
       ends();
@@ -350,7 +354,7 @@ export function FloaterBox({ row, phone, frame, takeFocus, onMinimize, onPutAway
   // A draft that quotes a message (approval "inbox-reply-quote"): the peek is that message, or the words quoted.
   const draftQuote = draft.draft?.quote ?? null;
   const quoted = draftQuote && thread ? thread.messages.find((m) => m.id === draftQuote.of) : undefined;
-  const peek = quoted ? quoteLineText(quoted, draftQuote?.words) : latest ? peekText(latest.body) : '';
+  const peek = quoted ? quoteLineText(quoted, draftQuote?.words) : latest ? messagePeekText(latest) : '';
   const questions = quoted ? 0 : (latest?.questions ?? []).filter((q) => q.state === 'open').length;
   const conflictId = `ib-rf-conflict-${threadId}`;
   const peekId = `ib-rf-peek-${threadId}`;

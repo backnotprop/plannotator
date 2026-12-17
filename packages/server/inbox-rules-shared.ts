@@ -29,9 +29,18 @@
  * Who saved a rule through an agent's `add_rule` (`saved_by`, config.json `inboxRulesSavedBy`) travels beside the
  * rules, keyed by the rule's text: on every save and merge it keeps only the rules that are still there (the older of
  * two for one rule), so it never brings a rule back or takes one out. An older Inbox sends none: its rules have none.
+ *
+ * A rule only for coordinators (INBOX_COORDINATOR_RULE_PREFIX) is one of the list, kept, shown and merged as any other.
+ * An Inbox from before that kind would hand it to every agent there, so the plain list says nothing of these rules but
+ * in `base`, which names each: the older Inbox reads them as taken out and drops them. The whole list is in `all`, which
+ * an Inbox that knows the kind reads instead. What an older one's list says of them, or leaves out, is no news here: only
+ * the other rules are merged with it, and these stay at their place. Its marks for them, gone once it dropped them, would
+ * take them out everywhere after it updates, so these rules' marks have ids of their own (COORDINATOR_MARK) that no older
+ * Inbox ever reads, and a base it wrote counts without them (`Base.kinds`): after its update it takes them back.
  */
 import { randomUUID } from "node:crypto";
 import { INBOX_PROMPT_HOSTS, type InboxPromptHost, type InboxPromptsChange, type InboxRuleSavedBy } from "@plannotator/core/inbox-types";
+import { inboxRuleForCoordinators, inboxRulesOfKind } from "@plannotator/shared/inbox/connection";
 
 export interface RuleSlots {
   shared: string | null;
@@ -56,6 +65,11 @@ export interface SharedRules {
   saved_by?: InboxRuleSavedBy[];
   /** The marks of the sender's rules, and of those taken out. Absent from an earlier build: its rules are weighed three ways alone. */
   marks?: RuleMark[];
+  /**
+   * The whole list, the rules only for coordinators too: what of the fields above reads otherwise with them ({} when
+   * nothing does). Absent from an Inbox before that kind of rule: what is above is all it knows.
+   */
+  all?: Pick<SharedRules, "base" | "saved_by" | "marks"> & { rules?: RuleSlots };
 }
 
 type Slot = "shared" | InboxPromptHost;
@@ -82,6 +96,15 @@ export function rulesOfConfig(config: unknown): RuleSlots {
 
 /** A linked machine's `rules` as its list said them; null for an Inbox before this, or anything unreadable. */
 export function readSharedRules(value: unknown): SharedRules | null {
+  const said = readPlainRules(value);
+  const all = record(record(value)?.all);
+  if (!said || !all) return said;
+  const whole = readPlainRules({ ...(value as object), ...all });
+  // Unreadable: as an older Inbox's list, which takes none of the coordinators' rules out.
+  return whole ? { ...said, all: { rules: whole.rules, ...(whole.base ? { base: whole.base } : {}), ...(whole.saved_by ? { saved_by: whole.saved_by } : {}), ...(whole.marks ? { marks: whole.marks } : {}) } } : said;
+}
+
+function readPlainRules(value: unknown): SharedRules | null {
   const rules = record(record(value)?.rules);
   if (!rules || (rules.shared != null && typeof rules.shared !== "string")) return null;
   const stamp = record(value)?.stamp;
@@ -111,7 +134,7 @@ function spaced(value: string | null): { unit: string; gap: number }[] {
   for (const line of (value ?? "").split("\n")) {
     const raw = line.replace(/\s+$/, "");
     if (raw === "") blank++;
-    else if (out.length > 0 && /^\s/.test(raw)) {
+    else if (out.length > 0 && /^\s/.test(raw) && !inboxRuleForCoordinators(raw)) {
       out[out.length - 1]!.unit += `${"\n".repeat(blank)}\n${raw}`;
       blank = 0;
     } else {
@@ -146,6 +169,18 @@ export function savedByKept(records: readonly InboxRuleSavedBy[], rules: RuleSlo
 const SLOTS: readonly Slot[] = ["shared", ...INBOX_PROMPT_HOSTS];
 const slotText = (rules: RuleSlots, slot: Slot) => (slot === "shared" ? rules.shared : rules.runtimes[slot]);
 
+/** Starts the id of a mark of a rule only for coordinators: such a mark never goes to an Inbox from before that kind. */
+const COORDINATOR_MARK = "c:";
+const newMark = (slot: Slot, text: string): RuleMark => ({ slot, text, id: `${inboxRuleForCoordinators(text) ? COORDINATOR_MARK : ""}${randomUUID()}` });
+/**
+ * A coordinators' rule's mark as this Inbox counts it: one from before the kind (a plain id) has the same new id on every
+ * machine, or is none when gone (an older Inbox drops these rules by itself: not a person's removal). Null: none.
+ */
+function ownKind(mark: RuleMark): RuleMark | null {
+  if (mark.id === "" || mark.id.startsWith(COORDINATOR_MARK) || !inboxRuleForCoordinators(mark.text)) return mark;
+  return mark.gone ? null : { ...mark, id: `${COORDINATOR_MARK}${mark.id}` };
+}
+
 /** Marks as written (config.json, a linked machine's list), each once, gone where any copy says so; anything unreadable is left out. */
 export function marksOf(value: unknown): RuleMark[] {
   if (!Array.isArray(value)) return [];
@@ -153,8 +188,10 @@ export function marksOf(value: unknown): RuleMark[] {
   for (const item of value) {
     const one = record(item);
     if (!one || !SLOTS.includes(one.slot as Slot) || typeof one.text !== "string" || typeof one.id !== "string" || (one.id === "" && one.gone !== true)) continue;
-    const key = JSON.stringify([one.slot, one.text, one.id]);
-    out.set(key, { slot: one.slot as Slot, text: one.text, id: one.id, ...(one.gone === true || out.get(key)?.gone ? { gone: true as const } : {}) });
+    const mark = ownKind({ slot: one.slot as Slot, text: one.text, id: one.id, ...(one.gone === true ? { gone: true as const } : {}) });
+    if (!mark) continue;
+    const key = JSON.stringify([mark.slot, mark.text, mark.id]);
+    out.set(key, out.get(key)?.gone ? { ...mark, gone: true } : mark);
   }
   return [...out.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([, mark]) => mark);
 }
@@ -171,7 +208,7 @@ function marksNow(marks: readonly RuleMark[], rules: RuleSlots, before: RuleSlot
     if (slot !== "shared" && slotText(rules, slot) === null && slotText(before, slot) === null) return mine.map((mark) => ({ ...mark, gone: true as const }));
     const [held, had] = [ruleUnits(slotText(rules, slot)), ruleUnits(slotText(before, slot))];
     const of = (text: string) => mine.filter((mark) => mark.text === text);
-    const fresh = (text: string): RuleMark => ({ slot, text, id: randomUUID() });
+    const fresh = (text: string) => newMark(slot, text);
     return [...new Set([...mine.map((mark) => mark.text), ...held, ...had, ...ruleUnits(slotText(far, slot))])].flatMap((text): RuleMark[] => {
       const own = of(text);
       if (!held.includes(text)) return own.length > 0 ? own.map((mark) => ({ ...mark, gone: true })) : [{ slot, text, id: "", gone: true }];
@@ -210,7 +247,7 @@ function marksWeighed(mine: Side, theirs: Side): { mine: RuleMark[]; theirs: Rul
 function marksOfOwn(mine: RuleSlots, marks: readonly RuleMark[], theirs: readonly RuleMark[], agreed: RuleSlots | null): RuleMark[] {
   return SLOTS.flatMap((slot) => ruleUnits(slotText(mine, slot)).filter((text) =>
     !holds(agreed, slot, text) && !marksFor(marks, slot, text).some((mark) => !mark.gone) && marksFor(theirs, slot, text).some((mark) => !mark.gone),
-  ).map((text) => ({ slot, text, id: randomUUID() })));
+  ).map((text) => newMark(slot, text)));
 }
 
 /** What two lists' marks settle in one slot before its three-way merge. */
@@ -261,6 +298,22 @@ const agreedOf = (theirs: string | null, ...also: (string | null)[]) => {
 const emptySlots = (): RuleSlots => slotsOf(null, null, () => null);
 const same = (a: RuleSlots, b: RuleSlots) => JSON.stringify(a) === JSON.stringify(b);
 const slotsOnly = ({ shared, runtimes }: RuleSlots): RuleSlots => ({ shared, runtimes });
+const mapSlots = (rules: RuleSlots, to: (value: string | null, slot: Slot) => string | null): RuleSlots => ({
+  shared: to(rules.shared, "shared"),
+  runtimes: Object.fromEntries(INBOX_PROMPT_HOSTS.map((host) => [host, to(rules.runtimes[host], host)])) as Record<InboxPromptHost, string | null>,
+});
+/** The rules an Inbox from before the coordinators' kind is told of, and merged with. */
+const forEveryone = (rules: RuleSlots): RuleSlots => mapSlots(rules, (value) => inboxRulesOfKind(value, "everyone"));
+const marksForEveryone = (marks: readonly RuleMark[]) => marks.filter(({ text }) => !inboxRuleForCoordinators(text));
+/** `rules`, for everyone, with the coordinators' rules `mine` holds back at the places they had. */
+const withCoordinators = (rules: RuleSlots, mine: RuleSlots): RuleSlots => mapSlots(rules, (value, slot) => {
+  const was = slotText(mine, slot);
+  if (inboxRulesOfKind(was, "everyone") === value) return was;
+  const units = ruleUnits(value);
+  ruleUnits(was).forEach((unit, i) => void (inboxRuleForCoordinators(unit) && units.splice(i, 0, unit)));
+  return joined(units, value, was);
+});
+
 /** The rules of `base` that `held` holds too, slot by slot. */
 const within = (base: RuleSlots, held: RuleSlots): RuleSlots => ({
   shared: agreedOf(base.shared, held.shared),
@@ -356,7 +409,7 @@ const lost = (before: RuleSlots, after: RuleSlots) =>
  * What this Inbox last agreed with a linked machine, the stamp of that machine's list it last merged (`stamp`), and
  * this Inbox's own stamp just after that merge (`own`).
  */
-type Base = RuleSlots & { stamp?: number; own?: number };
+type Base = RuleSlots & { stamp?: number; own?: number; /** Written by an Inbox that knows the coordinators' rules: one without says nothing of them. */ kinds?: true };
 
 /**
  * A prompts change with `remove_rule` (Settings' remove): that rule taken out of every slot that holds it, as the
@@ -484,9 +537,19 @@ export function createRulesShared(host: RulesSharedHost) {
   const state = (peer: string | null = null): SharedRules | null => {
     if (!readable()) return null;
     const agreed = peer ? bases()[peer] : undefined;
-    const base = agreed ? { ...slotsOnly(agreed), ...(agreed.stamp !== undefined ? { stamp: agreed.stamp } : {}) } : null;
+    const stamp = agreed?.stamp !== undefined ? { stamp: agreed.stamp } : {};
     const rules = rulesOfConfig(host.loadConfig());
-    return { rules, stamp: stampNow(), ...(base ? { base } : {}), saved_by: savedByKept(savedBy(), rules), marks: marksHere(rules) };
+    const marks = marksHere(rules);
+    const whole = { rules, ...(agreed ? { base: { ...slotsOnly(agreed), ...stamp } } : {}), saved_by: savedByKept(savedBy(), rules), marks };
+    // For an Inbox from before the coordinators' rules: the others, and a base that names these, so it takes them out.
+    const plain = forEveryone(rules);
+    const base = agreed && mapSlots(forEveryone(agreed), (value, slot) => {
+      if (slot !== "shared" && value === null) return null;
+      const known = [...ruleUnits(slotText(rules, slot)), ...marks.filter((mark) => mark.slot === slot).map((mark) => mark.text)].filter(inboxRuleForCoordinators);
+      return joined([...ruleUnits(value), ...new Set(known)], value);
+    });
+    const said = { rules: plain, ...(base ? { base: { ...base, ...stamp } } : {}), saved_by: savedByKept(savedBy(), plain), marks: marksForEveryone(marks) };
+    return { ...said, stamp: stampNow(), all: JSON.stringify(said) === JSON.stringify(whole) ? {} : whole };
   };
   /**
    * The rules changed here: the stamp moves past every earlier one, the highest ever written included (and the clock,
@@ -508,7 +571,8 @@ export function createRulesShared(host: RulesSharedHost) {
     return Object.fromEntries(Object.entries(all).flatMap(([peer, value]) => {
       const read = readSharedRules({ rules: value, stamp: record(value)?.stamp });
       const own = record(value)?.own;
-      return read ? [[peer, { ...read.rules, ...(read.stamp !== undefined ? { stamp: read.stamp } : {}), ...(Number.isSafeInteger(own) ? { own: own as number } : {}) }]] : [];
+      const kinds = record(value)?.kinds === true;
+      return read ? [[peer, { ...(kinds ? read.rules : forEveryone(read.rules)), ...(kinds ? { kinds } : {}), ...(read.stamp !== undefined ? { stamp: read.stamp } : {}), ...(Number.isSafeInteger(own) ? { own: own as number } : {}) }]] : [];
     }));
   };
   return {
@@ -523,7 +587,22 @@ export function createRulesShared(host: RulesSharedHost) {
       restoreSeen();
       const before = rulesOfConfig(host.loadConfig());
       const marks = readable() ? marksHere(before) : [];
-      host.savePrompts(withRuleReplaced(withRuleRemoved(change, before), before));
+      const restore = change.inbox?.restore_rule;
+      if (restore) {
+        // Apply Undo to the lists as they are now. A concurrent addition or a repeated Undo survives intact.
+        const inbox: NonNullable<InboxPromptsChange["inbox"]> = {};
+        for (const slot of restore.slots) {
+          const current = slotText(before, slot);
+          if (ruleUnits(current).includes(restore.text)) continue;
+          const rules = current ? `${current}\n${restore.text}` : restore.text;
+          if (slot === "shared") inbox.rules = rules;
+          else inbox.runtimes = { ...inbox.runtimes, [slot]: { rules } };
+        }
+        if (!Object.keys(inbox).length) return;
+        host.savePrompts({ inbox });
+      } else {
+        host.savePrompts(withRuleReplaced(withRuleRemoved(change, before), before));
+      }
       const after = rulesOfConfig(host.loadConfig());
       // Only a change of the rules moves the stamp and tells linked machines: not a reminder, guide or writing-style
       // save, nor the remove of a rule already gone.
@@ -533,6 +612,10 @@ export function createRulesShared(host: RulesSharedHost) {
       const added = saver ? [...unitsIn(after)].filter((unit) => !had.has(unit)).map((text) => ({ text, session: saver.session, host: saver.host, at })) : [];
       // The person's own rewording stays the rule that session saved; words that were a rule already keep their own record.
       const edit = change.inbox?.replace_rule;
+      if (restore && !had.has(restore.text)) {
+        const { slots: _, ...original } = restore;
+        added.push(original);
+      }
       const was = savedByKept(savedBy(), before);
       const reworded = edit && !had.has(edit.to) ? was.filter((one) => one.text === ruleUnits(edit.from)[0]).map((one) => ({ ...one, text: edit.to })) : [];
       keepSavedBy(savedByKept([...was, ...reworded, ...added], after));
@@ -540,39 +623,49 @@ export function createRulesShared(host: RulesSharedHost) {
       changed();
     },
     /** A linked machine's rules, read in its list: merged three ways against what the two last agreed on. */
-    adopt(peer: string, far: SharedRules): boolean {
+    adopt(peer: string, said: SharedRules): boolean {
       const lostHere = restoreSeen();
-      const own = state();
-      if (!own) return false;
-      const mine = own.rules;
+      const here = state();
+      if (!here) return false;
+      // An Inbox from before the coordinators' rules: only the others are merged with it; these stay here as they are.
+      const older = said.all === undefined;
+      const plain = <T extends RuleSlots>(rules: T): T => (older ? { ...rules, ...forEveryone(rules) } : rules);
+      const far: SharedRules = older
+        ? { ...said, rules: plain(said.rules), ...(said.base ? { base: plain(said.base) } : {}), ...(said.marks ? { marks: marksForEveryone(said.marks) } : {}) }
+        : { ...said, ...said.all };
+      const own = { ...here, ...here.all };
+      const whole = own.rules;
+      const mine = plain(whole);
       const all = bases();
       // Their base was built from a list of this side that this config.json no longer knows (restored from an older
       // copy, or deleted; seen even after a save here, by the stamp file): what the restore lost is taken back, as
       // after a deletion, not taken out on every machine.
       const theirBase = far.base?.stamp;
       const restored = theirBase !== undefined && (theirBase > (own.stamp ?? 0) || (lostHere !== null && theirBase > lostHere.from && theirBase <= lostHere.to));
-      const held = restored ? undefined : all[peer];
+      const held = restored || !all[peer] ? undefined : plain(all[peer]);
       // Read late, older than a list of that machine already merged: nothing in it is news.
       if (far.stamp !== undefined && held?.stamp !== undefined && far.stamp < held.stamp) return false;
       const from = mergeBase(mine, far.rules, held ?? null, far.base ?? null);
       // Marks of an agent kind's slot the two do not share (settleSharedRules leaves it alone) are not for this list. An
       // earlier build sends none: its rules are weighed three ways alone.
       const shares = (slot: Slot) => slot === "shared" || (mine.runtimes[slot] !== null && far.rules.runtimes[slot] !== null) || (from !== null && from.runtimes[slot] !== null);
-      const marks = { mine: own.marks ?? [], theirs: (far.marks ?? []).filter(({ slot }) => shares(slot)) };
+      const ownMarks = own.marks ?? [];
+      const marks = { mine: older ? marksForEveryone(ownMarks) : ownMarks, theirs: (far.marks ?? []).filter(({ slot }) => shares(slot)) };
       marks.mine = [...marks.mine, ...marksOfOwn(mine, marks.mine, marks.theirs, from)];
       const settled = settleSharedRules(mine, far.rules, from, far.marks ? marksWeighed({ rules: mine, marks: marks.mine, base: held ?? null }, { rules: far.rules, marks: marks.theirs, base: far.base ?? null }) : undefined);
-      const next = { ...settled, rules: withSavedFollowed(settled.rules, mine, far.rules, own.saved_by ?? [], far.saved_by ?? []) };
-      const moved = !same(next.rules, mine);
+      const merged = withSavedFollowed(settled.rules, mine, far.rules, own.saved_by ?? [], far.saved_by ?? []);
+      const next = { ...settled, rules: older ? withCoordinators(merged, whole) : merged };
+      const moved = !same(next.rules, whole);
       if (moved) {
-        if (lost(mine, next.rules)) host.saveConfig({ inboxRulesPrevious: { rules: mine, at: new Date().toISOString() } });
+        if (lost(whole, next.rules)) host.saveConfig({ inboxRulesPrevious: { rules: whole, at: new Date().toISOString() } });
         host.savePrompts(sharedRulesChange(next.rules));
       }
       // Marked before any linked machine is told, so it reads the rules and their marks together; marks learned alone are told too.
-      const learned = keepMarks(marksNow([...marks.mine, ...marks.theirs], next.rules, mine, far.rules));
+      const learned = keepMarks(marksNow([...ownMarks, ...marks.mine, ...marks.theirs], next.rules, whole, far.rules));
       if (moved || learned || restored) changed(); // `restored`: so the linked machine reads this list, and its base with this side, again
       if (moved) void host.refreshNotes().catch(() => {});
       keepSavedBy(savedByKept([...(own.saved_by ?? []), ...(far.saved_by ?? [])], next.rules));
-      const nextBase: Base = { ...next.base, ...(far.stamp !== undefined ? { stamp: far.stamp } : {}), own: stampNow() };
+      const nextBase: Base = { ...next.base, ...(far.stamp !== undefined ? { stamp: far.stamp } : {}), own: stampNow(), kinds: true };
       if (!held || !same(held, nextBase)) host.saveConfig({ inboxRulesBases: { ...bases(), [peer]: nextBase } });
       return moved;
     },

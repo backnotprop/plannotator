@@ -1,7 +1,7 @@
 /**
  * The coordinator's asks linked to its threads (the person, 2026-12-14, option C; docs/agent-guides/inbox-coordinator.md,
- * "Asks"): in the Threads panel a worker counts the person's asks on it, an ask ends with its worker's agent, and either
- * side under the pointer (or a tap on a phone) lights what it links on the other while the rest steps back. The links are
+ * "Asks"): in the Threads panel a worker counts the person's asks on it, an ask ends with its worker's agent, and the
+ * row under the pointer changes alone (the person, 2026-12-15: "the whole hover interaction needs to go"). The links are
  * written by the coordinator's `ask --thread`, through the Inbox's own coordinator route. ASKS_LINKED_SHOTS=<dir> writes
  * pictures. Made-up projects and people only. Build the binary first (see inbox.spec.ts).
  */
@@ -19,7 +19,7 @@ const shots = process.env.ASKS_LINKED_SHOTS ? resolve(process.env.ASKS_LINKED_SH
 
 test.afterAll(async () => removeInboxScratch());
 
-test('asks and threads linked: counts on the workers, the agent on each ask, and either side lights the other', async ({ browser }) => {
+test('asks and threads linked: counts on the workers, the agent on each ask, and the row under the mouse changes alone', async ({ browser }) => {
   test.setTimeout(180_000);
   const root = inboxScratch('plannotator-asks-linked-');
   const dataDir = join(root, 'data');
@@ -43,7 +43,7 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   mkdirSync(project, { recursive: true });
   const say = async (host: string, session: string, subject: string) => {
     const res = await fetch(`${base}/mcp`, { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: project, agent_host: host, agent_session: session, subject, body: `${subject}: on it.` } } }) });
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: project, agent_host: host, agent_session: session, subject, body: `${subject}: on it.`, steps: [{ step: 'Check layout', status: 'done' }, { step: 'Verify', status: 'doing' }] } } }) });
     const text = await res.text();
     return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string; message_id: string } } }).result.structuredContent;
   };
@@ -56,7 +56,7 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   };
 
   const chat = await say('claude-code', 'ses-chat', 'Release desk');
-  const reply = await say('claude-code', 'ses-reply', 'Coordinator chat: reply box and Tot picker');
+  const reply = await say('claude-code', 'ses-reply', 'Coordinator chat: reply box, Tot picker and phone layout');
   const panel = await say('claude-code', 'ses-panel', 'Threads panel: draggable sidebar');
   const audit = await say('codex', 'ses-audit', 'Main Inbox visual audit');
   expect((await window('/api/inbox/coordinators', { thread_id: chat.thread_id, name: 'Release desk' })).status).toBe(200);
@@ -70,7 +70,7 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   await coordinatorCall({ verb: 'ask', key: 'tot', from: from('Use the'), name: 'Choose the coordinator’s Tot', state: 'in-progress', threads: [reply.thread_id] });
   await coordinatorCall({ verb: 'ask', key: 'drag', from: from('Make the'), name: 'Threads panel draggable', state: 'in-progress' });
   // Linked after the work started: the link alone, the state kept.
-  expect(await coordinatorCall({ verb: 'ask', key: 'drag', threads: [panel.thread_id] })).toMatchObject({ json: { state: 'in-progress', threads: [panel.thread_id] } });
+  expect(await coordinatorCall({ verb: 'ask', key: 'drag', threads: [panel.thread_id] })).toMatchObject({ json: { state: 'in-progress', threads: [{ id: panel.thread_id, name: 'Threads panel: draggable sidebar' }] } });
   await coordinatorCall({ verb: 'ask', key: 'icon', from: from('How do I'), name: 'Changing the coordinator icon', state: 'complete' });
 
   const desk = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light' });
@@ -81,7 +81,12 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   const list = page.locator('[data-coordinator-list]').first();
   const row = (id: string) => list.locator(`[data-co-row="${id}"]`);
   const ask = (key: string) => list.locator(`[data-co-ask="${key}"]`);
-  const lit = () => list.locator('[data-co-linked]').evaluateAll((all) => all.map((el) => el.getAttribute('data-co-row') ?? el.getAttribute('data-co-ask')));
+  /** Every row's look, by its id or key. */
+  const looks = () => list.locator('[data-co-row], [data-co-ask]').evaluateAll((all) => Object.fromEntries(all.map((el) => {
+    const { backgroundColor, opacity, color } = getComputedStyle(el);
+    const count = el.querySelector('.ib-co-askn');
+    return [el.getAttribute('data-co-row') ?? el.getAttribute('data-co-ask')!, [backgroundColor, opacity, color, count && getComputedStyle(count).color].join(' ')];
+  })));
   const shoot = async (on: Page, name: string) => {
     if (!shots) return;
     mkdirSync(shots, { recursive: true });
@@ -96,23 +101,36 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   await page.mouse.move(1, 1);
   await shoot(page, 'desktop-1-rest');
 
-  await row(reply.thread_id).hover();
-  await expect.poll(lit).toEqual(['reply-box', 'tot']);
-  await expect(ask('drag')).toHaveCSS('opacity', '0.45');
-  await expect(ask('tot')).toHaveCSS('opacity', '1');
-  await shoot(page, 'desktop-2-worker-hovered');
+  // Pointing at a row changes its own background and no other row, and the page writes nothing for a worker's: it is CSS.
+  const rest = await looks();
+  await list.evaluate((el) => {
+    const seen: string[] = ((window as unknown as { seen: string[] }).seen = []);
+    new MutationObserver((all) => seen.push(...all.map((m) => `${m.type} ${m.attributeName} ${(m.target as Element).className}`))).observe(el, { subtree: true, childList: true, attributes: true });
+  });
+  for (const [id, el] of [[reply.thread_id, row(reply.thread_id)], [panel.thread_id, row(panel.thread_id)], ['drag', ask('drag')], ['icon', ask('icon')]] as const) {
+    await el.hover();
+    await expect.poll(async () => (await looks())[id]).not.toBe(rest[id]);
+    const now = await looks();
+    expect({ ...now, [id]: rest[id] }).toEqual(rest);
+    if (id === panel.thread_id) expect(await page.evaluate(() => (window as unknown as { seen: string[] }).seen)).toEqual([]);
+    if (id === reply.thread_id) await shoot(page, 'desktop-2-worker-hovered');
+    if (id === 'drag') await shoot(page, 'desktop-3-ask-hovered');
+  }
+  // Off the list, then out of the window: nothing stays lit, and the goal's tip is gone.
+  await page.mouse.move(1, 1);
+  await expect.poll(looks).toEqual(rest);
+  await ask('tot').hover();
+  await expect(page.locator('[data-co-asktip]')).toBeVisible();
+  await page.mouse.move(-20, -20);
+  await expect.poll(looks).toEqual(rest);
+  await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
+  // Keyboard focus draws its ring and lights nothing.
+  await row(reply.thread_id).focus();
+  expect(await looks()).toEqual(rest);
+  await ask('drag').focus();
+  expect(await looks()).toEqual(rest);
 
-  await ask('drag').hover();
-  await expect.poll(lit).toEqual([panel.thread_id]);
-  await expect(row(reply.thread_id)).toHaveCSS('opacity', '0.45');
-  await shoot(page, 'desktop-3-ask-hovered');
-
-  // An ask answered in the chat links nothing, and nothing steps back.
-  await ask('icon').hover();
-  await expect.poll(lit).toEqual([]);
-  await expect(row(reply.thread_id)).toHaveCSS('opacity', '1');
-
-  // On a phone, a tap on a worker (its details open) lights its asks.
+  // On a phone, a tap on a worker opens its details and lights none of its asks.
   const phoneCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 3, isMobile: true, hasTouch: true, colorScheme: 'light' });
   const phone = await phoneCtx.newPage();
   phone.on('pageerror', (error) => errors.push(`phone: ${error.message}`));
@@ -120,8 +138,18 @@ test('asks and threads linked: counts on the workers, the agent on each ask, and
   await phone.locator('[data-co-phone-toggle]').first().tap();
   const phoneList = phone.locator('[data-coordinator-list]').first();
   await expect(phoneList.locator(`[data-co-row="${reply.thread_id}"]`)).toBeVisible({ timeout: 30_000 });
+  // A long title and its goal count must leave the same two columns as a short title.
+  await expect(phoneList.locator(`[data-co-row="${reply.thread_id}"] .ib-co-askn`)).toHaveText('2');
+  for (const width of [320, 390]) {
+    await phone.setViewportSize({ width, height: 844 });
+    const columns = await phoneList.locator('[data-co-row]').evaluateAll(rows => rows.map(row =>
+      ['.ib-co-agent', '.ib-co-steps'].map(sel => Math.round(row.querySelector(sel)!.getBoundingClientRect().left))));
+    expect(columns).toHaveLength(3);
+    for (const pair of columns) expect(pair).toEqual(columns[0]!);
+  }
   await phoneList.locator(`[data-co-row="${reply.thread_id}"]`).tap();
-  await expect.poll(() => phoneList.locator('[data-co-linked]').evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(['reply-box', 'tot']);
+  await expect(phoneList.locator(`[data-co-row="${reply.thread_id}"]`)).toHaveAttribute('aria-expanded', 'true');
+  expect(new Set(await phoneList.locator('[data-co-ask]').evaluateAll((all) => all.map((el) => `${getComputedStyle(el).backgroundColor} ${getComputedStyle(el).opacity}`))).size).toBe(1);
   if (shots) await phone.screenshot({ path: join(shots, 'phone-1-worker-tapped.png') });
   await phoneCtx.close();
   expect(errors).toEqual([]);

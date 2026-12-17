@@ -165,13 +165,12 @@ const measure = (pane: Locator, words: string) =>
     const over = Math.min(view.bottom, ...[...foot.children].map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1).map((r) => r.top));
     const mine = [...body.querySelectorAll<HTMLElement>('article[data-author="person"]')].filter((a) => a.textContent?.includes(words)).at(-1);
     const box = mine?.querySelector('.ib-body')?.getBoundingClientRect();
-    const run = [...section.querySelectorAll('.ib-pbody .ib-run')].at(-1)?.getBoundingClientRect();
-    // A coordinator's chat says it works in its header (the ring round the face); its line is not drawn with nothing to say.
-    const ring = section.querySelector('[data-co-head] [data-co-working]')?.getBoundingClientRect();
+    const run = foot.querySelector('[data-work-strip]')?.getBoundingClientRect();
+    const reply = foot.querySelector('.ib-footrow, .ib-rbox')?.getBoundingClientRect();
     return {
       gap: Math.round(body.scrollHeight - body.scrollTop - body.clientHeight),
       sentInView: !!box && box.height > 0 && box.top >= view.top - 1 && box.bottom <= over + 1,
-      workingInView: run && run.height > 0 ? run.top >= view.top - 1 && run.bottom <= over + 1 : !!ring && ring.height > 0,
+      workingInView: !!run && run.height > 0 && run.top >= view.top - 1 && run.bottom <= (reply?.top ?? innerHeight) + 1,
     };
   }, words);
 
@@ -221,17 +220,28 @@ async function watchEnd(pane: Locator): Promise<() => Promise<Frame[]>> {
     pane.page().evaluate(() => {
       const seen = (window as unknown as { __end: { on: boolean; frames: Frame[] } }).__end;
       seen.on = false;
-      return seen.frames;
+      // Two frames' measurements can be handed over in either order: they are read in the order they were drawn.
+      return seen.frames.sort((a, b) => a.at - b.at);
     });
 }
 
 /** The frames short of the end, as words for a failure. */
-const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short`).slice(0, 12);
+const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) => `${f.at} ms: ${f.gap} px short (first frame looked at: ${frames[0]!.at} ms)`).slice(0, 12);
 
-/** Reply opened, `words` in the box; the press itself is `press`, so a watch can start before it. */
+// Navigation can still be laying out the editor. Require the one-line field
+// before typing, then check the same height from the first frame of Send.
+async function restingChat(pane: Locator, phone: boolean) {
+  const height = phone ? 54 : 52;
+  await expect(pane).toHaveAttribute('data-co-chat', '');
+  await expect(pane.locator('.ib-rbox textarea')).toHaveValue('');
+  await expect(pane.locator('.ib-rbox')).toHaveCSS('height', `${height}px`);
+  return height;
+}
+
+/** Put words in the field. Keep the press separate so a watch can start before it. */
 async function write(pane: Locator, words: string, phone: boolean): Promise<{ press: () => Promise<void> }> {
   const hit = (target: Locator) => (phone ? target.tap() : target.click());
-  await hit(pane.locator('.ib-pfoot [data-reply-button]'));
+  if (await pane.getAttribute('data-co-chat') === null) await hit(pane.locator('.ib-pfoot [data-reply-button]'));
   await pane.locator('.ib-rbox').getByRole('textbox').fill(words);
   return { press: () => hit(pane.locator('.ib-rbox').getByRole('button', { name: /^Send/ }).first()) };
 }
@@ -239,7 +249,10 @@ async function write(pane: Locator, words: string, phone: boolean): Promise<{ pr
 /** The person scrolls up: their wheel on a computer; on a phone the view moves as a drag moves it. */
 async function scrollUp(page: Page, pane: Locator, by: number, phone: boolean): Promise<void> {
   if (phone) {
-    await pane.locator('.ib-pbody').evaluate((body, by) => body.scrollBy({ top: -by, behavior: 'instant' }), by);
+    await pane.locator('.ib-pbody').evaluate((body, by) => {
+      body.dispatchEvent(new Event('touchmove', { bubbles: true }));
+      body.scrollBy({ top: -by, behavior: 'instant' });
+    }, by);
   } else {
     await pane.locator('.ib-pbody').hover({ position: { x: 200, y: 200 } });
     await page.mouse.wheel(0, -by);
@@ -286,7 +299,7 @@ for (const phone of [false, true]) {
         const from = await body.evaluate((b) => Math.round(b.scrollTop));
         const sent = await watchEnd(pane);
         await sending.press();
-        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '.ib-pbody .ib-run[data-run="working"]').last()).toBeVisible({ timeout: 30_000 });
+        await expect(pane.locator(at === 'chat' ? '[data-co-head] [data-co-working]' : '[data-work-strip]').last()).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(1200);
         const landed = await measure(pane, first);
         expect(landed, 'at the end, the message and the working line in view').toEqual({ gap: expect.any(Number), sentInView: true, workingInView: true });
@@ -348,9 +361,7 @@ for (const phone of [false, true]) {
 }
 
 for (const phone of [false, true]) {
-  // Known, and fixed by #5174, which turns this back on: the answered card gets shorter as the Send lands, and the text
-  // being read moves with it (38 px in Chromium on a desktop, 71 to 105 px in WebKit).
-  test.fixme(`${phone ? 'phone' : 'desktop'}: a Send of picks alone goes to the end at the press, and its late landing moves nobody who scrolled up since`, async ({ browser }) => {
+  test(`${phone ? 'phone' : 'desktop'}: a Send of picks alone goes to the end at the press, and its late landing moves nobody who scrolled up since`, async ({ browser }) => {
     const { thread, fake } = studio;
     const { defaultBrowserType: _b, ...iphone } = devices['iPhone 15'];
     const context = await browser.newContext(phone ? iphone : { viewport: { width: 1280, height: 800 } });
@@ -379,8 +390,11 @@ for (const phone of [false, true]) {
       if (phone) await sendPicks.tap();
       else await sendPicks.click();
       await expect.poll(() => asked).toBe(true);
-      await page.waitForTimeout(400);
-      expect((await measure(pane, pick)).gap, 'px from the end from the press on').toBeLessThanOrEqual(NEAR);
+      // A loaded phone can defer its first animation frame. Keep the POST held until the scroll finishes.
+      await expect.poll(async () => (await measure(pane, pick)).gap, { message: 'at the end while still sending' }).toBeLessThanOrEqual(NEAR);
+      const preview = pane.locator('article[data-sending]').filter({ hasText: pick });
+      await expect(preview).toBeVisible();
+      const original = await preview.elementHandle();
       await scrollUp(page, pane, 200, phone);
       // The line being read, not the scroll offset: the answered card above gets shorter, and the browser or the window
       // then changes the offset to keep this line where it is.
@@ -392,6 +406,7 @@ for (const phone of [false, true]) {
       await expect.poll(async () => (await messages(studio, thread)).at(-1)!.author.kind).toBe('person');
       await expect(pane.locator('article[data-author="person"]').filter({ hasText: pick }).last()).toBeAttached();
       await page.waitForTimeout(1500);
+      expect(await original.evaluate(row => row.isConnected && !row.hasAttribute('data-sending'))).toBe(true);
       expect(Math.abs((await lineAt()) - reading), 'px the line being read moved as the Send landed').toBeLessThanOrEqual(1);
     } finally {
       release();
@@ -404,3 +419,256 @@ for (const phone of [false, true]) {
 test('no page error in any case', () => {
   expect(errors).toEqual([]);
 });
+
+for (const { what, of, at } of CASES) {
+  test(`slow Send keeps one message in place in ${what}`, async ({ browser, browserName }) => {
+    const m = of();
+    const thread = m[at];
+    const phone = m === laptop;
+    const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
+    const size = phone ? iphone.viewport : { width: 1280, height: 800 };
+    const context = await browser.newContext({
+      ...(phone ? iphone : { viewport: size }),
+      colorScheme: phone ? 'dark' : 'light',
+      ...(shots ? { recordVideo: { dir: join(shots, 'raw'), size } } : {}),
+    });
+    const page = await context.newPage();
+    const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
+    const words = 'Please check the release notes.';
+    try {
+      m.fake.configure({ hold: true });
+      await page.goto(`${studio.url}#thread=${thread}`);
+      const field = pane.locator('.ib-rbox textarea');
+      const restingHeight = at === 'chat' ? await restingChat(pane, phone) : 0;
+      const send = await write(pane, words, phone);
+      if (at === 'chat') await expect(pane.locator('[data-work-strip]')).toHaveCount(0);
+      await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+        await page.waitForTimeout(900);
+        await route.continue();
+      });
+      await page.waitForTimeout(600);
+      const watch = await pane.evaluateHandle((section, words) => {
+        const changes: { n: number; count: number; same: boolean; clear: boolean; open: boolean; editor: number; strip: boolean; receipt: boolean; y: number; width: number; height: number; background: string; opacity: string; gap: number; pending: boolean; parts: string }[] = [];
+        let firstBody: Element | null = null;
+        let first: Element | undefined;
+        let frame = 0;
+        let n = 0;
+        function sample() {
+          n += 1;
+          const rows = [...section.querySelectorAll('article[data-author="person"]')].filter(a => a.textContent?.includes(words));
+          const row = rows[0];
+          // The box as it is seen: hidden while its Send is out.
+          const field = section.querySelector<HTMLTextAreaElement>('.ib-rbox:not([hidden]) textarea');
+          if (row || first || field?.value === '') {
+            const bubble = row?.querySelector('.ib-body');
+            if (row && !first) {
+              first = row;
+              firstBody = bubble ?? null;
+            }
+            const body = section.querySelector<HTMLElement>('.ib-pbody')!;
+            const foot = section.querySelector<HTMLElement>('.ib-pfoot')!;
+            const last = body.lastElementChild!;
+            const room = () => parseFloat(getComputedStyle(body).paddingBottom) || 0;
+            const before = room();
+            const state = {
+              n, count: rows.length, same: row === first && bubble === firstBody, clear: !field || field.value === '', open: !!field, editor: field?.closest('.ib-rbox')?.getBoundingClientRect().height ?? 0, strip: !!foot.querySelector('[data-work-strip]'), receipt: !!row?.querySelector('.ib-undl'),
+              background: bubble ? getComputedStyle(bubble).backgroundColor : '', opacity: row ? getComputedStyle(row).opacity : '',
+              pending: !!row?.hasAttribute('data-sending'),
+            };
+            if (!row || !bubble) changes.push({ ...state, y: 0, width: 0, height: 0, gap: 0, parts: '' });
+            else {
+              // Where they are as this frame is drawn, as in `watchEnd`: read here, they can still be put right before the paint.
+              const drawn = new IntersectionObserver((entries) => {
+                drawn.disconnect();
+                const box = (of: Element) => entries.find((e) => e.target === of)?.boundingClientRect;
+                const [at, view, end, whole, under] = [box(bubble), box(body), box(last), box(row), box(foot)];
+                if (!at || !view || !end || !bubble.isConnected || !last.isConnected) return;
+                const past = end.bottom - view.bottom;
+                const gap = [past + before, past + room()].sort((a, b) => Math.abs(a) - Math.abs(b))[0]!;
+                changes.push({ ...state, y: at.y, width: at.width, height: at.height, gap, parts: `view ${view.height}, foot ${under?.height}, message ${whole?.height}, ${row.getAttribute('data-outbox-state') ?? row.querySelector('[data-delivery]')?.getAttribute('data-delivery') ?? 'no receipt'}` });
+              });
+              for (const el of new Set([bubble, body, last, row, foot])) drawn.observe(el);
+            }
+          }
+          frame = requestAnimationFrame(sample);
+        }
+        sample();
+        // Two frames' measurements can be handed over in either order: they are read in the order they were drawn.
+        return () => { cancelAnimationFrame(frame); return changes.sort((a, b) => a.n - b.n); };
+      }, words);
+      await send.press();
+      await expect(pane.locator('article[data-sending]')).toBeVisible();
+      if (at === 'chat') await expect(field).toHaveValue('');
+      else await expect(pane.locator('.ib-pfoot[data-sending-reply] [data-reply-button]')).toBeVisible();
+      if (at === 'chat') await expect(pane.locator('[data-work-sending]')).toHaveText('Sending…');
+      await expect(pane.locator('[data-work-strip]:not([data-work-sending])').last()).toBeVisible({ timeout: 30_000 });
+      // A working line can be there before this Send: the reply itself has to land before the last frames are watched.
+      await expect(pane.locator('article[data-sending]')).toHaveCount(0, { timeout: 30_000 });
+      await page.waitForTimeout(900);
+      const changes = await watch.evaluate(stop => stop());
+      expect(changes[0]?.pending).toBe(true);
+      expect(changes.at(-1)?.pending).toBe(false);
+      const { width, height, background } = changes[0]!;
+      expect(height).toBeGreaterThan(0);
+      if (at === 'chat') expect(background).not.toBe('rgba(0, 0, 0, 0)');
+      let settled: number | undefined;
+      let prior = Infinity;
+      const moves: string[] = [];
+      let was = '';
+      for (const frame of changes) {
+        expect(frame).toMatchObject({ count: 1, same: true, clear: true, open: at === 'chat', editor: restingHeight, opacity: '1', width, height, background });
+        if (at === 'chat') expect(frame.strip, `Sending and Working share the foot from the first frame (${frame.n}, ${frame.parts})`).toBe(true);
+        // "Undelivered …" with its buttons is news the reply brings: it makes its own room over the end while it shows.
+        if (frame.receipt) continue;
+        if (settled === undefined) {
+          expect(frame.y).toBeLessThanOrEqual(prior + 1);
+          prior = frame.y;
+          if (frame.gap <= 1 && frame.pending) settled = frame.y;
+        } else if (Math.abs(frame.y - settled) > 1) {
+          // Once it is there, nothing moves it: the box reset at the press, and the answer and the agent's start take no room.
+          moves.push(`${settled} to ${frame.y}, box ${frame.open ? 'open' : 'closed'}, ${frame.pending ? 'sending' : 'sent'} (${was} then ${frame.parts})`);
+          settled = frame.y;
+        }
+        was = frame.parts;
+      }
+      expect(moves, 'moves after it reached its place').toEqual([]);
+      expect(settled).toBeDefined();
+    } finally {
+      m.fake.configure({ hold: false });
+      await context.close();
+      if (shots) renameSync(await page.video()!.path(), join(shots, `${browserName}-${at}-${m.name}.webm`));
+    }
+  });
+}
+
+test('a refused attachment returns to the field, then a retry and consecutive sends each land once', async ({ browser }) => {
+  const thread = studio.chat;
+  const context = await browser.newContext({ reducedMotion: 'reduce', colorScheme: 'dark' });
+  const page = await context.newPage();
+  const pane = page.locator(`section.ib-pane[data-thread-id="${thread}"]:not(.ib-co-page)`);
+  const field = pane.locator('.ib-rbox textarea');
+  const words = 'See the attached notes.';
+  try {
+    studio.fake.configure({ hold: true });
+    await page.goto(`${studio.url}#thread=${thread}`);
+    const restingHeight = await restingChat(pane, false);
+    const send = await write(pane, words, false);
+    await pane.locator('[data-reply-attach]').setInputFiles({ name: 'agenda.md', mimeType: 'text/markdown', buffer: Buffer.from('Ship Friday') });
+    await expect(pane.locator('[data-compose-file="done"]')).toHaveCount(1);
+    let refuse = true;
+    await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+      await page.waitForTimeout(600);
+      if (refuse) await route.fulfill({ status: 409, json: { error: 'Please retry this reply.' } });
+      else await route.continue();
+    });
+    await send.press();
+    const pending = pane.locator('article[data-sending]');
+    await expect(pending).toContainText('agenda.md');
+    await expect(field).toBeVisible();
+    await expect(field).toHaveValue('');
+    expect((await pane.locator('.ib-rbox').boundingBox())!.height).toBe(restingHeight);
+    await expect(field).toHaveValue(words);
+    await expect(pending).toHaveCount(0);
+    await expect(pane.locator('[data-compose-file="done"]')).toBeVisible();
+    refuse = false;
+    await send.press();
+    await expect(pending).toContainText('agenda.md');
+    const size = async (of: Locator) => of.locator('.ib-body').evaluate((b) => [b.getBoundingClientRect().width, b.getBoundingClientRect().height]);
+    const before = await size(pending);
+    const sent = pane.locator('article[data-author="person"]').filter({ hasText: words });
+    await expect(pending).toHaveCount(0);
+    await expect(sent).toContainText('agenda.md');
+    const working = pane.locator('[data-work-strip]:not([data-work-sending])');
+    await expect(working).toBeVisible();
+    const strip = await working.elementHandle();
+    expect(await size(sent)).toEqual(before);
+    for (const text of ['Check the date.', 'Check the date.', 'Then send a summary.']) {
+      await expect(pending).toHaveCount(0);
+      await write(pane, text, false);
+      await field.press('Control+Enter');
+      await expect(pending.filter({ hasText: text })).toBeVisible();
+      await expect(field).toBeVisible();
+      await expect(field).toHaveValue('');
+      expect((await pane.locator('.ib-rbox').boundingBox())!.height).toBe(restingHeight);
+      expect(await strip.evaluate(el => el.isConnected && !el.hasAttribute('data-work-sending'))).toBe(true);
+    }
+    await expect(pending).toHaveCount(0);
+    await expect(pane.locator('article[data-author="person"]').filter({ hasText: 'Check the date.' })).toHaveCount(2);
+  } finally {
+    studio.fake.configure({ hold: false });
+    await context.close();
+  }
+});
+
+for (const phone of [false, true]) {
+  test(`long input stays folded through Send, opens on a link and folds again (${phone ? 'phone' : 'desktop'})`, async ({ browser, browserName }) => {
+    // Exercise both directions, including the phone reading a coordinator on another computer.
+    const home = phone ? studio : laptop;
+    const viewer = phone ? laptop : studio;
+    const { defaultBrowserType: _, ...iphone } = devices['iPhone 15'];
+    const context = await browser.newContext(phone ? { ...iphone, colorScheme: 'dark' } : { viewport: { width: 1280, height: 800 } });
+    const page = await context.newPage();
+    const pane = page.locator(`[data-co-chat][data-thread-id="${home.chat}"]`);
+    const words = [
+      'Please check the release notes on a phone before publishing. I lost my place twice when I opened the screenshots and came back.',
+      'Keep the first paragraph short. Put the steps for moving a project below the picture, with the old folder name and the new one on separate lines.',
+      'I also want to see which changes are still waiting for review, especially the fix for the sidebar on smaller screens.',
+      'Once the last check passes, send me the updated draft and the final checklist together.',
+    ].join('\n\n');
+    try {
+      home.fake.configure({ hold: true });
+      await page.goto(`${viewer.url}#thread=${home.chat}`);
+      await expect(pane).toBeVisible();
+      const send = await write(pane, words, phone);
+      await page.route(/\/messages\/[^/]+\/reply$/, async route => {
+        await page.waitForTimeout(800);
+        await route.continue();
+      });
+      const frames = await pane.evaluateHandle(section => {
+        const sizes: number[][] = [];
+        let frame = 0;
+        function sample() {
+          const row = section.querySelector('article[data-sending]') ?? section.querySelector('article[data-author="person"]:last-of-type');
+          if (row?.textContent?.includes('final checklist together')) {
+            // The receipt below the bubble gives its room to the working line at delivery.
+            const box = row.querySelector('summary')!.getBoundingClientRect();
+            sizes.push([box.y, box.height, box.width]);
+          }
+          frame = requestAnimationFrame(sample);
+        }
+        sample();
+        return () => { cancelAnimationFrame(frame); return sizes; };
+      });
+      await send.press();
+      const row = pane.locator('article[data-author="person"]').filter({ hasText: 'final checklist together' }).last();
+      const more = row.locator('summary').filter({ hasText: 'Show more' });
+      await expect(row).toHaveAttribute('data-sending', '');
+      await expect(more).toBeVisible();
+      await expect(row).not.toHaveAttribute('data-sending', '');
+      await page.waitForTimeout(500);
+      const sizes = await frames.evaluate(stop => stop());
+      expect(sizes.length).toBeGreaterThan(1);
+      expect(new Set(sizes.map(s => s.slice(1).join(','))).size).toBe(1);
+      expect(Math.max(...sizes.map(s => s[0])) - Math.min(...sizes.map(s => s[0]))).toBeLessThanOrEqual(1);
+      await expect(more).toBeInViewport();
+      expect(await more.evaluate(el => el.clientHeight)).toBeLessThan(170);
+      await more.click();
+      const less = row.getByRole('button', { name: 'Show less' });
+      await expect(less).toBeVisible();
+      await less.click();
+      await expect(more).toBeVisible();
+      const id = await row.getAttribute('data-message-article');
+      await page.goto(`${viewer.url}#thread=${home.chat}&msg=${id}`);
+      await expect(less).toBeVisible();
+      await less.click();
+      if (browserName === 'chromium') {
+        // Chromium’s find-in-page reveal path, without relying on the browser’s Find toolbar in headless mode.
+        await page.goto(`${viewer.url}#thread=${home.chat}:~:text=final%20checklist%20together`);
+        await expect(less).toBeVisible();
+      }
+    } finally {
+      home.fake.configure({ hold: false });
+      await context.close();
+    }
+  });
+}

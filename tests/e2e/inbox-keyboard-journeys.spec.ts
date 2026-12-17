@@ -824,18 +824,16 @@ test('J2: read a thread and its files, and come back to exactly where you were',
   await press('f');
   await at('F', { focus: pane(), address: addr(checkout, { view: 'full' }), view: 'full' });
   expect(await fileName()).toBe(stepped);
-  // The tooltips name F once, where it does the same: full screen came from beside the thread, so Side by side, not ×.
+  // The exit now carries both shortcuts when it returns to side by side.
   const fHint = page.locator('[data-shortcut-hint="inbox-thread.fullScreen"]').filter({ visible: true });
-  await tabTo(page.locator('[data-full-view-exit="exit"]'));
-  await expect(fHint).toHaveCount(1);
   await tabTo(page.locator('[data-full-view-close]'));
   await expect(page.locator('[data-shortcut-hint$=".escape"]').filter({ visible: true })).toHaveCount(1);
-  await expect(fHint).toHaveCount(0);
+  await expect(fHint).toHaveCount(1);
   await press('f');
-  // Back beside the thread as Escape comes back (#2245): focus on the file's Side by side.
-  await at('F again', { focus: pane().locator('[data-view-side]'), address: addr(checkout, { view: 'side' }), view: 'side' });
+  // Back beside the thread as Escape comes back (#2245): focus on Full screen.
+  await at('F again', { focus: pane().locator('[data-full-screen-toggle]'), address: addr(checkout, { view: 'side' }), view: 'side' });
   expect(await fileName()).toBe(stepped);
-  // The view switch's Full screen tooltip names F.
+  // The Full screen tooltip names F.
   await tabTo(pane().locator('[data-full-screen-toggle]'));
   await expect(fHint).toHaveCount(1);
 
@@ -891,8 +889,20 @@ test('J3: answer a question and send a reply; letters typed are words', async ()
   await at('draft kept', { focus: page.locator('section.ib-pane [data-edit-draft]'), address: addr(stopped), view: 'thread' });
   await press('r');
   await expect(box).toHaveValue('e r o j k n ? / g i');
-  await press('ControlOrMeta+Enter');
+  await page.keyboard.press('ControlOrMeta+Enter');
+  const compose = page.getByRole('dialog', { name: /New message/ });
+  await page.keyboard.type('abc');
+  await expect(compose).toBeHidden();
+  // A `/` inside words that go on is one of them.
+  await page.keyboard.type('a/b');
+  await expect(page.locator('dialog[data-search-palette]')).toBeHidden();
+  // Even unbound letters keep shortcuts quiet when typing outlasts the initial pause.
+  await page.keyboard.type('xxxxxxc', { delay: 130 });
+  await expect(compose).toBeHidden();
   await at('sent', { focus: articles().last().locator('[data-fold-head]'), address: addr(stopped), view: 'thread' });
+  await page.waitForTimeout(750);
+  await press('c');
+  await expect(compose).toBeVisible();
 });
 
 test('J4: search with / and open a result', async () => {

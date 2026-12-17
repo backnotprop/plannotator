@@ -1,18 +1,78 @@
+import { isInboxAttachmentId } from "@plannotator/core/inbox-attachments";
 import type { InboxAuthor } from "@plannotator/core/inbox-types";
 import { replyWords } from "@plannotator/core/inbox-folding";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
-import type { InboxCoordinatorAsk } from "./coordinator-types";
-import { cleanLine, COORDINATOR_CAPS } from "./coordinator-fields";
+import type { InboxCoordinatorAsk, InboxCoordinatorFold, InboxCoordinatorGoalKeep } from "./coordinator-types";
+import { GOAL_KEPT_MAX } from "./coordinator-goal-flags";
+import { cleanLine, cleanLines, COORDINATOR_CAPS } from "./coordinator-fields";
 
-export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]...\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread]\ncoordinator ask <key> --remove';
+export const ASK_USAGE = 'coordinator ask <key> --from <message> --name "<request>" --state <open|in-progress|complete> [--thread <thread>]... [--details <text | ->]\ncoordinator ask <key> [--state <open|in-progress|complete>] [--thread <thread>]... [--no-thread] [--details <text | ->]\ncoordinator ask <key> --state complete --result "<sentence>" [--show <message/n>[,<message/n>]]\ncoordinator ask <key> --keep "<why>"\ncoordinator ask <key> --into <other key>\ncoordinator ask <key> --unfold\ncoordinator ask <key> --pause "<why>"\ncoordinator ask <key> --remove';
 const THREAD_ID = /^[a-zA-Z0-9_]{1,80}$/;
 export const isAskThreads = (value: unknown): value is string[] => Array.isArray(value) && value.length > 0 && value.every((t) => typeof t === "string" && THREAD_ID.test(t));
 export const ASK_KEY_ERROR = "Use a short key with letters, digits, hyphens or underscores.";
 export const ASK_STATES = ["in-progress", "open", "complete"] as const;
 export const isAskState = (value: unknown): value is InboxCoordinatorAsk["state"] => ASK_STATES.some((state) => state === value);
 export const isAskKey = (value: unknown): value is string => typeof value === "string" && /^[a-zA-Z0-9_][a-zA-Z0-9_-]{0,63}$/.test(value);
+
+/**
+ * One goal (an ask), the same shape in every answer that has one (`asks`, `asks <key>`, `ask`, `coordinators <name>`).
+ * `asks <key>` adds to it: the details' text, and the person's message's time and words.
+ */
+export function goalOf(ask: InboxCoordinatorAsk, nameOf: (threadId: string) => string) {
+  return {
+    key: ask.key,
+    name: ask.name,
+    state: ask.state,
+    result: ask.result ?? null,
+    details: ask.details_at ? { at: ask.details_at } : null,
+    threads: (ask.threads ?? []).map((id) => ({ id, name: nameOf(id) })),
+    message: { id: ask.message_id },
+  };
+}
+export type CoordinatorGoalOut = ReturnType<typeof goalOf>;
+
+/** An ask's details, cleaned and whole: no length limit. Null when nothing is left, which clears them. */
+export const askDetailsText = (value: unknown): string | null => cleanLines(value, Number.POSITIVE_INFINITY);
+
+/** The most asks one window read names, and the most characters of each one's details it is given: far past what a tooltip shows. */
+export const ASK_DETAILS_READ_KEYS = 50;
+export const ASK_DETAILS_READ_CHARS = 20_000;
+
+/** The keys a read names (`keys=a,b`), or null when they are not 1 to `ASK_DETAILS_READ_KEYS` keys. */
+export function askDetailsKeysOf(value: string | null): string[] | null {
+  const keys = [...new Set((value ?? "").split(","))];
+  return keys.length <= ASK_DETAILS_READ_KEYS && keys.every(isAskKey) ? keys : null;
+}
+
+/** A goal's keeps from the file: each a fact, a why and a time; the rest passed over, the newest `GOAL_KEPT_MAX` kept. */
+function goalKeptOf(value: unknown): InboxCoordinatorGoalKeep[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .flatMap((k) => {
+      if (!k || typeof k !== "object" || typeof k.fact !== "string" || typeof k.at !== "string") return [];
+      const why = cleanLine(k.why, COORDINATOR_CAPS.status_line);
+      return why ? [{ fact: k.fact.slice(0, 2000), why, at: k.at }] : [];
+    })
+    .slice(-GOAL_KEPT_MAX);
+}
+
+/** A goal's folds from the file: each with the goal folded in (read as any goal), the rest passed over. */
+function goalFoldsOf(value: unknown): InboxCoordinatorFold[] {
+  if (!Array.isArray(value)) return [];
+  const text = (t: unknown) => (typeof t === "string" ? t : null);
+  return value
+    .flatMap((f) => {
+      if (!f || typeof f !== "object" || typeof f.at !== "string") return [];
+      const [goal] = coordinatorAsksOf([f.goal]);
+      const threads = isAskThreads(f.threads) ? [...f.threads] : [];
+      const index = Number.isSafeInteger(f.index) && f.index >= 0 ? { index: f.index as number } : {};
+      const block = typeof f.block === "string" ? { block: f.block } : {};
+      const after = f.after === null || isAskKey(f.after) ? { after: f.after as string | null } : {};
+      return goal ? [{ goal, details: text(f.details), threads, own_details: text(f.own_details), at: f.at, ...index, ...block, ...after }] : [];
+    });
+}
 
 /** Old records have no asks. Ignore malformed entries without losing the coordinator or its other requests. */
 export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
@@ -25,7 +85,16 @@ export function coordinatorAsksOf(value: unknown): InboxCoordinatorAsk[] {
     if (isAskKey(key) && isAskState(state) && name && typeof message_id === "string" && THREAD_ID.test(message_id)) {
       const linked: unknown = entry.threads;
       const threads = isAskThreads(linked) ? [...new Set(linked)] : null;
-      asks.set(key, { key, state, message_id, name, ...(threads ? { threads } : {}) });
+      const text = cleanLine(entry.result?.text, 320);
+      const ids = entry.result?.media;
+      const media = Array.isArray(ids) && ids.length <= 2 && ids.every(isInboxAttachmentId) ? ids : [];
+      const kept = goalKeptOf(entry.kept);
+      const named = entry.named && typeof entry.named === "object" && typeof entry.named.fact === "string" && Number.isSafeInteger(entry.named.times) && entry.named.times > 0 && typeof entry.named.at === "string" ? { fact: entry.named.fact.slice(0, 2000), times: entry.named.times, at: entry.named.at } : null;
+      const folded = goalFoldsOf(entry.folded);
+      const why = cleanLine(entry.paused?.why, COORDINATOR_CAPS.status_line);
+      const paused = why && typeof entry.paused.at === "string" ? { why, at: entry.paused.at } : null;
+      const completed = state === "complete" && typeof entry.completed_at === "string" ? entry.completed_at : null;
+      asks.set(key, { ...(text ? { result: { text, media } } : {}), key, state, message_id, name, ...(threads ? { threads } : {}), ...(kept.length ? { kept } : {}), ...(named ? { named } : {}), ...(folded.length ? { folded } : {}), ...(paused && state !== "complete" ? { paused } : {}), ...(completed ? { completed_at: completed } : {}) });
     }
   }
   return [...asks.values()];

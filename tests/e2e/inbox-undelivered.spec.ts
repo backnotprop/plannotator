@@ -303,11 +303,11 @@ test('waiting on a busy agent: "Undelivered N min" on the row (blue / grey), Sen
   const stuckRow = page.locator(`.ib-lbody [data-thread-id="${stuck.thread}"]`).first();
   // A wide row (1440) draws the full words (the owner, 2026-10-29), read as they are.
   await expect(heroRow.locator('[data-undelivered]')).toHaveText('Undelivered 3 min');
-  await expect(heroRow.locator('.ib-c .ib-sr')).toHaveCount(0);
+  await expect(heroRow).toHaveAccessibleName(/Waiting 3 minutes/);
+  await expect(heroRow).not.toHaveAccessibleName(/Undelivered/);
   await expect(heroRow.locator('[data-undelivered]')).not.toHaveAttribute('data-stuck', /.*/);
   await expect(stuckRow.locator('[data-undelivered]')).toHaveText('Undelivered 3 min');
   await expect(stuckRow.locator('[data-undelivered]')).toHaveAttribute('data-stuck', '');
-  // The badge is the count's cell: the row reads it in its name.
   await expect(heroRow).toContainText('Undelivered 3 min');
   expect((await message(hero.thread, hero.reply)).deliver_now_by ?? null).toBeNull();
   await page.mouse.move(1, 1);
@@ -370,6 +370,8 @@ test('on a phone: the row badge, the band and a 44 px Send now', async ({ browse
     await page.goto(world.url);
     const row = page.locator(`.ib-mrow[data-thread-id="${hero.thread}"]`);
     await expect(row.locator('[data-undelivered]')).toHaveText('Undelivered 3m');
+    await expect(row).toHaveAccessibleName(/Waiting 3 minutes/);
+    await expect(row).not.toHaveAccessibleName(/Undelivered/);
     // A phone row keeps one tap target: no Send now on it.
     await expect(page.locator('[data-row-send-now]')).toHaveCount(0);
     await shot(page, 'phone-list');

@@ -205,6 +205,37 @@ export function attachmentDrawReady(kind: string, name: string, view: TextView, 
   return Promise.resolve();
 }
 
+/**
+ * Lines that reach most of a language's rules. A grammar compiles a rule's patterns the first time a line reaches it,
+ * about 140 ms of a first TypeScript file on a fast computer, all of it between the click and the code.
+ */
+const REHEARSAL = [
+  'import { a } from "./b"; // note',
+  'export const x: Record<string, number> = { a: 1, b: call(`t${2}`, \'s\') };',
+  'export async function f(a: string, b = 1): Promise<void> { if (!a || b > 2) return; await g((c) => c.d?.[0]); }',
+  'for (const k of list) { this.m = k as T; } /** @param a words */',
+  'export class K<T> extends L implements M { private readonly n: T | null = null; get o() { return new P(/r+/g); } }',
+];
+const rehearsed = new Set<string>();
+
+/** Colours the lines above and throws them away, one per idle slot, so the language's first file draws at once. Once per language. */
+export function rehearseCode(name: string, idle: (run: () => void) => void): void {
+  const lang = getFiletypeFromFileName(name);
+  if (lang === 'text' || lang === 'ansi' || rehearsed.has(lang)) return;
+  const line = (i: number): void => {
+    const highlighter = getHighlighterIfLoaded();
+    if (i >= REHEARSAL.length || !highlighter || !areLanguagesAttached([lang]) || !areThemesAttached(DEFAULT_SYNTAX_THEME)) return;
+    rehearsed.add(lang);
+    try {
+      highlighter.codeToTokens(REHEARSAL[i]!, { lang, themes: DEFAULT_SYNTAX_THEME });
+    } catch {
+      return; // The file's own draw says what is wrong.
+    }
+    idle(() => line(i + 1));
+  };
+  idle(() => line(0));
+}
+
 /** A guided or code review's diff languages, as Pierre names them: each file's, before and after a rename. */
 export function diffLanguages(rawPatch: string): string[] {
   const langs = new Set<string>();

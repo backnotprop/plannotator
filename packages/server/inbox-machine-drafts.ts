@@ -290,8 +290,8 @@ export function heldReplyState(state: OutboxState | undefined): "pending" | "del
 
 export function createMachineDrafts(options: {
   dataDir: string;
-  /** A thread's draft changed as this Inbox shows it: every window's stream says `event: drafts`. */
-  onChange: (machine: string, threadId: string) => void;
+  /** A held offer or missing file can change without a new draft version. Ask the pane to read even a familiar version. */
+  onChange: (machine: string, threadId: string, reread: boolean) => void;
   /** The machine's line: its state, its door, and its list to read again once a held draft landed there. */
   peer: (machine: string) => DraftPeer | undefined;
   /** How a reply held for that machine stands (its outbox key): a draft it carried settles once it is delivered. */
@@ -359,7 +359,7 @@ export function createMachineDrafts(options: {
     removeHeldDraft(dataDir, machine, threadId);
     held.delete(key(machine, threadId));
   };
-  const changed = (machine: string, threadId: string) => options.onChange(machine, threadId);
+  const changed = (machine: string, threadId: string, reread = true) => options.onChange(machine, threadId, reread);
   /** The words a read offers besides the draft: a conflict's, or words that machine refused. */
   const notLandedOf = (record: HeldDraft | undefined): DraftNotLanded | null => {
     const files = record?.gone?.length ? { files: record.gone } : {};
@@ -485,7 +485,7 @@ export function createMachineDrafts(options: {
     }
     // The person wrote again: a "Not saved", a Send's wait are settled by it. Words a conflict offers stay until chosen.
     put({ v: 1, machine, thread_id: threadId, view, sent: left ? write : (record?.sent ?? null), next, ...(record?.sending ? { sending: record.sending } : {}), ...stillOffered(record, view) });
-    changed(machine, threadId);
+    changed(machine, threadId, !!notLandedOf(record ?? undefined) || !!notLandedOf(held.get(k)));
     if (peer.state === "online") void drain(machine);
     else peer.poke();
     return deleting ? { status: 200, body: { ok: true, deleted: prior !== null } } : { status: 200, body: { draft: view } };
@@ -830,6 +830,22 @@ export function createMachineDrafts(options: {
     retries.set(machine, { timer, ms });
   };
 
+  const overlayRow = <R extends InboxListRow & { machine: string }>(row: R): R => {
+    const record = held.get(key(row.machine, row.thread_id));
+    if (!record) return row;
+    const reply_at = waits(record) ? (record.view?.updated_at ?? record.conflict?.updated_at ?? null) : (row.unsent?.reply_at ?? record.conflict?.updated_at ?? null);
+    const unsent = { ...(row.unsent ?? { reply_at: null, picks: 0, comments: 0 }), reply_at };
+    return { ...row, unsent: inboxHasUnsent(unsent) ? unsent : null };
+  };
+
+  /** Prefer held words. Otherwise take a preview from this revision only. */
+  const previewDraft = (row: InboxListRow & { machine: string }) => {
+    const k = key(row.machine, row.thread_id);
+    const record = held.get(k);
+    if (record && shows(record)) return record.view ?? record.conflict ?? null;
+    return heardAt(k) === row.unsent?.reply_at ? heard(k) : undefined;
+  };
+
   return {
     /**
      * A read of the thread's draft this Inbox answers itself: the one held here, or (away) the last one heard, with
@@ -866,16 +882,16 @@ export function createMachineDrafts(options: {
     /** That machine is online (its line changed): what is held for it lands. */
     drain,
     /**
-     * That machine said its draft changed (another window there, a phone, a Send, this Inbox's own write), its list read
-     * again first: heard again on the next read. The last one heard stays meanwhile: a save held before that read
+     * That machine said its draft changed (another window there, a phone, a Send, this Inbox's own write), its row updated
+     * first: heard again on the next read. The last one heard stays meanwhile: a save held before that read
      * stands on it (its files, its quote), never on no draft; that machine judges it against its newer one as it lands.
      * Unless the list's row names that very version, it has moved on (`movedOn`): a read while that machine is away
      * shows no draft. `refreshed` false: the list could not be read again, so it may have moved on: it has. A row that
      * says no draft there (sent or discarded) also ends the names of files a landed save could not keep (`gone`).
      */
-    farChanged(machine: string, threadId: string, refreshed = true): void {
+    farChanged(machine: string, threadId: string, refreshed = true, current?: InboxListRow): void {
       const k = key(machine, threadId);
-      const row = refreshed ? options.peer(machine)?.list?.rows.find((one) => one.thread_id === threadId) : undefined;
+      const row = current ?? (refreshed ? options.peer(machine)?.list?.rows.find((one) => one.thread_id === threadId) : undefined);
       const record = held.get(k);
       if (record?.gone && row && (row.unsent?.reply_at ?? null) === null) {
         const { gone: _gone, ...rest } = record;
@@ -945,13 +961,13 @@ export function createMachineDrafts(options: {
      */
     overlay<R extends InboxListRow & { machine: string }>(rows: readonly R[]): R[] {
       if (held.size === 0) return [...rows];
-      return rows.map((row) => {
-        const record = held.get(key(row.machine, row.thread_id));
-        if (!record) return row;
-        const reply_at = waits(record) ? (record.view?.updated_at ?? record.conflict?.updated_at ?? null) : (row.unsent?.reply_at ?? record.conflict?.updated_at ?? null);
-        const unsent = { ...(row.unsent ?? { reply_at: null, picks: 0, comments: 0 }), reply_at };
-        return { ...row, unsent: inboxHasUnsent(unsent) ? unsent : null };
-      });
+      return rows.map(overlayRow);
+    },
+    /** The same badge and preview as rowsFor, with no request back to the owner. */
+    eventRow(row: InboxListRow & { machine: string }, preview?: string | null): InboxReplyDraftRow {
+      const shown = overlayRow(row);
+      const draft = previewDraft(shown);
+      return { ...shown, reply_preview: draft === undefined ? (preview ?? null) : replyDraftPreview(draft) };
     },
     /** The Drafts page's rows of linked machines that keep reply drafts: each open thread there holding unsent work. */
     async rowsFor(peers: readonly DraftPeer[], rows: readonly (InboxListRow & { machine: string })[]): Promise<InboxReplyDraftRow[]> {
@@ -960,12 +976,7 @@ export function createMachineDrafts(options: {
       return Promise.all(
         open.map(async (row) => {
           const peer = takers.get(row.machine)!;
-          const record = held.get(key(peer.id, row.thread_id));
-          let draft: InboxReplyDraft | null | undefined = record && shows(record) ? (record.view ?? record.conflict ?? null) : undefined;
-          if (draft === undefined) {
-            const last = heard(key(peer.id, row.thread_id));
-            if (last !== undefined && (last?.updated_at ?? null) === row.unsent!.reply_at) draft = last;
-          }
+          let draft = previewDraft(row);
           if (draft === undefined && row.unsent!.reply_at !== null && peer.state === "online") {
             const answer = await peer.request(`threads/${row.thread_id}/draft`, "", { method: "GET", headers: {}, timeoutMs: PREVIEW_WAIT_MS }).catch(() => null);
             const body = answer?.ok ? await answer.json().catch(() => null) : null;

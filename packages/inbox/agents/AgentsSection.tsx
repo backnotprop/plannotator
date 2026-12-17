@@ -23,6 +23,8 @@ import { MachineFold } from './MachineFold';
 import { postCloudMove, type CloudMoveAction } from '../data/actions/cloudMove';
 import { CloudAccountMark } from '../cloud/accountMarks';
 import { useCoordinatorListIds, useCoordinators } from '../coordinator/coordinatorStore';
+import { useOlderLinkedAgents } from '../data/olderLinkedAgents';
+import { similarNames, SimilarName, type NameParts } from '../similarNames';
 import { sidebarAgents, workerSessions } from './sidebarAgents';
 
 /**
@@ -162,6 +164,7 @@ type AgentOpens = 'filter' | 'message' | 'none';
 const AgentRow = memo(
   function AgentRow(props: {
     entry: AgentEntry;
+    parts?: NameParts;
     machine: MachineView | null;
     on: boolean;
     away: boolean;
@@ -345,7 +348,7 @@ const AgentRow = memo(
             {/* The mark's place: the mark is its own button over it (AgentMark: its picker). */}
             <span className="am-slot" aria-hidden="true" />
             <span className="ib-name" dir="auto">
-              {entry.name}
+              <SimilarName name={entry.name} parts={props.parts} />
             </span>
             <span className="ib-sr">
               , {agentHostName(entry.agent.host, entry.agent.runtime)}
@@ -402,6 +405,7 @@ const AgentRow = memo(
   (a, b) =>
     a.entry.agent === b.entry.agent &&
     a.entry.name === b.entry.name &&
+    a.parts?.start === b.parts?.start && a.parts?.project === b.parts?.project &&
     a.entry.machine === b.entry.machine &&
     a.entry.thread?.id === b.entry.thread?.id &&
     a.entry.thread?.subject === b.entry.thread?.subject &&
@@ -437,12 +441,16 @@ export function AgentsSection(props: AgentsSectionProps) {
   const self = props.machines.self;
   // Index threads independently of agent polls and coordinator status changes.
   const index = useMemo(() => workerSessions(props.rows, held, self), [props.rows, held, self]);
-  const groupsRead = useMemo(() => sidebarAgents(read, live, index, self), [read, live, index, self]);
+  const visible = useMemo(() => sidebarAgents(read, live, index, self), [read, live, index, self]);
+  const extra = useOlderLinkedAgents(read, visible, self);
+  const groupsRead = useMemo(() => extra ? sidebarAgents(read, live, index, self, extra) : visible, [read, live, index, self, extra, visible]);
   const statusOn = useAgentStatusOn();
   // The pointer on the list holds its order (heldOrder.ts): no row moves under a click.
   const { hold, ...holdHandlers } = useAgentOrderHold();
   const sorted = useMemo(() => agentsGroups(groupsRead, props.machines, props.rows, statusOn), [groupsRead, props.machines, props.rows, statusOn]);
   const groups = useHeldAgentOrder(sorted, hold);
+  const nameParts = useMemo(() => similarNames(sorted.flatMap(group =>
+    group.agents.map(({ name, agent }) => ({ id: agent.id, name, project: agent.project?.name })))), [sorted]);
   // A machine with no agent shows nothing, and a machine's name shows only while agents show from more than one
   // machine (the owner, 2026-11-09): with one, the agents alone. Cloud agents are not a machine's: their group's
   // caption shows whenever they do.
@@ -592,6 +600,7 @@ export function AgentsSection(props: AgentsSectionProps) {
                   <AgentRow
                     key={entry.agent.id}
                     entry={entry}
+                    parts={nameParts.get(entry.agent.id)}
                     machine={machine}
                     on={agentOn(entry)}
                     away={away}

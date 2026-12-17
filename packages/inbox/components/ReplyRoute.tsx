@@ -83,7 +83,7 @@ export const SESSION_ENDED_READ_MS = 5_000;
  * Whether one session has ended, as `askerHasEnded` reads it (the sessions route's `asker`). A read that fails or
  * takes over SESSION_ENDED_READ_MS: not ended.
  */
-async function sessionEnded(threadId: string, session: string): Promise<boolean> {
+export async function sessionEnded(threadId: string, session: string): Promise<boolean> {
   try {
     const model = await inboxApi.sessions(threadId, session, [], SESSION_ENDED_READ_MS);
     return model.asker?.session === session && model.asker.live === false;

@@ -2,7 +2,7 @@ import type { Plugin } from "@opencode/plugin";
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { inboxConfigWatch, inboxReminderRulesFor, inboxReminderRulesWatch, loadConfig, resolveAgentTool, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled, type PlannotatorConfig } from "@plannotator/shared/config";
+import { inboxConfigWatch, inboxReminderRulesFor, inboxReminderRulesWatch, loadConfig, resolveAgentTool, resolveInboxReminder, resolveInboxReminderText, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl, type PlannotatorConfig } from "@plannotator/shared/config";
 import { INBOX_COMMAND_BRIEFING, INBOX_OFF_AGENT_TEXT, INBOX_REMINDER_TEXT, INBOX_REMINDER_TEXT_NO_WAKE, INBOX_TOOL_NAME } from "@plannotator/shared/inbox/connection";
 import { readImprovementHook } from "@plannotator/shared/improvement-hooks";
 import { composeImproveContext } from "@plannotator/shared/pfm-reminder";
@@ -48,6 +48,7 @@ import type { PlanEdit } from "./plan-edits";
 import { getPlanningPrompt } from "./planning-prompt";
 import { openCodeLaunchWatch, openCodeWatchFile } from "@plannotator/shared/inbox/opencode-launch";
 import { openCodeInboxOff, openCodeInboxSilent } from "./inbox-off";
+import { registerShellSession, type ShellSessionContext } from "./shell-session";
 import { readInboxStartOff } from "@plannotator/shared/inbox/session-start-off";
 import { dropInboxDuplicates, findInboxConnection, inboxReminderAlreadyAdded, registerInboxOpenCode2, type InboxToolDomainLike } from "./inbox";
 
@@ -234,6 +235,14 @@ const serverPlugin = {
         }
       } catch (error) {
         console.error(`[Plannotator] Could not register the plannotator_inbox tool: ${error instanceof Error ? error.message : String(error)}`);
+      }
+      // `plannotator inbox …` in the agent's shell says which session runs it (shell-session.ts): a coordinator's commands.
+      if (inboxFound) {
+        try {
+          await registerShellSession(ctx as unknown as ShellSessionContext, async (sessionID) => (await resolveRootSession(v2, sessionID)).root);
+        } catch (error) {
+          console.error(`[Plannotator] Could not name the session to its shell: ${error instanceof Error ? error.message : String(error)}`);
+        }
       }
       // The Inbox reminder (INBOX_REMINDER_TEXT): one fixed system line on
       // every request of a primary agent that carries plannotator_inbox, so
@@ -464,8 +473,8 @@ async function getBridgeContext(
 ): Promise<OpenCodeBridgeContext> {
   return {
     sharingEnabled: resolveSharingEnabled(loadConfig()),
-    shareBaseUrl: process.env.PLANNOTATOR_SHARE_URL || undefined,
-    pasteApiUrl: process.env.PLANNOTATOR_PASTE_URL || undefined,
+    shareBaseUrl: resolveShareBaseUrl(),
+    pasteApiUrl: resolvePasteApiUrl(),
     agents: await getAgents(),
     ...(toolCapable ? { toolCapable: true } : {}),
   };
