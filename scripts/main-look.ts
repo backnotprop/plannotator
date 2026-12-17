@@ -1,8 +1,8 @@
 /**
  * A fast, report-only look at main after every merge, and at a fork's pull request.
  *
- *   bun run scripts/main-look.ts run [--base <ref>] [--head <ref>]   one look (CI; by hand on any range, no comments)
- *   bun run scripts/main-look.ts status [count]                       the last looks on main, from GitHub's API
+ *   bun run scripts/main-look.ts run [--base <ref>] [--head <ref>]   one look (CI, or by hand on any range)
+ *   bun run scripts/main-look.ts status [count]                       the last looks on main, from GitHub's API: verdict, range, failing test, suspect, run
  *
  * How it works:
  *  1. Range: from the newest commit a look or a heavy run ended green on to HEAD (a fork PR: its merge base), so nothing slips between looks.
@@ -11,8 +11,8 @@
  *  4. Runs the queue on every core until the budget (LOOK_BUDGET_S); what it did not reach is listed, never dropped silently.
  *  5. A test that fails is run again at once: passing then makes it "unsteady", failing again makes the look red.
  *  6. Suspect: for each failure, the merge in the range that touched the failing test, the files its output names, or what it imports.
- *  7. Report: the job summary, and the verdict as the name of the workflow's last step (`status` and the next look read it back).
- *  8. On main: one comment per failing test and suspect on its PR (or commit), found again by a hidden marker, edited when it passes again.
+ *  7. Report: the job summary, with the merges in the range and the likeliest one per failure. Nothing is posted anywhere else.
+ *  8. The verdict, first failing test and suspect are the name of the workflow's last step: `status` and the next look read them back.
  *  9. It never fails its job, blocks, cancels or waits for anything; the release gate and heavy.yml never read it.
  * 10. Repository ties are the CONFIG block and the test map (scripts/ci-affected.ts); copy those two to use it elsewhere.
  */
@@ -57,21 +57,18 @@ const git = (args: string[]) => {
 };
 const isAncestor = (a: string, b: string) => Bun.spawnSync(['git', 'merge-base', '--is-ancestor', a, b], { cwd: repoRoot }).exitCode === 0;
 
-type Api = (path: string, init?: { method: string; body: unknown }) => Promise<any>;
+type Api = (path: string) => Promise<any>;
 function github(env = process.env): Api {
   const repo = env.GITHUB_REPOSITORY || 'backnotprop/plannotator';
-  return async (path, init) => {
+  return async (path) => {
     const url = `${env.GITHUB_API_URL || 'https://api.github.com'}/repos/${repo}/${path}`;
     if (!env.GH_TOKEN) {
       // By hand: the gh CLI's own sign-in.
-      const args = ['gh', 'api', `repos/${repo}/${path}`, ...(init ? ['-X', init.method, '--input', '-'] : [])];
-      const r = Bun.spawnSync(args, { stdin: init ? Buffer.from(JSON.stringify(init.body)) : undefined });
+      const r = Bun.spawnSync(['gh', 'api', `repos/${repo}/${path}`]);
       if (r.exitCode !== 0) throw new Error(`gh api ${path.split('?')[0]}: ${r.stderr.toString().trim()}`);
       return JSON.parse(r.stdout.toString() || 'null');
     }
     const res = await fetch(url, {
-      method: init?.method ?? 'GET',
-      body: init ? JSON.stringify(init.body) : undefined,
       headers: { Authorization: `Bearer ${env.GH_TOKEN}`, Accept: 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' },
       signal: AbortSignal.timeout(30_000),
     });
@@ -84,12 +81,16 @@ function github(env = process.env): Api {
 // The verdict line: the name of the workflow's last step.
 
 export type Verdict = 'green' | 'red' | 'unsteady';
-export type Line = { verdict: Verdict; base: string; head: string; suspects: string[] };
+/** `failing`: the first failing test (red) or unsteady one; `suspects`: its likeliest merge first (#PR, or a commit when there is none). */
+export type Line = { verdict: Verdict; base: string; head: string; suspects: string[]; failing?: string };
 export const formatLine = (l: Line, extra: string) =>
-  `${STEP_PREFIX}${l.verdict} ${l.base.slice(0, 10)}..${l.head.slice(0, 10)}${l.suspects.length ? ` | suspect ${l.suspects.join(',')}` : ''}${extra ? ` | ${extra}` : ''}`;
+  `${STEP_PREFIX}${l.verdict} ${l.base.slice(0, 10)}..${l.head.slice(0, 10)}${l.failing ? ` | failing ${l.failing}` : ''}${l.suspects.length ? ` | suspect ${l.suspects.join(',')}` : ''}${extra ? ` | ${extra}` : ''}`;
 export function parseLine(name: string): Line | null {
-  const m = /^look: (green|red|unsteady) ([0-9a-f]+)\.\.([0-9a-f]+)(?: \| suspect ([^|\s]+))?/.exec(name);
-  return m ? { verdict: m[1] as Verdict, base: m[2]!, head: m[3]!, suspects: m[4] ? m[4].split(',') : [] } : null;
+  const m = /^look: (green|red|unsteady) ([0-9a-f]+)\.\.([0-9a-f]+)/.exec(name);
+  if (!m) return null;
+  const failing = / \| failing (\S+)/.exec(name)?.[1];
+  const suspect = / \| suspect (\S+)/.exec(name)?.[1];
+  return { verdict: m[1] as Verdict, base: m[2]!, head: m[3]!, suspects: suspect ? suspect.split(',') : [], ...(failing ? { failing } : {}) };
 }
 
 type Run = { id: number; head_sha: string; html_url: string; created_at: string; status: string; conclusion: string | null; display_title?: string };
@@ -261,46 +262,7 @@ export function suspectOf(r: Pick<Result, 'file' | 'out'>, commits: Commit[], re
 
 const ref = (c: Commit) => (c.pr ? `#${c.pr}` : c.sha.slice(0, 10));
 
-// ---------------------------------------------------------------------------
-// Comments: one per failing test and suspect, found again by its marker.
-
-const MARK = (test: string, sha: string) => `<!-- main-look test=${test} suspect=${sha} -->`;
-const noMention = (s: string) => s.replace(/@/g, '@​');
 const tail = (s: string, n: number) => s.trim().split('\n').slice(-n).join('\n').replace(/```/g, "'''");
-
-async function commentsOn(api: Api, target: string): Promise<{ id: number; body: string }[]> {
-  return (await api(`${target}/comments?per_page=100`)) ?? [];
-}
-const targetOf = (c: { pr: number | null; sha: string }) => (c.pr ? `issues/${c.pr}` : `commits/${c.sha}`);
-const editPath = (c: { pr: number | null }, id: number) => (c.pr ? `issues/comments/${id}` : `comments/${id}`);
-
-export async function comment(api: Api, fails: { r: Result; c: Commit }[], passed: Set<string>, past: Look[], head: string, runUrl: string, log: string[]) {
-  for (const { r, c } of fails) {
-    const body = noMention(`${MARK(r.name, c.sha)}\n**The look at main finds \`${r.name}\` failing**, and this merge is the likeliest cause (it changed what the test reads). Seen at ${head.slice(0, 10)}: ${runUrl}\n\n\`\`\`\n${tail(r.out, 25)}\n\`\`\`\nThis comment is edited when a later look passes it. Report only: nothing waits on it.`);
-    try {
-      const existing = (await commentsOn(api, targetOf(c))).find((x) => x.body.includes(MARK(r.name, c.sha)));
-      if (existing) await api(editPath(c, existing.id), { method: 'PATCH', body: { body } });
-      else await api(`${targetOf(c)}/comments`, { method: 'POST', body: { body } });
-      log.push(`commented on ${ref(c)} for ${r.name}`);
-    } catch (e) { log.push(`could not comment on ${ref(c)}: ${(e as Error).message}`); }
-  }
-  // Edit the comments of earlier red looks whose test passed in this one.
-  // The red looks since the last one that was not red (newest first).
-  const since = past.filter((l) => l.line).findIndex((l) => l.line!.verdict !== 'red');
-  const reds = past.filter((l) => l.line).slice(0, since < 0 ? undefined : since);
-  const suspects = new Set(reds.flatMap((l) => l.line!.suspects));
-  for (const s of suspects) {
-    const c = s.startsWith('#') ? { pr: Number(s.slice(1)), sha: '' } : { pr: null, sha: s };
-    try {
-      for (const x of await commentsOn(api, targetOf(c))) {
-        const m = /<!-- main-look test=(\S+) suspect=\S+ -->/.exec(x.body);
-        if (!m || !passed.has(m[1]!) || x.body.includes('**Passing again**')) continue;
-        await api(editPath(c, x.id), { method: 'PATCH', body: { body: noMention(`${m[0]}\n**Passing again**: the look at ${head.slice(0, 10)} passes \`${m[1]}\` (${runUrl}). It was red earlier; nothing to do.`) } });
-        log.push(`marked ${s} passing again for ${m[1]}`);
-      }
-    } catch (e) { log.push(`could not read the comments on ${s}: ${(e as Error).message}`); }
-  }
-}
 
 // ---------------------------------------------------------------------------
 // One look
@@ -317,7 +279,6 @@ async function look(args: string[]) {
   }, (CONFIG.budgetS + 120) * 1000).unref();
   const opt = (n: string) => { const i = args.indexOf(n); return i >= 0 ? args[i + 1] : undefined; };
   const env = process.env;
-  const onMain = env.GITHUB_EVENT_NAME === 'push' && env.GITHUB_REF === 'refs/heads/main' && !opt('--base');
   const head = git(['rev-parse', opt('--head') ?? 'HEAD']);
   const api = github();
   const summary: string[] = [];
@@ -346,14 +307,8 @@ async function look(args: string[]) {
   const verdict: Verdict = failed.length ? 'red' : unsteady.length ? 'unsteady' : 'green';
   const suspects = [...new Set(fails.flatMap(({ c }) => (c ? [ref(c)] : [])))];
   const extra = [failed.length && `${failed.length} failing`, unsteady.length && `${unsteady.length} unsteady`, (notReached.length + cut.length) && `${notReached.length + cut.length} not reached`].filter(Boolean).join(', ');
-  const line = formatLine({ verdict, base, head, suspects }, extra);
-
-  const runUrl = env.GITHUB_RUN_ID ? `${env.GITHUB_SERVER_URL}/${env.GITHUB_REPOSITORY}/actions/runs/${env.GITHUB_RUN_ID}` : 'a local run';
-  const log: string[] = [];
-  if (onMain && env.GH_TOKEN) {
-    const passed = new Set(results.filter((r) => r.state === 'pass' || r.state === 'unsteady').map((r) => r.name));
-    await comment(api, fails.filter((f): f is { r: Result; c: Commit } => !!f.c), passed, past, head, runUrl, log);
-  }
+  const first = fails[0]?.r.name ?? unsteady[0]?.name;
+  const line = formatLine({ verdict, base, head, suspects, ...(first ? { failing: first } : {}) }, extra);
 
   const s = (ms: number) => `${Math.round(ms / 1000)} s`;
   const md: string[] = [`### ${verdict === 'red' ? 'Red' : verdict === 'unsteady' ? 'Green, with unsteady tests' : 'Green'}: ${base.slice(0, 10)}..${head.slice(0, 10)} in ${s(Date.now() - t0)}`, '', ...summary, ...notes.map((n) => `- ${n}`)];
@@ -364,7 +319,6 @@ async function look(args: string[]) {
   const missed = [...cut.map((r) => `${r.name} (stopped at the time limit)`), ...notReached.map((i) => i.name), ...left];
   if (missed.length) md.push('', `Not reached in ${CONFIG.budgetS} s (${missed.length}; heavy.yml runs them):`, ...missed.slice(0, 80).map((m) => `- ${m}`));
   md.push('', 'Browser specs: none here (they need the compiled app, more than this look has); heavy.yml runs them.');
-  md.push(...log.map((l) => `- ${l}`));
   console.log(md.join('\n'));
   console.log(`\n${line}`);
   console.log(`MAIN_LOOK_TIMES ${JSON.stringify(results.map((r) => [r.name, r.state, r.ms]))}`);
@@ -375,7 +329,9 @@ async function look(args: string[]) {
 async function status(count: number) {
   for (const l of await looks(github(), count)) {
     const when = l.run.created_at.replace('T', ' ').slice(0, 16);
-    console.log(`${when}  ${l.run.head_sha.slice(0, 10)}  ${l.line ? l.line.verdict.padEnd(8) : (l.run.conclusion ?? l.run.status).padEnd(8)}  ${l.line ? `${l.line.base}..${l.line.head}${l.line.suspects.length ? `  suspect ${l.line.suspects.join(', ')}` : ''}` : ''}  ${l.run.html_url}`);
+    const v = l.line ? l.line.verdict : `${l.run.conclusion ?? l.run.status} (no verdict)`;
+    const what = l.line ? `${l.line.base}..${l.line.head}${l.line.failing ? `  ${l.line.failing}` : ''}${l.line.suspects.length ? `  suspect ${l.line.suspects.join(', ')}` : ''}` : '';
+    console.log(`${when}  ${v.padEnd(8)}  ${what}  ${l.run.html_url}`);
   }
 }
 

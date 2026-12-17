@@ -65,7 +65,7 @@ describe('CI never bottlenecks a merge or a website change', () => {
   });
 
   test('(d) the two looks are report only: one job each, a fixed trigger, nothing waits for them, and they wait for nothing', () => {
-    const why = `${RULE}\nInstead: keep main-look.yml to one job on a push to main, and fork-look.yml to one job that only a fork's pull request starts, both on GitHub's runners, at most 10 minutes, never failing their job; no other workflow or release script may read them.`;
+    const why = `${RULE}\nInstead: keep main-look.yml to one job on a push to main, and fork-look.yml to one job that only a fork's pull request starts, both on GitHub's runners, at most 10 minutes, never failing their job, reading only (no comments: they would notify people and could blame the wrong one); no other workflow or release script may read them.`;
     const shape = (file: string) => {
       const wf = read(file);
       const jobs = Object.values(wf.jobs);
@@ -81,7 +81,7 @@ describe('CI never bottlenecks a merge or a website change', () => {
     expect(triggers(read('main-look.yml').on), why).toEqual({ push: { branches: ['main'] } });
     expect(shape('main-look.yml'), why).toEqual({
       jobs: 1, needs: null, runsOn: 'ubuntu-24.04', short: true, look: true, secrets: false, cancels: false,
-      perms: { contents: 'read', 'pull-requests': 'write', actions: 'read' },
+      perms: { contents: 'read', actions: 'read' },
     });
     const fork = read('fork-look.yml');
     expect(triggers(fork.on), why).toEqual({ pull_request: null });

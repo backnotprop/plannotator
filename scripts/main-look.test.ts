@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { comment, newestGreen, runQueue, suspectOf, type Commit, type Item, type Result } from './main-look';
+import { formatLine, newestGreen, parseLine, runQueue, suspectOf, type Commit, type Item } from './main-look';
 
 const item = (name: string, kind: Item['kind'] = 'test'): Item => ({ kind, name, file: name, cmd: [], why: '' });
 
@@ -40,26 +40,9 @@ describe('the look at main', () => {
     expect(newestGreen(['zz'], 'd', ancestor)).toBeNull();
   });
 
-  test('one comment per failing test and suspect: a second red look edits it, a later pass marks it passing, and no one is mentioned', async () => {
-    const store = new Map<number, string>();
-    let next = 1;
-    const api = async (path: string, init?: { method: string; body: unknown }) => {
-      if (!init) return [...store].map(([id, body]) => ({ id, body }));
-      const body = (init.body as { body: string }).body;
-      if (init.method === 'POST') store.set(next++, body);
-      else store.set(Number(path.split('/').pop()), body);
-      return {};
-    };
-    const r = { ...item('tests/a.test.ts'), state: 'fail', ms: 1, out: 'expected @someone' } as Result;
-    const c: Commit = { sha: 'c1', subject: '', pr: 7, files: [] };
-    await comment(api, [{ r, c }], new Set(), [], 'h1', 'url', []);
-    await comment(api, [{ r, c }], new Set(), [], 'h2', 'url', []);
-    expect(store.size).toBe(1);
-    expect([...store.values()][0]).toContain('h2');
-    expect([...store.values()][0]).not.toMatch(/@\w/);
-    const redLook = { run: {} as never, line: { verdict: 'red' as const, base: 'b', head: 'h2', suspects: ['#7'] } };
-    await comment(api, [], new Set(['tests/a.test.ts']), [redLook], 'h3', 'url', []);
-    expect(store.size).toBe(1);
-    expect([...store.values()][0]).toContain('Passing again');
+  test('the verdict step names the failing test and the suspect, which `status` and the next look read back', () => {
+    const red = parseLine(formatLine({ verdict: 'red', base: 'a'.repeat(40), head: 'b'.repeat(40), suspects: ['#5693', '#5695'], failing: 'tests/inbox-structure.test.ts' }, '2 failing, 9 not reached'));
+    expect(red).toEqual({ verdict: 'red', base: 'a'.repeat(10), head: 'b'.repeat(10), suspects: ['#5693', '#5695'], failing: 'tests/inbox-structure.test.ts' });
+    expect(parseLine('look: none')).toBeNull();
   });
 });

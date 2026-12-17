@@ -6,7 +6,8 @@ name: Main look
 # and heavy.yml never read it. scripts/ci-never-bottleneck.test.ts holds it to
 # that. The newest push wins: a running look is never cancelled, and the
 # waiting ones collapse to the newest, which looks at everything since the last
-# green look or heavy run, so no merge slips between two looks.
+# green look or heavy run, so no merge slips between two looks. It reports in
+# its summary and its last step's name only: it comments nowhere.
 on:
   push:
     branches: [main]
@@ -25,7 +26,6 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
-      pull-requests: write
       actions: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
