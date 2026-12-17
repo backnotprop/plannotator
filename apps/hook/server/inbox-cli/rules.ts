@@ -8,6 +8,7 @@
 
 import { inboxRuleForCoordinators } from "@plannotator/shared/inbox/connection";
 import type { InboxRuleSavedBy } from "@plannotator/core/inbox-types";
+import type { RemovedRule } from "@plannotator/server/inbox-rules-changes";
 import { ruleUnits } from "@plannotator/server/inbox-rules-shared";
 import { type Command, type Ctx, type Kind, type Parsed, Refused, refuse, shellWord } from "./commands";
 
@@ -35,17 +36,24 @@ export const NOTHING_KIND: Kind<never> = {
 export const noComputer = (a: Parsed<never>, what: string): string | null =>
   a.flags.has("--computer") ? `${what} take no --computer: ${what === "rules" ? "the rules are one list on every linked computer" : "each computer has its own, as in the window; run it there"}.` : null;
 
-async function rulesOf(ctx: Ctx<never>): Promise<RuleShape[]> {
+type SettingsRules = { shared?: string | null; runtimes?: Record<string, string | null>; saved_by?: InboxRuleSavedBy[] };
+
+async function settingsRules(ctx: Ctx<never>): Promise<SettingsRules> {
   const answer = await ctx.read("/api/inbox/settings?store=0");
-  const rules = (answer.body?.prompts as { rules?: { shared?: string | null; runtimes?: Record<string, string | null>; saved_by?: InboxRuleSavedBy[] } } | undefined)?.rules;
+  const rules = (answer.body?.prompts as { rules?: SettingsRules } | undefined)?.rules;
   if (answer.status !== 200 || !rules) refuse("inbox_unavailable", "Plannotator Inbox did not say its rules.");
+  return rules!;
+}
+
+async function rulesOf(ctx: Ctx<never>, rules?: SettingsRules): Promise<RuleShape[]> {
+  rules ??= await settingsRules(ctx);
   const saver = (text: string) => {
     const by = rules!.saved_by?.find((s) => s.text === text);
     return by ? `${by.host ?? "an agent"} (${by.session})` : null;
   };
   const out: RuleShape[] = [];
-  for (const text of ruleUnits(rules!.shared ?? null)) out.push({ n: out.length + 1, text, applies: inboxRuleForCoordinators(text) ? "coordinators" : "everyone", saved_by: saver(text) });
-  for (const host of AGENT_LISTS) for (const text of ruleUnits(rules!.runtimes?.[host] ?? null)) out.push({ n: out.length + 1, text, applies: host, saved_by: saver(text) });
+  for (const text of ruleUnits(rules.shared ?? null)) out.push({ n: out.length + 1, text, applies: inboxRuleForCoordinators(text) ? "coordinators" : "everyone", saved_by: saver(text) });
+  for (const host of AGENT_LISTS) for (const text of ruleUnits(rules.runtimes?.[host] ?? null)) out.push({ n: out.length + 1, text, applies: host, saved_by: saver(text) });
   return out;
 }
 
@@ -79,6 +87,18 @@ function mustHaveSession(ctx: Ctx<never>, verb: string): void {
 
 const line = (ctx: Ctx<never>, words: string) => `${ctx.self} inbox rules ${words}`;
 
+/** The rules agents took out or reworded on this computer, newest first (server inbox-rules-changes.ts). */
+async function removedOf(ctx: Ctx<never>): Promise<RemovedRule[]> {
+  const answer = await ctx.read("/api/inbox/settings/rule-changes");
+  const removed = answer.body?.removed as RemovedRule[] | undefined;
+  if (answer.status !== 200 || !Array.isArray(removed)) refuse("inbox_unavailable", "Plannotator Inbox did not say the rules agents changed.");
+  return removed!;
+}
+
+const removedLine = (r: RemovedRule) => `${r.id}  ${r.after === null ? "removed" : "reworded"} by ${r.host ?? "an agent"} (${r.session}) ${r.at}\n    was: ${r.before}${r.now !== null ? `\n    now: ${r.now}` : ""}`;
+
+const LIST_NAMES: Record<string, string> = { shared: "the rules for every agent", "claude-code": "Claude Code's own rules", pi: "Pi's own rules", opencode: "OpenCode's own rules" };
+
 /** The caller's host, as add_rule records who saved a rule (the tool's connection fills it; a shell's call does not). */
 const hostOf = (ctx: Ctx<never>) => (typeof ctx.by?.host === "string" ? { agent_host: ctx.by.host } : {});
 
@@ -89,10 +109,16 @@ export const RULE_COMMANDS: readonly Command<never>[] = [
     args: "[--for everyone|coordinators|claude-code|pi|opencode]",
     refs: 0,
     flags: ["--for"],
-    help: "The person's rules for agents, numbered, each with who it is for and the agent that saved it (none: the person wrote it).",
+    switches: ["--removed"],
+    help: "The person's rules for agents, numbered, each with who it is for and the agent that saved it (none: the person wrote it). --removed: the rules agents took out or reworded on this computer, with their old words.",
     example: "list",
     check: (a) => noComputer(a, "rules"),
     run: async (a, ctx) => {
+      if (a.flags.has("--removed")) {
+        const removed = await removedOf(ctx);
+        if (removed.length === 0) return { text: "No rule an agent took out or reworded on this computer.\n", json: { removed } };
+        return { text: `${removed.map(removedLine).join("\n")}\n`, json: { removed } };
+      }
       const only = a.flags.get("--for");
       const all = (await rulesOf(ctx)).filter((r) => typeof only !== "string" || r.applies === only);
       const json = { rules: all };
@@ -135,6 +161,36 @@ export const RULE_COMMANDS: readonly Command<never>[] = [
       const result = await changeOf(ctx, old, { rule: a.words.slice(1).join(" ") });
       const saved = typeof result.rule === "string" ? result.rule : a.words.slice(1).join(" ");
       return { text: `Changed the person's rule ${old.n}.\nBefore: ${old.text}\nNow: ${saved}\n`, json: { rule: saved, before: old.text }, undo: line(ctx, `change ${shellWord(saved)} ${shellWord(old.text)}`) };
+    },
+  },
+  {
+    noun: "rules",
+    verb: "restore",
+    args: "<id>",
+    refs: 0,
+    words: "rest",
+    tool: "add_rule",
+    help: "Put back the old words of a rule an agent took out or reworded on this computer, as the person asked, through add_rule. <id> from rules list --removed.",
+    example: "restore 3f2a…",
+    check: (a) => noComputer(a, "rules") ?? (a.words.length !== 1 ? "rules restore takes one id from rules list --removed." : null),
+    run: async (a, ctx) => {
+      mustHaveSession(ctx, "restore");
+      const found = (await removedOf(ctx)).filter((r) => r.id.startsWith(a.words[0]!.trim()));
+      if (found.length !== 1) refuse("rule_not_found", `${found.length === 0 ? "No rule an agent took out or reworded on this computer has" : "More than one change starts with"} that id: a change made on another linked computer is put back there. Run '${ctx.self} inbox rules list --removed'. Nothing changed.`, "rule");
+      const back = found[0]!;
+      const rules = await settingsRules(ctx);
+      if (back.now !== null) {
+        const old = ruleNamed(await rulesOf(ctx, rules), back.now, ctx.self);
+        await changeOf(ctx, old, { rule: back.before });
+        return { text: `Put back the person's rule ${old.n}.\nBefore: ${back.now}\nNow: ${back.before}\n`, json: { rule: back.before, before: back.now }, undo: line(ctx, `change ${shellWord(back.before)} ${shellWord(back.now)}`) };
+      }
+      // add_rule fills the rules for every agent and the caller's own kind's list, if it has one: only where it was.
+      const own = (slot: string) => slot !== "shared" && rules.runtimes?.[slot] != null;
+      const fills = ["shared", ...[ctx.by?.host].filter((host): host is string => typeof host === "string" && own(host))];
+      const was = back.slots.filter((slot) => slot === "shared" || own(slot));
+      if (fills.join() !== was.join()) refuse("rule_elsewhere", `That rule was in ${was.map((slot) => LIST_NAMES[slot]).join(" and ") || LIST_NAMES[back.slots[0]!]}, and add_rule from your session would put it in ${fills.map((slot) => LIST_NAMES[slot]).join(" and ")}: it cannot go back exactly. The person can put it back in Settings → Prompts. Nothing changed.`, "rule");
+      await ctx.tool("add_rule", { rule: back.before, ...hostOf(ctx) });
+      return { text: `Put back the person's rule: ${back.before}\nBefore: no such rule.\n`, json: { rule: back.before, before: null }, undo: line(ctx, `remove ${shellWord(back.before)}`) };
     },
   },
   {
