@@ -1,5 +1,6 @@
 /* The chat's column (coordinator.css sets it too, but that file may not be loaded here). */
-.ib-decide { --co-feed: 1080px; }
+.ib-decide { --co-feed: 1440px; }
+.pn-inbox .ib-decide .ib-dm-main .ib-body :is(p, li), .ib-decide-around p { max-width: 92ch; }
 .ib-decide > header .ib-decide-title { margin: 0; font-size: var(--ib-fs-18, 18px); font-weight: 650; }
 .ib-decide-count { color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); font-variant-numeric: tabular-nums; }
 .pn-inbox .ib-decide-act { display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 10px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
