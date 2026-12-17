@@ -179,6 +179,7 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
       const prompts = async () => (await settingsOf(s.port)).prompts.rules as Json;
       const post = (inbox: Json) => fetch(`${at(s.port)}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompts: { inbox } }) });
       const removed = async () => (await command(s.port, "rules", ["list", "--removed"])).answer.removed as Json[];
+      await post({ rules: "" }); // config.json is the test process's own: the test before left a rule there.
       // 1. Only as add_rule: an agent that is no coordinator, a shell with no session, a cloud agent; no way around it.
       for (const by of [AGENT, { terminal: true } as By, { host: "cloud-claude", session: "ses-cloud", name: "Cloud" } as By]) {
         expect((await command(s.port, "rules", ["restore", "c00rd"], by)).code).not.toBe(0);
