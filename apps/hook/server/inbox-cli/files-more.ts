@@ -178,11 +178,14 @@ export const DECIDED_COMMANDS: readonly Command<never>[] = [
       const decided = (answer.body!.decided as Line[])
         .filter((d) => typeof project !== "string" || d.project.name.toLowerCase() === project.toLowerCase())
         .map((d) => ({ id: d.id, text: d.text, at: d.at, agent: d.agent, thread: d.thread, project: d.project.name, rule: d.rule === true, computer: d.machine ? (ctx.computers.find((c) => c.id === d.machine)?.name ?? d.machine) : null }));
-      const away = ((answer.body!.away ?? []) as string[]).map((id) => ctx.computers.find((c) => c.id === id)?.name ?? id);
+      const away = ((answer.body!.away ?? []) as string[]).map((id) => {
+        const c = ctx.computers.find((x) => x.id === id);
+        return `${c?.name ?? id} ${c?.online === false ? "is asleep" : "did not answer"}`;
+      });
       const more = answer.body!.more === true;
       const json = { decided, more, not_answered: away };
       const lines = decided.map((d) => `${localTime(d.at)}  ${plainName(d.agent.name ?? d.agent.host ?? "agent")} in ${plainName(d.thread.subject ?? d.thread.id)} (${plainName(d.project)}${d.computer ? ` · ${plainName(d.computer)}` : ""}): ${plainName(d.text)}`);
-      const tail = [...(more && decided.length ? [`More: --before ${decided.at(-1)!.at}`] : []), ...(away.length ? [`Not listed: ${away.map(plainName).join(", ")} did not answer.`] : [])];
+      const tail = [...(more && decided.length ? [`More: --before ${decided.at(-1)!.at}`] : []), ...(away.length ? [`Not listed: ${away.map(plainName).join(", ")}.`] : [])];
       return { text: `${decided.length ? lines.join("\n") : "Nothing settled without asking."}\n${tail.length ? `${tail.join("\n")}\n` : ""}`, json };
     },
   },

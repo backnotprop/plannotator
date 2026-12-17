@@ -122,7 +122,7 @@ export const PR_READ_COMMANDS: readonly Command<ThreadRef>[] = [
       for (const computer of ctx.scope) {
         const answer = await ctx.read(`${baseOf(computer)}/pulls/risk`).catch(() => null);
         if (!answer || answer.status !== 200) {
-          if (!computer.self) silent.push(computer.name ?? "a linked computer");
+          if (!computer.self) silent.push(`${computer.name ?? "a linked computer"} ${computer.online === false ? "is asleep" : "did not answer"}`);
           continue;
         }
         const judgments = (answer.body?.judgments ?? {}) as Record<string, { level: string; why: string }>;
@@ -133,7 +133,7 @@ export const PR_READ_COMMANDS: readonly Command<ThreadRef>[] = [
       }
       out.sort((x, y) => (order[x.level] ?? 3) - (order[y.level] ?? 3));
       const lines = out.map((r) => `${r.level}  ${r.ref}  ${plainName(r.title).slice(0, 60)}: ${plainName(r.why).slice(0, 120)}${r.computer ? `  · ${plainName(r.computer)}` : ""}`);
-      return { text: `${out.length ? lines.join("\n") : "No pull request is judged yet."}\n${silent.length ? `Not read: ${silent.map(plainName).join(", ")} did not answer.\n` : ""}`, json: { risk: out, not_answered: silent } };
+      return { text: `${out.length ? lines.join("\n") : "No pull request is judged yet."}\n${silent.length ? `Not read: ${silent.map(plainName).join(", ")}.\n` : ""}`, json: { risk: out, not_answered: silent } };
     },
   },
   {
