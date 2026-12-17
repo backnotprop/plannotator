@@ -339,7 +339,11 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
     await button.click();
     await expect.poll(motion).toBe('paused');
     await page.locator('[data-steps-close]').click();
+    const t0 = Date.now();
     await expect.poll(motion).toBe('running');
+    const probe = () => page.evaluate(() => { const a = document.activeElement as HTMLElement | null; return { ms: 0, active: a ? a.tagName + ' ' + [...a.attributes].map((x) => x.name).join(',') : null, inDialog: !!a?.closest('[role="dialog"],[role="alertdialog"]'), popup: !!document.querySelector('[data-steps-panel]'), dialogs: [...document.querySelectorAll('dialog[open]')].map((d) => d.className) }; });
+    console.log('DIAG at-press', Date.now() - t0, JSON.stringify(await probe()));
+    for (let i = 0; i < 10; i++) { await page.waitForTimeout(100); console.log('DIAG later', Date.now() - t0, JSON.stringify(await probe())); }
     await page.keyboard.press('/');
     await expect(page.locator('dialog.ib-sp[open]')).toBeVisible();
     await expect.poll(motion).toBe('paused');
