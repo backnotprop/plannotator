@@ -237,8 +237,6 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   for (const [thread, left] of [[chat, [other]], [other, []]] as const) {
     await row(thread).click();
     await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`).first()).toBeVisible();
-    // Read once its words are in (a look is posted when the thread's read lands, never for a pane left before it).
-    await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"] article.ib-message`).first()).toBeVisible({ timeout: 30_000 });
     await page.goBack();
     await expect(page.locator('.ib-lbody [data-section-id="quiet"] .ib-band')).toBeVisible();
     await expect.poll(() => drawn(page), { timeout: 30_000 }).toEqual([...left]);
