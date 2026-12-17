@@ -1,0 +1,49 @@
+/* Lean headers (draft for the owner's pick; apps/inbox/leanHeaders.ts sets `data-lean` on the root).
+   A: on a computer every header is one height (the Mac app's 46 px, `--ib-host-head-h`), under one hairline, with one
+   title size, one icon size and stroke, even gaps, the agent's face a 20 px mark, and no separators: air does it.
+   B: A, and a file's own bar keeps its name, ⋯ and × in full ink; the file stepper, the pen, comments and full screen
+   stay in place, quiet until the bar is pointed at or focused (always shown on touch). A phone keeps its own bars. */
+@media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
+  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-co-sidehead, .ib-pr-bar, .ib-co-tabs) {
+    height: var(--ib-host-head-h, 46px); min-height: 0; box-sizing: border-box; border-bottom: 1px solid var(--ib-hair);
+  }
+  :root[data-lean~="a"] .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: var(--ib-host-head-h, 46px); }
+  :root[data-lean~="a"] .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) > .ib-vhead { border-bottom-color: var(--ib-hair); }
+  :root[data-lean~="a"] .pn-inbox .ib-vhead { box-sizing: border-box; background: var(--card); }
+  :root[data-lean~="a"] .pn-inbox .ib-phead:has(> h2.ib-phsubj[data-open]) { height: auto; min-height: var(--ib-host-head-h, 46px); }
+  :root[data-lean~="a"] .ib-wn { --ib-wn-bar-h: var(--ib-host-head-h, 46px); }
+
+  /* One title: 14 px, semibold, no tracking. */
+  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead h1, .ib-bhead h1, .ib-dh h1, .ib-co-sidehead h2, .ib-phead h2.ib-phsubj, .ib-phead h2.ib-phsubj[data-tface], .ib-phead h2.ib-phsubj > .ib-phsubj-t, .ib-vhead .ib-fn) {
+    font-size: var(--ib-fs-14, 14px); font-weight: 600; letter-spacing: normal;
+  }
+
+  /* One icon: 16 px, a 1.5 stroke, in 30 px targets with 4 px between them. */
+  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-vhead, .ib-co-sidehead, .ib-co-tabs, .ib-pr-bar) svg.ib-ic {
+    width: 16px !important; height: 16px !important; stroke-width: 1.5;
+  }
+  :root[data-lean~="a"] .pn-inbox :is(.ib-phead, .ib-vhead.ib-file-head) { gap: 4px; }
+  :root[data-lean~="a"] .pn-inbox :is(.ib-phead, .ib-vhead) .ib-vsep { display: none; }
+
+  /* The agent's face: a 20 px mark (agent-mark-scale), 10 px before the title. */
+  :root[data-lean~="a"] .pn-inbox .ib-tface .ib-mk.ib-big { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); }
+  :root[data-lean~="a"] .pn-inbox .ib-tface .ib-mk.ib-big > :is(svg, img) { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
+  :root[data-lean~="a"] .pn-inbox .ib-phead > .ib-tface { margin-left: 6px; }
+  :root[data-lean~="a"] .pn-inbox .ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
+}
+
+/* B: what a file's bar does now and then waits, in place, until the bar is pointed at or focused. Nothing moves:
+   only its ink comes. A comment count above 0, an armed pen, an open menu or panel stay in full view. */
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  :root[data-lean~="b"] .pn-inbox .ib-file-head :is(.ib-stepper, [data-html-annotate-toggle], .ib-vcomments, [data-full-screen-toggle]) {
+    opacity: 0; transition: opacity 120ms ease-out;
+  }
+  :root[data-lean~="b"] .pn-inbox .ib-file-head:is(:hover, :focus-within) :is(.ib-stepper, [data-html-annotate-toggle], .ib-vcomments, [data-full-screen-toggle]),
+  :root[data-lean~="b"] .pn-inbox .ib-file-head :is([aria-pressed="true"], [aria-expanded="true"], .ib-on),
+  :root[data-lean~="b"] .pn-inbox .ib-file-head .ib-vcomments:not([aria-label="Comments, 0"]) {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root[data-lean~="b"] .pn-inbox .ib-file-head * { transition: none; }
+}
