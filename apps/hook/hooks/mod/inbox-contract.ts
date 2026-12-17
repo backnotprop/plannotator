@@ -753,7 +753,7 @@ export const INBOX_GOAL_ASSUMES_RULE =
  * before the choices, and the card folds it (`packages/core/question-details.ts`). Right after INBOX_GOAL_ASSUMES_RULE.
  */
 export const INBOX_DETAILS_RULE =
-  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. Never write "as listed above": the card is often shown alone.'
+  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. The card is often shown alone, without the message around it: what it asks about, pictures too, goes inside the block, never "as listed above" or "like these pictures".'
 
 /**
  * The scenario table (approval "question-scenario-table", words approved by the owner 2026-11-23): when the best
