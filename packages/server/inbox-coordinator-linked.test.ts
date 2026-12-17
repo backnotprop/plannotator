@@ -948,6 +948,43 @@ describe("a coordinator's agents on a linked computer", () => {
     }
   }, 60_000);
 
+  test("two coordinators write to each other across the computers: news, and a question with its one answer", async () => {
+    for (const [here, there] of pairs()) {
+      const box = async (m: Machine, state = "open") => (await command(m, { verb: "inbox", kind: "coordinator", state })).json.threads as Json[];
+      const activity = async (m: Machine) => ((await command(m, { verb: "coordinators", of: m.coordinator })).json.activity as Json[]).map((a) => a.text as string);
+      const write = (m: Machine, call: Json, session = m.session) => command(m, { verb: "write", ...call }, session);
+
+      // Both are named Desk: the name means the other one.
+      const asked = await write(here, { to: "Desk", kind: "question", text: `Who has the redirect, asks ${here.name}?` });
+      expect([asked.error, asked.status]).toEqual([undefined, 200]);
+      expect(asked.json).toMatchObject({ to: there.coordinator, computer: there.name, kind: "question" });
+      const got = (await box(there)).find((i) => i.letter === "question")!;
+      expect(got).toMatchObject({ kind: "coordinator", name: `Desk on ${here.name}`, words: `Who has the redirect, asks ${here.name}?` });
+
+      expect((await write(there, { item: got.id, text: `We do, says ${there.name}.` })).json).toMatchObject({ to: here.coordinator, computer: here.name, kind: "answer" });
+      const answer = (await box(here)).find((i) => i.letter === "answer")!;
+      expect(answer).toMatchObject({ name: `Desk on ${there.name}`, words: `We do, says ${there.name}.` });
+      // One answer, and none to an answer.
+      expect((await write(there, { item: got.id, text: "Again." })).code).toBe("question_not_open");
+      expect((await write(here, { item: answer.id, text: "Thanks!" })).code).toBe("validation_error");
+
+      expect((await write(here, { to: there.coordinator, kind: "news", text: "Four agents start here now." })).status).toBe(200);
+      const news = (await box(there)).find((i) => i.letter === "news")!;
+      expect((await write(there, { item: news.id, text: "Noted." })).code).toBe("validation_error");
+
+      // The person reads both sides where they read what a coordinator did.
+      expect((await activity(here)).slice(0, 3)).toEqual([`Told "Desk" on ${there.name} (coordinator): Four agents start here now.`, `Desk on ${there.name} (coordinator) answered: We do, says ${there.name}.`, `Asked "Desk" on ${there.name} (coordinator): Who has the redirect, asks ${here.name}?`]);
+      expect((await activity(there)).slice(0, 3)).toEqual([`Desk on ${here.name} (coordinator) wrote: Four agents start here now.`, `Answered "Desk" on ${here.name} (coordinator): We do, says ${there.name}.`, `Desk on ${here.name} (coordinator) asked: Who has the redirect, asks ${here.name}?`]);
+
+      // Only a coordinator's own agent writes as it.
+      expect((await write(here, { to: "Desk", text: "Hi." }, "ses-someone-else")).code).toBe("not_a_coordinator");
+      expect((await write(here, { of: here.coordinator, to: "Desk", text: "Hi." }, "ses-someone-else")).code).toBe("only_itself");
+      lines.get(there.id)!.beforeCommand = true;
+      expect((await write(here, { to: "Desk", text: "Hi." })).code).toBe("machine_needs_update");
+      lines.get(there.id)!.beforeCommand = false;
+    }
+  }, 60_000);
+
   test("another agent reads this coordinator from either computer, in the words its own Inbox gives", async () => {
     for (const [here, there] of pairs()) {
       const read = (m: Machine, call: Json) => command(m, call, "ses-someone-else");

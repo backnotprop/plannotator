@@ -79,6 +79,11 @@ describe("parse", () => {
     // Another agent there, by a name with a space; the flag in either place, and never read as words.
     for (const argv of [["tell", "msg_01QUILL", "--to", "Claude Code 2", "Look again."], ["tell", "--to", "Claude Code 2", "msg_01QUILL", "Look again."]]) expect(call(argv)).toEqual({ verb: "tell", thread: "msg_01QUILL", to: "Claude Code 2", text: "Look again." });
     expect(parseCoordinatorCommand(["tell", "msg_01QUILL", "--to", " ", "Look again."]).ok).toBe(false);
+    // To another coordinator: news unless it asks; an answer goes to the question, not to a name.
+    expect(call(["write", "Release desk", "Two", "builds", "start."])).toEqual({ verb: "write", to: "Release desk", kind: "news", text: "Two builds start." });
+    expect(call(["write", "Release desk", "--question", "-"])).toEqual({ verb: "write", to: "Release desk", kind: "question", stdin: true });
+    expect(call(["write", "--answer", "i4101", "We do."])).toEqual({ verb: "write", item: "i4101", text: "We do." });
+    for (const argv of [["write", "Release desk"], ["write", "--answer", "i4101"], ["write", "--answer", "Release desk", "Yes."], ["write", "--answer", "i4101", "--question", "Yes?"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
     for (const verb of ["adopt", "release", "done", "stop"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
     expect(call(["restart", "msg_01LEDGER"])).toEqual({ verb: "restart", thread: "msg_01LEDGER" });
     expect(call(["restart", "msg_01LEDGER", "Fix", "only", "totals.ts."])).toEqual({ verb: "restart", thread: "msg_01LEDGER", text: "Fix only totals.ts." });

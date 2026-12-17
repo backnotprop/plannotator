@@ -34,7 +34,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan", "create", "set", "switch", "wake", "clear", "end"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "inbox", "write", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan", "create", "set", "switch", "wake", "clear", "end"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -129,8 +129,8 @@ const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everyth
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot"];
-const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--hold", "--check", "--unfold", "--cancel"];
+const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot", "--answer"];
+const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--hold", "--check", "--unfold", "--cancel", "--question"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
 type CoordinatorInboxOp = (typeof INBOX_OPS)[number];
@@ -155,6 +155,7 @@ export const TAKES: Record<Verb, string[]> = {
   correct: ["--as", "--why", "--clear"],
   pass: [],
   inbox: ["--state", "--kind", "--project", "--thread", "--text", "--after", "--until", "--long", "--all", "--except", "--in", "--at"],
+  write: ["--question", "--answer"],
   follow: [],
   unfollow: [],
   projects: [],
@@ -407,6 +408,15 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (to !== undefined && !to.trim()) return { ok: false, error: 'coordinator tell --to takes another agent\'s name in that thread, in quotes (coordinator show lists them).' };
       if (to && threads.length > 1) return { ok: false, error: "coordinator tell --to goes with one thread." };
       return many(threads, (thread) => ({ thread, ...(to ? { to } : {}), ...(text === "-" ? {} : { text }) }), text === "-" ? "text" : false);
+    }
+    case "write": {
+      const item = value("--answer");
+      const to = item === undefined ? rest[0]?.trim() : undefined;
+      const text = rest.slice(item === undefined ? 1 : 0).join(" ").trim();
+      if (item !== undefined && (!/^i[1-9]\d*$/.test(item) || flags.has("--question"))) return { ok: false, error: "coordinator write --answer takes the id of another coordinator's question in your inbox (i4101), and no --question." };
+      if ((item === undefined && !to) || !text) return { ok: false, error: "coordinator write takes another coordinator's name, in quotes (plannotator inbox machines lists them), then your words, in quotes, or - to read them from stdin. To answer its question: --answer <id> instead of the name." };
+      const call = item !== undefined ? { item } : { to: to!, kind: flags.has("--question") ? "question" : "news" };
+      return text === "-" ? done(call, "text") : done({ ...call, text });
     }
     case "restart": {
       const [thread, ...words] = rest;

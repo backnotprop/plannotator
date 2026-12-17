@@ -48,6 +48,7 @@ import type { InboxThreadAgents } from "./inbox-thread-agent";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
 import { computerLine, computersText } from "@plannotator/shared/inbox/coordinator-computers";
+import { createCoordinatorWrite } from "./inbox-coordinator-write";
 import { createCoordinatorComputers, type CoordinatorComputersDeps } from "./inbox-coordinator-computers";
 import { cloudAgentsLine, computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsage, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { actedOnItems, createCoordinatorInbox, questionOfItem, threadOfItem, type CoordinatorInboxAsk } from "./inbox-coordinator-inbox";
@@ -58,7 +59,7 @@ import { actedWords, actsOnCoordinator, managesCoordinator, inFull, inFullText, 
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "usage", "inbox", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS, ...COORDINATOR_MANAGE_VERBS] as const;
+export const COORDINATOR_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "usage", "inbox", "write", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS, ...COORDINATOR_MANAGE_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /** How long `usage` waits for the cloud accounts' lines. */
@@ -252,6 +253,7 @@ const STATUS: Record<string, number> = {
   question_answered_in_reply: 409,
   question_set_aside: 409,
   question_already_sent: 409,
+  not_saved: 503,
   goal_holds_folds: 409,
   correction_refused: 409,
 };
@@ -429,7 +431,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     ask[field] = ids as string[];
   }
   if (ask.after !== undefined && ask.verb !== "inbox" && !LONG_LISTS.has(ask.verb)) throw bad("after", `only ${[...LONG_LISTS].join(", ")} and inbox take it.`);
-  for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox" && !(field === "op" && ask.verb === "review")) throw bad(field, "only coordinator inbox takes it.");
+  for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox" && !(field === "op" && ask.verb === "review") && !(field === "kind" && ask.verb === "write")) throw bad(field, "only coordinator inbox takes it.");
   if (ask.item !== undefined && !ITEM_RE.test(ask.item)) throw bad("item", "a message's id (msg_…), or a question's (<message id>/<key>).");
   if (ask.verb === "correct") {
     if ((ask.as === undefined) === (ask.clear !== true)) throw bad("as", "coordinator correct takes --as waiting or --as working, or --clear.");
@@ -441,7 +443,8 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   // `send`: a session's shape (a T3 Code thread's included, at most its 4096 characters), never echoed back when it is not.
   if (ask.to !== undefined) ask.to = ask.to.trim();
   if (ask.verb === "tell" && ask.to !== undefined && (!ask.to || ask.to.length > 200)) throw bad("to", "an agent's name in the thread (plannotator inbox coordinator show lists them).");
-  if (ask.verb !== "steps" && ask.verb !== "tell" && ask.to !== undefined && !isInboxSessionId(ask.to) && !isT3ThreadId(ask.to)) throw bad("to", "a running agent's session (plannotator inbox coordinator agents).");
+  if (ask.verb === "write" && ask.to !== undefined && (!ask.to || ask.to.length > 200)) throw bad("to", "a coordinator's name or id (plannotator inbox machines lists them).");
+  if (ask.verb !== "steps" && ask.verb !== "tell" && ask.verb !== "write" && ask.to !== undefined && !isInboxSessionId(ask.to) && !isT3ThreadId(ask.to)) throw bad("to", "a running agent's session (plannotator inbox coordinator agents).");
   if (ask.verb === "ask") {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
@@ -466,7 +469,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
   for (const field of ["keep", "into", "unfold", "pause"] as const) if (ask[field] !== undefined && ask.verb !== "ask") throw bad(field, "only coordinator ask takes it.");
   if (ask.check !== undefined && (ask.verb !== "asks" || ask.key !== undefined || ask.state !== undefined || ask.after !== undefined)) throw bad("check", "only coordinator asks takes it, alone.");
-  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { steps: ["thread"], show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], correct: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], close: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
+  const needs: Partial<Record<CoordinatorVerb, (keyof Ask)[]>> = { steps: ["thread"], show: ["thread"], agent: ["thread"], status: ["thread", "line"], point: ["thread"], quiet: ["thread"], unquiet: ["thread"], correct: ["thread"], pass: ["pass"], start: ["name", "body"], send: ["to", "name", "body"], tell: ["thread", "text"], write: ["text"], adopt: ["thread"], release: ["thread"], done: ["thread"], stop: ["thread"], close: ["thread"], restart: ["thread"], "pass-up": ["item"], "take-back": ["item"], answer: ["question"], plan: ["message", "outcome"] };
   if (ask.remove !== undefined && ask.verb !== "ask") throw bad("remove", "only coordinator ask takes it.");
   for (const field of needs[ask.verb] ?? []) if (ask[field] === undefined) throw bad(field, `coordinator ${ask.verb} needs it.`);
   if (ask.verb === "summary" && (ask.text === undefined) === !ask.clear) throw bad("text", "the summary's lines, or clear.");
@@ -1088,6 +1091,16 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     ask: (machine, body) => deps.far!.ask(machine, body),
   });
 
+  const write = deps.items && createCoordinatorWrite({
+    coordinators: deps.coordinators,
+    items: deps.items,
+    nameOf,
+    running: (c) => ["working", "idle", "blocked"].includes(overview(c, deps.list(), undefined, now()).overview.agent?.doing ?? ""),
+    far: deps.far,
+    changed: (id) => deps.followed?.(id),
+    now,
+  });
+
   /** The linked computers' coordinators, each as its own Inbox counts it; one that does not answer, as its record last was. */
   const farOverviews = async (ask: Pick<Ask, "state" | "all">): Promise<CoordinatorOverview[]> => (await farSaid(ask)).map(({ one }) => one);
   const farSaid = async (ask: Pick<Ask, "state" | "all">): Promise<{ machine: { id: string; name: string }; one: CoordinatorOverview }[]> => {
@@ -1118,6 +1131,17 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (!computers) throw new InboxError("validation_error", "verb: machines is not taken by this Inbox.", { field: "verb" });
       const all = there ? [await computers.here(ask.all === true)] : ask.computer !== undefined ? [await computers.one(ask.computer, ask.session || null)] : await computers.all(ask.session || null);
       return { text: computersText(all, deps.computers!()[0]?.id ?? "", now()), json: { machines: all } };
+    }
+    if (ask.verb === "write") {
+      if (!write) throw new InboxError("validation_error", "verb: write is not taken by this Inbox.", { field: "verb" });
+      if (there) {
+        if (!ask.caller) throw new InboxError("session_unknown", "Only a coordinator writes to another one.");
+        return write.take(ask, ask.caller);
+      }
+      if (ask.of !== undefined) throw new InboxError("only_itself", "write is how a coordinator speaks for itself, so only its own agent runs it.");
+      const me = coordinatorOfSession(deps, ask.session);
+      deps.acted?.(me.id);
+      return write.send(ask, me);
     }
     if (ask.verb === "coordinators" && ask.of === undefined) {
       const all = [...(await overviews(ask)), ...(there ? [] : await farOverviews(ask))];
