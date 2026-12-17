@@ -110,6 +110,16 @@ export interface InboxCoordinatorBroughtNow {
   picked?: { answer: QuestionAnswer; number: number };
 }
 
+/**
+ * A thread or goal the person hid in the panel: their view only. No agent's command reads it, and the coordinator goes
+ * on tracking it.
+ */
+export interface InboxCoordinatorHidden {
+  kind: "thread" | "ask";
+  /** The thread's id, or the goal's key. */
+  id: string;
+}
+
 /** A summary line the person cleared: its cleaned text, and when. */
 export interface InboxCoordinatorCleared {
   text: string;
@@ -389,6 +399,11 @@ export interface InboxCoordinator {
   reminders?: InboxCoordinatorReminder[];
   /** When the Inbox's watch last woke it with a note or a digest, and when the last digest went (over a restart, the pace holds and a digest says since when); `reports_from`: an agent's words up to then are no report to tell (written before the watch told reports). */
   watched?: { wake_at?: string; digest_at?: string; reports_from?: string; /** The end of the last asks window a note named messages from: none before it is named again. */ asks_to?: string; /** When the last note went: a slip before it is never told again (`coordinatorSlipLine`). */ slips_to?: string; /** The pace of its batches (coordinator-batch.ts): full ones in a row, and how often the gap was broken lately. */ pace?: { full: number; early: number }; woke?: CoordinatorWoke | null; streak?: CoordinatorWakeStreak | null };
+  /**
+   * What the person hid in its panel, oldest first. The Inbox's answer to a window always has it, empty included: one
+   * without it is from an Inbox too old to hide.
+   */
+  hidden?: InboxCoordinatorHidden[];
 }
 
 /** Events a reminder or a `wait` can be for (coordinator-events.ts). */
