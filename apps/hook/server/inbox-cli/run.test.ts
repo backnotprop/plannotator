@@ -191,7 +191,7 @@ describe("projects by command", () => {
 
   test("a rename for an away computer too old to keep a newer name there is refused, nothing held", async () => {
     const w = world([{ id: C, name: "api", root: "/Users/x/api", threads: 1 }], undefined, true, ["project-writes"]);
-    const r = await w.run(["rename", "api on Mini", "API"], { by: {} });
+    const r = await w.run(["rename", "api on Mini", "API"], { by: { terminal: true } });
     expect([r.code, r.stdout]).toEqual([1, ""]);
     expect(r.stderr).toStartWith("update_needed: ");
     expect(w.sent.some((s) => s.path.endsWith("/name"))).toBe(false);

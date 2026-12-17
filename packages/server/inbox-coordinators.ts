@@ -95,6 +95,8 @@ export interface InboxCoordinatorStore {
   // The coordinator's parts: its commands' route (inbox-coordinator-agent.ts) calls these.
   /** A held thread's status line; null clears it. Null answer: it does not hold the thread (live or done). Cut at its cap. */
   setQuiet(id: string, threadId: string, quiet: boolean, now?: Date): InboxCoordinatorThread | null;
+  /** The coordinator's correction of how a live thread reads (`correct`); null takes it back. Null answer: it does not hold the thread live. */
+  setCorrected(id: string, threadId: string, corrected: NonNullable<InboxCoordinatorThread["corrected"]> | null): InboxCoordinatorThread | null;
   setStatusLine(id: string, threadId: string, text: string | null, now?: Date): InboxCoordinatorThread | null;
   /** Record a request or update its state and short name, preserving its position and source. `details`: replaces them; null or blank clears them; absent, they stay. */
   setAsk(id: string, ask: InboxCoordinatorAsk, details?: string | null, now?: Date): InboxCoordinatorAsk;
@@ -274,12 +276,15 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
   const e = value as (Partial<InboxCoordinatorThread> & { flagged?: unknown }) | null;
   if (!e || typeof e !== "object" || !isText(e.thread_id) || (e.how !== "started" && e.how !== "sent" && e.how !== "adopted") || !isText(e.added_at)) return null;
   if (!isOptionalText(e.from_message_id) || !isOptionalText(e.done_at) || !isOptionalText(e.released_at)) return null;
-  const { told: rawTold, done_at, released_at, quiet_at, status_line, flagged, passed_up, ...rest } = e;
+  const { told: rawTold, done_at, released_at, quiet_at, corrected: rawCorrected, status_line, flagged, passed_up, ...rest } = e;
   const told =
     rawTold && typeof rawTold === "object" && isText(rawTold.state) && isText(rawTold.at)
       ? { state: rawTold.state, at: rawTold.at, ...(typeof rawTold.key === "string" ? { key: rawTold.key.slice(0, 200) } : {}), ...(isText(rawTold.person) ? { person: rawTold.person.slice(0, 100) } : {}), ...(typeof rawTold.seen === "string" ? { seen: rawTold.seen.slice(0, 600) } : {}), ...(isText(rawTold.finished) ? { finished: rawTold.finished.slice(0, 200) } : {}), ...toldLastsOf(rawTold), ...(endedOf(rawTold.ended) ? { ended: endedOf(rawTold.ended)! } : {}) }
       : null;
   const line = stampedOf(status_line, (t) => cleanLine(t, COORDINATOR_CAPS.status_line));
+  const corrected = rawCorrected && typeof rawCorrected === "object" && (rawCorrected.as === "waiting" || rawCorrected.as === "working") && isText(rawCorrected.at) && Number.isFinite(Date.parse(rawCorrected.at))
+    ? { as: rawCorrected.as, at: rawCorrected.at, ...(cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line) ? { why: cleanLine(rawCorrected.why, COORDINATOR_CAPS.status_line)! } : {}), ...(isText(rawCorrected.stuck) ? { stuck: rawCorrected.stuck.slice(0, 400) } : {}) }
+    : null;
   // A file written by hand, or by two writers, may hold the same id twice: the first is kept.
   const passed = [...(Array.isArray(passed_up) ? passed_up.map(passedUpOf) : []), ...(Array.isArray(flagged) ? flagged.map(flagAsPassedUp) : [])]
     .filter((p, i, all): p is InboxCoordinatorPassedUp => p !== null && all.findIndex((q) => q?.id === p.id) === i);
@@ -291,6 +296,7 @@ function entryOf(value: unknown): InboxCoordinatorThread | null {
     added_at: e.added_at,
     ...(done_at ? { done_at } : {}),
     ...(isText(quiet_at) && Number.isFinite(Date.parse(quiet_at)) ? { quiet_at } : {}),
+    ...(corrected ? { corrected } : {}),
     ...(released_at ? { released_at } : {}),
     ...(told ? { told } : {}),
     ...(line ? { status_line: line } : {}),
@@ -650,6 +656,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
         save();
       }
       return { ...entry };
+    },
+    setCorrected(id, threadId, corrected) {
+      const entry = heldEntry(live(id), threadId);
+      if (!entry) return null;
+      if (corrected) entry.corrected = { ...corrected };
+      else if (entry.corrected === undefined) return structuredClone(entry);
+      else delete entry.corrected;
+      save();
+      return structuredClone(entry);
     },
     setStatusLine(id, threadId, text, now = new Date()) {
       const entry = heldEntry(live(id), threadId);

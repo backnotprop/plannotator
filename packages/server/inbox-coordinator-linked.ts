@@ -99,7 +99,7 @@ const textOr = (value: unknown): string | null => (typeof value === "string" && 
 
 /** Whether this coordinator of that machine's started the thread here: what its root says. */
 export function startedByLinked(root: Pick<InboxMessage, "launch" | "coordinator_note"> | null, machine: string, coordinator: string): boolean {
-  return !!root && root.launch?.from?.machine === machine && root.coordinator_note?.coordinator === coordinator && root.coordinator_note.kind === "start";
+  return !!root && root.launch?.from?.machine === machine && root.coordinator_note?.coordinator === coordinator && root.coordinator_note.kind === "start" && !root.coordinator_note.agent;
 }
 
 export interface LinkedDoorDeps {

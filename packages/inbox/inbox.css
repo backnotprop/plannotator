@@ -1546,6 +1546,19 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .ib-prlist .ib-notice b { margin-left: 2px; color: var(--primary); font-weight: 500; }
 .ib-prlist .ib-notice:hover b { text-decoration: underline; text-underline-offset: 2px; }
 .pn-inbox .ib-listcol:has(.ib-notice-stick) > .ib-lnew:not([data-edge="bottom"]) > .ib-npill { margin-top: calc(var(--ib-held-h) + 12px); }
+/* The line's one-time "straight into the list" tip (app/heldTip.tsx): a small card hanging from the line, its caret at
+   Show, over the first rows. It covers only its own box and moves nothing. The Swarm tip's look (swarmBadge.css). */
+.ib-held-tip { position: absolute; top: calc(100% - 4px); right: 0; z-index: 9; display: grid; gap: 10px; width: max-content; max-width: min(320px, 100%);
+  padding: 12px 12px 10px 14px; border-radius: 10px; background: var(--popover); color: var(--popover-foreground); box-shadow: var(--ib-float-shadow);
+  font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.35; transform-origin: calc(100% - 32px) 0; }
+.ib-held-tip::before { content: ''; position: absolute; top: -5px; right: 27px; width: 10px; height: 10px; background: var(--popover); transform: rotate(45deg);
+  border-radius: 2px 0 0 0; box-shadow: -1px -1px 0 0 color-mix(in oklch, var(--border) 70%, transparent); }
+.ib-held-tip > p { margin: 0; font-weight: 500; }
+.ib-held-tip-acts { display: flex; justify-content: flex-end; gap: 6px; }
+@media (prefers-reduced-motion: no-preference) {
+  .ib-held-tip { animation: ib-held-tip-in 200ms cubic-bezier(0.23, 1, 0.32, 1) both; }
+}
+@keyframes ib-held-tip-in { from { opacity: 0; transform: translateY(-4px) scale(0.97); } }
 /* "Inbox updated to X · Reload" (StalePageNotice, stalePage.ts): the "N new · Show" line, its words one button (Reload)
    and a × beside them. The line's own padding moves into the buttons, so each fills its height. */
 .ib-notice.ib-stale { padding: 0; gap: 0; overflow: hidden; }
@@ -3784,8 +3797,8 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
    from the messages' 24, the title 17 px beside it, 12 px apart (the bar's 6 px and the title's 6). Its column lines up
    with the messages' face column, so the title starts right above the names. */
 .ib-phead > .ib-tface { flex: none; display: inline-flex; margin-left: 8px; }
-.ib-tface .ib-mk.ib-big { width: 30px; height: 30px; }
-.ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: 17px; height: 17px; }
+.ib-tface .ib-mk.ib-big { width: var(--ib-mark-30); height: var(--ib-mark-30); }
+.ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: var(--ib-mark-30-g); height: var(--ib-mark-30-g); }
 .ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
 .ib-phead h2.ib-phsubj[data-tface] { font-size: var(--ib-fs-17, 17px); }
 /* A message whose head draws no face (thread/soleFace.ts): an empty box, so the names and the words stay on the title's
@@ -6698,6 +6711,18 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .pn-inbox .ib-tmove-undo:hover { text-decoration: underline; }
 .pn-inbox .ib-tmove-undo:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
 .ib-tmove .ib-error { flex-basis: 100%; }
+/* A hand-off, an add, a removal: one block of text. The sentence wraps as words, the time and Undo stay together; in a
+   narrow thread (a phone) they take the next line, with no dot at its start. */
+.ib-tmove.ib-tmove-text { display: block; }
+.ib-tmove-text > svg { display: inline-block; margin-right: 6px; vertical-align: -2px; }
+.ib-tmove-text .ib-tmove-t { display: inline; }
+.ib-tmove-text .ib-tmove-t > .ib-mk { display: inline-flex; margin-right: 5px; vertical-align: -3px; }
+.ib-tmove-when { white-space: nowrap; }
+.ib-tmove-text .ib-error { display: block; }
+@container ib-thread (max-width: 560px) {
+  .ib-tmove-when { display: block; }
+  .ib-tmove-lead { display: none; }
+}
 [data-thread-owner] b { font-weight: 600; color: var(--foreground); }
 
 /* Per-agent delivery under a sent reply (Lines). */
@@ -10724,6 +10749,13 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .pn-inbox :is(.ib-rpick-name, .ib-rpick-tick, .ib-rpick-more):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
 .pn-inbox .ib-rpick-more { display: block; width: 100%; height: 34px; margin-top: 4px; padding: 0 8px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) { .pn-inbox .ib-rpick-more:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+/* The ended sessions' one quiet line (endedFold.ts): "12 ended", its arrow at the right end, turned up while open. */
+.pn-inbox .ib-rpick-fold { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; height: 34px; padding: 0 12px 0 10px; border: 0; border-radius: 8px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px); text-align: left; cursor: pointer; }
+.ib-rpick-fold-c { flex: none; transition: transform 120ms ease; }
+.ib-rpick-fold[aria-expanded="true"] .ib-rpick-fold-c { transform: rotate(180deg); }
+@media (hover: hover) { .pn-inbox .ib-rpick-fold:hover { background: color-mix(in oklch, var(--muted) 55%, transparent); color: var(--foreground); } }
+.pn-inbox .ib-rpick-fold:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.pn-inbox .ib-sheet-fold { height: 44px; padding: 0 18px 0 16px; border-radius: 0; font-size: var(--ib-fs-13, 13px); }
 /* Remove on an agent's row (approval "inbox-remove-agent-from-thread", proposal B): quiet words between the name and
    the circle while the row is hovered or holds focus. Hidden it takes no room; shown it takes the name's (the name
    cuts with "…"), so the circle never moves. It stays in the Tab order: name, Remove, circle. On a screen that can
