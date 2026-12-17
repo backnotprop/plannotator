@@ -21,6 +21,11 @@ export { APNS_BODY_LIMIT, apnsBody, type InboxPushAction, type InboxPushKind, ty
 /** Sections whose rows hold up an agent's work. */
 const HOLDS_UP = new Set(["stopped", "holding"]);
 
+/** The phone's badge, and `GET /api/inbox/count`: listed threads waiting on the person, not snoozed, not archived. */
+export function inboxWaitingCount(rows: readonly InboxListRow[], snoozed: ReadonlySet<string>): number {
+  return rows.filter((row) => !snoozed.has(row.thread_id) && !inboxRowArchived(row) && inboxRowWaitsOnPerson(row)).length;
+}
+
 /** A push went out for `asked` before `by` was written: one whose alert was still held has no notice to replace (do-it.ts). */
 function wasAlerted(store: InboxStore, asked: string, by: string): boolean {
   const message = store.message(asked);
@@ -71,7 +76,7 @@ export function inboxPushSummary(
     project: store.project(message.project_id)?.name ?? "",
     // A person reads it on the phone's lock screen: "Script" for a script's post, as the window's notification says.
     agent: inboxScriptAuthor(message.author) ? INBOX_SCRIPT_AUTHOR_NAME : inboxAgentName(message.author),
-    badge: listed.filter((row) => !snoozed.has(row.thread_id) && !inboxRowArchived(row) && inboxRowWaitsOnPerson(row)).length,
+    badge: inboxWaitingCount(listed, snoozed),
     holds_up: own !== undefined && HOLDS_UP.has(own.section),
   });
 }

@@ -615,6 +615,7 @@ import { doorRefusesBare, replyIsStale } from "./inbox-outbox";
 import { outboxHeldUploadsOnDisk } from "./inbox-outbox-files";
 import type { PairingProbes } from "./inbox-pairing-checks";
 import { createInboxRelay, readRelayFile, relayUrl as defaultRelayUrl } from "./inbox-relay";
+import { inboxWaitingCount } from "./inbox-relay-push";
 import { createInboxCloudGate } from "./inbox-cloud-gate";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { createInboxTailscale, isDoorTailnetPort, type InboxTailscale, type InboxTailscaleTimers } from "./inbox-tailscale";
@@ -9513,6 +9514,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         query.delete("since");
         const key = JSON.stringify([thisComputersWindow(req, via), req.headers.get("sec-fetch-site"), query.toString()]);
         return new Response(await readWindowList(key, since, build), { headers: JSON_HEADERS });
+      }
+      // The number alone, for an app that shows only that: the phone's badge over this Inbox's rows and, with
+      // `machines=1`, every linked machine's as the merged list takes them (an id this store holds is dropped).
+      if (path === "/api/inbox/count" && req.method === "GET") {
+        const now = new Date();
+        const far = url.searchParams.get("machines") === "1" ? machines.rows().filter((row) => !store.message(row.thread_id)).map((row) => inboxRowAsOf(row, now)) : [];
+        const snoozed = store.snoozedThreads();
+        for (const row of far) if (inboxRowSnoozed(row, now)) snoozed.add(row.thread_id);
+        return json({ waiting: inboxWaitingCount([...store.listRows().map(launch.rowDecorator()), ...far], snoozed) });
       }
       // Show in Rex (inbox-rex.ts): Rex's app goes to the pane a live session said it lives in, on the person's click,
       // for any session the list places in Rex (`rexHints`). From this computer's own window: this computer's app (on a
