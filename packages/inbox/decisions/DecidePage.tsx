@@ -145,7 +145,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
   const nav = { back: at > 0 ? () => jump(order[at - 1]!) : undefined, next: at >= 0 && at < order.length - 1 ? () => jump(order[at + 1]!) : undefined };
   // A card just answered leaves the list for a frame before the next one reports itself: the last place stays.
   const lastWhere = useRef<string | null>(null);
-  const where = at < 0 ? lastWhere.current : showWork ? `Going ahead ${at - questions.length + 1} of ${ahead.length}` : `${at + 1} of ${questions.length}`;
+  const where = at < 0 ? lastWhere.current : `${at + 1} of ${order.length}`;
   if (at >= 0) lastWhere.current = where;
 
   const swipe = useRef<HTMLDivElement>(null);
