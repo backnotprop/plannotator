@@ -161,7 +161,7 @@ export const TAKES: Record<Verb, string[]> = {
   projects: [],
   instructions: [],
   usage: [],
-  start: ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in"],
+  start: ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--from"],
   agents: ["--project", "--text", "--after"],
   send: ["--name", "--body"],
   steps: ["--to", "--as", "--why"],
@@ -329,13 +329,14 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       return done(rest[0] ? { thread: rest[0] } : listed("after"));
     case "start": {
       if (rest.length) return { ok: false, error: "coordinator start takes its words as --body; put the goal in quotes, or --body - to read it from stdin." };
-      const [agent, model, effort, project, folder, computer, name, body, where] = ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in"].map(value);
+      const [agent, model, effort, project, folder, computer, name, body, where, from] = ["--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--from"].map(value);
       if (where !== undefined && where.trim().toLowerCase() !== "boat") return { ok: false, error: "coordinator start takes --in boat, or leave --in out to start it where agents start now." };
+      if (from?.trim() === "") return { ok: false, error: "coordinator start takes --from with a branch or commit, or leave it out for the newest main of the repository's origin." };
       if (model?.trim() === "" || effort?.trim() === "") return { ok: false, error: "coordinator start takes --model and --effort with a value, or leave them out." };
       if (computer?.trim() === "") return { ok: false, error: "coordinator start takes --computer with a linked computer's name, or leave it out for this one." };
       if (!project === !folder) return { ok: false, error: "coordinator start takes --project <name> or --folder <path>, one of them." };
       if (!name?.trim() || !body?.trim()) return { ok: false, error: "coordinator start takes --name <short name> and --body <the goal and what done means>." };
-      const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), ...(computer ? { computer } : {}), ...(where !== undefined ? { in: "boat" } : {}), name };
+      const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), ...(computer ? { computer } : {}), ...(where !== undefined ? { in: "boat" } : {}), ...(from !== undefined ? { from } : {}), name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
     case "create": {

@@ -4760,6 +4760,22 @@
         "boat_branch": {
           "type": "string"
         },
+        "boat_from": {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "says": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commit",
+            "says"
+          ],
+          "additionalProperties": true
+        },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
         }
@@ -5140,6 +5156,9 @@
               "type": "null"
             }
           ]
+        },
+        "latest_command": {
+          "type": "number"
         },
         "section": {
           "$ref": "#/$defs/InboxSectionId"
@@ -10277,6 +10296,9 @@
             "repo_known": {
               "type": "boolean",
               "const": true
+            },
+            "root_shown": {
+              "type": "string"
             }
           },
           "required": [
