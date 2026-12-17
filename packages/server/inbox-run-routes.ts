@@ -283,12 +283,12 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   // A run the last Inbox lost (it died while the run went on): the agent hears it once, with whether it still runs.
   void options.runs
     .recover((record: InboxRunRecord) => {
-      const from = lostAction(record);
-      if (from) return;
+      // An action item's command: its item's reply carries how it stands.
+      if (lostAction(record)) return;
       const text = inboxRunReportText({
         title: record.title,
-        command: from?.command ?? "",
-        action: from?.action ?? null,
+        command: "",
+        action: null,
         folder: record.folder,
         outcome: "inbox_lost",
         exit_code: null,
