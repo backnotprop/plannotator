@@ -9381,7 +9381,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const ref = typeof body?.thread === "string" ? body.thread.trim() : "";
         // A thread id, or any message's id (its thread); or a linked machine's thread, as the window lists it.
         const local = ref ? (store.message(ref)?.thread_id ?? null) : null;
-        const threadId = local && store.thread(local) ? local : ref && machines.farThreadMachine(ref) ? ref : null;
+        const here = local && store.thread(local) ? local : null;
+        const far = () => !!ref && machines.farThreadMachine(ref) !== null;
+        // Just started (`--open` may have started it): a linked machine's list may not be read yet. Wait for it, 5 s at most, as the window waits.
+        const unread = () => machines.peerLinks().some((peer) => !peer.list && (peer.state === "connecting" || peer.state === "online"));
+        for (const until = Date.now() + 5_000; ref && !here && !far() && unread() && Date.now() < until; ) await Bun.sleep(100);
+        const threadId = here ?? (far() ? ref : null);
         if (!threadId) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
         // The window used last, if it is an Inbox tab or the thread's own tab; never another thread's own tab (inbox-windows.ts `pickShowWindow`).
         const target = windows.showTarget(threadId);

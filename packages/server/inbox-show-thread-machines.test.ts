@@ -21,7 +21,7 @@ const streams: AbortController[] = [];
 const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
 
 beforeAll(() => {
-  process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+  process.env.PLANNOTATOR_TEST_SANDBOX ??= "1";
 });
 afterAll(() => {
   for (const controller of streams) controller.abort();
@@ -33,9 +33,13 @@ afterAll(() => {
 
 const at = (server: InboxServer) => `http://127.0.0.1:${server.port}`;
 
-async function start(prefix: string): Promise<InboxServer> {
+function scratch(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   dirs.push(dir);
+  return dir;
+}
+
+async function start(dir: string): Promise<InboxServer> {
   const server = await startInboxServer({ dataDir: dir, binaryPath: null, phones: false, tailscale: scriptedTailscale() });
   servers.push(server);
   return server;
@@ -80,8 +84,9 @@ function openWindow(server: InboxServer, id: string): { shows: Json[]; ready: Pr
 }
 
 test("each linked machine's thread shows from the other Inbox, in its window or at a new one; an unknown id is still refused", async () => {
-  const a = await start("plannotator-show-machines-a-");
-  const b = await start("plannotator-show-machines-b-");
+  const dataA = scratch("plannotator-show-machines-a-");
+  const a = await start(dataA);
+  const b = await start(scratch("plannotator-show-machines-b-"));
   const offered = (await (await fetch(`${at(b)}/api/inbox/machines/offer`, { method: "POST", body: "{}" })).json()) as Json;
   const linked = await fetch(`${at(a)}/api/inbox/machines/link`, { method: "POST", body: JSON.stringify({ link: offered.link, address: at(b), back: at(a) }) });
   expect(linked.status).toBe(201);
@@ -110,4 +115,10 @@ test("each linked machine's thread shows from the other Inbox, in its window or 
   const unknown = await show(a, "msg_nothere");
   expect(unknown.status).toBe(404);
   expect(unknown.body.code).toBe("thread_unknown");
+
+  // Just started (`--open` starts the Inbox and asks at once): B's list is not read yet, and the show waits for it.
+  a.stop();
+  servers.splice(servers.indexOf(a), 1);
+  const again = await start(dataA);
+  expect(await show(again, onB)).toEqual({ status: 200, body: { shown: false, thread: onB } });
 }, 60_000);
