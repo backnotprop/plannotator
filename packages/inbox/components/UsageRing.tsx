@@ -95,7 +95,7 @@ export function UsageRing({ on, onOpen, threads }: { on: boolean; onOpen: () => 
   const setup = first && !later && !top;
   const name = groups.find((group) => group.tool === top?.tool)?.name;
   return (
-    <Tip content={<UsagePanel accounts={usageAccounts(groups)} setup={setup} busy={busy} newest={newest} now={now} />} align="start">
+    <Tip content={<UsagePanel accounts={usageAccounts(groups)} setup={setup} busy={busy} newest={newest} now={now} />} align="start" wide={false}>
       <button
         type="button"
         className={`ib-usage-tg${on ? ' ib-on' : ''}`}
