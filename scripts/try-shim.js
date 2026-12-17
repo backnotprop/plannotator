@@ -18,13 +18,22 @@
     const at = new URL(url, 'http://inbox.invalid');
     return recorded[method + ' ' + at.pathname + at.search] || recorded[method + ' ' + at.pathname];
   };
+  const answered = new Set();
   const real = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input.url ?? String(input);
     const path = new URL(url, 'http://inbox.invalid').pathname;
     if (!path.startsWith('/api/')) return real(input, init);
     const method = (init?.method ?? input.method ?? 'GET').toUpperCase();
+    const sent = method === 'POST' && path.match(/\/messages\/([^/]+)\/reply$/);
+    if (sent) answered.add(sent[1]);
     const hit = find(method, url);
+    // An answered card leaves the list, as it would with a server behind the page.
+    if (hit && method === 'GET' && path.endsWith('/decisions') && answered.size) {
+      const model = JSON.parse(new TextDecoder().decode(bytes(hit.body)));
+      model.decisions = model.decisions.filter((d) => ![...answered].some((id) => d.message?.id === id || String(d.id).includes(id)));
+      return new Response(JSON.stringify(model), { status: 200, headers: { 'content-type': 'application/json' } });
+    }
     if (hit) return new Response(hit.status === 204 || hit.status === 304 ? null : bytes(hit.body), { status: hit.status, headers: { 'content-type': hit.type } });
     return new Response(method === 'GET' ? '{}' : '{"ok":true}', { status: method === 'GET' ? 404 : 200, headers: { 'content-type': 'application/json' } });
   };
