@@ -74,7 +74,7 @@ async function tool(m: Machine, name: string, args: Record<string, unknown>): Pr
   const res = await fetch(`${base(m)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { project_path: m.folder, agent_host: 'claude-code', ...args } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: { agent_host: 'claude-code', ...(name === 'send_message' ? { project_path: m.folder } : {}), ...args } } }),
   });
   const text = await res.text();
   expect(text).not.toContain('"isError":true');
