@@ -20,7 +20,7 @@ export function useSendReply() {
       mutationFn: async ({ messageId, input, shown, later }: { messageId: string; input: ReplyInput; shown?: InboxThread; later?: string | null }): Promise<ReplyResult> => {
         // A time picked in the box (Send later): kept until then, nothing written to the thread now.
         if (later) {
-          await laterSchedule('reply', { messageId, threadId: shown?.thread_id }, input, later);
+          await laterSchedule('reply', { messageId, threadId: shown?.thread_id }, { ...input }, later);
           // The Send's own clear of the draft (the scheduled one keeps the words): that draft goes now.
           if (typeof input.clear_draft === 'string' && shown) await inboxApi.discardReplyDraft(shown.thread_id, input.clear_draft ? { base: input.clear_draft } : { base_body: input.words }).catch(() => {});
           return { reply: null, questions: [], replayed: false };
