@@ -17,7 +17,6 @@ import { createConductorApi } from "./inbox-conductor-api";
 import { createInboxConductorWake } from "./inbox-conductor-wake";
 import { createInboxLaunch } from "./inbox-launch";
 import { changesNotOnOrigin } from "./inbox-launch-boat-work";
-import { windowPress } from "../../tests/helpers/window-press";
 import { inboxUploadAttachments, receiveInboxUpload } from "@plannotator/shared/inbox/uploads";
 
 const cleanup: (() => void | Promise<void>)[] = [];
@@ -120,7 +119,7 @@ function threadOf(b: Box, rootId: string) {
 }
 
 const route = (b: Box, id: string, action: string) =>
-  b.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/${action}`, windowPress("http://127.0.0.1", "srv")), `/api/inbox/launch/${id}/${action}`, "local");
+  b.launch.route(new Request(`http://127.0.0.1/api/inbox/launch/${id}/${action}`, { method: "POST", headers: { "Content-Type": "application/json", "Sec-Fetch-Site": "same-origin" }, body: JSON.stringify({ server_session: "srv" }) }), `/api/inbox/launch/${id}/${action}`, "local");
 
 /**
  * One conversation: a first message, a reply, a long turn the person stops, a reply after it, a turn that fails.
