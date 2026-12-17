@@ -329,14 +329,19 @@ function Inbox() {
   // Linked machines: a read that began before the latest `machines` frame keeps the frame's state (data/machineViews.ts).
   const [machineViews, machineViewsGate] = useMachineViews();
   const machines = useMemo(() => machinesModel(machineViews), [machineViews]);
-  // PROTOTYPE: a file opened from the Decide page, in the Inbox's full screen; closing it goes back to that card.
-  const decideFileBack = useRef<string | null>(null);
+  // PROTOTYPE: the card turned into its thread, or one of its files opened full screen. Closing either one (the thread's
+  // ×, the file's, or "Back to the decision") comes back to that card.
+  const decideBack = useRef<string | null>(null);
   useEffect(() => {
-    if (decideFileBack.current === null || route.page === 'decide' || route.file) return;
-    const item = decideFileBack.current;
-    decideFileBack.current = null;
-    if (route.page === 'inbox') writeRoute({ page: 'decide', project: null, thread: null, decide: 'a', decideItem: item }, { replace: true });
+    if (route.page === 'decide') decideBack.current = null;
+    if (decideBack.current === null || route.file || route.ref || route.decide) return;
+    const item = decideBack.current;
+    decideBack.current = null;
+    if (route.page === 'inbox') writeRoute({ page: 'decide', project: null, thread: null, decide: 'a', decideItem: item || null }, { replace: true });
   }, [route]);
+  const backToDecision = () => writeRoute({ page: 'decide', project: null, thread: null, decide: 'a', decideItem: decideBack.current || null });
+  const backToDecisionRef = useRef(backToDecision);
+  backToDecisionRef.current = backToDecision;
   const machinesRef = useRef(machines);
   machinesRef.current = machines;
   /** Writes held for other machines, by key (the outbox's own frames keep it): "Sending…" until their machine answers. */
@@ -1978,6 +1983,10 @@ function Inbox() {
       // (approval "inbox-thread-artifacts": one more rung before Escape closes the thread).
       // A thread in full screen leaves it before it closes (the sidebar and the list come back, the thread stays).
       const now = routeRef.current;
+      if (!now.guide && !now.artifacts && now.decide === 'thread') {
+        backToDecisionRef.current();
+        return;
+      }
       if (!now.guide && !now.artifacts && threadFullRef.current) {
         leaveFullRef.current();
         return;
@@ -4414,7 +4423,7 @@ function Inbox() {
   // "‹ Board" and a chip naming the card; both go back to the opened card.
   const fromCard = route.page === 'inbox' && route.thread && route.card ? route.card : null;
   // The thread in full screen: only on a desktop thread beside the list (not a phone, a stacked window or a card's).
-  const full = threadFull && route.page === 'inbox' && !!route.thread && !phone && !fromCard && !stack.thread;
+  const full = (threadFull || route.decide === 'thread') && route.page === 'inbox' && !!route.thread && !phone && !fromCard && !stack.thread;
   // The Sidebar tip (sidebarTip.ts): once, beside the docked sidebar, at the reveals' calm moment. A desktop only.
   // Outside the line, and behind it: never on a load where the star ask is armed or another reveal showed, is
   // claiming or is open (it lets one that shares its moment go first, and stands down unclaimed).
@@ -4813,8 +4822,13 @@ function Inbox() {
   const decidePage = () => (
     <DecidePage key="decide-page" item={route.decideItem} phone={phone} rows={latestRows} subscribeQuestions={subscribeQuestions} outbox={outbox}
       host={{ snooze: (threadId, until) => { void inboxApi.snooze(threadId, until).then(() => refreshList(true)); } }}
-      openThread={(threadId, messageId) => writeRoute({ page: 'inbox', project: null, thread: threadId, msg: messageId ?? null })}
-      openFile={(threadId, fileId, item) => { decideFileBack.current = item; writeRoute({ page: 'inbox', project: null, thread: threadId, file: { id: fileId, version: 'current', focus: null, view: 'full' } }); }}
+      toThread={(threadId, messageId, item) => { decideBack.current = item; writeRoute({ page: 'inbox', project: null, thread: threadId, msg: messageId ?? null, decide: 'thread' }); }}
+      openFile={(threadId, file, item) => {
+        decideBack.current = item;
+        writeRoute({ page: 'inbox', project: null, thread: threadId, ...(typeof file === 'string'
+          ? { file: { id: file, version: 'current', focus: null, view: 'full' } }
+          : { ref: { path: file.path, messageId: file.messageId, ...(file.from ? { from: file.from } : {}), ...(file.line ? { line: file.line } : {}), full: true } }) });
+      }}
       leave={() => writeRoute({ page: 'inbox', project: null, thread: null })} />
   );
   let main: ReactNode;
@@ -5351,9 +5365,13 @@ function Inbox() {
       data-stack={!tourOn && (stack.thread || stack.file) ? [stack.thread && 'thread', stack.file && 'file'].filter(Boolean).join(' ') : undefined}
       // The thread in full screen: the list is hidden under it (inbox.css), not taken off the page.
       data-thread-full={full ? '' : undefined}
+      data-decide-thread={route.page === 'inbox' && route.decide === 'thread' ? '' : undefined}
       data-steps-covered={phone && (searchOpen || compose || tourComposeOpen) ? '' : undefined}
       data-tour={tourOn ? String(tourState.step) : undefined}
     >
+      {route.page === 'inbox' && route.decide === 'thread' && (
+        <button type="button" className="ib-decide-return" onClick={backToDecision}><Icon name="back" size={15} />Back to the decision</button>
+      )}
       {/* The sidebar's Customize panel (approval "inbox-sidebar-customize"): one for the window, beside the sidebar or, on a phone, a bottom sheet. */}
       {!tourOn && (
         <SidebarCustomizer

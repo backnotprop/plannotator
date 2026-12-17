@@ -2,7 +2,7 @@
  * PROTOTYPE (design/decide-page, not for merge): the Decide page, built from the owner's Paper comments (2026-12-17). It
  * covers the whole app; one decision in the middle, one dropdown to see and jump between the rest, back and next in the
  * bottom bar. Today's Review card (DecisionMode embedded) over every thread's open questions, then what agents are
- * going ahead with. The thread in place of the card is DecideThread.tsx.
+ * going ahead with. The thread in place of the card is the Inbox's own thread (App.tsx, `decide=thread`).
  */
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -27,8 +27,8 @@ import { present, feedbackSender } from '../coordinator/reviewActions';
 import '../coordinator/reviewWindow.css';
 import '../coordinator/reviewItem.css';
 import './decidePage.css';
+import type { FileRef } from '../fileRefs';
 import { Tip } from '../components/Tip';
-import { DecideThread } from './DecideThread';
 import { DecideSteps as Steps } from './DecideSteps';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { inboxDecidePageShortcuts } from '../shortcuts/decidePage.shortcuts';
@@ -38,16 +38,17 @@ const noLooks: InboxLookItem[] = [];
 const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
 const decidedWords = (d: InboxDecided) => (d.text.charAt(0).toUpperCase() + d.text.slice(1)).replaceAll('`', '');
 
-export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host, outbox, openThread, openFile, leave }: {
+export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host, outbox, toThread, openFile, leave }: {
   item?: string | null;
   phone: boolean;
   rows: ReadonlyMap<string, InboxListRow>;
   subscribeQuestions: NonNullable<ThreadSlotHost['review']>['subscribeQuestions'];
   host: { snooze: (threadId: string, until: string) => void };
   outbox: ThreadSlotHost['outbox'];
-  openThread: (threadId: string, messageId?: string, replace?: boolean) => void;
+  /** The card turns into its thread, in place: the Inbox's own thread, alone in the window, with the way back. */
+  toThread: (threadId: string, messageId: string | undefined, item: string) => void;
   /** A file under "Based on", in the Inbox's own full screen; closing it comes back to this card. */
-  openFile: (threadId: string, fileId: string, item: string) => void;
+  openFile: (threadId: string, file: string | (FileRef & { messageId: string }), item: string) => void;
   leave: () => void;
 }) {
   const queue = useDecisionQueue(true, true, rows, () => {});
@@ -58,8 +59,6 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
   const [going, setGoing] = useState(wanted === 'going' || wanted === 'finished');
   const [gone, setGone] = useState<string[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
-  // The card turned into its thread (DecideThread).
-  const [inThread, setInThread] = useState<{ threadId: string; messageId?: string } | null>(null);
   const decidedRead = useQuery({ queryKey: ['decide-decided'], queryFn: ({ signal }) => readAgentDecisions(signal) });
   const looks = useQuery({
     queryKey: ['decide-looks'],
@@ -79,6 +78,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
   const showWork = going || (!!cards && !cards.length && ahead.length > 0);
   const line = !showWork ? undefined : picked ? decided.find(d => d.id === picked) : decided[0];
   const item = !showWork || line ? undefined : work.find(w => w.id === picked) ?? work[0];
+  const shownId = () => (showWork ? line?.id ?? item?.id : current?.id) ?? '';
   const threadId = line?.thread.id ?? item?.thread.id ?? (showWork ? null : current?.thread.id ?? null);
   const drop = (id: string) => { setPicked(null); setGone(g => [...g, id]); };
 
@@ -86,7 +86,6 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
   const order = [...questions.map(d => d.id), ...ahead.map(a => a.id)];
   const at = order.indexOf((showWork ? line?.id ?? item?.id : current?.id) ?? '');
   const jump = (id: string) => {
-    setInThread(null);
     if (questions.some(d => d.id === id)) {
       setGoing(false);
       setStart(s => ({ id, nonce: s.nonce + 1 }));
@@ -132,21 +131,19 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
       </div>
     </div>
 
-    <div className="ib-decide-swipe" data-away={inThread ? '' : undefined}>
-      {line ? <WentAhead key={line.id} row={line} nav={nav} fine={() => drop(line.id)} openThread={(id, messageId) => setInThread({ threadId: id, messageId })} />
-        : item ? <><Finished key={item.id} item={item} openThread={(id, messageId) => setInThread({ threadId: id, messageId })} /><div className="ib-look-foot" data-decision-nav=""><Steps {...nav} /></div></>
+    <div className="ib-decide-swipe">
+      {line ? <WentAhead key={line.id} row={line} nav={nav} fine={() => drop(line.id)} openThread={(id, messageId) => toThread(id, messageId, shownId())} />
+        : item ? <><Finished key={item.id} item={item} openThread={(id, messageId) => toThread(id, messageId, shownId())} /><div className="ib-look-foot" data-decision-nav=""><Steps {...nav} /></div></>
         : showWork || (cards && !cards.length) ? <p className="ib-review-done" role="status">That’s everything.</p>
         : <DecisionMode open key="decide" globalQueue decisions={cards} rows={rows} outbox={outbox} phone={phone}
           start={start.id} startNonce={start.nonce} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
           subscribeQuestions={subscribeQuestions}
-          embedded={{ chat: '', later: () => {}, nav, source: (d) => <Source key={d.id} d={d} shown={setCurrent} open={() => setInThread({ threadId: d.thread.id, messageId: d.message.id })} /> }}
+          embedded={{ chat: '', later: () => {}, nav, source: (d) => <Source key={d.id} d={d} shown={setCurrent} open={() => toThread(d.thread.id, d.message.id, d.id)} /> }}
           onTuck={(id, opened, q) => {
-            if (typeof opened === 'string') openFile(id, opened, current?.id ?? '');
-            else if (opened) openThread(id, opened.messageId);
-            else setInThread({ threadId: id, messageId: q?.messageId });
+            if (opened) openFile(id, opened, shownId());
+            else toThread(id, q?.messageId, shownId());
           }} onClose={leave} />}
     </div>
-    {inThread && <DecideThread threadId={inThread.threadId} messageId={inThread.messageId} back={() => setInThread(null)} />}
   </section>;
 }
 

@@ -15,7 +15,6 @@
 .ib-decide-source b { color: var(--foreground); font-weight: 600; }
 .pn-inbox .ib-decide-thread { display: inline-flex; align-items: center; gap: 4px; min-width: 0; color: var(--primary); }
 .ib-decide-swipe { position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; min-width: 0; }
-.ib-decide-swipe[data-away] { display: none; }
 .pn-inbox .ib-decide .ib-decide-swipe > dialog.ib-dm[open] { position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none; container: look / inline-size; width: min(100% - 32px, var(--co-feed) + 8px); max-width: none; margin: 0 auto; background: transparent; border: 0; border-radius: 0; }
 .pn-inbox .ib-decide .ib-dm-deck { margin: 0; padding-inline: 0; }
 .pn-inbox .ib-decide .ib-dm-card { box-shadow: none; border-radius: 0; background: transparent; }
@@ -25,10 +24,14 @@
 .pn-inbox .ib-decide-swipe > dialog .ib-look-foot[data-decision-nav] { width: 100%; }
 .pn-inbox .ib-decide .ib-look-field { flex: 0 1 560px; }
 .pn-inbox .ib-decide-step:disabled { opacity: .35; }
-.ib-decide-thread-view { display: flex; flex: 1; flex-direction: column; min-height: 0; width: min(100% - 32px, var(--co-feed) + 8px); margin: 0 auto; }
-.ib-decide-thread-view > button { align-self: flex-start; }
-.ib-decide-thread-view > div { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 4px 40px; }
-.ib-decide-thread-view article { padding: 14px 0; }
+/* The pivot: the thread comes forward in place of the card, and the card back. */
+@media (prefers-reduced-motion: no-preference) {
+  .pn-inbox[data-decide-thread] .ib-main { animation: ib-decide-in 220ms cubic-bezier(.2, .8, .2, 1) both; }
+  .pn-inbox .ib-decide { animation: ib-decide-in 180ms cubic-bezier(.2, .8, .2, 1); }
+}
+@keyframes ib-decide-in { from { opacity: 0; transform: scale(.965); } }
+.pn-inbox .ib-decide-return { position: fixed; z-index: 70; top: calc(env(safe-area-inset-top) + 60px); left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--ib-hair); background: var(--card); box-shadow: 0 6px 20px rgb(0 0 0 / .28); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
+.pn-inbox .ib-decide-return:hover { background: var(--muted); }
 @media (max-width: 760px) {
   .pn-inbox .ib-decide .ib-look-field { flex: 1 1 auto; }
 }

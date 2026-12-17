@@ -132,13 +132,13 @@ async function main() {
     const tap = async (l: ReturnType<typeof p.locator>) => { await l.first().click({ timeout: 2500 }).catch(() => {}); await p.waitForTimeout(1500); };
     // The thread in place, and each thing under "Based on", so their answers are recorded.
     await tap(page_.locator('.ib-decide-source .ib-decide-thread'));
-    await tap(page_.getByRole('button', { name: 'Back to the decision' }));
+    await tap(p.getByRole('button', { name: 'Back to the decision' }));
     await tap(page_.getByText('Checkout notes').last());
     await p.keyboard.press('Escape'); await p.waitForTimeout(2000);
     for (let i = 0; i < 12; i++) {
       await tap(page_.getByRole('button', { name: 'Next', exact: true }));
       await tap(page_.locator('.ib-decide-source .ib-decide-thread'));
-      await tap(page_.getByRole('button', { name: 'Back to the decision' }));
+      await tap(p.getByRole('button', { name: 'Back to the decision' }));
     }
     for (let i = 0; i < 4; i++) await tap(page_.locator('.ib-decide-went [data-decision-send]'));
   };
