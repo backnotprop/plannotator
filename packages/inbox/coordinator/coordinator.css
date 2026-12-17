@@ -1,6 +1,8 @@
 @import "./reviewItem.css";
+@import "./goalPage.css";
 @import "./chatBox.css";
 @import "./reviewWall.css";
+@import "./reviewWindow.css";
 /*
  * The `coordinator` switch's screen (packages/inbox/coordinator/; docs/agent-guides/inbox-coordinator.md): the list of
  * its threads beside its chat, its pieces in the chat, its page, its sidebar entry. Existing tokens only, so light and
@@ -88,10 +90,7 @@
   flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
   font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
 }
-/* Align with the workers' agent column. */
-.ib-co-askrow > .ib-co-agent:last-child { margin-inline-end: 42px; }
 .ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
-.ib-co-ask-stuck + .ib-co-agent { margin-inline-start: 0; }
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
 .pn-inbox [data-co-chat]:has(+ .ib-co-dock [data-co-ask][data-selected]) [data-message-article].ib-q-target {
@@ -194,6 +193,7 @@
 
 /* No second frame around the worker's own card. */
 .ib-co-pu { min-width: 0; margin: 8px 0 4px; }
+.ib-co-pu-why { margin: 0 0 8px 2px; font-size: var(--ib-fs-14, 14px); overflow-wrap: anywhere; }
 .ib-co-pu-card { min-width: 0; max-width: 640px; }
 /* The thread's head over a card drawn alone; in the chat its card keeps both edges on the chat's column. */
 .pn-inbox .ib-co-pu.ib-qo-group { margin-top: 10px; padding-top: 0; border-top: 0; }
@@ -887,40 +887,6 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 @media (pointer: coarse) {
   .ib-co-less, .ib-co-person > summary { min-height: 44px; }
-}
-
-/* A goal opens in the same dock as a worker. */
-.ib-goal { flex: 1; min-width: 0; overflow: auto; container-type: inline-size; }
-.ib-goal-page { max-width: 840px; margin: 0 auto; padding: 20px clamp(16px,4cqw,36px) 40px; font-size: var(--ib-fs-14,14px); line-height: 1.55; overflow-wrap: anywhere; }
-.ib-goal-page h2 { font-size: 1.45em; font-weight: 640; line-height: 1.25; letter-spacing: -.025em; margin: 0; }
-.ib-goal-work { border-top: 1px solid var(--ib-hair); padding-top: 14px; margin: 16px 0 10px; font-weight: 600; }
-.ib-goal-page p { white-space: pre-wrap; margin: 4px 0; font-weight: 400; }
-.ib-goal-page summary { display: flex; align-items: center; gap: 4px; list-style: none; cursor: pointer; padding: 5px 0; }
-.ib-goal-page summary::-webkit-details-marker { display: none; }
-.ib-goal-page summary .ib-ic { color: var(--muted-foreground); }
-.ib-goal-page details[open] > summary .ib-ic { transform: rotate(90deg); }
-.ib-goal-page small { color: var(--muted-foreground); font-size: .9em; font-weight: 400; }
-.ib-goal-state { margin: 8px 0; color: var(--primary); }
-.ib-goal-state[data-state="complete"] { color: var(--success, #238457); }
-.ib-goal-turn { padding: 6px 0 9px; }
-.ib-goal-result + .ib-goal-turn { margin-top: 16px; }
-.ib-goal-turn > div { display: flex; align-items: center; gap: 8px; font-size: .94em; }
-.ib-goal-turn[data-person] strong { color: var(--primary); }
-.pn-inbox .ib-goal-link { display: block; text-align: start; color: var(--primary); font-weight: 500; white-space: normal; padding: 5px 0; }
-.pn-inbox .ib-goal-link:hover { text-decoration: underline; }
-.pn-inbox .ib-goal-turn .ib-goal-link { margin-inline-start: auto; color: var(--muted-foreground); }
-.ib-goal-worker { margin-block: 10px; font-weight: 400; }
-.ib-goal-result > p { font-size: 1.06em; margin-block: 8px 12px; }
-.ib-goal-compare, .ib-goal-pictures { display: flex; gap: 10px; align-items: start; }
-.ib-goal-compare > div { flex: 1; min-width: 0; }
-.ib-goal-compare img, .ib-goal-compare video, .ib-goal-pictures img { display: block; width: 100%; height: auto; border-radius: 8px; margin-top: 5px; }
-.ib-goal-pictures { flex-wrap: wrap; }
-.ib-goal-pictures a { width: min(180px, 45%); }
-.ib-goal-switch { display: none; }
-@container (max-width: 420px) {
-  .ib-goal-switch { display: flex; gap: 4px; }
-  .ib-goal-switch [aria-pressed=true] { background: var(--co-step); color: var(--primary); }
-  .ib-goal-compare [data-hide], .ib-goal-compare > div > small:first-child:not(:only-child) { display: none; }
 }
 
 /* A worker keeps Questions in reach. At the smallest phone width its pull requests join More. */

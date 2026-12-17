@@ -26,7 +26,7 @@ export const coordinatorMadeByNotice = (host: string) =>
 
 /** Under the launched line, before the coordinator's words, on that first message only. */
 export const COORDINATOR_START_LINE =
-  "Questions and decisions go to the person, not the coordinator: ask in this thread as `:::question` blocks, as usual. The coordinator may answer or start a plan for them; its answer says so. Keep a checklist here (the steps action) and say here when you finish or get stuck. The coordinator may write here again; its messages are marked like this one.";
+  "Questions and decisions go to the person, not the coordinator: ask in this thread as `:::question` blocks, as usual. The coordinator may answer or start a plan for them; its answer says so. When how it should look is open, show the person two or three pictures to pick from before you build it; when they picked, or said what to change, just build that. Show what you built here, before and after, with send_message's `look`. Keep a checklist here (the steps action) and say here when you finish or get stuck. The coordinator may write here again; its messages are marked like this one.";
 
 /**
  * Its own line after the one above (approved 2026-12-04): how to answer, since this wake goes the notice way and has no

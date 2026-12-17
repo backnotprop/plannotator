@@ -1963,9 +1963,10 @@ describe("a star or Priority on a linked machine's thread lives on that machine 
   const list = async (port: number) => (await (await fetch(`${at(port)}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1`)).json()) as Json;
   /** The Starred rows of a merged list, each with the machine that holds it. */
   const starred = async (port: number) => ((await list(port)).pins as Json[]).map((row) => [row.thread_id, row.machine]);
+  // A's window: its Origin and the page's session (a bare call is an agent's).
   const post = async (port: number, path: string, body: Json) => {
     const health = (await (await fetch(`${at(port)}/api/inbox/health`)).json()) as Json;
-    return fetch(`${at(port)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: health.serverSession, ...body }) });
+    return fetch(`${at(port)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: at(port) }, body: JSON.stringify({ serverSession: health.serverSession, ...body }) });
   };
   let keys = 0;
   /** A's window writing to B through the forward, with the key the window adds. */

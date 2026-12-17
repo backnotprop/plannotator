@@ -313,7 +313,7 @@ function main() {
         // A prompt the session plays lists what it waits for, as Claude Code does ("permission prompt").
         return a.status === "waiting" && a.waitingFor ? { ...out, waitingFor: a.waitingFor } : out;
       });
-    process.stdout.write(`${JSON.stringify(list)}\n`);
+    setTimeout(() => process.stdout.write(`${JSON.stringify(list)}\n`), cfg.agentsDelayMs || 0);
     return;
   }
   const agent = ref ? findAgent(ref) : null;

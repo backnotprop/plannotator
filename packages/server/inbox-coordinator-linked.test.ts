@@ -29,6 +29,7 @@ const env = (m: Pick<Machine, "w" | "name">) => ({
   ...(process.env as Record<string, string>),
   ...worldEnv(m.w),
   PLANNOTATOR_TEST_SANDBOX: m.w.root,
+  PLANNOTATOR_TEST_FORGE_STATES: join(m.w.root, "forge.json"),
   PLANNOTATOR_TEST_LAUNCH_PATH: `${join(m.w.root, "fakes")}:${join(m.w.root, "fx", "bin")}:/usr/bin:/bin`,
   PLANNOTATOR_MACHINE_NAME: m.name,
   PLANNOTATOR_UPDATE_CHECK: "0",
@@ -249,6 +250,7 @@ describe("a coordinator's agents on a linked computer", () => {
       mkdirSync(join(home, ".codex"), { recursive: true });
       writeFileSync(join(home, ".codex", "config.toml"), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
       mkdirSync(join(home, ".claude"), { recursive: true });
+      writeFileSync(join(w.root, "forge.json"), JSON.stringify({ "acme/ledger#12": { state: "merged", base: "main" } }));
       writeFileSync(join(w.dataDir, "config.json"), JSON.stringify({ inboxLaunch: { enabled: true }, experimental: { coordinator: true, subagents: true } }));
       writeFileSync(join(home, ".claude", "settings.json"), JSON.stringify({ enabledPlugins: { "plannotator@plannotator": true } }));
       cli(m, "--background");
@@ -468,6 +470,40 @@ describe("a coordinator's agents on a linked computer", () => {
       await waitFor("answered, in both windows", async () => (await Promise.all([here, there].map(entryIn))).every((e) => e?.passed_up?.[0]?.now?.state === "answered"));
       expect(await queued(here)).toEqual([]);
       expect(await queued(there)).toEqual([]);
+    }
+  }, 120_000);
+
+  test("a goal links the page and the pull request its agent there made, and both windows have them", async () => {
+    for (const [here, there] of pairs()) {
+      const thread = (await command(here, { verb: "start", agent: "claude-code", computer: there.name, project: there.project.id, name: "Sizes", body: "Draw the sizes." })).json.thread as string;
+      const worker = async () => (await getJson(there, `/api/inbox/threads/${thread}`)).thread.messages as Json[];
+      await waitFor("its first answer", async () => (await worker()).some((m) => m.author.kind === "agent"));
+      const session = (await worker()).find((m) => m.author.kind === "agent")!.author.session;
+      writeFileSync(join(there.project.root, "sizes.html"), "<h1>Sizes</h1>");
+      await mcp(there, { body: "The sizes, drawn.", attachments: ["sizes.html"], pulls: ["acme/ledger#12"], reply_to: thread, project_path: there.project.root, agent_session: session, agent_host: "claude-code" });
+      const page = (await worker()).find((m) => m.attachments?.length)!;
+      await waitFor("the page, read here", async () => String((await command(here, { verb: "show", thread })).json.last_activity?.words).startsWith("The sizes"));
+
+      const chat = ((await getJson(here, "/api/inbox/coordinators")).coordinators as Json[]).find((c) => c.id === here.coordinator)!.thread_id as string;
+      const key = `sizes-${here.name}`;
+      await command(here, { verb: "ask", key, from: await personSends(here.w, chat, "Give me three sizes."), name: "Three sizes", state: "in-progress", threads: [thread], details: "Wants: three sizes." });
+      const done = await command(here, { verb: "ask", key, state: "complete" });
+      expect(done.text).toContain(`${page.id}/1 sizes.html`);
+      await waitFor("the pull request, on its thread's row here", async () => (await command(here, { verb: "asks", key })).text.includes("acme/ledger#12"));
+      expect((await command(here, { verb: "ask", key, links: [`${page.id}/1 Size comparison`, "#12"], quote: "three sizes", details: `The sizes are drawn. [${page.id}]` })).status).toBe(200);
+      const links = [
+        { kind: "file", thread_id: thread, message_id: page.id, attachment_id: page.attachments[0].id, name: "Size comparison", page: true },
+        { kind: "pull", pull: "github.com/acme/ledger#12", url: "https://github.com/acme/ledger/pull/12" },
+      ];
+      for (const m of [here, there]) {
+        await waitFor(`its links in ${m.name}'s window`, async () => {
+          const goal = ((await getJson(m, "/api/inbox/coordinators?machines=1")).coordinators as Json[]).find((c) => c.id === here.coordinator)?.asks?.find((one: Json) => one.key === key);
+          return Bun.deepEquals([goal?.links, goal?.quote], [links, "three sizes"]);
+        });
+        const note = (await getJson(m, `/api/inbox/coordinators/${here.coordinator}/asks?keys=${key}`)).details[key];
+        expect(note.from).toEqual([{ message_id: page.id, thread_id: thread, at: page.created_at, who: "Claude Code" }]);
+      }
+      expect((await command(here, { verb: "done", thread })).status).toBe(200);
     }
   }, 120_000);
 

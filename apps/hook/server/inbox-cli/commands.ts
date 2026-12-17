@@ -39,7 +39,22 @@ export interface Computer {
   /** What its Inbox takes (`INBOX_LINKED_MARKS`), when the machines list said; and whether it is online now. */
   marks?: readonly string[];
   online?: boolean;
+  /** Its Plannotator version, when the machines list said. */
+  version?: string | null;
 }
+
+/**
+ * The two sentences for a linked computer that cannot take something now (owner, via the trial of 2026-12-16): it
+ * waits and goes when that computer is back, or it goes only once Plannotator there is updated. A read or a send-now
+ * change that cannot wait names the command to run again when it is back.
+ */
+export const waitsWords = (name: string | null) => `Waits and goes when ${name ?? "that computer"} is back.`;
+export const updateWords = (computer: Pick<Computer, "name" | "version">, again: string) =>
+  `Won't go until Plannotator on ${computer.name ?? "that computer"} is updated (it has ${computer.version ? `v${computer.version}` : "an older version"}); run this again then: ${again}.`;
+export const backWords = (names: readonly (string | null)[], again: string) => {
+  const who = names.map((n) => n ?? "that computer").join(", ");
+  return `Not from ${who} now: run this again when ${names.length === 1 ? "it is" : "they are"} back: ${again}.`;
+};
 
 /** A `by` that names someone other than the person: an agent, or a shell no one can be told from (inbox-cli/caller.ts). */
 export const namesAgent = (by: Record<string, unknown> | null): boolean => !!by;
@@ -74,6 +89,8 @@ export interface Parsed<R = Ref> {
 export interface Ctx<R = Ref> {
   /** This program as a shell line, for the commands an answer prints. */
   self: string;
+  /** This command as a shell line, to run again (once a computer is back or updated). */
+  again: string;
   /** Who runs the command, in its own words (`host`, `session`, `name`), or null when nobody is named. */
   by: Record<string, string | true> | null;
   /** The things of the computers asked, each with its computer. */
@@ -284,7 +301,7 @@ export const PROJECT_COMMANDS: readonly Command[] = [
         lines.push("");
       }
       if (loading) lines.push("Suggestions are still loading: the Inbox has not read every repository. List again in a moment.");
-      if (ctx.silent.length > 0) lines.push(`Not listed: ${ctx.silent.map((c) => c.name).join(", ")} did not answer.`);
+      if (ctx.silent.length > 0) lines.push(backWords(ctx.silent.map((c) => c.name), ctx.again));
       return { text: `${lines.join("\n").trimEnd()}\n`, json: { projects, suggestions, ...(loading ? { suggestions_loading: true } : {}), ...silent } };
     },
   },
@@ -515,7 +532,7 @@ function findProject(listed: readonly Ref[], ref: string, silent: readonly Compu
       return refuse("ambiguous", `${ref} names ${found.length} projects: ${each}. Name one of those.`, "project");
     }
   }
-  const unheard = silent.length ? ` ${silent.map((c) => c.name).join(", ")} did not answer.` : "";
+  const unheard = silent.length ? ` ${silent.map((c) => c.name).join(", ")} ${silent.length === 1 ? "is" : "are"} not reached now.` : "";
   return refuse("project_not_found", `No project ${ref}.${unheard} Run '${self} inbox projects list' for the names and ids.`, "project");
 }
 

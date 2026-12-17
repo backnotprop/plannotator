@@ -3,6 +3,7 @@
  * `inboxScheduledThreads`) and the `/api/inbox/scheduled` routes. The contract is in
  * docs/agent-guides/inbox-routines.md. Off, every route answers `routines_off` and nothing is read.
  */
+import { commandByOf } from "./inbox-command-by";
 import { inboxScheduledPreview } from "@plannotator/core/inbox-scheduled";
 import type { InboxScheduledSchedule } from "@plannotator/core/inbox-scheduled-types";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
@@ -95,8 +96,10 @@ export async function scheduledRoute(
   const body = await deps.readBody(req);
   if (checkServerSession(body, deps.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
   if (parts[0] === "preview" && parts.length === 1) return json(inboxScheduledPreview((body.schedule ?? null) as InboxScheduledSchedule, new Date(deps.now?.() ?? Date.now())));
-  // Every write is the person's, from their window: an agent uses the routine tool.
-  if (!isWindowRequest(req, body, deps.serverSession) && deps.farWindow?.(req) !== true) return json({ ...INBOX_WINDOW_ONLY_BODY, error: "A routine is changed in the Inbox window; an agent uses the routine tool." }, 403);
+  // Every write is the person's, from their window: an agent uses the routine tool. A command's Stop of a run and
+  // Restore of a deleted routine, which the tool has no op for, name who ran them (`by`; plannotator inbox routines).
+  const commandAsks = !!commandByOf(body) && parts.length === 2 && (parts[1] === "stop" || parts[1] === "restore");
+  if (!commandAsks && !isWindowRequest(req, body, deps.serverSession) && deps.farWindow?.(req) !== true) return json({ ...INBOX_WINDOW_ONLY_BODY, error: "A routine is changed in the Inbox window; an agent uses the routine tool." }, 403);
   const person = { kind: "person" } as const;
   if (parts.length === 0) {
     if (!creating.has(scheduled)) creating.set(scheduled, new Map());

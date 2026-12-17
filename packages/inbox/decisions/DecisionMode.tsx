@@ -50,6 +50,7 @@ import { usePageLeave } from '../pageLeave';
 import { createDecisionSaves, withPendingAnswers } from './saves';
 import { QUESTION_CHANGED_WORDS, changedCard, changedLeft, questionChanged, sendFailure, sentRevisions, withThreadQuestions } from './questionChanged';
 import { useReasonDrafts } from './reasonDrafts';
+import { ReviewQuestionFoot } from './ReviewQuestionFoot';
 import { ThreadPermissionCard } from '../components/ThreadPermissionCard';
 import { DecisionCard, type CardBody } from './DecisionCard';
 import { DecisionPrototype, useSittingThread } from './sittingThread';
@@ -116,6 +117,8 @@ export interface DecisionModeProps {
   only?: string;
   /** From the Inbox list, the visible card is the entire reply. Advance after an explicit Send. */
   globalQueue?: boolean;
+  /** Inside coordinator Review, the surrounding header stays available. */
+  embedded?: { chat: string; later: () => void; source: (decision: InboxDecision, body: string, flush: () => void) => React.ReactNode };
   phone: boolean;
   /** Read the projection again now. */
   refresh: () => void;
@@ -446,7 +449,8 @@ export function DecisionMode(props: DecisionModeProps) {
     if (!dialog) return;
     if (props.open && !dialog.open) {
       try {
-        dialog.showModal();
+        if (props.embedded) dialog.show();
+        else dialog.showModal();
       } catch {
         dialog.setAttribute('open', '');
       }
@@ -614,7 +618,8 @@ export function DecisionMode(props: DecisionModeProps) {
         watch.stop();
         carried = await Promise.all(targets.map((target) => carriedComments(thread, target.message.id, target.questions.map((q) => q.key), writes)));
       }
-      if (reply || comments > carried.reduce((n, c) => n + c.records.length, 0)) {
+      // Review sends only the visible question. Its chat draft remains in the mounted composer.
+      if ((reply && first.thread.id !== propsRef.current.embedded?.chat) || comments > carried.reduce((n, c) => n + c.records.length, 0)) {
         setSend(key, { kind: 'draft' });
         return 'draft';
       }
@@ -700,9 +705,10 @@ export function DecisionMode(props: DecisionModeProps) {
     if (waiting && !leftCount(queue) && props.open) return;
     setFinishSend(false);
     if (!props.open || swapPending || sendingAny || answeredCount || [...sends.values()].some((s) => s.kind === 'failed' || s.kind === 'draft')) return;
+    // Review keeps its header up. The refreshed queue hands off to the next result.
     if (!leftCount(queue)) {
-      if (queue.globalQueue) close();
-      else setEnded(true);
+      if (!queue.globalQueue) setEnded(true);
+      else if (!props.embedded) close();
     } else if (current && sentIds.has(current.id)) advance(current.id);
   }, [finishSend, sends, props.outbox, props.open, queue, swapPending, sendingAny, answeredCount, current, sentIds]);
   useEffect(() => {
@@ -1128,7 +1134,8 @@ export function DecisionMode(props: DecisionModeProps) {
       data-decision-mode=""
       data-decision-queue={queue.globalQueue ? '' : undefined}
       data-phone={props.phone ? '' : undefined}
-      aria-labelledby="ib-dm-title"
+      aria-labelledby={props.embedded ? undefined : 'ib-dm-title'}
+      aria-label={props.embedded ? 'Question' : undefined}
       onCancel={(event) => {
         // The browser's own cancel (Escape, a phone's back): one layer, once (the keydown below may have taken it).
         event.preventDefault();
@@ -1144,7 +1151,7 @@ export function DecisionMode(props: DecisionModeProps) {
         escape();
       }}
     >
-      <div className="ib-dm-head">
+      {!props.embedded && <div className="ib-dm-head">
         <h1 id="ib-dm-title">Decide</h1>
         {current && !overview && !ended ? (
           <>
@@ -1182,7 +1189,7 @@ export function DecisionMode(props: DecisionModeProps) {
             </button>
           </Tip>
         </span>
-      </div>
+      </div>}
       {progress.map(({ chip, send }) => {
         if (send.kind === 'none' || (send.kind === 'words' && !send.held)) return null;
         return (
@@ -1241,6 +1248,7 @@ export function DecisionMode(props: DecisionModeProps) {
           <div className="ib-dm-deck" data-reduced={reduced ? '' : undefined}>
             {otherVoice.wrap(<DecisionCard
               key={current.id}
+              reviewThread={props.embedded?.source(current, messageOf(current.message.id)?.body ?? '', flushTyped)}
               decision={current}
               body={isActionDecision(current) ? null : cardBody(current)}
               permission={isPermissionDecision(current) ? permissionCard(current) : null}
@@ -1297,7 +1305,14 @@ export function DecisionMode(props: DecisionModeProps) {
         )}
       </div>
       {/* A permission has its own buttons. Keep Send for drafts of other questions. */}
-      <div className="ib-dm-nav" data-decision-nav="">
+      {props.embedded ? current && <ReviewQuestionFoot key={current.id} question={current.question} permission={isPermissionDecision(current)}
+        staged={!!staged} changed={mustShow(current.id)} disabled={sendingAny || otherVoice.busy || !held || !!sentAnswer}
+        change={answer => changeAnswer(current, current.question.key, answer, false)}
+        later={() => after ? later(current.id) : props.embedded?.later()}
+        send={() => {
+          if (mustShow(current.id)) return tryAgain(current.id);
+          void sendGroups([current.id]);
+        }} /> : <div className="ib-dm-nav" data-decision-nav="">
         {current && !overview && !ended && (
           <>
             {position && (
@@ -1335,7 +1350,7 @@ export function DecisionMode(props: DecisionModeProps) {
           <Icon name="send" size={15} />
           {sendingAny ? 'Sending…' : queue.globalQueue ? queueSend : answeredCount === 0 ? 'Send' : `Send ${formatCount(answeredCount)}`}
         </button>}
-      </div>
+      </div>}
       <div className="ib-sr" aria-live="polite" data-decision-live="">
         {said}
       </div>
