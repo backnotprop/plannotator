@@ -3569,9 +3569,10 @@ export class InboxStore {
         const permission = isInboxPermissionSession(author.session);
         const command = permission ? inboxPermissionCommandLine(message.body, question.prompt) : null;
         if (filter.bare) {
+          // The queue index keeps a permission's command line: the browser notification shows it (notify.ts).
           candidates.push({
             seq: this.messageSeq.get(message.id) ?? 0,
-            decision: { id: `${message.id}/${question.key}`, question, ...(command ? { command_preview: command } : {}), message:{ id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
+            decision: { id: `${message.id}/${question.key}`, question, ...(command ? { command_preview: command } : {}), message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
           });
           continue;
         }
