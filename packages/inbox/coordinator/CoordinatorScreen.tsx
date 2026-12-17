@@ -237,7 +237,9 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setShowSide(false);
     setAskMessage(messageId);
   };
-  const inPart = (part: 'open' | 'done') => passed.filter((p) => (part === 'open' ? p.state === 'waiting' : p.state === 'answered' || p.state === 'replaced' || p.state === 'closed')).map((p) => p.item);
+  // One skipped here keeps its place: its card stays there, for a note or its Send.
+  const isOpen = (p: (typeof passed)[number]) => p.state === 'waiting' || (p.state === 'answered' && answers.stays(p.item.id));
+  const inPart = (part: 'open' | 'done') => passed.filter((p) => (part === 'open' ? isOpen(p) : !isOpen(p) && (p.state === 'answered' || p.state === 'replaced' || p.state === 'closed'))).map((p) => p.item);
   const questionsExtra = {
     open: inPart('open').filter(answers.waits).length,
     drawn: inPart('open').length,

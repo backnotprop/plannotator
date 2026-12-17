@@ -14,6 +14,7 @@ import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { OpenActionItem, OpenQuestion } from '../openQuestions';
 import type { DraftAnswer } from '../components/ReplyAnswers';
+import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 
 /** One message's cards in one part of the view: its questions (keys, in its order), then its action items. */
@@ -82,11 +83,14 @@ export function questionsOnlyModel(
   messages: readonly InboxMessageWire[],
   open: { questions: readonly OpenQuestion[]; actions: readonly OpenActionItem[] },
   live: (message: InboxMessageWire) => boolean = () => true,
+  /** Every question this view has drawn open, added to here: one skipped there keeps its card in place while its agent is not told. */
+  drawn: Set<string> = new Set(),
 ): QuestionsOnlyModel {
   const kindOf = new Map<string, 'question' | 'action'>();
   const openIds = new Set<string>();
   for (const q of open.questions) {
     openIds.add(q.id);
+    drawn.add(q.id);
     kindOf.set(q.id, 'question');
   }
   for (const a of open.actions) {
@@ -101,6 +105,11 @@ export function questionsOnlyModel(
       if (kind === 'unknown') continue;
       const id = `${m.id}/${q.key}`;
       if (openIds.has(id)) continue;
+      if (kind !== 'action' && drawn.has(id) && live(m) && inboxSkipUntold(q)) {
+        openIds.add(id);
+        kindOf.set(id, 'question');
+        continue;
+      }
       // An action item marked in the draft (Done, Can't do it) waits for the Send like a picked question: it stays
       // where it was marked, never jumps to the answered part under the person's hand.
       if (kind === 'action' && q.state === 'picked' && live(m)) {

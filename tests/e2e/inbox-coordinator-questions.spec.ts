@@ -429,7 +429,7 @@ test("4. an agent's permission prompt is counted and a card in the chat at once,
   await w.close();
 });
 
-test('5. Skip and Undo, pressed on one device, show on every one; an Undo right behind its Skip over the link holds', async () => {
+test('5. Skip on one device counts on every one and wakes no one; its card stays there for a note and Send; an Unskip right behind its Skip over the link holds', async () => {
   const r = await round(['The changelog']);
   const [a] = r.asked as [Asked];
   const w = await fresh();
@@ -438,14 +438,18 @@ test('5. Skip and Undo, pressed on one device, show on every one; an Undo right 
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   const skip = (page: Page) => card(page, a).getByRole('button', { name: 'Skip', exact: true });
   const undo = (page: Page) => card(page, a).locator('[data-co-passed-up-undo]');
+  const unskip = (page: Page) => card(page, a).getByRole('button', { name: 'Unskip', exact: true });
 
   await skip(w.far).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
-  for (const page of pages) {
+  for (const page of [w.here, w.phone]) {
     await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
     await expect(undo(page)).toBeVisible();
   }
+  // Where it was pressed the card stays, to add a note or send it.
+  await expect(unskip(w.far)).toBeVisible();
+  await expect(card(w.far, a).getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
   // It wakes no one: no reply in the agent's thread.
   const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
   expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(0);
@@ -460,11 +464,24 @@ test('5. Skip and Undo, pressed on one device, show on every one; an Undo right 
 
   const before = (await questionOf(a)).revision;
   await skip(w.far).click();
-  await undo(w.far).click();
+  await unskip(w.far).click();
   // Both landed, in order: the Skip, then its Undo.
   await expect.poll(async () => (await questionOf(a)).revision, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
   expect(await questionOf(a)).toMatchObject({ state: 'open', answer: null });
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+
+  // Skip, a note, Send: from the other computer, and it reaches the agent's thread once.
+  await skip(w.far).click();
+  await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
+  await card(w.far, a).getByRole('button', { name: 'Add note', exact: true }).click();
+  await card(w.far, a).locator('textarea').last().fill('Not before the release.');
+  await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('picked');
+  await shot(w.far, '5-skip-note-studio');
+  await card(w.far, a).locator('[data-co-passed-up-send]').click();
+  const replies = async () => (await read<{ thread: { messages: { body: string; author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`)).thread.messages.filter((m) => m.author.kind === 'person');
+  await expect.poll(async () => (await replies()).length, { timeout: 15_000 }).toBe(1);
+  expect((await replies())[0]!.body).toContain('Skipped\nNote: Not before the release.');
+  for (const page of pages) await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
   expect(errors).toEqual([]);
   await w.close();
 });
