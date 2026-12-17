@@ -229,7 +229,10 @@ test('A: the + menu and a hold on Send schedule a reply; it sends once at its ti
   await page.mouse.move(1250, 60);
   await page.screenshot({ path: join(shots, 'A-8-agent-needs-ok.png'), scale: 'css' });
   const real = await on.later();
-  await page.route(/\/api\/inbox\/later(\?|$)/, async (route) => {
+  // Late and couldn't be sent, drawn from rows shaped as the server keeps them (no service worker, so the route is heard).
+  const plain = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark', serviceWorkers: 'block' });
+  const late = await plain.newPage();
+  await late.route(/\/api\/inbox\/later(\?|$)/, async (route) => {
     const now = Date.now();
     const base = real[0]!;
     await route.fulfill({ json: { later: [
@@ -237,11 +240,13 @@ test('A: the + menu and a hold on Send schedule a reply; it sends once at its ti
       { ...base, id: 'ltr_failed', needs_ok: undefined, by: { kind: 'person' }, words: 'Start the reindex on the staging tables.', state: 'failed', send_at: new Date(now - 600_000).toISOString(), failed: { reason: 'The thread was archived.', code: 'thread_archived', at: new Date(now - 600_000).toISOString() } },
     ] } });
   });
-  await page.reload();
-  await page.locator(`[data-thread-id="${other}"]`).first().click();
-  await expect(page.locator('[data-later-line="failed"]')).toBeVisible({ timeout: 30_000 });
-  await page.mouse.move(1250, 60);
-  await page.screenshot({ path: join(shots, 'A-9-late-and-failed.png'), scale: 'css' });
+  await late.goto(on.url);
+  await late.locator(`[data-thread-id="${other}"]`).first().click();
+  await expect(late.locator('[data-later-line="failed"]')).toBeVisible({ timeout: 30_000 });
+  await expect(late.locator('[data-later-line="sent"]')).toContainText('Sent late, your Mac was asleep');
+  await late.mouse.move(1250, 60);
+  await late.screenshot({ path: join(shots, 'A-9-late-and-failed.png') });
+  await plain.close();
   expect(errors).toEqual([]);
   await context.close();
 });

@@ -2,6 +2,10 @@
 
 The person writes a message now and picks when it goes: a reply in a thread (a coordinator's chat is one) or a New message. Not a routine: no page, no switch, works with Routines off. Code: `packages/core/inbox-later.ts` (the record, the menu's times, the line's words), `packages/server/inbox-later.ts` (records, clock, routes), `apps/hook/server/inbox-later-command.ts`.
 
+### Screens
+
+Nothing new on the reply box at rest. The + menu's "Send later" swaps in snooze's menu and picker with its own times (In 1 hour, Tomorrow morning, In 2 days, Next week, Pick a time…); a press and hold or right-click on Send opens the same times (`compose/SendLater.tsx`, the box's `SendWrap` part). A picked time joins Send ("Send · tomorrow 9:00 AM"); one press on the time takes it back. `LATER_SEND_STYLE` B adds an arrow joined to Send (never in a coordinator's chat). A waiting message is one line at the end of its thread (`compose/LaterLines.tsx`, drawn by `thread/SendStrip.tsx`): its first words and when; pointed at, Send now, Edit, Cancel. Cancel and Edit put its words and files back as the box's draft (`put_back`, `packages/server/inbox-later-putback.ts`). On another computer's thread the time is checked there first: an older Inbox says "Update <computer> to send later there". Spec: `tests/e2e/inbox-send-later.spec.ts`.
+
 ### What it reuses
 
 - **The Send itself.** A record keeps the request body the window would have posted at Send (`/api/inbox/messages/:id/reply`, or `/api/inbox/messages` for New message), minus the fields of that moment (`serverSession`, `clear_draft`, `with_thread`, `seen_through_seq`, its key). At its time the server posts it to its own handler in-process, with the window's marks, so everything a Send does (routing, an ended session's choice, starting or resuming an agent, files, skills, a coordinator's chat) is the Send's own code, and a refusal is the Send's own words.
