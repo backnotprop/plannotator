@@ -341,6 +341,19 @@ describe('issue and mention refs (#1596)', () => {
     expect(html).toContain('#123</span>');
     expect(html).toContain('@alice</span>');
   });
+
+  test('a handle never ends mid-word: a name with an accent stays plain, an ASCII handle still links', () => {
+    const at = (text: string) =>
+      renderToStaticMarkup(createElement(InlineMarkdown, { text, githubRepo: 'harbor/fern-api' }));
+    for (const name of ['René', 'René', 'Zoë', 'Adā']) {
+      const html = at(`thanks @${name} for it`);
+      expect(html).not.toContain('<a');
+      expect(html).not.toContain('text-primary');
+    }
+    const html = at('thanks @charlie-dunn, and @bob_t.');
+    expect(html).toMatch(/href="https:\/\/github\.com\/charlie-dunn"[^>]*>@charlie-dunn<\/a>/);
+    expect(html).toMatch(/href="https:\/\/github\.com\/bob_t"[^>]*>@bob_t<\/a>/);
+  });
 });
 
 describe('digit-only #refs vs hex swatches (#1932)', () => {

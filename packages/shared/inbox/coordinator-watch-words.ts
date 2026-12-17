@@ -12,7 +12,7 @@ import type { CoordinatorEvent } from "./coordinator-types";
 
 /** A batch's first line (the wake's notice line: one line, under 300 characters). */
 export const COORDINATOR_WATCH_NOTICE =
-  "This is a notice from Plannotator Inbox: what the threads you coordinate did, not a message from the person. Act on what needs you, then make the lines and the summary the person sees true again. Speak in this chat only if they need to see something.";
+  "This is a notice from Plannotator Inbox: what the threads you coordinate did, not a message from the person. Act on what needs you, then make the lines the person sees true again. Speak in this chat only if they need to see something.";
 /** A reminder's first line (v2 §3c). */
 export const COORDINATOR_REMINDER_NOTICE =
   "This is a reminder you set in the Plannotator Inbox, not a message from the person. Do what your note says, then make what the person sees true; speak here only if they need it.";
@@ -72,23 +72,15 @@ export const COORDINATOR_ASKS_LINE_IDS = 5;
 /**
  * The asks line under a check's head line and a reminder's lines (the person, 2026-12-15: the coordinator "should know,
  * and get reminders if it needs them, that the user still has asks that are in progress"): the person's messages since
- * the last check that no ask points at, then the asks still open or in progress, their count and the oldest's age.
- * Null when there is neither. `age` words a duration ("2 h").
+ * the last check that no ask points at. Null when there are none. Which open goals look settled is the batch's "Goals to
+ * check" part (coordinator-goal-flags.ts), which took the place of a count of the open ones (2026-12-16).
  */
-export function coordinatorAsksLine(check: { unlogged: readonly string[]; open: number; oldest_ms: number | null }, age: (ms: number) => string): string | null {
-  const parts: string[] = [];
+export function coordinatorAsksLine(check: { unlogged: readonly string[] }): string | null {
   const n = check.unlogged.length;
-  if (n > 0) {
-    const shown = check.unlogged.slice(0, COORDINATOR_ASKS_LINE_IDS).join(", ");
-    const more = n > COORDINATOR_ASKS_LINE_IDS ? ` and ${n - COORDINATOR_ASKS_LINE_IDS} more` : "";
-    parts.push(`The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. If ${n === 1 ? "it gives" : "any of them gives"} you a new piece of work, log it with \`plannotator inbox coordinator ask\`. ${n === 1 ? "If it is a question, an answer, a comment or more on work already logged" : "If they are questions, answers, comments or more on work already logged"}, do nothing. ${n === 1 ? "It is" : "They are"} not named again.`);
-  }
-  if (check.open > 0) {
-    const one = check.open === 1;
-    const oldest = check.oldest_ms === null ? "" : `, ${one ? "" : "the oldest "}asked ${age(check.oldest_ms)} ago`;
-    parts.push(`${check.open} ${one ? "ask is" : "asks are"} still open or in progress${oldest}: move ${one ? "it" : "each"} along with \`ask <key> --state\` as its work starts and ends, or take one that was never work off the list with \`ask <key> --remove\`.`);
-  }
-  return parts.length ? `Asks: ${parts.join(" ")}` : null;
+  if (n === 0) return null;
+  const shown = check.unlogged.slice(0, COORDINATOR_ASKS_LINE_IDS).join(", ");
+  const more = n > COORDINATOR_ASKS_LINE_IDS ? ` and ${n - COORDINATOR_ASKS_LINE_IDS} more` : "";
+  return `Asks: The person wrote ${n === 1 ? "a message" : `${n} messages`} here since the last check that no ask points at: ${shown}${more}. If ${n === 1 ? "it gives" : "any of them gives"} you a new piece of work, log it with \`plannotator inbox coordinator ask\`. ${n === 1 ? "If it is a question, an answer, a comment or more on work already logged" : "If they are questions, answers, comments or more on work already logged"}, do nothing. ${n === 1 ? "It is" : "They are"} not named again.`;
 }
 
 /** An ISO time without its milliseconds ("2026-12-04T09:00:00Z"). */
@@ -142,11 +134,11 @@ export const coordinatorDurationWords = (ms: number) => {
 };
 
 /** A held thread's state in a recap, as the commands name it (`list --state`). */
-export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_review" | "merged" | "done" | "unknown";
+export type CoordinatorRecapState = "needs_person" | "stuck" | "working" | "in_review" | "merged" | "done" | "quiet" | "unknown";
 
 /**
  * The recap under the person's words (v1 §5, v2's pointer and reminders), the plan's line exactly: its live threads
- * counted in the plan's five states (a thread whose state is not known, or done, is left out of the counts), its
+ * counted in the plan's five states (a thread whose state is not known, done, or in Quiet, is left out of the counts), its
  * started threads open, its reminders. "none open" when it holds none (not in the plan), with
  * the help command, since no `list` is worth running then.
  */

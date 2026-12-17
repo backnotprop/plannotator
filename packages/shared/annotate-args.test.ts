@@ -77,6 +77,15 @@ describe("parseAnnotateArgs", () => {
     });
   });
 
+  test("words inherited from Object are part of a filename, not flags", () => {
+    const path = "JS constructor notes.md";
+    expect(parseAnnotateArgs(`"${path}" --gate`)).toMatchObject({ filePath: path, rawFilePath: path, gate: true });
+    expect(parseAnnotateArgs("JS toString notes.md --static", { liveFlags: true })).toMatchObject({
+      filePath: "JS toString notes.md",
+      static: true,
+    });
+  });
+
   test("path with spaces rejoins with single space", () => {
     expect(parseAnnotateArgs("my file.md --gate")).toEqual({
       filePath: "my file.md",

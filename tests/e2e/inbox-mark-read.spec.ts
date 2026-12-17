@@ -16,7 +16,7 @@
  *    carrying the skip and the words, to the message that asked;
  *  - a words-only reply left as it is keeps every question open, and the
  *    agent's read_thread gets the words plus the still-open line;
- *  - Mark read moves a thread to Quiet ("Read"), and an agent's new message
+ *  - Mark read moves a thread to Quiet (its row writes no words), and an agent's new message
  *    brings it back to the top;
  *  - Mark read on a thread an agent is stopped on warns, and Z undoes it;
  *  - the row's hover action, and its Undo; on a touch tablet (no hover) no
@@ -347,7 +347,7 @@ test('the foot after a pick: the buttons on the left, the draft status right aft
   await expect(pane).toHaveCount(0);
 });
 
-test('Mark read moves the thread to Quiet ("Read"); a new agent message brings it back to the top', async () => {
+test('Mark read moves the thread to Quiet (no words on its row); a new agent message brings it back to the top', async () => {
   const { page, threads } = world;
   await page.locator(`.ib-lbody [data-thread-id="${threads.search}"]`).click();
   expect(await readAction(page)).toBe('Mark read');
@@ -360,7 +360,8 @@ test('Mark read moves the thread to Quiet ("Read"); a new agent message brings i
   await page.keyboard.press('Escape');
   await openQuiet(page);
   await expect.poll(() => sectionOf(page, threads.search)).toBe('quiet');
-  await expect(page.locator(`.ib-lbody [data-row="${threads.search}"] .ib-c .ib-cs`)).toHaveText('Read');
+  await expect(page.locator(`.ib-lbody [data-row="${threads.search}"]`)).toBeVisible();
+  await expect(page.locator(`.ib-lbody [data-row="${threads.search}"] [data-count-words]`)).toHaveCount(0);
   await shot('06-list-read-in-quiet', ['light', 'dark']);
 
   // The agent writes again: the thread waits behind the line ("Codex asked in …"), then is back on top.
