@@ -1,11 +1,12 @@
 /**
  * The rules agents took out or reworded (`add_rule` with `replaces`, the rules command and a coordinator all go through
- * it), kept with their words before (config.json `inboxRulesChanges`): Settings → Prompts lists the ones still open,
- * and Put back restores exactly those words. The person's own changes in Settings make none.
+ * it), kept with their words before (config.json `inboxRulesChanges`), so an agent the person asks can put one back:
+ * `plannotator inbox rules list --removed`, then `rules restore <id>` (exactly those words). Nothing of it shows in the
+ * window (the owner: "the rule system should be mostly hidden from the user"). The person's own changes make none.
  *
  * The record travels beside the rules to linked machines (`changes` in their list, inbox-rules-shared.ts) and merges
- * as a union by id: a change made on one machine is listed on every other, and put back or let stand on any of them,
- * it is settled on all. Nothing is ever dropped, and there is no cap on how many are kept.
+ * as a union by id: a change made on one machine is known on every other, and put back on any of them, it is settled
+ * on all. Nothing is ever dropped, and there is no cap on how many are kept.
  */
 import { randomUUID } from "node:crypto";
 import { INBOX_PROMPT_HOSTS, type InboxPromptHost, type InboxPromptsChange, type InboxRuleChange } from "@plannotator/core/inbox-types";
@@ -27,8 +28,7 @@ export function ruleChangesOf(value: unknown): InboxRuleChange[] {
     if (typeof one.session !== "string" || typeof one.at !== "string" || !Array.isArray(one.slots)) return [];
     const slots = one.slots.filter((slot): slot is Slot => SLOTS.includes(slot as Slot));
     const back = when(one.back);
-    const kept = when(one.kept);
-    return [{ id: one.id, before: one.before, after: one.after as string | null, slots, session: one.session, host: typeof one.host === "string" ? one.host : null, at: one.at, ...(back ? { back } : {}), ...(kept ? { kept } : {}) }];
+    return [{ id: one.id, before: one.before, after: one.after as string | null, slots, session: one.session, host: typeof one.host === "string" ? one.host : null, at: one.at, ...(back ? { back } : {}) }];
   });
 }
 
@@ -38,8 +38,7 @@ export function mergeRuleChanges(...lists: readonly (readonly InboxRuleChange[])
   for (const change of lists.flat()) {
     const was = one.get(change.id);
     const back = was?.back ?? change.back;
-    const kept = was?.kept ?? change.kept;
-    one.set(change.id, { ...(was ?? change), ...(back ? { back } : {}), ...(kept ? { kept } : {}) });
+    one.set(change.id, { ...(was ?? change), ...(back ? { back } : {}) });
   }
   return [...one.values()].sort((a, b) => (a.at === b.at ? (a.id < b.id ? -1 : 1) : a.at < b.at ? -1 : 1));
 }

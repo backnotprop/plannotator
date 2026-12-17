@@ -597,15 +597,14 @@ export function createRulesShared(host: RulesSharedHost) {
       const before = rulesOfConfig(host.loadConfig());
       const marks = readable() ? marksHere(before) : [];
       const restore = change.inbox?.restore_rule;
-      // An agent's change put back, or let stand (inbox-rules-changes.ts): settled here, and on every linked machine.
-      const settle = change.inbox?.put_back ?? change.inbox?.keep_change;
+      // An agent's change put back (`rules restore`, inbox-rules-changes.ts): settled here, and on every linked machine.
+      const settle = change.inbox?.put_back;
       if (settle !== undefined) {
         const one = changesHeld().find(({ id }) => id === settle);
         if (!one) return;
-        const back = change.inbox?.put_back !== undefined ? putBackChange(one, before, ruleUnits) : null;
+        const back = putBackChange(one, before, ruleUnits);
         if (back) host.savePrompts(withRuleReplaced(back, before));
-        const at = new Date(clock()).toISOString();
-        keepChanges(mergeRuleChanges(changesHeld(), [change.inbox?.put_back !== undefined ? { ...one, back: at } : { ...one, kept: at }]));
+        keepChanges(mergeRuleChanges(changesHeld(), [{ ...one, back: new Date(clock()).toISOString() }]));
         if (!back) return changed();
       } else if (restore) {
         // Apply Undo to the lists as they are now. A concurrent addition or a repeated Undo survives intact.

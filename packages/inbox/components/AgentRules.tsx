@@ -6,7 +6,6 @@ import { HostMark, Icon } from '../icons';
 import { usePhone } from '../phone';
 import { Modal } from './Updates';
 import { rulesEvents } from '../coordinator/coordinatorEvents';
-import { RuleChanges } from './RuleChanges';
 
 type Rules = NonNullable<InboxPromptsSettings['rules']>;
 type Slot = 'shared' | InboxPromptHost;
@@ -79,7 +78,6 @@ export function AgentRulesSection({
             </div>
           ))
         )}
-        <RuleChanges rules={rules} onPrompts={onPrompts} />
       </div>
       {editing && <RulesEditor rules={rules} first={editing} onClose={() => setEditing(null)} onPrompts={onPrompts} />}
     </section>

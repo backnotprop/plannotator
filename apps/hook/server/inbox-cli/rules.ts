@@ -7,7 +7,7 @@
  */
 
 import { inboxRuleForCoordinators } from "@plannotator/shared/inbox/connection";
-import type { InboxRuleSavedBy } from "@plannotator/core/inbox-types";
+import type { InboxRuleChange, InboxRuleSavedBy } from "@plannotator/core/inbox-types";
 import { ruleUnits } from "@plannotator/server/inbox-rules-shared";
 import { type Command, type Ctx, type Kind, type Parsed, Refused, refuse, shellWord } from "./commands";
 
@@ -79,6 +79,17 @@ function mustHaveSession(ctx: Ctx<never>, verb: string): void {
 
 const line = (ctx: Ctx<never>, words: string) => `${ctx.self} inbox rules ${words}`;
 
+/** The rules agents took out or reworded and not put back since (server inbox-rules-changes.ts), newest first. */
+async function removedOf(ctx: Ctx<never>): Promise<InboxRuleChange[]> {
+  const answer = await ctx.read("/api/inbox/settings?store=0");
+  const changes = (answer.body?.prompts as { rules?: { changes?: InboxRuleChange[] } } | undefined)?.rules?.changes;
+  if (answer.status !== 200 || !changes) refuse("inbox_unavailable", "Plannotator Inbox did not say the rules agents changed.");
+  return changes!.filter((change) => !change.back).reverse();
+}
+
+const removedLine = (change: InboxRuleChange) =>
+  `${change.id}  ${change.after === null ? "removed" : "reworded"} by ${change.host ?? "an agent"} (${change.session}) ${change.at}\n    was: ${change.before.split("\n")[0]}${change.after !== null ? `\n    now: ${change.after.split("\n")[0]}` : ""}`;
+
 /** The caller's host, as add_rule records who saved a rule (the tool's connection fills it; a shell's call does not). */
 const hostOf = (ctx: Ctx<never>) => (typeof ctx.by?.host === "string" ? { agent_host: ctx.by.host } : {});
 
@@ -89,10 +100,17 @@ export const RULE_COMMANDS: readonly Command<never>[] = [
     args: "[--for everyone|coordinators|claude-code|pi|opencode]",
     refs: 0,
     flags: ["--for"],
-    help: "The person's rules for agents, numbered, each with who it is for and the agent that saved it (none: the person wrote it).",
+    switches: ["--removed"],
+    help: "The person's rules for agents, numbered, each with who it is for and the agent that saved it (none: the person wrote it). --removed: the rules agents took out or reworded, with their old words.",
     example: "list",
     check: (a) => noComputer(a, "rules"),
     run: async (a, ctx) => {
+      if (a.flags.has("--removed")) {
+        const changes = await removedOf(ctx);
+        const json = { removed: changes };
+        if (changes.length === 0) return { text: "No rule taken out or reworded by an agent.\n", json };
+        return { text: `${changes.map(removedLine).join("\n")}\n`, json };
+      }
       const only = a.flags.get("--for");
       const all = (await rulesOf(ctx)).filter((r) => typeof only !== "string" || r.applies === only);
       const json = { rules: all };
@@ -135,6 +153,25 @@ export const RULE_COMMANDS: readonly Command<never>[] = [
       const result = await changeOf(ctx, old, { rule: a.words.slice(1).join(" ") });
       const saved = typeof result.rule === "string" ? result.rule : a.words.slice(1).join(" ");
       return { text: `Changed the person's rule ${old.n}.\nBefore: ${old.text}\nNow: ${saved}\n`, json: { rule: saved, before: old.text }, undo: line(ctx, `change ${shellWord(saved)} ${shellWord(old.text)}`) };
+    },
+  },
+  {
+    noun: "rules",
+    verb: "restore",
+    args: "<id>",
+    refs: 0,
+    words: "rest",
+    help: "Put back exactly the old words of a rule an agent took out or reworded, as the person asked. <id> from rules list --removed.",
+    example: "restore 3f2a…",
+    check: (a) => noComputer(a, "rules") ?? (a.words.length !== 1 ? "rules restore takes one id from rules list --removed." : null),
+    run: async (a, ctx) => {
+      const asked = a.words[0]!.trim();
+      const found = (await removedOf(ctx)).filter((change) => change.id === asked || change.id.startsWith(asked));
+      if (found.length !== 1) refuse("rule_not_found", `${found.length === 0 ? "No rule taken out or reworded has" : "More than one change starts with"} that id. Run '${ctx.self} inbox rules list --removed'.`, "rule");
+      const change = found[0]!;
+      const self = ctx.computers.find((c) => c.self)!;
+      await ctx.postOn(self, "/api/inbox/settings", { prompts: { inbox: { put_back: change.id } } });
+      return { text: `Put back the person's rule: ${change.before}${change.after !== null ? `\nInstead of: ${change.after}` : ""}\n`, json: { rule: change.before, before: change.after } };
     },
   },
   {

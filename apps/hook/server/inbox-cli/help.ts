@@ -88,6 +88,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "<rule> is its number in rules list, or its exact words.",
       "add, change and remove go through add_rule and reach no further: add, change or remove a rule only when the person asked you to.",
       "  They run as your session (--session <host>:<id> when your shell names none); a rule only for coordinators comes only from a coordinator.",
+      "A rule an agent took out or reworded keeps its old words: list --removed shows them, restore <id> puts them back exactly, when the person asks.",
     ],
     shape: "list answers { rules: [rule, …] }; a rule is { n, text, applies, saved_by } (applies: everyone, coordinators, or the one agent kind whose own list holds it). A change answers { rule, before }",
     undo: "Each change prints the rule as it was before and the command that undoes it.",

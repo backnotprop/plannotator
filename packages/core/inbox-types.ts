@@ -5584,7 +5584,8 @@ export interface InboxPromptsSettings {
     saved_by?: InboxRuleSavedBy[];
     /**
      * Every rule an agent took out or reworded (`add_rule`, the rules command, a coordinator), here or on a linked
-     * machine, oldest first: the words before are kept for good. Absent from an older Inbox.
+     * machine, oldest first: the words before are kept for good (`rules list --removed`). Not shown in the window.
+     * Absent from an older Inbox.
      */
     changes?: InboxRuleChange[];
     /**
@@ -5623,8 +5624,8 @@ export interface InboxRuleSavedBy {
 
 /**
  * A rule an agent took out (`after` null) or reworded, with its words before exactly as they were and the lists that
- * held them (`slots`). `back`: when the person put it back; `kept`: when they let the change stand. Synced with the
- * rules across linked machines (server/inbox-rules-changes.ts).
+ * held them (`slots`). `back`: when it was put back (`rules restore`). Synced with the rules across linked machines
+ * (server/inbox-rules-changes.ts).
  */
 export interface InboxRuleChange {
   id: string;
@@ -5635,7 +5636,6 @@ export interface InboxRuleChange {
   host: string | null;
   at: string;
   back?: string;
-  kept?: string;
 }
 
 export interface InboxRulesUnsent {
@@ -5663,10 +5663,8 @@ export interface InboxPromptsChange {
      * who saved it (`saved_by`) stays. Nothing changes when `from` is gone.
      */
     replace_rule?: { from: string; to: string };
-    /** A change an agent made (`InboxRuleChange.id`), undone: its words before go back where they were. */
+    /** A change an agent made (`InboxRuleChange.id`), undone: its words before go back where they were (`rules restore`). */
     put_back?: string;
-    /** A change an agent made, let stand: Settings lists it no more. */
-    keep_change?: string;
   };
   guide?: string | null;
   /** How agents write to you: a string sets it ('' or blank: off), null goes back to the default. */

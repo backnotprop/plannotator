@@ -9217,19 +9217,6 @@ dialog.ib-dlg.ib-thc[open] { animation: ib-thc-in 240ms cubic-bezier(0.23, 1, 0.
 .ar-rule-x:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 7%, transparent); }
 .ar-rule-x:disabled { opacity: 0.5; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) { .ar-rule-x { width: 44px; height: 44px; margin: -6px -4px -6px 0; } }
-/* The rules agents took out or reworded (RuleChanges.tsx): the words before, who and when under them, Put back at the end. */
-.ar-changes .ar-rules { padding: 0 4px 8px 0; }
-.ar-changes .ar-rule { align-items: center; gap: 10px; }
-.ar-changes .ar-rule-t { display: flex; flex-direction: column; gap: 2px; padding: 8px 0; }
-.ar-was { font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.5; color: var(--foreground); white-space: pre-wrap; overflow-wrap: anywhere; }
-.ar-how { font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); overflow-wrap: anywhere; }
-.ar-back { flex: none; }
-/* A phone: the words take the whole width, Put back and the close under them at the end. */
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ar-changes .ar-rule { flex-wrap: wrap; row-gap: 0; }
-  .ar-changes .ar-rule-t { flex: 1 0 100%; padding-bottom: 0; }
-  .ar-changes .ar-back { margin-left: auto; }
-}
 .ar-who { display: inline-flex; align-items: center; gap: 7px; font-size: var(--ib-fs-13, 13px); font-weight: 550; }
 .pm-rem-body { border-top: 1px solid var(--ib-sep-s, var(--ib-hair)); }
 dialog.ib-dlg.ar-ed { width: 500px; }

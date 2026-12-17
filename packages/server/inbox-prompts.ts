@@ -164,8 +164,8 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
   if ("writing_style" in top!) change.writing_style = parseWritingStyle(top!.writing_style);
   if (!("inbox" in top!)) return change;
   const inbox = record(top!.inbox);
-  if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes" && key !== "remove_rule" && key !== "restore_rule" && key !== "replace_rule" && key !== "put_back" && key !== "keep_change")) {
-    fail("prompts.inbox: { reminder?, rules?, remove_rule?, restore_rule?, replace_rule?, put_back?, keep_change?, runtimes? }, at least one.", "prompts.inbox");
+  if (!inbox || Object.keys(inbox).length === 0 || Object.keys(inbox).some((key) => key !== "reminder" && key !== "rules" && key !== "runtimes" && key !== "remove_rule" && key !== "restore_rule" && key !== "replace_rule" && key !== "put_back")) {
+    fail("prompts.inbox: { reminder?, rules?, remove_rule?, restore_rule?, replace_rule?, put_back?, runtimes? }, at least one.", "prompts.inbox");
   }
   change.inbox = {};
   if ("reminder" in inbox!) change.inbox.reminder = text(inbox!.reminder, "prompts.inbox.reminder");
@@ -185,10 +185,9 @@ export function parseInboxPromptsChange(input: unknown): InboxPromptsChange {
     }
     change.inbox.restore_rule = { text: saved.text, session: saved.session, host: saved.host, at: saved.at, slots: saved.slots };
   }
-  for (const key of ["put_back", "keep_change"] as const) {
-    if (!(key in inbox!)) continue;
-    if (Object.keys(inbox!).length !== 1 || typeof inbox![key] !== "string" || inbox![key] === "") fail(`prompts.inbox.${key}: the change's id, alone.`, `prompts.inbox.${key}`);
-    change.inbox[key] = inbox![key] as string;
+  if ("put_back" in inbox!) {
+    if (Object.keys(inbox!).length !== 1 || typeof inbox!.put_back !== "string" || inbox!.put_back === "") fail("prompts.inbox.put_back: the change's id, alone.", "prompts.inbox.put_back");
+    change.inbox.put_back = inbox!.put_back as string;
   }
   if ("replace_rule" in inbox!) {
     const rule = record(inbox!.replace_rule);
