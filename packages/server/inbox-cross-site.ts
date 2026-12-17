@@ -28,10 +28,13 @@ export function isCrossSiteRequest(req: Request): boolean {
 }
 
 /**
- * A write only a person's window may make (answering a permission prompt, trusting a folder): the page's own Origin,
- * the same host as its Host, and this run's `serverSession`. A browser window always sends both; an agent's bare
- * `curl`, an MCP client and the device door send neither. A tightening, not a secret: see "Accepted, not defended"
- * in docs/agent-guides/inbox-launch.md.
+ * A write only a person's window may make (answering a permission prompt, trusting a folder): the page's own Origin
+ * and this run's `serverSession`. The Origin is the page's own when its host is the Host, or when the browser marked
+ * the request `Sec-Fetch-Site: same-origin`: the same-origin guard's rule for a page served through a proxy
+ * (request-origin.ts), which is how the VS Code panel reaches the Inbox from a remote window (Remote-SSH, WSL,
+ * Codespaces) or through an extension before 2026-10-05. A browser window always sends both; an agent's bare `curl`,
+ * an MCP client and the device door send neither. A tightening, not a secret: see "Accepted, not defended" in
+ * docs/agent-guides/inbox-launch.md.
  */
 export function isWindowRequest(req: Request, body: Record<string, unknown>, serverSession: string): boolean {
   const from = req.headers.get("origin");
@@ -41,5 +44,6 @@ export function isWindowRequest(req: Request, body: Record<string, unknown>, ser
   } catch {
     fromHost = null;
   }
-  return fromHost !== null && fromHost === (req.headers.get("host") ?? "") && body.serverSession === serverSession;
+  if (!fromHost || body.serverSession !== serverSession) return false;
+  return fromHost === (req.headers.get("host") ?? "") || req.headers.get("sec-fetch-site")?.trim().toLowerCase() === "same-origin";
 }

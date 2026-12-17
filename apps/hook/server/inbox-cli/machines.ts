@@ -5,7 +5,7 @@
  * computer's address, a key or a token.
  */
 
-import { baseOf, type Command, type Computer, type Ctx, localTime, plainName, refuse } from "./commands";
+import { backWords, baseOf, type Command, type Computer, type Ctx, localTime, plainName, refuse, updateWords } from "./commands";
 
 /** A linked computer (or this one) as every command prints it. */
 export interface MachineShape {
@@ -162,8 +162,8 @@ export const PHONE_COMMANDS: readonly Command<never>[] = [
           return "silent" as const;
         });
         if (listed === "off") not.push(`Phones are off on ${where} (a hidden switch): nothing to list there`);
-        else if (listed === "older") not.push(`Plannotator on ${where} is too old to list its phones from another computer: update Plannotator on ${where}`);
-        else if (listed === "silent") not.push(computer.online === false ? `${where} is asleep` : `${where} did not answer`);
+        else if (listed === "older") not.push(updateWords(computer, ctx.again).replace(/\.$/, ""));
+        else if (listed === "silent") not.push(backWords([computer.name], ctx.again).replace(/\.$/, ""));
         else phones.push(...listed);
       }
       const lines = phones.map((p) => `${plainName(p.name)}  ${p.id}  ${PLATFORM[p.platform] ?? p.platform}${p.app_version ? ` app ${p.app_version}` : ""}  paired ${when(p.paired_at)}  last seen ${when(p.last_seen)}${p.computer ? `  (on ${p.computer})` : ""}`);

@@ -70,7 +70,7 @@ import type {
   InboxVoiceSettings,
   InboxVoiceStatus,
 } from '@plannotator/core/inbox-types';
-import { settingsRead, settingsSave } from './data/settingsTurn';
+import { settingsRead, settingsSave } from './data/settingsTurn'; import { pageSessionRead, resetPageSessionReadForTests, waitPageSessionOn } from './data/pageSessionWait';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { inboxPickBody } from '@plannotator/core/inbox-answers';
 import { inboxSectionsAsOf } from '@plannotator/core/inbox-snooze';
@@ -836,7 +836,7 @@ export function adoptPageSession(value: string): void {
 
 /** For a DOM test file that runs after another one in the same process (without `--isolate`) against its own server: the first file's session would otherwise stay. */
 export function resetPageSessionForTests(): void {
-  pageSession = null;
+  pageSession = null; resetPageSessionReadForTests();
 }
 
 /** The page's serverSession (null before the first list read), for a keepalive request built by hand. */
@@ -855,13 +855,13 @@ export type TagMode = 'ask' | 'add' | 'handoff';
 const KEEPALIVE_BODY_MAX = 60_000;
 
 /** The window's read and write for routes kept in their own files (combineApi.ts). */
-export { get as apiGet, post as apiPost };
+export { get as apiGet, post as apiPost, waitPageSessionOn };
 /**
  * `keepalive`: the request outlives the page (a save made as the page hides or goes). The answer is read as ever when
  * the page stays. The fetch starts before this function first waits, so a caller in a `pagehide` handler gets it out.
  */
 export async function post<T>(path: string, body: Record<string, unknown>, init: { keepalive?: boolean; gzip?: boolean; within?: boolean | 'launch'; about?: string } = {}): Promise<T> {
-  refuseContested(path);
+  refuseContested(path); if (pageSession === null && !init.keepalive && pageSessionRead()) await pageSessionRead(); // a press before the first list read waits for the page session (a keepalive save goes at once)
   const machine = forwardedTo(path);
   // A write to another machine is keyed end to end (rule 1): the window's own key, or one made for it here.
   const sent = machine && typeof body.idempotency_key !== 'string' ? { ...body, idempotency_key: newUuid() } : body;

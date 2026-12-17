@@ -11342,9 +11342,8 @@ export class InboxStore {
     this.write(null, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "initiative", id: record.id, record });
   }
 
-  /** A new initiative, named `name` (the person's; an agent makes one only through a card's `initiative_name`). */
+  /** A new initiative, named `name`: the person's, or an agent's by command (`plannotator inbox initiatives create`), recorded as that agent's. */
   createInitiative(input: { name: unknown; by: InboxAuthor }): InboxInitiative {
-    if (input.by.kind !== "person") throw new InboxError("initiative_person_only", "Only the person makes an initiative.");
     const name = this.initiativeName(input.name, null);
     return this.appendNewInitiative(name, input.by);
   }

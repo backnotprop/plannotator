@@ -35,7 +35,8 @@ test.if(INBOX_CARD_ACTION_ON)("the person sets a card's priority through the win
   const id = made.structuredContent.card.id as string;
 
   const post = (body: Record<string, unknown>) =>
-    fetch(`http://127.0.0.1:${server.port}/api/inbox/cards/${id}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    // The person's press in the window: its Origin and the page's session (a bare call is an agent's).
+    fetch(`http://127.0.0.1:${server.port}/api/inbox/cards/${id}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${server.port}` }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
   const set = await post({ op: "priority", priority: "urgent" });
   expect(set.status).toBe(200);
   expect(((await set.json()) as { card: { priority: string } }).card.priority).toBe("urgent");
