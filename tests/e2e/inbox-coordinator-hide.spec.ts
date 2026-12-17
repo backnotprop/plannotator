@@ -157,11 +157,11 @@ async function shot(page: Page, name: string): Promise<void> {
 }
 
 /** The coordinator's chat with its panel, sidebar closed, as the person keeps it. */
-async function openOn(browser: Browser, m: Machine, phone = false): Promise<Page> {
+async function openOn(browser: Browser, m: Machine, phone = false, panelWidth?: number): Promise<Page> {
   const { defaultBrowserType: _, ...iphone } = devices['iPhone 15']!;
   const context = await browser.newContext({ ...(phone ? iphone : { viewport: { width: 1900, height: 1100 } }), colorScheme: 'dark' });
   const host = new URL(m.url).hostname;
-  await context.addCookies([['plannotator-theme', 'dark'], ['plannotator-color-theme', 'plannotator'], ['plannotator-inbox-text-size', '14'], ['plannotator-inbox-sidebar-open', 'false']].map(([name, value]) => ({ name: name!, value: value!, domain: host, path: '/' })));
+  await context.addCookies([['plannotator-theme', 'dark'], ['plannotator-color-theme', 'plannotator'], ['plannotator-inbox-text-size', '14'], ['plannotator-inbox-sidebar-open', 'false'], ...(panelWidth ? [['plannotator-inbox-coordinator-threads-width', String(panelWidth)]] : [])].map(([name, value]) => ({ name: name!, value: value!, domain: host, path: '/' })));
   await context.addInitScript(() => localStorage.setItem('plannotator-inbox-sidebar-open', 'false'));
   const page = await context.newPage();
   await page.goto(`${m.url}#thread=${chat}`);
@@ -231,6 +231,36 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await expect(ask(here, 'dark')).toBeVisible();
   await expect(ask(there, 'dark')).toBeVisible({ timeout: 20_000 });
   for (const page of [here, there]) await page.context().close();
+});
+
+/** What lies past the list's right edge, by class: empty when nothing can scroll it sideways. */
+const sideways = (page: Page) => panel(page).locator('.ib-co-scroll').evaluate((scroller) => {
+  const edge = scroller.getBoundingClientRect().right + 0.5;
+  const past = [...scroller.querySelectorAll<HTMLElement>('*')].filter((el) => el.getBoundingClientRect().right > edge).map((el) => `${el.tagName.toLowerCase()}.${el.className}`);
+  return { over: scroller.scrollWidth - scroller.clientWidth, past: past.slice(0, 8) };
+});
+
+// The person, 2026-12-17: "The threads panel has a weird horizontal scroll ... I don't think there should ever be a scroll over there."
+test('a computer: the Threads panel never scrolls sideways, at its narrowest, with long words and the hover actions', async ({ browser }) => {
+  test.setTimeout(120_000);
+  await coordinatorSays({ verb: 'status', thread: working, line: 'Splitting the search index into per-section shards so a phone on a slow connection loads only what it needs first' });
+  await coordinatorSays({ verb: 'status', thread: waiting, line: 'Waits-on-the-signing-certificate-and-the-notarization-ticket-from-the-release-machine-before-anything-else-ships' });
+  const page = await openOn(browser, laptop, false, 360);
+  await expect(row(page, working).locator('.ib-co-status')).toContainText('Splitting', { timeout: 20_000 });
+  const fold = hidden(page).locator('.ib-co-hiddenfold');
+  if (await fold.count()) await fold.click();
+  await page.mouse.move(1, 1);
+  expect(await sideways(page)).toEqual({ over: 0, past: [] });
+  for (const el of [row(page, waiting), row(page, working), ask(page, 'dark'), ask(page, 'said')]) {
+    await el.hover();
+    expect(await sideways(page)).toEqual({ over: 0, past: [] });
+    await el.locator('xpath=ancestor::li[1]').locator('.ib-co-go').last().focus();
+    expect(await sideways(page)).toEqual({ over: 0, past: [] });
+    expect(await panel(page).locator('.ib-co-scroll').evaluate((el) => el.scrollLeft)).toBe(0);
+  }
+  await page.mouse.move(1, 1);
+  await shot(page, '12-narrow-panel');
+  await page.context().close();
 });
 
 test('a phone: hide a thread from its drop-down and a goal from its page', async ({ browser }) => {
