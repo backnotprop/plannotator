@@ -166,7 +166,7 @@ export const PHONE_COMMANDS: readonly Command<never>[] = [
         else phones.push(...listed);
       }
       const lines = phones.map((p) => `${p.name}  ${p.id}  ${PLATFORM[p.platform] ?? p.platform}${p.app_version ? ` app ${p.app_version}` : ""}  paired ${when(p.paired_at)}  last seen ${when(p.last_seen)}${p.computer ? `  (on ${p.computer})` : ""}`);
-      const text = [phones.length ? `${phones.length} ${phones.length === 1 ? "phone" : "phones"}:` : "No phone is paired.", ...lines, ...not.map((o) => `${o}.`), "Pairing and removing a phone are the person's, in Settings."];
+      const text = [phones.length ? `${phones.length} ${phones.length === 1 ? "phone" : "phones"}:` : not.length ? "No phones listed." : "No phone is paired.", ...lines, ...not.map((o) => `${o}.`), "Pairing and removing a phone are the person's, in Settings."];
       return { text: `${text.join("\n")}\n`, json: { phones, ...(not.length ? { not_listed: not } : {}) } };
     },
   },
