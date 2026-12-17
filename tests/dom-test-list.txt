@@ -143,6 +143,7 @@ packages/inbox/coordinator/coordinatorTot.test.tsx
 packages/inbox/coordinator/floatingFoot.test.tsx
 packages/inbox/coordinator/visibleRows.test.tsx
 packages/inbox/coordinator/reviewPicture.test.tsx
+packages/inbox/coordinator/reviewQuestionFoot.test.tsx
 packages/inbox/fileViewClean.test.tsx
 packages/inbox/documentContents.test.tsx
 packages/inbox/contentsDots.test.tsx
