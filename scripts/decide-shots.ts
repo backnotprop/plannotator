@@ -130,6 +130,15 @@ async function main() {
   await desk.locator('[data-thread-decide]').click();
   await shot('today-decide', desk, () => desk.locator('dialog.ib-dm [data-decision-card]').waitFor());
 
+  for (const name of ['Orders database cleanup', 'Log retention']) {
+    await go(desk, '');
+    await desk.locator('.ib-row, [data-thread-row], li', { hasText: name }).first().click();
+    if (name === 'Log retention') { await shot('today-going', desk, () => desk.locator('section.ib-pane article').first().waitFor()); continue; }
+    await desk.locator('section.ib-pane [data-open-questions]').click();
+    await desk.locator('[data-thread-decide]').click();
+    await shot('today-orders', desk, () => desk.locator('dialog.ib-dm [data-decision-card]').waitFor());
+  }
+
   await go(desk, 'decide=a');
   await shot('a', desk, () => card(desk).waitFor());
   await desk.locator('[data-decide-sendto]').click();
@@ -158,6 +167,26 @@ async function main() {
   await go(side, 'decide=a');
   await shot('a-sidebar', side, () => card(side).waitFor());
 
+  // The cold reader's pictures: the same three situations in every look, then ten cards in a row.
+  for (const look of ['a', 'b', 'c']) {
+    const until = async (words: string) => {
+      for (let i = 0; i < 9 && !(await card(desk).filter({ hasText: words }).count()); i++) {
+        await desk.locator('.ib-decide').getByRole('button', { name: /^(Next|Later)/ }).first().click();
+        await desk.waitForTimeout(700);
+      }
+    };
+    for (const [name, words] of [['cart', 'Which empty cart'], ['orders', 'Delete the old orders table?']] as const) {
+      await go(desk, `decide=${look}`);
+      await shot(`cr-${look}-${name}`, desk, async () => { await card(desk).waitFor(); await until(words); await card(desk).filter({ hasText: words }).waitFor({ timeout: 5000 }); });
+    }
+    await go(desk, `decide=${look}&item=going`);
+    await shot(`cr-${look}-going`, desk, () => desk.locator('.ib-decide-went').waitFor());
+    await go(desk, `decide=${look}`);
+    for (let i = 1; i <= 5; i++) {
+      await shot(`cr-${look}-seq-${i}`, desk, () => card(desk).waitFor());
+      await desk.locator('.ib-decide').getByRole('button', { name: /^Later/ }).first().click({ timeout: 3000 }).catch(() => console.log('no Later', look, i));
+    }
+  }
   const phone = await open(390, 844, false, true);
   await go(phone, 'decide=a');
   await shot('phone-a', phone, () => card(phone).waitFor());
