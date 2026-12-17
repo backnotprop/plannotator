@@ -287,7 +287,8 @@ describe("answer", () => {
     expect(after.picked_by).toEqual({ id: w.c.id, name: "Release week" });
     const reply = w.store.message(after.sent_reply_id!)!;
     expect(reply.id).toBe(res.json.json.reply);
-    expect(reply.coordinator_note).toEqual({ coordinator: w.c.id, name: "Release week", host: "claude-code", kind: "answer" });
+    // Its why stays with the answer, so its own decisions read with their reasons in its inbox (coordinator-item-read.ts).
+    expect(reply.coordinator_note).toEqual({ coordinator: w.c.id, name: "Release week", host: "claude-code", kind: "answer", why: "The ledger spec says banker's rounding." });
     expect(isInboxNote(reply)).toBe(false);
     // Delivered to the session that asked, as the person's reply is.
     expect(w.store.pendingReplies("ses_w").map((m) => m.id)).toContain(reply.id);
@@ -445,12 +446,13 @@ describe("the coordinator's reply is not the person's", () => {
     expect(rowOf("multi")).toMatchObject({ fate: "answered" });
   });
 
-  test("its answer is not the person answering since the checklist was set, and its Send back's comments are not the person's own words", async () => {
+  test("its answer clears a step that waited since the checklist was set, its Send back does not, and neither is the person's own words", async () => {
     const w = setup();
     const since = new Date(w.state.now).toISOString();
-    const a = await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
     const b = await w.call({ verb: "plan", message: w.plan.id, outcome: "send_back", comments: "Keep the retention sweep at 03:00." });
     expect(inboxPersonAnsweredSince(w.store.windowThread(w.thread)!.messages, since)).toBe(false);
+    const a = await w.call({ verb: "answer", question: w.qid("single"), pick: ["Half even"] });
+    expect(inboxPersonAnsweredSince(w.store.windowThread(w.thread)!.messages, since)).toBe(true);
     expect(ownWordsTime(w.store.message(b.json.json.reply)!, new Set([a.json.json.reply]))).toBeNull();
     w.personAnswers("multi", { selected: ["Linux"] });
     expect(inboxPersonAnsweredSince(w.store.windowThread(w.thread)!.messages, since)).toBe(true);

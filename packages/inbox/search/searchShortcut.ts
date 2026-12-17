@@ -62,7 +62,7 @@ export function isOpenSearchKey(event: KeyEventLike, mac: boolean = isMac): bool
 export function isSlashSearchKey(event: KeyboardEvent, scope = inboxSearchShortcuts): boolean {
   if (!scope.shortcuts.openSearch.bindings.includes('/')) return false;
   if (event.key !== '/') return false;
-  return bareKeyAllowed(event);
+  return bareKeyAllowed(event, undefined, { rightAfterSend: true });
 }
 
 /**
