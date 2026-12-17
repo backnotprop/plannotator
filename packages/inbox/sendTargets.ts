@@ -107,7 +107,7 @@ export function sameSession(a: InboxMessageWire, b: InboxMessageWire): boolean {
 export function sendTargetsOf(thread: InboxThread, skip: ReadonlySet<string> = new Set(), wordsAt?: InboxMessageWire): SendTarget[] {
   const groups = new Map<string, SendTarget>();
   for (const m of thread.messages) {
-    if (m.author.kind !== 'agent') continue;
+    if (m.author.kind !== 'agent' || (!m.questions?.length && !m.actions?.length)) continue;
     const picks = (m.questions ?? []).filter((q) => q.state === 'picked');
     const skips = (m.questions ?? []).filter((q) => q.state === 'open' && skip.has(`${m.id}/${q.key}`));
     const drafted = (m.actions ?? []).filter((a) => inboxActionInDraft(a));
@@ -128,8 +128,10 @@ export function sendTargetsOf(thread: InboxThread, skip: ReadonlySet<string> = n
     skip: t.skip.map((q) => (q.message_id === t.message.id ? { key: q.key } : q)),
     actions: t.actions.map((a) => (a.message_id === t.message.id ? { key: a.key } : a)),
   }));
-  const order = new Map(thread.messages.map((m, index) => [m.id, index]));
-  targets.sort((a, b) => (order.get(a.message.id) ?? 0) - (order.get(b.message.id) ?? 0));
+  if (targets.length > 1) {
+    const order = new Map(thread.messages.map((m, index) => [m.id, index]));
+    targets.sort((a, b) => (order.get(a.message.id) ?? 0) - (order.get(b.message.id) ?? 0));
+  }
   const latest = wordsAt ?? wordsMessage(thread);
   const words = targets.findIndex((t) => t.message.id === latest.id || sameSession(t.message, latest));
   if (words < 0) targets.push({ message: latest, questions: [], skip: [], actions: [] });

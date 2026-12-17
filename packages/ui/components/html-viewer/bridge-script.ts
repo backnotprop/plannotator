@@ -301,8 +301,11 @@ export const BRIDGE_SCRIPT = `(function() {
   // same-origin wrapper page (LIVE.nested: the Inbox, whose own policy names
   // no proxy port) is the grandparent; everywhere else it is the parent.
   // (typeof: a harness that runs the bridge with no parent at all gets as far as the shim, as before.)
-  var EDITOR = typeof parent === 'undefined' ? null : LIVE && LIVE.nested ? parent.parent : parent;
-  if (LIVE && (window === window.parent || (LIVE.nested ? window.parent.parent : window.parent) !== window.top || (LIVE.nested && window.parent === window.top))) return;
+  // A host that is not a parent window (Plannotator Desktop's browser panel) hands the bridge a private channel
+  // instead (send, listen); the page's own scripts cannot reach it, so nothing rides the page's postMessage.
+  var CHANNEL = window.__plannotatorBridgeChannel || null;
+  var EDITOR = CHANNEL ? CHANNEL : typeof parent === 'undefined' ? null : LIVE && LIVE.nested ? parent.parent : parent;
+  if (LIVE && !CHANNEL && (window === window.parent || (LIVE.nested ? window.parent.parent : window.parent) !== window.top || (LIVE.nested && window.parent === window.top))) return;
   // The sandboxed frame's history and storage, made safe for a page that uses
   // them as it builds itself (sandboxShim.ts). A no-op when the inline path
   // already ran it first in <head>.
@@ -324,11 +327,18 @@ ${SANDBOX_SHIM_SCRIPT}
   function postToParent(msg) {
     if (LIVE) {
       msg.token = LIVE.token;
+      if (CHANNEL) { CHANNEL.send(msg); return; }
       var origins = LIVE.editorOrigins || [];
       for (var o = 0; o < origins.length; o++) EDITOR.postMessage(msg, origins[o]);
       return;
     }
     parent.postMessage(msg, '*');
+  }
+  function onEditorMessage(handler) {
+    if (!CHANNEL) { window.addEventListener('message', handler); return; }
+    CHANNEL.listen(function(data) {
+      handler({ source: EDITOR, origin: LIVE && LIVE.editorOrigins ? LIVE.editorOrigins[0] : '', data: data });
+    });
   }
 
   // --- Links go out through the link guard (linkGuard.ts; never live) ---
@@ -389,7 +399,7 @@ ${SANDBOX_SHIM_SCRIPT}
   // The author owns this document. Unless it opted in to host theming
   // (hostTheme), only viewer-namespaced --pn-* properties may be written to its
   // root, and its class list is never touched.
-  window.addEventListener('message', function(e) {
+  onEditorMessage(function(e) {
     if (e.source !== EDITOR) return;
     if (LIVE && (!isEditorOrigin(e.origin) || !e.data || e.data.token !== LIVE.token)) return;
     if (!e.data) return;
@@ -840,7 +850,7 @@ ${SANDBOX_SHIM_SCRIPT}
   }, true);
 
   // --- Mark Creation ---
-  window.addEventListener('message', function(e) {
+  onEditorMessage(function(e) {
     if (e.source !== EDITOR) return;
     if (LIVE && (!isEditorOrigin(e.origin) || !e.data || e.data.token !== LIVE.token)) return;
     if (!e.data || !e.data.type) return;
@@ -1168,6 +1178,11 @@ ${SANDBOX_SHIM_SCRIPT}
       schedulePinpointReconcile();
     }
 
+    else if (type === PREFIX + 'pointer-left') {
+      // The host saw the pointer leave the frame.
+      clearHoverHighlight();
+      clearPinpointHover();
+    }
     else if (type === PREFIX + 'set-input-method') {
       // Live mode clamps the input method to pinpoint (what a plain click
       // does); text drag-selection commenting stays live regardless.
@@ -1267,7 +1282,7 @@ ${SANDBOX_SHIM_SCRIPT}
   // CSS anchor for later restoration, and element-only pins (SVG, icon
   // buttons) get a numbered badge. The semantic target graph below survives
   // as the vim-navigation vocabulary only; the pointer path never builds it.
-  var PINPOINT_SKIP_SELECTOR = 'script,style,noscript,[data-plannotator-vim-ui]';
+  var PINPOINT_SKIP_SELECTOR = 'script,style,noscript,[data-pinpoint-ignore],[data-plannotator-vim-ui]';
 
   // Identity set of every overlay node the viewer creates inside the page
   // (pin badges, pinpoint box/label, vim UI). Hit-testing excludes overlay
@@ -1374,7 +1389,10 @@ ${SANDBOX_SHIM_SCRIPT}
     if (!node || node.nodeType !== 1) return null;
     if (node === document.documentElement || node === document.body) return null;
     if (isViewerOverlayNode(node)) return null;
-    if (node.closest && node.closest('script,style,noscript')) return null;
+    // Same opt-out the markdown surface uses: an element marked
+    // data-pinpoint-ignore, and everything under it, is viewer chrome, not
+    // document content. Scripts/styles are never annotatable either.
+    if (node.closest && node.closest(PINPOINT_SKIP_SELECTOR)) return null;
     // SVG shape primitives promote to their nearest group: a <g> is the
     // authored unit of an SVG diagram, and its <path> fragments are not
     // individually meaningful annotation targets.
@@ -1871,6 +1889,7 @@ ${SANDBOX_SHIM_SCRIPT}
   var MARKER_SPREAD_EDGE = 28.5;   // effective edge clamp while spreading
   var MARKER_ASSOC_TOLERANCE = 16; // clamped point must stay this close to the visible target
   var MARKER_ABOVE_LIFT = 13;      // markersAbove: the bubble's tail just over the element's top edge
+  var MARKER_HALF_WIDTH = 12.5;    // a text highlight's marker starts where its last line ends, never over its words
   // The host's opt-in (set-markers-above): an element's marker sits on its
   // top edge, above it, at the clicked x, so it never covers a small element
   // (a chart's bar). Where that is not shown, the clicked point, as always.
@@ -3206,6 +3225,7 @@ ${SANDBOX_SHIM_SCRIPT}
     clearHoverHighlight();
   });
 
+
   function makeMarkerButton(annId) {
     var btn = document.createElement('button');
     btn.type = 'button';
@@ -3432,9 +3452,11 @@ ${SANDBOX_SHIM_SCRIPT}
           if (!target.markerless) {
             var rangePlaced = null;
             if (geometry.last && geometry.vis) {
+              // Beside the highlight's end on its last line, not centred on it: centred, the bubble's
+              // left half hid the last characters of the highlighted words.
               rangePlaced = markerViewportPoint(
                 geometry.vis,
-                rectRight(geometry.last),
+                rectRight(geometry.last) + MARKER_HALF_WIDTH,
                 geometry.last.top + (geometry.last.height || 0) / 2
               );
             }
