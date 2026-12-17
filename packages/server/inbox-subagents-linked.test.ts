@@ -125,6 +125,8 @@ test("a window reads the other computer's subagents, and hears at once when they
       expect(seen.frames.every((frame) => frame.machine === there.id && frame.thread_id === there.thread)).toBe(true);
       const read = await getJson(here, `${path}?open=sess-${there.name}.a1`);
       expect(read.subagents).toMatchObject([{ key: `sess-${there.name}.a1`, name: "Find the lock", state: "working", doing: { label: "Read sync.ts" } }]);
+      // Placed by evidence there (its session's one open thread); a window shows none from an Inbox that does not say so.
+      expect(read.placed).toBe(true);
       expect(read.open.steps.length).toBe(n);
     } finally {
       seen.stop();

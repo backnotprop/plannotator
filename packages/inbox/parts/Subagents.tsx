@@ -8,6 +8,7 @@ import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
 import { VisibleRows } from '../coordinator/VisibleRows';
 import { useThreadSubagents } from '../data/subagents';
 import { SubagentRow, subagentLines, type SubagentLine } from './SubagentRow';
+import { subagentsOnThis } from './SubagentLine';
 
 const plural = (n: number) => `${n} ${n === 1 ? 'subagent' : 'subagents'}`;
 
@@ -91,6 +92,8 @@ interface Props {
   marker?: boolean;
   onJump: (id: string) => void;
   onPanel?: () => void;
+  /** Drawn as the trigger in place of the count: the line of the ones at work (SubagentLine.tsx). */
+  line?: React.ReactNode;
 }
 
 function Workers({ threadId, machine, all, marker, onJump }: Props) {
@@ -133,12 +136,12 @@ function Workers({ threadId, machine, all, marker, onJump }: Props) {
 }
 
 export function Subagents(props: Props) {
-  const { all, marker, onPanel } = props;
+  const { all, marker, onPanel, line } = props;
   const [shown, setShown] = useState(false);
   const [button, setButton] = useState<HTMLElement | null>(null);
   const attention = all.filter(one => one.asked || one.state === 'paused' || one.state === 'failed').length;
   const label = marker ? receipt(all) : subagentsSummary(all);
-  const contents = <>
+  const contents = line ?? <>
     <Branch />
     {marker ? <>{label}<Icon name="chevR" size={12} /></> : <>
       <span>{all.length}<span className="ib-sub-word">{all.length === 1 ? ' subagent' : ' subagents'}</span></span>
@@ -146,8 +149,8 @@ export function Subagents(props: Props) {
     </>}
   </>;
   const trigger = {
-    className: marker ? 'ib-sub-receipt' : 'ib-sub-sum',
-    'aria-label': label, title: label, 'data-sub-attention': !marker && attention ? '' : undefined,
+    className: line ? 'ib-work-button ib-sub-line' : marker ? 'ib-sub-receipt' : 'ib-sub-sum',
+    'aria-label': line ? `${subagentsOnThis(all.filter(isWorking).length)}. ${label}` : label, title: label, 'data-sub-attention': !marker && attention ? '' : undefined,
   };
   if (onPanel && !marker) return <button type="button" {...trigger} onClick={onPanel}>{contents}</button>;
   return (

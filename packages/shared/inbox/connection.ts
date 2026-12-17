@@ -2590,6 +2590,8 @@ export interface InboxBridgeSubagent {
   state: InboxSubagentState
   /** The subagent that started it; absent when the session's own loop did. */
   parent?: string
+  /** The Inbox message or thread ids (`msg_…`) its prompt named, only the ids: where it works (inbox-subagent-place.ts). */
+  threads?: string[]
 }
 
 /** One subagent's steps since the last event, in order. */

@@ -6890,7 +6890,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
-  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadOf(session), isLive: (session) => live.isSessionLive(session), work: (threadId) => readSubagentWork(store, threadId), file: join(dataDir, "inbox", "subagents.json") });
+  const subagents = createInboxSubagents({
+    on: subagentsOn,
+    threadOf: (session) => store.lastThreadOf(session),
+    // Which thread each is on, by evidence (inbox-subagent-place.ts): the session's turn and the message that began it, its open threads.
+    turn: (session) => {
+      const state = live.runStateOf(session);
+      if (!state || state.busy === null) return undefined;
+      if (!state.busy || state.busySince === null) return null;
+      return { since: state.busySince, thread: state.turnItem ? (store.message(state.turnItem)?.thread_id ?? null) : null };
+    },
+    open: (session) => sharedSessions.open([session, ...live.continuesOf(session)]),
+    threadOfId: (id) => store.message(id)?.thread_id ?? null,
+    isLive: (session) => live.isSessionLive(session),
+    work: (threadId) => readSubagentWork(store, threadId),
+    file: join(dataDir, "inbox", "subagents.json"),
+  });
   // The ones that ended, for the coordinators, here and on linked computers (inbox-subagent-ends.ts).
   const subagentEnds = createSubagentEnds();
   subagents.onEnd((end) => {
@@ -6900,6 +6915,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const unsubscribeSubagents = store.subscribe((line) => {
     const threadId = line.kind === "message" || line.kind === "steps" ? line.record.thread_id : line.kind === "question" ? store.message(line.record.message_id)?.thread_id : null;
     if (threadId) subagents.moved(threadId);
+    // An agent's own message or checklist: evidence of where its session's subagents are.
+    const by = line.kind === "message" ? line.record.author : line.kind === "steps" ? line.record.agent : null;
+    if (threadId && by?.kind === "agent" && by.session) {
+      // A subagent's own checklist is signed with its address, `<session>.<id>`.
+      const address = by.subagent ? `.${by.subagent.id}` : "";
+      subagents.wrote(address && by.session.endsWith(address) ? by.session.slice(0, -address.length) : by.session, threadId, by.subagent?.id ?? null);
+    }
   });
 
   // Launch: compose starts Claude Code, Pi or Codex in a project, behind `inboxLaunch.enabled`, on unless false (packages/server/inbox-launch.ts).

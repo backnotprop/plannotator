@@ -70,3 +70,7 @@
 }
 @keyframes ib-work-in { from { transform: translateY(100%); opacity: 0; } }
 @keyframes ib-work-out { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
+
+/* Its subagents at work, in the agent's place (SubagentLine.tsx): the whole line opens their list. */
+.pn-inbox .ib-sub-line { flex: 1 1 0; min-width: 0; }
+.ib-sub-on { flex: none; color: var(--foreground); font-weight: 550; }

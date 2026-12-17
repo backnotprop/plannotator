@@ -92,6 +92,8 @@ export function useThreadSubagents(threadId: string | null, machine: string | nu
         const { of } = finished.current;
         let { now, ...value } = await ask(false);
         if (gone) return;
+        // An older linked Inbox places them by the thread written last, often wrong: none shown rather than a wrong one.
+        if (machine && !value.placed) value = { ...value, subagents: [], more_finished: 0 };
         ahead.current = Math.min(ahead.current, Date.now() - now);
         if (every) {
           const take = () => {

@@ -7,6 +7,7 @@ import { useOutsideRun } from './outsideRun';
 import { handoffs, Subagents } from './Subagents';
 import { isWorking } from './sharedActivity';
 import { WorkLine, type WorkLineProps } from './WorkLine';
+import { SubagentLine } from './SubagentLine';
 
 interface ThreadWork {
   threadId: string;
@@ -52,14 +53,18 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   function drawn({ stop, waiting = null, empty = null, ...line }: StripProps) {
     const run = line.run ?? outside;
     if (!run && !line.pending && !workers && !waiting) return empty;
+    // Its subagents at work here speak in the agent's place; its checklist stays (SubagentLine.tsx).
+    const subs = !!live && !line.pending && !line.chat && !coordinator;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
         {waiting && !line.pending ? (
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
-        {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
+        ) : subs ? <WorkLine {...line} run={null} machine={machine} />
+          : (run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
+        {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel}
+          line={subs && !waiting ? <SubagentLine threadId={threadId} machine={machine} all={workers} /> : undefined} />}
         {stop && line.run && <RunStopSlot slot={stop} />}
       </div>
     );

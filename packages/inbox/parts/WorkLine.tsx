@@ -49,7 +49,7 @@ function useRunVisible(active: boolean) {
 
 // At most one pending change. A newer phrase replaces it without moving
 // the deadline. Nothing ticks while the words stay the same.
-function RollingAction({ phrase, actor, shared, shown }: { phrase: string; actor?: Activity; shared: boolean; shown: Map<string, number> }) {
+export function RollingAction({ phrase, actor, shared, shown }: { phrase: string; actor?: Activity; shared: boolean; shown: Map<string, number> }) {
   const [pair, setPair] = useState({ text: phrase, actor, from: '', previous: actor, index: 0 });
   const changed = useRef(performance.now());
   useLayoutEffect(() => {
