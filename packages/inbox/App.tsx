@@ -329,6 +329,14 @@ function Inbox() {
   // Linked machines: a read that began before the latest `machines` frame keeps the frame's state (data/machineViews.ts).
   const [machineViews, machineViewsGate] = useMachineViews();
   const machines = useMemo(() => machinesModel(machineViews), [machineViews]);
+  // PROTOTYPE: a file opened from the Decide page, in the Inbox's full screen; closing it goes back to that card.
+  const decideFileBack = useRef<string | null>(null);
+  useEffect(() => {
+    if (decideFileBack.current === null || route.page === 'decide' || route.file) return;
+    const item = decideFileBack.current;
+    decideFileBack.current = null;
+    if (route.page === 'inbox') writeRoute({ page: 'decide', project: null, thread: null, decide: 'a', decideItem: item }, { replace: true });
+  }, [route]);
   const machinesRef = useRef(machines);
   machinesRef.current = machines;
   /** Writes held for other machines, by key (the outbox's own frames keep it): "Sending…" until their machine answers. */
@@ -4806,6 +4814,7 @@ function Inbox() {
     <DecidePage key="decide-page" item={route.decideItem} phone={phone} rows={latestRows} subscribeQuestions={subscribeQuestions} outbox={outbox}
       host={{ snooze: (threadId, until) => { void inboxApi.snooze(threadId, until).then(() => refreshList(true)); } }}
       openThread={(threadId, messageId) => writeRoute({ page: 'inbox', project: null, thread: threadId, msg: messageId ?? null })}
+      openFile={(threadId, fileId, item) => { decideFileBack.current = item; writeRoute({ page: 'inbox', project: null, thread: threadId, file: { id: fileId, version: 'current', focus: null, view: 'full' } }); }}
       leave={() => writeRoute({ page: 'inbox', project: null, thread: null })} />
   );
   let main: ReactNode;

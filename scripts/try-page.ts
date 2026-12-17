@@ -134,7 +134,7 @@ async function main() {
     await tap(page_.locator('.ib-decide-source .ib-decide-thread'));
     await tap(page_.getByRole('button', { name: 'Back to the decision' }));
     await tap(page_.getByText('Checkout notes').last());
-    await tap(p.getByRole('button', { name: 'Close file' }));
+    await p.keyboard.press('Escape'); await p.waitForTimeout(2000);
     for (let i = 0; i < 12; i++) {
       await tap(page_.getByRole('button', { name: 'Next', exact: true }));
       await tap(page_.locator('.ib-decide-source .ib-decide-thread'));
@@ -182,7 +182,7 @@ async function main() {
       await p.waitForTimeout(1200);
     };
     await shot('list', () => p.locator('.ib-decide-where').click({ timeout: 4000 }), () => p.keyboard.press('Escape'));
-    await shot('file', () => p.locator('.ib-decide').getByText('Checkout notes').last().click({ timeout: 4000 }), () => p.getByRole('button', { name: 'Close file' }).click({ timeout: 4000 }));
+    await shot('file', () => p.locator('.ib-decide').getByText('Checkout notes').last().click({ timeout: 4000 }), () => p.keyboard.press('Escape'));
     await shot('thread', () => p.locator('.ib-decide-source .ib-decide-thread').first().click({ timeout: 4000 }), () => p.getByRole('button', { name: 'Back to the decision' }).click({ timeout: 4000 }));
     await shot('next', () => p.locator('.ib-decide').getByRole('button', { name: 'Next', exact: true }).click({ timeout: 4000 }), () => p.locator('.ib-decide').getByRole('button', { name: 'Back', exact: true }).click({ timeout: 4000 }));
     console.log(name, 'where', await p.locator('.ib-decide-where').innerText().catch(() => 'none'));

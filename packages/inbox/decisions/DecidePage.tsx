@@ -2,7 +2,7 @@
  * PROTOTYPE (design/decide-page, not for merge): the Decide page, built from the owner's Paper comments (2026-12-17). It
  * covers the whole app; one decision in the middle, one dropdown to see and jump between the rest, back and next in the
  * bottom bar. Today's Review card (DecisionMode embedded) over every thread's open questions, then what agents are
- * going ahead with. The thread in place of the card is DecideThread.tsx; full-screen files are DecideFile.tsx.
+ * going ahead with. The thread in place of the card is DecideThread.tsx.
  */
 import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
@@ -30,7 +30,6 @@ import './decidePage.css';
 import { Tip } from '../components/Tip';
 import { DecideThread } from './DecideThread';
 import { DecideSteps as Steps } from './DecideSteps';
-import { DecideFile } from './DecideFile';
 import { useShortcutScope } from '@plannotator/ui/shortcuts';
 import { inboxDecidePageShortcuts } from '../shortcuts/decidePage.shortcuts';
 import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget, singleKeysLive } from '../shortcuts/guards';
@@ -39,7 +38,7 @@ const noLooks: InboxLookItem[] = [];
 const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
 const decidedWords = (d: InboxDecided) => (d.text.charAt(0).toUpperCase() + d.text.slice(1)).replaceAll('`', '');
 
-export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host, outbox, openThread, leave }: {
+export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host, outbox, openThread, openFile, leave }: {
   item?: string | null;
   phone: boolean;
   rows: ReadonlyMap<string, InboxListRow>;
@@ -47,19 +46,20 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
   host: { snooze: (threadId: string, until: string) => void };
   outbox: ThreadSlotHost['outbox'];
   openThread: (threadId: string, messageId?: string, replace?: boolean) => void;
+  /** A file under "Based on", in the Inbox's own full screen; closing it comes back to this card. */
+  openFile: (threadId: string, fileId: string, item: string) => void;
   leave: () => void;
 }) {
   const queue = useDecisionQueue(true, true, rows, () => {});
   const cards = queue.cards;
   const [current, setCurrent] = useState<InboxDecision | null>(null);
-  const [start, setStart] = useState<{ id: string | null; nonce: number }>({ id: null, nonce: 0 });
+  const [start, setStart] = useState<{ id: string | null; nonce: number }>({ id: wanted ?? null, nonce: wanted ? 1 : 0 });
   // Questions wait for the person; what agents are going ahead with comes after them, in the same line.
   const [going, setGoing] = useState(wanted === 'going' || wanted === 'finished');
   const [gone, setGone] = useState<string[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
-  // The card turned into its thread (DecideThread), and a file opened full screen (DecideFile).
+  // The card turned into its thread (DecideThread).
   const [inThread, setInThread] = useState<{ threadId: string; messageId?: string } | null>(null);
-  const [file, setFile] = useState<{ threadId: string; id: string } | null>(null);
   const decidedRead = useQuery({ queryKey: ['decide-decided'], queryFn: ({ signal }) => readAgentDecisions(signal) });
   const looks = useQuery({
     queryKey: ['decide-looks'],
@@ -141,13 +141,12 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
           subscribeQuestions={subscribeQuestions}
           embedded={{ chat: '', later: () => {}, nav, source: (d) => <Source key={d.id} d={d} shown={setCurrent} open={() => setInThread({ threadId: d.thread.id, messageId: d.message.id })} /> }}
           onTuck={(id, opened, q) => {
-            if (typeof opened === 'string') setFile({ threadId: id, id: opened });
+            if (typeof opened === 'string') openFile(id, opened, current?.id ?? '');
             else if (opened) openThread(id, opened.messageId);
             else setInThread({ threadId: id, messageId: q?.messageId });
           }} onClose={leave} />}
     </div>
     {inThread && <DecideThread threadId={inThread.threadId} messageId={inThread.messageId} back={() => setInThread(null)} />}
-    {file && <DecideFile threadId={file.threadId} id={file.id} close={() => setFile(null)} />}
   </section>;
 }
 
