@@ -24,8 +24,8 @@ export function CloudChoices({ value, onChange, machine = null, setup }: ChoiceP
   }, [url, reachable]);
 
   if (!reachable || !view || view.url !== url || !view.linked) return null;
-  const linked = view.linked;
-  if (!linked.length) {
+  const accounts = view.linked;
+  if (!accounts.length) {
     if (setup) return null;
     return (
       <p className="ib-wc-hint">
@@ -39,7 +39,7 @@ export function CloudChoices({ value, onChange, machine = null, setup }: ChoiceP
     );
   }
 
-  const linked = view.linked.map((one) => one.provider);
+  const linked = accounts.map((one) => one.provider);
   const { providers, rule } = value.cloud ?? { providers: linked, rule: '' };
   const update = (next: InboxCloudProvider[], text: string) => onChange({ ...value, cloud: { providers: next, rule: text } });
   const choice = (provider: InboxCloudProvider) => {
@@ -74,7 +74,7 @@ export function CloudChoices({ value, onChange, machine = null, setup }: ChoiceP
       <h3 id="ib-co-where-h">Where it starts agents</h3>
       <p className="ib-co-hint">It considers your computer’s load, account limits and usage, and follows your rules.</p>
       {(['boat', 'conductor'] as const).map((provider) => {
-        const account = linked.find((l) => l.provider === provider);
+        const account = accounts.find((l) => l.provider === provider);
         return (
           <div className="ib-co-set" key={provider} data-co-where-account={provider}>
             {choice(provider)}
