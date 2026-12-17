@@ -3,8 +3,9 @@ import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
 import { goalAnswers } from './goalAnswers';
 
-const reply = (id: string, to: string) => ({ id, reply_to: to, author: { kind: 'agent' }, body: id });
-const chat = { thread_id: 'chat', messages: [reply('ack', 'q'), reply('told', 'q'), reply('on_it', 'work')] } as unknown as InboxThread;
+const asked = (id: string) => ({ id, thread_id: 'chat', reply_to: null, author: { kind: 'person' }, body: id });
+const reply = (id: string, to: string) => ({ id, thread_id: 'chat', reply_to: to, author: { kind: 'agent' }, body: id });
+const chat = { thread_id: 'chat', messages: [asked('q'), reply('ack', 'q'), reply('told', 'q'), asked('work'), reply('on_it', 'work')] } as unknown as InboxThread;
 const ask = (key: string, extra: Partial<InboxCoordinatorAsk>): InboxCoordinatorAsk => ({ key, name: key, message_id: key, state: 'complete', ...extra });
 
 test("an answer link goes to what was named, else to the latest reply of a question; never to a worked goal's 'on it'", () => {
