@@ -23,7 +23,7 @@ export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: st
   READS.has(ask.verb) && ask.steps === undefined && !ask.handled && (ask.op === undefined || ask.op === "settings" || ask.op === "threads");
 
 /** The commands another agent of the person's may run on it. The rest are how it speaks to the person, or waits. */
-const ACTS: ReadonlySet<string> = new Set(["start", "send", "tell", "steps", "adopt", "release", "done", "quiet", "unquiet", "stop", "restart", "close", "ask", "answer", "plan", "pass-up", "take-back", "remind", "forget", "follow", "unfollow", "inbox"]);
+const ACTS: ReadonlySet<string> = new Set(["start", "send", "tell", "steps", "adopt", "release", "done", "quiet", "unquiet", "correct", "stop", "restart", "close", "ask", "answer", "plan", "pass-up", "take-back", "remind", "forget", "follow", "unfollow", "inbox"]);
 export const actsOnCoordinator = (ask: { verb: string }): boolean => ACTS.has(ask.verb);
 
 /** What its activity says of a command that writes no line of its own. */

@@ -4,7 +4,7 @@
  * and the feedback text a Send carries after the picks.
  */
 
-import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_BROWSER_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
 import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/question-block';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
@@ -690,15 +690,29 @@ export const LIVE_SITE_FEEDBACK_HEADING = {
  * it. The page is the one the store kept (`live.page_url`); a comment on the
  * whole site has none.
  */
+/** The heading of the person's notes on web pages they marked in Plannotator Desktop's browser panel. */
+export const BROWSER_FEEDBACK_HEADING = {
+  title: INBOX_BROWSER_FEEDBACK_TITLE,
+  intro:
+    "The following feedback is on web pages I marked in Plannotator's browser, one section per site. Each comment names the page it was made on and the element it is on.",
+  subject: 'site',
+};
+
 export function liveSiteFeedback(records: readonly InboxAnnotationRecord[], names?: PrototypeNames): string {
-  const live = records
-    .filter((record) => record.live)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const live = records.filter((record) => record.live);
+  return [
+    liveFeedback(live.filter((record) => record.live!.opened_by !== 'person'), LIVE_SITE_FEEDBACK_HEADING, names),
+    liveFeedback(live.filter((record) => record.live!.opened_by === 'person'), BROWSER_FEEDBACK_HEADING),
+  ].filter(Boolean).join('\n\n');
+}
+
+function liveFeedback(records: readonly InboxAnnotationRecord[], heading: typeof LIVE_SITE_FEEDBACK_HEADING, names?: PrototypeNames): string {
+  const live = [...records].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   if (live.length === 0) return '';
   const groups = new Map<string, { annotations: Annotation[]; globalAttachments: []; blocks: Block[] }>();
   for (const record of live) {
     const named = names?.sites.get(record.live!.site_id);
-    const label = named ? `${named}: ${record.live!.url}` : `${record.live!.url} (live site)`;
+    const label = named ? `${named}: ${record.live!.url}` : record.live!.opened_by === 'person' ? record.live!.url : `${record.live!.url} (live site)`;
     const group = groups.get(label) ?? { annotations: [], globalAttachments: [], blocks: [] };
     // Never a client's `exportLocation` or page: the page is the store's.
     const { exportLocation: _stored, pageUrl: _page, ...annotation } = annotationOf(record) as Annotation & { exportLocation?: unknown };
@@ -707,7 +721,7 @@ export function liveSiteFeedback(records: readonly InboxAnnotationRecord[], name
     group.annotations.push({ ...annotation, startOffset: index, endOffset: index, ...(record.live!.page_url ? { pageUrl: record.live!.page_url } : {}) } as Annotation);
     groups.set(label, group);
   }
-  return exportLinkedDocAnnotations(groups, LIVE_SITE_FEEDBACK_HEADING).trim();
+  return exportLinkedDocAnnotations(groups, heading).trim();
 }
 
 export const MESSAGE_FEEDBACK_HEADING = {

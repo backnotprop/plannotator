@@ -28,7 +28,10 @@ export interface ThreadShape {
   priority: boolean;
   snoozed_until: string | null;
   tags: string[];
+  /** Questions still open (not picked, not action items), action items still open, and questions the person picked and has not sent. */
   questions: number;
+  action_items: number;
+  picked: number;
   messages: number;
   last_activity: string;
   computer: string | null;
@@ -51,7 +54,9 @@ export function threadShape(ref: ThreadRef): ThreadShape {
     priority: !!row.priority,
     snoozed_until: snoozedUntil(row),
     tags: ref.tags,
-    questions: row.questions?.open ?? 0,
+    questions: (row.questions?.open ?? 0) - (row.questions?.actions ?? 0),
+    action_items: row.questions?.actions ?? 0,
+    picked: row.questions?.picked ?? 0,
     messages: row.message_count,
     last_activity: row.last_at,
     computer: ref.computer.name,
@@ -61,7 +66,7 @@ export function threadShape(ref: ThreadRef): ThreadShape {
 /** One line of a list, under 160 characters: id, name, where, state and its marks. */
 function lineOf(ref: ThreadRef): string {
   const t = threadShape(ref);
-  const marks = [t.unread ? "unread" : "", t.pinned ? "pinned" : "", t.priority ? "priority" : "", t.questions ? `${t.questions} open ${t.questions === 1 ? "question" : "questions"}` : "", ...t.tags.map((tag) => `#${tag}`)].filter(Boolean);
+  const marks = [t.unread ? "unread" : "", t.pinned ? "pinned" : "", t.priority ? "priority" : "", t.questions ? `${t.questions} open ${t.questions === 1 ? "question" : "questions"}` : "", t.action_items ? `${t.action_items} open action ${t.action_items === 1 ? "item" : "items"}` : "", t.picked ? `${t.picked} picked, not sent` : "", ...t.tags.map((tag) => `#${tag}`)].filter(Boolean);
   const where = `${t.project}${ref.computer.self || !ref.computer.name ? "" : ` · ${ref.computer.name}`}`;
   const name = t.name.length > 60 ? `${t.name.slice(0, 59)}…` : t.name;
   return `${t.id}  ${name}  (${where})  ${t.state}${marks.length ? `  ${marks.join(", ")}` : ""}`.slice(0, 159);
@@ -176,17 +181,29 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "threads",
     verb: "show",
-    args: "<thread> [--json]",
+    args: "<thread> [--expand <message id>] [--json]",
     refs: 1,
-    help: "One thread: its state, its agents and its latest messages.",
+    flags: ["--expand"],
+    help: "One thread: its state, its agents and its latest messages, each cut to one line. --expand <message id> shows that message whole, as read_thread's expand does.",
     example: "show msg_01JZ…",
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
       const t = threadShape(ref);
       const read = (await ctx.get(ref, "threads/:id"))?.thread as { messages?: unknown } | undefined;
       const messages = (Array.isArray(read?.messages) ? read.messages : []) as { id?: string; body?: string; created_at?: string; author?: { kind?: string; host?: string | null; session?: string | null; name?: string | null } }[];
+      const who = (m: (typeof messages)[number]) => (m.author?.kind === "person" ? "you" : (m.author?.name ?? m.author?.host ?? "agent"));
+      const expand = a.flags.get("--expand");
+      if (typeof expand === "string") {
+        const m = messages.find((x) => x.id === expand) ?? refuse("message_not_found", `${labelOf(ref)} has no message ${expand}: each message's id starts its line in '${ctx.self} inbox threads show ${ref.row.thread_id}'.`, "message");
+        return { text: `${m.id}  ${m.created_at ?? ""}  ${who(m)}\n${m.body ?? ""}\n`, json: { message: { id: m.id, created_at: m.created_at ?? null, author: m.author ?? null, body: m.body ?? "" } } };
+      }
       const agents = [...new Map(messages.flatMap((m) => (m.author?.kind === "agent" && m.author.session ? [[m.author.session, `${m.author.name || m.author.host || "agent"} (${m.author.session})`] as const] : []))).values()];
-      const latest = messages.slice(-3).map((m) => `  ${m.created_at ?? ""}  ${m.author?.kind === "person" ? "you" : (m.author?.name ?? m.author?.host ?? "agent")}: ${(m.body ?? "").split("\n").find((l) => l.trim())?.trim().slice(0, 100) ?? ""}`);
+      const latest = messages.slice(-3).map((m) => {
+        const body = (m.body ?? "").trim();
+        const first = body.split("\n").find((l) => l.trim())?.trim() ?? "";
+        const cut = first.length > 100 || body !== first;
+        return `  ${m.id ?? ""}  ${m.created_at ?? ""}  ${who(m)}: ${first.slice(0, 100)}${cut ? `… (whole: --expand ${m.id})` : ""}`;
+      });
       const lines = [lineOf(ref), `  ${t.messages} ${t.messages === 1 ? "message" : "messages"}, last ${t.last_activity}${t.snoozed_until ? `, snoozed until ${t.snoozed_until}` : ""}`];
       if (agents.length) lines.push(`  Agents: ${agents.join(", ")}`);
       if (latest.length) lines.push("  Latest:", ...latest);

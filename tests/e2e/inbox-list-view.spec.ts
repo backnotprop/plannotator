@@ -27,6 +27,7 @@ import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
+import { expectWordsColumnsPlain } from './row-words-plain';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -243,6 +244,7 @@ test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows
   expect(grouped.has(world.threads.quiet1)).toBe(true);
   expect(grouped.has(world.threads.sent)).toBe(true);
   await quiet.click();
+  await expectWordsColumnsPlain(page, 'in Smart groups');
   await openMenu(page);
   const radios = page.locator('[data-tidy-menu-popup] [role="menuitemradio"]');
   await expect(radios.locator('.ib-pmi-l')).toHaveText(['Smart groups', 'Simple list', 'Agents']);
@@ -259,6 +261,7 @@ test('the ⋮ menu: View, Grouped or List, each heard with its state; List shows
   await closeMenu(page);
   const listed = await shownIds(page);
   expect(new Set(listed)).toEqual(grouped);
+  await expectWordsColumnsPlain(page, 'in Simple list');
   expect(listed.length).toBe(grouped.size);
   // No bands but the folded Snoozed one; the snoozed thread stays in it.
   await expect(page.locator('.ib-listcol .ib-lbody .ib-band')).toHaveCount(1);

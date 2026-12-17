@@ -24,6 +24,7 @@ import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSy
 import { join, resolve } from 'node:path';
 import { DEMO_MESSAGES, SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
+import { expectWordsColumnsPlain } from './row-words-plain';
 import { turnedOnCases } from './inbox-turned-on.cases';
 
 const repo = resolve(__dirname, '../..');
@@ -477,6 +478,7 @@ test('a pick is saved at once and the agent reads it through read_thread', async
       expect(measured.text).toBe(measured.shape === 'ib-row' && measured.list >= 1150 ? 'Draft · 2 picks' : 'Draft');
       expect(measured.full).toBe('Draft · 2 picks');
       if (measured.shape === 'ib-row') {
+        await expectWordsColumnsPlain(page, where);
         expect(measured.sameLine).toBe(true);
         expect(measured.gap, `count runs into the time ${where}`).toBeGreaterThanOrEqual(8);
       } else {
