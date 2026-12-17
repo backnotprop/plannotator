@@ -3426,6 +3426,11 @@ export interface InboxHealth {
    * for a read that asks (`?timers=1`), never through a phone's or a linked machine's door.
    */
   timers?: { name: string; runs: number; ms: number; max_ms: number }[];
+  /**
+   * With `timers` (additive; inbox-perf.ts `inboxLoopStat`): over the same minutes, the process's own CPU time, the part
+   * the outermost named sections claimed, and the rest; null before anything ran.
+   */
+  loop?: { secs: number; cpu_ms: number; claimed_ms: number; unclaimed_ms: number } | null;
 }
 
 /** What an Inbox window reports about its browser's notification permission for its own origin. */

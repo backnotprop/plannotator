@@ -43,6 +43,7 @@ import { readLinkThroughWire, type LinkThroughWire } from "@plannotator/core/inb
 import { readCapabilitySet, type CapabilitySet } from "./inbox-capability-set";
 import { readFarArtifactPins } from "./inbox-artifacts-merged";
 import { FAR_READ_MAX_BYTES, readCapped } from "./inbox-far-read-cap";
+import { syncSection } from "./inbox-perf";
 export { FAR_READ_MAX_BYTES, readCapped };
 import type { InboxArtifactPin } from "@plannotator/core/inbox-artifact-pins";
 
@@ -554,82 +555,85 @@ export class PeerLink {
         lastByte = Date.now();
         this.heardAt = lastByte;
         buffer += decoder.decode(chunk, { stream: true });
-        let cut: number;
-        while ((cut = buffer.indexOf("\n\n")) >= 0) {
-          const frame = buffer.slice(0, cut);
-          buffer = buffer.slice(cut + 2);
-          const parsed = parseFrame(frame);
-          if (!parsed) continue;
-          if (parsed.event === "hello") {
-            const hello = JSON.parse(parsed.data) as Json;
-            helloCursor = typeof hello.cursor === "number" ? hello.cursor : 0;
-            if (this.cursor === null) this.cursor = helloCursor;
-            wasOnline = true;
-            this.upSince = Date.now();
-            this.listPlain = false;
-            this.setState("online");
-            // The online event can reach a window before this read. A deletion while away moves
-            // no cursor, so use the same list invalidation as a live deletion once the read lands.
-            const held = this.list?.cursor;
-            if (held !== undefined) this.owed.set("hello", () => {
-              if (this.list?.cursor === held) this.options.onReread?.("pins");
-            });
-            void this.refreshList().then(() => this.refreshCards());
-            // A file that failed while the line was down goes now, not after its pause.
-            this.files.lineBack();
-            this.flush();
-          } else if (parsed.event === "record" && parsed.id !== null) {
-            const seq = Number(parsed.id);
-            if (!Number.isSafeInteger(seq)) continue;
-            this.cursor = Math.max(this.cursor ?? 0, seq);
-            const record = JSON.parse(parsed.data) as Json;
-            this.options.onRecord({ machine: this.id, seq, live: helloCursor !== null && seq > helloCursor, record });
-            if (record?.kind === "steps") this.stepsChanged();
-            else void this.refreshList();
-            if (record?.kind === "card" || record?.kind === "initiative") void this.refreshCards();
-          } else if (parsed.event === "status") {
-            // Its update's state, as its own windows hear it. An ending that needs no restart ends this press here.
-            const status = JSON.parse(parsed.data) as Json;
-            if ("update" in status) {
-              this.farUpdate = parseFarUpdate(status.update);
-              this.noChange = farVersion(status.update_no_change);
-              if (this.asked && (this.farUpdate?.state === "failed" || this.noChange)) this.asked = null;
-              this.options.onChange();
+        // Its frames, as one section (the health answer's `timers`, inbox-perf.ts).
+        syncSection("linked:frames", () => {
+          let cut: number;
+          while ((cut = buffer.indexOf("\n\n")) >= 0) {
+            const frame = buffer.slice(0, cut);
+            buffer = buffer.slice(cut + 2);
+            const parsed = parseFrame(frame);
+            if (!parsed) continue;
+            if (parsed.event === "hello") {
+              const hello = JSON.parse(parsed.data) as Json;
+              helloCursor = typeof hello.cursor === "number" ? hello.cursor : 0;
+              if (this.cursor === null) this.cursor = helloCursor;
+              wasOnline = true;
+              this.upSince = Date.now();
+              this.listPlain = false;
+              this.setState("online");
+              // The online event can reach a window before this read. A deletion while away moves
+              // no cursor, so use the same list invalidation as a live deletion once the read lands.
+              const held = this.list?.cursor;
+              if (held !== undefined) this.owed.set("hello", () => {
+                if (this.list?.cursor === held) this.options.onReread?.("pins");
+              });
+              void this.refreshList().then(() => this.refreshCards());
+              // A file that failed while the line was down goes now, not after its pause.
+              this.files.lineBack();
+              this.flush();
+            } else if (parsed.event === "record" && parsed.id !== null) {
+              const seq = Number(parsed.id);
+              if (!Number.isSafeInteger(seq)) continue;
+              this.cursor = Math.max(this.cursor ?? 0, seq);
+              const record = JSON.parse(parsed.data) as Json;
+              this.options.onRecord({ machine: this.id, seq, live: helloCursor !== null && seq > helloCursor, record });
+              if (record?.kind === "steps") this.stepsChanged();
+              else void this.refreshList();
+              if (record?.kind === "card" || record?.kind === "initiative") void this.refreshCards();
+            } else if (parsed.event === "status") {
+              // Its update's state, as its own windows hear it. An ending that needs no restart ends this press here.
+              const status = JSON.parse(parsed.data) as Json;
+              if ("update" in status) {
+                this.farUpdate = parseFarUpdate(status.update);
+                this.noChange = farVersion(status.update_no_change);
+                if (this.asked && (this.farUpdate?.state === "failed" || this.noChange)) this.asked = null;
+                this.options.onChange();
+              }
+            } else if (isRereadEvent(parsed.event)) {
+              // The list's cursor does not move, so the windows are told apart from a list that changes it.
+              const event = parsed.event;
+              this.listThen(event, () => this.options.onReread?.(event));
+            } else if (parsed.event === "drafts") {
+              // A thread's reply draft there: its row's Draft mark is in the list. A compose draft there is its own.
+              const change = JSON.parse(parsed.data) as Json;
+              const threadId = typeof change.thread_id === "string" ? change.thread_id : null;
+              const row = change.row as InboxReplyDraftRow | undefined;
+              if (threadId && row?.thread_id === threadId && "reply_preview" in row && "unsent" in row) {
+                this.draftsDuringRead?.set(threadId, row);
+                this.applyDraft(row);
+                this.options.onDrafts?.(threadId, true, row);
+              } else if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
+            } else if (parsed.event === "deliveries") {
+              const change = JSON.parse(parsed.data) as Json;
+              this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true);
+            } else if (parsed.event === "canvas" || parsed.event === "canvas-job") {
+              // A canvas there changed, or it asks a window to draw for its agent: the windows here hear it, said to be its.
+              const data = JSON.parse(parsed.data) as Json;
+              if (data && typeof data === "object" && !Array.isArray(data)) this.options.onCanvas?.(parsed.event, data);
+            } else if (parsed.event === "run-steps") {
+              const data = JSON.parse(parsed.data) as Json;
+              if (data && typeof data === "object" && !Array.isArray(data)) this.options.onRunSteps?.(data);
+            } else if (parsed.event === "ask") {
+              // A side chat of one of its threads changed (mark `side-chat`, inbox-machine-ask.ts).
+              const data = JSON.parse(parsed.data) as Json;
+              if (data && typeof data === "object" && !Array.isArray(data) && typeof data.thread_id === "string") this.options.onAsk?.(data.thread_id);
+            } else if (parsed.event === "subagents") {
+              // The subagents of one of its threads moved (mark `subagents`, inbox-subagents.md).
+              const data = JSON.parse(parsed.data) as Json;
+              if (data && typeof data === "object" && !Array.isArray(data) && typeof data.thread_id === "string") this.options.onSubagents?.(data.thread_id);
             }
-          } else if (isRereadEvent(parsed.event)) {
-            // The list's cursor does not move, so the windows are told apart from a list that changes it.
-            const event = parsed.event;
-            this.listThen(event, () => this.options.onReread?.(event));
-          } else if (parsed.event === "drafts") {
-            // A thread's reply draft there: its row's Draft mark is in the list. A compose draft there is its own.
-            const change = JSON.parse(parsed.data) as Json;
-            const threadId = typeof change.thread_id === "string" ? change.thread_id : null;
-            const row = change.row as InboxReplyDraftRow | undefined;
-            if (threadId && row?.thread_id === threadId && "reply_preview" in row && "unsent" in row) {
-              this.draftsDuringRead?.set(threadId, row);
-              this.applyDraft(row);
-              this.options.onDrafts?.(threadId, true, row);
-            } else if (threadId) this.listThen(`drafts ${threadId}`, (refreshed) => this.options.onDrafts?.(threadId, refreshed));
-          } else if (parsed.event === "deliveries") {
-            const change = JSON.parse(parsed.data) as Json;
-            this.deliveriesMoved(change.sessions === true, change.agents === true, change.labels === true);
-          } else if (parsed.event === "canvas" || parsed.event === "canvas-job") {
-            // A canvas there changed, or it asks a window to draw for its agent: the windows here hear it, said to be its.
-            const data = JSON.parse(parsed.data) as Json;
-            if (data && typeof data === "object" && !Array.isArray(data)) this.options.onCanvas?.(parsed.event, data);
-          } else if (parsed.event === "run-steps") {
-            const data = JSON.parse(parsed.data) as Json;
-            if (data && typeof data === "object" && !Array.isArray(data)) this.options.onRunSteps?.(data);
-          } else if (parsed.event === "ask") {
-            // A side chat of one of its threads changed (mark `side-chat`, inbox-machine-ask.ts).
-            const data = JSON.parse(parsed.data) as Json;
-            if (data && typeof data === "object" && !Array.isArray(data) && typeof data.thread_id === "string") this.options.onAsk?.(data.thread_id);
-          } else if (parsed.event === "subagents") {
-            // The subagents of one of its threads moved (mark `subagents`, inbox-subagents.md).
-            const data = JSON.parse(parsed.data) as Json;
-            if (data && typeof data === "object" && !Array.isArray(data) && typeof data.thread_id === "string") this.options.onSubagents?.(data.thread_id);
           }
-        }
+        });
       }
     } catch {
       // Aborted (silence, stop) or the line dropped: the reason is below.

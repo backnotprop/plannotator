@@ -192,9 +192,9 @@ import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggest
 import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delta";
 import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
-import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
+import { debugRoute, debugRouteLabel, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { createThreadUpdates } from "./inbox-thread-updates";
-import { inboxTimerStats, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
+import { inboxLoopStat, inboxTimerStats, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withRequestCounts, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
@@ -633,7 +633,7 @@ import { inboxAgentBaseUrl, inboxThreadLink } from "./inbox-agent-links";
 import { createInboxWindows, parseThreadTab, parseWindowId, parseWindowOrigin, parseWindowPermission } from "./inbox-windows";
 import { inboxAppIconResponse } from "./inbox-app-icons";
 import { inboxServiceWorkerResponse } from "./inbox-service-worker";
-import { handleInboxTourRequest } from "./inbox-tour";
+import { handleInboxTourRequest, INBOX_TOUR_PREFIX } from "./inbox-tour";
 import { framedWindowHeaders, NO_FRAME_ANCESTORS, resolveInboxFrameAncestors } from "./inbox-framing";
 import { claudeCodeFloorRead, claudeCodeNotesRead, claudeCodeToolGone, type ClaudeCodeFloorSources } from "./inbox-claude-code-floor";
 import { claimOldClaudeCode, oldClaudeCodeFields, oldClaudeCodeHere } from "./inbox-old-claude-code";
@@ -5481,16 +5481,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     let cleanup = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        const send = (text: string) => {
-          try {
-            controller.enqueue(encoder.encode(text));
-          } catch {
-            cleanup();
-          }
-        };
+        const send = (text: string) =>
+          syncSection("stream:events", () => {
+            try {
+              controller.enqueue(encoder.encode(text));
+            } catch {
+              cleanup();
+            }
+          });
         openEventStreams += 1;
         let counted = true;
-        const sendLine = (line: InboxLine) => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(line))}\n\n`);
+        const sendLine = (line: InboxLine) => syncSection("stream:events:record", () => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(line))}\n\n`));
         send(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`);
         if (cursor !== null) for (const line of store.changesSince(cursor)) sendLine(line);
         const unsubscribe = store.subscribe(sendLine);
@@ -9439,7 +9440,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     }
 
     // The onboarding tour's fixture and assets (inbox-tour.ts): read only, served from the binary on demand.
-    const tourAnswer = await handleInboxTourRequest(req, path, framers);
+    // Awaited only for its own paths: every other route's synchronous work stays in the request's first stretch, which
+    // the health answer's `timers` counts under its route (inbox-perf.ts).
+    const tourAnswer = path.startsWith(INBOX_TOUR_PREFIX) ? await handleInboxTourRequest(req, path, framers) : null;
     if (tourAnswer) return tourAnswer;
 
     try {
@@ -9464,7 +9467,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (caller && phones) return json({ ...health(), door: doorHealth(phones.doorReach(caller.platform)) });
         // What the Inbox's timers cost lately (inbox-perf.ts), only when asked for and never through a door.
         const timers = url.searchParams.get("timers") === "1" && !caller && !fromCfDoor.has(req);
-        return json(timers ? { ...health(), timers: inboxTimerStats() } : health());
+        return json(timers ? { ...health(), timers: inboxTimerStats(), loop: inboxLoopStat() } : health());
       }
       if (path === "/api/inbox/threads" && req.method === "GET") {
         const since = url.searchParams.get("since");
@@ -12509,7 +12512,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return handleMarkingSnoozes(req, via);
       })
     : handleMarkingSnoozes;
-  const served = debugLog ? withServerTiming(logged, debugRoute, (slow) => debugLog.note("slow_req", { ...slow })) : handleMarkingSnoozes;
+  // Every request counted by its route, never its ids (the health answer's `timers`, inbox-perf.ts). The label of a
+  // path is kept: the same few paths come again and again (polls, list reads), and working it out costs a few regexes.
+  const routeLabels = new Map<string, string>();
+  const routeLabelOf = (req: Request): string => {
+    const at = req.url.indexOf("/", req.url.indexOf("//") + 2);
+    const pathname = at < 0 ? "/" : req.url.slice(at).split(/[?#]/, 1)[0]!;
+    let label = routeLabels.get(pathname);
+    if (label === undefined) {
+      if (routeLabels.size >= 2_000) routeLabels.clear();
+      routeLabels.set(pathname, (label = debugRouteLabel(pathname) || "/"));
+    }
+    return label;
+  };
+  const served = withRequestCounts(debugLog ? withServerTiming(logged, debugRoute, (slow) => debugLog.note("slow_req", { ...slow })) : handleMarkingSnoozes, routeLabelOf);
 
   /**
    * The window's own port: everything here came from this computer. A
@@ -12540,7 +12556,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // What the window's own port answers the browser: the same answers, JSON compressed (inbox-encoding.ts). The
   // device door calls `fetch` above in process and reads plain bodies, so the encoding sits only here, on the
   // tailnet listener's dispatch, and on the door's own listeners (inbox-devices.ts `doorOnly`).
-  const loopbackFetch = async (req: Request): Promise<Response> => encodeInboxResponse(req, await fetch(req));
+  const loopbackFetch = async (req: Request): Promise<Response> => {
+    const response = await fetch(req);
+    return syncSection("response:encode", () => encodeInboxResponse(req, response));
+  };
 
   attachmentRoutes = createInboxAttachmentRoutes({
     store,

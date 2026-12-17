@@ -4543,6 +4543,37 @@
             ],
             "additionalProperties": true
           }
+        },
+        "loop": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "secs": {
+                  "type": "number"
+                },
+                "cpu_ms": {
+                  "type": "integer"
+                },
+                "claimed_ms": {
+                  "type": "integer"
+                },
+                "unclaimed_ms": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "secs",
+                "cpu_ms",
+                "claimed_ms",
+                "unclaimed_ms"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
         }
       },
       "required": [
