@@ -3,7 +3,7 @@
    20 px mark, and no separators: air does it. A phone keeps its own bars. `html:root` lifts these over the base heads'
    own rules (coordinator.css's `.pn-inbox [data-co-chat] .ib-phead`, for one). */
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
-  html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-co-sidehead, .ib-pr-bar, .ib-co-tabs, .ib-plist-h) {
+  html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-co-sidehead, .ib-pr-bar, .ib-co-tabs) {
     height: var(--ib-host-head-h, 46px); min-height: 0; box-sizing: border-box; border-bottom: 1px solid var(--ib-hair);
   }
   html:root .pn-inbox :is(.ib-main > .ib-view, .ib-main .ib-panedock > .ib-view):not(.ib-full) { --ib-vhead-h: var(--ib-host-head-h, 46px); }
@@ -19,7 +19,7 @@
   html:root .pn-inbox .ib-dm-head { height: var(--ib-host-head-h, 46px); box-sizing: border-box; padding-block: 0; }
 
   /* One title: 14 px, semibold, no tracking. */
-  html:root .pn-inbox :is(.ib-lhead h1, .ib-bhead h1, .ib-dh h1, .ib-plist-h h1, .ib-dm-head h1, .ib-co-sidehead h2, .ib-phead h2.ib-phsubj, .ib-phead h2.ib-phsubj[data-tface], .ib-phead h2.ib-phsubj > .ib-phsubj-t, .ib-vhead .ib-fn, .ib-co-head-name) {
+  html:root .pn-inbox :is(.ib-lhead h1, .ib-bhead h1, .ib-dh h1, .ib-dm-head h1, .ib-co-sidehead h2, .ib-phead h2.ib-phsubj, .ib-phead h2.ib-phsubj[data-tface], .ib-phead h2.ib-phsubj > .ib-phsubj-t, .ib-vhead .ib-fn, .ib-co-head-name) {
     font-size: var(--ib-fs-14, 14px); font-weight: 600; letter-spacing: normal;
   }
   /* The coordinator's face and name centred in the bar, as the Threads tab beside it. */
@@ -30,7 +30,7 @@
   html:root .pn-inbox .ib-co-head-name { line-height: 20px; }
 
   /* One icon: 16 px, a 1.5 stroke, in 30 px targets with 4 px between them. */
-  html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-vhead, .ib-co-sidehead, .ib-co-tabs, .ib-pr-bar, .ib-plist-h, .ib-dm-head) svg.ib-ic {
+  html:root .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-vhead, .ib-co-sidehead, .ib-co-tabs, .ib-pr-bar, .ib-dm-head) svg.ib-ic {
     width: 16px !important; height: 16px !important; stroke-width: 1.5;
   }
   html:root .pn-inbox :is(.ib-phead, .ib-vhead.ib-file-head) { gap: 4px; }
