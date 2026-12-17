@@ -17,6 +17,7 @@ import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
+import { useFullFileBack } from './fullFileBack';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
 import { CoordinatorDockEdge } from './CoordinatorDockEdge';
@@ -222,12 +223,12 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     });
   };
 
-  const closeFile = (owner: string) => {
+  const closeFile = useFullFileBack(thread.thread_id, !phone, target, show, (owner: string) => {
     const next = new Map(workerFiles);
     next.delete(owner);
     setWorkerFiles(next);
     if (id === owner) show({ id: owner });
-  };
+  });
   const chatTab = chatFile?.tab ?? null;
   useLayoutEffect(() => {
     if (!tabs.length && !chatTab) tabsByCoordinator.delete(coordinator.id);
