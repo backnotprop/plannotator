@@ -126,7 +126,7 @@ async function main() {
     try {
       if (!(await page_.count())) { await p.goto(url.replace(/#.*$/, '') + '#decide=a'); await page_.waitFor({ timeout: 20000 }); await p.waitForTimeout(3000); }
       await p.locator('.ib-decide-where').click({ timeout: 5000 });
-      await p.locator('.ib-decide-row').filter({ hasText: row }).first().click({ timeout: 5000 });
+      await p.locator('.ib-decide-row').filter({ has: p.locator(`small:text-is("${row}")`) }).or(p.locator('.ib-decide-row').filter({ has: p.locator(`b:text-matches("^${row}")`) })).first().click({ timeout: 5000 });
       await settle();
       await p.mouse.move(2, 500);
       await shot('card');
@@ -147,7 +147,7 @@ async function main() {
       await page_.locator('.ib-decide-source .ib-decide-thread').first().click({ timeout: 5000 });
       await settle();
       await shot('thread');
-      await page_.getByRole('button', { name: 'Back to the decision' }).click({ timeout: 5000 });
+      await p.getByRole('button', { name: 'Back to the decision' }).click({ timeout: 5000 });
       await settle();
       await shot('back');
       console.log(id, 'ok', await p.locator('.ib-decide-where').innerText().catch(() => 'no counter'));
