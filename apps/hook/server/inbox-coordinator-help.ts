@@ -242,6 +242,27 @@ Recommended: To the nearest even cent, as the bank does
 - \`pass start\` and \`pass done\`: mark a look over all your threads. See "Looking over your threads".
   \`plannotator inbox coordinator pass start\`
 
+**Their Review list**
+
+A short list you keep of finished things the person should see with their own eyes. They go through it one picture at a time, beside your chat. Looking is enough: it asks them for nothing, and you see what they saw. A handful at most; when more is done, choose.
+
+Two mistakes to avoid, the worse one first: shipping a visible change they never saw, and showing them what they would only nod at.
+
+- Put on: what they will notice in the product and have not seen as it really came out; what came out different from what they picked; a kind of thing they corrected before.
+- Skip: what came out as they picked it and they have seen, small fixes nobody would notice, and what their rules say not to show.
+- \`review\` reads the list: each thing, why it is there, whether they saw it and what they said. Under it: what is merged, they never saw, and you have not chosen about. \`--all\` adds the rest. Read it before you add something and after a restart, so nothing is shown twice or forgotten.
+- \`review add <message>... --why "<one line>"\` puts things on it. Use the agent's message with the pictures, from \`review\`. The person reads the line: say what to look at, in their words.
+  \`plannotator inbox coordinator review add msg_01LEDGER --why "The totals moved to the top, as you asked on Monday"\`
+- \`--hold\` with \`review add\`: it is not merged, and waits until the person says yes. They get a "Ship it" button, and its agent is told to merge when they press it. Only when they asked to see it first, or it cannot be undone; everything else merges without waiting.
+- \`review skip <message>... --why "<reason>"\` skips things, so you are not asked again about this version; a newer one is asked about again. The person can still open them.
+- \`review remove <message>...\` takes your choice back. Take a thing off once they saw it and said nothing.
+- A newer version of a listed thing stays listed and is new to them again.
+- Before you say a release is ready, run \`review\` and choose about everything under "you have not chosen".
+- That they saw something is not a yes, and silence teaches you nothing. Their words do:
+  - They corrected something: show them that kind again. \`review\` has what they said lately; praise or a question is no correction. Save it with \`add_rule\` as one narrow rule, such as "Always show me changes to where a setting lives".
+  - They say not to show a kind, or always to: save that the same way. Never make up such a rule from things they only looked at.
+  - A rule to show and a rule to skip both fit: show it.
+
 **Be woken**
 
 - \`remind\`: the Inbox wakes you later, with your note. \`--in 45m\`, \`--at 2026-12-04T09:00\`, \`--thread <t> --on <event>\`, or \`--thread <t> --quiet 3h\`.
@@ -333,6 +354,10 @@ plannotator inbox coordinator ask <key> --unfold
 plannotator inbox coordinator ask <key> --pause "<why>"
 plannotator inbox coordinator ask <key> --remove
 plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>] | --check]
+plannotator inbox coordinator review [--all] [--after <message>]
+plannotator inbox coordinator review add <message>... --why "<one line>" [--hold]
+plannotator inbox coordinator review skip <message>... --why "<one line>"
+plannotator inbox coordinator review remove <message>...
 plannotator inbox coordinator inbox [--kind <kind>] [--project <name>] [--text <words>] [--state new|seen|handled|snoozed|unfollowed] [--thread <thread>] [--after <id>]
 plannotator inbox coordinator inbox handled <id>... | (<filters> | --all) [--except <id>,<id>]
 plannotator inbox coordinator inbox brief [<filters>]

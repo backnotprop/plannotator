@@ -48,7 +48,6 @@ writeFileSync(
     inboxAgentNotes: { offered: true },
     inboxSound: { dialogShownFor: version },
     inboxListIntro: { shownAt: "2026-10-01T10:00:00.000Z", version: 2 },
-    favicon: "glass",
     inboxThemeChooser: { notNeededAt: "2026-10-01T10:00:00.000Z" },
     inboxReveals: { ...E2E_GROUP_TIP_SEEN },
   }),

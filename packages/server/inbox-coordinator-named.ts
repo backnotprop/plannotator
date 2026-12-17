@@ -20,7 +20,7 @@ import { ghostQuoted } from "@plannotator/shared/inbox/ghost-thread";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 
 /** The commands anyone here may run with `--of`. `inbox` only to read it (`readsInbox`). */
-const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "steps", "person", "agent", "asks", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
+const READS: ReadonlySet<string> = new Set(["coordinators", "list", "show", "steps", "person", "agent", "asks", "review", "inbox", "projects", "instructions", "usage", "agents", "reminders"]);
 export const readsCoordinator = (ask: { verb: string; handled?: boolean; op?: string; steps?: string[] }): boolean =>
   READS.has(ask.verb) && ask.steps === undefined && !ask.handled && (ask.op === undefined || ask.op === "settings" || ask.op === "threads");
 
