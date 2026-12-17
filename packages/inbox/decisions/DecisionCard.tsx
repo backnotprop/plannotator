@@ -64,6 +64,7 @@ export interface CardBody {
 }
 
 export interface DecisionCardProps {
+  reviewThread?: ReactNode;
   decision: InboxDecision;
   /** The thread's copy of the decision's message, read from the thread: null until it is there (the card waits). */
   body: CardBody | null;
@@ -205,6 +206,7 @@ export function DecisionCard(props: DecisionCardProps) {
       {/* On a phone the viewer is drawn above the card: first in the page too, so Tab goes as the eye does. */}
       {stacked && lookPane}
       <div className="ib-dm-main">
+        {props.reviewThread}
         {kind !== 'action' ? (
           <>
             {!isPermissionDecision(decision) && decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>}
@@ -215,6 +217,7 @@ export function DecisionCard(props: DecisionCardProps) {
                 <MessageBody
                   message={props.body.message}
                   onlyQuestion={q.key}
+                  hideQuestionStatus={!!props.reviewThread && q.state === 'open'}
                   projectRoot={props.body.projectRoot}
                   repo={props.body.repo}
                   readOnly={locked}

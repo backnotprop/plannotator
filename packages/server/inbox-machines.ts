@@ -185,6 +185,8 @@ export interface InboxMachinesContext {
   /** The earlier runs of this Inbox's data folder (the health's `follows`): a far reply draft save from a page one served is taken. */
   follows?: readonly string[];
   computerName: () => string;
+  /** Which of this Inbox's own threads its windows show may have changed (`ownStepsShown`). */
+  ownStepsWatched?: () => void;
   door: InboxMachineDoor;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -745,6 +747,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const farCoordinators = createFarCoordinators(() => peers.values(), () => emit({ event: "coordinators", data: {} }));
   /** Which linked machines' launches the windows here show, told to each (mark `run-steps`, inbox-machine-run-steps.ts). */
   const runStepWatch = createMachineRunSteps({
+    self: links.selfId,
+    ownChanged: () => context.ownStepsWatched?.(),
     ready: (machine) => {
       const peer = peers.get(machine);
       return peer?.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
@@ -1967,7 +1971,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const items = Array.isArray(body.watch) ? body.watch : [];
       const watch = items.flatMap((item: unknown) => {
         const { machine, launch_id } = (item ?? {}) as { machine?: unknown; launch_id?: unknown };
-        return typeof machine === "string" && peers.has(machine) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine, launch_id: launch_id as string }] : [];
+        // No machine: a thread of this Inbox's own, whose agent it did not start (inbox-outside-steps.ts).
+        const of = machine === null ? links.selfId : machine;
+        return typeof of === "string" && (of === links.selfId || peers.has(of)) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine: of, launch_id: launch_id as string }] : [];
       });
       context.windows?.said(windowId, at);
       runStepWatch.window(windowId, watch, at);
@@ -2254,6 +2260,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machinesView,
     /** Another set of windows is open: the launches they show are told (inbox-machine-run-steps.ts). */
     windowsChanged: () => runStepWatch.windowsChanged(),
+    /** The threads of this Inbox's own the open windows show (inbox-outside-steps.ts). */
+    ownStepsShown: (): string[] => runStepWatch.own(),
     /** The canvas was turned on or off here: every link asks its machine again, with or without its canvas frames. */
     canvasChanged: () => {
       for (const peer of peers.values()) peer.canvasChanged();

@@ -149,6 +149,9 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   // The session came back without them: unfinished, so paused, and never finished by guess.
   await bridge('event', 'ses-own', { type: 'subagents', agents: [] });
   await expect(count).toHaveAccessibleName('4 subagents paused · 96 finished · 1 waiting on you');
+  // The session itself still works, and says so; once its turn ends nothing does.
+  await expect(strip.locator('.ib-work-window')).toHaveCount(1);
+  await bridge('event', 'ses-own', { type: 'state', busy: false, idle_since: Date.now() });
   await expect(strip.locator('.ib-work-window')).toHaveCount(0);
   await count.click();
   await expect(block.locator('[data-co-group-of="stuck"]')).toBeVisible();

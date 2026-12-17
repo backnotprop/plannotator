@@ -335,7 +335,8 @@ describe("a Send skips only what the person chose (approval inbox-explicit-skip)
     const { store, asked, questions } = setup();
     expect(() => store.sendReply(asked.id, { idempotency_key: "k-1", skip: "all" })).toThrow(expect.objectContaining({ code: "validation_error" }));
     expect(() => store.sendReply(asked.id, { idempotency_key: "k-1", skip: [42] })).toThrow(expect.objectContaining({ code: "validation_error" }));
-    expect(() => store.sendReply(asked.id, { idempotency_key: "k-1", skip: ["q-00000000"] })).toThrow(expect.objectContaining({ code: "question_not_found" }));
+    // A key the message does not have is left out (a stale card's key never blocks a Send): nothing left to send.
+    expect(() => store.sendReply(asked.id, { idempotency_key: "k-1", skip: ["q-00000000"] })).toThrow(expect.objectContaining({ code: "nothing_to_send" }));
     expect(store.questionsOf(asked.id).map((q) => q.state)).toEqual(["open", "open", "open"]);
     expect(store.thread(asked.id)!.messages).toHaveLength(1);
     void questions;

@@ -16,8 +16,8 @@
 .ib-look-result { display: flex; flex-direction: column; min-height: 0; min-width: 0; gap: 10px; }
 .ib-look-controls { display: flex; gap: 5px; align-items: center; }
 .ib-look-spacer { flex: 1; }
-.ib-look .ib-goal-switch { display: flex; gap: 4px; overflow-x: auto; min-width: 0; }
-.ib-look .ib-co-btn { display: inline-flex; align-items: center; flex: none; min-height: 34px; gap: 6px; padding: 5px 10px; font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; }
+:is(.ib-look, .ib-goal) .ib-goal-switch { display: flex; gap: 4px; overflow-x: auto; min-width: 0; }
+:is(.ib-look, .ib-goal) .ib-co-btn { display: inline-flex; align-items: center; flex: none; min-height: 34px; gap: 6px; padding: 5px 10px; font-size: var(--ib-fs-13-5, 13.5px); white-space: nowrap; }
 .ib-look-media, .ib-look-view { display: grid; min-height: 0; min-width: 0; grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
 .ib-look-media { position: relative; flex: 1; }
 .ib-look-view { place-items: center; }
@@ -58,8 +58,8 @@
   .ib-look-field textarea { font-size: 16px; }
   .ib-look .ib-look-foot { bottom: 0; top: auto !important; }
 }
-.pn-inbox .ib-look .ib-co-btn { border: none; background-color: transparent; color: var(--muted-foreground); }
-.pn-inbox .ib-look .ib-goal-switch button[aria-pressed=true] { background: var(--muted); color: var(--foreground); }
+.pn-inbox :is(.ib-look, .ib-goal) .ib-co-btn { border: none; background-color: transparent; color: var(--muted-foreground); }
+.pn-inbox :is(.ib-look, .ib-goal) .ib-goal-switch button[aria-pressed=true] { background: var(--muted); color: var(--foreground); }
 .ib-look-foot[data-decision-nav] { flex: none; display: flex; align-items: center; gap: 8px; padding: 10px 12px 12px; }
 [data-decision-nav] .ib-look-field { flex: 1; position: relative; min-width: 0; }
 [data-decision-nav] .ib-look-field textarea { width: 100%; display: block; padding: 11px 42px 11px 18px; border-radius: 22px; background: var(--ib-ground, var(--background)); color: var(--foreground); resize: none; font-size: var(--ib-fs-14, 14px); line-height: 22px; field-sizing: content; max-height: 18dvh; }

@@ -22,9 +22,8 @@ export function focusReplyEnd(textRef: { readonly current: HTMLTextAreaElement |
   const took = !!first && first.ownerDocument.activeElement === first;
   requestAnimationFrame(() => {
     const text = textRef.current;
-    if (!text) return;
-    // Left in the meantime (Escape right after Reply): it is not pulled back.
-    if (took && text === first && text.ownerDocument.activeElement !== text) return;
+    // Left in the meantime (Escape right after Reply): it is not pulled back. One whose focus a closing menu took still gets it.
+    if (!text || (took && text === first && text.ownerDocument.activeElement === text.ownerDocument.body)) return;
     caretAtEnd(text);
     text.scrollTop = text.scrollHeight;
     const region = text.closest<HTMLElement>('[data-reply-scroll]');

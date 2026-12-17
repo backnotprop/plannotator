@@ -81,20 +81,29 @@ interface ShownMessage {
   attachments?: { name?: string }[];
 }
 
-const whoOf = (m: ShownMessage) => plainName(m.author?.kind === "person" ? "the person" : (m.author?.name ?? m.author?.host ?? "agent"));
+/** Who wrote it, from the stored kind only: an agent's line always says agent, with its host and session, whatever it named itself. */
+const whoOf = (m: ShownMessage) => {
+  const a = m.author;
+  if (a?.kind === "person") return "the person";
+  const where = [a?.host ?? "unknown host", a?.session ? `session ${a.session}` : ""].filter(Boolean).join(", ");
+  return plainName(`agent${a?.name ? ` "${a.name}"` : ""} (${where})`);
+};
 const filesOf = (m: ShownMessage) => (m.attachments ?? []).flatMap((f) => (typeof f.name === "string" ? [f.name] : []));
 
 /** A message whole, as show --all and --expand print it: its id, time and who, its words, and its files by name. */
 function wholeOf(m: ShownMessage): string {
   const files = filesOf(m);
-  return `── ${m.id ?? ""}  ${localTime(m.created_at)}  ${whoOf(m)}\n${(m.body ?? "").trimEnd()}\n${files.length ? `Files: ${files.map(plainName).join(", ")}\n` : ""}`;
+  // Every line of the words sits behind a gutter, so no message can print a line that reads as another's header:
+  // who wrote it is the stored author's, said only in the header.
+  const words = (m.body ?? "").trimEnd().split("\n").map((l) => `  │ ${l}`).join("\n");
+  return `── ${m.id ?? ""}  ${localTime(m.created_at)}  ${whoOf(m)}\n${words}\n${files.length ? `  Files: ${files.map(plainName).join(", ")}\n` : ""}`;
 }
 
 /** A message in --json: its whole words (the person's sent comments are in their reply), and its files by name. */
 const messageJson = (m: ShownMessage) => ({
   id: m.id ?? null,
   created_at: m.created_at ?? null,
-  author: { kind: m.author?.kind ?? null, host: m.author?.host ?? null, session: m.author?.session ?? null, name: m.author?.kind === "person" ? null : (m.author?.name ?? null) },
+  author: { kind: m.author?.kind === "person" ? "person" : "agent", host: m.author?.host ?? null, session: m.author?.session ?? null, name: m.author?.kind === "person" ? null : (m.author?.name ?? null) },
   body: m.body ?? "",
   files: filesOf(m),
 });

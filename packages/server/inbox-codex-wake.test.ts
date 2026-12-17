@@ -22,6 +22,7 @@ import {
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { windowPress } from "../../tests/helpers/window-press";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT } from "./inbox-mcp";
 
@@ -425,7 +426,7 @@ describe("a reply to a Codex thread", () => {
     const w = await world({ storeNow: () => new Date(Date.now() - clock.behind) });
     const asked = await codexSends(w.client, w.project, ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::");
     clock.behind = 0;
-    const tidy = await fetch(`${base(w.server)}/api/inbox/tidy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: w.server.serverSession, sessions: [THREAD], idempotency_key: "t1" }) });
+    const tidy = await fetch(`${base(w.server)}/api/inbox/tidy`, windowPress(base(w.server), w.server.serverSession, { sessions: [THREAD], idempotency_key: "t1" }));
     expect(tidy.status).toBe(200);
     await w.server.codexWake.sweep();
     expect(argOf(queues(w.fake)[0]!.args, "message")).toContain(`--session codex:${THREAD}`);
@@ -530,7 +531,7 @@ describe("a Tidy through the Codex wake", () => {
     if (options.file) writeFileSync(join(w.fake.root, "flag"), options.file);
     const asked = await codexSends(w.client, w.project, QUESTION, THREAD, options.trigger);
     clock.behind = 0;
-    const started = await fetch(`${base(w.server)}/api/inbox/tidy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: w.server.serverSession, sessions: [THREAD], idempotency_key: "t1" }) });
+    const started = await fetch(`${base(w.server)}/api/inbox/tidy`, windowPress(base(w.server), w.server.serverSession, { sessions: [THREAD], idempotency_key: "t1" }));
     expect(started.status).toBe(200);
     await w.server.codexWake.sweep();
     const note = (await thread(w.server, asked.thread_id)).messages.find((m) => m.tidy)!;

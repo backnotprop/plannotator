@@ -1,4 +1,5 @@
-import { useEffect, useLayoutEffect, useState, type RefObject } from 'react';
+import { useContext, useMemo, useEffect, useLayoutEffect, useState, type RefObject } from 'react';
+import { BehindChatFile } from '../coordinator/fileTools';
 import type { LinkedPageView } from '../api';
 
 /** The query and fragment an attached HTML page opens with (`?variant=2`, `#step-2`, both), for that attachment only. */
@@ -68,4 +69,16 @@ export function linkedValue(relative: string, hash: string): string {
 export function splitLinked(value: string): { relative: string; hash: string } {
   const at = value.indexOf('#');
   return at < 0 ? { relative: value, hash: '' } : { relative: value.slice(0, at), hash: value.slice(at + 1) };
+}
+
+// A plain report can stay laid out. A page capable of running its own work keeps only
+// the host viewer and served address. This is a performance heuristic, not a sandbox.
+const activePage = /<\s*(?:script|iframe|frame|object|embed|audio|video|svg|canvas|marquee)\b|\bon\w+\s*=|javascript\s*:|http-equiv\s*=|@(?:keyframes|import)\b/i;
+
+export function usePageStack(stack: readonly LinkedPage[], id: string, html: string | null | undefined) {
+  const last = stack.at(-1);
+  const linkedTop = last?.attachmentId === id ? last : null;
+  const behind = useContext(BehindChatFile);
+  const parkPage = useMemo(() => behind && (!!linkedTop || !html || activePage.test(html)), [behind, linkedTop, html]);
+  return { linkedTop, parkPage };
 }

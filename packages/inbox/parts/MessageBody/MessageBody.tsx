@@ -89,7 +89,7 @@ export function MessageBody({
   replyFiles,
   contextNotes,
   onTryPrototype,
-  onlyQuestion,
+  onlyQuestion, hideQuestionStatus,
   openFile, looksHost,
 }: MessageBodyProps) {
   const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
@@ -247,6 +247,7 @@ export function MessageBody({
         renderQuestionAfterChoices={onTryPrototype ? afterChoices : undefined}
         questionReadOnly={answerLocked}
         questionStatusLabel={statusLabel}
+        questionStatusTag={hideQuestionStatus ? 'none' : undefined}
         questionPictureBadge={pictureBadge}
         questionPictureSize={pictureSizeOf}
         questionAcceptBehavior={acceptBehavior}

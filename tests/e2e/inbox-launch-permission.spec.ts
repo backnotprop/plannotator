@@ -744,7 +744,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     const c = card(page);
     await expect(c.locator('.pc-title')).toHaveText('rm -rf apps/inbox/dist', { timeout: 30_000 });
     await expect(c.locator('.pc-head .pc-sub')).toHaveText('is waiting on a safety check');
-    await expect(c.locator('.pc-row button')).toHaveText(['Open Terminal', 'Deny', 'Deny with a reason']);
+    await expect(c.locator('.pc-row button')).toHaveText(['Continue in Terminal', 'Deny', 'Deny with a reason']);
     await expect(c.locator('[data-perm-mode], [data-perm="once"]')).toHaveCount(0);
     await expect(c.locator('[data-perm-note]')).toContainText('2 minutes');
     await page.mouse.move(0, 0);
@@ -771,10 +771,11 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
     fake.configure({ holdPrompts: false });
     // Approve in Terminal: the hook says nothing, so Claude's own dialog comes up, and Terminal opens attached to it.
     await expect(card(page).locator('.pc-title')).toHaveText('rm -rf packages/inbox/build', { timeout: 30_000 });
-    await armed(page);
+    // Pressed on the phone: Terminal opens on the computer the agent runs on.
+    await armed(mobile);
     const hooked = fake.hooks().length;
     const opened = fake.osascript().length;
-    await card(page).locator('[data-perm="terminal"]').click();
+    await card(mobile).locator('[data-perm="terminal"]').click();
     expect(await waitFor('the hook ended', () => fake.hooks()[hooked])).toMatchObject({ stdout: '', exitCode: 0 });
     const attach = ((await readThread(page, threadId)) as { attach_command?: string }).attach_command;
     expect(attach).toMatch(new RegExp(`^cd '${world.project.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}' && claude attach [0-9a-f]{8}$`));
@@ -832,7 +833,7 @@ test('Full permissions, with the person\'s bypass consent: the launch record dec
   await expect(record(page, 'full')).toContainText('You approved and switched to Full permissions');
   // Now in bypass mode (its hook input says so), this auto launch's safety check gets the bypass card too.
   await expect(card(page).locator('.pc-title')).toHaveText('rm -rf apps/inbox/dist', { timeout: 30_000 });
-  await expect(card(page).locator('.pc-row button')).toHaveText(['Open Terminal', 'Deny', 'Deny with a reason']);
+  await expect(card(page).locator('.pc-row button')).toHaveText(['Continue in Terminal', 'Deny', 'Deny with a reason']);
   await expect(card(page).locator('[data-perm-mode]')).toHaveCount(0);
   await armed(page);
   await card(page).locator('[data-perm="terminal"]').click();
@@ -853,7 +854,7 @@ test('an ask rule, not in bypass mode: Allow once is stated as the click and the
   await expect(c.locator('.pc-title')).toHaveText('touch allowed.txt', { timeout: 30_000 });
   // The ordinary card: the allows, and Approve in Terminal as a quiet link under them.
   await expect(c.locator('.pc-row button')).toHaveText(['Approve', 'Deny', 'Deny with a reason']);
-  await expect(c.locator('button.pc-link[data-perm="terminal"]')).toHaveText('Open Terminal');
+  await expect(c.locator('button.pc-link[data-perm="terminal"]')).toHaveText('Continue in Terminal');
   await page.mouse.move(0, 0);
   await shot(page, 'ask-rule-card');
   // Allow once: Claude ignores it (an ask rule wants a person), and keeps its own dialog.
