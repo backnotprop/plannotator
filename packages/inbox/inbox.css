@@ -6429,11 +6429,19 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   /* Three rows share what the window leaves; a row's picture box hugs its picture. */
   .pn-inbox .question-block [data-question-tiles][data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"]):not([data-question-tiles-shape="pano"]):not([data-question-tiles-shape="mixed"]):is([data-question-tiles-words="short"], [data-question-tiles-words="medium"])[data-question-tiles-count] { --ib-qpic-max: clamp(150px, (100vh - 530px) / 3, 440px); --ib-qpic-w: min(62%, calc(var(--ib-qpic-max) * 1.78)); }
 }
-/* The first thing under "Based on" reads where it is when it is a picture or a clip; the rest stay small rows. */
+/* Choices on two lines (four to six of them) share that height. */
+@media (min-width: 721px) {
+  .pn-inbox .question-block [data-question-tiles]:is([data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]):not([data-question-tiles-shape="tall"]) { --ib-qpic-max: clamp(150px, (100vh - 640px) / 2, 440px); }
+}
+/* The first thing under "Based on" reads where it is when it is a picture or a clip; the rest stay small rows. It is
+   smaller on a card whose choices carry pictures, which have the height first. */
 .pn-inbox .question-block [data-question-look-lead] { grid-column: 1 / -1; }
-.pn-inbox .question-block [data-question-look-lead] [data-question-look] > span { flex-direction: column; align-items: flex-start; gap: 6px; }
-.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { width: auto; height: auto; max-width: 100%; }
-.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] > :is(img, video) { width: auto; height: auto; max-width: 100%; max-height: clamp(180px, 100vh - 660px, 360px); object-fit: contain; }
+.pn-inbox .question-block [data-question-look-lead] [data-question-look] > span { gap: 12px; }
+.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { width: auto; height: auto; max-width: min(70%, 640px); }
+.pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] > :is(img, video) { width: auto; height: auto; max-width: 100%; max-height: clamp(180px, 100vh - 720px, 360px); object-fit: contain; }
+.pn-inbox .question-block:has([data-question-tiles]) [data-question-look-lead] [data-question-look-preview] > :is(img, video) { max-height: clamp(120px, 100vh - 820px, 240px); }
+/* In Decide, three pictured choices get the room to stand in a row, as they do in the thread: stacked, they never fit. */
+.ib-dm-main:has([data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"])) { max-width: 1040px; }
 .pn-inbox .question-block label[data-question-option]:has(input:checked) { background: var(--ib-qc-opt-on-s, color-mix(in oklab, var(--primary) 12%, transparent)); }
 /* A choice with its own version (change lines) under its row: the row and the version tint as one choice. */
 .pn-inbox .question-block [data-question-option-with-change] > label[data-question-option], .pn-inbox .question-block [data-question-option-with-change] > label[data-question-option]:hover, .pn-inbox .question-block [data-question-option-with-change] > label[data-question-option]:has(input:checked) { background: transparent; }
