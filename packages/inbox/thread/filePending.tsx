@@ -5,7 +5,7 @@ import { inboxVideoMeta, type InboxAttachment, type InboxAttachmentState, type I
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
 import { useFilePanel } from '../components/filePanel';
-import { FOLD_PANEL_BELOW } from '../components/AttachmentPane';
+import { FOLD_PANEL_BELOW } from '../components/attachmentPaneSize';
 import { AttachmentStepper } from '../components/AttachmentStepper';
 import { FullScreenComposer, type FullScreenComposerValue } from '../components/FullScreenComposer';
 import { FullViewBar } from '../components/FullViewBar';

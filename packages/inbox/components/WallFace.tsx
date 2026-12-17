@@ -27,7 +27,7 @@ import { useInboxFileSource } from '../fileSource';
 import { plural } from '../format';
 import { documentBlocks, extOf, isTable, pdfPageCount, tableRows } from '../wallFaceText';
 import { Icon } from '../icons';
-import { ArtifactDiagramFace } from './ArtifactDiagramFace';
+import { ArtifactDiagramFace } from './artifactDiagramFaceLazy';
 import { useGridSize } from './ArtifactSize';
 import { artifactImageUrl } from '../images';
 import { ArtifactVideo, GuideFace, PageFrame, previewOf, typeMark, typedIcon } from './ArtifactsView';
