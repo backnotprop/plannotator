@@ -33,7 +33,7 @@ import { ReferenceHead } from './ReferenceHead';
 import { CopyFileButton } from './CopyFileButton';
 import { ImageAttachmentView } from './ImageAttachmentView';
 import { SkillFilePane } from './SkillFilePane';
-import { VideoAttachmentView } from './VideoAttachmentView';
+import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAttachmentView';
 import type { FileRef } from '../fileRefs';
 import { fileNotFoundSentence, fileNotFoundShort, fileNotFoundWords } from '../fileMissingWords';
 
@@ -156,10 +156,17 @@ function ReferencedFile({
   }, [threadId, key, inspect]);
 
   const sectionRef = useRef<HTMLElement>(null);
+  const videoRef = useRef<VideoAttachmentViewHandle>(null);
   useFileFocus(sectionRef, fileRef.path, key);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // A film in comment mode goes back to playing first (an empty comment box has the key too).
+      if (videoRef.current?.leavesComment(event.target instanceof Element ? event.target : null)) {
+        event.preventDefault();
+        videoRef.current.leaveComment();
+        return;
+      }
       if (!sectionRef.current?.contains(document.activeElement) && document.activeElement !== document.body) return;
       event.preventDefault();
       onClose();
@@ -347,7 +354,7 @@ function ReferencedFile({
               {kind === 'image' ? (
                 <ImageAttachmentView key={key} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} readOnly={!writes} onSave={save} onError={setError} />
               ) : (
-                <VideoAttachmentView key={key} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} onSelect={noop} readOnly={!writes} onSave={save} onError={setError} phone={phone} />
+                <VideoAttachmentView key={key} ref={videoRef} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} onSelect={noop} readOnly={!writes} onSave={save} onError={setError} phone={phone} />
               )}
             </InboxFileSourceProvider>
           )}
