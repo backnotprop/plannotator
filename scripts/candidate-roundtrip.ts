@@ -12,10 +12,10 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { NO_BROWSER } from "../tests/helpers/no-browser";
 
-const [candidate, release] = process.argv.slice(2);
+const [candidate, release] = process.argv.slice(2).map((p) => resolve(p));
 if (!candidate || !release) {
   console.error("usage: bun scripts/candidate-roundtrip.ts <candidate binary> <release binary>");
   process.exit(2);
@@ -69,9 +69,9 @@ async function count(base: string) {
   let messages = 0;
   let answered = 0;
   for (const id of ids) {
-    const t = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as { thread?: { messages: { questions?: { state: string }[] }[] } };
+    const t = (await (await fetch(`${base}/api/inbox/threads/${id}`)).json()) as { thread?: { messages: { questions?: { answer?: unknown }[] }[] } };
     messages += t.thread?.messages.length ?? 0;
-    answered += (t.thread?.messages ?? []).flatMap((m) => m.questions ?? []).filter((q) => q.state === "answered").length;
+    answered += (t.thread?.messages ?? []).flatMap((m) => m.questions ?? []).filter((q) => q.answer).length;
   }
   return { threads: ids.length, messages, answered };
 }
@@ -91,14 +91,14 @@ for (const [p, project] of ["harbor", "fern-api", "quill-docs"].entries()) {
 const { serverSession } = (await (await fetch(`${base}/api/inbox/health`)).json()) as { serverSession: string };
 const target = asked[0]!;
 const thread = (await (await fetch(`${base}/api/inbox/messages/${target.message_id}/thread`)).json()) as { thread_id: string };
-const t = (await (await fetch(`${base}/api/inbox/threads/${thread.thread_id}`)).json()) as { thread: { messages: { id: string; questions?: { key: string; revision?: number }[] }[] } };
+const t = (await (await fetch(`${base}/api/inbox/threads/${thread.thread_id}`)).json()) as { thread: { messages: { id: string; questions?: { key: string; revision?: number; kind?: string; prompt?: string }[] }[] } };
 const q = t.thread.messages.find((m) => m.questions?.length)!;
 const answer = await fetch(`${base}/api/inbox/messages/${q.id}/reply`, {
   method: "POST",
   headers: { Origin: base, "Content-Type": "application/json" },
-  body: JSON.stringify({ serverSession, words: "Yes, today.", idempotency_key: "roundtrip-1", questions: [{ key: q.questions![0]!.key, revision: q.questions![0]!.revision ?? 1, answer: "Yes" }] }),
+  body: JSON.stringify({ serverSession, words: "Yes, today.", idempotency_key: "roundtrip-1", questions: [{ key: q.questions![0]!.key, revision: q.questions![0]!.revision ?? 1, answer: { v: 1, key: q.questions![0]!.key, kind: q.questions![0]!.kind ?? "single", prompt: q.questions![0]!.prompt ?? "Ship it today?", selected: ["Yes"] } }] }),
 });
-if (!answer.ok) console.error(`answer refused (${answer.status}): ${(await answer.text()).slice(0, 200)}`);
+if (!answer.ok) throw new Error(`answer refused (${answer.status}): ${(await answer.text()).slice(0, 200)}`);
 const before = await count(base);
 run(candidate, ["inbox", "stop"]);
 
@@ -113,7 +113,7 @@ try {
 }
 console.log(JSON.stringify({ candidate: run(candidate, ["--version"]), release: run(release, ["--version"]), before, after, failure: failure || null, dataDir }));
 const lost = !after || after.threads < before.threads || after.messages < before.messages || after.answered < before.answered;
-if (failure || lost || before.threads === 0) {
+if (failure || lost || before.threads === 0 || before.answered === 0) {
   console.error(failure ? `The release did not open the candidate's store: ${failure}` : "The release opened the candidate's store with less in it.");
   process.exit(1);
 }
