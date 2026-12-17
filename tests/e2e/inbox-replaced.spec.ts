@@ -23,6 +23,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
+import { replaceOnPurpose } from './inbox-replace-on-purpose';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -157,7 +158,9 @@ test('the person picks on question 1 and starts a reply', async () => {
 test('the agent replaces question 1 while the person types: the notice, the struck chip, the Quiet card, the subject', async () => {
   const { page, first, claude } = world;
   const [q1] = first.questions;
-  const sent = await claude.send({ project_path: world.billing, body: QUEUE, reply_to: first.message_id, supersedes: [`${first.message_id}/${q1!.key}`] });
+  // On purpose: question 1 carries the person's pick, so the agent names the revision the pick is at.
+  const supersedes = await replaceOnPurpose(world.url, first.thread_id, first.message_id, [q1!.key]);
+  const sent = await claude.send({ project_path: world.billing, body: QUEUE, reply_to: first.message_id, supersedes });
   expect(sent.superseded).toEqual([`${first.message_id}/${q1!.key}`]);
   const notice = page.locator('[data-replaced-notice]');
   await expect(notice).toContainText(/^Claude Code replaced question 1 at \d{1,2}:\d{2} [AP]M\. Your pick on it won't be sent\. See the new question$/);

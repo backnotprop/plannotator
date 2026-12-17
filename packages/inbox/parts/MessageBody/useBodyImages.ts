@@ -1,5 +1,6 @@
 /** MessageBody's pictures (parts/MessageBody/MessageBody.tsx). */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ReviewCaptions, syncReviewCaptions } from './reviewCaptions';
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import type { InboxInlineImage } from '@plannotator/core/inbox-types';
@@ -9,6 +10,8 @@ import { agentName } from '../../format';
 import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
+import { cardPictures, choicePictures, type LightboxPictures } from '../../choicePictures';
 import { inboxEmbedUrl } from '../../data/actions/embed';
 import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactAction';
 import { pageFilesOf } from '../../data/actions/pageFiles';
@@ -27,9 +30,10 @@ export function useBodyImages({
   inlineRefOf,
   onImage,
   onOpenOptionSet,
+  onOpenChoiceFile,
   onOpenUncapturedImage,
   openFileRefRef,
-}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
+}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenChoiceFile' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
   // The body's images go through a host resolver that names the same URL ui's
   // default would (the window's resolver, `inboxImageSrcResolver`), only so ui
   // draws an image the Inbox refuses (403 image_hidden, 404) as its alt text in
@@ -128,6 +132,7 @@ export function useBodyImages({
     // A new identity when the records change (an older message's pictures are captured on its first open).
   }, [imageOf, message.inline_images]);
   /** One of the body's pictures as a button that opens it (not a question card's, not one that failed). */
+  const captions = useContext(ReviewCaptions);
   const markButton = useCallback(
     (img: HTMLImageElement) => {
       // A question card's picture (a picture choice, `Shows:`): the card makes it pick, or opens it with its own button.
@@ -142,9 +147,9 @@ export function useBodyImages({
       img.setAttribute('aria-label', `Open ${name}${img.alt ? `, ${img.alt}` : ''}`);
       if (image) img.setAttribute('data-inline-image', image.id);
       else img.removeAttribute('data-inline-image');
-      img.style.cursor = 'zoom-in';
+      img.style.cursor = image && captions?.has(image.id) ? 'pointer' : 'zoom-in';
     },
-    [imageOf, refOf],
+    [imageOf, refOf, captions],
   );
   // Each picture's box, from its recorded size before it loads (no jump as the thread fills in), and the
   // "Show all" of a very long one. Before paint on every render; again when a picture loads, the body's
@@ -153,7 +158,8 @@ export function useBodyImages({
   const fitImages = useCallback(() => {
     const body = bodyRef.current;
     if (body) syncMessageImages(body, (img) => imageOf(img.getAttribute('src')), openPictures.current);
-  }, [imageOf]);
+    if (body && captions) syncReviewCaptions(body, captions, imageOf);
+  }, [imageOf, captions]);
   useLayoutEffect(fitImages);
   // A sound or video the text plays: "Open" under it, into the viewer, once the Inbox keeps its file (mediaOpen.ts).
   useLayoutEffect(() => {
@@ -206,16 +212,28 @@ export function useBodyImages({
   const onImageRef = useRef(onImage);
   onImageRef.current = onImage;
   const onImageClick = useCallback((src: string, alt: string) => (onImageRef.current ? onImageRef.current(src, alt) : void openImage(src, alt)), [openImage]);
+  const [zoomed, setZoomed] = useState<LightboxPictures | null>(null);
   const openSetRef = useRef(onOpenOptionSet);
   openSetRef.current = onOpenOptionSet;
-  /** A picture choice's zoom: its question's choices in the viewer, on this choice; a picture not captured yet (or a host's own `onImage`) opens as before. */
+  const openFileRef = useRef(onOpenChoiceFile);
+  openFileRef.current = onOpenChoiceFile;
+  const messageRef = useRef(message);
+  messageRef.current = message;
+  /** A picture choice's zoom: an ordinary thread's file viewer, else the lightbox over its question's choices, on this one (a host's own `onImage` opens it its way). */
   const onZoomChoice = useCallback(
-    (key: string, index: number, src: string, alt: string) => {
-      const image = onImageRef.current ? null : imageOf(src);
-      if (image && openSetRef.current) openSetRef.current(key, image, index);
+    (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
+      if (onImageRef.current) return onImageClick(src, alt);
+      if (openSetRef.current) return openSetRef.current(key, index, card);
+      if (card) return setZoomed(cardPictures(card));
+      // An ordinary thread: the file viewer over the question's choices, as in v0.29.37.
+      const image = openFileRef.current ? imageOf(src) : null;
+      if (image) return openFileRef.current!(key, image, index);
+      const question = messageRef.current.questions?.find((q) => q.key === key);
+      const set = question && choicePictures(messageRef.current, question.choices, index);
+      if (set) setZoomed(set);
       else onImageClick(src, alt);
     },
-    [imageOf, onImageClick],
+    [onImageClick, imageOf],
   );
   useEffect(() => {
     for (const img of bodyRef.current?.querySelectorAll<HTMLImageElement>('img') ?? []) markButton(img);
@@ -254,5 +272,5 @@ export function useBodyImages({
       body.removeEventListener('error', onError, true);
     };
   }, [openImage]);
-  return { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, onImageClick, onZoomChoice, pictureSizeOf, refOf };
+  return { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf };
 }

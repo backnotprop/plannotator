@@ -11,7 +11,7 @@
  * The person's answer goes as their own Send in the worker's thread: `sendReply` here, the reply route through the
  * outbox on a linked computer, each under a key made of the two revisions, so it lands once.
  */
-import { formatQuestionAnswerText, type QuestionAnswer } from "@plannotator/core/question-block";
+import { forEachTopLevelLine, formatQuestionAnswerText, type QuestionAnswer } from "@plannotator/core/question-block";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import { isInboxCoordinatorPick, type InboxAttachment, type InboxMessage, type InboxQuestion, type InboxStandIn, type InboxThread } from "@plannotator/core/inbox-types";
@@ -232,6 +232,20 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     return out.sort((a, b) => b.alike - a.alike).map(({ alike, one }) => ({ ...one, ...(alike >= QUESTIONS_ALIKE ? { alike: true as const } : {}) }));
   };
 
+  /** A coordinator may be asking its own question with no open worker question to match. */
+  const threadContextHint = (message: InboxMessage): string | null => {
+    if (message.author.kind !== "agent" || !store.questionsOf(message.id).some(q => q.kind !== "action" && !q.stand_in && waits(q))) return null;
+    const c = coordinatorOf(message.author.session ?? null, message.thread_id);
+    if (!c?.managed.some(entry => !entry.released_at)) return null;
+    let linked = false;
+    forEachTopLevelLine(message.body, {}, line => {
+      for (const ref of line.matchAll(/#thread=(msg_[A-Z0-9]{26})\b/g)) {
+        if (c.managed.some(entry => entry.thread_id === ref[1])) linked = true;
+      }
+    });
+    return linked ? null : "If this question is about a worker's work, the person cannot see which thread. Include [its name](#thread=msg_…) above the question, where to open it, their words with the time, and how it worked before. For a worker's existing question use pass-up or For: <question id>.";
+  };
+
   // ── Keeping the two level ──────────────────────────────────────────────
 
   const passing = new Set<string>();
@@ -407,6 +421,7 @@ export function createCoordinatorStandIn(deps: StandInDeps) {
     link,
     linkSent,
     forgotten,
+    threadContextHint,
     beforeTakeBack,
     /** The store's side of a take-back (`InboxStore.heldAnswers`). */
     heldAnswers: {

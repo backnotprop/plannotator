@@ -268,6 +268,12 @@ describe('held answers', () => {
     expect(outboxLine({ ...changed, dismissed: true }, laptop)).toBeNull();
   });
 
+  test('a Send whose question was already sent on that machine reads the same line, never the question key', () => {
+    const laptop = machine(MAC, 'Laptop', 'online');
+    const sent = outbox('k4', 'messages/msg_harbor/reply', 'refused', { notice: { kind: 'refused', at: 'x' }, answer: { error: 'The answer to q-harbor1 was already sent.', code: 'question_already_sent' } });
+    expect(outboxLine(sent, laptop)).toEqual({ tone: 'failed', text: 'Not sent. This question changed after you opened it.' });
+  });
+
   test("a thread shows its own held words and failures, oldest first; not other threads', not a delivered one, not a read mark", () => {
     const entries = new Map<string, OutboxView>(
       [

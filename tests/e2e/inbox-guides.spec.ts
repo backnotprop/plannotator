@@ -161,7 +161,8 @@ test('the AUTHORED guide plus patch and a shipped snapshot land as rows with the
   for (const sent of [authored, snapshot]) {
     const row = page.locator(`.ib-row[data-thread-id="${sent.thread_id}"]`);
     await expect(row).toBeVisible();
-    await expect(row.locator('[data-guide-mark]')).toHaveText('Guided review');
+    await expect(row.locator('[data-guide-mark]')).toHaveText('');
+    await expect(row.locator('[data-guide-mark]')).toHaveAccessibleName('Guided review');
   }
   await shot('1.1-guide-rows');
 });

@@ -199,6 +199,12 @@ export function classifyHostCloseAnswer(response: HttpResult | null): HostCloseA
 
 export const STORE_LAUNCHES = 'launches'
 export const STORE_APPROVALS = 'approvals'
+/**
+ * "Decide in Claude Code instead", waiting for the plan's next call. Never
+ * under `approvals`: an older mod in another process on the same session
+ * (`claude --continue`) reads every entry there as an approval and allows it.
+ */
+export const STORE_HANDOVERS = 'planHandovers'
 
 const TICK_MS = 1_000
 /** Liveness check of a launch whose server has not decided yet. */
@@ -319,6 +325,12 @@ export interface SessionInfo {
   dataDir: string
   interactive: boolean
   /**
+   * A person sees Claude Code's own plan dialog here (register.ts
+   * `planHostDialog`): the plan review may offer "Decide in Claude Code
+   * instead", and the next call for that plan is passed on to that dialog.
+   */
+  planHostDialog?: boolean
+  /**
    * The Plannotator Inbox tools this process registered as `plannotator_inbox`
    * at its first session start (inbox.ts); absent: no Inbox connection.
    */
@@ -339,6 +351,8 @@ export interface SessionInfo {
   model?: () => Promise<string | null>
   effort?: () => string | null
   contextPercent?: () => Promise<number | null>
+  /** When the conversation's context last started fresh (`InboxLinkOptions.contextSince`). */
+  contextSince?: () => string | null
   planLimits?: () => Promise<{ window: 'five_hour' | 'week'; used_percent: number; resets_at: string | null }[]>
   /** The session's first start, given the link's (`InboxLinkOptions.firstStart`). */
   firstStart?: (startedAt: number) => Promise<number>
@@ -473,6 +487,7 @@ export class PlannotatorMod {
       ...(session.model ? { model: session.model } : {}),
       ...(session.effort ? { effort: session.effort } : {}),
       ...(session.contextPercent ? { contextPercent: session.contextPercent } : {}),
+      ...(session.contextSince ? { contextSince: session.contextSince } : {}),
       ...(session.planLimits ? { planLimits: session.planLimits } : {}),
       ...(session.firstStart ? { firstStart: session.firstStart } : {}),
       ...(session.continues ? { continues: session.continues } : {}),
@@ -603,9 +618,19 @@ export class PlannotatorMod {
    * already used it.
    */
   private async loadApproval(): Promise<void> {
-    const approvals = await this.host.storeGet(STORE_APPROVALS)
-    const approval = approvals && typeof approvals === 'object' ? (approvals as Record<string, PendingApproval>)[this.session.sessionId] : undefined
-    this.approval = approval && typeof approval.hash === 'string' ? approval : null
+    const entryOf = async (key: string) => {
+      const all = await this.host.storeGet(key)
+      const entry = all && typeof all === 'object' ? (all as Record<string, PendingApproval>)[this.session.sessionId] : undefined
+      return entry && typeof entry.hash === 'string' ? entry : null
+    }
+    // A hand-over first: never read as an approval.
+    const handover = await entryOf(STORE_HANDOVERS)
+    if (handover) {
+      this.approval = { ...handover, hostDialog: true }
+      return
+    }
+    const approval = await entryOf(STORE_APPROVALS)
+    this.approval = approval && !approval.hostDialog ? approval : null
   }
 
   /**
@@ -874,12 +899,17 @@ export class PlannotatorMod {
     await this.host.storeSet(STORE_LAUNCHES, [...others, ...mine])
   }
 
+  /** A hand-over goes under its own key, an approval under `approvals`; the other key's entry for this session goes. */
   private async persistApproval(): Promise<void> {
-    const stored = await this.host.storeGet(STORE_APPROVALS)
-    const all = stored && typeof stored === 'object' ? { ...(stored as Record<string, PendingApproval>) } : {}
-    if (this.approval) all[this.session.sessionId] = this.approval
-    else delete all[this.session.sessionId]
-    await this.host.storeSet(STORE_APPROVALS, all)
+    for (const key of [STORE_APPROVALS, STORE_HANDOVERS]) {
+      const stored = await this.host.storeGet(key)
+      const all = stored && typeof stored === 'object' ? { ...(stored as Record<string, PendingApproval>) } : {}
+      const mine = this.approval && !!this.approval.hostDialog === (key === STORE_HANDOVERS) ? this.approval : null
+      if (!mine && !(this.session.sessionId in all)) continue
+      if (mine) all[this.session.sessionId] = mine
+      else delete all[this.session.sessionId]
+      await this.host.storeSet(key, all)
+    }
   }
 
   private hasWork(): boolean {
@@ -1456,7 +1486,9 @@ export class PlannotatorMod {
       : null
     const action = planCallAction(hash, { approval: this.approval, open: openState })
 
-    if (action.kind === 'pass-approved') {
+    // "Decide in Claude Code instead" passes on only where that dialog is seen;
+    // elsewhere (resumed in an Inbox-launched background session) a fresh review.
+    if (action.kind === 'pass-approved' && (!action.approval.hostDialog || this.session.planHostDialog)) {
       this.passing.set(input.tool_use_id, action.approval)
       this.approval = null
       await this.persistApproval()
@@ -1480,7 +1512,13 @@ export class PlannotatorMod {
     const subject = subjectFor('plan', '', version)
     const projectRoot = await this.planHistoryRoot()
     const stdin = (dir: string) =>
-      JSON.stringify({ plan, planFilePath, revisionFile: fileIn(dir, 'revision'), ...(projectRoot ? { projectRoot } : {}) })
+      JSON.stringify({
+        plan,
+        planFilePath,
+        revisionFile: fileIn(dir, 'revision'),
+        ...(projectRoot ? { projectRoot } : {}),
+        ...(this.session.planHostDialog ? { hostDialog: true } : {}),
+      })
     const started = await this.launch('plan', ['plannotator', 'claude-mod-plan'], subject, stdin, {
       version,
       revisionSeq: 0,
@@ -1554,15 +1592,28 @@ export class PlannotatorMod {
     return { deny: revisionPendingDenyText(open.version) }
   }
 
-  /** `classic.PermissionRequest` for ExitPlanMode: the decision, or null to defer. */
+  /**
+   * `classic.PermissionRequest` for ExitPlanMode: the decision, or null to
+   * defer. A plan left with "Decide in Claude Code instead" defers too: the
+   * call goes on to the plugin's classic command hook, which finds its record
+   * and gives no decision, so Claude Code shows its own dialog; the Inbox is
+   * told the session waits on a prompt in its terminal (`onToolAsked`, until
+   * the call runs or settles). `onPlanCall` passes such a call only where
+   * that dialog can be seen (`planHostDialog`).
+   */
   onPlanPermission(toolUseId: string | undefined, toolInput: unknown): ReturnType<typeof approvedPermissionDecision> | null {
-    const approval = toolUseId ? this.passing.get(toolUseId) : undefined
+    let id = toolUseId
+    let approval = id ? this.passing.get(id) : undefined
     if (!approval) {
       // The PermissionRequest input may not carry tool_use_id: take the one
       // approved call in flight, if exactly one.
       if (this.passing.size !== 1) return null
-      const [only] = this.passing.values()
-      return only ? approvedPermissionDecision(toolInput, only) : null
+      ;[id, approval] = this.passing.entries().next().value ?? []
+    }
+    if (!approval) return null
+    if (approval.hostDialog) {
+      if (id) void this.onToolAsked(id).catch(() => undefined)
+      return null
     }
     return approvedPermissionDecision(toolInput, approval)
   }
@@ -1570,6 +1621,8 @@ export class PlannotatorMod {
   /** The approved ExitPlanMode call finished (allowed or not). */
   async onPlanCallSettled(toolUseId: string): Promise<void> {
     this.passing.delete(toolUseId)
+    // Claude Code's own plan dialog, if one was up for it, is over.
+    this.onToolSettled(toolUseId)
     // Its record for the classic hook goes with it: answered or not, the call is over.
     const { path } = planApprovalPathOf(this.session.dataDir, this.session.sessionId, toolUseId)
     await this.host.run(removeFileArgv(path), { timeoutMs: 5_000 }).catch(() => undefined)
@@ -1826,12 +1879,15 @@ export class PlannotatorMod {
 
 
   private async settle(launch: LiveLaunch, record: HostResultRecord): Promise<void> {
-    if (record.surface === 'plan' && record.decision === 'approved' && typeof record.approvedPlan === 'string') {
+    // An approval, or "Decide in Claude Code instead" (`dismissed` with `hostDialog`): the next call for this plan passes.
+    const passes = record.decision === 'approved' || (record.decision === 'dismissed' && record.hostDialog === true)
+    if (record.surface === 'plan' && passes && typeof record.approvedPlan === 'string') {
       this.approval = {
         hash: await this.host.sha256(normalizePlanForHash(record.approvedPlan)),
         plan: record.approvedPlan,
         permissionMode: record.permissionMode,
         version: launch.version ?? this.planVersion,
+        ...(record.hostDialog === true ? { hostDialog: true as const } : {}),
       }
       await this.persistApproval()
     }

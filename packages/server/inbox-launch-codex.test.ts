@@ -694,6 +694,23 @@ describe("Codex through the launch engine, against the fake codex", () => {
     });
   });
 
+  test("Open in Terminal from another computer or a phone never takes a Codex session from the Inbox: refused, and its process goes on", async () => {
+    const t = setup();
+    const osascript = join(t.fake.bin, "osascript");
+    writeFileSync(osascript, `#!/bin/sh\ntouch '${osascript}.ran'\n`);
+    chmodSync(osascript, 0o755);
+    const root = await t.send("Plan the move.");
+    await until("the first turn over", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    const path = `/api/inbox/launch/${root.launch!.id}/open`;
+    const press = (via: string, door: { platform: string; window: boolean } | null) =>
+      t.launch.route(new Request(`http://127.0.0.1${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) }), path, via, door);
+    for (const answer of [await press("tailnet", null), await press("local", { platform: "machine", window: true })]) {
+      expect([answer!.status, ((await answer!.json()) as { code: string }).code]).toEqual([403, "owner_only"]);
+    }
+    expect(existsSync(`${osascript}.ran`)).toBe(false);
+    expect(t.fake.alive(t.fake.starts().at(-1)!.pid)).toBe(true);
+  });
+
   test("a reply written just after Open in Terminal, while Codex still ends, goes on here without another word", async () => {
     const t = setup({ state: { exitMs: 1500 } });
     const osascript = join(t.fake.bin, "osascript");

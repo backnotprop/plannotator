@@ -1,12 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { INBOX_SUBAGENTS_PLACED_MARK } from '@plannotator/core/inbox-types';
 import { inboxSubagentUnfinished, readInboxThreadSubagents, type InboxSubagentView, type InboxThreadSubagents } from '@plannotator/core/inbox-subagents';
 import { apiGet } from '../api';
-import { inboxUrl } from '../inboxUrl';
+import { hasMachineMark, inboxUrl, linkedMachinesRev, onLinkedMachines } from '../inboxUrl';
 import { useKeptState } from './keptState';
 
 /**
- * A thread's Claude Code subagents (docs/agent-guides/inbox-subagents.md). Nothing is asked for while the switch is off
- * or no line shows them. The server says a thread's moved at most once a second; only the thread on screen is read, one
+ * A thread's Claude Code subagents (docs/agent-guides/inbox-subagents.md). An ordinary thread's are read for everyone;
+ * a coordinator's, and a run's line, only while the switch `subagents` is on. Nothing is asked for while no line shows them. The server says a thread's moved at most once a second; only the thread on screen is read, one
  * read at a time, so a slow answer never stacks up. The same answer draws nothing (keptState.ts), and a step moves
  * only the open row: a hundred at work draw the rest again only when one starts, ends, asks or checks a step off.
  */
@@ -42,6 +43,20 @@ interface Wanted {
   open: string | null;
   /** The finished ones past the newest too. They no longer change, so they are read once and held here. */
   every: boolean;
+  /** Read whatever the switch says: an ordinary thread's checklist and what it opens. */
+  ordinary?: boolean;
+}
+
+/** The switch `subagents`: a coordinator's subagents and a run's line with their actions. */
+export function useSubagentsSwitch(): boolean {
+  const [on, setOn] = useState(switchOn);
+  useEffect(() => {
+    const read = () => setOn(switchOn);
+    switches.add(read);
+    read();
+    return () => void switches.delete(read);
+  }, []);
+  return on;
 }
 
 // The conversation, the live line and an open panel can all see the same event.
@@ -55,20 +70,16 @@ function snapshot(url: string) {
   return read;
 }
 
-export function useThreadSubagents(threadId: string | null, machine: string | null, { rows, open, every }: Wanted): ThreadSubagents | null {
-  const [on, setOn] = useState(switchOn);
-  useEffect(() => {
-    if (!threadId) return;
-    const read = () => setOn(switchOn);
-    switches.add(read);
-    read();
-    return () => void switches.delete(read);
-  }, [threadId]);
+export function useThreadSubagents(threadId: string | null, machine: string | null, { rows, open, every, ordinary = false }: Wanted): ThreadSubagents | null {
+  const on = useSubagentsSwitch() || ordinary;
   const [held, keepHeld] = useKeptState<{ source: string; open: string | null; value: Omit<ThreadSubagents, 'ahead'> } | null>(null);
   // Least seen: the rest of a gap is the answer's way here.
   const ahead = useRef(Number.POSITIVE_INFINITY);
   const finished = useRef<{ thread: string; of: Map<string, InboxSubagentView> }>({ thread: '', of: new Map() });
-  const asked = on && threadId ? threadId : null;
+  // A linked machine from before `placed` (v0.29.42 and older) is asked nothing: it would answer 404, or place them by
+  // the thread written last. Its mark can arrive after the thread opened (the merged list read later).
+  useSyncExternalStore(onLinkedMachines, linkedMachinesRev, () => 0);
+  const asked = on && threadId && hasMachineMark(machine, INBOX_SUBAGENTS_PLACED_MARK) ? threadId : null;
   const source = inboxUrl(`/threads/${encodeURIComponent(asked ?? '')}/subagents`, undefined, machine);
   useEffect(() => {
     if (!asked) return;

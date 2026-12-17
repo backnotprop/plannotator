@@ -4,7 +4,7 @@
  * and the feedback text a Send carries after the picks.
  */
 
-import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_BROWSER_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_LIVE_SITE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE, inboxReviewTitleLine } from '@plannotator/core/inbox-review';
 import { indexQuestionBlocks, type IndexedQuestion } from '@plannotator/core/question-block';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { diagramRenderKindForPath, isDiagramRenderKind, shouldStripFrontmatter } from '@plannotator/core/annotatable';
@@ -19,6 +19,9 @@ import {
   INBOX_VIDEO_BLOCK_ID,
   readInboxAttachmentKind,
   readInboxVideoTime,
+  inboxVideoMarkOf,
+  inboxVideoMarkWords,
+  type InboxVideoMark,
   type InboxAnnotationRecord,
   type InboxAttachmentKind,
   type InboxAttachmentState,
@@ -407,10 +410,11 @@ export function videoFrameName(name: string, time: number): string {
 
 /**
  * A comment at a moment of a video (contract 4): `blockId: "video"`,
- * `inboxVideo: { time }` in seconds, and the frame the window grabbed (or the
- * person's marked-up copy of it) as `images[0]`.
+ * `inboxVideo: { time }` in seconds, `inboxVideo.mark` where on the frame it
+ * points (a pin or a line, decision 0046), and the frame the window grabbed
+ * (the mark drawn on it) as `images[0]`.
  */
-export function videoCommentAnnotation(input: { id: string; name: string; time: number; text: string; frame?: ImageAttachment | null; author?: string; createdA?: number }): Annotation {
+export function videoCommentAnnotation(input: { id: string; name: string; time: number; text: string; frame?: ImageAttachment | null; mark?: InboxVideoMark | null; author?: string; createdA?: number }): Annotation {
   const time = videoTimeOf(input.time);
   return {
     id: input.id,
@@ -423,7 +427,7 @@ export function videoCommentAnnotation(input: { id: string; name: string; time: 
     createdA: input.createdA ?? Date.now(),
     ...(input.author ? { author: input.author } : {}),
     ...(input.frame ? { images: [input.frame] } : {}),
-    inboxVideo: { time },
+    inboxVideo: { time, ...(input.mark ? { mark: input.mark } : {}) },
   } as Annotation;
 }
 
@@ -438,10 +442,10 @@ function secondsLabel(seconds: number): string {
   return `${Number.isInteger(tenths) ? tenths : tenths.toFixed(1)} s`;
 }
 
-/** The location line the export prints under a video comment: "At 1:42 (102.4 s of 7:41)" (without "of …" when the length is unknown). */
-export function videoLocationLine(time: number, durationMs?: number): string {
+/** The location line the export prints under a video comment: "At 1:42 (102.4 s of 7:41)" (without "of …" when the length is unknown); a mark on the frame follows it. */
+export function videoLocationLine(time: number, durationMs?: number, mark?: InboxVideoMark | null): string {
   const of = typeof durationMs === 'number' && durationMs > 0 ? ` of ${formatInboxVideoTime(durationMs / 1000)}` : '';
-  return `At ${formatInboxVideoTime(time)} (${secondsLabel(time)}${of})`;
+  return `At ${formatInboxVideoTime(time)} (${secondsLabel(time)}${of})${mark ? `, ${inboxVideoMarkWords(mark)}` : ''}`;
 }
 
 /** A comment on a guided review's diff, as the review app made it, or null for an attachment's annotation. */
@@ -690,15 +694,29 @@ export const LIVE_SITE_FEEDBACK_HEADING = {
  * it. The page is the one the store kept (`live.page_url`); a comment on the
  * whole site has none.
  */
+/** The heading of the person's notes on web pages they marked in Plannotator Desktop's browser panel. */
+export const BROWSER_FEEDBACK_HEADING = {
+  title: INBOX_BROWSER_FEEDBACK_TITLE,
+  intro:
+    "The following feedback is on web pages I marked in Plannotator's browser, one section per site. Each comment names the page it was made on and the element it is on.",
+  subject: 'site',
+};
+
 export function liveSiteFeedback(records: readonly InboxAnnotationRecord[], names?: PrototypeNames): string {
-  const live = records
-    .filter((record) => record.live)
-    .sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
+  const live = records.filter((record) => record.live);
+  return [
+    liveFeedback(live.filter((record) => record.live!.opened_by !== 'person'), LIVE_SITE_FEEDBACK_HEADING, names),
+    liveFeedback(live.filter((record) => record.live!.opened_by === 'person'), BROWSER_FEEDBACK_HEADING),
+  ].filter(Boolean).join('\n\n');
+}
+
+function liveFeedback(records: readonly InboxAnnotationRecord[], heading: typeof LIVE_SITE_FEEDBACK_HEADING, names?: PrototypeNames): string {
+  const live = [...records].sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id));
   if (live.length === 0) return '';
   const groups = new Map<string, { annotations: Annotation[]; globalAttachments: []; blocks: Block[] }>();
   for (const record of live) {
     const named = names?.sites.get(record.live!.site_id);
-    const label = named ? `${named}: ${record.live!.url}` : `${record.live!.url} (live site)`;
+    const label = named ? `${named}: ${record.live!.url}` : record.live!.opened_by === 'person' ? record.live!.url : `${record.live!.url} (live site)`;
     const group = groups.get(label) ?? { annotations: [], globalAttachments: [], blocks: [] };
     // Never a client's `exportLocation` or page: the page is the store's.
     const { exportLocation: _stored, pageUrl: _page, ...annotation } = annotationOf(record) as Annotation & { exportLocation?: unknown };
@@ -707,7 +725,7 @@ export function liveSiteFeedback(records: readonly InboxAnnotationRecord[], name
     group.annotations.push({ ...annotation, startOffset: index, endOffset: index, ...(record.live!.page_url ? { pageUrl: record.live!.page_url } : {}) } as Annotation);
     groups.set(label, group);
   }
-  return exportLinkedDocAnnotations(groups, LIVE_SITE_FEEDBACK_HEADING).trim();
+  return exportLinkedDocAnnotations(groups, heading).trim();
 }
 
 export const MESSAGE_FEEDBACK_HEADING = {
@@ -768,14 +786,14 @@ function questionWords(text: string): string {
   return cutText(text.replace(/[*_`~]/g, '').replace(/\s+/g, ' ').replace(/"/g, "'").trim(), 300);
 }
 
+const questionOwnWords = (q: IndexedQuestion) => plainKey(`${q.question.prompt} ${q.question.context ?? ''}`);
+const choiceWords = (c: IndexedQuestion['question']['choices'][number]) => plainKey(`${c.label} — ${c.description ?? ''}`);
+
 /**
- * Where a comment on a message's text sits when it is in a question (the whole card takes comments): its line,
- * "In question 1: "<prompt>"", or "In question 1, choice "<label>":" when the words are one choice's (its label
- * or description) and not the prompt's or its context's. Null when the comment is not in a question. The question
- * is the one in the comment's block; when no block matches (the body was drawn otherwise), the one question whose
- * words hold the comment's.
+ * The question a comment on a message's text is in, or null. It is the one in the comment's block; when no block
+ * matches (the body was drawn otherwise), the one question whose words hold the comment's.
  */
-export function questionCommentLine(annotation: Pick<Annotation, 'blockId' | 'originalText'>, body: string): string | null {
+export function questionOfComment(annotation: Pick<Annotation, 'blockId' | 'originalText'>, body: string): IndexedQuestion | null {
   const words = plainKey(annotation.originalText ?? '');
   if (words === '' || !body.includes(':::question')) return null;
   let indexed: IndexedQuestion[];
@@ -784,14 +802,20 @@ export function questionCommentLine(annotation: Pick<Annotation, 'blockId' | 'or
   } catch {
     return null;
   }
-  const own = (q: IndexedQuestion) => plainKey(`${q.question.prompt} ${q.question.context ?? ''}`);
-  const choiceText = (c: IndexedQuestion['question']['choices'][number]) => plainKey(`${c.label} — ${c.description ?? ''}`);
-  const holds = (q: IndexedQuestion) => own(q).includes(words) || q.question.choices.some((c) => choiceText(c).includes(words));
-  const inBlock = indexed.find((q) => q.blockId === annotation.blockId);
-  const candidates = indexed.filter(holds);
-  const question = inBlock ?? (candidates.length === 1 ? candidates[0] : undefined);
+  const candidates = indexed.filter((q) => questionOwnWords(q).includes(words) || q.question.choices.some((c) => choiceWords(c).includes(words)));
+  return indexed.find((q) => q.blockId === annotation.blockId) ?? (candidates.length === 1 ? candidates[0]! : null);
+}
+
+/**
+ * Where a comment on a message's text sits when it is in a question (the whole card takes comments): its line,
+ * "In question 1: "<prompt>"", or "In question 1, choice "<label>":" when the words are one choice's (its label
+ * or description) and not the prompt's or its context's. Null when the comment is not in a question.
+ */
+export function questionCommentLine(annotation: Pick<Annotation, 'blockId' | 'originalText'>, body: string): string | null {
+  const question = questionOfComment(annotation, body);
   if (!question) return null;
-  const choices = own(question).includes(words) ? [] : question.question.choices.filter((c) => choiceText(c).includes(words));
+  const words = plainKey(annotation.originalText ?? '');
+  const choices = questionOwnWords(question).includes(words) ? [] : question.question.choices.filter((c) => choiceWords(c).includes(words));
   if (choices.length === 1) return QUESTION_COMMENT_LINE.choice(question.number, questionWords(choices[0]!.label));
   return QUESTION_COMMENT_LINE.question(question.number, questionWords(question.question.prompt));
 }
@@ -1033,7 +1057,7 @@ export function attachmentFeedback(
       const durationMs = group.video.durationMs;
       group.annotations = [...group.annotations].sort(compareVideoTimes).map((annotation, index) => {
         const time = readInboxVideoTime(annotation);
-        return { ...annotation, startOffset: index, endOffset: index, ...(time !== null ? { exportLocation: videoLocationLine(time, durationMs) } : {}) } as Annotation;
+        return { ...annotation, startOffset: index, endOffset: index, ...(time !== null ? { exportLocation: videoLocationLine(time, durationMs, inboxVideoMarkOf(annotation)) } : {}) } as Annotation;
       });
     }
   }

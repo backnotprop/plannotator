@@ -521,6 +521,78 @@
       "relay": true
     },
     {
+      "name": "POST projects/:id/name",
+      "method": "POST",
+      "path": "projects/{project}/name",
+      "params": [
+        "project"
+      ],
+      "call": "postProjectName",
+      "window": "/api/inbox/projects/{project}/name",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST projects/:id/combine",
+      "method": "POST",
+      "path": "projects/{project}/combine",
+      "params": [
+        "project"
+      ],
+      "call": "postProjectCombine",
+      "window": "/api/inbox/projects/{project}/combine",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST projects/:id/picture",
+      "method": "POST",
+      "path": "projects/{project}/picture",
+      "params": [
+        "project"
+      ],
+      "call": "postProjectPicture",
+      "window": "/api/inbox/projects/{project}/picture",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST projects/:id/delete",
+      "method": "POST",
+      "path": "projects/{project}/delete",
+      "params": [
+        "project"
+      ],
+      "call": "postProjectDelete",
+      "window": "/api/inbox/projects/{project}/delete",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST tag-colours",
       "method": "POST",
       "path": "tag-colours",
@@ -1446,6 +1518,58 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/look-seen",
+      "method": "POST",
+      "path": "messages/{message}/look-seen",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageLookSeen",
+      "window": "/api/inbox/messages/{message}/look-seen",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET approvals",
+      "method": "GET",
+      "path": "approvals",
+      "params": [],
+      "call": "getApprovals",
+      "window": "/api/inbox/approvals",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST messages/:id/approval",
+      "method": "POST",
+      "path": "messages/{message}/approval",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageApproval",
+      "window": "/api/inbox/messages/{message}/approval",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/action",
       "method": "POST",
       "path": "messages/{message}/action",
@@ -1872,6 +1996,22 @@
       "relay": true
     },
     {
+      "name": "GET devices",
+      "method": "GET",
+      "path": "devices",
+      "params": [],
+      "call": "getDevices",
+      "window": "/api/inbox/devices/phones",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST coordinators/:id/end",
       "method": "POST",
       "path": "coordinators/{coordinator}/end",
@@ -1952,6 +2092,24 @@
       ],
       "call": "postCoordinatorClear",
       "window": "/api/inbox/coordinators/{coordinator}/clear",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST coordinators/:id/hide",
+      "method": "POST",
+      "path": "coordinators/{coordinator}/hide",
+      "params": [
+        "coordinator"
+      ],
+      "call": "postCoordinatorHide",
+      "window": "/api/inbox/coordinators/{coordinator}/hide",
       "grant": "machine",
       "auth": "token",
       "kind": "now",
@@ -2853,6 +3011,24 @@
       "relay": true
     },
     {
+      "name": "POST launch/:id/open",
+      "method": "POST",
+      "path": "launch/{launch}/open",
+      "params": [
+        "launch"
+      ],
+      "call": "postLaunchOpen",
+      "window": "/api/inbox/launch/{launch}/open",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET launch/steps-watch",
       "method": "GET",
       "path": "launch/steps-watch",
@@ -2913,6 +3089,24 @@
       ],
       "call": "postThreadSubagentsStop",
       "window": "/api/inbox/threads/{thread}/subagents/stop",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST threads/:id/tell",
+      "method": "POST",
+      "path": "threads/{thread}/tell",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadTell",
+      "window": "/api/inbox/threads/{thread}/tell",
       "grant": "machine",
       "auth": "token",
       "kind": "now",
@@ -4351,6 +4545,54 @@
       "path": "accounts-claude-remove",
       "params": [],
       "call": "postAccountsClaudeRemove",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET accounts-codex-sign-in",
+      "method": "GET",
+      "path": "accounts-codex-sign-in",
+      "params": [],
+      "call": "getAccountsCodexSignIn",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST accounts-codex-add",
+      "method": "POST",
+      "path": "accounts-codex-add",
+      "params": [],
+      "call": "postAccountsCodexAdd",
+      "window": null,
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST accounts-codex-remove",
+      "method": "POST",
+      "path": "accounts-codex-remove",
+      "params": [],
+      "call": "postAccountsCodexRemove",
       "window": null,
       "grant": "machine",
       "auth": "token",

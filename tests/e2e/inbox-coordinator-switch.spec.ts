@@ -305,6 +305,8 @@ test('the coordinator can quiet a worker after a switch and the question it brou
   await row.click();
   await panel.locator('[data-co-decide]').click();
   const mode = page.locator('[data-decision-mode]');
+  // A sitting's only decision sends its pick by itself, except with its note open: the row shows the draft meanwhile.
+  await mode.getByRole('button', { name: 'Add note' }).click();
   await mode.locator('[data-question-option]').filter({ hasText: 'Build 42' }).click();
   await expect.poll(async () => (await question())?.state).toBe('picked');
   await expect(panel.locator('.ib-co-question [data-pending]')).toContainText('Build 42');
