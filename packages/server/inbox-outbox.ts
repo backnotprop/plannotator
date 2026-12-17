@@ -300,6 +300,10 @@ export function replyIsStale(messages: readonly InboxMessage[], seenThroughSeq: 
  */
 export type DoorWriteKind = "append" | "set" | "file" | "forge" | "now" | "draft" | "local";
 
+/** What the window says by itself while the person only looks (Review's seen): an `auto` write, so nobody is told it waits, or that an older computer refused it. */
+const passive = (entry: Pick<OutboxEntry, "route" | "body">): boolean =>
+  /^messages\/[^/]+\/look-seen$/.test(entry.route) || (entry.route === "looks" && Array.isArray((entry.body as { seen?: unknown } | null)?.seen));
+
 export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST threads/:id/seen": "set",
   // Grid's look (inbox-grid-seen.ts): each field keeps its larger value, so a held look lands as of then.
@@ -371,6 +375,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/ack": "set",
   // Review's Looks good (mark `looks`): a state on the message; a second copy changes nothing.
   "POST messages/:id/look": "set",
+  // Review: it was on their screen (mark `looks-seen`). About that one version, so one held for days is still true.
+  "POST messages/:id/look-seen": "set",
   "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
@@ -817,6 +823,7 @@ export class InboxOutbox {
       }
       return { entry: existing, fresh: false };
     }
+    auto ||= passive({ route, body });
     const n = Math.max(0, ...this.list(machine).map((e) => e.n)) + 1;
     const after = auto ? [] : reliedOn(this.list(machine, "pending"), route, body);
     const entry = this.save({

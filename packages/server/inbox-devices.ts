@@ -381,6 +381,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^messages\/([^/]+)\/look$/, window: (m) => `/api/inbox/messages/${m[1]}/look`, machineOnly: true },
+  { method: "POST", route: /^messages\/([^/]+)\/look-seen$/, window: (m) => `/api/inbox/messages/${m[1]}/look-seen`, machineOnly: true },
   // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): a linked machine's window
   // records it on this Inbox's thread. Phones draw no html blocks yet.
   { method: "POST", route: /^messages\/([^/]+)\/action$/, window: (m) => `/api/inbox/messages/${m[1]}/action`, machineOnly: true },

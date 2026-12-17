@@ -1518,6 +1518,24 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/look-seen",
+      "method": "POST",
+      "path": "messages/{message}/look-seen",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageLookSeen",
+      "window": "/api/inbox/messages/{message}/look-seen",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/action",
       "method": "POST",
       "path": "messages/{message}/action",
