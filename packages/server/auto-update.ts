@@ -65,6 +65,7 @@ import {
   PI_UPDATE_COMMAND,
   knownLatestRelease,
   normalizeStableVersion,
+  isUpdatableVersion,
   parseStableVersion,
   patchUpdateState,
   releaseCheckFailing,
@@ -592,7 +593,7 @@ function releaseFetcher(deps: Pick<AutoUpdateDeps, "fetchRelease" | "fetchLatest
 
 export async function runAutoUpdateCheck(deps: AutoUpdateDeps): Promise<AutoUpdateOutcome> {
   const current = deps.currentVersion;
-  if (!current || !parseStableVersion(current)) return "dev-build";
+  if (!current || !isUpdatableVersion(current)) return "dev-build";
   if (!deps.enabled()) return "disabled";
   if (deps.checksEnabled && !deps.checksEnabled()) return "checks-off";
   if (!deps.isManaged()) return "unmanaged";
@@ -743,7 +744,7 @@ export type ManualUpdateBegin =
  */
 export function beginManualUpdate(deps: ManualUpdateDeps): ManualUpdateBegin {
   const current = deps.currentVersion;
-  if (!current || !parseStableVersion(current)) return { outcome: "dev-build" };
+  if (!current || !isUpdatableVersion(current)) return { outcome: "dev-build" };
   if (!deps.isManaged()) return { outcome: "unmanaged" };
   const latest = knownLatestRelease(readAutoUpdateState(deps.dataDir));
   if (!latest) return { outcome: "no-release" };
@@ -1332,7 +1333,7 @@ export function scheduleAutoUpdateCheck(currentVersion: string | undefined): voi
   if (scheduled) return;
   scheduled = true;
   // No check at all in dev/source runs.
-  if (!currentVersion || !parseStableVersion(currentVersion)) return;
+  if (!currentVersion || !isUpdatableVersion(currentVersion)) return;
   const timer = setTimeout(() => {
     const dataDir = getPlannotatorDataDir();
     void (async () => {
