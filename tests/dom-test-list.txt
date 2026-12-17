@@ -631,6 +631,10 @@ packages/review-editor/components/AllFilesCodeView.fileCommentAttachments.test.t
 packages/review-editor/components/AllFilesCodeView.retryClearsSelection.test.tsx
 packages/review-editor/components/DiffViewer.fileCommentAttachments.test.tsx
 packages/ui/utils/highlightCopy.test.ts
+packages/ui/utils/copyShimmer.test.ts
+packages/ui/components/Settings.copyShimmer.test.tsx
+packages/inbox/copyShimmerRow.test.tsx
+apps/portal/copyShimmerOff.test.ts
 packages/ui/components/Viewer.highlightCopy.test.tsx
 packages/ui/components/CodeFilePopout.highlightCopy.test.tsx
 packages/ui/components/plan-diff/PlanCleanDiffView.highlightCopy.test.tsx
@@ -935,7 +939,6 @@ packages/inbox/personalAgentsIntro.test.tsx
 packages/inbox/codeReviewOffer.test.tsx
 packages/inbox/reviewOnly.test.tsx
 packages/inbox/routinesIntro.test.tsx
-packages/inbox/tabIconChoice.test.tsx
 packages/inbox/themeChooser.test.tsx
 packages/review-editor/App.guideGlobalComment.test.tsx
 packages/ui/hooks/skillCatalogReload.test.tsx
