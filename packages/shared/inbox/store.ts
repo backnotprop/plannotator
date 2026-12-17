@@ -1059,6 +1059,11 @@ export class InboxStore {
   // Only a missing owner delivery or a missing tag delivery can still wake a session.
   // Keep the other rules (reads, membership, Undo, etc.) live in pendingFor.
   private readonly deliveryCandidates = new Map<string, InboxMessage>();
+  /**
+   * The same candidates by the sessions each may wait for (its owner and the sessions it tags, `candidateSessions`), kept
+   * as each line is placed: a session's pending items are read from its own few, never by walking every candidate.
+   */
+  private readonly candidatesBySession = new Map<string, Set<string>>();
   /** The agent sessions with a message through a waking connection (`hasWakingMessage`, read every second). */
   private readonly wakingSessions = new Set<string>();
   /**
@@ -1514,8 +1519,11 @@ export class InboxStore {
     if (record.launch !== undefined || record.scheduled_run || this.launchedRootIds.has(record.id)) this.launchesSeq++;
     this.messages.set(record.id, record);
     // Tags settle independently, including an agent's words in a ghost thread.
+    const was = this.deliveryCandidates.get(record.id);
+    if (was) for (const session of this.candidateSessions(was)) this.candidatesBySession.get(session)?.delete(record.id);
     if ((record.author.kind === "person" && !record.delivery) || record.tags?.some((tag) => !tag.delivery)) {
       this.deliveryCandidates.set(record.id, record);
+      for (const session of this.candidateSessions(record)) addToSet(this.candidatesBySession, session, record.id);
     } else if (!first) {
       this.deliveryCandidates.delete(record.id);
     }
@@ -8922,6 +8930,7 @@ export class InboxStore {
     this.projectGroups = null;
     this.messages.clear();
     this.deliveryCandidates.clear();
+    this.candidatesBySession.clear();
     this.launchedRootIds.clear();
     this.launchMessagesByThread.clear();
     this.permissionAsksByThread.clear();
@@ -9021,8 +9030,9 @@ export class InboxStore {
    */
   pendingReplies(session: string, options: { tags?: boolean } = {}): InboxMessage[] {
     const out: { message: InboxMessage; seq: number }[] = [];
-    for (const message of this.deliveryCandidates.values()) {
-      if (message.author.kind !== "person" && !this.isGhostSay(message)) continue;
+    for (const id of this.candidatesBySession.get(session) ?? []) {
+      const message = this.deliveryCandidates.get(id);
+      if (!message || (message.author.kind !== "person" && !this.isGhostSay(message))) continue;
       if (this.pendingFor(message, session, options)) out.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
     }
     return out.sort((a, b) => a.seq - b.seq).map((entry) => entry.message);
@@ -9037,22 +9047,27 @@ export class InboxStore {
   pendingRepliesFor(sessions: ReadonlySet<string>, options: { tags?: boolean } = {}): Map<string, InboxMessage[]> {
     const found = new Map<string, { message: InboxMessage; seq: number }[]>();
     if (sessions.size === 0) return new Map();
-    for (const message of this.deliveryCandidates.values()) {
-      if (message.author.kind !== "person" && !this.isGhostSay(message)) continue;
-      const candidates: string[] = [];
-      if (message.to) candidates.push(message.to.session);
-      else {
-        const asked = message.reply_to ? this.messages.get(message.reply_to) : undefined;
-        if (asked?.author.kind === "agent" && asked.author.session) candidates.push(asked.author.session);
-      }
-      for (const tag of message.tags ?? []) candidates.push(tag.session);
-      for (const session of new Set(candidates)) {
-        if (!sessions.has(session) || !this.pendingFor(message, session, options)) continue;
+    for (const session of sessions) {
+      for (const id of this.candidatesBySession.get(session) ?? []) {
+        const message = this.deliveryCandidates.get(id);
+        if (!message || (message.author.kind !== "person" && !this.isGhostSay(message)) || !this.pendingFor(message, session, options)) continue;
         const list = found.get(session) ?? found.set(session, []).get(session)!;
         list.push({ message, seq: this.messageSeq.get(message.id) ?? 0 });
       }
     }
     return new Map([...found].map(([session, list]) => [session, list.sort((a, b) => a.seq - b.seq).map((entry) => entry.message)]));
+  }
+
+  /** The sessions a delivery candidate can wait for: its owner (`isOwner`) and each session it tags. */
+  private candidateSessions(message: InboxMessage): Set<string> {
+    const out = new Set<string>();
+    if (message.to) out.add(message.to.session);
+    else {
+      const asked = message.reply_to ? this.messages.get(message.reply_to) : undefined;
+      if (asked?.author.kind === "agent" && asked.author.session) out.add(asked.author.session);
+    }
+    for (const tag of message.tags ?? []) out.add(tag.session);
+    return out;
   }
 
   /** Whether a person's `message` waits for `session` as its owner, untagged (`pendingReplies`' rule): read_thread lists it, and its mark never passes it unshown. */
