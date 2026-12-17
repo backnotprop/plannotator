@@ -85,6 +85,10 @@ test("a scheduled New message: a row of the window's list only, never an agent's
   const post = (path: string, body: Record<string, unknown>) =>
     fetch(`${base()}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base() }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
   const listed = async () => ((await (await fetch(`${base()}/api/inbox/threads`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { sections: { threads: { thread_id: string; later?: unknown }[] }[] }).sections.flatMap((s) => s.threads);
+  // ses_fern is running: its bridge polls (a New message to an agent that is not running is refused, as Send's is).
+  const live = () =>
+    fetch(`${base()}/api/inbox/bridge/poll`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify({ session: "ses_fern", host: "claude-code", project_path: folder, started_at: Date.now() - 60_000, busy: false, waitMs: 0 }) });
+  await live();
   const words = "Add a retry budget to the webhook worker.";
   const schedule = async (body: string, ms: number) =>
     ((await (await post("/api/inbox/later", { kind: "new", send_at: new Date(Date.now() + ms).toISOString(), request: { to: { host: "claude-code", session: "ses_fern" }, body } })).json()) as { later: { id: string } }).later.id;
@@ -102,9 +106,10 @@ test("a scheduled New message: a row of the window's list only, never an agent's
   server = await startInboxServer({ dataDir, phones: false });
   servers.push(server);
   expect((await listed()).some((row) => row.thread_id === id)).toBe(true);
+  await live();
   await Bun.sleep(6000);
   const record = ((await (await fetch(`${base()}/api/inbox/later/${id}`)).json()) as { later: { state: string; sent?: { thread_id: string } } }).later;
-  expect(record.state).toBe("sent");
+  expect(record).toMatchObject({ state: "sent" });
   expect(server.store.thread(record.sent!.thread_id)!.messages.filter((m) => m.body.includes("retry budget"))).toHaveLength(1);
   expect((await listed()).some((row) => row.thread_id === id)).toBe(false);
 
