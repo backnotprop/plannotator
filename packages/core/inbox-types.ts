@@ -379,6 +379,11 @@ export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefin
   return typeof picker?.id === "string" && picker.id.startsWith("coo_");
 }
 
+/** The root of a coordinator started with no goal (server inbox-compose.ts): the Inbox's words to its agent, never drawn. */
+export function isInboxNoGoalStart(message: { reply_to?: string | null; author: { kind: string }; own_words?: string }): boolean {
+  return !message.reply_to && message.author.kind === "person" && message.own_words === "";
+}
+
 type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
 
 /** A switch of a coordinator's agent that moved nothing (yet): the new agent still starting, or the switch cancelled. */
@@ -1200,6 +1205,7 @@ export interface InboxMessage {
    * Send added (the answers, the still-open line, the action items, the comments' feedback, a quote's lead). Stored
    * so the window draws the words without cutting the body; served on `GET /api/inbox/threads/:id` only, never in
    * what an agent reads (the body is what agents get, unchanged). Absent from older replies: the window cuts the body.
+   * On a root, only "": a coordinator started with no goal, whose body is the Inbox's and is never drawn.
    */
   own_words?: string;
   /**
@@ -1896,6 +1902,8 @@ export interface InboxLaunchRecord {
   boat?: true;
   /** With `boat`, started by a coordinator: the branch of its own it works on, which its commits come back as (server inbox-launch-boat-work.ts). */
   boat_branch?: string;
+  /** With `boat_branch`: the commit it starts from, and that in words ("de890075f4, the newest origin/main"). */
+  boat_from?: { commit: string; says: string };
   /**
    * Settings → Agents' "Start new agents in" said Orca when it was made (fixed at Send): the agent runs as a chat of
    * Orca (orca.dev) instead of in the background, and Orca owns it. Empty from Send on: it is an Orca start until it
@@ -2602,6 +2610,8 @@ export interface InboxDontAsk {
  * read-only projection over the store (no record of its own).
  */
 export interface InboxDecision {
+  /** One line for command approvals in the queue and its notices. Older Inboxes' excerpts may contain raw code. */
+  command_preview?: string;
   /** `<message id>/<key>`. */
   id: string;
   /** The question as `GET /api/inbox/threads/:id` serves it (its `revision` is what a pick sends). */
@@ -2635,6 +2645,12 @@ export interface InboxDecision {
   session: { key: string; host: string | null; session: string | null; name: string | null; wakes: boolean };
   /** The linked machine the thread lives on (`?machines=1`, inbox-decisions-merged.ts); absent for this Inbox's own. */
   machine?: string;
+}
+
+// The collapsed queue and its notices need no thread contents. An older linked computer's excerpt
+// may contain the actual script, so never substitute it for the display line.
+export function decisionQueueItem({ id, thread, command_preview }: InboxDecision) {
+  return { id, thread: { id: thread.id }, ...(command_preview ? { command_preview } : {}) };
 }
 
 export interface InboxDecisionsModel {
@@ -2840,6 +2856,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * Inbox: the window then shows the subject under a named thread, as before.
    */
   latest_preview?: string | null;
+  /** Length in UTF-16 code units of a command at the start of latest_preview. Absent for ordinary messages. */
+  latest_command?: number;
   section: InboxSectionId;
   /**
    * Ship it (core inbox-ship-it.ts): the root's record, on the window's and the phone's rows only. While it ships the
@@ -3252,11 +3270,13 @@ export interface InboxThread {
    * until then, and from an older Inbox (the window then reads the thread
    * again on each of its records, as before).
    */
-  project: InboxProject & { repo?: InboxProjectRepo | null; repo_known?: true };
+  project: InboxProject & { repo?: InboxProjectRepo | null; repo_known?: true; root_shown?: string };
   subject: string | null;
   /** The thread's name, or null for an unnamed thread. */
   thread_name: string | null;
   resolved_at: string | null;
+  /** The window's read only: the Inbox the launched agent runs on can bring its window (Terminal, or Rex's app) to the front. */
+  agent_opens?: true;
   /** The window's read only, with the experimental switch `swarm` on: the thread's swarm (inbox-swarm-types.ts). */
   swarm?: InboxThreadSwarm;
   /** The window's read only: a thread that is no swarm, with two or more agents: its agents' ghost thread (inbox-swarm-types.ts). */

@@ -918,7 +918,7 @@ describe("Trust folder (`trustOffer`)", () => {
     await until(() => store.message(root.id)!.launch!.session_ref === "f1");
   });
 
-  test("Open in Terminal is this computer's: over the tailnet it is refused", async () => {
+  test("Open in Terminal of a start that has no session is this computer's: over the tailnet it is refused", async () => {
     const { post, id } = await refused();
     const answer = (await post(id, "open", "tailnet"))!;
     expect(answer.status).toBe(403);
