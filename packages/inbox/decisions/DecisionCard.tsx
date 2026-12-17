@@ -10,6 +10,7 @@
  *
  * An action item keeps decision mode's own card (Open, Copy, Done and Can't do it), as before.
  */
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -88,7 +89,7 @@ export interface DecisionCardProps {
   /** A picture opens in the dialog's viewer. */
   onImage: (pictures: LightboxPicture[], index: number) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
-  onOptionSet: (key: string, choice: number) => void;
+  onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
   onTryPrototype: (key: string) => void;
   /** Escape walked out of a field the card opened: report it so the dialog does not close too. */

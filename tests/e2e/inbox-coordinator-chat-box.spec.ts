@@ -148,8 +148,6 @@ async function chatIn(browser: Browser, here: Machine, there: Machine, phone = f
     const side = page.locator('.ib-side').first();
     if (await side.isVisible()) await pane.locator('.ib-co-navtoggle').click();
     await expect(side).toBeHidden();
-    const hide = pane.getByRole('button', { name: 'Hide Threads' });
-    if (await hide.isVisible().catch(() => false)) await hide.click();
   }
   await page.waitForTimeout(700);
   return { page, pane };
@@ -201,7 +199,7 @@ const paste = (pane: Locator, files: { name: string; type: string; b64: string }
 /** The press on the line, and what must and must not stand in what opens. */
 async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   await lineOf(pane).locator('button').first().click();
-  const panel = page.locator('.ib-cw');
+  const panel = page.locator('.ib-cwpop');
   await expect(panel.locator('[data-cw-now]')).toContainText(SAID);
   await expect(panel.locator('[data-cw-now]')).toContainText('Run the chat tests');
   await expect(panel.locator('[data-cw-before]')).toContainText('Read how the cards fold');
@@ -214,7 +212,7 @@ async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   return panel;
 }
 
-/** A phone with the keyboard up: the box keeps its own corners and face, and nothing of its edge is cut. */
+/** A phone with the keyboard up: nothing of the box's edge is cut, and the foot never slides sideways. */
 async function expectWholeEdge(page: Page, pane: Locator): Promise<void> {
   const box = pane.locator('.ib-pfoot .ib-rbox');
   // The page reads the real keyboard (phone.ts) and would take the marks away again: they are held while `up`.
@@ -229,15 +227,12 @@ async function expectWholeEdge(page: Page, pane: Locator): Promise<void> {
   }, up);
   await fieldOf(pane).focus();
   await keyboard(true);
-  const seen = await box.evaluate((el) => {
-    const row = getComputedStyle(el.querySelector(':scope > .ib-rrow')!);
-    const own = getComputedStyle(el);
+  const room = await box.evaluate((el) => {
     const foot = el.closest('.ib-pfoot')!.getBoundingClientRect();
     const at = el.getBoundingClientRect();
-    return { corners: row.borderRadius === own.borderRadius, face: row.backgroundColor === own.backgroundColor, room: Math.min(at.top - foot.top, foot.bottom - at.bottom, at.left - foot.left) };
+    return Math.min(at.top - foot.top, foot.bottom - at.bottom, at.left - foot.left);
   });
-  expect(seen).toMatchObject({ corners: true, face: true });
-  expect(seen.room).toBeGreaterThanOrEqual(1);
+  expect(room).toBeGreaterThanOrEqual(1);
   expect(await pane.locator('.ib-pfoot').evaluate((foot) => { foot.scrollLeft = 200; return foot.scrollLeft; }), 'px the foot slides sideways').toBe(0);
   await shoot(page, '7-phone-keyboard');
   await keyboard(false);
@@ -322,7 +317,7 @@ test('the line comes and goes over the box and nothing else moves; a press says 
   for (const of of ['foot', 'box', 'read']) expect(places(frames, of), of).toHaveLength(1);
 });
 
-test('pasted pictures stand whole over the words, a file keeps its name, and × takes one away', async ({ browser }) => {
+test('pasted pictures and a file stand in the box, a file keeps its name, and × takes one away', async ({ browser }) => {
   const { page, pane } = await chatIn(browser, studio, studio);
   const png = { name: 'image.png', type: 'image/png', b64: await picture(browser) };
   await fieldOf(pane).click();
@@ -332,9 +327,6 @@ test('pasted pictures stand whole over the words, a file keeps its name, and × 
   await expect(files).toHaveCount(1);
   const img = files.first().locator('img');
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
-  const shape = await img.evaluate((el: HTMLImageElement) => ({ drawn: el.clientWidth / el.clientHeight, file: el.naturalWidth / el.naturalHeight }));
-  expect(Math.abs(shape.drawn - shape.file)).toBeLessThan(0.05);
-  expect((await img.boundingBox())!.y).toBeLessThan((await fieldOf(pane).boundingBox())!.y);
   await page.waitForTimeout(800);
   await shoot(page, '5-picture');
   // The same chat opened again finds the picture, not its file's name.

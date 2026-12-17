@@ -332,6 +332,7 @@ packages/inbox/scriptPosts.test.tsx
 packages/inbox/listHeaderCompose.test.tsx
 packages/inbox/tidyMenu.test.tsx
 packages/inbox/listLook.test.tsx
+packages/inbox/loadLook.test.ts
 packages/inbox/threadPanel.test.tsx
 packages/inbox/listViewMenu.test.tsx
 packages/inbox/listRecentHolds.test.tsx
@@ -483,6 +484,7 @@ packages/inbox/listNewPill.test.tsx
 packages/inbox/showLight.test.tsx
 packages/inbox/holdView.test.tsx
 packages/inbox/holdViewRowBoxes.test.tsx
+packages/inbox/data/actions/straightInShow.test.tsx
 packages/inbox/projectSort.test.tsx
 packages/inbox/tagSort.test.tsx
 packages/inbox/updateStuck.test.tsx
@@ -629,6 +631,10 @@ packages/review-editor/components/AllFilesCodeView.fileCommentAttachments.test.t
 packages/review-editor/components/AllFilesCodeView.retryClearsSelection.test.tsx
 packages/review-editor/components/DiffViewer.fileCommentAttachments.test.tsx
 packages/ui/utils/highlightCopy.test.ts
+packages/ui/utils/copyShimmer.test.ts
+packages/ui/components/Settings.copyShimmer.test.tsx
+packages/inbox/copyShimmerRow.test.tsx
+apps/portal/copyShimmerOff.test.ts
 packages/ui/components/Viewer.highlightCopy.test.tsx
 packages/ui/components/CodeFilePopout.highlightCopy.test.tsx
 packages/ui/components/plan-diff/PlanCleanDiffView.highlightCopy.test.tsx
@@ -1002,6 +1008,7 @@ packages/inbox/pulls/pullReviewGlobalComments.test.tsx
 packages/inbox/pulls/pullReviewKept.test.tsx
 packages/inbox/pulls/openStays.test.tsx
 packages/inbox/app/reviewViewKept.test.tsx
+packages/inbox/app/heldTip.test.tsx
 packages/inbox/pulls/pullReviewCommentsToggle.test.tsx
 packages/review-editor/components/SelectionChooser.test.tsx
 packages/inbox/lazyChunkFailure.test.tsx
