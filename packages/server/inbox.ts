@@ -288,7 +288,7 @@ import { isWindowPagePath, spacesRoute } from "./inbox-spaces-routes";
 import { SpaceStore } from "@plannotator/shared/inbox/spaces/store";
 import { wireInboxAssistant } from "./inbox-assistant-wire";
 import { noSignInTerminal, oncePerSignIn, systemSignInTerminal, type SignInTerminal } from "./inbox-super-signin";
-import { execLoginCommand, inboxLoginItem, type InboxLoginItem } from "./inbox-scheduled-login";
+import { execLoginCommand, removeInboxLoginItem } from "./inbox-scheduled-login";
 import { bitbucketRefReader, createForgejoRefReader, createRefCards, readSignedInHosts, refCliRunner, type BitbucketRefReader, type RefRunner } from "./ref-cards";
 import { closePull, reopenAllowed, reopenPull, PULL_REOPEN_WINDOW_MS } from "@plannotator/shared/inbox-pull-close";
 import { createLinearCards, linearRefsRoute, withLinearCards } from "./inbox-linear-cards";
@@ -876,8 +876,6 @@ export interface InboxServerOptions {
   cloudflareAccessRoutes?: CfAccessRouteHooks;
   /** Tests: more agents beside Claude Code (`createInboxLaunch`'s `hosts`), for a sandbox with no CLI to start. */
   launchHosts?: (context: LaunchHostContext) => LaunchHost[];
-  /** Tests: the routines' login item (inbox-scheduled-login.ts). Default: the real one, under the Inbox's own folder under a test. */
-  scheduledLogin?: InboxLoginItem;
   /** Tests: how step 1 of Pair a phone reads this computer (packages/server/inbox-pairing-checks.ts). Default: its own tools. */
   pairingProbes?: Partial<PairingProbes>;
   /**
@@ -5097,8 +5095,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Coordinator (inbox-coordinator.md): its Settings row, and every coordinator piece of the window. This computer's own.
     coordinator: { on: coordinatorOn(), env: parseExperimentalEnv("coordinator") ?? null },
     // Super Threads (Step 1: hidden behind experimental.super / PLANNOTATOR_EXPERIMENTAL=super).
-    // `login`: as Routines' row says it (the start-at-login item, kept while either is on).
-    super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null, ...(superThreadsOn() && scheduledCap.loginState() ? { login: scheduledCap.loginState()! } : {}) },
+    super: { on: superThreadsOn(), env: parseExperimentalEnv("super") ?? null },
     // The Inbox assistant (inbox-assistant.md): its Settings row; on, its Settings section and New message's To row. This computer's own.
     assistant: { on: assistantOn(), env: parseExperimentalEnv("assistant") ?? null },
     // Several accounts (inbox-accounts.md): its Settings row, and the Accounts page's Add account and Remove. One set across linked computers.
@@ -5152,8 +5149,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (change.super !== undefined) {
       superThreads?.changed();
       scheduled.sync();
-      // The login item follows "Routines or Super threads on" (scheduledSwitch's `alsoWants`).
-      void scheduledCap.syncLogin();
     }
     // The Inbox assistant turned on or off (`switched` acts only on a change, as `gridWas` here): off stops its runs.
     if (change.assistant !== undefined) assistant.switched();
@@ -7125,31 +7120,28 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     polled: (host) => live.hostPolled(host),
     versionEnvironment: ownAgentEnvironment ? () => launch.environment() : () => agentEnvironment,
   };
-  // Routines (inbox-scheduled.ts): a run is a launch. The clock and the login item follow the switch.
+  // Routines (inbox-scheduled.ts): a run is a launch. The clock follows the switch; nothing is added at login.
   const underTest = !!process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test";
   const scheduledCap = scheduledSwitch({
     platform: process.platform,
     saved: () => options.scheduled ?? loadConfig().inboxScheduledThreads,
     save: (on) => saveConfig({ inboxScheduledThreads: on }),
-    // An Inbox under a test (the sandbox, or bun test's NODE_ENV) writes its login item under its own home and runs nothing.
-    login:
-      options.scheduledLogin ??
-      inboxLoginItem({
-        platform: process.platform,
-        home: underTest ? join(dataDir, "agents-home") : homedir(),
-        argv: selfCommand,
-        dataDir,
-        run: underTest ? async () => ({ code: 0 }) : execLoginCommand,
-      }),
     changed: (on) => {
       if (on) scheduled.switchedOn();
       scheduled.sync();
       for (const listener of capabilityListeners) listener("scheduled_threads");
     },
-    log: (line) => process.stderr.write(`${line}\n`),
-    // Super threads' watches and polls also need the Inbox started at login after a reboot.
-    alsoWants: superThreadsOn,
   });
+  // The start-at-login item an older version added with Routines goes, quietly (inbox-scheduled-login.ts). An Inbox
+  // under a test (the sandbox, or bun test's NODE_ENV) looks under its own home and runs nothing.
+  void removeInboxLoginItem({
+    platform: process.platform,
+    home: underTest ? join(dataDir, "agents-home") : homedir(),
+    dataDir,
+    run: underTest ? async () => ({ code: 1 }) : execLoginCommand,
+  })
+    .then((done) => done === "removed" && process.stderr.write("Inbox: removed the start-at-login item an older version added for Routines.\n"))
+    .catch((error) => process.stderr.write(`Inbox: the old start-at-login item was not removed (${(error as { code?: unknown })?.code ?? "error"}).\n`));
   const scheduled: InboxScheduled = createInboxScheduled({
     store,
     launch,
@@ -7312,7 +7304,6 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   superThreads.changed();
   const superSignInTerminal = oncePerSignIn(options.superSignInTerminal ?? (underTest ? noSignInTerminal : systemSignInTerminal()));
   scheduled.sync();
-  void scheduledCap.syncLoginAtStart();
   // One set of Capabilities switches across linked computers (inbox-capability-set.ts): a switch an env var, the build
   // or a test decides here is not shared. Taking a flip turns it as its Settings row does. `chosen`: its own key is
   // set (a choice from before flips were kept counts as a flip at time 0; an untouched default as none). Decision mode:
@@ -10718,8 +10709,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const systemAnswer = { ...system.answer(body), ...canvasCap.answer(body) };
         // Present while Code review is on, and always to the save that set it.
         const chapterDiagrams = body.chapter_diagrams === undefined ? chapterDiagramsWire() : { chapter_diagrams: saveChapterDiagrams(body.chapter_diagrams) };
-        // The person's flips, stamped now, before Routines' wait for the login item: every linked computer takes them,
-        // and a linked computer's older flip read during that wait never undoes them (inbox-capability-set.ts).
+        // The person's flips, stamped now, before Routines' save: every linked computer takes them,
+        // and a linked computer's older flip read meanwhile never undoes them (inbox-capability-set.ts).
         capabilitySet.flipped(capabilitySetKeysIn(body));
         const scheduledAnswer = await scheduledCap.answer(body);
         if (body.voice !== undefined) voice.save(body.voice);
