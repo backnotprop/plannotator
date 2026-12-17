@@ -319,7 +319,8 @@ beforeEach(() => {
   savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const path = String(input);
-    if (path.endsWith('/steps')) {
+    // The checklist's, not the rolling lines of an agent's work (`/launch/:id/steps`).
+    if (path.endsWith('/steps') && !path.includes('/launch/')) {
       stepsReads += 1;
       return answer();
     }

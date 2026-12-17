@@ -265,10 +265,10 @@ function Group({ group, props }: { group: QuestionsOnlyGroup; props: QuestionsOn
 /** The view, in the messages' place: what waits on the person, then the rest behind one fold. */
 export function QuestionsOnlyView(props: QuestionsOnlyViewProps) {
   const { state, messages, open, live } = props;
-  const [doneOpen, setDoneOpen] = useState(false);
+  const [doneOpen, setDoneOpen] = useState(false), drawn = useRef(new Set<string>());
   const openKey = `${open.questions.map((q) => q.id).join(',')}|${open.actions.map((a) => a.id).join(',')}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const model = useMemo(() => questionsOnlyModel(messages, open, live), [messages, openKey]), { extra } = state, doneCount = model.doneCount + (extra?.done ?? 0);
+  const model = useMemo(() => questionsOnlyModel(messages, open, live, drawn.current), [messages, openKey]), { extra } = state, doneCount = model.doneCount + (extra?.done ?? 0);
   const plan = usePlanWaiting(messages, false); // a plan waiting for Start: its row, and Open lands on the card (plan/PlanWaiting.tsx)
   return (
     <div className="ib-pbody ib-qo" ref={state.viewRef as RefObject<HTMLDivElement>} role="region" aria-label="Only the questions" data-questions-only="">

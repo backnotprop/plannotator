@@ -54,7 +54,7 @@ import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeI
 import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twin";
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
-import { inboxRowPreview, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
+import { inboxRowPreviewParts, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
 import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import { isCoordinatorPersonWords, type CoordinatorAnsweredBy } from "./coordinator-asks";
 import {
@@ -172,7 +172,8 @@ import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerF
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxLineBy, InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
-import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { permissionThreadForReader } from "./permission-reader";
+import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
 import { DIAGRAM_ANCHOR_EXPECTATION, parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import { parseHtmlBlockAnchor } from "@plannotator/core/html-block-anchor";
@@ -582,6 +583,14 @@ export interface InboxReplyResult {
   reply: InboxMessage;
   questions: InboxQuestion[];
   replayed: boolean;
+  /** Answers a Send left out, the rest sent: their question is not on the message (a stale card's key) or a newer one replaced it. */
+  dropped?: InboxDroppedAnswer[];
+}
+
+export interface InboxDroppedAnswer {
+  message_id: string;
+  key: string;
+  reason: "not_found" | "superseded";
 }
 
 export interface InboxProjectUsage {
@@ -1295,7 +1304,7 @@ export class InboxStore {
    * A message line puts a new record, so an entry never outlives the words it read, and a list rebuild reads no body
    * and cleans no prompt again while the states stay the same.
    */
-  private readonly previewLines = new WeakMap<InboxMessage, { asks: string; text: string | null }>();
+  private readonly previewLines = new WeakMap<InboxMessage, { asks: string; line: ReturnType<typeof inboxRowPreviewParts> }>();
   private readonly now: () => Date;
   readonly handover: InboxHandover = createInboxHandover(this, () => this.now().getTime());
   /** Where the records are kept (`store-log/log.ts`). */
@@ -3070,7 +3079,7 @@ export class InboxStore {
     const sessionEnded = askerGone || undelivered;
     const facts = {
       ...summary,
-      latest_preview: this.latestPreview(root, messages, unseen > 0 ? seenSeq : null),
+      ...this.latestPreview(root, messages, unseen > 0 ? seenSeq : null),
       unsent,
       delivery,
       agent_after_archive: agentAfterArchive,
@@ -3121,25 +3130,29 @@ export class InboxStore {
    * read's, a Tidy's). None for an unnamed thread whose latest message is its first: its title is that message's.
    * Reads one message's words (kept per record) and, for an answer with no words, the thread's questions.
    */
-  private latestPreview(root: InboxMessage, messages: readonly InboxMessage[], unreadAfter: number | null): string | null {
+  private latestPreview(root: InboxMessage, messages: readonly InboxMessage[], unreadAfter: number | null): ReturnType<typeof inboxRowPreviewParts> {
     let latest: InboxMessage | null = null;
     for (let i = messages.length - 1; i >= 0 && !latest; i--) {
       const message = messages[i]!;
       if (unreadAfter !== null ? message.author.kind === "agent" && (this.messageSeq.get(message.id) ?? 0) > unreadAfter : !isInboxNote(message)) latest = message;
     }
-    if (!latest || (latest === root && !root.thread_name?.trim())) return null;
+    if (!latest || (latest === root && !root.thread_name?.trim())) return { latest_preview: null };
     if (latest.author.kind === "person") {
       const kept = this.previewLines.get(latest);
-      if (kept) return kept.text;
+      if (kept) return kept.line;
       const words = inboxRowPreviewWords(latest);
       const reply = latest;
       // No words of their own: the answers it carried, from the thread's questions (only then read).
-      const answered = words ? undefined : messages.flatMap((m) => (m.author.kind === "agent" ? this.questionsOf(m.id).filter((q) => q.sent_reply_id === reply.id) : []));
+      const answered = words ? undefined : messages.flatMap((m) => {
+        if (m.author.kind !== "agent") return [];
+        const carried = this.questionsOf(m.id).filter((q) => q.sent_reply_id === reply.id);
+        return isInboxPermissionSession(m.author.session) ? carried.map((q) => ({ ...q, permission: true })) : carried;
+      });
       // Only comments (no words, no answers): their words, read only then, like the Last sent view's (`personLastSent`).
-      const text = inboxRowPreview({ message: latest, words, answered, comments: () => this.sentCommentWords(reply.thread_id, reply.id) });
+      const line = inboxRowPreviewParts({ message: latest, words, answered, comments: () => this.sentCommentWords(reply.thread_id, reply.id) });
       // Kept only when it is the reply's own words: its answers are read again each time, as their lines may land after it.
-      if (words) this.previewLines.set(latest, { asks: "", text });
-      return text;
+      if (words) this.previewLines.set(latest, { asks: "", line });
+      return line;
     }
     // An agent message's questions as records with their state: the line needs only the kind, prompt and state, so
     // no wire copy of each (`questionsOf`) is made for every row of every rebuild.
@@ -3147,10 +3160,10 @@ export class InboxStore {
     const questions = this.questionRecords(latest.id).map((record) => ({ kind: record.kind, prompt: record.prompt, state: inboxQuestionState(record, closed), answer: null }));
     const asks = questions.map((q) => q.state).join(",");
     const kept = this.previewLines.get(latest);
-    if (kept && kept.asks === asks) return kept.text;
-    const text = inboxRowPreview({ message: latest, questions });
-    this.previewLines.set(latest, { asks, text });
-    return text;
+    if (kept && kept.asks === asks) return kept.line;
+    const line = inboxRowPreviewParts({ message: latest, questions });
+    this.previewLines.set(latest, { asks, line });
+    return line;
   }
 
   /** The live sessions the rows' delivery reads (the server's); null forgets them. */
@@ -3571,10 +3584,13 @@ export class InboxStore {
           wakes: message.wakes === true,
         };
         const thread = { id: threadId, subject: row.subject, thread_name: row.thread_name, project: row.project, section: row.section };
+        const permission = isInboxPermissionSession(author.session);
+        const command = permission ? inboxPermissionCommandLine(message.body, question.prompt) : null;
         if (filter.bare) {
+          // The queue index keeps a permission's command line: the browser notification shows it (notify.ts).
           candidates.push({
             seq: this.messageSeq.get(message.id) ?? 0,
-            decision: { id: `${message.id}/${question.key}`, question, message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
+            decision: { id: `${message.id}/${question.key}`, question, ...(command ? { command_preview: command } : {}), message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
           });
           continue;
         }
@@ -3599,7 +3615,8 @@ export class InboxStore {
           decision: {
             id: `${message.id}/${question.key}`,
             question,
-            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: inboxDecisionExcerpt(message.body) },
+            ...(command ? { command_preview: command } : {}),
+            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : inboxDecisionExcerpt(message.body) },
             pictures: {
               inline: images.map((image) => ({
                 attachment_id: image.id,
@@ -5229,7 +5246,7 @@ export class InboxStore {
   agentThread(threadId: string, caller: string | null = null, heldBack = false): InboxThread | null {
     const thread = this.thread(threadId);
     if (!thread) return null;
-    return {
+    return permissionThreadForReader({
       ...thread,
       messages: thread.messages.map((message) => {
         let out: InboxMessageWire = message;
@@ -5280,7 +5297,7 @@ export class InboxStore {
         }
         return out;
       }),
-    };
+    });
   }
 
   /** One message's settled ack was seen by its agent (its note delivered). No write when already seen. */
@@ -6692,7 +6709,7 @@ export class InboxStore {
    * and a question of that message (else refused). Returns the records as
    * they are now; the caller keeps the open ones.
    */
-  private planSkips(reply: InboxMessage, raw: unknown): InboxQuestionRecord[] {
+  private planSkips(reply: InboxMessage, raw: unknown, dropped?: InboxDroppedAnswer[]): InboxQuestionRecord[] {
     if (raw === undefined || raw === null) return [];
     if (!Array.isArray(raw)) throw new InboxError("validation_error", "skip: a list of question keys.", { field: "skip" });
     const out = new Map<string, InboxQuestionRecord>();
@@ -6707,7 +6724,11 @@ export class InboxStore {
       const target = this.sendMessageOf(reply, messageId as string | undefined, `${field}.message_id`);
       const key = (entry as { key: string }).key;
       const record = this.questionRecords(target.id).find((r) => r.key === key);
-      if (!record) throw new InboxError("question_not_found", `No question ${key} on message ${target.id}.`, { key, message_id: target.id });
+      // A Skip of a question the message does not have (a stale card's key) is left out, as one that closed meanwhile is.
+      if (!record) {
+        dropped?.push({ message_id: target.id, key, reason: "not_found" });
+        return;
+      }
       if (record.kind === "action") throw actionNotQuestion(field, key);
       out.set(record.id, record);
     });
@@ -6725,6 +6746,9 @@ export class InboxStore {
     /** Each entry's index in the request's `questions` (a Send's entries are planned per message). */
     indices?: readonly number[],
     options: { unsentOnly?: boolean; confirmFull?: boolean } = {},
+    /** A Send's: an answer whose question the message does not have (a stale card's key) or a newer one replaced is
+     *  noted here and left out, never a refusal of the whole Send. */
+    dropped?: InboxDroppedAnswer[],
   ): { record: InboxQuestionRecord; answer: QuestionAnswer | null | undefined }[] {
     const records = new Map(this.questionRecords(message.id).map((r) => [r.key, r]));
     const seen = new Set<string>();
@@ -6741,9 +6765,18 @@ export class InboxStore {
         throw new InboxError("validation_error", `${field}.revision: a non-negative integer is required.`, { field: `${field}.revision` });
       }
       const record = records.get(entry.key);
+      if (!record && dropped) {
+        dropped.push({ message_id: message.id, key: entry.key, reason: "not_found" });
+        return;
+      }
       if (!record) throw new InboxError("question_not_found", `No question ${entry.key} on message ${message.id}.`, { key: entry.key, message_id: message.id });
       if (record.kind === "action") throw actionNotQuestion(`${field}.key`, entry.key);
-      // A superseded question takes no pick and no Send: a pick saved on it stays, never sent.
+      // A superseded question takes no pick and no Send: a pick saved on it stays, never sent. A Send leaves it out
+      // and goes on (the owner, 2026-12-17: "a way for the system to recover itself … so that other users don't get blocked").
+      if (record.superseded_by && dropped) {
+        dropped.push({ message_id: message.id, key: entry.key, reason: "superseded" });
+        return;
+      }
       if (record.superseded_by) {
         const by = { message_id: record.superseded_by.message_id, key: record.superseded_by.key ?? null };
         throw refusalError({ code: "question_superseded", key: entry.key, superseded_by: by });
@@ -6916,21 +6949,25 @@ export class InboxStore {
       byMessage.set(target.id, [...(byMessage.get(target.id) ?? []), { entry, index }]);
     });
     const plan: { record: InboxQuestionRecord; answer: QuestionAnswer | null | undefined }[] = [];
+    // One answer whose question the message does not have (a stale card's key) or a newer one replaced never stops the rest of the Send.
+    const dropped: InboxDroppedAnswer[] = [];
     for (const [id, list] of byMessage) {
       const target = this.messages.get(id)!;
-      plan.push(...this.planAnswers(target, list.map((x) => x.entry), "send", list.map((x) => x.index)));
+      plan.push(...this.planAnswers(target, list.map((x) => x.entry), "send", list.map((x) => x.index), {}, dropped));
     }
     const feedback = typeof input.feedback === "string" ? input.feedback.trim() : "";
     // Every listed answer was on an answered permission question (planAnswers leaves those alone) and the reply
     // has no words of its own: say so, rather than "write a reply".
     if (entries.length > 0 && plan.length === 0 && words.trim() === "" && feedback === "" && (input.attachments ?? []).length === 0) {
+      // Nothing but answers left out: nothing to write, not a refusal (the window drops them and says so).
+      if (dropped.length > 0) throw new InboxError("nothing_to_send", "Nothing is left to send on this message: its answers' questions are gone or replaced.", { dropped });
       throw refusalError({ code: "question_already_sent", key: entries[0]!.key });
     }
     const carried = this.planSentAnnotations(message.thread_id, input.annotation_ids);
     const viewing = this.planViewing(message.thread_id, input.viewing, carried);
     // Skips only what the person listed ("Skip them"), and only while still open.
     const planned = new Set(plan.map((p) => p.record.id));
-    const listed = this.planSkips(message, input.skip);
+    const listed = this.planSkips(message, input.skip, dropped);
     const skips = listed.filter((r) => !planned.has(r.id) && inboxQuestionState(r, false) === "open");
     const attachments = input.attachments ?? [];
     const verdict = this.planReviewVerdict(message, input.review_verdict, carried);
@@ -6949,8 +6986,8 @@ export class InboxStore {
       // A Send meant only to skip, whose questions closed meanwhile
       // (answered, replaced, a Mark read), or only to carry action items that left the draft meanwhile
       // (taken back, sent from another window, the agent saw it done with no note): nothing to write, not a refusal.
-      if (listed.length > 0 || (Array.isArray(input.actions) && input.actions.length > 0)) {
-        throw new InboxError("nothing_to_send", "Nothing is left to send on this message.");
+      if (listed.length > 0 || dropped.length > 0 || (Array.isArray(input.actions) && input.actions.length > 0)) {
+        throw new InboxError("nothing_to_send", "Nothing is left to send on this message.", dropped.length > 0 ? { dropped } : {});
       }
       throw new InboxError("validation_error", "words: write a reply or send at least one answer.", { field: "words" });
     }
@@ -7146,7 +7183,7 @@ export class InboxStore {
     if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.agent, steps: planReply.checklist });
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
     if (byPerson && input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
-    return { reply, questions: this.questionsOf(message.id), replayed: false };
+    return { reply, questions: this.questionsOf(message.id), replayed: false, ...(dropped.length > 0 ? { dropped } : {}) };
   }
 
   /**
@@ -9810,6 +9847,8 @@ export class InboxStore {
     decision_ask?: unknown;
     /** Sent from Settings → Rows' ask box: the root carries `rows_ask`, and what the agent receives for it carries the Rows instructions. */
     rows_ask?: unknown;
+    /** "": a coordinator started with no goal (server inbox-compose.ts): the body is the Inbox's, for its agent only. Never from a request's body. */
+    own_words?: "";
     /**
      * New message's other agents (Swarm; the server resolved them as a reply's tags): one message, handed to `to` and
      * to each of these, each with its own delivery, as a reply's tags are. `to`'s own session is never one of them.
@@ -9858,7 +9897,7 @@ export class InboxStore {
       thread_id: id,
       reply_to: null,
       author: { kind: "person" },
-      subject: derivePersonThreadSubject(body, { files: (input.attachments ?? []).map((attachment) => attachment.name) }),
+      subject: input.own_words === "" ? threadName ?? "Coordinator" : derivePersonThreadSubject(body, { files: (input.attachments ?? []).map((attachment) => attachment.name) }),
       subject_question: null,
       body,
       created_at: at,
@@ -9869,6 +9908,7 @@ export class InboxStore {
       ...(input.board_request === true ? { board_request: true as const } : {}),
       ...(input.decision_ask === true ? { decision_ask: true as const } : {}),
       ...(input.rows_ask === true ? { rows_ask: true as const } : {}),
+      ...(input.own_words === "" ? { own_words: "" } : {}),
       ...newMessageTags(input.tags, input.to.session),
       ...(input.launch ? { launch: input.launch } : {}),
       ...(input.review_live ? { review_live: input.review_live } : {}),
@@ -10487,13 +10527,20 @@ export class InboxStore {
    * reply's answers from `questionsByReply`: never the rest of the chat, another thread or the Inbox's annotations.
    */
   coordinatorPersonWords(threadId: string, from: number, to: number): string[] {
+    return this.coordinatorPersonWaits(threadId, from, to).map((one) => one.id);
+  }
+
+  /** The same messages, each with when it was written and when the chat's agent first wrote after it (null: not yet), in ms. */
+  coordinatorPersonWaits(threadId: string, from: number, to: number): { id: string; at: number; answered_at: number | null }[] {
     const ids = this.threadMembers.get(threadId) ?? [];
-    const out: string[] = [];
+    const out: { id: string; at: number; answered_at: number | null }[] = [];
+    let answer: number | null = null;
     for (let i = ids.length - 1; i >= 0; i--) {
       const message = this.messages.get(ids[i]!);
       if (!message) continue;
       const t = Date.parse(message.created_at);
       if (t <= from) break;
+      if (message.author.kind === "agent" && !message.launch_note && !message.coordinator_guest && !message.taken_back_at && !isUnlistedNote(message)) answer = t;
       if (t > to || message.taken_back_at || isUnlistedNote(message)) continue;
       const answered: CoordinatorAnsweredBy[] = [];
       for (const id of this.questionsByReply.get(message.id) ?? []) {
@@ -10501,7 +10548,7 @@ export class InboxStore {
         const by = record && this.messages.get(record.message_id);
         if (record && by) answered.push({ sent_reply_id: record.sent_reply_id, answered_in_reply: record.answered_in_reply ?? null, by: by.author });
       }
-      if (!message.goal_key && isCoordinatorPersonWords(message, answered)) out.push(message.id);
+      if (!message.goal_key && isCoordinatorPersonWords(message, answered)) out.push({ id: message.id, at: t, answered_at: answer });
     }
     return out.reverse();
   }
@@ -11323,9 +11370,8 @@ export class InboxStore {
     this.write(null, { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at, kind: "initiative", id: record.id, record });
   }
 
-  /** A new initiative, named `name` (the person's; an agent makes one only through a card's `initiative_name`). */
+  /** A new initiative, named `name`: the person's, or an agent's by command (`plannotator inbox initiatives create`), recorded as that agent's. */
   createInitiative(input: { name: unknown; by: InboxAuthor }): InboxInitiative {
-    if (input.by.kind !== "person") throw new InboxError("initiative_person_only", "Only the person makes an initiative.");
     const name = this.initiativeName(input.name, null);
     return this.appendNewInitiative(name, input.by);
   }

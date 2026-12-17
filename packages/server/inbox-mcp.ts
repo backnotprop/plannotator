@@ -31,9 +31,10 @@ import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/a
 import { INBOX_RUN_TOOL_TEXT } from "@plannotator/core/inbox-run-guide";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
 import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
-import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_SCREEN_RULE } from "@plannotator/shared/inbox/connection";
+import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NAME_DESCRIPTION, INBOX_SCREEN_RULE } from "@plannotator/shared/inbox/connection";
+import { INBOX_LOOK_WORDS, readInboxLook } from "@plannotator/core/inbox-looks";
 import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
-import { inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY,inboxStopNoticeReply, INBOX_DETAILS_RULE, INBOX_GOAL_ASSUMES_RULE, INBOX_SHOWS_CLAUSE, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_PLAN_GUIDE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_SUBAGENT_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY,inboxStopNoticeReply, INBOX_DETAILS_RULE, INBOX_EARLIER_DECISION_RULE, INBOX_GOAL_ASSUMES_RULE, INBOX_SHOWS_CLAUSE, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_PLAN_GUIDE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_SUBAGENT_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { inboxSectionOf } from "@plannotator/shared/inbox/list";
 import { inboxMcpInstructions, inboxMcpTierOf, type InboxMcpClient, type InboxMcpReminder } from "./inbox-mcp-instructions";
 import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-antigravity-link";
@@ -44,6 +45,7 @@ import { MEDIA_NOT_SHOWN_MAX, mediaNotShown, mediaNotShownText, type MediaNotSho
 import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLinkPulls, type LinkNotFound } from "./inbox-links-not-found";
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
+import { questionsPointingOut, questionsPointingOutText, type QuestionPointsOut } from "./inbox-question-points-out";
 import { questionsAboutLooks, questionsWithoutPictures, questionsWithoutPicturesText, type QuestionWithoutPictures } from "./inbox-question-pictures";
 import { attachedImagesNotInBody, attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { inboxDoItText } from "@plannotator/shared/inbox/do-it";
@@ -251,7 +253,7 @@ export const SEND_BODY_DESCRIPTION = [
   INBOX_STOP_EXAMPLE,
   "",
   // The guide's "Ask only what you cannot decide alone" is in send_message's description, whose 2,048 cut has no room.
-  `${INBOX_PROACTIVE_RULE} ${INBOX_ASK_RECOGNISE_RULE}`,
+  `${INBOX_PROACTIVE_RULE} ${INBOX_ASK_RECOGNISE_RULE} ${INBOX_EARLIER_DECISION_RULE}`,
   "",
   INBOX_SHOWING_RULE,
   INBOX_PICTURES_RULE,
@@ -320,6 +322,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   store: InboxStore;
   /** Sessions whose reads change nothing in the person's Inbox (the Inbox assistant's runs): no read marks, no "saw it", nothing settled. */
   quietReaders?: () => ReadonlySet<string>;
+  /** The session is the agent of the coordinator whose chat the thread is. */
+  coordinates?: (threadId: string, session: string) => boolean;
   /** The `subagents` switch (inbox-subagents.md): a message says which subagent of its session wrote it. */
   subagentsOn?: () => boolean;
   /** The thread a session's subagent belongs to; null when its session wrote in none yet. */
@@ -420,6 +424,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    * a `steps` call answers `steps_off` with nothing written. Absent: off.
    */
   stepsOn?: () => boolean;
+  /** A coordinator follows threads here, from this computer or a linked one: send_message takes `look` (inbox-looks.ts). */
+  looksOn?: () => boolean;
   /**
    * The person's Checklist switch (config.json `inboxSteps`, on unless turned
    * off): whether the window shows checklists. Only Tidy reads it here: while
@@ -485,7 +491,7 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
    */
   chapterDiagramsOn?: () => boolean;
   /** A coordinator's own question that stands for one of its workers' (its `For:` line, inbox-coordinator-stand-in.ts). */
-  standIn?: () => Pick<CoordinatorStandIn, "check" | "link" | "forgotten"> | null;
+  standIn?: () => Pick<CoordinatorStandIn, "check" | "link" | "forgotten" | "threadContextHint"> | null;
 }
 
 
@@ -743,6 +749,9 @@ export type AgentSendInput = {
   supersedes?: string[];
   /** Its own action items of the thread the agent saw done (`<message id>/<key>`, or `<message id>`). */
   done?: string[];
+  /** send_message only: the word on the pictures it shows, and what changed (inbox-looks.ts). */
+  look?: unknown;
+  look_name?: unknown;
   answered_in_reply?: { question: string; reply?: string; quote?: string }[];
   /** send_message only: mark (`true`) or unmark (`false`) the thread in the person's Priority (inbox-mcp-priority.ts). */
   priority?: boolean;
@@ -1053,10 +1062,12 @@ export async function sendAgentMessage(
   input: AgentSendInput,
   guide?: InboxGuideRef,
   wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
+): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; pointsOut: QuestionPointsOut[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
+  const look = readInboxLook(input.look, input.look_name);
+  if (!look.ok) throw new InboxError("validation_error", `${look.field}: ${look.reason}`, { field: look.field });
   // Before anything is copied: a question that says it stands for another's must be able to. A replay was checked when it was sent.
   const replayed = !!input.idempotency_key && !!store.agentMessageByKey(project.id, input.idempotency_key);
   const into = input.reply_to ? (store.message(ownMessageId(store, input.reply_to))?.thread_id ?? null) : input.thread?.trim() ? store.threadRoutedBy(project.id, input.thread) : null;
@@ -1158,6 +1169,7 @@ export async function sendAgentMessage(
       from_project: fromProject,
       supersedes: input.supersedes ?? null,
       done: input.done ?? null,
+      ...(look.mark ? { look: look.mark } : {}),
       ...(input.answered_in_reply ? { answered_in_reply: input.answered_in_reply } : {}),
       ...(wakes ? { wakes: true } : {}),
       ...(context.alertHoldMs ? { alert_hold_ms: context.alertHoldMs } : {}),
@@ -1172,6 +1184,7 @@ export async function sendAgentMessage(
   const message = result.message;
   if (!result.replayed) context.standIn?.()?.link(message, standsFor);
   const notLinked = result.replayed ? [] : (context.standIn?.()?.forgotten(message) ?? []);
+  const contextHint = !result.replayed && context.standIn?.()?.threadContextHint(message);
   // The person's Priority, marked or unmarked as the agent said; a replay sets the same again.
   const priority = applyAgentPriority(store, message.thread_id, input.priority);
   const landed = store.project(message.project_id)!;
@@ -1229,6 +1242,8 @@ export async function sendAgentMessage(
   const withoutPictures = questionsWithoutPictures(message.body, choicesWithoutPictures.keys);
   // Questions about how something looks: the person's to pick, so never the "do it yourself" note.
   const aboutLooks = questionsAboutLooks(message.body);
+  // A question whose words point at pictures outside its block ("like these pictures"): the card is often shown alone.
+  const pointsOut = questionsPointingOut(message.body, [...choicesWithoutPictures.keys, ...withoutPictures.map((q) => q.question)]);
   const notFramed = result.replayed ? [] : prototypes.liveSites.filter((site) => site.framed === false).map((site) => site.url);
   return {
     notFramed,
@@ -1245,6 +1260,7 @@ export async function sendAgentMessage(
     choicesWithoutPictures,
     withoutPictures,
     aboutLooks,
+    pointsOut,
     superseded: superseded.length,
     actions: actions.length,
     done: markedDone.length,
@@ -1311,6 +1327,7 @@ export async function sendAgentMessage(
       ...questionsToCheckFields(toCheck),
       /** Its agents' questions that wait while it asked something without naming them (a nudge; the message was sent). */
       ...(notLinked.length > 0 ? { not_linked: notLinked.slice(0, NOT_LINKED_MAX) } : {}),
+      ...(contextHint ? { thread_context_hint: contextHint } : {}),
       ...(notLinked.length > NOT_LINKED_MAX ? { not_linked_more: notLinked.length - NOT_LINKED_MAX } : {}),
       /** The sender's questions that stand for its agents' (`For:`): the person's answer goes to that agent; `as_text`, the choices that reach it as words. */
       ...(standsFor.length > 0 ? { stands_for: standsFor.map((one) => ({ question: `${message.id}/${one.key}`, for: one.question, ...(one.as_text.length > 0 ? { as_text: one.as_text } : {}) })) } : {}),
@@ -1405,6 +1422,8 @@ export interface InboxAgentThreadRow {
    * listed anyway because an agent wrote in it after the archive.
    */
   resolved_at?: string;
+  /** The reader is the coordinator whose chat this is: its connection reads it after a compaction (`inboxSessionThreadsText`). */
+  you_coordinate?: true;
 }
 
 /**
@@ -1544,6 +1563,8 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
             ),
           // One file the person approves (inbox-attachment-approval.ts): added to attachments when missing.
           approval: z.string().optional().describe(INBOX_APPROVAL_FIELD_DESCRIPTION),
+          // Review (inbox-looks.ts): the pictures are what the person gets.
+          ...(context.looksOn?.() ? { look: z.enum(INBOX_LOOK_WORDS).optional().describe(INBOX_LOOK_DESCRIPTION), look_name: z.string().optional().describe(INBOX_LOOK_NAME_DESCRIPTION) } : {}),
           answered_in_reply: z.array(z.object({ question: z.string(), reply: z.string().optional(), quote: z.string().optional() }).strict()).optional().describe(INBOX_ANSWERED_IN_REPLY_DESCRIPTION),
           // A thread's PRs (approval "inbox-pr-binding"): added to the thread the message lands in. Always on.
           pulls: PULLS_FIELD.optional(),
@@ -1670,9 +1691,11 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           recommendedInLabelText(sent.recommendedInLabel),
           questionsToCheckText(String(sent.structured.message_id), sent.questionsToCheck),
           standsForText(sent.structured.stands_for as StandsForSent[] | undefined),
+          sent.structured.thread_context_hint ? "\n" + sent.structured.thread_context_hint : "",
           notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
           pictureChoices,
           questionsWithoutPicturesText(String(sent.structured.message_id), toPicture),
+          questionsPointingOutText(String(sent.structured.message_id), sent.replayed ? [] : sent.pointsOut),
           prototypesNotFramedText(sent.notFramed),
           // Near the top, as some agents read only the start of a result (do-it.ts). Not on a replay.
           sent.replayed || !doIt ? "" : `\n${doIt}`,
@@ -1883,7 +1906,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // One short row per thread: the window's row is the person's view (and its `ack` shows a 👍 before it settles).
         const local = threads.slice(0, limit).map((row) => {
           const steps = rowSteps(context, row.thread_id, session);
-          return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
+          return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}), ...(session && context.coordinates?.(row.thread_id, session) ? { you_coordinate: true as const } : {}) };
         });
         // The session saw these subjects (the check INBOX_REPLY_TO_CHECK asks for), unless a connection read them for it.
         if (!peek && !(session !== null && context.quietReaders?.().has(session))) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());

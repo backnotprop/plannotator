@@ -151,7 +151,7 @@ async function world(workers: number, options: { readMs?: (index: number) => num
   const card = (i: number, n = 0) => document.querySelector<HTMLElement>(`[data-co-passed-up-question="${idOf(i, n)}"]`);
   const choice = (i: number, option: number, n = 0) => card(i, n)?.querySelectorAll<HTMLInputElement>('input[data-question-control]')[option] ?? null;
   /** The first worker's agent asks to run a command. */
-  const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: ':::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
+  const prompt = () => store.sendMessage({ project_id: project.id, author: { ...agent(inboxPermissionSession('ses_w0')) }, body: '```\necho inside-the-script\ngit push origin main\n```\n\nPurpose: Publish the build\n\n:::question\nCodex wants to run a command\n\n- [ ] Allow once\n- [ ] Deny\n:::', reply_to: asked[0]!.id, permission: true }).message;
   return {
     store, asked, chat, replies, refuse, held, before, open, card, choice, prompt,
     /** A question of the first worker's that the coordinator did not bring up. */
@@ -267,13 +267,20 @@ test.skipIf(!hasDom)('a question the coordinator did not bring up is not counted
   const card = () => document.querySelector<HTMLElement>(`[data-co-passed-up^="${prompt.id}/"]`);
   await until(() => w.count() === 'Only questions, 2 open' && card()?.querySelector('[data-perm="once"]'));
   expect(w.count()).toBe('Only questions, 2 open');
+  expect(card()!.textContent).toContain('Publish the build');
+  expect(card()!.textContent).toMatch(/push/i);
+  expect(card()!.textContent).not.toContain('git push origin main');
+  expect(card()!.textContent).toContain('inside-the-script');
   // Its answers arm a moment after it appears (PermissionCard).
   await until(() => card()!.querySelector('[data-perm-armed]'));
   await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());
   await until(() => w.store.questionsOf(prompt.id)[0]!.state === 'sent' && w.count() === 'Only questions, 1 open' && card()?.dataset.coPassedUpState === 'folded');
   expect(w.store.questionsOf(prompt.id)[0]).toMatchObject({ state: 'sent', answer: { selected: ['Allow once'] } });
   expect(w.count()).toBe('Only questions, 1 open');
-  expect(card()!.textContent).toContain('Allow once');
+  expect(card()!.textContent).toMatch(/you approved/i);
+  expect(card()!.textContent).toContain('inside-the-script');
+  await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm-record] button')!.click());
+  expect(card()!.textContent).toContain('git push origin main');
 });
 
 test.skipIf(!hasDom)('a confirmed answer removes the card Send even while the worker thread is still loading', async () => {
@@ -308,26 +315,71 @@ test.skipIf(!hasDom)("a pick sent from another device folds the card here, thoug
   expect(document.querySelector('[data-co-passed-up-fold] b')?.textContent).toBe('Yes');
 });
 
-test.skipIf(!hasDom)('Skip closes a passed-up question at once, as on any card: out of the count, nothing for the Send, and Undo opens it again', async () => {
+const cardButton = (card: HTMLElement | null, words: string) => [...(card?.querySelectorAll('button') ?? [])].find((b) => b.textContent?.trim() === words);
+const typeNote = async (card: HTMLElement, words: string) => {
+  await act(async () => cardButton(card, 'Add note')!.click());
+  const field = card.querySelector<HTMLTextAreaElement>('textarea:not([data-question-other])')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, words);
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
+
+test.skipIf(!hasDom)('Skip takes a passed-up question out of the count and wakes no one; its card stays, and a note and its Send go to the agent', async () => {
   const w = await world(2, { chatAsks: false });
   await w.open();
   await until(() => w.card(0) && w.count() === 'Only questions, 2 open');
-  const skip = [...w.card(0)!.querySelectorAll('button')].find((b) => b.textContent === 'Skip')!;
+  const skip = cardButton(w.card(0), 'Skip')!;
   await act(async () => (skip.focus(), skip.click()));
   await until(() => w.state(0).state === 'sent' && w.count() === 'Only questions, 1 open');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { skipped: true }, sent_reply_id: null });
   expect(w.count()).toBe('Only questions, 1 open');
-  expect(w.card(0)).toBeNull();
-  expect((document.activeElement as HTMLElement).dataset.coPassedUpFold).toBeTruthy();
   expect(w.send()).toBeNull();
   expect(w.replies).toEqual([]);
-
-  const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
-  await act(async () => (undo.focus(), undo.click()));
-  await until(() => w.state(0).state === 'open' && w.card(0) && w.count() === 'Only questions, 2 open');
-  expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
   expect(w.card(0)!.contains(document.activeElement)).toBe(true);
-  expect(w.count()).toBe('Only questions, 2 open');
+
+  await typeNote(w.card(0)!, 'Not before the release');
+  await until(() => w.state(0).answer?.note === 'Not before the release');
+  expect(w.state(0)).toMatchObject({ state: 'picked', answer: { skipped: true } });
+  expect(w.replies).toEqual([]);
+  await until(() => w.card(0)!.querySelector<HTMLButtonElement>('[data-co-passed-up-send]')!.disabled === false);
+  await act(async () => w.card(0)!.querySelector<HTMLButtonElement>('[data-co-passed-up-send]')!.click());
+  await until(() => w.state(0).state === 'sent' && !w.card(0));
+  expect(w.replies).toHaveLength(1);
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { skipped: true, note: 'Not before the release' } });
+  expect(w.state(0).sent_reply_id).toBeTruthy();
+  expect(w.card(0)).toBeNull();
+});
+
+test.skipIf(!hasDom)("Send on a card just skipped tells its agent; the chat's own Send never carries a skip by itself", async () => {
+  const w = await world(1, { chatAsks: false });
+  await w.open();
+  await until(() => w.card(0));
+  await act(async () => cardButton(w.card(0), 'Skip')!.click());
+  await until(() => w.state(0).state === 'sent');
+  expect(w.send()).toBeNull();
+  await act(async () => w.card(0)!.querySelector<HTMLButtonElement>('[data-co-passed-up-send]')!.click());
+  await until(() => w.state(0).sent_reply_id && !w.card(0));
+  expect(w.replies).toHaveLength(1);
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { skipped: true } });
+});
+
+// The card stays at the press, so Unskip can come before the Skip's own save answered (a linked machine's round trip).
+test.skipIf(!hasDom)('Unskip opens the question again, pressed after the Skip saved or while it is still saving', async () => {
+  const w = await world(1, { chatAsks: false, picksMs: (body) => (body.skip_now === true ? 150 : 0) });
+  await w.open();
+  await until(() => w.card(0) && w.count() === 'Only questions, 1 open');
+  await act(async () => cardButton(w.card(0), 'Skip')!.click());
+  expect(w.state(0).state).toBe('open');
+  await act(async () => cardButton(w.card(0), 'Unskip')!.click());
+  await settle(400);
+  expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
+
+  await act(async () => cardButton(w.card(0), 'Skip')!.click());
+  await until(() => w.state(0).state === 'sent');
+  await act(async () => cardButton(w.card(0), 'Unskip')!.click());
+  await until(() => w.state(0).state === 'open' && w.count() === 'Only questions, 1 open');
+  expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
   await w.pick(0, 1);
   await until(() => w.state(0).state === 'picked' && w.send()?.disabled === false);
   await act(async () => w.send().click());
@@ -335,20 +387,18 @@ test.skipIf(!hasDom)('Skip closes a passed-up question at once, as on any card: 
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
 });
 
-// The card folds at the press, so Undo can come before the Skip's own save answered (a linked machine's round trip).
-test.skipIf(!hasDom)('Undo pressed while the Skip is still saving opens the question again', async () => {
-  const w = await world(1, { chatAsks: false, picksMs: (body) => (body.skip_now === true ? 150 : 0) });
+test.skipIf(!hasDom)('a question skipped before this window opened is its folded line, whose Undo opens it again', async () => {
+  const w = await world(1, { chatAsks: false });
+  const q = w.state(0);
+  w.store.savePicks(w.asked[0]!.id, [{ key: q.key, revision: q.revision, answer: { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: [], skipped: true } }], { skipNow: true });
   await w.open();
-  await until(() => w.card(0) && w.count() === 'Only questions, 1 open');
-  const skip = [...w.card(0)!.querySelectorAll('button')].find((b) => b.textContent === 'Skip')!;
-  await act(async () => (skip.focus(), skip.click()));
-  // The card folds at the press; its Undo is there before the Skip's save answered.
   await until(() => document.querySelector('[data-co-passed-up-undo]'));
-  expect(w.state(0).state).toBe('open');
+  expect(w.card(0)).toBeNull();
   const undo = document.querySelector<HTMLButtonElement>('[data-co-passed-up-undo]')!;
   await act(async () => (undo.focus(), undo.click()));
-  await settle(400);
+  await until(() => w.state(0).state === 'open' && w.card(0));
   expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
+  expect(w.card(0)!.contains(document.activeElement)).toBe(true);
 });
 
 const heldEntry = (key: string, route: string, state: string, more: Record<string, unknown> = {}) =>

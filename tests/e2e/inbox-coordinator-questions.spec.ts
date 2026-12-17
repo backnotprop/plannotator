@@ -108,10 +108,10 @@ async function start(m: Machine): Promise<void> {
 }
 
 /** An agent on Laptop writes (its `send_message`). */
-async function say(session: string, subject: string | null, body: string, reply_to?: string): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
+async function say(session: string, subject: string | null, body: string, reply_to?: string, attachments?: string[]): Promise<{ thread_id: string; message_id: string; questions?: { key: string }[] }> {
   const text = await post(`${base(laptop)}/mcp`, {
     jsonrpc: '2.0', id: 1, method: 'tools/call',
-    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}) } },
+    params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, body, ...(subject ? { subject } : {}), ...(reply_to ? { reply_to } : {}), ...(attachments ? { attachments } : {}) } },
   });
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: never } }).result.structuredContent;
 }
@@ -418,12 +418,18 @@ test("4. an agent's permission prompt is counted and a card in the chat at once,
   await prompt(w.far).locator('[data-perm="once"]').click();
   await expect.poll(() => laptop.fake.permissions().length, { timeout: 20_000 }).toBe(1);
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
-  for (const page of pages) await expect(prompt(page)).toHaveCount(0, { timeout: 15_000 });
+  // Answered, it stays in the chat as the card's own line of what happened, with nothing left to press on it.
+  for (const page of pages) {
+    const answered = pane(page, r.chat).locator('[data-co-passed-up] [data-perm-record="once"]');
+    await expect(answered).toBeVisible({ timeout: 15_000 });
+    await expect(answered).toContainText('bun run build');
+    await expect(pane(page, r.chat).locator('[data-co-passed-up] [data-perm]')).toHaveCount(0);
+  }
   expect(errors).toEqual([]);
   await w.close();
 });
 
-test('5. Skip and Undo, pressed on one device, show on every one; an Undo right behind its Skip over the link holds', async () => {
+test('5. Skip on one device counts on every one and wakes no one; its card stays there for a note and Send; an Unskip right behind its Skip over the link holds', async () => {
   const r = await round(['The changelog']);
   const [a] = r.asked as [Asked];
   const w = await fresh();
@@ -432,14 +438,18 @@ test('5. Skip and Undo, pressed on one device, show on every one; an Undo right 
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
   const skip = (page: Page) => card(page, a).getByRole('button', { name: 'Skip', exact: true });
   const undo = (page: Page) => card(page, a).locator('[data-co-passed-up-undo]');
+  const unskip = (page: Page) => card(page, a).getByRole('button', { name: 'Unskip', exact: true });
 
   await skip(w.far).click();
   await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([1, 1, 1]);
-  for (const page of pages) {
+  for (const page of [w.here, w.phone]) {
     await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
     await expect(undo(page)).toBeVisible();
   }
+  // Where it was pressed the card stays, to add a note or send it.
+  await expect(unskip(w.far)).toBeVisible();
+  await expect(card(w.far, a).getByRole('button', { name: 'Add note', exact: true })).toBeVisible();
   // It wakes no one: no reply in the agent's thread.
   const { thread } = await read<{ thread: { messages: { author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`);
   expect(thread.messages.filter((m) => m.author.kind === 'person')).toHaveLength(0);
@@ -454,11 +464,24 @@ test('5. Skip and Undo, pressed on one device, show on every one; an Undo right 
 
   const before = (await questionOf(a)).revision;
   await skip(w.far).click();
-  await undo(w.far).click();
+  await unskip(w.far).click();
   // Both landed, in order: the Skip, then its Undo.
   await expect.poll(async () => (await questionOf(a)).revision, { timeout: 15_000 }).toBeGreaterThanOrEqual(before + 2);
   expect(await questionOf(a)).toMatchObject({ state: 'open', answer: null });
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
+
+  // Skip, a note, Send: from the other computer, and it reaches the agent's thread once.
+  await skip(w.far).click();
+  await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('sent');
+  await card(w.far, a).getByRole('button', { name: 'Add note', exact: true }).click();
+  await card(w.far, a).locator('textarea').last().fill('Not before the release.');
+  await expect.poll(async () => (await questionOf(a)).state, { timeout: 10_000 }).toBe('picked');
+  await shot(w.far, '5-skip-note-studio');
+  await card(w.far, a).locator('[data-co-passed-up-send]').click();
+  const replies = async () => (await read<{ thread: { messages: { body: string; author: { kind: string } }[] } }>(laptop, `/api/inbox/threads/${a.thread}`)).thread.messages.filter((m) => m.author.kind === 'person');
+  await expect.poll(async () => (await replies()).length, { timeout: 15_000 }).toBe(1);
+  expect((await replies())[0]!.body).toContain('Skipped\nNote: Not before the release.');
+  for (const page of pages) await expect(card(page, a)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
   expect(errors).toEqual([]);
   await w.close();
 });
@@ -649,6 +672,38 @@ test('a before and after on a passed-up card opens as a pair, on the computer th
       await page.keyboard.press('Escape');
       await expect(viewer).toHaveCount(0);
     }
+  } finally {
+    await w.close();
+  }
+});
+
+test('a passed-up card brings the pictures and the page its message shows above the block, and each opens beside the chat', async () => {
+  const r = await round([]);
+  // The real case (the person, 2026-12-16): "finish it like these pictures" with every picture above the block.
+  for (const [i, name] of ['step-1', 'step-2', 'step-3'].entries()) writeFileSync(join(folder, `${name}.png`), png(960, 600, [40 + i * 60, 120, 180]));
+  writeFileSync(join(folder, 'First-message.html'), '<!doctype html><title>First message</title><h1>Click through it</h1>');
+  const above = ['The new start. [Click through it](First-message.html).', '![New message, plain again](step-1.png)', '![The card in the first message](step-2.png)', '![After answering](step-3.png)'].join('\n\n');
+  const worker = await say('ses-first-message', 'First message', `${above}\n\n${question('Is this how a coordinator should start?', 'Yes, build it like this', 'Change something first').replace('\n\n', '\n\nA yes means I finish it like these pictures.\n\n')}`, undefined, ['First-message.html']);
+  await r.verb({ verb: 'adopt', thread: worker.thread_id });
+  await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}`, why: 'You asked for the welcome in the first message.' });
+  const a: Asked = { thread: worker.thread_id, message: worker.message_id, key: worker.questions![0]!.key, prompt: '' };
+  const w = await fresh();
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.phone, laptop, r.chat), open(w.far, studio, r.chat)]);
+    for (const [page, name] of [[w.here, 'here'], [w.far, 'linked'], [w.phone, 'phone']] as const) {
+      const looks = card(page, a).locator('[data-question-look]');
+      await expect(looks).toHaveText(['Click through it', 'New message, plain again', 'The card in the first message', 'After answering'], { timeout: 20_000 });
+      await expect.poll(() => card(page, a).locator('[data-question-look-preview] img').evaluateAll((all) => all.map((img) => (img as HTMLImageElement).naturalWidth > 0))).toEqual([true, true, true]);
+      await card(page, a).scrollIntoViewIfNeeded();
+      await shot(page, `8-pictures-around-${name}`);
+      await looks.nth(2).click();
+      await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/step-2\.png/, { timeout: 15_000 });
+      await shot(page, `8-picture-open-${name}`);
+      await open(page, page === w.far ? studio : laptop, r.chat);
+      await looks.nth(0).click();
+      await expect(page.locator('[data-attachment-pane]')).toHaveAccessibleName(/First-message\.html/, { timeout: 15_000 });
+    }
+    expect(errors).toEqual([]);
   } finally {
     await w.close();
   }
