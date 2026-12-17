@@ -32,8 +32,8 @@
 .ib-decide-stamp { position: absolute; top: 40%; z-index: 5; padding: 10px 18px; border-radius: 999px; font-weight: 700; font-size: var(--ib-fs-16, 16px); pointer-events: none; box-shadow: 0 6px 20px #0006; }
 .ib-decide-stamp[data-way=yes] { left: 14px; background: var(--primary); color: var(--primary-foreground); }
 .ib-decide-stamp[data-way=later] { right: 14px; background: var(--muted); color: var(--foreground); }
-.ib-decide-went { display: flex; flex-direction: column; width: min(100% - 32px, var(--co-feed) + 8px); min-height: 0; margin: 0 auto; }
-.ib-decide-went article { overflow-y: auto; min-height: 0; padding: 14px 4px 18px; touch-action: pan-y; }
+.ib-decide-went { display: flex; flex: 1; flex-direction: column; width: min(100% - 32px, var(--co-feed) + 8px); min-height: 0; margin: 0 auto; }
+.ib-decide-went article { flex: 1; overflow-y: auto; min-height: 0; padding: 14px 4px 18px; touch-action: pan-y; }
 .ib-decide-around { margin: 0 0 14px; max-width: 78ch; }
 .ib-decide-went small { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-weight: 600; }
 .ib-decide-went h2 { margin: 6px 0 0; font-size: var(--ib-fs-18, 18px); font-weight: 600; line-height: 1.45; }
@@ -43,3 +43,6 @@
 .pn-inbox .ib-decide > header .ib-flip button[aria-pressed=true] { background: color-mix(in oklch, var(--foreground) 9%, transparent); color: var(--foreground); }
 .ib-decide > header .ib-flip span { color: var(--primary); font-variant-numeric: tabular-nums; }
 .ib-decide > header .ib-flip span[data-quiet] { color: var(--muted-foreground); }
+.ib-decide-went .ib-look-foot[data-decision-nav] { padding-inline: 4px; }
+/* The title takes focus when a card opens; no box around it. */
+.pn-inbox .ib-decide .ib-dm-card [tabindex="-1"]:focus-visible { outline: none; }
