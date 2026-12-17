@@ -109,6 +109,11 @@ export function onOwnLaterNew(listener: (id: string) => void): () => void {
   return () => void ownNew.delete(listener);
 }
 
+/** A scheduled New message became its thread while its page was open: that thread's row comes in at once, as a Send's own. */
+export function laterBecameThread(threadId: string): void {
+  for (const listener of ownNew) listener(threadId);
+}
+
 /** A Send pressed with a time picked: kept on the thread's computer instead of sent. Answers as a reply that went. */
 export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?: string; threadId?: string; machine?: string | null }, request: Record<string, unknown>, sendAt: string): Promise<InboxLaterRow> {
   if (typeof request.idempotency_key === 'string') scheduledKeys.add(request.idempotency_key);

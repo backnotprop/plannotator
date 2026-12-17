@@ -12,7 +12,8 @@ import { openComposer } from './openComposer';
 
 const DAY_MS = 86_400_000;
 
-export function LaterLine({ row }: { row: InboxLaterRow }) {
+/** `words` false: the message is drawn above it (a scheduled New message's page), so the line says only when. */
+export function LaterLine({ row, words = true }: { row: InboxLaterRow; words?: boolean }) {
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -50,7 +51,7 @@ export function LaterLine({ row }: { row: InboxLaterRow }) {
       }}
     >
       <Icon name={row.state === 'failed' ? 'warn' : 'clock'} size={13} />
-      <span className="ib-later-words" dir="auto">{row.words.trim() || (row.files.length > 0 ? `${row.files.length} file${row.files.length === 1 ? '' : 's'}` : '')}</span>
+      {words && <span className="ib-later-words" dir="auto">{row.words.trim() || (row.files.length > 0 ? `${row.files.length} file${row.files.length === 1 ? '' : 's'}` : '')}</span>}
       <span className="ib-later-when">{error ?? inboxLaterLine(row)}</span>
       {row.state !== 'sent' && row.state !== 'sending' && (
         <span className="ib-later-acts" data-lasting={lasting ? '' : undefined}>

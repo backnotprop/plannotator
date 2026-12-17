@@ -5,8 +5,8 @@
  * (`ltr_…`): no thread exists until its time, so no agent read, search, count or notification can see it. Only the
  * list model the window, the phone and a linked computer's window read carries it, never a coordinator's wake.
  */
-import { inboxLaterLine, inboxLaterWords, type InboxLater } from "@plannotator/core/inbox-later";
-import type { InboxAuthor, InboxListRow } from "@plannotator/core/inbox-types";
+import { inboxLaterLine, inboxLaterWords, type InboxLater, type InboxLaterRow } from "@plannotator/core/inbox-later";
+import type { InboxAuthor, InboxListRow, InboxUpload } from "@plannotator/core/inbox-types";
 
 const TITLE_MAX = 120;
 
@@ -58,7 +58,8 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
         waiting_on_person: false,
         // The server's own words, for an older window; this one draws `later` in the reader's zone.
         latest_preview: inboxLaterLine(record, now),
-        section: "sent",
+        // Not sent yet: the person's own unsent words, so New as a thread's Draft stands there (not bold, never "Sent").
+        section: "new",
         unread: record.state === "failed",
         answered_not_sent: false,
         waiting_since: null,
@@ -74,4 +75,15 @@ export function inboxLaterListRows(records: readonly InboxLater[], deps: InboxLa
         },
       } satisfies InboxListRow;
     });
+}
+
+/** A New message's page (GET one): its files' facts, and To as New message showed it (agent, project, model). */
+export function inboxLaterFacts(record: InboxLater, deps: InboxLaterRowsDeps, upload: (id: string) => InboxUpload | null): Pick<InboxLaterRow, "uploads" | "to"> {
+  const { author, project } = inboxLaterTarget(record.request, deps);
+  const launch = (record.request.to as Target | undefined)?.launch as { model?: unknown } | undefined;
+  const ids = Array.isArray(record.request.uploads) ? record.request.uploads.filter((id): id is string => typeof id === "string") : [];
+  return {
+    uploads: ids.flatMap((id) => upload(id) ?? []),
+    to: { host: author.kind === "agent" ? author.host : null, project: project.name, ...(typeof launch?.model === "string" ? { model: launch.model } : {}) },
+  };
 }

@@ -228,8 +228,10 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   // Titled as New message named it ("Retry budget"), else by its first words.
   await expect(laterRow(page)).toContainText('Retry budget');
   await expect(laterRow(page).locator('[data-later-row="waiting"]')).toContainText(/^Sends tomorrow 8:00\sAM$/);
+  // Not sent yet: under New, where a thread's Draft stands, never under "Sent".
+  await expect(laterRow(page).locator('[data-thread-id]').first()).toHaveAttribute('data-section', 'new');
   await page.mouse.move(1250, 990);
-  await shot(page, 'N-4-list-waiting-row');
+  await shot(page, 'N-4-v2-list-waiting-row');
   // No thread's menu on it (it is no thread yet): its page has Send now, Edit, Cancel.
   await laterRow(page).locator('[data-thread-id]').first().click({ button: 'right' });
   await expect(page.locator('[data-row-menu]')).toHaveCount(0);
@@ -239,16 +241,19 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   expect(rows.length).toBe(threadsBefore + 1);
   expect(rows.filter((row) => !String(row.thread_id).startsWith('ltr_')).some((row) => String(row.latest_preview ?? '').includes('retry budget'))).toBe(false);
 
-  // Opened: its title, the waiting line, no reply box.
+  // Opened: what will go out, as the person's message in a thread (all of it, To), the waiting line, no reply box.
   await laterRow(page).locator('[data-thread-id]').first().click();
   const pageOf = page.locator(`[data-later-thread="${record.id}"]`);
-  await expect(pageOf.locator('[data-later-line="waiting"]')).toContainText('Add a retry budget');
+  await expect(pageOf.locator('[data-later-message]')).toContainText(TASK);
+  await expect(pageOf.locator('[data-later-message] .ib-fl-in')).toContainText('harbor');
+  await expect(pageOf.locator('[data-later-to]')).toContainText('to Claude Code');
+  await expect(pageOf.locator('[data-later-line="waiting"]')).toContainText(/Sends tomorrow 8:00\sAM/);
   await expect(page.locator('.ib-rbox, .ib-pfoot')).toHaveCount(0);
   await page.mouse.move(1250, 990);
-  await shot(page, 'N-5-opened');
+  await shot(page, 'N-5-v2-opened');
   await pageOf.locator('[data-later-line="waiting"]').hover();
   await expect(pageOf.locator('[data-later-act="send_now"]')).toBeVisible();
-  await shot(page, 'N-5b-pointed');
+  await shot(page, 'N-5b-v2-pointed');
 
   // At its time: the page becomes the thread it started, the agent starts once.
   await page.mouse.move(1250, 990);
@@ -259,8 +264,10 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   await expect.poll(() => on.fake.starts().length, { timeout: 30_000 }).toBe(1);
   // Its first answer is the stand-in Claude Code's own turn (its words set at the start).
   await expect(page.locator(`section.ib-pane[data-thread-id="${sent.thread_id}"]`)).toContainText('per-event try count', { timeout: 30_000 });
+  // The thread it became is a row of the list while it is open (the person's own act, never behind "N new").
+  await expect(page.locator(`.ib-rw[data-row="${sent.thread_id}"]`)).toHaveCount(1, { timeout: 15_000 });
   await page.waitForTimeout(1_500);
-  await shot(page, 'N-6-sent-agent-answered');
+  await shot(page, 'N-6-v2-sent-agent-answered');
   await expect(laterRow(page)).toHaveCount(0);
   // Once: one person message, one start, after the next checks too.
   await page.waitForTimeout(35_000);

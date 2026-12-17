@@ -332,7 +332,7 @@ import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLa
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
 import { checkInboxReadableFile, recordInboxAttachments, sweepStaleInboxSendTemps } from "@plannotator/shared/inbox/attachments";
 import { makeInboxImageCopiesOnStore } from "./inbox-image-copies";
-import { inboxBodyForAgent, inboxDiskFullError, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
+import { inboxBodyForAgent, inboxDiskFullError, readInboxUpload, removeInboxAttachmentFiles, removeInboxUploads } from "@plannotator/shared/inbox/uploads";
 import { replyAttachments } from "./inbox-reply-files";
 import { createInboxSessionsOff, inboxOffHold } from "./inbox-sessions-off";
 import { createInboxLiveSessions, takesOver, thereInThread } from "./inbox-sessions";
@@ -430,7 +430,7 @@ import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
 import { createInboxLater } from "./inbox-later";
 import { laterPutBack } from "./inbox-later-putback";
-import { inboxLaterListRows } from "./inbox-later-rows";
+import { inboxLaterFacts, inboxLaterListRows, type InboxLaterRowsDeps } from "./inbox-later-rows";
 import { createInboxResumeSaved } from "./inbox-resume-saved";
 import { createInboxAsk } from "./inbox-ask";
 import type { InboxAskTimes } from "./inbox-ask-live";
@@ -8627,6 +8627,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullReviewedRoute = createInboxPullReviewedRoute({ reviewed: pullReviewed, serverSession, codeReviewOn: () => codeReviewOn(), headOf: (key) => pulls.find(key)?.head_sha ?? pulls.readHead(key), readBody: (req) => readBody(req), json });
   // Send later (inbox-later.ts): at its time the Send the window would have made, answered by this server itself.
   const laterListeners = new Set<() => void>();
+  const laterRowsDeps: InboxLaterRowsDeps = {
+    project: (id) => {
+      const project = store.project(store.canonicalProjectId(id));
+      return project ? { id: project.id, name: project.display_name ?? project.name } : null;
+    },
+    projectOfSession: (session) => store.listRows({ session })[0]?.project ?? null,
+  };
   const later = createInboxLater({
     dir: store.dir,
     send: async (path, body) => {
@@ -8641,6 +8648,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     threadOf: (messageId) => store.message(messageId)?.thread_id ?? null,
     putBack: (record) => laterPutBack(store, record, undefined, (id) => store.project(id)),
+    facts: (record) => inboxLaterFacts(record, laterRowsDeps, (id) => readInboxUpload(store.dir, id)),
     changed: () => {
       for (const listener of laterListeners) listener();
       // A waiting New message is a row of the list (inbox-later-rows.ts): windows and linked machines read it again, as for a snooze.
@@ -8648,14 +8656,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
     log: (line) => process.stderr.write(`${line}\n`),
   });
-  const laterListRows = () =>
-    inboxLaterListRows(later.records(), {
-      project: (id) => {
-        const project = store.project(store.canonicalProjectId(id));
-        return project ? { id: project.id, name: project.display_name ?? project.name } : null;
-      },
-      projectOfSession: (session) => store.listRows({ session })[0]?.project ?? null,
-    });
+  const laterListRows = () => inboxLaterListRows(later.records(), laterRowsDeps);
   const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });

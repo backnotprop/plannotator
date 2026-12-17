@@ -4,7 +4,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import type { InboxLater } from "@plannotator/core/inbox-later";
-import { inboxLaterListRows } from "./inbox-later-rows";
+import { inboxLaterFacts, inboxLaterListRows } from "./inbox-later-rows";
 
 const at = "2026-12-17T21:00:00.000Z";
 const record = (patch: Partial<InboxLater>): InboxLater => ({
@@ -27,6 +27,8 @@ describe("Send later's New message rows", () => {
   test("a waiting one is a row in its project, to its agent, titled by its first line, with its time", () => {
     const [row] = inboxLaterListRows([record({})], deps, new Date(at));
     expect(row).toMatchObject({ thread_id: "ltr_a1", project: { id: "prj_harbor", name: "harbor" }, subject: "Add a retry budget to the webhook worker.", author: { kind: "agent", host: "claude-code", session: null }, message_count: 0, later: { id: "ltr_a1", state: "waiting" } });
+    // Not sent yet: in New as a thread's Draft stands, never under "Sent", and nothing new to announce.
+    expect(row).toMatchObject({ section: "new", unseen: 0, unread: false, answered_not_sent: false });
     // A running agent's: that session's project.
     const [toSession] = inboxLaterListRows([record({ request: { to: { host: "codex", session: "ses-1" }, body: "Rename the flag." } })], deps, new Date(at));
     expect(toSession).toMatchObject({ project: { name: "fern-api" }, author: { host: "codex", session: "ses-1" } });
@@ -37,5 +39,11 @@ describe("Send later's New message rows", () => {
     const reply = record({ id: "ltr_c3", kind: "reply", message_id: "msg_2", thread_id: "thr_2" });
     const failed = record({ id: "ltr_d4", state: "failed", failed: { reason: "That folder is gone.", code: "folder_missing", at } });
     expect(inboxLaterListRows([sent, reply, failed], deps, new Date(at)).map((row) => [row.thread_id, row.later?.state, row.later?.failed?.reason])).toEqual([["ltr_d4", "failed", "That folder is gone."]]);
+  });
+
+  test("its page's facts: To as New message showed it and each file it carries", () => {
+    const upload = { upload_id: "upl_a1", name: "queue.png", size: 2048, kind: "image" as const, sha256: "a".repeat(64), created_at: at };
+    const facts = inboxLaterFacts(record({ request: { to: { launch: { agent: "claude-code", project_id: "prj_harbor", model: "opus" } }, body: "Look.", uploads: ["upl_a1", "upl_gone"] } }), deps, (id) => (id === "upl_a1" ? upload : null));
+    expect(facts).toEqual({ uploads: [upload], to: { host: "claude-code", project: "harbor", model: "opus" } });
   });
 });

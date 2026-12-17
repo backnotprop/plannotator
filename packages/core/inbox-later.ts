@@ -7,6 +7,7 @@
  */
 import { SCHEDULED_LATE_MS } from "./inbox-scheduled";
 import { INBOX_SNOOZE_MAX_DAYS, inboxSnoozeWhen } from "./inbox-snooze";
+import type { InboxUpload } from "./inbox-types";
 
 /** Past its time by more than this when it went (the computer slept, or the Inbox was closed): it says it was late. */
 export const INBOX_LATER_LATE_MS = SCHEDULED_LATE_MS;
@@ -48,6 +49,9 @@ export interface InboxLaterRow extends Omit<InboxLater, "request"> {
   to_label?: string;
   /** New message's thread name, when it had one. */
   thread_name?: string;
+  /** One New message read alone (its page): its files' facts, and To as New message showed it (agent, project, model). */
+  uploads?: InboxUpload[];
+  to?: { host: string | null; project: string; model?: string };
 }
 
 /** A scheduled message's id (`ltr_…`): a New message's row in the list stands under it until its time. */

@@ -36,6 +36,8 @@ export interface InboxLaterDeps {
   threadOf: (messageId: string) => string | null;
   /** Cancel and Edit with `put_back`: its words and files go back to the box as a draft (inbox-later-putback.ts). */
   putBack?: (record: InboxLater) => InboxDraft | void;
+  /** One New message read alone (its page): its files' facts and To's words. */
+  facts?: (record: InboxLater) => Pick<InboxLaterRow, "uploads" | "to">;
   /** Something changed: every window's stream says `event: later`. */
   changed?: () => void;
   log?: (line: string) => void;
@@ -177,7 +179,10 @@ export function createInboxLater(deps: InboxLaterDeps) {
         .sort((a, b) => a.send_at.localeCompare(b.send_at))
         .map(inboxLaterRow);
     },
-    get: (id: string) => inboxLaterRow(found(id)),
+    get: (id: string) => {
+      const record = found(id);
+      return { ...inboxLaterRow(record), ...(record.kind === "new" ? deps.facts?.(record) : {}) };
+    },
     /** Every record not cancelled, as kept (the list's New message rows, inbox-later-rows.ts). */
     records: (): InboxLater[] => [...records.values()],
     /** Uploads a waiting one keeps: the pending-upload sweep leaves them. */
