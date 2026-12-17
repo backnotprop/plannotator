@@ -8,7 +8,7 @@
  *
  * The only fakes are the programs launch runs, on a PATH of their own (tests/helpers/fake-claude/), with `hold` so
  * each run's turn keeps working until the spec lets it answer. Temp HOME and PLANNOTATOR_DATA_DIR, the test sandbox
- * (the start-at-login item is written under the data dir, run by nothing), PLANNOTATOR_INBOX_CONNECT=0, NO_BROWSER;
+ * (nothing is added at login), PLANNOTATOR_INBOX_CONNECT=0, NO_BROWSER;
  * the real Claude Code, the real home and the person's Inbox are never touched.
  *
  * Whole-window pictures land in PLANNOTATOR_ROUTINE_RUNNING_SHOTS, else .local/proof/routine-running (CI keeps

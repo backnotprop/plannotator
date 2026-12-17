@@ -1,4 +1,5 @@
 /** What one message's body draws from: its message, its answers and cards, its comments, and the host's handlers. */
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import type { InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -15,6 +16,9 @@ import type { QuestionLooksHostValue } from '@plannotator/ui/components/blocks/Q
 export interface MessageBodyProps {
   /** Draw only this question's card (decision mode, one question at a time); absent: the whole message. */
   onlyQuestion?: string;
+  /** With `onlyQuestion`: text already shown above the card. What it names is not listed again under "Look at". */
+  drawnAbove?: string;
+  hideQuestionStatus?: boolean;
   /** The file open beside the thread (its attachment id): a question's thing to look at that is it is marked open. */
   openFile?: string | null;
   /** A host's own way to open a question's things to look at (Decision mode's viewer); absent: the thread's. */
@@ -47,7 +51,8 @@ export interface MessageBodyProps {
    * A link in the body to one of this message's attachments was followed. `start`: an HTML page's query and
    * fragment from the link (`mock.html?variant=2` → `?variant=2`), which the page opens with.
    */
-  onOpenAttachment: (attachment: InboxAttachment, start?: string) => void;
+  /** `view`: the person's choice of view does not apply, the file opens in this one. */
+  onOpenAttachment: (attachment: InboxAttachment, start?: string, view?: 'full') => void;
   /**
    * A file this agent message names (approval "inbox-file-refs-open-viewer": a link that is not attached, a code span
    * that is a path, a bare path, a picture that did not load) opens beside the thread. Absent: as before.
@@ -65,7 +70,14 @@ export interface MessageBodyProps {
    * question's pictures itself (decision mode: inside its modal dialog). Absent: the body draws it over the page
    * (choicePictures.tsx). With `onImage` (the tour's own viewer) neither: it opens like any image of the body.
    */
-  onOpenOptionSet?: (key: string, choice: number) => void;
+  onOpenOptionSet?: (key: string, choice: number, card?: QuestionPictureSet) => void;
+  /**
+   * An ordinary thread's picture choice zoom: its captured file opens in the thread's file viewer over that question's
+   * choices, on the choice zoomed (`choice`, its place: a picture two choices share opens as the one zoomed). A card of
+   * before and after pairs, or a picture not captured yet, still opens the lightbox. Absent (a coordinator's chat, a
+   * worker's tab): the lightbox.
+   */
+  onOpenChoiceFile?: (key: string, image: InboxInlineImage, choice: number) => void;
   /**
    * An image the body shows whose file the store has not captured yet (no `inline_images` record) was opened: the
    * host shows it (decision mode: its own viewer, inside its modal dialog, so the picture is never behind it).
@@ -78,8 +90,8 @@ export interface MessageBodyProps {
   answers: ReadonlyMap<string, QuestionAnswer>;
   onPick: (key: string, answer: QuestionAnswer | null) => void;
   footerFor: (key: string) => string | null;
-  /** Undo on a skipped card's foot: the question opens again. Absent: no Undo (a message that takes no answers). */
-  onReopenSkip?: (key: string) => void;
+  /** A question its Skip closed keeps its card usable until its agent is told (`onPick` opens it again). Absent: it locks. */
+  skipStays?: boolean;
   /** A superseded question's card in place of its answer card (the question's key and number), or undefined to keep it. */
   renderReplacedCard?: (key: string, number: number) => React.ReactNode | undefined;
   /** The "Replaces …" line under a question's prompt, or null. */

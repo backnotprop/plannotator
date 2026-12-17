@@ -104,6 +104,8 @@ describe('every job', () => {
         } else if (kind === 'no-pr') {
           // No PR trigger, or a job whose `if` names only events that are not a PR.
           if (wf.on.pull_request !== undefined) expect(cond, id).toMatch(/^\$\{\{ github\.event_name == '(schedule|workflow_dispatch)'( \|\| github\.event_name == '(schedule|workflow_dispatch)')* \}\}$/);
+        } else if (kind === 'fork') {
+          expect(cond, id).toBe('github.event.pull_request.head.repo.fork == true');
         } else if (kind === 'tag') {
           expect(cond, id).toContain("startsWith(github.ref, 'refs/tags/v')");
         }
@@ -440,14 +442,14 @@ describe('the phone contract (apps/mobile/contract)', () => {
     }
   });
 
-  test('the contract check runs only in mobile-contract.yml, on ubuntu, for the contract and its scripts', () => {
+  test('the contract check runs only in mobile-contract.yml, on ubuntu, never on a PR', () => {
     const runners = (script: string) => files.flatMap((file) =>
       Object.entries(workflow(file).jobs).flatMap(([id, job]) => ((job.steps ?? []).some((s) => s.run?.includes(script)) ? [`${file} ${id}`] : [])),
     );
     expect(runners('scripts/mobile/check.ts')).toEqual(['mobile-contract.yml contract']);
     const wf = workflow('mobile-contract.yml') as Workflow & { on: Record<string, { paths?: string[]; branches?: string[] } | null> };
     expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04']);
-    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'packages/core/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
+    expect(wf.on.pull_request).toBeUndefined();
   });
 
   test('an Inbox pull request starts no mobile job', () => {

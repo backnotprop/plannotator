@@ -471,6 +471,26 @@ export function ClipText({ className, text }: { className: string; text: string 
   );
 }
 
+/** Keep the count next to the command, even when the folder and effects have to give way. */
+export function PreviewLine({ row, text, phone = false }: { row: InboxListRow; text: string; phone?: boolean }) {
+  const end = text === row.latest_preview && row.latest_command;
+  if (!end) return phone ? <span className="ib-pv" dir="auto">{text}</span> : <ClipText className="ib-pv" text={text} />;
+  const rest = text.slice(end);
+  const count = /^ · \+\d+ lines?\b/.exec(rest)?.[0] ?? '';
+  const line = (
+    <span className="ib-pv ib-pv-command" dir="ltr">
+      <code className="ib-mono">{text.slice(0, end)}</code>
+      {count && <span>{count}</span>}
+      <span>{rest.slice(count.length)}</span>
+    </span>
+  );
+  return phone ? line : <RowTip content={text} when={commandCut}>{line}</RowTip>;
+}
+
+function commandCut(trigger: Element): boolean {
+  return trigger.scrollWidth > trigger.clientWidth || Array.from(trigger.children).some((part) => part.scrollWidth > part.clientWidth);
+}
+
 /** The row the pointer is on now (`RowWithAction`), known by its state's setter: at most one row holds actions for the pointer. */
 let pointedRow: Dispatch<SetStateAction<number>> | null = null;
 /** What draws a row's actions (`RowWithAction`'s one state): the pointer on it, focus in it, a menu the pointer opened. */

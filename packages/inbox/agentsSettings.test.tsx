@@ -698,7 +698,7 @@ test.skipIf(!hasDom)('the Inbox tool off says what it means; beside a connected 
 /** The window's last usage read heard these answers (usageReads.ts); later asks are recorded in `asked`. */
 async function heard(answers: { account?: unknown; usage?: unknown }, asked: string[]) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const body = String(input).endsWith('/opencode/usage') ? { usage: answers.usage ?? { state: 'missing' } } : { account: answers.account ?? { state: 'missing' } };
+    const body = String(input).endsWith('/opencode/usage') ? { usage: answers.usage ?? { state: 'missing' } } : { state: 'accounts', accounts: [{ number: 1, name: 'Main', account: answers.account ?? { state: 'missing' } }] };
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   await readUsage();
@@ -725,7 +725,7 @@ test.skipIf(!hasDom)("Codex's group shows the window's last read, never one of i
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(rows(group(el, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'Not signed in', sw: null, sub: 'Run codex login in Terminal to sign in.' });
   expect(group(el, 'codex').querySelector('[data-codex-account] code')?.textContent).toBe('codex login');
-  expect(asked.filter((url) => url.includes('/codex/account') || url.includes('/opencode/usage'))).toEqual([]);
+  expect(asked.filter((url) => url.includes('/accounts/codex') || url.includes('/opencode/usage'))).toEqual([]);
 });
 
 test.skipIf(!hasDom)("OpenCode's group shows the window's last read, never one of its own: OpenCode Go's windows used; no row without a Console login", async () => {
@@ -739,7 +739,7 @@ test.skipIf(!hasDom)("OpenCode's group shows the window's last read, never one o
   expect(el.querySelectorAll('[data-opencode-usage]')).toHaveLength(1);
   await act(async () => heard({ usage: { state: 'signed_out' } }, asked));
   expect(el.querySelector('[data-opencode-usage]')).toBeNull();
-  expect(asked.filter((url) => url.includes('/codex/account') || url.includes('/opencode/usage'))).toEqual([]);
+  expect(asked.filter((url) => url.includes('/accounts/codex') || url.includes('/opencode/usage'))).toEqual([]);
 });
 
 test.skipIf(!hasDom)('Pi and Oh My Pi share one switch: both rows say so when both are shown, neither when Pi is alone; a pinned OMP says why it is off', () => {

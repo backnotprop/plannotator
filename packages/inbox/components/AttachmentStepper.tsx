@@ -5,6 +5,7 @@ import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { attachmentImageUrl, readableVersion } from '../attachments';
 import { drawnImageUrl, GALLERY_IMAGE_WIDTH } from '../images';
 import { Icon } from '../icons';
+import type { OptionSetChoice } from '../optionSets';
 import type { AttachmentStep } from '../stepping';
 import { changedLine } from './AttachmentTiles';
 import { FileName } from './FileName';
@@ -19,6 +20,8 @@ export interface AttachmentStepperProps {
   pending?: boolean;
   /** The opener when the tab or a narrow header puts Files in More. */
   menuTrigger?: RefObject<HTMLButtonElement | null>;
+  /** A question's picture choices the steps are: each is named by its choice. */
+  choices?: readonly OptionSetChoice[];
   steps: readonly AttachmentStep[];
   /** The open file's place in `steps`. */
   index: number;
@@ -217,9 +220,15 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
     props.onMenuOpenChange(false);
   };
 
-  const prevLabel = prev ? `Previous file: ${prev.attachment.name}` : 'Previous file';
-  const nextLabel = next ? `Next file: ${next.attachment.name}` : 'Next file';
-  const label = `${index + 1} of ${total}, ${current.attachment.name}. Show every file in this thread`;
+  const choice = props.choices?.[index];
+  const nameAt = (i: number) => {
+    const option = props.choices?.[i];
+    return option ? (option.lettered ? option.label : `${option.letter} · ${option.label}`) : steps[i]!.attachment.name;
+  };
+  const noun = choice ? 'option' : 'file';
+  const prevLabel = prev ? `Previous ${noun}: ${nameAt(index - 1)}` : `Previous ${noun}`;
+  const nextLabel = next ? `Next ${noun}: ${nameAt(index + 1)}` : `Next ${noun}`;
+  const label = `${index + 1} of ${total}, ${nameAt(index)}. Show every file in this thread`;
   const onLabelKey = (event: React.KeyboardEvent<HTMLButtonElement>) => {
     if (event.key === 'ArrowDown' && !menuOpen) {
       event.preventDefault();
@@ -233,7 +242,7 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
       id={peekId}
       steps={listed.steps}
       index={listed.index}
-      within={{ steps, index, noun: 'file' }}
+      within={{ steps, index, noun }}
       phone={false}
       annotationCounts={props.annotationCounts}
       onClose={close}
@@ -256,9 +265,9 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
   );
 
   return (
-    <nav inert={props.pending || undefined} className="ib-stepper" aria-label="Files in this thread" data-attachment-stepper="">
+    <nav inert={props.pending || undefined} className="ib-stepper" aria-label={choice ? 'Picture options' : 'Files in this thread'} data-attachment-stepper="">
       <span className="ib-stepbox">
-        <StepTip text={prev ? prevLabel : 'This is the first file'} action="previous">
+        <StepTip text={prev ? prevLabel : `This is the first ${noun}`} action="previous">
           <button type="button" className="ib-stepbtn" aria-label={prevLabel} aria-disabled={prev ? undefined : 'true'} onClick={() => props.onStep(-1, 'button')} data-step-prev="">
             <Icon name="chevL" size={15} />
           </button>
@@ -283,7 +292,7 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
             <>
               <span className="ib-stepn" aria-hidden="true">·</span>
               <span className="ib-stepnm" data-step-name="">
-                <FileName name={current.attachment.name} />
+                {choice ? nameAt(index) : <FileName name={current.attachment.name} />}
               </span>
             </>
           )}
@@ -291,7 +300,7 @@ export function AttachmentStepper(props: AttachmentStepperProps) {
             <Icon name="chevD" size={13} />
           </span>
         </button>
-        <StepTip text={next ? nextLabel : 'This is the last file'} action="next">
+        <StepTip text={next ? nextLabel : `This is the last ${noun}`} action="next">
           <button type="button" className="ib-stepbtn" aria-label={nextLabel} aria-disabled={next ? undefined : 'true'} onClick={() => props.onStep(1, 'button')} data-step-next="">
             <Icon name="chevR" size={15} />
           </button>

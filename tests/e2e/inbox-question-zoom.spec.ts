@@ -1,10 +1,10 @@
 /**
- * The zoom on a question's picture in an ordinary thread (packages/inbox/choicePictures.tsx), against the compiled
- * binary, on a computer and a phone, in Chromium and WebKit: the lightbox over the whole window, through this question's
- * options only (never the message's other pictures or another question's), each named by its option; arrow keys,
- * buttons and a swipe step, and stop at the ends; Escape gives focus back to the zoom pressed and nothing scrolled; the
- * address never changes and nothing is picked. The coordinator's chat, a passed-up card, an agent's tab and a linked
- * computer's window: inbox-coordinator-questions.spec.ts. Decide: inbox-decision-mode.spec.ts.
+ * The zoom on a question's picture in an ordinary thread, against the compiled binary, on a computer and a phone, in
+ * Chromium and WebKit: as in v0.29.37 it opens the thread's file viewer over that question's options only (never the
+ * message's other pictures or another question's), named by its option, with the comment box and pen; arrow keys step
+ * and stop at the ends; Escape closes it and nothing is picked. The lightbox is the coordinator's chat's, a passed-up
+ * card's, an agent's tab's and a linked computer's window: inbox-coordinator-questions.spec.ts. Decide:
+ * inbox-decision-mode.spec.ts.
  *
  * Build the binary first (see inbox.spec.ts).
  */
@@ -15,7 +15,7 @@ import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
-import { finger, png } from './phone-touch';
+import { png } from './phone-touch';
 
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(resolve(__dirname, '../..'), '.local/plannotator'));
 
@@ -61,8 +61,8 @@ test.afterAll(async () => {
   await removeInboxScratch();
 });
 
-const viewer = (page: Page) => page.locator('[data-image-lightbox]');
-const label = (page: Page) => viewer(page).locator('[data-lightbox-pill]');
+const pane = (page: Page) => page.locator('[data-attachment-pane]');
+const caption = (page: Page) => page.locator('[data-option-caption]');
 
 for (const one of [
   { name: 'a computer, Chromium', browser: 'chromium' as const, phone: false, context: { viewport: { width: 1900, height: 1000 } } },
@@ -70,7 +70,7 @@ for (const one of [
   { name: 'a Pixel 7, Chromium', browser: 'chromium' as const, phone: true, context: devices['Pixel 7'] },
   { name: 'an iPhone 15, WebKit', browser: 'webkit' as const, phone: true, context: devices['iPhone 15'] },
 ])
-  test(`${one.name}: the zoom on an option opens the lightbox over this question's options, and closes to the same spot`, async () => {
+  test(`${one.name}: the zoom on an option opens the file viewer over this question's options, with the comment box and pen`, async () => {
     const browser = await (one.browser === 'webkit' ? webkit.launch({ args: [] }) : chromium.launch());
     try {
       const { defaultBrowserType: _, ...context } = one.context as (typeof devices)[string];
@@ -81,47 +81,35 @@ for (const one of [
       const zoom = page.getByRole('button', { name: 'Zoom: Two', exact: true });
       await zoom.scrollIntoViewIfNeeded();
       await page.waitForTimeout(500);
-      const address = page.url();
-      const spot = await zoom.boundingBox();
-      const press = () => (one.phone ? zoom.tap() : zoom.click());
 
-      await press();
-      await expect(label(page)).toHaveAccessibleName(/^2 of 3, B · Quiet hover menu/);
-      expect(await viewer(page).boundingBox()).toEqual({ x: 0, y: 0, ...page.viewportSize()! });
-      await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
+      await (one.phone ? zoom.tap() : zoom.click());
+      await expect(pane(page)).toHaveAttribute('data-full-view', '');
+      await expect(caption(page)).toHaveAttribute('data-option-caption', 'B');
+      await expect(caption(page)).toContainText('Quiet hover menu');
+      await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
+      // The comment box and its pen, on the picture.
+      await expect(pane(page).locator('[data-fcomp]').first()).toBeVisible();
+      await expect(pane(page).locator('[data-fcomp-mode]').first()).toBeVisible();
+      expect(page.url()).toContain('set=');
 
-      await page.keyboard.press('ArrowRight');
-      await expect(label(page)).toHaveAccessibleName(/^3 of 3, C · Copy icon/);
-      // The end: the next question's pictures never follow.
-      await page.keyboard.press('ArrowRight');
-      await expect(label(page)).toHaveAccessibleName(/^3 of 3, C · Copy icon/);
-      await viewer(page).locator('[data-lightbox-prev]').click();
-      await viewer(page).locator('[data-lightbox-prev]').click();
-      await expect(label(page)).toHaveAccessibleName(/^1 of 3, A · Gmail-style menu/);
-      // The start: not the picture in the text above it.
-      await page.keyboard.press('ArrowLeft');
-      await expect(label(page)).toHaveAccessibleName(/^1 of 3, A · Gmail-style menu/);
-
-      await page.keyboard.press('Escape');
-      await expect(viewer(page)).toHaveCount(0);
-      await expect(zoom).toBeFocused();
-      expect(await zoom.boundingBox()).toEqual(spot);
-      expect(page.url()).toBe(address);
-      await expect(page.locator('input[data-question-control]:checked')).toHaveCount(0);
-
-      if (one.phone) {
-        await press();
-        const touch = await finger(page, one.browser);
-        const area = (await viewer(page).locator('[data-lightbox-swipe]').boundingBox())!;
-        await touch.down(area.x + area.width * 0.75, area.y + area.height * 0.4, -area.width * 0.5, 0);
-        await touch.up();
-        await expect(label(page)).toHaveAccessibleName(/^3 of 3, C · Copy icon/);
-        await page.waitForTimeout(400);
-        await touch.down(area.x + area.width / 2, area.y + area.height * 0.3, 0, area.height * 0.45);
-        await touch.up();
-        await expect(viewer(page)).toHaveCount(0);
-        expect(page.url()).toBe(address);
+      if (!one.phone) {
+        await page.keyboard.press('ArrowRight');
+        await expect(caption(page)).toHaveAttribute('data-option-caption', 'C');
+        // The end: the next question's pictures never follow.
+        await page.keyboard.press('ArrowRight');
+        await page.waitForTimeout(300);
+        await expect(caption(page)).toHaveAttribute('data-option-caption', 'C');
+        await page.keyboard.press('ArrowLeft');
+        await page.keyboard.press('ArrowLeft');
+        await expect(caption(page)).toHaveAttribute('data-option-caption', 'A');
+        // The start: not the picture in the text above it.
+        await page.keyboard.press('ArrowLeft');
+        await page.waitForTimeout(300);
+        await expect(caption(page)).toHaveAttribute('data-option-caption', 'A');
+        await page.keyboard.press('Escape');
+        await expect(pane(page)).toHaveCount(0);
       }
+      await expect(page.locator('input[data-question-control]:checked')).toHaveCount(0);
       expect(errors).toEqual([]);
     } finally {
       await browser.close().catch(() => {});

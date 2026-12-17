@@ -143,7 +143,7 @@ async function replyIn(pane: Locator, words: string) {
   await pane.locator('.ib-pfoot').getByRole('button', { name: 'Send', exact: true }).click();
 }
 
-test('the coordinator chat aligns messages in one column with progress at the foot', async ({ browser }) => {
+test('the coordinator chat is a message feed: the person on the right, the coordinator on the left, nothing folded, and its work at the foot', async ({ browser }) => {
   test.setTimeout(240_000);
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-coordinator-feed-');
@@ -200,12 +200,13 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   const first = fake.wakes()[0]!;
   const session = first.sessionId;
   const chatPane = page.locator('section.ib-pane[data-co-chat]').first();
-  await expect(chatPane.locator('article[data-author="agent"]').first()).toBeVisible({ timeout: 30_000 });
+  // Not its first message, the card: the Inbox draws that one (inbox-coordinator-first-message.spec.ts).
+  await expect(chatPane.locator('article[data-author="agent"]:not([data-co-first])').first()).toBeVisible({ timeout: 30_000 });
   // Its chat opens in place and says itself that the agent starts: no "Starting …" toast over its reply box.
   await expect(page.getByText(/^Starting Claude Code/)).toHaveCount(0);
   const chat = (await chatPane.getAttribute('data-thread-id'))!;
   const as = (args: Record<string, unknown>) => mcp({ reply_to: first.id, agent_session: session, agent_host: 'claude-code', ...args });
-  const settle = async (n: number) => expect(chatPane.locator('article.ib-message')).toHaveCount(n, { timeout: 30_000 });
+  const settle = async (n: number) => expect(chatPane.locator('article.ib-message:not([data-co-first])')).toHaveCount(n, { timeout: 30_000 });
 
   const initial = await geometry(chatPane);
   expect(initial.edges).toHaveLength(1);
@@ -296,31 +297,26 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   expect(shape.runsInMessages, 'the run line is never inside a message').toBe(0);
   expect(shape.footWorking).toBe(true);
   await expect(pane.locator('[data-co-head] [data-co-working]')).toBeVisible();
-  await expect(pane.locator('article[data-author="agent"]').first()).toHaveAccessibleName(/Release desk/);
+  await expect(pane.locator('article[data-author="agent"]:not([data-co-first])').first()).toHaveAccessibleName(/Release desk/);
   await expect(pane.locator('article[data-author="person"]').first()).toHaveAccessibleName('You');
   expect(shape.footAfterEveryMessage && shape.aboveReply, 'progress sits between the feed and Reply').toBe(true);
   expect(await geometry(pane)).toEqual(initial);
   await expect(pane.locator('[data-co-run-foot] .ib-co-face')).toHaveCount(0);
-  const firstAnswer = pane.locator('article[data-co-reply]').first();
-  await expect(firstAnswer.locator('.ib-co-byline bdi')).toHaveText('Release desk');
-  await expect(firstAnswer.locator('[data-full-when]')).toHaveCount(1);
-  await expect(firstAnswer.locator('.ib-co-byline [data-full-when]')).toBeVisible();
-  await expect(grouped.locator('.ib-co-byline')).toHaveCount(0);
-  expect(shape.person).toEqual(shape.agent);
-  // Undelivered starts under the message, with Take back.
+  await expect(pane.locator('article[data-author="agent"] .ib-fl-nm:visible')).toHaveCount(0);
+  // The person's bubble starts well right of the coordinator's, and ends past it (its own time and buttons have that room).
+  expect(shape.person!.left).toBeGreaterThan(shape.agent!.left + 120);
+  expect(shape.person!.right).toBeGreaterThan(shape.agent!.right + 60);
+  // Its waiting reply says so under the bubble, with Take back.
   const waiting = pane.locator('article[data-author="person"]').last();
   await expect(waiting.getByText(/Undelivered/)).toBeVisible();
   await expect(waiting.getByRole('button', { name: 'Take back' })).toBeVisible();
-  expect((await waiting.locator('.ib-delivered').boundingBox())!.x).toBe(shape.agent!.left);
-  // The speaker and time remain visible. The actions use that same row on hover.
+  // No header on the bubble, yet Reply and More are there on hover.
   const mine = pane.locator('article[data-author="person"]').first();
-  await expect(mine.locator('.ib-fl-nm')).toBeVisible();
-  await expect(mine.locator('.ib-fl-nm')).toHaveText('You');
-  await expect(mine.locator('[data-full-when]')).toBeVisible();
+  await expect(mine.locator('.ib-fl-nm')).toBeHidden();
   await page.mouse.move(1, 1);
-  await expect(mine.locator('[data-message-reply]')).toHaveCSS('opacity', '0');
+  await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '0');
   await mine.locator('.ib-body').hover();
-  await expect(mine.locator('[data-message-reply]')).toHaveCSS('opacity', '1');
+  await expect(mine.locator('.ib-fline')).toHaveCSS('opacity', '1');
   await expect(mine.locator('[data-message-reply]')).toBeVisible();
   await expect(mine.locator('[data-message-more]')).toBeVisible();
 
@@ -392,13 +388,11 @@ test('the coordinator chat aligns messages in one column with progress at the fo
   expect(onPhone.folded).toBe(0);
   expect(onPhone.runsInMessages).toBe(0);
   expect(onPhone.footAfterEveryMessage && onPhone.aboveReply).toBe(true);
-  expect(onPhone.person).toEqual(onPhone.agent);
-  // On a phone only the actions wait for a tap.
-  const phoneMine = phonePane.locator('article[data-author="person"]').filter({ hasText: 'Wait for the signing fix, then ship.' });
-  await expect(phoneMine.locator('.ib-fl-nm')).toBeVisible();
-  await expect(phoneMine.locator('[data-full-when]')).toBeVisible();
+  expect(onPhone.person!.left).toBeGreaterThan(onPhone.agent!.left + 40);
+  // On a phone a tap on the bubble shows its time and More.
+  const phoneMine = phonePane.locator('article[data-author="person"]').first();
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();
-  await phoneMine.getByText('Wait for the signing fix, then ship.', { exact: true }).tap({ timeout: 10_000 });
+  await phoneMine.locator('.ib-body').tap();
   await expect(phoneMine.locator('[data-message-more]')).toBeVisible();
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await expect(phoneMine.locator('[data-message-more]')).toBeHidden();

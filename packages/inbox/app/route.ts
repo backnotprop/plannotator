@@ -113,7 +113,7 @@ export interface Route {
    * "inbox-file-refs-open-viewer"). `ref=` its path as written, `in=` the message, `line=` / `to=` its lines. Never with `file`.
    * `skill`: `ref=` names a skill the person's message used, whose SKILL.md is shown (SkillFilePane).
    */
-  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; from?: 'root'; skill?: true } | null;
+  ref?: { path: string; messageId: string; line?: number; lineEnd?: number; from?: 'root'; skill?: true; full?: true } | null;
   /** The message whose guided review is open over the window (`#thread=…&guide=msg_…`). */
   guide?: string | null;
   /**
@@ -129,7 +129,7 @@ export interface Route {
   /** The Artifacts view on its links (`#thread=…&artifacts&links`). Means nothing without `artifacts`. */
   links?: boolean;
   /**
-   * A message to land on (`#thread=…&msg=msg_…`, a search result): the thread
+   * A message to land on (`#thread=…&msg=msg_…`, or `#msg=msg_…` to look up the thread). The thread
    * opens there, the message unfolded, centred, focused and ringed. Dropped
    * from the hash once landed, so a reload does not jump again.
    */
@@ -255,11 +255,11 @@ export function routeOf(fullHash: string): Route {
     agent: fromReviews ? null : params.get('agent'),
     tag: fromReviews ? null : params.get('tag'),
     thread,
-    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(params.get('from') === 'root' ? { from: 'root' as const } : {}), ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}) } : null,
+    ref: thread && !fileId && params.get('ref') && params.get('in') ? { path: params.get('ref')!, messageId: params.get('in')!, ...(params.get('from') === 'root' ? { from: 'root' as const } : {}), ...(Number(params.get('line')) > 0 ? { line: Number(params.get('line')) } : {}), ...(Number(params.get('to')) > 0 ? { lineEnd: Number(params.get('to')) } : {}), ...(params.has('skill') ? { skill: true as const } : {}), ...(params.get('view') === 'full' ? { full: true as const } : {}) } : null,
     file: fileId ? { id: fileId, version: params.get('v') === 'sent' ? 'sent' : 'current', focus: params.get('at'), linked: params.get('linked'), view: parseFileView(params.get('view')), set: params.get('set') } : null,
     guide: thread ? params.get('guide') : null,
     guideAt: thread && params.get('guide') ? reviewAtOf(params) : null,
-    msg: thread ? params.get('msg') : null,
+    msg: params.get('msg') || null,
     artifacts: thread ? params.has('artifacts') : false,
     links: thread ? params.has('artifacts') && params.has('links') : false,
     card: thread ? params.get('card') : null,

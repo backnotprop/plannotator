@@ -23,17 +23,18 @@ type WindowOnlyReason = "person" | "n/a" | "not yet";
 /** Window writes the forward does not carry (so DOOR_WRITES does not list them), as its keys would name them. */
 const LOCAL_WINDOW_WRITES: readonly string[] = ["POST projects/:id/name", "POST projects/:id/combine", "POST projects/:id/delete", "POST projects/:id/picture"];
 
+/** Writes made by a command with its own handler, not a row of the table. */
+const OWN_COMMANDS: Readonly<Record<string, string>> = {
+  // inbox-approvals-command.ts
+  "POST messages/:id/approval": "inbox approvals link | add | out",
+};
+
 const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
-  "POST projects/:id/picture": "not yet",
   "POST threads/:id/seen": "n/a",
   "POST grid/seen": "n/a",
   "POST grid/hidden": "not yet",
   "POST pins": "not yet",
-  "POST agent-faces": "not yet",
-  "POST initiatives/:id": "not yet",
-  "POST projects/:id/tags": "not yet",
   "POST tag-colours": "not yet",
-  "POST cards/(crd_[^/]+)": "not yet",
   "POST cards/move": "not yet",
   "POST cards/seen": "n/a",
   "POST cards/dropped/seen": "n/a",
@@ -45,9 +46,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST ships/stop": "not yet",
   "POST ships/newer": "not yet",
   "POST pulls/looked": "n/a",
-  "POST open-in/file/attach": "not yet",
-  "POST threads/:id/pulls": "not yet",
-  "POST artifact-pins": "not yet",
   "POST threads/:id/canvas": "not yet",
   "POST threads/:id/canvas/undo": "not yet",
   "POST threads/:id/canvas/files": "not yet",
@@ -59,18 +57,15 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/reopen": "not yet",
   "POST messages/:id/reply": "not yet",
   "POST messages/:id/action": "not yet",
-  "POST messages/:id/to": "not yet",
   "POST messages/:id/ack": "not yet",
   "POST messages/:id/look": "not yet",
+  "POST messages/:id/look-seen": "n/a",
   "POST looks": "not yet",
   "POST messages/:id/send-now": "not yet",
   "POST messages/:id/take-back": "not yet",
   "POST messages/:id/resume": "not yet",
   "POST messages/:id/reask": "not yet",
   "POST messages/:id/handoff/undo": "not yet",
-  "POST cloud-moves/:id/move": "not yet",
-  "POST cloud-moves/:id/move-cancel": "not yet",
-  "POST cloud-moves/:id/bring-back": "not yet",
   "POST messages/:id/actions/(a-[0-9a-f]{8}(?:-\\d{1,3})?)": "person",
   "POST messages/:id/run": "person",
   "POST messages/:id/secret": "person",
@@ -84,20 +79,14 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/guide/viewed": "n/a",
   "POST messages/:id/annotations": "not yet",
   "POST threads/:id/message": "not yet",
-  "POST messages": "not yet",
   "POST uploads/reuse": "n/a",
   "POST uploads": "n/a",
   "POST markups": "n/a",
-  "POST tidy": "not yet",
-  "POST combine": "not yet",
-  "POST combine/(cmb_[^/]+)/cancel": "not yet",
-  "POST combine/(cmb_[^/]+)/undo": "not yet",
   "POST combine/hold": "not yet",
-  "POST launch/:id/stop": "not yet",
-  "POST launch/:id/retry": "not yet",
-  "POST launch/:id/trust": "not yet",
-  "POST launch/:id/delete": "not yet",
-  "POST threads/:id/subagents/stop": "not yet",
+  // Trust folder: the machine's owner only, after its warning (inbox-launch.md, "Trusting a folder").
+  "POST launch/:id/trust": "person",
+  // Opens Terminal on that computer at the person's press.
+  "POST launch/:id/open": "person",
   "POST rex/show": "n/a",
   "POST threads/:id/ask": "not yet",
   "POST threads/:id/ask/seen": "n/a",
@@ -122,9 +111,7 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/on": "not yet",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/off": "not yet",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/run": "not yet",
-  "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/stop": "not yet",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/delete": "not yet",
-  "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/restore": "not yet",
   "POST scheduled/(sch_[A-Za-z0-9_-]{1,80})/seen": "n/a",
   "POST super": "not yet",
   "POST super/try": "not yet",
@@ -144,6 +131,7 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "not yet",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/hide": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "not yet",
   "POST spaces": "not yet",
@@ -156,11 +144,13 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST accounts-claude-add": "person",
   "POST accounts-claude-code": "person",
   "POST accounts-claude-remove": "person",
+  "POST accounts-codex-add": "person",
+  "POST accounts-codex-remove": "person",
   "POST accounts-codex-reset": "person",
   "POST update": "not yet",
 };
 
-const commandWrites = new Set(COMMANDS.flatMap((c) => [...(c.route ? [c.route.path] : []), ...(c.also ?? [])].map((path) => `POST ${path}`)));
+const commandWrites = new Set([...COMMANDS.flatMap((c) => [...(c.route ? [c.route.path] : []), ...(c.also ?? [])].map((path) => `POST ${path}`)), ...Object.keys(OWN_COMMANDS)]);
 const windowWrites = new Set([...Object.keys(DOOR_WRITES), ...LOCAL_WINDOW_WRITES]);
 
 describe("window writes and commands", () => {

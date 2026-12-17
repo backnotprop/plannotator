@@ -8,7 +8,10 @@
  *    word, because the dialog's open state was never cleared;
  *  - ⌘K: the palette's boundary stays failed and React.lazy keeps its
  *    rejection, so ⌘K never opens search again; and the window's search state
- *    stays open, which keeps the list intro off.
+ *    stays open, which keeps the list intro off;
+ *  - a part opened by a press (a file's pane, compose, Decide) pressed while the
+ *    line was down kept "Couldn't load this view" after it came back, however
+ *    often it was pressed again (QA 0.29.39, fault 2).
  *
  * The chunk fails as a missing one does; it is then served again by mocking
  * the module once more.
@@ -29,6 +32,7 @@ if (hasDom) {
 }
 const { PostEnding } = (hasDom ? await import('./pulls/PostEnding') : {}) as typeof import('./pulls/PostEnding');
 const { SearchHost } = (hasDom ? await import('./components/SearchHost') : {}) as typeof import('./components/SearchHost');
+const { pressPart } = (hasDom ? await import('./lazyParts') : {}) as typeof import('./lazyParts');
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -148,4 +152,22 @@ test.skipIf(!hasDom)('a palette whose chunk cannot arrive closes the search stat
   expect(host!.querySelector('[data-palette]') !== null).toBe(true);
   expect(host!.querySelector('[data-search-open]')!.getAttribute('data-search-open')).toBe('yes');
   expect(closes).toEqual(['dismissed']);
+});
+
+test.skipIf(!hasDom)('a part pressed while the line was down draws in place of its notice at the next press once the line is back', async () => {
+  let lineUp = false;
+  const Late = pressPart(async () => {
+    if (!lineUp) throw new TypeError('Failed to fetch dynamically imported module: http://localhost/assets/late.js');
+    return { default: () => <p data-late-part="">drawn</p> };
+  });
+  mount(<Late />);
+  await settle();
+  expect(host!.querySelector('[data-lazy-load-failed]')).not.toBeNull();
+  lineUp = true;
+  await act(async () => {
+    window.dispatchEvent(new Event('pointerdown'));
+  });
+  await settle();
+  expect(host!.querySelector('[data-late-part]')?.textContent).toBe('drawn');
+  expect(host!.querySelector('[data-lazy-load-failed]')).toBeNull();
 });

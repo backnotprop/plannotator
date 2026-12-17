@@ -201,7 +201,8 @@ export interface ReloadOntoInbox {
   reload: () => void;
 }
 
-const pageReload: ReloadOntoInbox = {
+/** The page's own reload onto its Inbox (the notice's Reload, and a part gone with an update: newBuild.ts). */
+export const pageReload: ReloadOntoInbox = {
   readHealth: () => inboxApi.healthWithin(STALE_HEALTH_MS),
   selfId: selfMachineId,
   session: { get: pageServerSession, set: adoptPageSession },

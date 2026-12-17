@@ -41,7 +41,7 @@ function world(threads: T[], options: { far?: Far; dropPosts?: boolean; farMarks
     if (m?.[1] && options.far === "gone") return Response.json({ error: `No thread ${m[2]}.`, code: "thread_not_found" }, { status: 404 });
     const t = threads.find((x) => x.thread_id === m?.[2] && x.machine === (m?.[1] ?? HERE));
     if (!m || !t) return Response.json({ error: "No such thread.", code: "thread_not_found" }, { status: 404 });
-    // A linked computer that is away: the forward refuses a command's delete at once (sent now or not at all) and holds
+    // A linked computer that is asleep: the forward refuses a command's delete at once (sent now or not at all) and holds
     // every other write (202), sending it when that computer is back.
     if (m[1] && options.far === "away" && m[3] === "delete") return Response.json({ error: "Mini cannot be reached now.", code: "machine_offline" }, { status: 503 });
     if (m[1] && options.far === "away") return Response.json({ outbox: { state: "queued" }, machine: { state: "offline" } }, { status: 202 });
@@ -102,33 +102,35 @@ describe("threads by command", () => {
     expect(threads[0]!.thread_name).toBe("Old name");
   });
 
-  test("an agent's change to a linked computer too old to record who did it is refused, nothing sent; the person's own goes", async () => {
+  test("a change by command to a linked computer too old to record who did it is refused, nothing sent, whatever its by says", async () => {
     const threads: T[] = [{ thread_id: "msg_far", subject: "Far", machine: FAR }];
     const older = world(threads, { farMarks: ["priority", "remove-agent"] });
     for (const argv of [["remove-agent", "msg_far", "ses_hooks"], ["priority", "msg_far"]]) {
       const r = await older.run(argv);
       expect([r.code, r.stdout]).toEqual([1, ""]);
       expect(r.stderr).toStartWith("update_needed: ");
-      expect(r.stderr).toContain("Update Plannotator on Mini");
+      expect(r.stderr).toContain("Won't go until Plannotator on Mini is updated");
     }
     expect(older.sent.filter((s) => s.body)).toEqual([]);
-    // The person at a terminal names no one: it goes as their own change, as the window's does.
-    const person = world(threads, { farMarks: ["priority", "remove-agent"], by: {} });
-    expect((await person.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
-    expect(person.sent.at(-1)).toMatchObject({ path: `/api/inbox/m/${FAR}/threads/msg_far/remove-agent`, body: { session: "ses_hooks", by: {} } });
+    // A `by` that claims the person, or names no one, is a command's all the same: refused there too.
+    for (const by of [{ person: true }, {}] as Record<string, string | true>[]) {
+      const posing = world(threads, { farMarks: ["priority", "remove-agent"], by });
+      expect((await posing.run(["remove-agent", "msg_far", "ses_hooks"])).stderr).toStartWith("update_needed: ");
+      expect(posing.sent.filter((s) => s.body)).toEqual([]);
+    }
     // One that records it takes the agent's.
     const current = world(threads, { farMarks: ["priority", "remove-agent", "command-by"] });
     expect((await current.run(["remove-agent", "msg_far", "ses_hooks"])).code).toBe(0);
   });
 
-  test("the person's rename at a terminal is theirs, not an agent's; every rename carries the name it saw", async () => {
+  test("a shell's rename carries who ran it and the name it saw", async () => {
     const threads: T[] = [{ thread_id: "msg_a", subject: "Old", thread_name: "Old name", machine: HERE }];
-    const w = world(threads, { by: {} });
+    const w = world(threads, { by: { terminal: true } });
     expect((await w.run(["rename", "msg_a", "New"])).code).toBe(0);
-    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", by: {} });
+    expect(w.sent.at(-1)!.body).toEqual({ name: "New", was: "Old name", agent: { session: null, host: null }, by: { terminal: true } });
   });
 
-  test("a change to a linked computer that is away says first that it waits, and its JSON never says it is done", async () => {
+  test("a change to a linked computer that is asleep says first that it waits, and its JSON never says it is done", async () => {
     const w = world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "away" });
     const r = await w.run(["pin", "msg_far1"], true);
     expect(r.code).toBe(0);
@@ -136,23 +138,23 @@ describe("threads by command", () => {
     expect(json).toMatchObject({ waiting_for: "Mini", undo: "plannotator inbox threads unpin msg_far1", thread: { pinned: false } });
     expect(json.ok).toBeUndefined();
     const text = await w.run(["pin", "msg_far1"]);
-    expect(text.stdout.startsWith("Waiting for Mini: ")).toBe(true);
+    expect(text.stdout.startsWith("Waits and goes when Mini is back.")).toBe(true);
     expect(text.stdout).not.toContain("Pinned");
   });
 
-  test("a delete of a linked computer's thread while it is away is refused, not said to be done", async () => {
+  test("a delete of a linked computer's thread while it is asleep is refused, not said to be done", async () => {
     const w = world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "away" });
     const r = await w.run(["delete", "msg_far1"]);
     expect([r.code, r.stdout]).toEqual([1, ""]);
-    expect(r.stderr).toContain("machine_offline: Mini is away, so nothing was deleted and nothing waits for later.");
+    expect(r.stderr).toContain("machine_offline: Nothing was deleted: it does not wait for Mini. Run this again when Mini is back: plannotator inbox threads delete msg_far1.");
   });
 
   test("a change on a linked thread gone there says it is gone; an older Inbox there says it is older", async () => {
     const gone = await world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "gone" }).run(["pin", "msg_far1"]);
     expect([gone.code, gone.stderr.split(":")[0]]).toEqual([1, "gone"]);
     const older = await world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "older" }).run(["pin", "msg_far1"]);
-    expect([older.code, older.stderr.split(":")[0]]).toEqual([1, "not_yet_linked"]);
-    expect(older.stderr).toContain("older");
+    expect([older.code, older.stderr.split(":")[0]]).toEqual([1, "update_needed"]);
+    expect(older.stderr).toContain("run this again then: plannotator inbox threads pin msg_far1");
   });
 
   test("a change that would change nothing sends nothing and prints no undo, here and on a linked computer", async () => {

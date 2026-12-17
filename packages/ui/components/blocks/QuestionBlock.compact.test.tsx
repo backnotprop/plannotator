@@ -17,7 +17,7 @@ import { QuestionBlock, type QuestionCompact } from './QuestionBlock';
 
 const hasDom = typeof document !== 'undefined';
 
-const DOC = ':::question\nLog retries to the console or to a file?\n\n- [ ] File — kept across runs\n- [ ] Console\n\nRecommended: Console\nWhy: The console is enough while we test.\n:::\n';
+const DOC = ':::question\nLog retries to the console or to a file?\n\n- [ ] File\n- [ ] Console\n\nRecommended: Console\n:::\n';
 const COMPACT: QuestionCompact = { eyebrow: 'Question for you', accept: (pick) => <>Go with {pick}</>, expand: 'Answer differently' };
 
 let answers: (QuestionAnswer | null)[] = [];
@@ -67,9 +67,33 @@ describe('QuestionBlock compact', () => {
     expect(host!.querySelectorAll('input, textarea').length).toBe(0);
 
     // A question that cannot be undone keeps its warning: the full card, never one tap.
-    await act(async () => root!.render(<Card compact={COMPACT} doc={DOC.replace('Why:', 'Reversible: no — it deletes the old logs\nWhy:')} />));
+    await act(async () => root!.render(<Card compact={COMPACT} doc={DOC.replace(':::\n', 'Reversible: no — it deletes the old logs\n:::\n')} />));
     expect(host!.querySelector('[data-question-compact]')).toBeNull();
     expect(host!.querySelector('[data-question-irreversible]')).not.toBeNull();
+  });
+
+  test.skipIf(!hasDom)('what the agent wrote to decide by opens the full card: context, Shows, a choice description, a Why', async () => {
+    const written = [
+      DOC.replace('\n\n- [ ] File', '\n\nThe file grows by 2 MB a day.\n\n- [ ] File'),
+      DOC.replace(':::\n', 'Shows: ![The log today](log.png)\n:::\n'),
+      DOC.replace('- [ ] File', '- [ ] File — kept across runs'),
+      DOC.replace(':::\n', 'Why: The console is enough while we test.\n:::\n'),
+    ];
+    await mount(COMPACT);
+    expect(host!.querySelector('[data-question-compact]')).not.toBeNull();
+    for (const doc of written) {
+      await act(async () => root!.render(<Card compact={COMPACT} doc={doc} />));
+      expect(host!.querySelector('[data-question-compact]')).toBeNull();
+      expect(button('Accept recommended')).toBeDefined();
+    }
+  });
+
+  test.skipIf(!hasDom)('a full card takes the host eyebrow with no one-tap form', async () => {
+    const indexed = indexQuestionBlocks(parseMarkdownToBlocks(DOC))[0]!;
+    await mount();
+    await act(async () => root!.render(<QuestionBlock blockId={indexed.blockId} indexed={indexed} total={3} eyebrow="Logging" />));
+    expect(host!.textContent).toContain('Logging');
+    expect(host!.textContent).not.toContain('of 3');
   });
 
   test.skipIf(!hasDom)('Go with saves the answer Accept recommended saves', async () => {

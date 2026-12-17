@@ -27,12 +27,11 @@ import { execSync } from "child_process";
 import { homedir } from "os";
 
 import type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig } from '@plannotator/core/config-types';
-import { isFaviconStyle, type FaviconStyle } from './favicon';
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
 import { mergeFirstRunSeen, parseAnnotateView, parseFirstRunSeen, parsePermissionMode, type AnnotateView, type FirstRunSeen, type PermissionMode } from '@plannotator/core/config-types';
-export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig, FaviconStyle };
+export type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig };
 
 /** Single conventional comment label entry stored in config.json */
 export interface CCLabelConfig {
@@ -1191,12 +1190,10 @@ export interface PlannotatorConfig {
    */
   todoProvider?: "auto" | "off";
   /**
-   * Selected favicon style for Plannotator application surfaces:
-   * 'glass' (the goggles in glass, the default), 'totman' (the Face icon, the
-   * goggles face that was the default before PR 2975) or 'classic' (the P
-   * icon: dark tile, cream P, yellow stripe; it replaced the old navy P).
+   * The favicon style older releases let people pick ('glass', 'yellow', 'totman'). No longer read or written: there
+   * is one favicon for everybody (core/favicon.ts). A value already in config.json stays there, untouched.
    */
-  favicon?: FaviconStyle;
+  favicon?: unknown;
 }
 
 /** Parse the only server-writable call-review analysis flags. */
@@ -2096,7 +2093,6 @@ export function getServerConfig(
   displayOptions?: DisplayOptions;
   reviewDefaults?: ReviewDefaults;
   theme?: ThemeConfig;
-  favicon?: FaviconStyle;
   reviewAnalysis: NonNullable<PlannotatorConfig["reviewAnalysis"]>;
   gitUser?: string;
   conventionalComments?: boolean;
@@ -2133,7 +2129,6 @@ export function getServerConfig(
     ...displayOptionsAdvert(cfg.displayOptions),
     ...(cfg.reviewDefaults !== undefined && { reviewDefaults: cfg.reviewDefaults }),
     ...(cfg.theme !== undefined && { theme: cfg.theme }),
-    ...(isFaviconStyle(cfg.favicon) && { favicon: cfg.favicon }),
     // These values gate server-side work, so always make the resolved defaults
     // explicit. The client must not revive a stale cookie that disagrees with
     // the server when the config leaves either optional leaf unset.
@@ -3101,10 +3096,8 @@ export const EXPERIMENTAL_FEATURES = {
   spaces: "spaces",
   // A person's clicks in an agent's html block reach its thread and its agent (inbox-artifact-actions.ts, #4904): hidden, no Settings row.
   views: "views",
-  // One folder per account (docs/agent-guides/inbox-accounts.md): hidden, no Settings row yet; this computer's own.
-  accounts: "accounts",
   // Agents in the cloud on the person's boat and Conductor accounts (docs/agent-guides/inbox-notifications-and-agents.md,
-  // "Start agents in the cloud"): hidden, no Settings row; this computer's own.
+  // "Start agents in the cloud"): off by default (on for whoever turned it on), no Settings row; this computer's own.
   "cloud-agents": "cloudAgents",
   // A Claude Code session's subagents under its thread (docs/agent-guides/inbox-subagents.md): hidden, no Settings row;
   // this computer's own.
@@ -3112,6 +3105,12 @@ export const EXPERIMENTAL_FEATURES = {
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
+
+/**
+ * On for everyone; their switch only turns them off. None for now: `cloud-agents` ships off in 0.29.38, as in 0.29.37,
+ * until the owner's own Inbox has run a real boat agent end to end on the new version; then it goes back here.
+ */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set<ExperimentalFeature>([]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it
@@ -3135,7 +3134,7 @@ export function parseExperimentalEnv(name: ExperimentalFeature, env: NodeJS.Proc
  * Whether an experimental feature is on.
  *
  * Priority (highest wins):
- *   PLANNOTATOR_EXPERIMENTAL (comma list)  →  config.experimental.<key>  →  default false
+ *   PLANNOTATOR_EXPERIMENTAL (comma list)  →  config.experimental.<key>  →  default false (`ON_BY_DEFAULT`: true)
  */
 export function resolveExperimental(
   config: PlannotatorConfig,
@@ -3144,7 +3143,7 @@ export function resolveExperimental(
 ): boolean {
   const fromEnv = parseExperimentalEnv(name, env);
   if (fromEnv !== undefined) return fromEnv;
-  return savedExperimental(config, name) ?? false;
+  return savedExperimental(config, name) ?? ON_BY_DEFAULT.has(name);
 }
 
 /** The person's saved choice for an experimental feature (config.json `experimental`), or undefined at its default. */

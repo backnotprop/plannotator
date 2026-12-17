@@ -46,7 +46,7 @@ import { heldSnoozes, isSilenced } from "@plannotator/shared/inbox/coordinator-i
 import { inItemOrder, rowLine } from "@plannotator/shared/inbox/coordinator-item-words";
 import { itemRows } from "@plannotator/shared/inbox/coordinator-item-rows";
 import { COORDINATOR_TOLD_NEW, coordinatorCrashed, coordinatorCrashRepeats, coordinatorEndKey, coordinatorEventsSince, coordinatorToldAfterWait, coordinatorToldOf, coordinatorToldStarted, coordinatorWatchRead, coordinatorWatchThread, type CoordinatorEventHit } from "@plannotator/shared/inbox/coordinator-watch";
-import { coordinatorAsksLine, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorGroupReminderLine, coordinatorRecap, coordinatorReminderLine } from "@plannotator/shared/inbox/coordinator-watch-words";
+import { COORDINATOR_SLIP_MS, coordinatorAsksLine, coordinatorSlipLine, coordinatorDurationWords, coordinatorIsoSeconds, coordinatorGroupReminderLine, coordinatorRecap, coordinatorReminderLine } from "@plannotator/shared/inbox/coordinator-watch-words";
 import { coordinatorChatWake, coordinatorNotWokenWhy, coordinatorWakeStep, type CoordinatorNotRunning } from "@plannotator/shared/inbox/coordinator-wake";
 import type { CoordinatorTold, InboxCoordinatorStore } from "./inbox-coordinators";
 import type { CoordinatorItem, CoordinatorItemInput, CoordinatorItemKind } from "@plannotator/shared/inbox/coordinator-items";
@@ -55,6 +55,7 @@ import { coordinatorItemSettled, coordinatorItemsOf, type CoordinatorSubagentEnd
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { waitsOf } from "./inbox-coordinator-inbox";
 import { coordinatorStartsOf } from "./inbox-coordinator-run";
+import { syncSection } from "./inbox-perf";
 
 export const COORDINATOR_WATCH_MS = 2 * 60_000;
 export const COORDINATOR_WATCH_SETTLE_MS = 15_000;
@@ -130,6 +131,12 @@ export interface CoordinatorWatchDeps<L = unknown> {
    * (store.coordinatorPersonWords): the asks check's only read of the chat, never the whole of it. Absent: none.
    */
   personWords?: (c: InboxCoordinator, from: number, to: number) => readonly string[];
+  /** The same messages with when the chat's agent first wrote after each (store.coordinatorPersonWaits). Absent: none. */
+  personWaits?: (c: InboxCoordinator, from: number, to: number) => readonly { id: string; at: number; answered_at: number | null }[];
+  /** What the chat's agent did with its own hands (`runSteps.work`), a changed file only when it is a project's. Absent, or no agent to hand work to: none. */
+  ownWork?: (c: InboxCoordinator) => readonly ({ at: number; file: string } | { at: number; waited: number })[];
+  /** It has agents to hand work to (its setup page's workers). Absent: it has. */
+  manages?: (c: InboxCoordinator) => boolean;
   /** When a message of the chat was written, in ms, or null (store.messageWrittenAt): an open ask's age. Absent: unknown. */
   messageAt?: (c: InboxCoordinator, messageId: string) => number | null;
   /** What the threads linked to its goals came to (inbox-coordinator-goal-facts.ts), one read per call. Absent: no goal is checked. */
@@ -290,7 +297,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   const setTimer =
     deps.setTimer ??
     ((fn: () => void, ms: number) => {
-      const handle = setTimeout(fn, ms);
+      const handle = setTimeout(() => syncSection("timer:coordinator-watch", fn), ms);
       (handle as { unref?: () => void }).unref?.();
       return handle;
     });
@@ -444,7 +451,9 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     Math.max((kept(c, lastDigest.get(c.id), "digest_at") ?? (Date.parse(c.created_at) || 0)) - COORDINATOR_ASK_GRACE_MS, asksTold.get(c.id) ?? Number.NEGATIVE_INFINITY, Date.parse(c.watched?.asks_to ?? "") || Number.NEGATIVE_INFINITY);
   /** The person wrote in the chat since its last check: their words may hold a request it has not logged. */
   const wroteSince = (c: InboxCoordinator) => (deps.personWroteAt?.(c) ?? Number.NEGATIVE_INFINITY) > asksFrom(c);
-  const watched = (c: InboxCoordinator) => c.managed.some(isLiveEntry) || deps.items.prefs(c.id).followed.length > 0 || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id) || wroteSince(c);
+  /** Another coordinator asked or answered it, and no note has said so yet: it is told, whatever else it holds. */
+  const lettersWait = (c: InboxCoordinator) => batchCauses(deps.items.find(c.id, { kind: "coordinator", state: "new" })).some((i) => i.n > deps.items.known(c.id));
+  const watched = (c: InboxCoordinator) => c.managed.some(isLiveEntry) || deps.items.prefs(c.id).followed.length > 0 || (c.reminders?.length ?? 0) > 0 || [...waiters].some((w) => w.c === c.id) || wroteSince(c) || lettersWait(c);
   const isActive = () => !closed && deps.on() && (snapshot ??= live()).some(watched);
 
   const lookIn = (ms: number) => {
@@ -539,6 +548,23 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   };
   /** The asks line of a note about to go: the check's messages with no ask. */
   const asksLineOf = (asks: AskWindow) => coordinatorAsksLine(asks);
+  const slipsTold = new Map<string, number>();
+  /**
+   * Where it slipped since the last note (`coordinatorSlipLine`), read only for a note that goes: it never makes one go. A
+   * wait counts from the moment it passed `COORDINATOR_SLIP_MS`, so each is in one window, and told once.
+   */
+  const slipLineOf = (c: InboxCoordinator, at: number): string | null => {
+    const from = slipsTold.get(c.id) ?? (Date.parse(c.watched?.slips_to ?? "") || kept(c, lastDigest.get(c.id), "digest_at") || Date.parse(c.created_at) || at);
+    const wrote = (deps.personWroteAt?.(c) ?? Number.NEGATIVE_INFINITY) > from - COORDINATOR_SLIP_MS;
+    const waited = (wrote ? (deps.personWaits?.(c, from - COORDINATOR_SLIP_MS, at - COORDINATOR_SLIP_MS) ?? []) : []).map((m) => ({ id: m.id, ms: (m.answered_at ?? at) - m.at })).filter((m) => m.ms >= COORDINATOR_SLIP_MS);
+    const work = (deps.ownWork?.(c) ?? []).filter((one) => one.at > from && one.at <= at);
+    const commands = work.flatMap((one) => ("waited" in one && one.waited >= COORDINATOR_SLIP_MS ? [one.waited] : []));
+    return coordinatorSlipLine({ waited, command_ms: commands.length ? Math.max(...commands) : null, files: [...new Set(work.flatMap((one) => ("file" in one ? [one.file.replace(/^.*[\\/]/, "")] : [])))] }, ageWords);
+  };
+  const toldSlips = (c: InboxCoordinator, at: number) => {
+    slipsTold.set(c.id, at);
+    setWatched(c, { slips_to: new Date(at).toISOString() });
+  };
   /** A note that carried the asks line was written: the messages it named are told, so the next check starts after them. */
   const toldAsks = (c: InboxCoordinator, asks: AskWindow) => {
     if (asks.unlogged.length > 0 && asks.to > asksFrom(c)) {
@@ -732,7 +758,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     const held = new Set([...c.managed.filter(isLiveEntry).map((m) => m.thread_id), ...follows.keys()]);
     const found: CoordinatorItemInput[] = [];
     const past = new Set<string>();
-    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.filter((i) => i.kind !== "reminder" && i.kind !== "limit").map((i) => i.n));
+    const settled = [...open].filter(([id]) => !held.has(id)).flatMap(([, mine]) => mine.filter((i) => i.kind !== "reminder" && i.kind !== "limit" && (i.kind !== "coordinator" || (i.letter !== "question" && i.state === "seen"))).map((i) => i.n));
     for (const t of threads) {
       const id = t.entry.thread_id;
       const read = readOf(t);
@@ -932,10 +958,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       else {
         lastSelf.set(c.id, at);
         const asks = askCheckOf(c, at);
-        const note = reminderNote(c, due, at, asksLineOf(asks));
+        const note = reminderNote(c, due, at, [slipLineOf(c, at), asksLineOf(asks)].filter(Boolean).join("\n") || null);
         if (deps.note(c, target, note.body)) {
           note.written();
           toldAsks(c, asks);
+          toldSlips(c, at);
           // A batch that is due goes once the reminder was taken.
           if (news.causes.length > 0 || asksOwed() || goalsDue()) lookIn(COORDINATOR_TURN_LOOK_MS);
           return 1;
@@ -988,6 +1015,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       place: (thread) => deps.computerOf?.(thread) ?? null,
       asks: asksLineOf(asks),
       goals: coordinatorGoalsPart(goals),
+      slip: slipLineOf(c, at),
       silenced: news.silenced,
     });
     if (!deps.note(c, target, made.body)) {
@@ -996,6 +1024,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     }
     toldAsks(c, asks);
     namedGoals(c, goals, at);
+    toldSlips(c, at);
     const pace = nextBatchPace(paceOf(c), { full: made.full, urgent: news.causes.some(breaksBatchGap), since: last === null ? null : at - last, every: prefs.every });
     paces.set(c.id, pace);
     lastDigest.set(c.id, at);
@@ -1026,10 +1055,11 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
     if (due.length) {
       lastSelf.set(c.id, at);
       const asks = askCheckOf(c, at);
-      const note = reminderNote(c, due, at, asksLineOf(asks));
+      const note = reminderNote(c, due, at, [slipLineOf(c, at), asksLineOf(asks)].filter(Boolean).join("\n") || null);
       if (deps.note(c, target, note.body)) {
         note.written();
         toldAsks(c, asks);
+        toldSlips(c, at);
         written += 1;
       } else deps.log(`[coordinator watch] the reminder to wake ${c.id} could not be written`);
     }
@@ -1108,7 +1138,7 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
       const newest = [...(deps.chat(c).thread?.messages ?? [])].reverse().find((m) => m.author.kind === "person" && !isInboxNote(m) && !m.coordinator_note && !m.ack_of && !isInboxActionReport(m));
       if (newest && newest.id !== message.id) return null;
       const at = now();
-      const recap = coordinatorRecap({ states: (deps.shown ?? deps.threads)(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c) });
+      const recap = coordinatorRecap({ states: (deps.shown ?? deps.threads)(c, deps.look()).map((t) => stateOf(t, at)), started: coordinatorStartsOf(c), reminders: c.reminders?.length ?? 0, fresh: freshThreads(c), manages: deps.manages?.(c) !== false });
       const setup = deps.setup?.(c);
       return setup ? `${recap}\n\n${setup}` : recap;
     },

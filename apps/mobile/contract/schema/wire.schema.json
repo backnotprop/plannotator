@@ -2643,6 +2643,82 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxApprovalLinks": {
+      "type": "object",
+      "properties": {
+        "commits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pulls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "screens": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "out": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "why"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "told": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-approvals.ts"
+    },
     "InboxAttachment": {
       "type": "object",
       "properties": {
@@ -3052,6 +3128,79 @@
           "required": [
             "state",
             "since"
+          ],
+          "additionalProperties": true
+        },
+        "cost": {
+          "type": "object",
+          "properties": {
+            "dollars": {
+              "type": "number"
+            },
+            "since": {
+              "type": "string"
+            },
+            "at": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "dollars",
+            "since",
+            "at"
+          ],
+          "additionalProperties": true
+        },
+        "load": {
+          "type": "object",
+          "properties": {
+            "at": {
+              "type": "string"
+            },
+            "cpu": {
+              "type": "number"
+            },
+            "memory": {
+              "type": "number"
+            },
+            "memory_mb": {
+              "type": "number"
+            },
+            "disk": {
+              "type": "number"
+            },
+            "disk_gb": {
+              "type": "number"
+            },
+            "programs": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "cpu": {
+                    "type": "number"
+                  },
+                  "memory_mb": {
+                    "type": "number"
+                  }
+                },
+                "required": [
+                  "name",
+                  "cpu",
+                  "memory_mb"
+                ],
+                "additionalProperties": true
+              }
+            }
+          },
+          "required": [
+            "at",
+            "cpu",
+            "memory",
+            "programs"
           ],
           "additionalProperties": true
         },
@@ -4367,6 +4516,33 @@
         },
         "window_controls": {
           "type": "number"
+        },
+        "timers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "number"
+              },
+              "ms": {
+                "type": "integer"
+              },
+              "max_ms": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "runs",
+              "ms",
+              "max_ms"
+            ],
+            "additionalProperties": true
+          }
         }
       },
       "required": [
@@ -4734,6 +4910,10 @@
         "stopped_by_coordinator_at": {
           "type": "string"
         },
+        "stopped_by_command": {
+          "type": "boolean",
+          "const": true
+        },
         "held_reply": {
           "type": "string"
         },
@@ -4752,6 +4932,25 @@
         "boat": {
           "type": "boolean",
           "const": true
+        },
+        "boat_branch": {
+          "type": "string"
+        },
+        "boat_from": {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "says": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commit",
+            "says"
+          ],
+          "additionalProperties": true
         },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
@@ -5133,6 +5332,9 @@
               "type": "null"
             }
           ]
+        },
+        "latest_command": {
+          "type": "number"
         },
         "section": {
           "$ref": "#/$defs/InboxSectionId"
@@ -5781,6 +5983,19 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-looks.ts"
     },
+    "InboxLookSeen": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-looks.ts"
+    },
     "InboxLooked": {
       "type": "object",
       "properties": {
@@ -5926,6 +6141,30 @@
             }
           ]
         },
+        "look_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxLookSeen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvals": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {
+                "$ref": "#/$defs/InboxApprovalLinks"
+              }
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "moves": {
           "anyOf": [
             {
@@ -6061,6 +6300,7 @@
               "enum": [
                 "answer",
                 "assistant",
+                "made",
                 "plan",
                 "send",
                 "start",
@@ -6072,6 +6312,10 @@
             },
             "why": {
               "type": "string"
+            },
+            "agent": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [
@@ -8885,6 +9129,10 @@
           "type": "boolean",
           "const": true
         },
+        "quiet": {
+          "type": "boolean",
+          "const": true
+        },
         "silent_since": {
           "type": "string"
         },
@@ -10275,6 +10523,9 @@
             "repo_known": {
               "type": "boolean",
               "const": true
+            },
+            "root_shown": {
+              "type": "string"
             }
           },
           "required": [
@@ -10315,6 +10566,10 @@
               "type": "null"
             }
           ]
+        },
+        "agent_opens": {
+          "type": "boolean",
+          "const": true
         },
         "swarm": {
           "$ref": "#/$defs/InboxThreadSwarm"
@@ -10361,6 +10616,10 @@
             "by"
           ],
           "additionalProperties": true
+        },
+        "coordinator_chat": {
+          "type": "boolean",
+          "const": true
         },
         "messages": {
           "type": "array",

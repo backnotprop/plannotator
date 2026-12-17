@@ -24,8 +24,8 @@
   "html-viewer-resource-policy.spec.ts": 4,
   "image-region-comments.spec.ts": 22,
   "inbox-accounts-add.spec.ts": 17,
+  "inbox-accounts-codex.spec.ts": 15,
   "inbox-accounts-machines.spec.ts": 26,
-  "inbox-accounts-off.spec.ts": 11,
   "inbox-accounts-page.spec.ts": 11,
   "inbox-accounts.spec.ts": 12,
   "inbox-ack.spec.ts": 35,
@@ -429,5 +429,6 @@
   "toolstrip-rtl.spec.ts": 9,
   "toolstrip-stacking.spec.ts": 30,
   "vscode-guides-answer.spec.ts": 2,
-  "vscode-guides-sanitize.spec.ts": 10
+  "vscode-guides-sanitize.spec.ts": 10,
+  "inbox-coordinator-first-message.spec.ts": 90
 }

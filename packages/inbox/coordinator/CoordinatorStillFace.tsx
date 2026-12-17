@@ -52,7 +52,9 @@ export function StillFace({ agent, host, big, place }: { place?: AgentPlace | nu
 
 /** Without a record (the switch off or the coordinator ended), keep the note's stored agent mark. */
 export function CoordinatorNoteMark({ note }: { note: NonNullable<InboxMessage['coordinator_note']> }) {
-  const coordinator = useCoordinators().byId.get(note.coordinator);
+  // Another agent's note by command names its own session, never a coordinator's: it never takes one's face.
+  const coordinators = useCoordinators();
+  const coordinator = note.agent ? undefined : coordinators.byId.get(note.coordinator);
   const chat = coordinator?.thread_id ?? '';
   const agent = useChatAgent(chat);
   const place = agentPlaceOf(agent);

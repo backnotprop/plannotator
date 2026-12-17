@@ -191,6 +191,8 @@ export function StackedStage(props: {
   mask?: DifferenceMask | null;
   maskColor: string;
   labelsAbove?: boolean;
+  /** False: the host names the two sides itself. */
+  labels?: boolean;
 }) {
   const { layout, mode } = props;
   const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
@@ -203,7 +205,7 @@ export function StackedStage(props: {
     props.onPosition(Math.min(1, Math.max(0, (clientX - rect.left) / rect.width)));
   };
   const swipe = mode === 'swipe';
-  const overlayLabels = swipe && !props.labelsAbove;
+  const overlayLabels = swipe && !props.labelsAbove && props.labels !== false;
   return (
     <>
     {swipe && props.labelsAbove && <StageLabelRow left="Before" right="After" width={layout.stage.width} offset={layout.offsetX} />}

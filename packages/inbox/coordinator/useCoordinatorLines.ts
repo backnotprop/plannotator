@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { inboxRowArchived, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbox/coordinator-types';
 import { coordinatorGroupsOf, coordinatorPlaceOf, type CoordinatorGroup, type CoordinatorPlace } from '../../shared/inbox/coordinator-groups';
+import { correctionOf } from '../../shared/inbox/coordinator-correct';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import { useListModel } from '../data/queries/list';
 import { useInboxAgents } from '../agentsList';
@@ -111,11 +112,11 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
     if (!thread || !row) continue;
     const place = coordinatorPlaceOf(thread, now, {
       done: !!entry.done_at,
-      // Put in Quiet by a coordinator who looked: only a question or an action item brings it back.
-      stepsWaiting: row.steps_waiting && !entry.quiet_at,
       current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
       stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,
       stuck: stuckIn(coordinator, thread),
+      // The coordinator looked and corrected how it reads, until its agent does something new or fails.
+      corrected: correctionOf(entry, thread, coordinator.failed_threads?.includes(entry.thread_id) === true)?.as ?? null,
     });
     // Picking is still a draft. Keep the row visible until Send closes the question in the worker.
     if (row.answered_not_sent && place.group !== 'needs_you') {
@@ -144,16 +145,20 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
   return lines;
 }
 
-/** Both the main Inbox and the Threads tab must surface a question, even on quiet or finished work. */
+/** The panel's group a line is in. Both the main Inbox and the Threads tab must surface a question, even on quiet or finished work. */
+export function panelGroupOf({ place, entry }: { place: CoordinatorPlace; entry?: Pick<InboxCoordinatorThread, 'quiet_at'> }): CoordinatorGroup | 'quiet' {
+  if (place.group === 'needs_you') return 'needs_you';
+  if (entry?.quiet_at) return 'quiet';
+  return place.group === 'merged' ? 'done' : place.group;
+}
+
 export function panelGroups<T extends { place: CoordinatorPlace; entry?: Pick<InboxCoordinatorThread, 'quiet_at'> } = CoordinatorLine>(lines: readonly T[]): { group: CoordinatorGroup | 'quiet'; lines: T[] }[] {
   const quiet: T[] = [];
   const done: T[] = [];
   const active: T[] = [];
   for (const line of lines) {
-    if (line.place.group === 'needs_you') active.push(line);
-    else if (line.entry?.quiet_at) quiet.push(line);
-    else if (line.place.group === 'done' || line.place.group === 'merged') done.push(line);
-    else active.push(line);
+    const group = panelGroupOf(line);
+    (group === 'quiet' ? quiet : group === 'done' ? done : active).push(line);
   }
   const groups: { group: CoordinatorGroup | 'quiet'; lines: T[] }[] = coordinatorGroupsOf(active);
   if (quiet.length) groups.push({ group: 'quiet', lines: quiet.sort((a, b) => Date.parse(b.entry!.quiet_at!) - Date.parse(a.entry!.quiet_at!)) });
