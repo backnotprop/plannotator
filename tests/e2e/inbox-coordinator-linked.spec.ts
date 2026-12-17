@@ -364,7 +364,7 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   await press(field);
   await expect(field).toBeFocused();
   await expect(mic).toBeVisible();
-  // The short message stays on the same row as Add and the mic, even when Send becomes primary.
+  // The field has a row of its own over Add and the mic, and they stay put when Send becomes primary.
   // The phone's hidden sidebar can keep paused Tot animations. Only the field needs to be still.
   await expect.poll(() => box.evaluate(el => el.getAnimations({ subtree: true }).some(
     a => a.playState === 'running' && a.effect?.getTiming().iterations !== Infinity,
@@ -379,9 +379,8 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   const arrow = (await send.boundingBox())!;
   expect((await box.boundingBox())!.height).toBeCloseTo(empty.height, 0);
   expect(dictate.x).toBeCloseTo(before.x, 0);
-  expect(add.x).toBeLessThan(input.x);
-  expect(input.y + input.height / 2).toBeGreaterThan(add.y);
-  expect(input.y + input.height / 2).toBeLessThan(add.y + add.height);
+  expect(add.y).toBeGreaterThanOrEqual(input.y + input.height - 1);
+  expect(Math.abs(add.y + add.height / 2 - dictate.y - dictate.height / 2)).toBeLessThan(2);
   expect(dictate.x).toBeGreaterThan(empty.x + empty.width / 2);
   expect(arrow.x).toBeGreaterThanOrEqual(dictate.x + dictate.width);
   expect(arrow.x + arrow.width).toBeLessThanOrEqual(empty.x + empty.width);
