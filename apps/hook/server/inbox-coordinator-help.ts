@@ -180,6 +180,8 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
   \`plannotator inbox coordinator quiet msg_01HARBOR\`
 - \`unquiet <thread>\` returns the thread to its usual group.
   \`plannotator inbox coordinator unquiet msg_01HARBOR\`
+- \`correct <thread> --as waiting | working [--why <sentence>]\`: the Inbox reads this thread's state wrongly and you have checked it. \`waiting\`: it reads stuck, but its agent finished and waits on something outside itself (a date, a merge, another thread). Never for a turn that hangs, an agent that says it is stuck, or words its ended session cannot take: those are refused, with why. \`working\`: it reads merged, but it is not finished. It holds for this thread only and ends by itself as soon as its agent does something new or fails, or the thread reads stuck for another reason. A thread with a question for the person or a failed agent is refused. \`--clear\` takes it back. For finished work use \`done\`, for a long wait \`quiet\`.
+  \`plannotator inbox coordinator correct msg_01HARBOR --as waiting --why "Waits for the release on Friday."\`
 - \`stop <thread>\`: ends its agent's process, mid-turn too. Only for an agent you started with \`start\`, and only when the person asks, or when its agent is doing what no one asked for and cannot be undone (deleting work, pushing, publishing). Then say so in your chat at once, with why. The thread stays.
   \`plannotator inbox coordinator stop msg_01LEDGER\`
 - \`restart <thread> [<text>]\`: after your stop, the same session goes on; your words, if any, reach it as a \`tell\` does. After a failed start it is tried again as it was: your words are not sent.
@@ -187,7 +189,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 - An agent the person stopped stays stopped: \`tell\`, \`restart\`, \`answer\` and \`plan\` are refused for it until they start it again. Ask them in the chat.
 - Not in the trial: handing a thread to another agent, answering an agent's terminal prompt. When one is needed, tell the person.
 
-**Many at once.** \`tell\`, \`close\`, \`done\`, \`release\`, \`adopt\`, \`quiet\`, \`unquiet\`, \`answer\` and \`pass-up\` take several ids in one command. Each is checked on its own and gets its own line; one refused does not stop the rest, and the last line names what was not done. \`answer\` gives every question the same answer, so only where you read each one and it fits.
+**Many at once.** \`tell\`, \`close\`, \`done\`, \`release\`, \`adopt\`, \`quiet\`, \`unquiet\`, \`correct\`, \`answer\` and \`pass-up\` take several ids in one command. Each is checked on its own and gets its own line; one refused does not stop the rest, and the last line names what was not done. \`answer\` gives every question the same answer, so only where you read each one and it fits.
   \`plannotator inbox coordinator tell msg_01QUILL msg_01HARBOR i4105 "The release moved to Friday. Merge nothing before then."\`
 
 When you pass on what the person wants, quote their words. Beyond questions and plans, do not approve, merge or release anything for them unless they asked for exactly that in your chat.
@@ -352,6 +354,7 @@ plannotator inbox coordinator steps <thread> "<step>"... --as todo|doing|done|wa
 plannotator inbox coordinator tell <thread>... <text | -> | <thread> --to "<name>" <text | ->
 plannotator inbox coordinator adopt | release | done <thread>...
 plannotator inbox coordinator quiet | unquiet <thread>...
+plannotator inbox coordinator correct <thread>... --as waiting|working [--why <sentence>] | --clear
 plannotator inbox coordinator close <thread>...
 plannotator inbox coordinator stop <thread>
 plannotator inbox coordinator restart <thread> [<text | ->]
