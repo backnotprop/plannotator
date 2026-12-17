@@ -31,10 +31,21 @@ function copiesOf(tag: ListTag, computers: readonly Computer[]): { computer: Com
   if (!tag.machines) return [{ computer: self, id: tag.id }];
   const copies = Object.entries(tag.machines).flatMap(([machine, id]) => {
     const computer = computers.find((c) => c.id === machine);
-    return computer && (computer.self || !computer.marks || computer.marks.includes("tags")) ? [{ computer, id }] : [];
+    return computer && takesTags(computer) ? [{ computer, id }] : [];
   });
   return copies.sort((x, y) => Number(y.computer.self) - Number(x.computer.self));
 }
+
+const takesTags = (computer: Computer) => computer.self || !computer.marks || computer.marks.includes("tags");
+
+/** Linked computers holding the tag whose Plannotator is too old to take its change: each keeps its own. */
+const olderOf = (tag: ListTag, computers: readonly Computer[]) =>
+  Object.keys(tag.machines ?? {}).flatMap((machine) => {
+    const computer = computers.find((c) => c.id === machine);
+    return computer && !takesTags(computer) ? [plainName(computer.name ?? machine)] : [];
+  });
+
+const olderSaid = (names: string[]) => (names.length ? ` ${names.join(", ")} ${names.length === 1 ? "keeps its" : "keep their"} own: Plannotator there is too old to take it; update it there.` : "");
 
 /** A tag's rename, delete or restore on each of its copies: this computer's refusal stops the rest; a linked one's is said after. */
 async function changeEverywhere(ctx: Ctx<never>, copies: readonly { computer: Computer; id: string }[], body: Record<string, unknown>): Promise<{ done: string[]; waiting: string[]; refused: string[] }> {
@@ -101,7 +112,8 @@ export const TAG_COMMANDS: readonly Command<never>[] = [
       const taken = tags.find((t) => t.id !== tag.id && t.name.toLowerCase() === name.toLowerCase());
       if (taken) refuse("initiative_exists", `There is already a tag named ${taken.name}. Nothing changed.`, "name");
       const result = await changeEverywhere(ctx, copiesOf(tag, ctx.computers), { op: "rename", name });
-      return { text: `Renamed #${plainName(tag.name)} to #${plainName(name)}.${said(result)}\n`, json: { tag: { name, was: tag.name }, ...result }, undo: `${ctx.self} inbox tags rename ${shellWord(name)} ${shellWord(tag.name)}` };
+      const older = olderOf(tag, ctx.computers);
+      return { text: `Renamed #${plainName(tag.name)} to #${plainName(name)}.${said(result)}${olderSaid(older)}\n`, json: { tag: { name, was: tag.name }, ...result, older }, undo: `${ctx.self} inbox tags rename ${shellWord(name)} ${shellWord(tag.name)}` };
     },
   },
   {
@@ -119,7 +131,8 @@ export const TAG_COMMANDS: readonly Command<never>[] = [
       const copies = copiesOf(tag, ctx.computers);
       const result = await changeEverywhere(ctx, copies, { op: "delete" });
       const ids = copies.map(({ computer, id }) => (computer.self ? id : `${computer.id}:${id}`));
-      return { text: `Deleted #${plainName(tag.name)}; its threads stay.${said(result)}\n`, json: { tag: { name: tag.name }, deleted: true, ...result }, undo: `${ctx.self} inbox tags restore ${ids.join(" ")}` };
+      const older = olderOf(tag, ctx.computers);
+      return { text: `Deleted #${plainName(tag.name)}; its threads stay.${said(result)}${olderSaid(older)}\n`, json: { tag: { name: tag.name }, deleted: true, ...result, older }, undo: `${ctx.self} inbox tags restore ${ids.join(" ")}` };
     },
   },
   {
