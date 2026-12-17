@@ -20,6 +20,8 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "<thread> is its id (msg_…) or the name the window shows. A name that fits two is refused with each id.",
       "  A linked computer's thread is '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
       "  A change to a linked computer that is asleep waits and goes when it is back; a delete is refused until it is back.",
+      "combine and tidy ask a running agent; what it reads says you asked, not the person. combine prints combine-stop as its undo, and",
+      "  combine-undo once its thread came. delete and delete-archived have no undo; delete-archived without --yes only says what it would delete.",
     ],
     shape: "A thread is { id, name, state, project, unread, pinned, priority, snoozed_until, tags, questions, action_items, picked, messages, last_activity, computer } (questions, action_items: how many are open; picked: picked by the person, not sent)",
   },

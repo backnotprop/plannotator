@@ -15,9 +15,10 @@ import { type Command, type Kind, PROJECT_COMMANDS, PROJECTS_KIND } from "./comm
 import { PLAN_COMMANDS, QUESTION_COMMANDS, TARGETS_KIND } from "./questions";
 import { SUBAGENT_COMMANDS, SUBAGENTS_KIND } from "./subagents";
 import { THREAD_COMMANDS, THREADS_KIND } from "./threads";
+import { THREAD_MORE_COMMANDS } from "./threads-more";
 
 // Each noun's rows are typed by their own kind; the runner pairs a command with its noun's kind.
-export const COMMANDS = [...PROJECT_COMMANDS, ...PROJECT_MARK_COMMANDS, ...THREAD_COMMANDS, ...MESSAGE_COMMANDS, ...QUESTION_COMMANDS, ...PLAN_COMMANDS, ...AGENT_COMMANDS, ...AGENT_MARK_COMMANDS, ...SUBAGENT_COMMANDS, ...PULL_COMMANDS, ...CARD_COMMANDS, ...RULE_COMMANDS, ...SETTING_COMMANDS, ...FILE_COMMANDS, ...MACHINE_COMMANDS, ...PHONE_COMMANDS, ...TAG_COMMANDS] as unknown as readonly Command<unknown>[];
+export const COMMANDS = [...PROJECT_COMMANDS, ...PROJECT_MARK_COMMANDS, ...THREAD_COMMANDS, ...THREAD_MORE_COMMANDS, ...MESSAGE_COMMANDS, ...QUESTION_COMMANDS, ...PLAN_COMMANDS, ...AGENT_COMMANDS, ...AGENT_MARK_COMMANDS, ...SUBAGENT_COMMANDS, ...PULL_COMMANDS, ...CARD_COMMANDS, ...RULE_COMMANDS, ...SETTING_COMMANDS, ...FILE_COMMANDS, ...MACHINE_COMMANDS, ...PHONE_COMMANDS, ...TAG_COMMANDS] as unknown as readonly Command<unknown>[];
 
 export const KINDS = { projects: PROJECTS_KIND, threads: THREADS_KIND, messages: THREADS_KIND, questions: TARGETS_KIND, plans: TARGETS_KIND, agents: AGENTS_KIND, subagents: SUBAGENTS_KIND, pulls: THREADS_KIND, cards: PROJECTS_KIND, rules: NOTHING_KIND, settings: NOTHING_KIND, files: THREADS_KIND, machines: NOTHING_KIND, phones: NOTHING_KIND, tags: NOTHING_KIND } as unknown as Readonly<Record<string, Kind<unknown>>>;
 

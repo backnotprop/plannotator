@@ -82,10 +82,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST uploads/reuse": "n/a",
   "POST uploads": "n/a",
   "POST markups": "n/a",
-  "POST tidy": "not yet",
-  "POST combine": "not yet",
-  "POST combine/(cmb_[^/]+)/cancel": "not yet",
-  "POST combine/(cmb_[^/]+)/undo": "not yet",
   "POST combine/hold": "not yet",
   // Trust folder: the machine's owner only, after its warning (inbox-launch.md, "Trusting a folder").
   "POST launch/:id/trust": "person",
