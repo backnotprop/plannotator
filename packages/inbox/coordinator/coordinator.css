@@ -1,6 +1,7 @@
 @import "./reviewItem.css";
 @import "./chatBox.css";
 @import "./reviewWall.css";
+@import "./reviewWindow.css";
 /*
  * The `coordinator` switch's screen (packages/inbox/coordinator/; docs/agent-guides/inbox-coordinator.md): the list of
  * its threads beside its chat, its pieces in the chat, its page, its sidebar entry. Existing tokens only, so light and
@@ -185,6 +186,7 @@
 .ib-co-pu { min-width: 0; margin: 8px 0 4px; }
 .ib-co-pu-who { display: flex; align-items: center; gap: 7px; margin: 0 0 6px 2px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }
 .ib-co-pu-who .ib-mk { transform: scale(0.82); }
+.ib-co-pu-why { margin: 0 0 8px 2px; font-size: var(--ib-fs-14, 14px); overflow-wrap: anywhere; }
 .ib-co-pu-card { min-width: 0; max-width: 640px; }
 .ib-co-pu-foot { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-top: 10px; padding-left: 2px; }
 .ib-co-pu-to { min-width: 0; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); overflow-wrap: anywhere; }

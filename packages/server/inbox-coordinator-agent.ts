@@ -23,7 +23,7 @@
  */
 import { permissionThreadForReader } from "@plannotator/shared/inbox/permission-reader";
 import { COORDINATOR_MANAGE_VERBS, isCoordinatorManageVerb, type CoordinatorManage, type CoordinatorManageVerb } from "./inbox-coordinator-manage";
-import type { InboxLookItem } from "@plannotator/core/inbox-looks";
+import { lookUnchosen, type InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
@@ -37,7 +37,7 @@ import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_S
 import { correctedWords, COORDINATOR_CORRECTIONS, type CoordinatorCorrectionAs } from "@plannotator/shared/inbox/coordinator-correct";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
-import { COORDINATOR_REVIEW_OPS, lookRelease, lookUnchosen, lookWords, reviewHomes } from "@plannotator/shared/inbox/coordinator-review";
+import { COORDINATOR_REVIEW_OPS, lookRelease, lookWords, reviewHomes } from "@plannotator/shared/inbox/coordinator-review";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
