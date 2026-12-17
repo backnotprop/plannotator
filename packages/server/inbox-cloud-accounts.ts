@@ -170,13 +170,17 @@ export function createCloudAccounts(options: {
     return { linked: INBOX_CLOUD_PROVIDERS.flatMap((provider) => (meta[provider] ? [{ provider, account: meta[provider]!.account }] : [])) };
   };
 
-  /** boat runs agents the Inbox starts (`coordinator start --in boat`). */
-  const BOAT_ON = "start agents there first, when the work can succeed there: coordinator start --in boat";
+  /**
+   * boat runs agents the Inbox starts (`coordinator start --in boat`), only when its person said when and how: the owner,
+   * 2026-12-17, "it's up to users to decide and dictate when and how coordinators should ever use boat or any cloud agent".
+   */
+  const ONLY_WHEN_ASKED = "start agents there only when the person has said when and how";
+  const BOAT_ON = `${ONLY_WHEN_ASKED}: coordinator start --in boat`;
   const room = async (): Promise<string[]> =>
     Promise.all(
       linked().linked.map(async ({ provider, account }) => {
         const name = `${provider === "boat" ? "boat" : "Conductor"}${account ? ` (${account})` : ""}`;
-        if (provider === "conductor") return `${name}: linked; the Inbox starts agents there (agent "conductor").`;
+        if (provider === "conductor") return `${name}: linked; ${ONLY_WHEN_ASKED}: coordinator start --agent conductor.`;
         try {
           const key = await vault.get(vaultAccount("boat"));
           if (!key) return `${name}: the key is no longer kept here; link boat again.`;
