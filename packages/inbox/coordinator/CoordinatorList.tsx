@@ -291,7 +291,7 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
             </VisibleRows>
           </WorkerGroup>
         ))}
-        {!selectedPlace && onJumpToAsk && onShowMessage && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} chat={coordinator.thread_id} asks={asks} threads={lines.byId} onJump={onJumpToAsk} answers={askAnswers} onShow={onShowMessage} />}
+        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} chat={coordinator.thread_id} asks={asks} threads={lines.byId} onJump={onJumpToAsk} answers={askAnswers} onShow={onShowMessage ?? NO_JUMP} />}
       </div></div>
     </aside>
   );
