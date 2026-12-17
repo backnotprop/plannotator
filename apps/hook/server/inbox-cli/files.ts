@@ -119,7 +119,7 @@ async function saveTo(ref: ThreadRef, file: FileShape, sent: boolean, target: st
     if (!ref.computer.self && code === "device_route_not_found") refuse("update_needed", `Plannotator on ${ref.computer.name} is too old to hand over a file to another computer. Update Plannotator on ${ref.computer.name}, then run it again.`);
     refuse(code ?? "inbox_unavailable", `it could not be read${code ? ` (${code})` : ""}`);
   }
-  await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), createWriteStream(target, { flags: "wx" }));
+  await pipeline(Readable.fromWeb(response.body as unknown as import("node:stream/web").ReadableStream), createWriteStream(target, { flags: "wx" }));
 }
 
 /** Why a copy was not made, in words with no place on disk. */

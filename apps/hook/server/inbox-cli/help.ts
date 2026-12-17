@@ -150,9 +150,10 @@ const self = "plannotator";
 
 /** One line per noun: its verbs, that each takes --json, and where its page is. */
 export function commandTree(): string[] {
-  return NOUNS.map((noun) => {
+  return NOUNS.flatMap((noun) => {
     const verbs = COMMANDS.filter((c) => c.noun === noun).map((c) => c.verb);
-    return `${self} inbox ${noun} ${verbs.join("|")} [--json]    (${self} inbox ${noun} --help)`;
+    const line = `${self} inbox ${noun} ${verbs.join("|")} [--json]    (${self} inbox ${noun} --help)`;
+    return noun === "machines" ? [line, `${self} inbox computers …    (the same as machines)`] : [line];
   });
 }
 
