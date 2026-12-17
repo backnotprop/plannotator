@@ -282,6 +282,8 @@ export async function startPlanReviewServer(options: {
 	let resolveDecision!: (result: PlanReviewDecision) => void;
 	const decisionListeners = new Set<(result: PlanReviewDecision) => void | Promise<void>>();
 	let decisionSettled = false;
+	// What settled it, told to a later decision from another tab (`duplicate`), as the Bun server does.
+	let settledAs: "approved" | "denied" | undefined;
 	// Hold the revision while a decision awaits note integrations. Count claims
 	// so one failed save cannot release another request still in progress.
 	let decisionClaims = 0;
@@ -307,6 +309,7 @@ export async function startPlanReviewServer(options: {
 	const publishDecision = (result: PlanReviewDecision): boolean => {
 		if (decisionSettled) return false;
 		decisionSettled = true;
+		settledAs = result.approved ? "approved" : "denied";
 		resolveDecision(result);
 		for (const listener of decisionListeners) {
 			// Each listener runs on a microtask, so a SYNCHRONOUS throw becomes a
@@ -687,7 +690,7 @@ export async function startPlanReviewServer(options: {
 				return;
 			}
 			if (decisionSettled) {
-				json(res, { ok: true, duplicate: true });
+				json(res, { ok: true, duplicate: true, ...(settledAs ? { decision: settledAs } : {}) });
 				return;
 			}
 			if (closedByHost) {
@@ -805,7 +808,7 @@ export async function startPlanReviewServer(options: {
 				return;
 			}
 			if (decisionSettled) {
-				json(res, { ok: true, duplicate: true });
+				json(res, { ok: true, duplicate: true, ...(settledAs ? { decision: settledAs } : {}) });
 				return;
 			}
 			if (closedByHost) {
@@ -855,6 +858,11 @@ export async function startPlanReviewServer(options: {
 			if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
 			publishDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
 			json(res, { ok: true, savedPath });
+		} else if (url.pathname === "/api/host-dialog" && req.method === "POST") {
+			// "Decide in Claude Code instead" (the Bun plan server's
+			// `hostDialogApproval`): Pi never hosts Claude Code, so it never
+			// advertises the row and answers this as the Bun server does then.
+			handleApiNotFound(res, url.pathname);
 		} else if (url.pathname.startsWith("/api/")) {
 			handleApiNotFound(res, url.pathname);
 		} else {

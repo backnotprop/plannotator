@@ -10,15 +10,18 @@ import { join, resolve } from "node:path";
 import {
   MOD_PLAN_APPROVAL_MAX_AGE_MS,
   MOD_PLAN_APPROVAL_VERSION,
+  MOD_PLAN_HANDOVER_VERSION,
   MOD_PLAN_APPROVALS_DIR,
   modPlanApprovalsDir,
   modPlanHash,
   takeModPlanApproval,
 } from "./mod-plan-approval";
+import { takeModPlanApproval as takeModPlanApprovalV0_29_37 } from "./test-fixtures/mod-plan-approval-v0.29.37";
 import {
   normalizePlanForHash,
   PLAN_APPROVAL_RECORD_VERSION,
   PLAN_APPROVALS_DIR,
+  PLAN_HANDOVER_RECORD_VERSION,
   planApprovalRecord,
 } from "../hooks/mod/plan";
 import { planApprovalPathOf } from "../hooks/mod/launch";
@@ -48,13 +51,19 @@ async function modSha256(text: string): Promise<string> {
 /** Write a record exactly as the mod does (its path helper, its record builder, its hash). */
 async function writeModRecord(
   dataDir: string,
-  options: { session?: string; toolUseId?: string; plan?: string; permissionMode?: string; at?: number } = {},
+  options: { session?: string; toolUseId?: string; plan?: string; permissionMode?: string; at?: number; hostDialog?: true } = {},
 ): Promise<string> {
   const plan = options.plan ?? PLAN;
   const { dir, path } = planApprovalPathOf(dataDir, options.session ?? SESSION, options.toolUseId ?? "toolu_02");
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const record = planApprovalRecord(
-    { hash: await modSha256(normalizePlanForHash(plan)), plan, permissionMode: options.permissionMode, version: 1 },
+    {
+      hash: await modSha256(normalizePlanForHash(plan)),
+      plan,
+      permissionMode: options.permissionMode,
+      version: 1,
+      ...(options.hostDialog ? { hostDialog: options.hostDialog } : {}),
+    },
     options.at ?? Date.now(),
   );
   writeFileSync(path, JSON.stringify(record));
@@ -78,6 +87,7 @@ describe("the mod and the CLI agree on the record", () => {
   test("the folder name, the version and the hash", async () => {
     expect(PLAN_APPROVALS_DIR).toBe(MOD_PLAN_APPROVALS_DIR);
     expect(PLAN_APPROVAL_RECORD_VERSION).toBe(MOD_PLAN_APPROVAL_VERSION);
+    expect(PLAN_HANDOVER_RECORD_VERSION).toBe(MOD_PLAN_HANDOVER_VERSION);
     const plan = `${PLAN}\n\n  `;
     expect(modPlanHash(plan)).toBe(await modSha256(normalizePlanForHash(plan)));
     expect(planApprovalPathOf("/data", SESSION, "t").dir).toBe(modPlanApprovalsDir("/data", SESSION)!);
@@ -98,6 +108,25 @@ describe("takeModPlanApproval", () => {
     expect(existsSync(path)).toBe(false);
     // Taken: the same request again finds nothing, and the classic review runs.
     expect(takeModPlanApproval(event, { dataDir, now: Date.now() })).toBeNull();
+  });
+
+  test("a plan left to Claude Code's dialog is taken once, as no approval", async () => {
+    const dataDir = scratch();
+    const path = await writeModRecord(dataDir, { hostDialog: true });
+
+    expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toEqual({ toHostDialog: true });
+    expect(existsSync(path)).toBe(false);
+    // Used: a later ExitPlanMode (after "keep planning" in the dialog) gets nothing from it.
+    expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toBeNull();
+  });
+
+  test("an older classic hook (v0.29.37) never reads a hand-over as an approval: it skips the record, an approval it still allows", async () => {
+    const dataDir = scratch();
+    const handover = await writeModRecord(dataDir, { hostDialog: true });
+    expect(takeModPlanApprovalV0_29_37(permissionRequest(), { dataDir, now: Date.now() })).toBeNull();
+    expect(existsSync(handover)).toBe(true);
+    await writeModRecord(dataDir, { toolUseId: "toolu_03" });
+    expect(takeModPlanApprovalV0_29_37(permissionRequest(), { dataDir, now: Date.now() })?.behavior).toBe("allow");
   });
 
   test("the plan file wins over a stale inline plan, as the mod matched it (#1667)", async () => {
@@ -194,7 +223,7 @@ describe("the classic hook as a process", () => {
   });
   afterAll(() => removeStubbedHtml(stubs));
 
-  async function runHook(dataDir: string, event: Record<string, unknown>, timeoutMs: number) {
+  async function runHook(dataDir: string, event: Record<string, unknown>, timeoutMs: number, extra: Record<string, string> = {}) {
     const root = scratch();
     const proc = Bun.spawn([process.execPath, "run", entry], {
       cwd: root,
@@ -213,6 +242,7 @@ describe("the classic hook as a process", () => {
         PLANNOTATOR_AI: "disabled",
         PLANNOTATOR_SHARE: "disabled",
         PLANNOTATOR_ORIGIN: "claude-code",
+        ...extra,
       },
     });
     const timer = setTimeout(() => proc.kill(), timeoutMs);
@@ -245,6 +275,30 @@ describe("the classic hook as a process", () => {
     });
     // No session was registered: no server ran.
     expect(existsSync(join(dataDir, "sessions")) ? readdirSync(join(dataDir, "sessions")) : []).toEqual([]);
+  }, 30_000);
+
+  test("a plan left to Claude Code's dialog: the hook prints nothing, so Claude Code shows its own dialog", async () => {
+    const dataDir = scratch();
+    const path = await writeModRecord(dataDir, { hostDialog: true });
+
+    const { stdout, stderr, code } = await runHook(dataDir, permissionRequest(), 20_000, { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "" });
+
+    expect(code).toBe(0);
+    expect(stdout).toBe("");
+    expect(stderr).not.toContain("http://");
+    expect(existsSync(path)).toBe(false);
+    expect(existsSync(join(dataDir, "sessions")) ? readdirSync(join(dataDir, "sessions")) : []).toEqual([]);
+  }, 30_000);
+
+  // Fails closed: where no one sees that dialog (an Inbox-launched background session, Cowork, an unknown
+  // entrypoint) the hand-over is no approval either: the classic review opens and the person decides there.
+  test("a plan left to Claude Code's dialog, where no one sees that dialog: the review opens, never an allow", async () => {
+    const dataDir = scratch();
+    await writeModRecord(dataDir, { hostDialog: true });
+    // The server would wait for a decision; it is killed once it is up.
+    const { stdout, stderr } = await runHook(dataDir, permissionRequest(), 6_000, { CLAUDE_CODE_ENTRYPOINT: "cli", PLANNOTATOR_LAUNCH: "launch-1" });
+    expect(stdout).toBe("");
+    expect(stderr).toContain("http://");
   }, 30_000);
 
   test("without a record the classic review opens as before", async () => {

@@ -258,6 +258,32 @@ describe("what wakes it, and how often", () => {
     expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, w.notes[0]!, "Codex")!.notice).toBe(COORDINATOR_WATCH_NOTICE);
   });
 
+  test("another coordinator's question or answer wakes one that holds no thread; its news waits for a batch that goes anyway", () => {
+    const letter = (w: ReturnType<typeof setup>, kind: "news" | "question" | "answer", words: string) =>
+      w.items.add(w.id, [{ kind: "coordinator", letter: kind, at: w.state.now, thread: `let_${words.length}`, key: "coo_other", name: "Night desk on Mac mini", project: null, agent: null, detail: words, words }]);
+    const w = setup([]);
+    later(w, MIN);
+    letter(w, "news", "I start four agents on the mini.");
+    later(w, 2 * H);
+    expect(w.watch.check()).toBe(0);
+    letter(w, "question", "Is anyone of yours on the redirect?");
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+    // Both, each on its own line: the news does not hide the question, and neither reads as the person's.
+    expect(w.notes[0]).toContain('"Night desk on Mac mini", another coordinator, not the person, asks you: "Is anyone of yours on the redirect?"');
+    expect(w.notes[0]).toContain('"I start four agents on the mini." Needs no reply.');
+    expect(w.notes[0]).not.toMatch(/\d threads?,/);
+    later(w, H);
+    letter(w, "answer", "Yes.");
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+    // The question stays open until it is answered; what only informs is done with once it was seen.
+    w.coordinators.add(w.id, { thread_id: "msg_fern", how: "started", from_message_id: null }, new Date(w.state.now));
+    w.state.shapes.set("msg_fern", { agent: "working", agentAt: w.state.now });
+    w.watch.check();
+    expect(w.items.find(w.id, { kind: "coordinator", state: "open" }).map((i) => i.letter)).toEqual(["question"]);
+  });
+
   test("a permission prompt waiting on the person wakes nothing", () => {
     const w = setup();
     shape(w, "msg_fern", { agent: "idle", questions: [{ id: "msg_p", prompt: "Allow Bash?", at: T0 + MIN, permission: true }] });

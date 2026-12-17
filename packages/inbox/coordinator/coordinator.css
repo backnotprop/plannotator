@@ -735,7 +735,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
      press would end on its time, a click on nothing. */
   .pn-inbox [data-co-chat] .ib-message[data-author="person"]:focus-within:not(:has(.ib-delivered :focus)) > .ib-fline,
   .pn-inbox [data-co-chat] .ib-message[data-co-reply]:is(:focus, :has(> .ib-fline :focus)) > .ib-fline,
-  .pn-inbox [data-co-chat] .ib-message[data-co-reply]:not(:has(+ .ib-message[data-co-reply])) > .ib-fline { display: flex; }
+  .pn-inbox [data-co-chat] .ib-message[data-co-reply]:not(:has(+ .ib-message[data-co-reply]:not([data-co-first]))) > .ib-fline { display: flex; }
   .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 1; }
   /* The time row is part of the gap to the person's next bubble. */
   .pn-inbox [data-co-chat] .ib-message[data-co-reply] + .ib-message[data-author="person"] { margin-top: 8px; }
