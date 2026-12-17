@@ -813,7 +813,8 @@ for (const phone of [false, true]) {
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
-      const last = pane.locator('[data-message-article]').filter({ hasText: 'The signed build is now live.' });
+      // An agent's article: the message it answers carries its first words too, on the link down to it.
+      const last = pane.locator('[data-message-article][data-author="agent"]').filter({ hasText: 'The signed build is now live.' });
       const link = last.locator('[data-sent-quote]');
       await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
       await link.click();
