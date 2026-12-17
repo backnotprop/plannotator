@@ -602,18 +602,22 @@ export function inboxQuestionsInPlaceOrder<T extends { position: number; attachm
 // ─────────────────────────────── Superseding ───────────────────────────────
 
 // `q-` a question, `a-` an action item (an Inbox `:::action`).
-const SUPERSEDE_REF_RE = /^(msg_[0-9A-HJKMNP-TV-Z]{26})(?:\/((?:q|a)-[0-9a-f]{8}(?:-\d{1,3})?))?$/;
+const SUPERSEDE_REF_RE = /^(msg_[0-9A-HJKMNP-TV-Z]{26})(?:\/((?:q|a)-[0-9a-f]{8}(?:-\d{1,3})?)(?:@(\d{1,9}))?)?$/;
 
 /**
  * One id an agent supersedes with (send_message's `supersedes`, or a token of
  * a `Replaces:` line): `<message id>` (every open question of that message)
  * or `<message id>/<key>` (one). Null when it is neither.
+ *
+ * `<message id>/<key>@<revision>` supersedes the question only while it is still at that revision: once the person
+ * has picked, changed or answered it, the send is refused instead of losing their answer. The picture hint
+ * (`packages/server/inbox-question-pictures.ts`) names a question this way; null `revision` when the ref has none.
  */
-export function parseInboxSupersedeRef(value: unknown): { message_id: string; key: string | null } | null {
+export function parseInboxSupersedeRef(value: unknown): { message_id: string; key: string | null; revision: number | null } | null {
   if (typeof value !== "string") return null;
   const match = SUPERSEDE_REF_RE.exec(value.trim());
   if (!match) return null;
-  return { message_id: match[1]!, key: match[2] ?? null };
+  return { message_id: match[1]!, key: match[2] ?? null, revision: match[3] === undefined ? null : Number(match[3]) };
 }
 
 const BARE_KEY_RE = /^(?:q|a)-[0-9a-f]{8}(?:-\d{1,3})?$/;

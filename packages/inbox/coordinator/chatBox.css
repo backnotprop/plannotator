@@ -82,3 +82,9 @@
 .ib-chat-context .ib-rsum { flex: 1 1 auto; }
 .ib-rmid.ib-chat-voice { flex: none; margin: 4px 10px 0; }
 .ib-chat-voice:not(:has(.ib-vline)) { display: none; }
+
+/* A phone with the keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box
+   keeps a little room round its edge. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  :root[data-ib-keyboard-pin] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot { padding-block: 2px 6px; }
+}

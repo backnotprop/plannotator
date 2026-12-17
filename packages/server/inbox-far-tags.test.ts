@@ -226,6 +226,8 @@ describe("the wake, on the agent's own computer", () => {
     expect(farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "B", context: { messages: -1 } }, ids, "u")?.context).toBeUndefined();
     expect(farWakeCommand({ type: "reply", id: "msg_01JZ0000000000000000000009", thread_id: ids.thread_id, body: "B" }, ids, "u")).toBeNull();
     expect(farWakeCommand({ type: "tidy", id: ids.reply_id, thread_id: ids.thread_id, body: "B" }, ids, "u")).toBeNull();
+    // A hand-off with no words, sent on from the thread's computer: still no note here, whatever lines its body holds.
+    expect(farWakeCommand({ type: "reply", id: ids.reply_id, thread_id: ids.thread_id, body: "(They sent this from their linked computer `Studio`…)", handoff: { from: "Claude Code", no_note: true } }, ids, "u")?.handoff).toEqual({ from: "Claude Code", no_note: true });
   });
 
   test("a restart keeps what waits", () => {

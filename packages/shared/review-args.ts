@@ -3,6 +3,7 @@ import type { DiffType } from "./review-core";
 import { readdirSync, statSync, type Dirent } from "node:fs";
 import { join } from "node:path";
 import { isAbsoluteUserPath, resolveUserPath, stripWrappingQuotes } from "./resolve-file";
+import { resolveAtReference, stripAtPrefix } from "./at-reference";
 
 /**
  * The flat git diff ids `review --diff-type` accepts — exactly GIT_DIFF_TYPES
@@ -248,11 +249,24 @@ function looksLikePath(word: string): boolean {
   return /[\\/]/.test(word) || word.startsWith(".") || word.startsWith("~");
 }
 
+function statReviewPath(candidate: string, cwd: string): { resolved: string; isDirectory: boolean } | undefined {
+  const resolved = resolveUserPath(candidate, cwd);
+  if (!resolved) return undefined;
+  try {
+    return { resolved, isDirectory: statSync(resolved).isDirectory() };
+  } catch {
+    return undefined;
+  }
+}
+
 /**
  * Turn the parser's positional words into a review directory, before any VCS
  * discovery. Slash-command hosts forward raw user words verbatim, so prose
  * among several words stays tolerated (#1483):
  *
+ * - Leading `@` reference markers from agent harnesses are stripped first,
+ *   falling back to the literal `@`-prefixed name for scoped-package-style
+ *   paths (matching `annotate`, via `resolveAtReference`).
  * - A sole word is the target: an existing directory opens there, and a file
  *   or a word that names nothing throws (a typo'd target must never review
  *   the caller's repo). Two sole words stay prose: one holding whitespace
@@ -275,31 +289,31 @@ export function resolveReviewTarget(
   const directories: string[] = [];
   const ignored: string[] = [];
   for (const word of words) {
-    const pathLike = looksLikePath(word);
+    const unquoted = stripWrappingQuotes(word);
+    const stripped = stripAtPrefix(unquoted);
+    const primary = stripped.trim() ? stripped : unquoted;
+    const pathLike = looksLikePath(primary) || looksLikePath(unquoted);
     if (!sole && !pathLike) {
       ignored.push(word);
       continue;
     }
-    const resolved = resolveUserPath(word, cwd);
-    let isDirectory: boolean | undefined;
-    try {
-      isDirectory = statSync(resolved).isDirectory();
-    } catch {
-      isDirectory = undefined;
+    const dirCandidate = resolveAtReference(unquoted, (candidate) => statReviewPath(candidate, cwd)?.isDirectory === true);
+    if (dirCandidate !== null) {
+      directories.push(resolveUserPath(dirCandidate, cwd));
+      continue;
     }
-    if (!sole && !isDirectory) {
+    if (!sole) {
       ignored.push(word);
       continue;
     }
-    if (isDirectory === undefined) {
-      if (pathLike || (!/\s/.test(word) && parsed.patchFile === undefined)) {
-        throw new Error(missingReviewFolderMessage(word, resolved, cwd));
-      }
-      ignored.push(word);
-      continue;
+    const fileCandidate = resolveAtReference(unquoted, (candidate) => statReviewPath(candidate, cwd) !== undefined);
+    if (fileCandidate !== null) {
+      throw new Error(reviewFileTargetMessage(fileCandidate, resolveUserPath(fileCandidate, cwd)));
     }
-    if (!isDirectory) throw new Error(reviewFileTargetMessage(word, resolved));
-    directories.push(resolved);
+    if (pathLike || (!/\s/.test(primary) && parsed.patchFile === undefined)) {
+      throw new Error(missingReviewFolderMessage(primary, resolveUserPath(primary, cwd), cwd));
+    }
+    ignored.push(word);
   }
   if (directories.length + (parsed.prUrl ? 1 : 0) > 1) {
     throw new Error("Review accepts only one directory or PR/MR URL. Quote paths containing spaces.");
@@ -330,9 +344,10 @@ function missingReviewFolderMessage(word: string, resolved: string, cwd: string)
     const number = word.replace("#", "");
     lines.push(`To review pull request ${number}, pass its URL: plannotator review https://github.com/<owner>/<repo>/pull/${number}`);
   } else if (suggestions.length === 1) {
-    lines.push(`Did you mean ${suggestions[0]}? Run: plannotator review ${shellWord(suggestions[0]!)}`);
+    const suggestion = literalRecoveryPath(suggestions[0]!);
+    lines.push(`Did you mean ${suggestion}? Run: plannotator review ${shellWord(suggestion)}`);
   } else if (suggestions.length > 1) {
-    lines.push(`Did you mean one of these folders? ${suggestions.join(", ")}`);
+    lines.push(`Did you mean one of these folders? ${suggestions.map(literalRecoveryPath).join(", ")}`);
   } else {
     lines.push("To review another folder, run: plannotator review <path to an existing folder>");
   }
@@ -343,9 +358,14 @@ function missingReviewFolderMessage(word: string, resolved: string, cwd: string)
 function reviewFileTargetMessage(word: string, resolved: string): string {
   return [
     `${resolved} is a file, not a folder; nothing was opened.`,
-    `To comment on the file, run: plannotator annotate ${shellWord(word)}`,
+    `To comment on the file, run: plannotator annotate ${shellWord(literalRecoveryPath(word))}`,
     REVIEW_CURRENT_PROJECT_LINE,
   ].join("\n");
+}
+
+/** Prefix a literal `@`-starting path with `./` so recovery commands are not re-stripped as harness references. */
+function literalRecoveryPath(word: string): string {
+  return word.startsWith("@") ? `./${word}` : word;
 }
 
 /**

@@ -9,6 +9,8 @@ export interface InboxToolCall {
 export interface InboxStepWords {
   label: string;
   detail?: string;
+  command?: string;
+  description?: string;
 }
 
 type Kind = "read" | "edit" | "write" | "command" | "search" | "list" | "fetch" | "websearch" | "agent" | "todo" | "think" | "other";
@@ -46,8 +48,17 @@ export function inboxStepFile(path: string): string {
 }
 
 export function inboxStepCommand(command: string): string {
-  const first = command.split("\n").find((line) => line.trim()) ?? command;
-  return first.replace(/^\s*cd\s+\S+\s*&&\s*/, "").trim();
+  // Skip shell setup only at the start. Keep the original script for the open step.
+  let rest = command.trim();
+  const setup = /^(?:cd[ \t]+(?:'[^']*'|"[^"]*"|[^;&\n'"])+(?:&&|;|\n)|(?:export[ \t]+)?\w+=(?:'[^']*'|"[^"]*"|[^\s;&'"])+(?:\s+|&&|;)|(?:function\s+)?\w+\s*\(\s*\)\s*\{[^}]*\}\s*;?)/;
+  while (rest) {
+    const prefix = setup.exec(rest);
+    if (!prefix) break;
+    const next = rest.slice(prefix[0].length).trimStart();
+    if (!next) break;
+    rest = next;
+  }
+  return rest.split("\n", 1)[0]!.trim();
 }
 
 export function inboxDiffCounts(diff: string): string | null {
@@ -91,7 +102,7 @@ export function inboxToolStepWords(call: InboxToolCall): InboxStepWords {
       break;
     case "command": {
       const command = pick(input, COMMAND_KEYS);
-      if (command) return { label: `Ran ${inboxStepCommand(command)}` };
+      if (command) return { label: `Ran ${inboxStepCommand(command)}`, command, description: pick(input, ["description"]) ?? undefined };
       break;
     }
     case "search": {
