@@ -128,7 +128,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
         {showWork && gone.length > 0 && <button type="button" className="ib-co-btn" onClick={() => setGone(g => g.slice(0, -1))}>Undo</button>}
         {threadId && <><SnoozeButton pick={until => host.snooze(threadId, until)} />
           <SendToButton rows={rows} from={threadId} /></>}
-        <Tip content="Close" side="bottom"><button type="button" className="ib-iconbtn" data-decide-close="" aria-label="Close Decide" onClick={leave}><Icon name="close" size={17} /></button></Tip>
+        <Tip content="Close" side="bottom"><button type="button" className="ib-iconbtn" data-decide-close="" aria-label="Close Decide" onClick={leave}><Icon name="x" size={18} /></button></Tip>
       </div>
     </div>
 
