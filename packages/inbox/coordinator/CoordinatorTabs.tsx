@@ -129,6 +129,8 @@ export interface TabsProps {
   workerFocus: boolean;
   onWorkerFocus: (active: boolean) => void;
   openOutside: (id: string) => void;
+  /** What a goal links: in the chat, in one of its threads, or elsewhere in the Inbox. */
+  openLink?: (target: WorkerTarget) => void;
   chatFile?: ChatFileTabs;
   wide?: boolean;
   onWide?: () => void;
@@ -144,7 +146,7 @@ interface DockProps extends TabsProps {
 /** The list stays mounted under worker tabs, including its open disclosure and scroll position.
  * The width that matters is what's left beside the sidebar, even when the dock itself is hidden. */
 export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host, target, show, compact, visible, obscured, phone,
-  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, chatFile, wide = false, onWide }: DockProps) {
+  onCompact, onBack, returnReview, review, onJumpToAsk, workerFocus, onWorkerFocus, openOutside, openLink, chatFile, wide = false, onWide }: DockProps) {
   const dock = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState<TabCapacity>(1);
   const [tight, setTight] = useState(phone);
@@ -343,7 +345,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
           <div key={key} className="ib-co-panel" hidden={!selected} {...spaceTabPanelProps(prefix, key)}>
             <RegionBoundary name="Goal" resetKey={key} onClose={() => close(key)} closeLabel="Back to Threads">
               <GoalPage coordinator={coordinator} goal={goal} chat={thread} lines={lines} active={selected && viewing}
-                jump={message => onJumpToAsk?.(message)} open={show} />
+                jump={message => onJumpToAsk?.(message)} open={openLink ?? show} />
             </RegionBoundary>
           </div>
         );

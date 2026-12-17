@@ -654,7 +654,7 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     await picker.click();
     await page.locator('[data-co-option="goal:release-0"]').click();
     const goal = page.locator('[data-goal="release-0"]');
-    const image = goal.locator('.ib-goal-compare img').last();
+    const image = goal.locator('.ib-goal-media img');
     await expect(image).toBeVisible();
     await image.click();
     const overlay = page.locator('[data-image-lightbox]');

@@ -120,11 +120,11 @@ async function start(m: Machine): Promise<void> {
 }
 
 /** An agent on Laptop writes a new thread (its `send_message`). */
-async function say(session: string, subject: string, body: string, replyTo?: string, machine = laptop, path = folder): Promise<string> {
+async function say(session: string, subject: string, body: string, replyTo?: string, machine = laptop, path = folder, attachments?: string[]): Promise<string> {
   const res = await fetch(`${base(machine)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: path, agent_host: 'claude-code', agent_session: session, ...(replyTo ? { reply_to: replyTo } : { subject }), body } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: path, agent_host: 'claude-code', agent_session: session, ...(replyTo ? { reply_to: replyTo } : { subject }), body, ...(attachments ? { attachments } : {}) } } }),
   });
   const text = await res.text();
   return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent.thread_id;
@@ -949,7 +949,7 @@ for (const phone of [false, true]) {
     const thread = await write('I have the first draft ready.');
     const made = await pressOn('/api/inbox/coordinators', { thread_id: thread, name: 'Release notes' }, owner);
     const view = await browser.newPage({
-      viewport: phone ? { width: 390, height: 844 } : { width: 1440, height: 900 },
+      viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 },
       isMobile: phone, hasTouch: phone, reducedMotion: 'reduce',
     });
     try {
@@ -986,44 +986,63 @@ for (const phone of [false, true]) {
       await expect(strip.locator('[role="tab"][data-key="goal:date"]')).toHaveAttribute('aria-selected', 'true');
       await expect(strip.locator('[data-worker-tools], [data-file-actions]')).toHaveCount(0);
       await view.screenshot({ path: join(shots, `uncurated-${owner.name}.png`) });
-      const finished = cli(owner, 'coordinator', 'ask', 'date', '--state', 'complete', '--result', 'The date and title share one line.',
-        '--show', `${proof}/1,${proof}/2`, '--details', 'Keep the title on one line.', '--thread', worker, '--session', session);
-      expect(finished.status, finished.err).toBe(0);
+      writeFileSync(join(project, 'layout.html'), '<h1>Both layouts</h1>');
+      await say('ses-date-' + owner.name, 'Date layout', 'Both layouts, to compare.', worker, owner, project, ['layout.html']);
+      const layout = (await read<{ thread: { messages: { id: string; attachments?: unknown[] }[] } }>(owner, `/api/inbox/threads/${worker}`)).thread.messages.find(m => m.attachments?.length)!.id;
+      const ask = (...flags: string[]) => {
+        const done = cli(owner, 'coordinator', 'ask', 'date', ...flags, '--session', session);
+        expect(done.status, done.err).toBe(0);
+      };
+      ask('--state', 'in-progress', '--now', 'Drawn both ways, and being built.', '--thread', worker);
+      await expect(goal).toContainText('Drawn both ways, and being built.', { timeout: 30_000 });
+      ask('--state', 'complete', '--result', 'The date and title share one line.', '--quote', 'move the date next to the title', '--show', `${proof}/1 Before, ${proof}/2 Now`,
+        '--details', `You want the date next to the title. [${from}]\nBoth layouts were drawn, and one line reads best. [${proof}, ${layout}]`, '--link', `${layout}/1 Both layouts`);
       await expect(goal).toContainText('The date and title share one line.', { timeout: 30_000 });
-      // The rest of the conversation stays in the chat.
-      await expect(goal).not.toContainText('The date now appears');
-      const comparison = goal.locator('.ib-goal-compare img');
-      if (phone) {
-        await goal.getByRole('button', { name: 'Before', exact: true }).click();
-        await expect(comparison.first()).toBeVisible();
-        await goal.getByRole('button', { name: 'After', exact: true }).click();
-        await expect(comparison.first()).toBeHidden();
-      }
-      await expect.poll(() => comparison.last().evaluate(i => (i as HTMLImageElement).naturalWidth)).toBe(440);
-      await comparison.last().click();
+      // The conversation is summed up and linked, never copied; nothing of how far it was.
+      await expect(goal.locator('.ib-goal-talk li')).toHaveText([/^You want the date next to the title\. *Show the message: You, /, /^Both layouts were drawn, and one line reads best\..*Release notes, .*Claude Code, /], { timeout: 30_000 });
+      await expect(goal.getByRole('button', { name: 'Date layout' })).toContainText('Claude Code · ');
+      for (const gone of ['msg_', 'The date now appears', 'being built', 'is on it', 'check the links']) await expect(goal).not.toContainText(gone);
+      const shown = goal.locator('.ib-goal-media img');
+      const width = () => shown.evaluate(i => (i as HTMLImageElement).naturalWidth);
+      await expect(goal.getByRole('button', { name: 'Now', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect.poll(width).toBe(440);
+      await goal.getByRole('button', { name: 'Before', exact: true }).click();
+      await expect.poll(width).toBe(440);
+      await shown.click();
       const picture = view.locator('[data-image-lightbox]');
       await expect(picture).toBeVisible();
       await view.keyboard.press('Escape');
       await expect(picture).toHaveCount(0);
       await expect(goal).toBeVisible();
       await expect(strip.locator('[data-key="goal:date"]')).toHaveAttribute('aria-selected', 'true');
-      // The work: the goal's threads and their pull requests, folded, its arrow at the right end.
-      const work = goal.locator('details');
-      const summary = work.locator('summary');
-      await expect(summary).toHaveText(/^\s*The work · 1 thread\s*$/);
-      expect(await summary.evaluate(el => {
-        const text = document.createRange();
-        text.selectNodeContents(el.firstChild!);
-        return el.querySelector('svg')!.getBoundingClientRect().left >= text.getBoundingClientRect().right;
-      })).toBe(true);
-      await summary.click();
-      await expect(work.getByRole('link', { name: /plannotator#42/ })).toHaveAttribute('href', 'https://github.com/backnotprop/plannotator/pull/42');
-      await expect(work.getByRole('button', { name: 'Date layout' })).toBeVisible();
+      await expect(goal.getByRole('link', { name: /plannotator#42/ })).toHaveAttribute('href', 'https://github.com/backnotprop/plannotator/pull/42');
+      await expect(goal).not.toContainText(/not known|unknown/i);
+      // No sideways scroll, and on a phone nothing to press is smaller than a finger.
+      expect(await goal.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0);
+      if (phone) for (const box of await goal.locator('button, a.ib-goal-link').evaluateAll(all => all.map(el => el.getBoundingClientRect().height))) expect(box).toBeGreaterThanOrEqual(40);
       if (!phone) await expect(chat).toBeVisible();
       for (const colorScheme of ['light', 'dark'] as const) {
         await view.emulateMedia({ colorScheme });
         await view.screenshot({ path: join(shots, `goal-${phone ? 'phone' : 'desktop'}-${colorScheme}.png`) });
       }
+      // Its page and its thread open here, from the computer they are on.
+      const back = async () => {
+        const tab = strip.locator('[role="tab"][data-key="goal:date"]');
+        if (await tab.isVisible()) return tab.click();
+        await strip.locator('[data-co-pick]').click();
+        await view.locator('[data-co-option="goal:date"]').click();
+      };
+      await goal.getByRole('button', { name: 'Both layouts' }).click();
+      const file = view.locator('.ib-co-dock iframe').first();
+      await expect(file.contentFrame().getByRole('heading', { name: 'Both layouts' })).toBeVisible({ timeout: 30_000 });
+      await back();
+      await goal.getByRole('button', { name: 'Date layout' }).click();
+      await expect(goal).toBeHidden();
+      await back();
+      // A message in a thread opens there, beside the chat; the person's own shows in the chat.
+      await goal.locator(`[data-goal-from="${layout}"]`).click();
+      await expect(view.locator(`.ib-co-dock [data-message-article="${layout}"]`)).toBeVisible({ timeout: 30_000 });
+      await back();
       await goal.locator(`[data-goal-source="${from}"]`).click();
       await expect(chat.locator(`[data-message-article="${from}"]`)).toBeFocused();
       if (phone) await expect(goal).toBeHidden();
@@ -1084,6 +1103,36 @@ for (const phone of [false, true]) {
       await expect(source).toBeVisible();
     } finally { await page.close(); }
   });
+
+  // A page too large to keep has no frame that loads.
+  for (const large of [false, true]) {
+    test('Review counts a page ' + (large ? 'too large to show ' : '') + 'as seen once it was on screen, on the other computer too ' + (phone ? 'on phone' : 'on desktop'), async ({ browser }) => {
+      const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];
+      const session = 'ses-review-page-' + (large ? 'large-' : '') + owner.name;
+      const project = scratchProject(join(owner.root, 'src'), large ? 'review-page-large' : 'review-page');
+      for (const name of ['before', 'after']) writeFileSync(join(project, name + '.html'), `<!doctype html><title>Notes</title><h1>Release notes, ${name}</h1>${large ? `<!--${'x'.repeat(8_500_000)}-->` : ''}`);
+      const root = await say(session, 'Coordinator of pages', 'The notes are a page now.', undefined, owner, project);
+      const made = await pressOn('/api/inbox/coordinators', { thread_id: root, name: 'Coordinator of pages' }, owner);
+      const finished = await say(session + '-notes', 'Notes as a page', 'Here is the page.', undefined, owner, project, ['before.html', 'after.html']);
+      for (const args of [['adopt', finished], ['review', 'add', finished, '--why', 'You asked for a page.']]) {
+        const done = cli(owner, 'coordinator', ...args, '--session', session);
+        expect(done.status, done.err).toBe(0);
+      }
+      const seen = async () => (await read<{ items: { id: string; seen_at?: string | null }[] }>(owner, '/api/inbox/looks')).items.find(i => i.id === finished)?.seen_at;
+      const view = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1180 }, isMobile: phone, hasTouch: phone });
+      try {
+        await view.goto(`${reader.url}#thread=${root}`);
+        const toggle = view.locator('[data-co-chat] .ib-flip button').last();
+        await expect(toggle).toHaveText(/Review\s*1/, { timeout: 30000 });
+        expect(await seen()).toBeNull();
+        await toggle.click();
+        const window = view.locator('.ib-review-window');
+        await expect(large ? window.locator('[data-look-too-large]') : window.frameLocator('iframe').getByRole('heading', { name: 'Release notes, after' })).toBeVisible();
+        await expect.poll(async () => !!(await seen())).toBe(true);
+        await expect(window.locator('.ib-flip button').last()).toHaveText('Review');
+      } finally { await view.close(); await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner); }
+    });
+  }
 
   test('Review flips to a linked coordinator’s work and replies to its owner ' + (phone ? 'on phone' : 'on desktop'), async ({ browser }) => {
     const [owner, reader] = phone ? [studio, laptop] : [laptop, studio];

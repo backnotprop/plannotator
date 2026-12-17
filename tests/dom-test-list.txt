@@ -142,6 +142,8 @@ packages/inbox/coordinator/coordinatorStopMenus.test.tsx
 packages/inbox/coordinator/coordinatorTot.test.tsx
 packages/inbox/coordinator/floatingFoot.test.tsx
 packages/inbox/coordinator/visibleRows.test.tsx
+packages/inbox/coordinator/goalPage.test.tsx
+packages/inbox/coordinator/reviewSeen.test.tsx
 packages/inbox/coordinator/reviewPicture.test.tsx
 packages/inbox/coordinator/reviewQuestionFoot.test.tsx
 packages/inbox/fileViewClean.test.tsx

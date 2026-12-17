@@ -161,6 +161,11 @@ describe("run", () => {
       ok: true, call: { key: "title", result: flags[1], show: flags[3], state: "complete" },
     });
     expect(parseCoordinatorCommand(["ask", "title", "--remove", ...flags]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["ask", "title", "--show", "msg_a/1 Before, msg_b/2 Now"])).toMatchObject({ ok: true, call: { key: "title", show: "msg_a/1 Before, msg_b/2 Now" } });
+    expect(parseCoordinatorCommand(["ask", "title", "--result", "Done."]).ok).toBe(false);
+    const given = ["--link", "#12", "--link", "msg_a/1 Sizes", "--unlink", "#9", "--now", "Built.", "--quote", ""];
+    expect(parseCoordinatorCommand(["ask", "title", ...given])).toMatchObject({ ok: true, call: { key: "title", links: ["#12", "msg_a/1 Sizes"], unlinks: ["#9"], now: "Built.", quote: "" } });
+    for (const argv of [["ask", "title", "--remove", "--link", "#12"], ["asks", "--link", "#12"], ["ask", "title", "--link"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
   });
 
   test("ask --details: text, stdin or empty to clear; a pipe that brought nothing changes nothing; asks takes one key", async () => {
