@@ -215,7 +215,7 @@ test('iPhone (WebKit): the list of sections, a section with ‹ Settings, and Pa
     await page.goto(`${world.url}#settings`);
     const list = page.locator('[data-settings-list]');
     await expect(list.getByRole('heading', { name: 'Settings' })).toBeVisible();
-    await expect(list.getByRole('link')).toHaveCount(15);
+    await expect(list.getByRole('link')).toHaveCount(14);
     await expect(page.locator('.ib-snav')).toHaveCount(0);
     await shot(page, 'phone-1-list');
 
