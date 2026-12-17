@@ -233,7 +233,6 @@ export interface SidebarProps {
   onFeedback?: (tab: HelpFeedbackTab) => void;
   /** Opens the Accounts page (#accounts) from its row at the foot, the sidebar item `usage`. Absent: no row. */
   onAccounts?: () => void;
-  canEnableUsage?: boolean;
   /**
    * The settings are not read yet: the foot, and the places from Inbox on (a switch adds Board, Grid, Routines or
    * Reviews among them), stay hidden until every row is known, so none arrives late and moves the others.
@@ -653,7 +652,7 @@ export function Sidebar(props: SidebarProps) {
       case 'copy-prompt':
         return <ConnectAgentPill mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
-        return <AccountsRow threads={props.agentRows} canEnable={props.canEnableUsage} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
+        return <AccountsRow threads={props.agentRows} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
       case 'settings':
         // Controls side by side, never one inside the other: the row opens Settings, "?" opens the Help menu
         // (components/HelpMenu.tsx; it sits where the keyboard button was, so it keeps that button's place and class),

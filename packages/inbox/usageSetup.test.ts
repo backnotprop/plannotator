@@ -1,7 +1,6 @@
-import type { MachineAccounts } from './useAccounts';
+import type { InboxAccount } from '@plannotator/core/inbox-types';
 import { expect, test } from 'bun:test';
 import type { InboxAgent, InboxAuthor } from '@plannotator/core/inbox-types';
-import { canOfferClaudeUsage } from './capabilities';
 import { overviewGroups, overviewNearLimit } from './accountsOverview';
 import { usageActivity, usageSteps, withoutSetupRows, type UsageSetupInput } from './usageSetup';
 
@@ -9,10 +8,12 @@ const author = (host: string, machine?: string): InboxAuthor => ({ kind: 'agent'
 const off = { state: 'off' } as const;
 const out = { read: { state: 'signed_out' }, at: 1 } as const;
 const mini = { id: 'm', name: 'Mini', read: off };
+const main = (over: Partial<InboxAccount> = {}): InboxAccount => ({ number: 1, active: true, alias: 'Main', email: null, organizationName: null, isOrganization: false, usageStatus: 'ok', usageError: null, usageRetryAt: null, usageAgeSeconds: 0, usage: { fiveHour: { pct: 96, countdown: null, clock: null, resetsAt: null }, sevenDay: null, scoped: [] }, ...over });
+const claude = (over: Partial<InboxAccount> = {}) => ({ state: 'accounts' as const, accounts: [main(over)] });
+const signedOut = { usageStatus: 'no_credentials', usage: null } as const;
 const inputs = (): UsageSetupInput => ({
   view: off,
   machines: [mini],
-  canEnable: true,
   usage: { codex: out, antigravity: out, opencode: out, linked: [{ ...mini, codex: out, antigravity: out, opencode: out }] },
   activity: usageActivity([], null, null),
 });
@@ -34,7 +35,6 @@ test('a writer on a linked computer, a hand-off back here and duplicate threads 
   );
   const steps = usageSteps(input);
   expect(steps.map((s) => [s.tool, s.computer, s.command ?? s.action])).toEqual([
-    ['claude-code', null, 'enable'],
     ['opencode', null, '/connect'],
     ['codex', 'Mini', 'codex login'],
   ]);
@@ -42,11 +42,42 @@ test('a writer on a linked computer, a hand-off back here and duplicate threads 
   expect(usageSteps(input).some((s) => s.tool === 'codex')).toBe(false);
 });
 
-test('a shared switch has one action even with two Claude writers, and none when locked', () => {
+test('a signed-out Claude Code is set up on the computer that answered so, agents or none; its empty row goes', () => {
   const input = inputs();
-  input.activity = usageActivity([{ author: author('claude-code') }, { author: author('claude-code'), machine: 'm' }], null, null);
-  expect(usageSteps(input).filter((s) => s.action === 'enable')).toHaveLength(1);
-  expect(usageSteps({ ...input, canEnable: false })).toHaveLength(0);
+  input.view = claude(signedOut);
+  input.machines = [{ ...mini, read: claude(signedOut) }];
+  const steps = usageSteps(input);
+  expect(steps.map((s) => [s.key, s.computer, s.command, s.agentless])).toEqual([
+    ['claude-code:self:1', null, 'claude auth login', true],
+    ['claude-code:m:1', 'Mini', 'claude auth login', true],
+  ]);
+  const groups = overviewGroups({ ...input.usage, codex: null, antigravity: null, opencode: null, linked: [], machines: input.machines, machinesAt: 1, now: 1, claude: { at: 1, read: input.view! } });
+  expect(withoutSetupRows(groups, steps)).toEqual([]);
+});
+
+test('an unreadable Claude login points to that computer and never to a sign-in; a key, another provider or kept figures ask nothing', () => {
+  const input = inputs();
+  input.view = claude({ usageStatus: null, usageError: 'unavailable', usage: null });
+  input.machines = [{ ...mini, read: claude({ usageStatus: null, usageError: 'timeout', usage: null }) }];
+  expect(usageSteps(input).map((s) => [s.computer, s.action, s.command])).toEqual([
+    [null, 'agents', undefined],
+    ['Mini', undefined, undefined],
+  ]);
+  input.machines = [];
+  for (const read of [claude({ usageStatus: 'api_key', usage: null }), claude({ usageStatus: 'no_plan', usage: null }), claude({ usageError: 'timeout' })]) {
+    input.view = read;
+    expect(usageSteps(input)).toEqual([]);
+  }
+});
+
+test('a computer without Claude Code says nothing unless a Claude Code agent is known there', () => {
+  const input = inputs();
+  input.view = { state: 'not_installed', tool: 'claude' };
+  input.machines = [];
+  expect(usageSteps(input)).toEqual([]);
+  input.activity = usageActivity([{ author: author('claude-code') }], null, null);
+  expect(usageSteps(input).map((s) => s.key)).toEqual(['claude-code:self']);
+  expect(overviewGroups({ ...input.usage, codex: null, antigravity: null, opencode: null, linked: [], machines: [], machinesAt: 1, now: 1, claude: { at: 1, read: input.view! } })).toEqual([]);
 });
 
 test('an API key, an unavailable reader and a missing CLI never prompt the person to change their sign-in', () => {
@@ -90,35 +121,6 @@ test('Pi gets no independent login, even on a computer with signed-out Codex. Ol
   expect(steps({ ...pi, runs_on: { provider: 'openai-codex', name: 'ChatGPT', signed_in: true } })).toEqual([]);
   expect(steps({ ...pi, runtime: 'oh-my-pi' })).toEqual([]);
   expect(steps({ ...pi, state: 'ended' })).toEqual([]);
-});
-
-test('a Claude writer never surfaces the held shortcut on either side of a link. Readings already shared still show', () => {
-  const input = inputs();
-  input.canEnable = canOfferClaudeUsage({ on: false, env: null });
-  input.activity = usageActivity([{ author: author('claude-code') }, { author: author('claude-code', 'm') }], null, null);
-  expect(usageSteps(input)).toEqual([]);
-  expect(canOfferClaudeUsage({ on: false, env: false })).toBe(false);
-  const read: MachineAccounts['read'] = {
-    state: 'accounts',
-    accounts: [
-      {
-        number: 1,
-        active: true,
-        alias: 'Main',
-        email: null,
-        organizationName: null,
-        isOrganization: false,
-        usageStatus: null,
-        usageError: null,
-        usageRetryAt: null,
-        usageAgeSeconds: 0,
-        usage: { fiveHour: { pct: 96, countdown: null, clock: null, resetsAt: null }, sevenDay: null, scoped: [] },
-      },
-    ],
-  };
-  input.machines = [{ ...mini, read }];
-  const groups = overviewGroups({ ...input.usage, machines: input.machines, machinesAt: 1, now: 1, claude: { at: 1, read: off } });
-  expect(overviewNearLimit(withoutSetupRows(groups, usageSteps(input)))).toEqual({ tool: 'claude-code', pct: 96 });
 });
 
 test('unknown readings on another computer name it and never open local settings or suggest a sign-in', () => {
