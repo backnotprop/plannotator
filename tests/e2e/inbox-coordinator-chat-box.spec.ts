@@ -76,7 +76,8 @@ async function start(name: string): Promise<Machine> {
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({
     experimental: { coordinator: true }, inboxLaunch: { enabled: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN },
-    theme: { mode: 'system', light: 'plannotator', dark: 'kanagawa-wave' }, inboxTextSize: 14,
+    // The laptop's window wears the theme a fresh Inbox has: its `--secondary` is a bright teal.
+    theme: { mode: 'system', light: 'plannotator', dark: name === 'Laptop' ? 'plannotator' : 'kanagawa-wave' }, inboxTextSize: 14,
   }));
   const env: Record<string, string> = {
     PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_MACHINE_NAME: name,
@@ -148,8 +149,6 @@ async function chatIn(browser: Browser, here: Machine, there: Machine, phone = f
     const side = page.locator('.ib-side').first();
     if (await side.isVisible()) await pane.locator('.ib-co-navtoggle').click();
     await expect(side).toBeHidden();
-    const hide = pane.getByRole('button', { name: 'Hide Threads' });
-    if (await hide.isVisible().catch(() => false)) await hide.click();
   }
   await page.waitForTimeout(700);
   return { page, pane };
@@ -201,7 +200,7 @@ const paste = (pane: Locator, files: { name: string; type: string; b64: string }
 /** The press on the line, and what must and must not stand in what opens. */
 async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   await lineOf(pane).locator('button').first().click();
-  const panel = page.locator('.ib-cw');
+  const panel = page.locator('.ib-cwpop');
   await expect(panel.locator('[data-cw-now]')).toContainText(SAID);
   await expect(panel.locator('[data-cw-now]')).toContainText('Run the chat tests');
   await expect(panel.locator('[data-cw-before]')).toContainText('Read how the cards fold');
@@ -209,10 +208,12 @@ async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   await expect(panel).not.toContainText('bun run');
   await expect(panel.locator('[data-step-status]')).toHaveText([/flips/, /Goals/, /Pick/, /Permission/, /Release/]);
   await expect(panel).toBeInViewport({ ratio: 1 });
+  await expectReadable(panel);
+  await expectReadable(pane.locator('.ib-pfoot .ib-rbox'));
   return panel;
 }
 
-/** A phone with the keyboard up: the box keeps its own corners and face, and nothing of its edge is cut. */
+/** A phone with the keyboard up: nothing of the box's edge is cut, and the foot never slides sideways. */
 async function expectWholeEdge(page: Page, pane: Locator): Promise<void> {
   const box = pane.locator('.ib-pfoot .ib-rbox');
   // The page reads the real keyboard (phone.ts) and would take the marks away again: they are held while `up`.
@@ -227,18 +228,31 @@ async function expectWholeEdge(page: Page, pane: Locator): Promise<void> {
   }, up);
   await fieldOf(pane).focus();
   await keyboard(true);
-  const seen = await box.evaluate((el) => {
-    const row = getComputedStyle(el.querySelector(':scope > .ib-rrow')!);
-    const own = getComputedStyle(el);
+  const room = await box.evaluate((el) => {
     const foot = el.closest('.ib-pfoot')!.getBoundingClientRect();
     const at = el.getBoundingClientRect();
-    return { corners: row.borderRadius === own.borderRadius, face: row.backgroundColor === own.backgroundColor, room: Math.min(at.top - foot.top, foot.bottom - at.bottom, at.left - foot.left) };
+    return Math.min(at.top - foot.top, foot.bottom - at.bottom, at.left - foot.left);
   });
-  expect(seen).toMatchObject({ corners: true, face: true });
-  expect(seen.room).toBeGreaterThanOrEqual(1);
+  expect(room).toBeGreaterThanOrEqual(1);
+  expect(await pane.locator('.ib-pfoot').evaluate((foot) => { foot.scrollLeft = 200; return foot.scrollLeft; }), 'px the foot slides sideways').toBe(0);
   await shoot(page, '7-phone-keyboard');
   await keyboard(false);
   await fieldOf(pane).blur();
+}
+
+/** The words on a surface can be read on it, in whichever theme the window wears. */
+async function expectReadable(surface: Locator): Promise<void> {
+  const contrast = await surface.evaluate((el) => {
+    const ink = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!;
+    const light = (color: string) => {
+      ink.clearRect(0, 0, 1, 1); ink.fillStyle = color; ink.fillRect(0, 0, 1, 1);
+      const [r, g, b] = [...ink.getImageData(0, 0, 1, 1).data].slice(0, 3).map((c) => (c / 255 <= 0.04045 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+    };
+    const [a, b] = [light(getComputedStyle(el).color), light(getComputedStyle(el).backgroundColor)].sort((x, y) => y - x);
+    return (a! + 0.05) / (b! + 0.05);
+  });
+  expect(contrast).toBeGreaterThan(7);
 }
 
 test.describe.configure({ mode: 'serial' });
@@ -304,7 +318,7 @@ test('the line comes and goes over the box and nothing else moves; a press says 
   for (const of of ['foot', 'box', 'read']) expect(places(frames, of), of).toHaveLength(1);
 });
 
-test('pasted pictures stand whole over the words, a file keeps its name, and × takes one away', async ({ browser }) => {
+test('pasted pictures and a file stand in the box, a file keeps its name, and × takes one away', async ({ browser }) => {
   const { page, pane } = await chatIn(browser, studio, studio);
   const png = { name: 'image.png', type: 'image/png', b64: await picture(browser) };
   await fieldOf(pane).click();
@@ -314,9 +328,6 @@ test('pasted pictures stand whole over the words, a file keeps its name, and × 
   await expect(files).toHaveCount(1);
   const img = files.first().locator('img');
   await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(0);
-  const shape = await img.evaluate((el: HTMLImageElement) => ({ drawn: el.clientWidth / el.clientHeight, file: el.naturalWidth / el.naturalHeight }));
-  expect(Math.abs(shape.drawn - shape.file)).toBeLessThan(0.05);
-  expect((await img.boundingBox())!.y).toBeLessThan((await fieldOf(pane).boundingBox())!.y);
   await page.waitForTimeout(800);
   await shoot(page, '5-picture');
   // The same chat opened again finds the picture, not its file's name.
@@ -387,7 +398,8 @@ test('on a computer six times slower, typing, pasting and Send answer at once', 
   const cdp = await page.context().newCDPSession(page);
   await cdp.send('Emulation.setCPUThrottlingRate', { rate: 6 });
   // From the press to the first frame that shows its result.
-  const answered = (what: 'typed' | 'pasted' | 'sent') => page.evaluate((what) => new Promise<number>((ok) => {
+  // Resolves once the page listens (slowed down, that takes its time too); the answer is then `took` on the window.
+  const listen = (what: 'typed' | 'pasted' | 'sent') => page.evaluate((what) => void ((window as unknown as { took: Promise<number> }).took = new Promise<number>((ok) => {
     const foot = document.querySelector('section.ib-pane[data-co-chat] .ib-pfoot')!;
     const field = foot.querySelector('textarea')!;
     const was = field.value;
@@ -398,13 +410,12 @@ test('on a computer six times slower, typing, pasting and Send answer at once', 
       look();
     };
     document.addEventListener(what === 'pasted' ? 'paste' : 'keydown', start, { capture: true, once: true });
-  }), what);
+  })), what);
   const took: Record<string, number[]> = { typed: [], pasted: [], sent: [] };
   const time = async (what: 'typed' | 'pasted' | 'sent', act: () => Promise<unknown>) => {
-    const wait = answered(what);
-    await page.waitForTimeout(60);
+    await listen(what);
     await act();
-    took[what]!.push(Math.round(await wait));
+    took[what]!.push(Math.round(await page.evaluate(() => (window as unknown as { took: Promise<number> }).took)));
   };
   for (const letter of 'Make it flip one thing at a time') await time('typed', () => page.keyboard.press(letter === ' ' ? 'Space' : letter));
   // Send: words alone three times, then words with a picture three times. Out means the box is empty, its picture too.

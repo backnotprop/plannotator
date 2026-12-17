@@ -36,7 +36,7 @@ function inbox(name: string) {
   writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n');
   chmodSync(join(bin, 'tailscale'), 0o755);
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false }, theme: { mode: 'system', light: 'plannotator', dark: 'kanagawa-wave' }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxLaunch: { enabled: true, fullPermissions: false }, theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'], inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const folder = scratchProject(join(root, 'code'), 'harbor');
   for (const dir of [claude, join(agents, '.claude')]) writeFileSync(join(dir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   const trusted = JSON.stringify({ projects: { [folder]: { hasTrustDialogAccepted: true } } });
@@ -83,8 +83,14 @@ const feed = (page: Page) => pane(page).locator('article.ib-message').evaluateAl
 const card = (page: Page): Locator => pane(page).locator('[data-co-first]');
 const quiet = (on: ReturnType<typeof inbox>) => on.press('/api/inbox/settings', { notifications: { dismissed: true } });
 
+/** The person's look: a computer's picture with the sidebar closed (none while a dialog is open over it). */
 async function shot(page: Page, name: string) {
   mkdirSync(shots, { recursive: true });
+  const open = page.locator('[data-coordinator-new]:visible');
+  if (!name.startsWith('phone') && (await open.count()) && !(await page.locator('dialog[open]').count())) {
+    await page.locator('[data-sidebar="trigger"]:visible').first().click();
+    await expect(open).toHaveCount(0);
+  }
   await page.mouse.move(1250, 800).catch(() => {});
   await page.waitForTimeout(400);
   await page.screenshot({ path: join(shots, `${name}.png`) });
@@ -116,6 +122,7 @@ for (const phone of [false, true]) {
       page.on('pageerror', (error) => errors.push(error.message));
       await page.goto(on.url);
       await page.locator('[data-thread-id]').first().waitFor();
+      if (!phone && goal) await shot(page, 'desktop-0-list');
       const dialog = await newCoordinator(page);
       if (goal) await dialog.locator('textarea').fill(goal);
       await shot(page, `${name}-1-new-message`);

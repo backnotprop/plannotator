@@ -80,10 +80,10 @@ test("the grill-me tip is registered beside the line, waiting for every other ca
 
 test("the same-day group, in the owner's order (2026-11-10): the tab icon, themes, the view choice, Rows, the sound, voice, none with a tenure; then the later group, each with one", () => {
   const ids = INBOX_REVEALS.filter((entry) => !entry.aside && entry.id !== "code_review" && entry.id !== "review_welcome").map((entry) => entry.id);
-  expect(ids).toEqual(["tab_icon", "theme_chooser", VIEW_CHOICE, "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "thread_pane", "board", "routines", BRO, AGENT_RULES]);
+  expect(ids).toEqual(["tab_icon", "theme_chooser", VIEW_CHOICE, "simple_intro", "smart_suggest", "deep_inbox", "list_intro", "sound", "voice", "grid_notice", "snooze", "personal_agents", "priority", "thread_pane", "board", "routines", BRO, AGENT_RULES]);
   const tenure = (id: RevealId) => INBOX_REVEALS.find((entry) => entry.id === id)!.tenureMs;
-  expect(ids.slice(0, 7).map(tenure)).toEqual([0, 0, 0, 0, 0, 0, 0]);
-  expect(ids.slice(7).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
+  expect(ids.slice(0, 10).map(tenure)).toEqual([0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  expect(ids.slice(10).map(tenure)).toEqual([2 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 3 * DAY, 2 * DAY, 2 * DAY, 2 * DAY]);
   expect(INBOX_REVEALS.find((entry) => entry.id === "tab_icon")).toEqual({ id: "tab_icon", kind: "update", tenureMs: 0, minThreads: 0, enabled: true });
 });
 
@@ -161,7 +161,8 @@ function simulate(user: User, days = 30, table: readonly RevealEntry[] = TABLE):
           table.map((entry) => [
             entry.id,
             // The code-review-only welcome: open only in that mode (docs/agent-guides/inbox-review-only.md), which no one here is in.
-            !done.has(entry.id) && entry.id !== "review_welcome" && (entry.id === "theme_chooser" ? user.defaultTheme === true : entry.id === CODE_REVIEW_OFFER.id ? user.codeReviewOff === true && user.update : entry.id === GRILL_ME ? user.grillMeGap !== undefined && day >= user.grillMeGap : entry.id === AGENT_RULES ? user.noRules === true : entry.id === "personal_agents" ? user.noPersonalAgent === true : entry.id === "priority" ? user.neverPriority === true : entry.id === "routines" ? user.goodDays !== undefined && day >= user.goodDays : entry.id === "thread_pane" ? user.paneUndecided === true : entry.kind === "offer" || user.update),
+            // Simple list's two dialogs (`simple_intro`, `deep_inbox`): who they are for is the page's (a browser's view, the list's count); none of these people.
+            !done.has(entry.id) && entry.id !== "review_welcome" && entry.id !== "simple_intro" && entry.id !== "smart_suggest" && entry.id !== "deep_inbox" && (entry.id === "theme_chooser" ? user.defaultTheme === true : entry.id === CODE_REVIEW_OFFER.id ? user.codeReviewOff === true && user.update : entry.id === GRILL_ME ? user.grillMeGap !== undefined && day >= user.grillMeGap : entry.id === AGENT_RULES ? user.noRules === true : entry.id === "personal_agents" ? user.noPersonalAgent === true : entry.id === "priority" ? user.neverPriority === true : entry.id === "routines" ? user.goodDays !== undefined && day >= user.goodDays : entry.id === "thread_pane" ? user.paneUndecided === true : entry.kind === "offer" || user.update),
           ]),
         ),
         waitingSince: saved.waitingSince,

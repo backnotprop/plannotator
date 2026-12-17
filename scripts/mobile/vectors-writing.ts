@@ -12,7 +12,8 @@
  * - `tagDeliveryLine` (packages/inbox/tags.ts): the line under a sent reply for each agent it tagged, the session's
  *   connection not known (the phone reads none).
  * - `ackPillLine` (packages/inbox/thread/ackLine.ts): the line under a 👍, its session's connection not known (the
- *   phone reads none); `shipping`: the thread ships (core `shipItOn` on its root).
+ *   phone reads none); `shipping`: the thread ships (core `shipItOn` on its root), for a Ship it reaction settled
+ *   before `/ship` (`not_sent: "shipping"`).
  * - `takeBackOffered` (packages/inbox/takeBack.ts): which of the person's messages Take back is offered on.
  * - `reactionSpeech` (packages/inbox/components/ReactionTray.tsx): what a screen reader says for a reaction that
  *   shows its emoji alone, by the emoji's name in the window's own list (`emojiRow`).

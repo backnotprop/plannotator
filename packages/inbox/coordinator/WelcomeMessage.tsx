@@ -7,7 +7,6 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { automaticTot, pickedTot } from '../../shared/inbox/coordinator-tot';
 import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
-import { whenTime } from '../format';
 import { CoordinatorWelcome, type FirstGoal } from './CoordinatorWelcome';
 import { coordinatorWrites } from './coordinatorStore';
 import { useCoordinatorComputers } from './coordinatorComputers';
@@ -53,7 +52,6 @@ export function WelcomeMessage({ coordinator, host, name, goal }: { coordinator:
 
   return (
     <article className="ib-message" data-author="agent" data-co-reply="" data-co-first="" aria-label={name}>
-      <div className="ib-co-byline"><bdi aria-hidden="true">{name}</bdi><span>{whenTime(coordinator.created_at)}</span></div>
       <div className="ib-msg">
         <div className="ib-body">
           <CoordinatorWelcome

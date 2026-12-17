@@ -446,9 +446,9 @@ test.skipIf(!hasDom)('the row hover action marks read without opening the thread
   act(() => (el.querySelector('[data-list-refresh]') as HTMLButtonElement).click());
   await until(() => el.querySelector('[data-section-id="quiet"] .ib-n')?.textContent === '1', 'the row in Quiet');
   expect(sectionOfRow(el, ids.waiting)).toBeNull();
-  // Quiet is folded: open it, and the row says why it is there, with no action of its own.
+  // Quiet is folded: open it, and the row simply looks read: no words, no action of its own.
   act(() => (el.querySelector('[data-section-id="quiet"] .ib-band') as HTMLButtonElement).click());
-  expect(el.querySelector(`[data-row="${ids.waiting}"] .ib-c .ib-cs`)?.textContent).toBe('Read');
+  expect(el.querySelector(`[data-row="${ids.waiting}"] [data-count-words]`)).toBeNull();
   expect(el.querySelector(`[data-row="${ids.waiting}"] [data-row-mark-read]`)).toBeNull();
 });
 

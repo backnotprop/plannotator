@@ -16,7 +16,7 @@ import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
   message: InboxMessageWire;
-  coordinatorReply?: 'first' | 'continuation';
+  coordinatorReply?: boolean;
   phone: boolean;
   one: boolean;
   isNew: boolean;
@@ -42,6 +42,8 @@ export type MessageHeadData = {
   live: boolean;
   /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none (off a phone its place is still kept on an agent's message; the person's has none). */
   face: 'plain' | 'skills' | null;
+  /** No face on this head: the thread's title carries its one agent's (thread/soleFace.ts). */
+  faceOff?: boolean;
   acts: MessageActsRef;
   copy: { readonly current: CopyMenuHost };
 };
@@ -51,9 +53,11 @@ export type MessageHeadData = {
  * words) the coordinator's face; the person's the reply arrow. In a coordinator's chat its agent's status mark is on
  * the chat's top face instead (coordinator/statusOnTop.ts).
  */
-export function HeadMark({ message }: { message: InboxMessageWire }) {
+export function HeadMark({ message, off }: { message: InboxMessageWire; off?: boolean }) {
   const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
   const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
+  // Its box kept empty (inbox.css `[data-face-off]`): the name stays where it was, and a later face moves nothing.
+  if (off) return <span className="ib-mk ib-big" data-face-off="" aria-hidden="true" />;
   if (own) return <OwnStartTile name={own} />;
   if (message.author.kind === 'agent') {
     const mark = <AuthorMark author={message.author} big noStatus={onTop} />;
@@ -87,12 +91,7 @@ export function drawMessageHead(d: MessageHeadData) {
         onKeyDown={(event) => acts.current.closeHeaderOnEscape(message.id)(event)}
       />
     ) : null;
-  const stamp = (
-    <Tip content={d.fullWhen}>
-      <span data-full-when="">{time}</span>
-    </Tip>
-  );
-  const menu = (
+  return (
     <MessageMenu
       phone={d.phone}
       newest={d.copy}
@@ -108,7 +107,7 @@ export function drawMessageHead(d: MessageHeadData) {
               )}
               {/* Only its icon's hover target takes the pointer here (inbox.css): a press on it folds, as the row's does. */}
               <span className="ib-a11y-skip" onClick={one ? undefined : toggle}>
-                <HeadMark message={message} />
+                <HeadMark message={message} off={d.faceOff} />
               </span>
               <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
                 {d.nameMenu ? (
@@ -159,8 +158,9 @@ export function drawMessageHead(d: MessageHeadData) {
             </>
           )}
           <span className="ib-fl-tm">
-            {isNew && <span className="ib-newtag">New</span>}
-            {d.coordinatorReply !== 'first' && stamp}
+            <Tip content={d.fullWhen}>
+              <span data-full-when="">{time}</span>
+            </Tip>
             {d.live && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
               <Tip content="Reply">
                 <button
@@ -181,15 +181,5 @@ export function drawMessageHead(d: MessageHeadData) {
         </div>
       )}
     />
-  );
-  if (d.coordinatorReply !== 'first') return menu;
-  return (
-    <>
-      <div className="ib-co-byline">
-        <bdi aria-hidden="true">{name}</bdi>
-        {stamp}
-      </div>
-      {menu}
-    </>
   );
 }
