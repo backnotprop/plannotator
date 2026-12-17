@@ -207,7 +207,7 @@ test.skipIf(!hasDom)('one switch: Super threads on saves nothing; “Prompt on a
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     if (String(input) === '/api/inbox/settings' && init?.method === 'POST') {
       saves.push(JSON.parse(String(init.body)).scheduled_threads);
-      return Response.json({ scheduled_threads: { on: true, login: 'added' } });
+      return Response.json({ scheduled_threads: { on: true } });
     }
     return answer(input, init);
   }) as typeof fetch;

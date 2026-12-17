@@ -14,7 +14,7 @@
  * Browser-safe and dependency-free apart from core's own question model.
  */
 
-import type { InboxLooked, InboxLookMark } from "./inbox-looks";
+import type { InboxLooked, InboxLookSeen, InboxLookMark } from "./inbox-looks";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive, InboxReviewResolved } from "./review-threads";
 import type { QuestionAnswer, QuestionKind } from "./question-block";
 import type { InboxAnnotationRecord, InboxAttachment, InboxAttachmentKind, InboxInlineImage, InboxLiveSiteRef } from "./inbox-attachments";
@@ -760,6 +760,8 @@ export interface InboxMessage {
   look?: InboxLookMark;
   /** On that message: the person said it looks good (Review). Null once taken back. Additive. */
   looked?: InboxLooked | null;
+  /** Review: this version was on the person's screen (store `markLooksSeen`). The window's; a coordinator reads it with its `review` command. */
+  look_seen?: InboxLookSeen | null;
   /** On a root: each finished move of one of the thread's agents to boat or back (`InboxAgentMove`). Additive. */
   moves?: InboxAgentMove[] | null;
   /** The sender's idempotency key, when one was given. */
@@ -825,6 +827,9 @@ export interface InboxMessage {
    * one. The chat moves by this message's `handoff`, which the store writes at once for an agent already running and,
    * for a new one, as it records the note delivered: until then the chat is still its former agent's.
    *
+   * `made`: the first words of a coordinator's chat that another of the person's agents made for them (server
+   * inbox-coordinator-manage.ts). `coordinator` is then that agent's session, `name` and `host` its own.
+   *
    * `answer` and `plan`: the coordinator answered for the person through their own Send. Not an Inbox note, so it closes
    * the question and settles the plan; `isInboxCoordinatorReply` keeps it from reading as the person's.
    */
@@ -832,7 +837,7 @@ export interface InboxMessage {
     coordinator: string;
     name: string;
     host: string | null;
-    kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan";
+    kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan" | "made";
     /** `answer`: the coordinator's `--why`, kept with the answer so its own decisions read with their reasons (coordinator-item-read.ts). Absent: none given, or an older Inbox. */
     why?: string;
     /**
@@ -4807,7 +4812,7 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `agent-command`: it takes another agent's start or message by command (`messages` and `threads/:id/tell` with `by`)
  * and marks it as that agent's, never the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks", "project-writes", "command-by", "agent-command"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks", "looks-seen", "project-writes", "command-by", "agent-command"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

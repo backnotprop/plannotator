@@ -19,6 +19,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { inboxLaunchedSession } from "@plannotator/core/inbox-run-line";
+import type { InboxLookListed } from "@plannotator/core/inbox-looks";
 import { ulid, type InboxAgent, type InboxListRow } from "@plannotator/core/inbox-types";
 import { COORDINATOR_EVENTS } from "@plannotator/shared/inbox/coordinator-types";
 import type {
@@ -40,6 +41,7 @@ import type {
 import { addRefusal, isLiveEntry, makeRefusal, type CoordinatorRefusal } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_ACTIVITY_KINDS, COORDINATOR_CAPS, COORDINATOR_DEFAULT_SETTINGS, coordinatorInstructionsOf, isFieldRefusal, passOf, settingsOf } from "@plannotator/shared/inbox/coordinator-fields";
 import { askDetailsText, coordinatorAsksOf } from "@plannotator/shared/inbox/coordinator-asks";
+import { boundedReview, coordinatorReviewOf } from "@plannotator/shared/inbox/coordinator-review";
 import { goalKeptWith } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { isCoordinatorTot, type CoordinatorTot } from "@plannotator/shared/inbox/coordinator-tot";
 import { boundedCleared, clearedOf, clearedStillIn, withCleared } from "@plannotator/shared/inbox/coordinator-cleared";
@@ -104,6 +106,8 @@ export interface InboxCoordinatorStore {
   askDetails(id: string, keys: readonly string[]): Record<string, InboxCoordinatorAskDetails>;
   /** `ask <key> --remove`: takes the ask off its list; the one removed, or null when it has no ask by that key. */
   removeAsk(id: string, key: string): InboxCoordinatorAsk | null;
+  /** Its choice about these versions of Review's items; null: none. `instead`: the versions of every choice about those items until now, which it takes the place of. */
+  setReview(id: string, items: readonly Pick<InboxLookListed, "item" | "version">[], instead: ReadonlySet<string>, choice: Pick<InboxLookListed, "choice" | "why" | "holds"> | null, now?: Date): void;
   /** `ask <key> --keep`: one more flag it keeps the goal open through (coordinator-goal-flags.ts); null: no such ask. */
   keepAsk(id: string, key: string, keep: InboxCoordinatorGoalKeep): InboxCoordinatorAsk | null;
   /**
@@ -321,13 +325,14 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
   const c = value as Partial<InboxCoordinator> | null;
   if (!c || typeof c !== "object" || !isText(c.id) || !isText(c.thread_id) || !isText(c.created_at) || !Array.isArray(c.managed)) return null;
   if (!isOptionalText(c.name) || !isOptionalText(c.ended_at)) return null;
-  const { ended_at, welcome, asks: rawAsks, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, ...rest } = c;
+  const { ended_at, welcome, asks: rawAsks, review: rawReview, summary: rawSummary, cleared: rawCleared, instructions: rawInstructions, settings: rawSettings, activity: rawActivity, pointed: rawPointed, opened: rawOpened, pass: rawPass, reminders: rawReminders, watched: rawWatched, folders: rawFolders, tot: rawTot, ...rest } = c;
   const woke = rawWatched && typeof rawWatched === "object" ? wokeOf(rawWatched.woke) : null;
   const streak = rawWatched && typeof rawWatched === "object" ? streakOf(rawWatched.streak) : null;
   const watched = rawWatched && typeof rawWatched === "object" ? { ...(isText(rawWatched.wake_at) ? { wake_at: rawWatched.wake_at } : {}), ...(isText(rawWatched.digest_at) ? { digest_at: rawWatched.digest_at } : {}), ...(isText(rawWatched.reports_from) ? { reports_from: rawWatched.reports_from } : {}), ...(isText(rawWatched.asks_to) ? { asks_to: rawWatched.asks_to } : {}), ...(paceOf(rawWatched.pace) ? { pace: paceOf(rawWatched.pace)! } : {}), ...(woke ? { woke } : {}), ...(streak ? { streak } : {}) } : {};
   const reminders =Array.isArray(rawReminders) ? rawReminders.map(reminderOf).filter((r): r is InboxCoordinatorReminder => r !== null) : [];
   const pass = passOf(rawPass);
   const asks = coordinatorAsksOf(rawAsks);
+  const review = coordinatorReviewOf(rawReview);
   const summary = stampedOf(rawSummary, (t) => cleanLines(t, COORDINATOR_CAPS.summary, COORDINATOR_CAPS.summary_lines));
   const cleared = clearedOf(rawCleared, summary);
   const instructions = stampedOf(rawInstructions, (t) => cleanLines(t, COORDINATOR_CAPS.instructions));
@@ -348,6 +353,7 @@ function coordinatorOf(value: unknown): InboxCoordinator | null {
     created_at: c.created_at,
     ...(ended_at ? { ended_at } : {}),
     ...(asks.length ? { asks } : {}),
+    ...(review.length ? { review } : {}),
     ...(summary ? { summary } : {}),
     ...(cleared.length ? { cleared } : {}),
     ...(instructions ? { instructions } : {}),
@@ -723,6 +729,15 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
       keepDetails(id, key, null, new Date());
       save();
       return { ...removed! };
+    },
+    setReview(id, items, instead, choice, now = new Date()) {
+      const c = live(id);
+      const rest = (c.review ?? []).filter((r) => !instead.has(r.version) && !items.some((i) => i.version === r.version));
+      const added = choice ? items.map(({ item, version }) => ({ item, version, ...choice, at: now.toISOString() })) : [];
+      const review = boundedReview([...rest, ...added], now.toISOString(), (thread) => c.managed.some((m) => m.thread_id === thread && !m.released_at));
+      if (review.length) c.review = review;
+      else delete c.review;
+      save();
     },
     keepAsk(id, key, keep) {
       const item = live(id).asks?.find((one) => one.key === key);

@@ -111,7 +111,11 @@ test('beside an open thread: an unread name is 15 px 600, a read one 13.5 px 400
   const context: BrowserContext = await browser.newContext({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 2, colorScheme: 'light', reducedMotion: 'reduce' });
   try {
     const page = await context.newPage();
-    await page.goto(`${url}#thread=${threads.opened}`);
+    await page.goto(url);
+    // Opened by a click: a thread that opens with the page stays unread until the person acts in it or 15 s pass.
+    await page.locator(`.ib-lbody [data-thread-id="${threads.opened}"]`).click();
+    await expect(page.locator(`.ib-nrow[data-thread-id="${threads.opened}"]`)).not.toHaveClass(/\bib-u\b/);
+    await page.mouse.move(1000, 450);
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.calendar}"]`)).toBeVisible();
     await openQuiet(page);
     await expect(page.locator(`.ib-nrow[data-thread-id="${threads.matcher}"]`)).toBeVisible();
