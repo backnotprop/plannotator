@@ -896,8 +896,8 @@ export function createInboxCodexWake(options: {
   };
   const unqueue = async (session: string, queuedId: string, itemId: string): Promise<void> => {
     const found = await cli();
-    if (!found) return;
-    const taken = await codexUnqueue(environment, found.path, session, queuedId).catch(() => false);
+    if (!found || stopping.signal.aborted) return;
+    const taken = await codexUnqueue(environment, found.path, session, queuedId, stopping.signal).catch(() => false);
     log(taken ? `the Codex thread ${session} read ${itemId} itself; its queued copy was taken out of Codex's queue.` : `the Codex thread ${session} read ${itemId} itself; Codex no longer held its queued copy.`);
   };
   const sweep = (): Promise<void> => {

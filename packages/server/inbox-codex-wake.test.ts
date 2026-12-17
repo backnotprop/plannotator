@@ -601,6 +601,9 @@ describe("a Tidy through the Codex wake", () => {
     expect((await t.read(Date.now() - 60_000)).tidy?.id).toBe(t.note.id);
     expect(await t.state()).toBe("delivered");
     expect((await t.read()).tidy).toBeUndefined();
+    // The read handed it over: Codex's queued copy is taken out, so the Tidy never comes again as a turn.
+    await settle(() => unqueues(t.fake).length > 0);
+    expect(unqueues(t.fake)).toHaveLength(1);
   });
 
   test("no Codex CLI when the Tidy landed, one found later: a read hands it over", async () => {

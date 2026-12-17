@@ -29,15 +29,19 @@ export function sessionHasItem(message: InboxMessage | null, session: string): b
 }
 
 /**
- * Asks Codex to drop one queued item. Whether it did: false when it had already started it, or was not reachable.
+ * Asks Codex to drop one queued item. Whether it did: false when it had already started it, was not reachable, or
+ * the Inbox stopped (`signal`) first.
  * The request goes on a `codex app-server` of its own, kept open until it answered: one that reads end of input
  * before it answered drops the request (seen on 0.177.4 and 0.178.0).
  */
-export async function codexUnqueue(environment: AgentEnvironment, cli: string, thread: string, queuedId: string, timeoutMs = 30_000): Promise<boolean> {
+export async function codexUnqueue(environment: AgentEnvironment, cli: string, thread: string, queuedId: string, signal: AbortSignal, timeoutMs = 30_000): Promise<boolean> {
+  if (signal.aborted) return false;
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(environment.env)) if (value !== undefined) env[name] = value;
   const proc = Bun.spawn([cli, "app-server"], { stdin: "pipe", stdout: "pipe", stderr: "ignore", env });
   const timer = setTimeout(() => proc.kill(), timeoutMs);
+  const stop = () => proc.kill();
+  signal.addEventListener("abort", stop, { once: true });
   const send = (message: object) => {
     proc.stdin.write(`${JSON.stringify(message)}\n`);
     proc.stdin.flush();
@@ -69,6 +73,7 @@ export async function codexUnqueue(environment: AgentEnvironment, cli: string, t
     return false;
   } finally {
     clearTimeout(timer);
+    signal.removeEventListener("abort", stop);
     proc.stdin.end();
     proc.kill();
   }
