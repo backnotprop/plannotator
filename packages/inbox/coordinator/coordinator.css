@@ -954,6 +954,9 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 /* A small phone: the strip gives its side room to the tab, whose close the worker's buttons would push out. */
 @media (max-width: 400px) { .ib-co-tabs { padding: 0 2px; } }
+@media (max-width: 340px) {
+  .pn-inbox .ib-phead[data-worker-tools]:has(.ib-qo-switch) [data-artifacts-button] { display: none; }
+}
 /* With its pull requests and questions both showing, Artifacts would cover the tab's close: it stays in More. */
 @media (min-width: 370px) and (max-width: 389px) {
   .pn-inbox .ib-phead[data-worker-tools]:has([data-pr-button]):has(.ib-qo-switch) [data-artifacts-button] { display: none; }

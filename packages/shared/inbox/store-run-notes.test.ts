@@ -61,6 +61,8 @@ test("three runs' reports go to the agent once each, and the thread, its row and
   // Nobody sees them: not in the thread, nor counted, nor the row's last line or time.
   const listed = store.thread(asked.thread_id)!.messages.map((m) => m.id);
   expect(listed).toEqual([asked.id, dontAsk.id]);
+  // An agent that is not woken reads the thread: they are there for it.
+  expect(store.agentThread(asked.thread_id, "ses_a")!.messages.map((m) => m.id)).toEqual([asked.id, ...notes.map((n) => n.id), secret.id, dontAsk.id]);
   const row = store.listRow(asked.thread_id)!;
   expect(row.message_count).toBe(before.message_count + 1);
   expect(row.latest_preview ?? "").not.toContain("Command you asked");
