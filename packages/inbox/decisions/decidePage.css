@@ -7,7 +7,7 @@
 .ib-decide-where { font-variant-numeric: tabular-nums; }
 .ib-decide-list { width: min(440px, 100vw - 24px); max-height: min(70vh, 640px); overflow-y: auto; }
 .ib-decide-group { padding: 10px 8px 4px; font-size: var(--ib-fs-12, 12px); font-weight: 600; color: var(--muted-foreground); }
-.pn-inbox .ib-decide-list .ib-decide-row { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 2px 8px; height: auto; padding: 7px 8px; align-items: center; }
+.pn-inbox .ib-decide-list .ib-decide-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 8px; height: auto; padding: 7px 8px; align-items: center; }
 .pn-inbox .ib-decide-list .ib-decide-row[aria-current] { background: color-mix(in oklab, var(--primary) 14%, transparent); }
 .ib-decide-row b { grid-column: 2; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ib-decide-row small { grid-column: 2; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -46,5 +46,4 @@
 
 /* The two things beside the close button say what they do. */
 .pn-inbox .ib-decide-act.ib-decide-word { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-13, 13px); }
-.pn-inbox .ib-decide-list .ib-decide-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
 .pn-inbox .ib-decide-list .ib-decide-row > svg { grid-column: 3; grid-row: 1 / span 2; color: var(--primary); }

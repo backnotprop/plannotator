@@ -4,7 +4,7 @@
  * bottom bar. Today's Review card (DecisionMode embedded) over every thread's open questions, then what agents are
  * going ahead with. The thread in place of the card is the Inbox's own thread (App.tsx, `decide=thread`).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { QuestionLooksLead } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { useQuery } from '@tanstack/react-query';
 import { Menu } from '@base-ui/react/menu';
@@ -105,7 +105,10 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
     }
   };
   const nav = { back: at > 0 ? () => jump(order[at - 1]!) : undefined, next: at >= 0 && at < order.length - 1 ? () => jump(order[at + 1]!) : undefined };
-  const where = at < 0 ? null : showWork ? `Going ahead ${at - questions.length + 1} of ${ahead.length}` : `${at + 1} of ${questions.length}`;
+  // A card just answered leaves the list for a frame before the next one reports itself: the last place stays.
+  const lastWhere = useRef<string | null>(null);
+  const where = at < 0 ? lastWhere.current : showWork ? `Going ahead ${at - questions.length + 1} of ${ahead.length}` : `${at + 1} of ${questions.length}`;
+  if (at >= 0) lastWhere.current = where;
 
   useShortcutScope({
     scope: inboxDecidePageShortcuts,
@@ -164,7 +167,7 @@ function decideKeyTarget(event: KeyboardEvent, selector: string): HTMLElement[] 
   // Enter on a button or a link is that control's own press.
   if (event.key === 'Enter' && from?.closest('button, a, summary, [role="menuitem"]')) return [];
   // The card is a dialog drawn in the page; any other one, or a menu, keeps its keys.
-  if (document.querySelector('dialog[open]:not(.ib-decide dialog), [role="menu"]')) return [];
+  if (document.querySelector('dialog[open]:not(.ib-decide dialog), [role="dialog"], [role="menu"]')) return [];
   return [...document.querySelectorAll<HTMLElement>(selector)];
 }
 const choices = (event: KeyboardEvent) => decideKeyTarget(event, '.ib-decide .ib-dm-card [data-question-control]:not(:disabled)');
