@@ -1,0 +1,61 @@
+name: Main look
+
+# A fast, report-only look at main after every merge (scripts/main-look.ts says
+# how it works). It never blocks, delays or cancels anything: it is not a
+# required check, never fails its job, waits for nothing, and the release gate
+# and heavy.yml never read it. scripts/ci-never-bottleneck.test.ts holds it to
+# that. The newest push wins: a running look is never cancelled, and the
+# waiting ones collapse to the newest, which looks at everything since the last
+# green look or heavy run, so no merge slips between two looks. It reports in
+# its summary and its last step's name only: it comments nowhere.
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: main-look
+  cancel-in-progress: false
+
+jobs:
+  look:
+    name: Main look (report only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          filter: blob:none
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.4.4
+
+      - name: Restore Bun's downloads
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-install-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-install-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: bun install --frozen-lockfile && bash apps/pi-extension/vendor.sh
+
+      - name: Look
+        id: look
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bun run scripts/main-look.ts run
+
+      # The verdict is this step's name: `bun run scripts/main-look.ts status`
+      # and the next look read it back from the API.
+      - name: "${{ steps.look.outputs.line || 'look: none' }}"
+        run: "true"

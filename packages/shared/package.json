@@ -182,6 +182,7 @@
     "./inbox/debug-log": "./inbox/debug-log.ts",
     "./inbox/decided": "./inbox/decided.ts",
     "./inbox/looks": "./inbox/looks.ts",
+    "./inbox/approvals": "./inbox/approvals.ts",
     "./inbox/decision-data": "./inbox/decision-data.ts",
     "./inbox/decision-export": "./inbox/decision-export.ts",
     "./inbox/decision-export-html": "./inbox/decision-export-html.ts",

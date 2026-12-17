@@ -104,6 +104,8 @@ describe('every job', () => {
         } else if (kind === 'no-pr') {
           // No PR trigger, or a job whose `if` names only events that are not a PR.
           if (wf.on.pull_request !== undefined) expect(cond, id).toMatch(/^\$\{\{ github\.event_name == '(schedule|workflow_dispatch)'( \|\| github\.event_name == '(schedule|workflow_dispatch)')* \}\}$/);
+        } else if (kind === 'fork') {
+          expect(cond, id).toBe('github.event.pull_request.head.repo.fork == true');
         } else if (kind === 'tag') {
           expect(cond, id).toContain("startsWith(github.ref, 'refs/tags/v')");
         }

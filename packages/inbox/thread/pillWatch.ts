@@ -124,7 +124,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         if (!body) return;
         // A keyboard jump from a chat preview should return to that button, even halfway down a long message.
         const focus = body.ownerDocument.activeElement;
-        const quote = focus instanceof HTMLElement && focus.matches('.ib-co-context [data-sent-quote]') ? focus : null;
+        const quote = focus instanceof HTMLElement && focus.matches('.ib-co-context [data-sent-quote], [data-reply-link]') ? focus : null;
         // Back on a new preview belongs to that reply, even when the previous jump still has a saved place.
         if (!quote && hereRef.current) {
           setSaved((now) => (now ? { ...now, landing: true } : now));
@@ -173,7 +173,7 @@ export function useReturnPlace(threadId: string, bodyRef: RefObject<HTMLElement 
         openPersonMessage(articleIn(body, place.messageId));
         body.scrollBy?.({ top: savedTop(body, place) - body.scrollTop, behavior: reducedMotion() ? 'auto' : 'smooth' });
         const source = place.place.el;
-        if (place.quoteTail && source.matches('[data-sent-quote]') && body.contains(source)) source.focus({ preventScroll: true });
+        if (place.quoteTail && source.matches('[data-sent-quote], [data-reply-link]') && body.contains(source)) source.focus({ preventScroll: true });
         else articleIn(body, place.messageId)?.querySelector<HTMLElement>('[data-fold-head]')?.focus({ preventScroll: true });
       },
     };

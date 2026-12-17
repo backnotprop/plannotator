@@ -6,7 +6,7 @@
  * An own start's agent draws its letter tile, as its messages would (parts/ownStartMark.tsx). The box is fixed, so a
  * face that loads late or a status that changes moves nothing.
  *
- * In a thread one agent writes, its messages draw no face of their own: this one says who it is (thread/soleFace.ts).
+ * It alone shows what its agent is doing: the messages' icons stay still (parts/MessageHead.tsx `HeadMark`).
  */
 import { inboxHostName, type InboxAuthor, type InboxMessageWire } from '@plannotator/core/inbox-types';
 import { rexMarkWords, useRexMarkOf } from '../agents/rexMark';
