@@ -6752,7 +6752,7 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 /* Several agents on one thread: overlapping marks (the row, the thread head). */
 .ib-tg-stack { display: inline-flex; align-items: center; flex: none; }
 /* The scale's 20, square like every agent mark (was an 18 px circle). */
-.ib-tg-stack .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); background: var(--muted); box-shadow: 0 0 0 1.5px var(--card); }
+.ib-tg-stack .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); }
 .ib-tg-stack .ib-mk > svg, .ib-tg-stack .ib-mk > img { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
 .ib-tg-stack .ib-mk + .ib-mk { margin-left: -5px; }
 .ib-tg-plus { display: inline-flex; align-items: center; height: 16px; margin-left: 3px; padding: 0 5px; border-radius: 999px; font-size: var(--ib-fs-10-5, 10.5px); font-weight: 600; color: var(--muted-foreground); background: var(--muted); }
@@ -6768,9 +6768,17 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
 .ib-ss-pile { display: inline-flex; align-items: center; flex: none; }
 .ib-ss .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); background: var(--muted); }
 .ib-ss .ib-mk > svg, .ib-ss .ib-mk > img { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
-/* Positioned, all of them: one with a badge would else be drawn over the mark after it. */
-.ib-ss-pile .ib-mk { position: relative; box-shadow: 0 0 0 2px var(--card); }
-.ib-ss-pile .ib-mk + .ib-mk { margin-left: -6px; }
+.ib-ss-pile .ib-mk + .ib-mk { margin-left: -5px; }
+/* A pile (the stack above, a thread's sessions, the swarm line) draws as a row's tiles (.ib-atiles): every mark, face and
+   status mark whole (the owner, 2026-10-31: every logo whole). No ring; each tile's fill is its ::before, under every
+   drawing of the pile (z -1 in the isolated pile), so the fills run together and no tile covers the one before. The
+   tiles overlap by their empty edge only, 2 px clear between drawings: 5 px between marks, 1.5 px beside a face (it
+   fills its tile), none between two faces. */
+:is(.ib-tg-stack, .ib-ss-pile) { isolation: isolate; }
+:is(.ib-tg-stack, .ib-ss-pile) > .ib-mk { position: relative; background: none; box-shadow: none; }
+:is(.ib-tg-stack, .ib-ss-pile) > .ib-mk:not(.ib-own, .ib-set)::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--ib-pile-fill, var(--muted)); }
+:is(.ib-tg-stack, .ib-ss-pile) > .ib-mk:is(.ib-own, .ib-set) + .ib-mk, :is(.ib-tg-stack, .ib-ss-pile) > .ib-mk + .ib-mk:is(.ib-own, .ib-set) { margin-left: -1.5px; }
+:is(.ib-tg-stack, .ib-ss-pile) > .ib-mk:is(.ib-own, .ib-set) + .ib-mk:is(.ib-own, .ib-set) { margin-left: 2px; }
 .ib-ss-n { font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--muted-foreground); }
 .ib-ss-band { position: absolute; z-index: 3; left: 0; top: 0; max-width: 100%; box-sizing: border-box; padding: 5px 14px 5px 4px; border-radius: 15px; background: var(--muted); cursor: pointer; }
 .ib-ss-list { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 16px; margin: 0; padding: 0; list-style: none; }
@@ -10709,7 +10717,6 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 .ib-rto-c, .ib-rto-q { flex: none; color: var(--muted-foreground); }
 .pn-inbox .ib-rto[data-ended] .ib-atile { opacity: 0.55; }
 .pn-inbox .ib-rto[data-ended] .ib-rto-n { color: var(--muted-foreground); }
-.ib-rto .ib-tg-stack .ib-mk { box-shadow: 0 0 0 1.5px var(--card); }
 .ib-rto-wrap { position: relative; display: inline-flex; align-items: center; min-width: 0; max-width: 100%; }
 /* A wide window: the slot keeps the widest name's width (the names stacked, hidden), so nothing moves when the
    recipient changes. */
@@ -10733,7 +10740,7 @@ body:has([data-diagram-popout]) .ib-ask-layer { z-index: 55; }
 /* The one recipient there is, with nothing else to pick (a host's box; the Inbox never draws it): words, not a control. */
 .pn-inbox .ib-rto-chip[data-recipient-plain], .pn-inbox .ib-rto-chip[data-recipient-plain]:hover { background: var(--ib-fill, color-mix(in oklch, var(--foreground) 7%, transparent)); color: var(--muted-foreground); cursor: default; }
 .ib-rto-chip .ib-atile { width: var(--ib-mark-16); height: var(--ib-mark-16); border-radius: var(--ib-mark-16-r); background: transparent; }
-.ib-rto-chip .ib-tg-stack .ib-mk { width: var(--ib-mark-16); height: var(--ib-mark-16); border-radius: var(--ib-mark-16-r); box-shadow: 0 0 0 1.5px var(--card); }
+.ib-rto-chip .ib-tg-stack .ib-mk { width: var(--ib-mark-16); height: var(--ib-mark-16); border-radius: var(--ib-mark-16-r); }
 .ib-rto-chip .ib-tg-stack .ib-mk > svg, .ib-rto-chip .ib-tg-stack .ib-mk > img { width: var(--ib-mark-16-g); height: var(--ib-mark-16-g); }
 .pn-inbox .ib-rto-chip[data-ended] .ib-atile { opacity: 0.55; }
 .pn-inbox .ib-rto-chip[data-ended] .ib-rto-n { color: var(--muted-foreground); }
