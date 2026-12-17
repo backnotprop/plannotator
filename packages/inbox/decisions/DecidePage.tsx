@@ -161,7 +161,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
 
   return <QuestionLooksLead.Provider value><section className="ib-review-window ib-decide" aria-label="Decide">
     <div className="ib-decide-top">
-      {where && <Menu.Root>
+      {where && <Menu.Root onOpenChange={(o) => { if (o) setTimeout(() => document.querySelector('.ib-decide-list [data-here]')?.scrollIntoView({ block: 'center' }), 30); }}>
         <Menu.Trigger className="ib-decide-act ib-decide-where">{where}<Icon name="chevD" size={13} /></Menu.Trigger>
         <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="start" sideOffset={6}>
           <Menu.Popup className="ib-pm ib-decide-list">

@@ -67,15 +67,17 @@ export function FoldedProse({ cardHasContext, children }: { cardHasContext: bool
   // Read once, so the box keeps its size while the card is up.
   // The Decide page fits its window: its words fold to a few lines.
   const [tall] = useState(() => document.querySelector('.ib-decide') ? Math.max(96, Math.min(180, Math.round(window.innerHeight * 0.17))) : Math.max(FOLD_PX, Math.min(FOLD_PX_TALL, window.innerHeight - 560)));
-  const fold = cardHasContext ? FOLD_PX_BESIDE_CONTEXT : tall;
   const inner = useRef<HTMLDivElement>(null);
+  // A diagram needs its canvas's height to draw at all; a clipped one is an empty box.
+  const [drawing, setDrawing] = useState(false);
+  const fold = drawing ? Math.max(tall, CANVAS_PX + 90) : cardHasContext ? FOLD_PX_BESIDE_CONTEXT : tall;
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {
     const el = inner.current;
     if (!el) return;
     // Before the first paint, and again if the window's width rewraps the words.
-    const measure = () => setLong(el.offsetHeight > fold + 40);
+    const measure = () => { setDrawing(!!el.querySelector('.ib-dm-draw')); setLong(el.offsetHeight > fold + 40); };
     measure();
     const watch = new ResizeObserver(measure);
     watch.observe(el);
