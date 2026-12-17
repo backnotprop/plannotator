@@ -4,7 +4,7 @@
  * recorded as the agent's, never the person's; a linked computer's card goes through the window's forward.
  */
 
-import type { InboxCardWire } from "@plannotator/core/inbox-cards";
+import type { InboxCardWire } from "@plannotator/core/inbox-types";
 import { baseOf, type Command, type Computer, type Ctx, plainName, refuse, shellWord } from "./commands";
 
 async function boardOn(ctx: Ctx<never>): Promise<void> {

@@ -41,6 +41,7 @@
 
 import { createAgentTellRoute } from "./inbox-agent-command";
 import { commandAuthorOf } from "./inbox-command-by";
+import { INBOX_AGENT_READER, INBOX_AGENT_READER_HEADER } from "@plannotator/shared/inbox/agent-pairing";
 import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
@@ -9946,7 +9947,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        if (fromDeviceDoor.get(req) || req.headers.get("sec-fetch-site")?.trim().toLowerCase() !== "same-origin") {
+        // An agent's read by command on this computer (`plannotator inbox pulls branches|branch-diff`, the mark every
+        // command sends): the list and a diff only, never the person's comments on local work.
+        const commandRead = req.method === "GET" && !comments && req.headers.get(INBOX_AGENT_READER_HEADER) === INBOX_AGENT_READER;
+        if (fromDeviceDoor.get(req) || (!commandRead && req.headers.get("sec-fetch-site")?.trim().toLowerCase() !== "same-origin")) {
           return json({ error: "Only the Inbox window reads this computer's local work.", code: "window_only" }, 403);
         }
         if (!codeReviewOn()) return json({ error: "Code review is off.", code: "code_review_off" }, 409);

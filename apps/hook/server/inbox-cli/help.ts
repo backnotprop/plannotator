@@ -73,11 +73,12 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     naming: [
       "<thread> is named as in threads. <ref> is owner/repo#123 (GitHub), group/project!45 (GitLab), or the PR's URL.",
       "  A change to a linked computer's thread that is asleep waits and goes when it is back.",
-      "add and remove record you as who added or removed the PR, never the person. Approve, merge and close are the person's.",
+      "add and remove record you as who added or removed the PR, never the person. Approve, merge, close and Ship are the person's.",
+      "show, files and risk read one PR or the risk order as the page shows them; branches and branch-diff read this computer's own work.",
     ],
     shape:
       "list answers { thread, pulls: [pull, …], removed }; a pull is { ref, url, title, state, checks, review, problem, added_by, added_at }\n  (state unknown: not read from the forge yet).\n  overview answers { pulls: [{ ref, url, title, author, state, view, docket, checks, review, updated_at, computer }, …], total, next }",
-    undo: "add and remove print the command that undoes them.",
+    undo: "add and remove print the command that undoes them; the rest only read.",
   },
   cards: {
     intro: "The Board's cards, while the person has the Board on (Settings → Capabilities); while it is off each command says so. To make, move, link, ship or drop a card: plannotator card --help.",
