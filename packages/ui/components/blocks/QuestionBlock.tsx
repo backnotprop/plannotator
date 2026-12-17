@@ -318,6 +318,9 @@ export interface QuestionBlockProps {
   acceptBehavior?: QuestionAcceptBehavior;
   /** A one-tap form (opt-in). Absent: today's card. */
   compact?: QuestionCompact;
+  /** The host's words over the full card's prompt, in sentence case, in place of "Question N of M". Absent:
+   *  `compact.eyebrow`, else "Question N of M". */
+  eyebrow?: string;
   /** Ledger keeps the facts flat and puts the recommendation beside its reason. */
   layout?: 'ledger';
 }
@@ -454,6 +457,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   acceptBehavior,
   layout,
   compact,
+  eyebrow: hostEyebrow = compact?.eyebrow,
 }) => {
   const { question, number } = indexed;
   const resolveImage = useImageResolver();
@@ -1178,8 +1182,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {...sourceLineAttrs(sourceBlock)}
     >
       {showEyebrow && <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
-        {compact?.eyebrow
-          ? <span className={COMPACT_EYEBROW}>{compact.eyebrow}</span>
+        {hostEyebrow
+          ? <span className={COMPACT_EYEBROW}>{hostEyebrow}</span>
           : <span className={EYEBROW}>{eyebrow}</span>}
         <span className="ml-auto inline-flex items-center gap-1">
           {question.decision && <><Tag tone="rec"><DiamondGlyph />Decision</Tag>{' '}</>}
