@@ -658,7 +658,7 @@ export const AGENTS: Agent[] = [
       inboxLog,
     ],
     limits: [
-      { text: 'Needs DeepSeek Harness 0.2.1-rc.2 or newer and below 0.3.0.', src: 'apps/dsh-plugin/README.md (Requirements)' },
+      { text: 'Needs DeepSeek Harness 0.2.1-rc.2 or newer and below 0.4.0.', src: 'apps/dsh-plugin/README.md (Requirements)' },
       { text: 'There is no reminder about the Inbox at the start of a session yet.', src: 'IB:234' },
       { text: 'By default DeepSeek Harness sends its session to DeepSeek, and that includes the Inbox messages the agent reads.', src: 'IB:240' },
       { text: 'Not verified on Windows.', src: 'apps/dsh-plugin/README.md (only a default binary path for Windows)' },

@@ -17,7 +17,7 @@ import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { LIST_LOOK_OPTIONS, type ListLook, type MenuLookKey } from '../listLook';
 import { THREAD_PANEL_LABEL } from '../threadPanel';
-import { LIST_VIEW_LABEL, LIST_VIEW_OPTIONS, type ListView } from '../listView';
+import { EXPERIMENTAL_MARK, LIST_VIEW_LABEL, LIST_VIEW_OPTIONS, type ListView } from '../listView';
 import { STARRED_ABOVE_LABEL } from '../starredPills';
 import { SHOW_TAG_COLOURS_LABEL } from '../tagColours';
 import { AGENT_STATUS_LABEL, setAgentStatus, useAgentStatusOn } from '../agents/agentStatus';
@@ -216,6 +216,7 @@ function MenuViewChoice({ view, onChange }: { view: ListView; onChange: (view: L
         <Menu.RadioItem key={option.value} className="ib-pmi" value={option.value} label={option.label} closeOnClick={false} data-list-view={option.value}>
           <span className="ib-pmi-box" aria-hidden="true" data-radio="" data-on={view === option.value ? '' : undefined} />
           <span className="ib-pmi-l">{option.label}</span>
+          {option.experimental && <span className="ib-chip ib-pmi-exp" data-list-view-experimental="">{EXPERIMENTAL_MARK}</span>}
         </Menu.RadioItem>
       ))}
     </Menu.RadioGroup>
