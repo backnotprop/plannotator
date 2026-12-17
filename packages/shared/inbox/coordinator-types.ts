@@ -191,6 +191,12 @@ export interface InboxCoordinatorAsk {
    * coordinator with `asks <key>`. Absent: none, or an older linked computer.
    */
   details_at?: string;
+  /**
+   * `ask --answer`: the message that told the person the outcome, in the chat or one of its threads. Kept while it is
+   * complete. Absent: the window takes the coordinator's latest reply to the asked message, for one with no threads
+   * (`goalAnswers`).
+   */
+  answer?: { thread_id: string; message_id: string };
   /** The last completion. Sent attachment ids, in before/after order. */
   result?: { text: string; media: string[] };
   /** `ask --now`: where an unfinished goal stands. Completing it takes it away: the result says it then. */

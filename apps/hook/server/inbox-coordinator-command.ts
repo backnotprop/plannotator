@@ -85,6 +85,7 @@ export interface CoordinatorCall {
   details?: string;
   result?: string;
   show?: string;
+  answer?: string;
   now?: string;
   quote?: string;
   links?: string[];
@@ -147,7 +148,7 @@ export const TAKES: Record<Verb, string[]> = {
   show: ["--any"],
   person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--now", "--quote", "--link", "--unlink", "--keep", "--into", "--unfold", "--pause"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--answer", "--now", "--quote", "--link", "--unlink", "--keep", "--into", "--unfold", "--pause"],
   asks: ["--state", "--after", "--check"],
   review: ["--why", "--hold", "--all", "--after"],
   status: [],
@@ -293,8 +294,8 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const result = value("--result"), show = value("--show");
       if (result !== undefined && (state !== "complete" || !result.trim())) return { ok: false, error: ASK_USAGE };
       const unlink = flags.has("--no-thread");
-      const now = value("--now"), quote = value("--quote");
-      const given = { ...(show !== undefined ? { show } : {}), ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
+      const now = value("--now"), quote = value("--quote"), answer = value("--answer");
+      const given = { ...(show !== undefined ? { show } : {}), ...(answer !== undefined ? { answer } : {}), ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
       const gives = Object.keys(given).length > 0;
       const keep = value("--keep"), into = value("--into");
       if (flags.has("--unfold")) {

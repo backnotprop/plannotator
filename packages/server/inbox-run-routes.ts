@@ -42,7 +42,7 @@ import {
 } from "@plannotator/core/inbox-run-blocks";
 // A message's run blocks and its action items' commands (each a Run beside its Copy): one list, one route.
 import { inboxActionRunOpen, parseInboxMessageRuns, type ParsedInboxActionRun } from "@plannotator/core/inbox-action-runs";
-import { inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
+import { inboxActionRunsText, inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
@@ -135,6 +135,20 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     return message && message.author.kind === "agent" ? message : null;
   };
   const rootOf = (message: InboxMessage): string | null => store.project(message.project_id)?.root ?? null;
+
+  // An action item's commands go to the agent with the item's Done, Can't do it or Skip, each with its last run here
+  // (the journal keeps it through a restart); a run from an action item sends nothing by itself.
+  store.actionRunWords = (messageId) => {
+    const message = agentMessage(messageId);
+    if (!message) return {};
+    const views = options.runs.views(messageId);
+    const byItem = new Map<string, { command: string; run: (typeof views)[string] | null }[]>();
+    for (const block of parseInboxMessageRuns(message.body)) {
+      if (!block.action) continue;
+      byItem.set(block.action.key, [...(byItem.get(block.action.key) ?? []), { command: block.command, run: views[block.key] ?? null }]);
+    }
+    return Object.fromEntries([...byItem].map(([key, commands]) => [key, inboxActionRunsText(commands)]));
+  };
 
   /** Every secret name an agent asked for in this thread (`:::secret` blocks). */
   const askedNames = (message: InboxMessage): Set<string> => {
@@ -232,6 +246,8 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
 
   /** The person's note to the agent when a run ends: what ran, where, how it ended, the output's tail. */
   const reportTo = (message: InboxMessage, block: ParsedInboxRun & { action?: ParsedInboxActionRun["action"] }, folder: string) => (ended: InboxRunEnded) => {
+    // An action item's command: its item's reply carries it (store.actionRunWords).
+    if (block.action) return;
     const view = ended.view;
     const text = inboxRunReportText({
       title: block.title,
@@ -267,11 +283,12 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
   // A run the last Inbox lost (it died while the run went on): the agent hears it once, with whether it still runs.
   void options.runs
     .recover((record: InboxRunRecord) => {
-      const from = lostAction(record);
+      // An action item's command: its item's reply carries how it stands.
+      if (lostAction(record)) return;
       const text = inboxRunReportText({
         title: record.title,
-        command: from?.command ?? "",
-        action: from?.action ?? null,
+        command: "",
+        action: null,
         folder: record.folder,
         outcome: "inbox_lost",
         exit_code: null,
@@ -308,7 +325,7 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
       if (!options.runs.stop(message.id, key)) {
         // A run the last Inbox lost that still runs: stopped only when it is still that command; the agent hears it.
         const record = await options.runs.stopLost(message.id, key);
-        if (record) note(message, inboxRunLostStoppedText(record.title, record.folder, lostAction({ message_id: message.id, key })), "a lost run's stop");
+        if (record && !lostAction({ message_id: message.id, key })) note(message, inboxRunLostStoppedText(record.title, record.folder, lostAction({ message_id: message.id, key })), "a lost run's stop");
       }
       return json({ ok: true });
     }

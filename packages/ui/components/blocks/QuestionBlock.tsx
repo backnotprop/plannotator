@@ -318,6 +318,9 @@ export interface QuestionBlockProps {
   acceptBehavior?: QuestionAcceptBehavior;
   /** A one-tap form (opt-in). Absent: today's card. */
   compact?: QuestionCompact;
+  /** The host's words over the full card's prompt, in sentence case, in place of "Question N of M". Absent:
+   *  `compact.eyebrow`, else "Question N of M". */
+  eyebrow?: string;
   /** Ledger keeps the facts flat and puts the recommendation beside its reason. */
   layout?: 'ledger';
 }
@@ -326,7 +329,8 @@ export interface QuestionBlockProps {
  * `QuestionBlockProps.compact`: the eyebrow, the prompt, the host's `renderBelowPrompt`, and two buttons in one row.
  * The first answers with the recommended choice exactly as Accept recommended does; the second opens today's full
  * card in place, focus on its first choice. Drawn only for an open question that recommends exactly one choice and
- * has no picture choices; any other question (and any once answered or opened) is the full card.
+ * has no picture choices, context, `Shows:`, choice descriptions or Why; any other question (and any once answered
+ * or opened) is the full card.
  */
 export interface QuestionCompact {
   /** The small label over the prompt, on the full card too. Absent: "Question N of M". */
@@ -453,6 +457,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   acceptBehavior,
   layout,
   compact,
+  eyebrow: hostEyebrow = compact?.eyebrow,
 }) => {
   const { question, number } = indexed;
   const resolveImage = useImageResolver();
@@ -642,6 +647,9 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     && recommendedChoices.length === 1 && !question.choices.some((c) => c.image)
     // A warning (Can't be undone, Stakes) or the person's note shows only on the full card.
     && !question.reversible && !question.stakes && !answer?.note?.trim()
+    // So does what the agent wrote to decide by: context, things to look at, choice descriptions, a Why.
+    && !question.context.trim() && !question.shows && !question.looks?.length && !question.why
+    && !question.choices.some((c) => c.description?.trim())
     ? recommendedChoices[0]!.label
     : null;
   const selected = answered || skipped ? answer!.selected : settledLabels;
@@ -1174,8 +1182,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {...sourceLineAttrs(sourceBlock)}
     >
       {showEyebrow && <div className="annotation-exclude select-none mb-1.5 flex items-center gap-2" data-pinpoint-ignore="">
-        {compact?.eyebrow
-          ? <span className={COMPACT_EYEBROW}>{compact.eyebrow}</span>
+        {hostEyebrow
+          ? <span className={COMPACT_EYEBROW}>{hostEyebrow}</span>
           : <span className={EYEBROW}>{eyebrow}</span>}
         <span className="ml-auto inline-flex items-center gap-1">
           {question.decision && <><Tag tone="rec"><DiamondGlyph />Decision</Tag>{' '}</>}

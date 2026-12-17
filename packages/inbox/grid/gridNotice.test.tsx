@@ -167,7 +167,7 @@ async function renderCapabilities(grid: { on: boolean; env: boolean | null } | u
     root.render(
       <SidebarProvider>
         <SettingsPage
-          settings={{ ...MODEL, experimental: { decision_mode: { on: false, env: null }, grid, swarm: { on: false, env: null } } } as never}
+          settings={{ ...MODEL, experimental: { decision_mode: { on: false, env: null }, grid, swarm: { on: false, env: null }, thread_pane: { on: false, env: null } } } as never}
           context={null}
           error={null}
           onToggleTool={noop}

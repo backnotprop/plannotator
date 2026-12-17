@@ -58,6 +58,7 @@ import { findQuestionBlocks, QUESTION_ANSWERS_HEADING, type QuestionAnswer } fro
 import { INBOX_STILL_OPEN_LINE } from "@plannotator/core/inbox-questions";
 import { withoutInboxActionsSection } from "@plannotator/core/inbox-actions";
 import { withoutInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
+import { isInboxRunNote } from "@plannotator/core/inbox-run-note";
 import {
   displayInboxSubject,
   inboxAgentName,
@@ -777,7 +778,7 @@ export class InboxSearchIndex {
     const meta = { ref: message.id, threadId: message.thread_id, projectId: message.project_id, at: message.created_at };
     if (this.store.ghostParentOf(message.thread_id)) return this.remove(`m:${message.id}`);
     if (message.author.kind === "person") {
-      if (isInboxNote(message)) return;
+      if (isInboxNote(message) || isInboxRunNote(message)) return;
       if (message.taken_back_at) return this.remove(`m:${message.id}`);
       // A message's body never changes once stored: its length stands for it.
       this.put(`m:${message.id}`, "message", { ...meta, from: "me" }, this.messageFields(message), `${message.body.length}`);
@@ -814,7 +815,7 @@ export class InboxSearchIndex {
       const message = this.store.message(id);
       if (!message) continue;
       if (message.author.kind === "agent") agent = true;
-      else if (!isInboxNote(message)) me = true;
+      else if (!isInboxNote(message) && !isInboxRunNote(message)) me = true;
     }
     const facts: ThreadFacts = {
       projectId: row.project.id,
