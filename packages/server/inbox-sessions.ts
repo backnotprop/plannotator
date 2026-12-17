@@ -1636,10 +1636,10 @@ export function createInboxLiveSessions(options: {
   };
 
   /** A live session's turn state (a launched thread's run line); null when it is not live. */
-  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null; tookAt: number | null; turnItem?: string } | null => {
+  const runStateOf = (session: string): { busy: boolean | null; busySince: number | null; polls: number; idleSince: number | null; taken: number; tookId: string | null; tookAt: number | null; turnItem?: string; blocked?: InboxBlockedKind } | null => {
     const entry = sessions.get(session);
     return entry && isLive(entry)
-      ? { busy: busyOf(entry), busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null, tookAt: entry.tookAt ?? null, ...(entry.turnItem ? { turnItem: entry.turnItem } : {}) }
+      ? { busy: busyOf(entry), busySince: entry.busy === true ? (entry.busySince ?? null) : null, polls: entry.polls ?? 0, idleSince: entry.busy === false ? entry.idleSince : null, taken: entry.taken ?? 0, tookId: entry.tookId ?? null, tookAt: entry.tookAt ?? null, ...(entry.turnItem ? { turnItem: entry.turnItem } : {}), ...(blockedOf(entry) ? { blocked: blockedOf(entry)! } : {}) }
       : null;
   };
 

@@ -78,6 +78,30 @@ describe.if(hasDom)('HtmlViewer frameUrl', () => {
     expect(frame.hasAttribute('srcdoc')).toBe(false);
   });
 
+  test('parking a served frame removes its document and returns with a fresh link key and no upload', async () => {
+    const HtmlViewer = htmlViewerModule!.HtmlViewer;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    mountedRoots.push(root);
+    let uploads = 0;
+    const frameUrl = async () => `about:blank#page-${++uploads}`;
+    const draw = (parkFrame: boolean) => act(async () => {
+      root.render(<HtmlViewer rawHtml={PAGE} annotations={[]} onAddAnnotation={() => {}} onSelectAnnotation={() => {}}
+        selectedAnnotationId={null} mode="selection" inputMethod="pinpoint" frameUrl={frameUrl} parkFrame={parkFrame} />);
+    });
+    await draw(false);
+    const first = host.querySelector('iframe')!.src;
+    await draw(true);
+    expect(host.querySelector('iframe')).toBeNull();
+    await draw(false);
+    const restored = host.querySelector('iframe')!;
+    expect(restored.src).toContain('#page-1');
+    expect(restored.src).not.toBe(first);
+    expect(restored.hasAttribute('srcdoc')).toBe(false);
+    expect(uploads).toBe(1);
+  });
+
   test('no URL (or a failure): an empty frame, never a srcdoc', async () => {
     const none = await frameFor(async () => null);
     await settle();

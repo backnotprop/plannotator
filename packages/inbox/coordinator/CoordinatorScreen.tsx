@@ -1,7 +1,7 @@
 /** A coordinator augments the ordinary thread pane without remounting it. Its worker tabs
  * have their own focus and reading positions. The window route stays on the coordinator. */
 import { isEditableTarget } from '../shortcuts/guards';
-import { AgentFile, FileTools } from './fileTools';
+import { AgentFile, BehindChatFile, FileTools } from './fileTools';
 import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import { isInboxNoGoalStart, type InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
@@ -211,7 +211,10 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <AgentFile.Provider value={null}>
     <StatusOnTop.Provider value={null}>
         <PaneScopeContext.Provider value={scope}>
-          <WorkerLinks.Provider value={null}><FileTools.Provider value={undefined}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</FileTools.Provider>
+          <WorkerLinks.Provider value={null}>
+            <BehindChatFile.Provider value={false}>
+              <FileTools.Provider value={undefined}>{away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}</FileTools.Provider>
+            </BehindChatFile.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       {null}
@@ -330,6 +333,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
         {/* The file lives in the dock but keeps its owning thread’s keys, even when the chat is covered. */}
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
+            <BehindChatFile.Provider value={chatFileTab.state === 'behind'}>
             <FileTools.Provider value={tools}>
               {cloneElement(pane, {
                 notice, firstCard, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
@@ -342,6 +346,7 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
                 covered: covered || pane.props.covered, parked: covered || pane.props.parked,
               })}
             </FileTools.Provider>
+            </BehindChatFile.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
       <CoordinatorBoundary retry={CoordinatorSidePart.retry}>
