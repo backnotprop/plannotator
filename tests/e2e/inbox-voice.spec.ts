@@ -114,8 +114,6 @@ async function startWorld(options: { version?: string; config?: Record<string, u
       inboxAgentNotes: { offered: true },
       inboxSound: { dialogShownFor: '0.29.0' },
       inboxListIntro: { shownAt: '2026-10-01T10:00:00.000Z', version: 2 },
-      // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-      favicon: 'glass',
       // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
       inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' },
       // "Which view do you prefer?" (five threads, armed ahead of voice on a release build): settled.
