@@ -12,6 +12,7 @@
  */
 import { useContext, useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { QuestionOtherToolsContext } from '@plannotator/ui/components/QuestionOtherTools';
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { InlineMarkdown, RefUserLinksContext } from '@plannotator/ui/components/InlineMarkdown';
 import type { InboxAttachment, InboxDecision, InboxMessageWire, InboxProjectRepo, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
