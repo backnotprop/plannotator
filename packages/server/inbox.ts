@@ -420,6 +420,9 @@ import { decidedQueryOf, mergedDecided } from "./inbox-decided";
 import { pullReleases } from "./inbox-pull-release";
 import type { InboxLookItem } from "@plannotator/core/inbox-looks";
 import { allLookGood, FAR_RELEASES_READ_MS, joinLooks, ownLooksRead, readFarLooks, readFarReleases } from "./inbox-looks";
+import { readApprovals } from "./inbox-approvals";
+import { readApprovalLinks } from "@plannotator/core/inbox-approvals";
+import { ownApprovals } from "@plannotator/shared/inbox/approvals";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
@@ -4241,7 +4244,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   /** Grid (approval "inbox-agent-grid"), off by default: its sidebar row is never saved while it is off. */
   const gridOn = () => resolveExperimental(loadConfig(), "grid");
-  /** Swarm (docs/agent-guides/inbox-swarm.md), off by default: Settings → Capabilities → Experimental, config `experimental.swarm`, or PLANNOTATOR_EXPERIMENTAL=swarm. */
+  /** Swarm (docs/agent-guides/inbox-swarm.md), off by default: Settings → Capabilities, config `experimental.swarm` (a historical name), or PLANNOTATOR_EXPERIMENTAL=swarm. */
   const swarmOn = () => resolveExperimental(loadConfig(), "swarm");
   // Off, no ghost thread's words wait for any agent (store.ts `isSwarmMember`): no wake hands them.
   store.setSwarmSwitch(swarmOn);
@@ -6725,7 +6728,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // `route`: the window routes a paired agent's `inbox rows`, `projects`, `icon` and `export-decisions` use, answered by
   // this listener's own handler as the same commands on this computer are (inbox-agent-routes.ts).
-  const agentDoor = createInboxAgentDoor({ store, agents: cloudAgents, devices: () => phones?.agentDevices ?? null, mcp: mcpContext, route: (req) => handle(req, "local"), swarm: swarmOn });
+  const agentDoor = createInboxAgentDoor({ store, agents: cloudAgents, devices: () => phones?.agentDevices ?? null, mcp: mcpContext, route: (req) => handle(req, "local") });
   const cloudWake = createInboxCloudWake({
     store: farHosts.store,
     agents: cloudAgents,
@@ -9606,6 +9609,15 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const read = await mergedDecided(store, decidedQueryOf(url, projectFilterOf(url)), linked ? machines.decidedPeers() : [], rules);
         return json({ serverSession, ...read, rules });
       }
+      // The approval record (inbox-approvals.ts): what the person said about things they were shown.
+      if (path === "/api/inbox/approvals") {
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        const linked = url.searchParams.get("machines") === "1" && !fromDeviceDoor.get(req);
+        return json({ serverSession, ...(await readApprovals(ownApprovals(store), linked ? machines.decidedPeers() : [])) });
+      }
       // Review's items (inbox-looks.ts): what agents made that the person looks at, and "All look good".
       if (path === "/api/inbox/looks") {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
@@ -11757,6 +11769,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const look = store.markLook(lookMatch[1]!, body.good);
         if (look?.ship) scheduleAckSettle();
         return json({ look });
+      }
+
+      // What `inbox approvals` adds to the record about a message or one of its cards (store `linkApproval`).
+      const approvalMatch = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/approval$/.exec(path);
+      if (approvalMatch) {
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+        const { key, links } = readApprovalLinks(body);
+        return json({ links: store.linkApproval(approvalMatch[1]!, key, links) });
       }
 
       // Review: this version was on the person's screen, or Undo (store `markLooksSeen`).

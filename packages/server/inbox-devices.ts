@@ -382,6 +382,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "POST", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^messages\/([^/]+)\/look$/, window: (m) => `/api/inbox/messages/${m[1]}/look`, machineOnly: true },
   { method: "POST", route: /^messages\/([^/]+)\/look-seen$/, window: (m) => `/api/inbox/messages/${m[1]}/look-seen`, machineOnly: true },
+  // The approval record (mark `approvals`, inbox-approvals.ts): this Inbox's entries, and what `inbox approvals` adds.
+  { method: "GET", route: /^approvals$/, window: () => "/api/inbox/approvals", machineOnly: true },
+  { method: "POST", route: /^messages\/([^/]+)\/approval$/, window: (m) => `/api/inbox/messages/${m[1]}/approval`, machineOnly: true },
   // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): a linked machine's window
   // records it on this Inbox's thread. Phones draw no html blocks yet.
   { method: "POST", route: /^messages\/([^/]+)\/action$/, window: (m) => `/api/inbox/messages/${m[1]}/action`, machineOnly: true },
