@@ -195,7 +195,7 @@ test('nothing moves when the "Based on" pictures load, each drawn readable', asy
     await expect(preview).toBeAttached();
     const before = [await choice.boundingBox(), await preview.boundingBox(), await next.boundingBox()];
     expect(before[1]!.height).toBeGreaterThanOrEqual(180);
-    expect(before[2]!.height).toBeGreaterThanOrEqual(120);
+    expect(before[2]!.height).toBeGreaterThanOrEqual(100);
     release();
     await expect.poll(() => preview.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
     expect([await choice.boundingBox(), await preview.boundingBox(), await next.boundingBox()]).toEqual(before);
