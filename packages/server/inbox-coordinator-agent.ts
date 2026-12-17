@@ -21,10 +21,12 @@
  * `words`, `why`) and `plan` (`message`, `outcome`, `comments`) (inbox-coordinator-answer.ts). Each answers `{ text, … }`: `text` is the plain lines the command prints; the rest is its
  * `--json` value under `json`.
  */
+import { COORDINATOR_MANAGE_VERBS, isCoordinatorManageVerb, type CoordinatorManage, type CoordinatorManageVerb } from "./inbox-coordinator-manage";
+import type { InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
-import type { InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { InboxCoordinatorSwitching, InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_SETTLE_WORDS, type GoalFlag, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { coordinatorHolding, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
@@ -34,6 +36,7 @@ import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_S
 import { correctedWords, COORDINATOR_CORRECTIONS, type CoordinatorCorrectionAs } from "@plannotator/shared/inbox/coordinator-correct";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
+import { COORDINATOR_REVIEW_OPS, lookRelease, lookUnchosen, lookWords, reviewHomes } from "@plannotator/shared/inbox/coordinator-review";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { COORDINATOR_ACTOR_MAX, coordinatorSettings, type InboxCoordinatorStore } from "./inbox-coordinators";
@@ -51,11 +54,11 @@ import { actedOnItems, createCoordinatorInbox, questionOfItem, threadOfItem, typ
 import { coordinatorFollow, type CoordinatorFollowDeps } from "./inbox-coordinator-choices";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
 import { passedUpLine, passedUpNow, type PassedUpNow } from "@plannotator/shared/inbox/coordinator-pass-up";
-import { actedWords, actsOnCoordinator, inFull, inFullText, inListState, namedCoordinator, overviewAway, overviewOf, overviewsText, readsCoordinator, type CoordinatorOverview, type NamedCoordinator } from "./inbox-coordinator-named";
+import { actedWords, actsOnCoordinator, managesCoordinator, inFull, inFullText, inListState, namedCoordinator, overviewAway, overviewOf, overviewsText, readsCoordinator, type CoordinatorOverview, type NamedCoordinator } from "./inbox-coordinator-named";
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "usage", "inbox", "write", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS] as const;
+export const COORDINATOR_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "usage", "inbox", "write", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS, ...COORDINATOR_MANAGE_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /** How long `usage` waits for the cloud accounts' lines. */
@@ -147,8 +150,20 @@ export interface CoordinatorAgentDeps {
     list: () => Promise<{ machine: { id: string; name: string }; coordinators: InboxCoordinator[] }[]>;
     ask: (machine: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
   };
+  /** Its items in Review with the linked computers' (inbox-looks.ts), the ones the person said are good too; `away`: the names of those that did not answer. Absent: `review` is refused. */
+  review?: (coordinatorId: string) => Promise<{ items: InboxLookItem[]; away: string[] }>;
+  /** The release each merged pull request of these items' threads is in (a tag, "next", or null: unknown), by thread. */
+  releasesOf?: (items: readonly InboxLookItem[]) => Promise<Record<string, (string | null)[]>>;
   /** A live coordinator's session ran a command now, one that only reads too (the watch's `acted`). */
   acted?: (coordinatorId: string) => void;
+  /** The agent it was given to that has not taken it yet (inbox-coordinator-switch.ts). Absent: none. */
+  switching?: (c: InboxCoordinator) => InboxCoordinatorSwitching | null;
+  /** What the window says while its agent is not running; null: nothing. */
+  notRunning?: (coordinatorId: string) => unknown;
+  /** The person's presses, by command (inbox-coordinator-manage.ts). Absent: they are refused. */
+  manage?: CoordinatorManage;
+  /** The computers linked to this one, for `create --computer`. */
+  machines?: () => { id: string; name: string }[];
   /** The ids a session's conversation had before this one (`/clear`, a resume). Absent: none. */
   continues?: (session: string) => readonly string[];
   now?: () => number;
@@ -159,6 +174,11 @@ const STATUS: Record<string, number> = {
   not_a_coordinator: 403,
   coordinator_not_found: 404,
   only_itself: 403,
+  own_setup: 403,
+  not_a_chat: 409,
+  not_restarted: 409,
+  already_its_agent: 409,
+  agent_at_work: 409,
   own_question: 403,
   session_unknown: 403,
   several_coordinators: 409,
@@ -237,7 +257,7 @@ const STATUS: Record<string, number> = {
   correction_refused: 409,
 };
 
-const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "details", "result", "show", "as", "keep", "into", "check", "unfold", "pause"];
+const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "hold", "details", "result", "show", "as", "keep", "into", "check", "unfold", "pause", "cancel", "starts_with", "instructions", "tot", "cloud_rule", "looks_after", "workers", "cloud", "lines"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -288,6 +308,8 @@ interface Ask {
   threads?: string[];
   /** `ask --remove`: take the ask off the list (one that was never work). */
   remove?: boolean;
+  /** `review add --hold`: not merged until the person says so. */
+  hold?: boolean;
   /** `ask <key> --keep "<why>"`: keeps the goal open through the flag named on it now. */
   keep?: string;
   /** `ask <key> --pause "<why>"`: paused on purpose; any `--state` resumes it. */
@@ -322,15 +344,27 @@ interface Ask {
   asker?: string[];
   /** The caller's agent by its host's name ("Codex"), for the activity of a coordinator it acts on. */
   caller?: string;
+  /** That agent's host, for the mark on a chat it makes. */
+  caller_host?: string | null;
+  /** `switch`, `set`, `clear` (inbox-coordinator-manage.ts). */
+  cancel?: boolean;
+  starts_with?: string;
+  instructions?: string;
+  tot?: string;
+  cloud_rule?: string;
+  looks_after?: string[];
+  workers?: string[];
+  cloud?: string[];
+  lines?: string[];
 }
 
 /** The lists that come a page at a time (shared coordinator-pages.ts). */
-const LONG_LISTS: ReadonlySet<string> = new Set(["list", "person", "asks", "agents"]);
+const LONG_LISTS: ReadonlySet<string> = new Set(["list", "person", "asks", "review", "agents"]);
 /** The most threads an ask's row names; `asks <key>` names them all. */
 const ASK_ROW_THREADS = 3;
 
 /** Anyone's, with no coordinator named: a shell that names no session too. */
-const OPEN: ReadonlySet<unknown> = new Set(["coordinators", "machines"]);
+const OPEN: ReadonlySet<unknown> = new Set(["coordinators", "machines", "create"]);
 
 const bad = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
 
@@ -344,16 +378,25 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (!session && !named) throw bad("by.session", "the agent's session (run it from your agent session, or pass --session).");
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   const caller = cleanLine(by?.name, COORDINATOR_ACTOR_MAX) ?? (typeof by?.host === "string" ? inboxHostName(by.host) : null);
-  if (named && session) ask.caller = caller || "Another agent";
+  if (named && session) {
+    ask.caller = caller || "Another agent";
+    ask.caller_host = typeof by?.host === "string" ? by.host : null;
+  }
+  for (const field of ["looks_after", "workers", "cloud", "lines"] as const) {
+    const said = body[field];
+    if (said === undefined) continue;
+    if (!Array.isArray(said) || !said.length || said.length > 100 || !said.every((one) => typeof one === "string" && one.trim())) throw bad(field, "one or more, each a string.");
+    ask[field] = said as string[];
+  }
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as", "keep", "into", "pause"] as const) {
+  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "kind", "after", "until", "op", "every", "as", "keep", "into", "pause", "starts_with", "instructions", "tot", "cloud_rule"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
     ask[field] = value;
   }
-  for (const field of ["clear", "any", "all", "remove", "handled", "long", "check", "unfold"] as const) {
+  for (const field of ["clear", "any", "all", "remove", "handled", "long", "hold", "check", "unfold", "cancel"] as const) {
     if (body[field] === undefined) continue;
     if (typeof body[field] !== "boolean") throw bad(field, "true or false.");
     ask[field] = body[field] as boolean;
@@ -387,7 +430,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     ask[field] = ids as string[];
   }
   if (ask.after !== undefined && ask.verb !== "inbox" && !LONG_LISTS.has(ask.verb)) throw bad("after", `only ${[...LONG_LISTS].join(", ")} and inbox take it.`);
-  for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox" && !(field === "kind" && ask.verb === "write")) throw bad(field, "only coordinator inbox takes it.");
+  for (const field of ["kind", "kinds", "until", "long", "items", "except", "handled", "op", "every"] as const) if (ask[field] !== undefined && ask.verb !== "inbox" && !(field === "op" && ask.verb === "review") && !(field === "kind" && ask.verb === "write")) throw bad(field, "only coordinator inbox takes it.");
   if (ask.item !== undefined && !ITEM_RE.test(ask.item)) throw bad("item", "a message's id (msg_…), or a question's (<message id>/<key>).");
   if (ask.verb === "correct") {
     if ((ask.as === undefined) === (ask.clear !== true)) throw bad("as", "coordinator correct takes --as waiting or --as working, or --clear.");
@@ -414,7 +457,12 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
     if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.verb === "asks") {
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", `one of ${ASK_STATES.join(", ")}.`);
+  } else if (ask.verb === "review") {
+    if (ask.op !== undefined && !(COORDINATOR_REVIEW_OPS as readonly string[]).includes(ask.op)) throw bad("op", `one of ${COORDINATOR_REVIEW_OPS.join(", ")}.`);
+    if (ask.op !== undefined && !ask.threads?.length) throw bad("threads", "the ids of what to choose about (msg_…).");
+    if ((ask.op === "add" || ask.op === "skip") !== !!cleanLine(ask.why, COORDINATOR_CAPS.why)) throw bad("why", "one line, with add and skip.");
   } else if (ask.verb !== "inbox" && ask.state !== undefined && !(COORDINATOR_LIST_STATES as readonly string[]).includes(ask.state)) throw bad("state", `one of ${COORDINATOR_LIST_STATES.join(", ")}.`);
+  if (ask.hold !== undefined && (ask.verb !== "review" || ask.op !== "add")) throw bad("hold", "goes with review add.");
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
   if ((ask.result !== undefined || ask.show !== undefined) && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
@@ -427,6 +475,9 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "open" && (ask.thread === undefined) === (ask.path === undefined)) throw bad("thread", "a thread's or a message's id, or a path.");
   if (ask.path !== undefined && !isAbsolute(ask.path)) throw bad("path", "an absolute path on this computer.");
   if (ask.verb === "forget" && (ask.reminder === undefined) === !ask.all) throw bad("reminder", "a reminder's id, or all.");
+  for (const [field, verb] of [["cancel", "switch"], ["lines", "clear"], ["starts_with", "set"], ["instructions", "set"], ["tot", "set"], ["cloud_rule", "set"], ["looks_after", "set"], ["workers", "set"], ["cloud", "set"]] as const) if (ask[field] !== undefined && ask.verb !== verb) throw bad(field, `only coordinator ${verb} takes it.`);
+  if (isCoordinatorManageVerb(ask.verb) && ask.verb !== "create" && ask.of === undefined) throw bad("of", `which coordinator (--of "<name>").`);
+  if (ask.verb === "create" && ask.of !== undefined) throw bad("of", "not taken by create: it makes a new one.");
   return ask;
 }
 
@@ -490,6 +541,22 @@ function askText(ask: { result: InboxCoordinatorAsk["result"] | null; key: strin
   ].join("\n");
 }
 
+/** `review`: one thing an agent made, why it is on the list, and what the person said of it. */
+function reviewLines(item: InboxLookItem, releases: readonly (string | null)[] | undefined, t: number): string {
+  const ago = (at: string) => `${ageWords(t - Date.parse(at))} ago`;
+  const said = item.said ?? (item.asked?.sent_back ? item.asked.text : null);
+  const saw = item.seen_at ? `seen ${ago(item.seen_at)}` : item.seen_at === null ? "new to them" : "seen or not: unknown";
+  const words = { waiting: "redone as they asked", finished: "", picked: "as they picked", sent_back: "sent back, no new version yet", good: "they said it looks good" }[item.state];
+  const merged = item.pulls.some((p) => p.state === "merged");
+  const release = lookRelease(releases);
+  const where = item.ships ? "not merged" : release === "next" ? "in the next release" : release ? `released in ${release}` : merged ? "merged" : "";
+  return [
+    [item.id, item.list ? (item.list.choice === "show" ? "on the list" : "skipped") : "not chosen", saw, item.list?.holds && item.ships && item.state !== "good" ? "waits for their yes" : "", words, item.title, `thread ${item.thread.id}`, `made ${ago(item.at)}`, where].filter(Boolean).join("  "),
+    ...(item.list ? [`  Why: ${item.list.why}`] : []),
+    ...(said ? [`  They said: ${said.replace(/\s+/g, " ").trim()}`] : []),
+  ].join("\n");
+}
+
 /** The commands that say how its threads are now, and how long they wait for a linked computer to say it. */
 const LINKED_READS: ReadonlySet<string> = new Set(["list", "show", "person", "agent", "pass-up", "take-back", "answer", "plan"]);
 const LINKED_READ_WAIT_MS = 4_000;
@@ -531,6 +598,46 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       if (!entry) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
       return entry;
     };
+    if (ask.verb === "review") {
+      if (!deps.review) throw new InboxError("validation_error", "verb: review is not taken by this Inbox.", { field: "verb" });
+      const read = await deps.review(c.id);
+      const away = read.away.length ? [`Not answering now, so theirs are missing: ${read.away.join(", ")}.`] : [];
+      if (ask.op) {
+        const picked = (ask.threads ?? []).map((id) => {
+          const own = read.items.find((item) => item.id === id || item.earlier.some((e) => e.id === id));
+          const there = own ? [own] : read.items.filter((item) => item.thread.id === id);
+          if (there.length > 1) throw new InboxError("validation_error", `${id} made ${there.length} things. Name one: ${there.map((item) => `${item.id} (${item.title})`).join(", ")}.`, { field: "threads" });
+          if (own && own.id !== id && ask.op === "skip") throw new InboxError("look_replaced", `${id} was made again since: look at ${own.id} (${own.title}), then skip that one.`, { field: "threads" });
+          if (!there[0]) throw new InboxError("look_not_found", [`${id} shows nothing to review: give a message of one of your threads that has pictures or a page in it. What there is: plannotator inbox coordinator review --all.`, ...away].join(" "));
+          return there[0];
+        });
+        const choice = ask.op === "add" ? ("show" as const) : ask.op === "skip" ? ("skip" as const) : null;
+        const homeOf = reviewHomes(read.items);
+        const instead = new Set((c.review ?? []).filter((r) => picked.includes(homeOf(r)!)).map((r) => r.version));
+        deps.coordinators.setReview(c.id, picked.map((item) => ({ item: item.key, version: item.id })), instead, choice && { choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, ...(ask.hold ? { holds: true as const } : {}) });
+        const at = new Date(t).toISOString();
+        const items = picked.map((item): InboxLookItem => ({ ...item, list: choice && { coordinator: c.id, choice, why: cleanLine(ask.why, COORDINATOR_CAPS.why)!, at, ...(ask.hold ? { holds: true as const } : {}) } }));
+        const lines = items.map((item) => !choice ? `Choice taken back: ${item.id}  ${item.title}`
+          : `${reviewLines(item, undefined, t)}${ask.hold && !item.ships ? "\n  Nothing waits for their yes: its thread has no open pull request." : ""}`);
+        return { text: lines.join("\n"), json: { items } };
+      }
+      const releases = await deps.releasesOf?.(read.items.filter((item) => item.pulls.some((p) => p.state === "merged") && (ask.all || item.list?.choice === "show" || lookUnchosen(item)))) ?? {};
+      const out = (item: InboxLookItem) => ![null, "next"].includes(lookRelease(releases[item.thread.id]));
+      const shown = read.items.filter((item) => item.list?.choice === "show");
+      const unchosen = read.items.filter((item) => lookUnchosen(item) && !out(item));
+      const rest = ask.all ? read.items.filter((item) => !shown.includes(item) && !unchosen.includes(item)) : [];
+      const items = [...shown.filter((item) => !item.seen_at), ...shown.filter((item) => item.seen_at), ...unchosen, ...rest];
+      const head = [
+        shown.length ? `On their Review list: ${shown.length} (${tallyWords(shown.map((item) => (item.seen_at ? "seen" : "new to them")))}).` : away.length ? "Nothing on their Review list from the computers that answer now." : "Their Review list is empty.",
+        ...(unchosen.length ? [`Merged, never seen by them, and ${outside ? "it has" : "you have"} not chosen: ${unchosen.length}.${outside ? "" : ' Before you call a release ready, put each on the list (review add <id> --why "...") or skip it (review skip <id> --why "...").'}`] : []),
+      ];
+      const page = coordinatorPage(items.map((item, i) => ({ id: item.id, text: reviewLines(item, releases[item.thread.id], t), rank: i })), { command: `${of}review${ask.all ? " --all" : ""}`, after: ask.after, counts: () => "The list first, then what is not chosen." });
+      const lines = items.length || ask.after !== undefined ? coordinatorPageLines(page, ask.after, "review") : [];
+      const said = lookWords(read.items, new Date(t - 30 * 86_400_000).toISOString()).slice(0, 5);
+      const learned = said.length ? ["What they said about things made in the last 30 days. Where it corrects something, show them that kind again:", ...said.map((one) => `  ${one.title}: ${cleanLine(one.text, COORDINATOR_CAPS.why)}`)] : [];
+      const json = { they_said: said, on_list: shown.map((item) => item.id), not_chosen: unchosen.map((item) => item.id), items, away: read.away };
+      return { text: [...(ask.after === undefined ? [...head, ...learned] : []), ...lines, ...away].join("\n"), json };
+    }
     if (ask.verb === "steps") {
       const entry = c.managed.find((m) => m.thread_id === ask.thread && !m.released_at) ?? managedEntry(ask.thread!);
       const holder = coordinatorHolding(deps.coordinators.list(), entry.thread_id);
@@ -651,7 +758,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       // Permission answers live only on the permission card. They have no message of their own to jump to.
       const permissionAnswer = chat.thread?.messages.some((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session) &&
         m.questions?.some((question) => question.sent_reply_id === messageId));
-      if (!source || source.author.kind !== "person" || permissionAnswer || source.coordinator_note || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
+      if (!source || source.author.kind !== "person" || permissionAnswer || (source.coordinator_note && source.coordinator_note.kind !== "made") || source.scheduled_run || isInboxNote(source) || isInboxActionReport(source)) {
         throw bad("from", "Use a message from the person in this coordinator chat.");
       }
       const state = ask.state ?? existing?.state;
@@ -994,8 +1101,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   });
 
   /** The linked computers' coordinators, each as its own Inbox counts it; one that does not answer, as its record last was. */
-  const farOverviews = async (ask: Ask): Promise<CoordinatorOverview[]> => {
-    const far = (await deps.far?.list()) ?? [];
+  const farOverviews = async (ask: Pick<Ask, "state" | "all">): Promise<CoordinatorOverview[]> => (await farSaid(ask)).map(({ one }) => one);
+  const farSaid = async (ask: Pick<Ask, "state" | "all">): Promise<{ machine: { id: string; name: string }; one: CoordinatorOverview }[]> => {
+    const live = (await deps.far?.list()) ?? [];
+    // A computer whose coordinators have all ended is in no list of running ones.
+    const far = deps.far && ask.all ? [...live, ...(deps.machines?.() ?? []).filter((m) => !live.some((one) => one.machine.id === m.id)).map((machine) => ({ machine, coordinators: [] }))] : live;
     const said = await Promise.all(
       far.map(async ({ machine, coordinators }) => {
         const kept = coordinators.map((c) => overviewAway(c, machine.name));
@@ -1003,11 +1113,11 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         const late = new Promise<null>((done) => (timer = setTimeout(() => done(null), FAR_OVERVIEW_WAIT_MS)));
         const answer = await Promise.race([deps.far!.ask(machine.id, { op: "command", ask: { verb: "coordinators", state: ask.state, all: ask.all } }).catch(() => null), late]).finally(() => clearTimeout(timer));
         const list = (answer?.json as { coordinators?: CoordinatorOverview[] } | undefined)?.coordinators;
-        return Array.isArray(list) ? list.filter((one) => typeof one?.id === "string").map((one) => ({ ...one, computer: machine.name })) : kept;
+        return (Array.isArray(list) ? list.filter((one) => typeof one?.id === "string").map((one) => ({ ...one, computer: machine.name })) : kept).map((one) => ({ machine, one }));
       }),
     );
     const own = new Set(deps.coordinators.list().map((c) => c.id));
-    return said.flat().filter((one) => !own.has(one.id));
+    return said.flat().filter(({ one }) => !own.has(one.id));
   };
 
   /**
@@ -1036,15 +1146,29 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const all = [...(await overviews(ask)), ...(there ? [] : await farOverviews(ask))];
       return { text: overviewsText(all, ask.state), json: { coordinators: all } };
     }
+    if (ask.verb === "create") return make(ask, there);
     if (ask.of === undefined) return perform(ask, coordinatorOfSession(deps, ask.session), false, signal);
     const own = deps.coordinators.list();
     const byId = own.find((c) => c.id === ask.of!.trim());
     const here: NamedCoordinator[] = own.filter(isLiveCoordinator).map((c) => ({ id: c.id, name: nameOf(c) }));
     const far = byId || there ? [] : ((await deps.far?.list()) ?? []).flatMap(({ machine, coordinators }) => coordinators.map((c): NamedCoordinator => ({ id: c.id, name: c.name, machine })));
-    const named = byId ? { id: byId.id, name: nameOf(byId) } : namedCoordinator(ask.of, [...here, ...far.filter((one) => !own.some((c) => c.id === one.id))]);
+    const live = [...here, ...far.filter((one) => !own.some((c) => c.id === one.id))];
+    const ended: NamedCoordinator[] = own.filter((c) => !isLiveCoordinator(c)).map((c) => ({ id: c.id, name: nameOf(c) }));
+    const find = async (): Promise<NamedCoordinator> => {
+      try {
+        return namedCoordinator(ask.of!, live, ended);
+      } catch (error) {
+        if (there || !deps.far || !(error instanceof InboxError) || error.code !== "coordinator_not_found") throw error;
+        // Not a running one: perhaps one that ended on a linked computer.
+        const gone = (await farSaid({ all: true })).filter(({ one }) => !live.some((c) => c.id === one.id));
+        return namedCoordinator(ask.of!, live, [...ended, ...gone.map(({ machine, one }) => ({ id: one.id, name: one.name, machine }))]);
+      }
+    };
+    const named: NamedCoordinator = byId ? { id: byId.id, name: nameOf(byId) } : await find();
     // An ended one is nobody's: it can only be read.
     const mine = !there && !named.machine && !!ask.session && own.some((c) => c.id === named.id && isLiveCoordinator(c)) && deps.threadOwner(deps.coordinators.get(named.id)!.thread_id)?.session === ask.session;
-    const acts = !mine && !readsCoordinator(ask);
+    const manages = managesCoordinator(ask);
+    const acts = manages || (!mine && !readsCoordinator(ask));
     if (acts) mayAct(ask);
     if (acts && !there) {
       ask.caller = callerName(ask);
@@ -1052,12 +1176,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     }
     let result: Record<string, unknown>;
     if (named.machine) {
-      const { session, caller, asker, of: _of, ...rest } = ask;
-      result = await deps.far!.ask(named.machine.id, { op: "command", ask: { ...rest, of: named.id }, ...(acts ? { acts: true, by: { session, name: caller, continues: asker } } : {}) });
+      const { session, caller, caller_host, asker, of: _of, ...rest } = ask;
+      result = await deps.far!.ask(named.machine.id, { op: "command", ask: { ...rest, of: named.id }, ...(acts ? { acts: true, by: { session, name: caller, host: caller_host, continues: asker } } : {}) });
     } else {
       try {
         const c = deps.coordinators.get(named.id)!;
-        result = acts ? await act(ask, c) : await perform(ask, c, !mine, signal);
+        result = manages ? await manage(ask, c) : acts ? await act(ask, c) : await perform(ask, c, !mine, signal);
       } catch (error) {
         // The commands its words name are its own agent's: an outsider's name the coordinator.
         if (error instanceof InboxError && !mine) throw new InboxError(error.code, error.message.replaceAll(OWN_COMMAND, `${OWN_COMMAND}--of ${named.id} `), error.details);
@@ -1080,7 +1204,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   };
   /** Whether another agent may run this on a coordinator that is not it. */
   const mayAct = (ask: Ask) => {
-    if (!actsOnCoordinator(ask) || ask.op === "brief") throw new InboxError("only_itself", `${ask.verb} is how that coordinator speaks to the person or waits, so only its own agent runs it.`);
+    if ((!actsOnCoordinator(ask) && !managesCoordinator(ask)) || ask.op === "brief") throw new InboxError("only_itself", `${ask.verb} is how that coordinator speaks to the person or waits, so only its own agent runs it.`);
     if (!ask.session) throw new InboxError("session_unknown", "Only an agent's session can change a coordinator: its activity names who did it. Run this from your agent's shell, or pass --session <id>. Reading takes none.");
     if ((ask.verb === "answer" || (ask.verb === "plan" && ask.outcome === "start")) && !ask.why?.trim()) throw new InboxError("validation_error", `why: say where the person decided this: the rule of theirs, or the answer they gave, to you or before (--why). If they did not, leave it to them.`, { field: "why" });
   };
@@ -1098,6 +1222,48 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const { result, logged } = await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", () => perform(own, c, true));
     if (!logged && isLiveCoordinator(deps.coordinators.get(c.id) ?? c)) await deps.coordinators.actAs(c.id, ask.caller ?? "Another agent", async () => void deps.coordinators.log(c.id, { kind: "note", thread_id: own.thread ?? null, text: actedWords(own) }, new Date(now())));
     return result;
+  };
+  /** For another agent the person asked: their own press on the coordinator. Its name and face it may also change itself. */
+  const manage = async (ask: Ask, c: InboxCoordinator): Promise<Record<string, unknown>> => {
+    if (!deps.manage) throw new InboxError("validation_error", `verb: ${ask.verb} is not taken by this Inbox.`, { field: "verb" });
+    if (!isLiveCoordinator(c)) throw new InboxError("coordinator_ended", "That coordinator has ended: it can be read, not changed.");
+    const agentOf = deps.threadAgent ?? deps.threadOwner;
+    const asker = ask.asker ?? [ask.session];
+    // Whose its threads on linked computers are, as those say now.
+    await freshen(c);
+    const itself = asker.includes(deps.threadOwner(c.thread_id)?.session ?? "");
+    const looks = ask.verb === "set" && [ask.starts_with, ask.looks_after, ask.workers, ask.cloud, ask.cloud_rule, ask.instructions].every((one) => one === undefined);
+    if ((itself && !looks) || (!itself && c.managed.some((m) => isLiveEntry(m) && asker.includes(agentOf(m.thread_id)?.session ?? ""))))
+      throw new InboxError("own_setup", "What a coordinator works by is the person's: neither it nor an agent under it changes that. They do it in the Inbox, or ask another agent.");
+    const by = ask.caller ?? "Another agent";
+    const say = (did: string) => deps.coordinators.actAs(c.id, by, async () => void deps.coordinators.log(c.id, { kind: "note", thread_id: null, text: did }, new Date(now())));
+    // An ended one takes no more lines, so who ended it is written first.
+    if (ask.verb === "end") await say("Ended it");
+    const runs = ask.verb === "wake" && !deps.notRunning?.(c.id) && coordinatorThreadReader(deps, deps.list(), [c.thread_id])({ thread_id: c.thread_id, how: "adopted", from_message_id: null, added_at: c.created_at }).agent?.live === true;
+    const { text, did } = runs ? { text: "Its agent is running already: nothing was started.", did: null } : await deps.manage.on(ask as Ask & { verb: CoordinatorManageVerb }, c);
+    if (did && ask.verb !== "end") await say(did);
+    const after = deps.coordinators.get(c.id) ?? c;
+    return { text, json: { id: c.id, name: nameOf(after), ended_at: after.ended_at ?? null, settings: settingsNow(after), instructions: after.instructions ?? null } };
+  };
+  const make = async (ask: Ask, there: boolean): Promise<Record<string, unknown>> => {
+    mayAct(ask);
+    if (!there) ask.caller = callerName(ask);
+    const { session, caller, caller_host, computer, ...rest } = ask;
+    const at = ask.thread !== undefined && computer === undefined ? deps.where?.(ask.thread)?.machine : undefined;
+    const machines = deps.machines?.() ?? [];
+    const wanted = computer?.trim().toLowerCase();
+    const found = wanted !== undefined ? machines.filter((m) => m.id === computer!.trim() || m.name.toLowerCase() === wanted) : at ? machines.filter((m) => m.id === at) : [];
+    if (wanted !== undefined && found.length !== 1) throw new InboxError("computer_not_found", `${found.length ? "More than one linked computer is" : "No linked computer is"} named ${ghostQuoted(computer!)}. Linked: ${machines.map((m) => `${m.name} (${m.id})`).join(", ") || "none"}.`);
+    if (found[0]) {
+      if (there) throw bad("computer", "ask that computer itself.");
+      const result = await deps.far!.ask(found[0].id, { op: "command", ask: rest, acts: true, by: { session, name: caller, host: caller_host } });
+      return { text: `On ${found[0].name}: ${typeof result.text === "string" ? result.text : "Done."}`, json: { ...(result.json as object), computer: found[0].name } };
+    }
+    if (!deps.manage) throw new InboxError("validation_error", "verb: create is not taken by this Inbox.", { field: "verb" });
+    const made = await deps.manage.make(ask as Ask & { verb: CoordinatorManageVerb }, { session, name: caller ?? "Another agent", host: caller_host ?? null }, there);
+    await deps.coordinators.actAs(made.id, caller ?? "Another agent", async () => void deps.coordinators.log(made.id, { kind: "note", thread_id: null, text: "Made this coordinator" }, new Date(now())));
+    const name = nameOf(deps.coordinators.get(made.id) ?? made);
+    return { text: `Made ${made.id} · ${name ?? "Coordinator"} · its chat is ${made.thread_id}. It looks after every project. To limit it, or give it the person's instructions: plannotator inbox coordinator --of ${made.id} set`, json: { id: made.id, name, thread: made.thread_id, computer: null } };
   };
   /** The message is the asker's, or in a thread whose agent it is. One not read here is refused: whose it is cannot be told. */
   const askedBy = (c: InboxCoordinator, messageId: string, asker: readonly string[]): boolean => {
@@ -1118,7 +1284,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const t = now();
       const { overview: one, threads } = overview(c, deps.list(), ask.state, t);
       const settings = settingsNow(c);
-      const full = inFull(c, one, { project: deps.thread(c.thread_id)?.project.name ?? null, settings, threads });
+      const full = inFull(c, one, { project: deps.thread(c.thread_id)?.project.name ?? null, session: deps.threadOwner(c.thread_id)?.session ?? null, switching: isLiveCoordinator(c) ? (deps.switching?.(c) ?? null) : null, settings, threads });
       return { text: inFullText(full, settingsText(settings, deps.projects), t), json: full };
     }
     // An item's id stands for its thread, or for its question.
@@ -1172,7 +1338,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   };
   return Object.assign(route, {
     /** `op: "command"` of the linked door: someone on a linked computer reads one of this computer's coordinators, or acts on it (`by`, with that computer's name). */
-    fromLinked: async (raw: unknown, by: { session: string; name: string; continues: string[] } | null): Promise<Record<string, unknown>> => {
+    fromLinked: async (raw: unknown, by: { session: string; name: string; host: string | null; continues: string[] } | null): Promise<Record<string, unknown>> => {
       const body = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
       const ask = coordinatorAskOf({ ...body, by: by ?? undefined });
       // How busy this computer is holds with the switch off too; it has no coordinators then.

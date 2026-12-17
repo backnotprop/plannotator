@@ -9,7 +9,7 @@ import { expect, test } from 'bun:test';
 import { checkInboxAnswer, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { emptyQuestionAnswer, indexQuestionBlocks } from '@plannotator/core/question-block';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
-import { markThreadRefs, threadRefOfHref, threadTargetOf } from './text';
+import { messageRefOfHref, markThreadRefs, threadRefOfHref, threadTargetOf } from './text';
 
 const ORIGIN = 'http://127.0.0.1:4810';
 const A = 'msg_01K7AAAAAAAAAAAAAAAAAAAAAA';
@@ -190,4 +190,15 @@ test('whole ids and hashes survive punctuation and emphasis, outside code and ot
     `![${A}](photo.jpg)`, '`' + A + '`', ['```', A, '```'].join('\n'), `[link](${A})`,
     `msg_01K7AAAAAAAAAAAAAAAAAAAAAI`, `see ?msg=${A}`,
   ]) expect(markThreadRefs(text, ORIGIN)).toBe(text);
+});
+
+test('message-only links keep their label and punctuation and leave code and other origins alone', () => {
+  const text = `See [the plan](#msg=${A}) or #msg=${B}. \`#msg=${B}\` https://elsewhere.example/#msg=${A}`;
+  const marked = markThreadRefs(text, ORIGIN);
+  expect([...marked.matchAll(/\]\((#msg=[^)]+)\)/g)].map(m => messageRefOfHref(m[1]!))).toEqual([
+    { id: A, said: 'the plan' }, { id: B, said: null },
+  ]);
+  expect(marked).toEndWith(`. \`#msg=${B}\` https://elsewhere.example/#msg=${A}`);
+  expect(markThreadRefs('[bad](#msg=missing)', ORIGIN)).toBe('bad');
+  expect(markThreadRefs('[bad](#msg=msg_invalid)', ORIGIN)).toBe('bad');
 });
