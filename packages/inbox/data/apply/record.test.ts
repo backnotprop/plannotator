@@ -44,6 +44,7 @@ const rows: Row[] = [
   }],
   ['a subject the server works out is read', message(15, msg(T, { subject: 'Other' }), false), 'reread'],
   ['the note carrying a 👍 is read (the read hides it)', message(16, msg('msg_A', { author: person, ack_of: T } as never)), 'reread'],
+  ['the report of a command the person ran never lands in the thread (its card shows it)', message(24, msg('msg_RUN', { author: person, run_note: true, body: 'Command you asked the person to run: "./scripts/sync.sh" (from your action item A1, "Set up"), in ~/harbor.\nIt exited with code 0 after 0.4 s.' } as never)), 'none'],
   ['a 👍 given on a message is read (its delivery is in no record)', message(17, msg(T, { ack: { at, reaction: 'thumbs_up' } } as never), false), 'reread'],
   ['an answer saved elsewhere shows on its card', q(18, question('q1', 2, { state: 'picked' })), (after) => {
     expect(after.thread.messages[0]!.questions?.[0]).toMatchObject({ revision: 2, state: 'picked' });

@@ -21,6 +21,7 @@ export interface GoalReads {
 export interface GoalGiven {
   result?: string;
   show?: string;
+  answer?: string;
   now?: string;
   quote?: string;
   links?: string[];
@@ -129,11 +130,20 @@ export function createGoalWriter(reads: GoalReads) {
 
   return {
     /** The fields this call sets; one it does not name is absent, and stays as it is. All are checked before any is kept. */
-    given(c: InboxCoordinator, existing: InboxCoordinatorAsk | undefined, state: InboxCoordinatorAsk["state"], ask: GoalGiven, words: string, at: Date): Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures"> {
-      const set: Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures"> = {};
+    given(c: InboxCoordinator, existing: InboxCoordinatorAsk | undefined, state: InboxCoordinatorAsk["state"], ask: GoalGiven, words: string, at: Date): Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures" | "answer"> {
+      const set: Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures" | "answer"> = {};
       // A new result replaces the old one and its pictures.
       if (ask.show?.trim()) set.pictures = picturesOf(c, ask.show);
       else if (ask.show !== undefined || ask.result) set.pictures = undefined;
+      if (ask.answer !== undefined) {
+        const id = ask.answer.trim();
+        if (id) {
+          if (state !== "complete") throw refused("answer", "only a complete goal or a question you answered has one. Add --state complete.");
+          const at = find(c, id);
+          if (!at || at.message.author.kind !== "agent" || isInboxUndrawnNote(at.message)) throw refused("answer", `${id} is not a message an agent wrote in your chat or in one of your threads. Give the id your send returned.`);
+          set.answer = { thread_id: at.thread.thread_id, message_id: at.message.id };
+        } else set.answer = undefined;
+      } else if (state !== "complete" && existing?.answer) set.answer = undefined;
       if (ask.now !== undefined) {
         const text = cleanLine(ask.now, GOAL_NOW_MAX + 1);
         if (text && state === "complete") throw refused("now", 'this goal is complete: say what changed with --state complete --result "<sentence>".');

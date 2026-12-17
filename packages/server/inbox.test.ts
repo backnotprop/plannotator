@@ -17,6 +17,7 @@ import { SEM_DIFF_FILES, type SemDiffSources } from "@plannotator/shared/sem-dif
 import { INBOX_SERVER_SESSION_MISMATCH_ERROR } from "@plannotator/core/server-session";
 import { parseInboxQuestionBlocks } from "@plannotator/core/inbox-questions";
 import { INBOX_AGENT_FIELD_DESCRIPTIONS, INBOX_REF_LINK_RULE, inboxAgentTool, inboxToolsWithoutStyle, parseInboxToolList } from "@plannotator/shared/inbox/connection";
+import { INBOX_QUESTIONS_HELP } from "../../apps/hook/server/inbox-help-questions";
 import { INBOX_DEFAULT_SERVED_TOOLS, INBOX_MCP_INSTRUCTIONS, INBOX_SERVED_TOOLS, INBOX_STOP_EXAMPLE, SEND_BODY_DESCRIPTION } from "./inbox-mcp";
 import { INBOX_FORBIDDEN_PORT, startInboxServer, type InboxServer } from "./inbox";
 import { FAVICON_ICO_BYTES, FAVICON_PNG_BYTES } from "@plannotator/shared/favicon";
@@ -479,7 +480,7 @@ describe("security refusals, by real requests", () => {
 
 describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", () => {
   test("its example reads as a stopped question that holds up two pieces of work", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain(INBOX_STOP_EXAMPLE);
+    expect(INBOX_QUESTIONS_HELP).toContain(INBOX_STOP_EXAMPLE);
     const [question, ...rest] = parseInboxQuestionBlocks(INBOX_STOP_EXAMPLE);
     expect(rest).toEqual([]);
     expect(question!.prompt).toBe("Which database password should I use for staging?");
@@ -489,9 +490,10 @@ describe("send_message's body teaches the Inbox-only Stopped / Holds up lines", 
   });
 
   test("it states the bare-negative rule the parser applies", () => {
-    expect(SEND_BODY_DESCRIPTION).toContain("never write `Stopped: no`");
+    expect(SEND_BODY_DESCRIPTION).toContain("never `Stopped: no`");
+    expect(INBOX_QUESTIONS_HELP).toContain("never write `Stopped: no`");
     for (const value of ["no", "none", "n/a", "-"]) {
-      expect(SEND_BODY_DESCRIPTION).toContain(`\`${value}\``);
+      expect(INBOX_QUESTIONS_HELP).toContain(`\`${value}\``);
       const [question] = parseInboxQuestionBlocks(`:::question\nWhich one?\n\nStopped: ${value}\nHolds up: ${value}\n\n- [ ] A\n- [ ] B\n:::`);
       expect(question!.stopped).toBeNull();
       expect(question!.holds_up).toEqual([]);
@@ -503,9 +505,19 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
   test("send_message with question blocks, pick, Send, read_thread returns the answer", async () => {
     const root = tempRoot();
     const project = gitProject(root);
-    // The default tool list: the switches decided here, never by a config.json an earlier file in this process left on.
-    const server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
-    const client = await mcpClient(server);
+    // The default tool list and words: no switch and none of the person's rules from a config.json an earlier file in
+    // this process left on (the server reads the rules through the env as a client connects).
+    const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = join(root, "settings");
+    let server: InboxServer;
+    let client: Awaited<ReturnType<typeof mcpClient>>;
+    try {
+      server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
+      client = await mcpClient(server);
+    } finally {
+      if (savedDataDir === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+    }
 
     expect(client.getInstructions()).toBe(INBOX_MCP_INSTRUCTIONS);
     expect(INBOX_MCP_INSTRUCTIONS.length).toBeLessThan(2048);
@@ -542,10 +554,10 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
     const agentTool = inboxAgentTool(inboxToolsWithoutStyle(parseInboxToolList({ tools: tools.tools })))!;
     const agentBody = (agentTool.inputSchema.properties as Record<string, { description: string }>).body!.description;
     expect(agentBody).toContain(INBOX_AGENT_FIELD_DESCRIPTIONS.send_message!.body!);
-    for (const part of [":::question-multi", ":::question-text", "never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work>`", "Recommended:"]) expect(agentBody).toContain(part);
+    for (const part of [":::question-multi", ":::question-text", "Never add an Other choice", "`Stopped: <why>`", "never `Stopped: no`", "`Holds up: <work that waits while you go on>`", "Recommended:"]) expect(agentBody).toContain(part);
     const [example] = parseInboxQuestionBlocks(agentBody);
-    expect(example).toMatchObject({ stopped: null, holds_up: ["sync release"] });
-    expect(example!.parsed.choices.map((choice) => choice.recommended)).toEqual([false, true, false]);
+    expect(example).toMatchObject({ stopped: null, holds_up: [] });
+    expect(example!.parsed.choices.map((choice) => choice.recommended)).toEqual([false, true]);
     expect(agentTool.description).toContain("plannotator inbox --help");
     expect(agentTool.description.length).toBeLessThan(2048);
     // Where a ref links (a bare #104 meant for another repo once linked into the thread's project):
