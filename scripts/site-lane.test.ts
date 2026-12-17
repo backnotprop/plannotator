@@ -262,7 +262,7 @@ describe("the lane's checks", () => {
   });
 
   test('a site manifest or bunfig stays off the lane: the range refuses it before any plan', () => {
-    for (const p of ['apps/marketing/package.json', 'apps/marketing/bunfig.toml']) expect(laneRange([ch(p)], READS).eligible, p).toBe(false);
+    for (const p of ['apps/marketing/package.json', 'apps/marketing/bunfig.toml', 'apps/marketing/tsconfig.json']) expect(laneRange([ch(p)], READS).eligible, p).toBe(false);
   });
 
   test('the real stylesheet change, beside app code the site does not read, runs security-build.test.ts and every other site test', () => {

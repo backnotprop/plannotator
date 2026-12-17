@@ -95,6 +95,7 @@ const installsOrPublishes = (path: string) =>
  */
 export function offLane(path: string, reads: ReadonlySet<string>, light: (path: string) => boolean = pushLight): string | null {
   if (PUSH_RUNTIME_SITE.some((r) => r.test(path))) return 'a site file the product fetches at runtime (PUSH_RUNTIME_SITE)';
+  if (/(^|\/)(package\.json|bunfig\.toml|tsconfig[^/]*\.json)$/.test(path)) return 'a manifest, bunfig or tsconfig: what installs or builds the site';
   if (path.startsWith(SITE)) return light(path) ? null : 'a site file that is not light';
   if (installsOrPublishes(path)) return 'outside apps/marketing, what installs or publishes the site';
   if (reads.has(path)) return "outside apps/marketing, a file the site's build reads (siteReads)";
