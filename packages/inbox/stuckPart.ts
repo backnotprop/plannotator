@@ -6,11 +6,11 @@
  * So when a part's ask fails, the line is back (the server answers the window's entry script with 200: not down, not
  * an update, which newBuild.ts owns) and one more ask still fails, the module is stuck for this page: the window reloads
  * through the update's own path (`reloadKeepingWork`: what the person wrote saved, the address bringing back the thread
- * and the file) at the next quiet moment: no text field in use, nothing over the page. Once per tab session, and never
+ * and the file) at the next quiet moment: no text field in use, nothing over the page; words that cannot be saved keep it. Once per tab session, and never
  * within a minute of another such reload; until a quiet moment comes, the notice stays as it is.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { overPage, replyInProgress } from './app/focus';
+import { overPage, textFieldFocused } from './app/focus';
 import { entryStatus, reloadKeepingWork } from './newBuild';
 
 const STUCK = 'plannotator-inbox-reloaded-for-stuck-part';
@@ -25,7 +25,8 @@ export interface StuckDeps {
 
 const pageDeps: StuckDeps = {
   line: () => entryStatus(),
-  quiet: () => !replyInProgress() && !overPage(),
+  // Words not saved yet are the reload's to save (reloadOntoInbox's flush): one that cannot save them stays.
+  quiet: () => !textFieldFocused() && !overPage(),
   reload: (mark) => reloadKeepingWork(undefined, mark),
 };
 

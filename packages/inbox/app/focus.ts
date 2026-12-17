@@ -141,7 +141,11 @@ export function platformOf(): ConnectContext['platform'] {
 
 /** A reply is being typed: the box holds unsent text, or a text field has focus. The sound dialog waits. */
 export function replyInProgress(): boolean {
-  if (unsentReply()) return true;
+  return unsentReply() !== null || textFieldFocused();
+}
+
+/** A text field has focus: the person may be typing. */
+export function textFieldFocused(): boolean {
   const active = document.activeElement as HTMLElement | null;
   return !!active && (active.tagName === 'TEXTAREA' || active.tagName === 'INPUT' || active.isContentEditable);
 }

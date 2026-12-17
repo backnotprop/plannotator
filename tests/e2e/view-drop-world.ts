@@ -96,4 +96,6 @@ export const failed = (page: Page) => page.locator('[data-lazy-load-failed]');
 export async function writeReply(page: Page, words: string): Promise<void> {
   await page.locator('section.ib-pane .ib-pfoot').getByRole('button', { name: 'Reply' }).click();
   await replyBox(page).fill(words);
+  // The person puts the keyboard away: typing holds the reload (the typing case in the WebKit spec).
+  await replyBox(page).evaluate((box) => (box as HTMLTextAreaElement).blur());
 }
