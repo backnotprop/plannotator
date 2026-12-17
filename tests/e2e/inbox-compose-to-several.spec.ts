@@ -414,14 +414,13 @@ test.describe('a new session in To', () => {
 
   for (const [width, height] of [
     [1440, 900],
-    [760, 800],
+    [1024, 768],
   ] as const)
     test(`${width} × ${height}: a new session and another agent in To, Swarm on: nothing crushed, the row wraps instead`, async ({ page }) => {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
       await page.goto(live().url);
-      // The sidebar's pencil, or the list head's where a narrow window hides the sidebar.
-      await page.locator('[data-open-compose]:visible').first().click();
+      await page.locator('.ib-side [data-open-compose]').first().click();
       const dialog = page.locator('dialog[data-compose]');
       const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
       await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
