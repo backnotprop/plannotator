@@ -7,7 +7,7 @@
  */
 import { expect, test } from "bun:test";
 import { parseInboxQuestionBlocks } from "./inbox-questions";
-import { questionAround, withQuestionAround } from "./inbox-question-alone";
+import { questionAround, questionProse, withQuestionAround } from "./inbox-question-alone";
 
 const BODY = [
   "Here is the new start. [Click through it](First-message.html).",
@@ -81,4 +81,11 @@ test("a block indented in a list keeps its Shows lines at its own indent", () =>
 test("a sound comes as a link, which opens; a film linked by name comes as a film, which plays", () => {
   const body = "![Chime](/a/chime.mp3) and [the film](walk.mp4) and [the shot](/a/shot.png)\n\n:::question\nThis sound?\n\n- [ ] Yes\n- [ ] No\n:::";
   expect(questionAround(body, parseInboxQuestionBlocks(body)[0]!.key).map((i) => [i.kind, i.src])).toEqual([["link", "/a/chime.mp3"], ["image", "walk.mp4"], ["image", "/a/shot.png"]]);
+});
+
+test("a later question's explanation is the message's opening and the words above its own card, not the other card's", () => {
+  const body = "Opening.\n\n:::question\nFirst?\n\n- [ ] Yes\n- [ ] No\n:::\n\nAbout the second.\n\n:::question\nSecond?\n\n- [ ] Yes\n- [ ] No\n:::\n\nAfter everything.";
+  const [first, second] = parseInboxQuestionBlocks(body);
+  expect(questionProse(body, first!.key)).toBe("Opening.");
+  expect(questionProse(body, second!.key)).toBe("Opening.\n\nAbout the second.");
 });
