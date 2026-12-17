@@ -35,6 +35,7 @@
  */
 
 import { devices, expect, test, webkit, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectWordsColumnsPlain } from './row-words-plain';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -253,6 +254,7 @@ test('desktop: one question mark in its fill step, the words in full-width mode,
     }),
   );
   expect(geometry.length).toBeGreaterThanOrEqual(4);
+  await expectWordsColumnsPlain(page, 'in every project');
   expect(new Set(geometry.filter((g) => g.hasCounts).map((g) => g.rights[2])).size, 'counts align').toBe(1);
   expect(new Set(geometry.map((g) => g.rights[3])).size, 'times align').toBe(1);
   expect(new Set(geometry.map((g) => Math.round(g.subj))).size).toBe(1);

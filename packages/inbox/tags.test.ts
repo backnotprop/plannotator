@@ -187,6 +187,18 @@ describe('a sent reply', () => {
     const spans = tagTokenSpans(text, ['Pi', 'Claude Code', 'Claude Code (another session)']).map((s) => text.slice(s.start, s.end));
     expect(spans).toEqual(['@Claude Code (another session)', '@Pi', '@Pi']);
   });
+
+  test('a painted token compares names in NFC: a decomposed accent is the stored name, and a mark never ends a shorter one', () => {
+    const text = 'Ask @René and @Zoë, not @Renée.';
+    const found = tagTokenSpans(text, ['René', 'Zoë', 'Rene']);
+    // Offsets are into the words as written; the label is the one the tag carries.
+    expect(found.map((s) => [text.slice(s.start, s.end), s.label])).toEqual([
+      ['@René', 'René'],
+      ['@Zoë', 'Zoë'],
+    ]);
+    // "Rene" alone is never painted inside "Rene" + a combining accent.
+    expect(tagTokenSpans('hi @René', ['Rene'])).toEqual([]);
+  });
 });
 
 describe('the reply box line (approval "inbox-tag-handoff", A2)', () => {

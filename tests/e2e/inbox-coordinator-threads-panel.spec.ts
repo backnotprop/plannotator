@@ -16,7 +16,7 @@
  *
  *  7. A waiting action item's words in an opened row open Decide on that item alone, and after Send the list is back.
  *
- *  6. A phone's coordinator header is one row of 44 px icon buttons (Recap, Threads, the open questions, More) from 360 px.
+ *  6. A phone's coordinator header is one row of 44 px icon buttons (Threads, the open questions, More; no Recap) from 360 px.
  *
  * On a phone the panel is full width. The tabs and the close button each have a 44 px touch target.
  *
@@ -120,7 +120,7 @@ const ASKS: [string, string, string][] = [
   ['icon', "Choose the coordinator's icon", 'open'],
   ['tabs', 'Artifacts in tabs in 0.29.32', 'complete'],
 ];
-/** From the person's second, later message: above the first one's among the unfinished, and among the done. */
+/** From the person's second, later message: above the first one's among the in progress, and among the done. */
 const LATER_ASKS: typeof ASKS = [
   ['asks-order', 'Newest asks at the top', 'in-progress'],
   ['chevrons', 'No arrows on the left', 'complete'],
@@ -226,6 +226,7 @@ async function openChat(context: BrowserContext, m: Machine, phone = false): Pro
 
 /** The drop-down's checks, the same in every window. */
 async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
+  await expect(page.locator('[data-co-group-of="needs_you"]').locator(row(page, busy))).toBeVisible();
   await row(page, busy).click();
   const p = peek(page, busy);
   await expect(p.locator('.ib-co-question')).toHaveCount(1, { timeout: 15_000 });
@@ -247,9 +248,10 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
 
 async function asksReadAsRows(page: Page): Promise<void> {
   const asks = page.locator('[data-co-ask]');
-  // Unfinished on top, then done; in each, the later message's requests before the earlier one's.
+  // The person's order (goalOrder.ts): not started, then in progress, then shipped; in each, the later message's requests
+  // before the earlier one's.
   const newest = [...LATER_ASKS, ...ASKS];
-  const listed = [...newest.filter(([, , state]) => state !== 'complete'), ...newest.filter(([, , state]) => state === 'complete')];
+  const listed = (['open', 'in-progress', 'complete'] as const).flatMap((kind) => newest.filter(([, , state]) => state === kind));
   await expect(asks).toHaveCount(listed.length);
   expect(await asks.evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(listed.map(([key]) => key));
   // A one-line worker row's height (Done's rows have no second line).
@@ -348,7 +350,7 @@ async function guidedShot(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 
-test('one picture with a menu, Markdown Recap and aligned worker details here, on a linked computer and on a phone', async ({ browser }) => {
+test('one picture with a menu, no Recap, and aligned worker details here, on a linked computer and on a phone', async ({ browser }) => {
   test.skip(before, 'only on the updated window');
   test.setTimeout(180_000);
   const sample = await browser.newPage({ viewport: { width: 520, height: 260 } });
@@ -389,14 +391,8 @@ test('one picture with a menu, Markdown Recap and aligned worker details here, o
       const border = (el: Element) => ({ bottom: el.getBoundingClientRect().bottom, rule: getComputedStyle(el).borderBottom });
       const title = await chatPane.locator('.ib-phead').evaluate(border);
       expect(title.rule).toContain('1px solid');
-      await chatPane.getByRole('button', { name: 'Recap', exact: true }).click();
-      const recap = page.locator('dialog[data-dialog="coordinator-recap"]');
-      await expect(recap).toContainText('Harbor 2.4', { timeout: 30_000 });
-      await capture('recap');
-      await expect(recap.locator('.ib-co-since-t strong')).toContainText('Harbor 2.4');
-      await expect(recap.locator('[data-rich-list-level]')).toHaveCount(2);
-      await expect(recap.locator('.ib-co-since-t code')).toContainText('desktop');
-      await recap.getByRole('button', { name: 'Close recap' }).click();
+      // No Recap (the person, 2026-12-16): a summary the agent still writes shows nowhere.
+      await expect(chatPane.getByRole('button', { name: 'Recap', exact: true })).toHaveCount(0);
       if (phone) await page.locator('[data-co-phone-toggle]').first().click();
       await row(page, desktop).click();
       const details = peek(page, desktop);
@@ -734,7 +730,7 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
         });
         expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
         expect(drawn.name, `${width}: the name has room`).toBeGreaterThanOrEqual(50);
-        for (const want of [/^Back to/, /^Recap$/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
+        for (const want of [/^Back to/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
         for (const [i, b] of drawn.buttons.entries()) {
           expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words, inside: b.inside }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '', inside: true });
           expect(b.right).toBeLessThanOrEqual(drawn.right + 0.5);
@@ -748,9 +744,6 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
       await expect(questions).toHaveAttribute('aria-pressed', 'true');
       await picture(page, 'phone-questions-on', false);
       await questions.click();
-      await bar.getByRole('button', { name: 'Recap' }).click();
-      await expect(page.getByRole('dialog', { name: 'Recap' })).toBeVisible();
-      await page.getByRole('button', { name: 'Close recap' }).click();
       await bar.getByRole('button', { name: /^Threads/ }).click();
       await expect(row(page, busy)).toBeVisible();
     }
