@@ -9,7 +9,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxRegistryEntry } from "@plannotator/shared/inbox/registry";
-import { parseCoordinatorCommand, runInboxCoordinatorCommand } from "./inbox-coordinator-command";
+import { parseCoordinatorCommand, runInboxCoordinatorCommand, TAKES } from "./inbox-coordinator-command";
+import { INBOX_COORDINATOR_HELP } from "./inbox-coordinator-help";
 
 describe("parse", () => {
   test("an ask takes a stable key, a source on creation and the three request states", () => {
@@ -24,8 +25,29 @@ describe("parse", () => {
     for (const extra of [["--state", "complete"], ["--name", "x"], ["--from", "msg_a"], ["--thread", "msg_a"], ["--no-thread"], ["other"]]) expect(parseCoordinatorCommand(["ask", "mac", "--remove", ...extra])).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["ask", "two words", "--remove"])).toMatchObject({ ok: false });
     expect(parseCoordinatorCommand(["asks", "--remove"])).toMatchObject({ ok: false });
+    // A goal the Inbox named: kept with why, or folded into another; alone, never with other changes.
+    expect(parseCoordinatorCommand(["ask", "mac", "--keep", "Waits for the release."])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", keep: "Waits for the release." } });
+    expect(parseCoordinatorCommand(["ask", "mac2", "--into", "mac"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac2", into: "mac" } });
+    for (const argv of [["ask", "mac", "--keep", " "], ["ask", "mac", "--keep", "why", "--state", "open"], ["ask", "mac", "--into", "a b"], ["ask", "mac", "--keep", "why", "--into", "x"], ["ask", "mac", "--into", "x", "--thread", "msg_a"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "mac", "--unfold"])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", unfold: true } });
+    expect(parseCoordinatorCommand(["ask", "mac", "--unfold", "--state", "open"])).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["ask", "mac", "--pause", "Waits for team accounts."])).toMatchObject({ ok: true, call: { verb: "ask", key: "mac", pause: "Waits for team accounts." } });
+    for (const argv of [["ask", "mac", "--pause", " "], ["ask", "mac", "--pause", "why", "--state", "open"], ["ask", "mac", "--pause", "why", "--keep", "x"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
+    expect(parseCoordinatorCommand(["asks", "--check"])).toMatchObject({ ok: true, call: { verb: "asks", check: true } });
+    for (const argv of [["asks", "--check", "--state", "open"], ["asks", "mac", "--check"]]) expect(parseCoordinatorCommand(argv)).toMatchObject({ ok: false });
     for (const argv of [["ask", "mac"], ["ask", "a b", "--state", "open"], ["ask", "mac", "--state", "working"], ["asks", "--from", "msg_one"], ["list", "--state", "complete"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
+    }
+  });
+
+  test("steps lists or corrects exact labels, never a change without a reason", () => {
+    const list = ["steps", "msg_01FERN"];
+    expect(parseCoordinatorCommand(list)).toMatchObject({ ok: true, call: { verb: "steps", thread: list[1] } });
+    expect(parseCoordinatorCommand([...list, "Open PR", "Merge", "--to", "Codex 2", "--as", "done", "--why", "It landed."])).toMatchObject({
+      ok: true, call: { steps: ["Open PR", "Merge"], to: "Codex 2", as: "done", why: "It landed." },
+    });
+    for (const extra of [["Merge"], ["Merge", "--as", "done"], ["Merge", "--why", "Yes"], ["--as", "done", "--why", "Yes"], ["Merge", "--as", "active", "--why", "Yes"], ["Merge", "--as", "done", "--why", " "]]) {
+      expect(parseCoordinatorCommand([...list, ...extra]).ok).toBe(false);
     }
   });
 
@@ -44,6 +66,8 @@ describe("parse", () => {
     expect(call(["summary", "--clear"])).toEqual({ verb: "summary", clear: true });
     expect(call(["quiet", "msg_01LEDGER"])).toEqual({ verb: "quiet", thread: "msg_01LEDGER" });
     expect(call(["unquiet", "msg_01LEDGER"])).toEqual({ verb: "unquiet", thread: "msg_01LEDGER" });
+    expect(call(["correct", "msg_01LEDGER", "--as", "waiting", "--why", "Waits for Friday."])).toEqual({ verb: "correct", thread: "msg_01LEDGER", as: "waiting", why: "Waits for Friday." });
+    expect(call(["correct", "msg_01LEDGER", "--clear"])).toEqual({ verb: "correct", thread: "msg_01LEDGER", clear: true });
     expect(call(["point", "msg_01LEDGER"])).toEqual({ verb: "point", thread: "msg_01LEDGER" });
     expect(call(["start", "--agent", "codex", "--project", "ledger", "--name", "Ledger rounding bug", "--body", "Fix it."])).toEqual({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Fix it." });
     expect(call(["start", "--folder", "~/harbor", "--name", "Dry run", "--body", "-"])).toEqual({ verb: "start", folder: "~/harbor", name: "Dry run", stdin: true });
@@ -96,7 +120,7 @@ describe("parse", () => {
   });
 
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["quiet"], ["unquiet", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"], ["send", "ses_1", "--model", "m", "--name", "n", "--body", "b"], ["start", "--effort", "", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "rex", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "--project", "ledger", "--name", "n", "--body", "b"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["quiet"], ["unquiet", "a", "b"], ["correct", "msg_1"], ["correct", "msg_1", "--as", "done"], ["correct", "msg_1", "--as", "waiting", "--clear"], ["correct", "msg_1", "--clear", "--why", "x"], ["correct", "--as", "working"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"], ["send", "ses_1", "--model", "m", "--name", "n", "--body", "b"], ["start", "--effort", "", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "rex", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "--project", "ledger", "--name", "n", "--body", "b"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });
@@ -383,5 +407,16 @@ describe("run", () => {
     const help = harness();
     expect(await runInboxCoordinatorCommand(["coordinators", "--help"], help.deps)).toBe(0);
     expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
+  });
+});
+
+describe("the goal commands' help", () => {
+  // Ops, 2026-12-16: --pause went in without a line in the help. A flag the help never names is one no coordinator uses.
+  test("names every flag that ask and asks take, in its list of commands", () => {
+    const list = INBOX_COORDINATOR_HELP.split("## Commands and flags")[1]!.split("\n");
+    for (const verb of ["ask", "asks"] as const) {
+      const lines = list.filter((line) => line.startsWith(`plannotator inbox coordinator ${verb} `));
+      expect(TAKES[verb].filter((flag) => !lines.some((line) => line.includes(flag)))).toEqual([]);
+    }
   });
 });

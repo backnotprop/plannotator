@@ -75,7 +75,7 @@ export function questionsPointingOutText(messageId: string, list: readonly Quest
   return list
     .map(
       ({ question, words, outside }) =>
-        ` "${words}" points at ${outside === 1 ? "something" : `${outside} things`} the message shows outside this question. The card is often shown alone, so it lists ${outside === 1 ? "it" : "them"} under the question; inside the block you decide what each one is. Put it there next time: \`- [ ] Label — ![alt](path) what it means\` when a picture is a choice, \`Shows: ![alt](path) why it matters\` when it is what the question is about. If which picture is which matters here, send it again now with reply_to "${messageId}" and supersedes "${messageId}/${question}".`,
+        ` "${words}" points at ${outside === 1 ? "something" : `${outside} things`} the message shows outside this question. The card is often shown alone, so it lists ${outside === 1 ? "it" : "them"} under the question; inside the block you decide what each one is. Put it there next time: \`- [ ] Label — ![alt](path) what it means\` when a picture is a choice, \`Shows: ![alt](path) why it matters\` when it is what the question is about. If which picture is which matters here, send it again with reply_to "${messageId}" and supersedes ["${messageId}/${question}@0"]; if the person has picked or answered by then, that is refused and nothing is lost: send the pictures as a reply instead.`,
     )
     .join("");
 }

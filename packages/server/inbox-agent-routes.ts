@@ -91,6 +91,8 @@ export async function inboxAgentRouteAction(
       if (other) throw refuse(`body: ${other}: not taken here; only ${SWARM_FIELDS.join(", ")}.`);
       body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}) };
     }
+    // A project change is said to be the pairing's agent's, whatever the agent sent (inbox-line-by.ts).
+    if (path.startsWith("/api/inbox/projects/")) body.by = { host: by.host, session: by.session, ...(by.name ? { name: by.name } : {}), paired: true };
   }
   // As the command's own request on this computer: loopback, no browser origin, an agent's (agent-pairing.ts).
   const headers = { Host: "127.0.0.1", [INBOX_AGENT_READER_HEADER]: INBOX_AGENT_READER, ...(method === "POST" ? { "Content-Type": "application/json" } : {}) };
