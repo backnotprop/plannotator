@@ -48,8 +48,11 @@ export async function stopWorld(): Promise<void> {
   }
 }
 
-/** The dropped line on `page`. `cuts`: how many times it was cut; `loads`: how many times the page was loaded. */
-export async function dropLine(context: BrowserContext, page: Page): Promise<{ cuts: () => number; loads: () => number }> {
+/**
+ * The dropped line on `page`, on its first load only, or on every load (`everyLoad`: the module stuck again after the
+ * reload). `cuts`: how many times it was cut; `loads`: how many times the page was loaded.
+ */
+export async function dropLine(context: BrowserContext, page: Page, everyLoad = false): Promise<{ cuts: () => number; loads: () => number }> {
   let asked = false;
   let cut = false;
   let down = false;
@@ -58,7 +61,7 @@ export async function dropLine(context: BrowserContext, page: Page): Promise<{ c
   page.on('request', (request) => {
     if (request.isNavigationRequest() && request.frame() === page.mainFrame()) {
       loads++;
-      asked = cut = false;
+      if (everyLoad) asked = cut = false;
     }
   });
   await page.route(/\/assets\/[^/?#]+\.js(?:[?#].*)?$/, async (route) => {

@@ -75,7 +75,7 @@ test('a module stuck again after the reload does not reload a second time', asyn
   const context = await browser.newContext({ ...devices['iPhone 13'] });
   const page = await context.newPage();
   try {
-    const line = await dropLine(context, page);
+    const line = await dropLine(context, page, true);
     await openThread(page);
     await tile(page, 'app.ts').click();
     // The reload brings the file back by the address, and the line is cut again on that load.
