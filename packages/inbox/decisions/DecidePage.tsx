@@ -27,7 +27,7 @@ import '../coordinator/reviewItem.css';
 import './decidePage.css';
 
 const noLooks: InboxLookItem[] = [];
-const projectName = (d: InboxDecision) => d.thread.project.name ?? d.thread.project.root.split('/').pop() ?? '';
+const projectName = (d: InboxDecision) => d.thread.project.name;
 const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
 
 export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions, host, outbox, openThread }: {
