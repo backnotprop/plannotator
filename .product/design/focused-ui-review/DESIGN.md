@@ -2,7 +2,7 @@
 
 **Why.** You picked a design for the coordinator's input box from pictures. It was built (#5570). Hours later a cleanup took part of it out (#5653) because nothing that checks a release knew you had approved it. This design makes your yes a fact the Inbox keeps, shows you screens running instead of only pictures, and stops an approved screen from going back quietly.
 
-Nothing below is merged. The live card (part 2) exists as a prototype on branch `proto/live-review`.
+Nothing below is merged. The live card (part 2) exists as a prototype on a local prototype branch (`proto/live-card`), not pushed.
 
 ## 1. The approval record
 
@@ -46,6 +46,7 @@ The Review card draws the real screen from the branch's build instead of a pictu
 - **States** to switch: empty, long text, answer waiting, a picture.
 - **Computer / Phone**, **Dark / Light**.
 - **Live / Approved / Side by side.** Each state shows the picture you approved for it, or says nothing was approved for it.
+- A still picture shows while the live screen loads, so nothing flashes blank.
 - **Approve** and **Comment**. Later: point at a thing in the live screen and comment on it (attached pages can already do this).
 
 **How a preview is made.** A job on boat builds the branch's window, runs a test Inbox with made-up data, records what the window reads in each state, and packs window and recording into one file under 8 MB. The agent attaches it like any page. It runs walled off in a frame: no network, no access to your Inbox, nothing is sent from it. Your own data never goes in. Each screen needs one small script that sets up its states.
@@ -94,7 +95,7 @@ Run the check on v0.29.37..v0.29.38. Right answer: #5653 is in list 3, and the t
 
 It does: draw the coordinator's input box live in a real Review card, in four states, computer and phone, dark and light, beside the pictures of the design (redrawn with made-up words).
 
-It does not yet: keep an approval record (Approve writes today's Looks good mark), compare builds, or work for any screen other than the coordinator chat. Its preview file leaves parts of the window out.
+It does not yet: show the still picture first, keep an approval record (Approve writes today's Looks good mark), compare builds, or work for any screen other than the coordinator chat. Its preview file leaves parts of the window out.
 
 ## Yours to decide
 
