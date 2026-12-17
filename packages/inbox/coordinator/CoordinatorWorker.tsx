@@ -170,6 +170,13 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
   const [landed, setLanded] = useState<WorkerTarget | null>(null);
   const landing = useMemo(() => target?.messageId && target !== landed
     ? { messageId: target.messageId, questionKey: target.questionKey ?? null, terms: [], focus: 'prompt' as const } : null, [target, landed]);
+  // The worker's Artifacts (or Links) view lives in its tab: the address stays the coordinator's.
+  const [view, setView] = useState<'artifacts' | 'links' | null>(null);
+  const [seenTarget, setSeenTarget] = useState(target);
+  if (target !== seenTarget) {
+    setSeenTarget(target);
+    if (target?.messageId) setView(null); // A press that lands on a message shows the messages.
+  }
   const id = line.id;
   const scope = useMemo(() => ({ paneId: 'coordinator-' + id, active }), [id, active]);
   const { through, poster } = useWorkerLook(host, id, held?.thread, !!target, active);
@@ -207,7 +214,8 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           draftSignal={host.draftSignals.of(id)} filesSignal={host.filesSignals.of(id)}
           landing={landing} onLanded={() => setLanded(target)}
           file={file} onOpenFile={(next) => openFile(next, next ? fileNameIn(thread, next.id) : undefined)}
-          onArtifacts={() => host.go({ ...route, artifacts: true })}
+          artifacts={view !== null} onArtifacts={(open) => setView(open ? 'artifacts' : null)}
+          links={view === 'links'} onLinks={(on) => setView(on ? 'links' : 'artifacts')}
           onOpenNamedFile={(ref) => { if (ref) host.go({ ...route, ref }); }}
           onOpenGuide={(guide, guideAt) => host.go({ ...route, guide, guideAt })}
           remote={host.settings ? host.settings.via === 'tailnet' : null}
