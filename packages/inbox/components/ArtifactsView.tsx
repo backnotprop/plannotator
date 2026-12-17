@@ -42,12 +42,13 @@ import { useGridSize } from './ArtifactSize';
 import { ArtifactGrid, type ArtifactGridHandle } from './ArtifactGrid';
 import { useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { formatBytes, formatCount, fullTime, plural } from '../format';
-import { HostMark, Icon, type IconName } from '../icons';
+import { HostMark, Icon } from '../icons';
 import { ArtifactDiagramFace } from './ArtifactDiagramFace';
 import { opensInWindow, sizeLine } from './AttachmentTiles';
 import { FileName } from './FileName';
 import { ReuseButton } from '../reuse';
 import { MiniArtifact } from './MiniArtifact';
+import { typedIcon } from './typedIcon';
 import { MiniMenus, TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { gridStep, isGridKey, type GridKey } from '../gridMove';
@@ -184,13 +185,7 @@ export function typeMark(attachment: Pick<InboxAttachmentState, 'name' | 'kind'>
   return (ext ?? readInboxAttachmentKind(attachment.kind)).toUpperCase().slice(0, 5);
 }
 
-export function typedIcon(kind: InboxAttachmentKind): IconName {
-  if (kind === 'video') return 'film';
-  if (kind === 'audio') return 'music';
-  if (kind === 'image') return 'photo';
-  if (kind === 'file') return 'cube';
-  return 'doc';
-}
+export { typedIcon };
 
 /** The first lines of a text file, as a document's face reads them: headings bold, nothing rendered. */
 function TextLines({ text, code }: { text: string; code: boolean }) {

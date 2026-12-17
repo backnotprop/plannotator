@@ -8,7 +8,7 @@ import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
-import type { InboxArtifactRow, InboxArtifactsPage } from '@plannotator/core/inbox-artifact-pins';
+import type { InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
 
 const hasDom = typeof document !== 'undefined';
 const { ArtifactsWall } = (hasDom ? await import('./components/ArtifactsWall') : {}) as typeof import('./components/ArtifactsWall');

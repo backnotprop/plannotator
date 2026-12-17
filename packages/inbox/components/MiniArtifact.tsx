@@ -7,7 +7,7 @@ import { Icon } from '../icons';
 import { hasMachineMark, machineOf } from '../inboxUrl';
 import { ReuseButton } from '../reuse';
 import { ArtifactPinButton } from './ArtifactPinButton';
-import { typedIcon } from './ArtifactsView';
+import { typedIcon } from './typedIcon';
 import { GridMenuContext, TileMenu, type OpenInSurface } from './OpenIn';
 
 function preview(source: InboxFileSource, file: InboxAttachmentState, video: boolean) {
@@ -47,9 +47,9 @@ export function MiniArtifact({ id, threadId, name, label, file, wall, current, d
   const video = kind === 'video';
   const picture = !!file && (video || kind === 'image');
   const waiting = picture && defer && !active;
-  const shown = picture && !waiting ? preview(source, file, video) : undefined;
-  // No picture, or one that failed: the file's type icon on the same 4:3 face, never a broken image.
-  const src = shown !== broken ? shown : undefined;
+  const src = picture && !waiting ? preview(source, file, video) : undefined;
+  // A file with no picture, or a picture that failed: its type icon on the same 4:3 face, never a broken image.
+  const drawn = picture && !(src && src === broken) && (waiting || !!src);
   const badge = video ? (file?.duration_ms ? '▶ ' + formatInboxVideoTime(file.duration_ms / 1000) : '▶')
     : kind === 'image' ? undefined : file?.name.split('.').pop()?.slice(0, 6).toUpperCase() || 'DOC';
   const common = {
@@ -66,10 +66,10 @@ export function MiniArtifact({ id, threadId, name, label, file, wall, current, d
   };
   const body = (
     <>
-      {src ? (
+      {drawn ? (
         <img alt="" src={src} decoding="async" draggable={false} onError={() => setBroken(src)} />
       ) : (
-        <i data-mini-file="">{!waiting && <Icon name={kind ? typedIcon(kind) : 'doc'} size={22} />}</i>
+        <i data-mini-file=""><Icon name={kind ? typedIcon(kind) : 'doc'} size={22} /></i>
       )}
       <span dir="auto" data-wall-name={wall ? name : undefined}>{name}</span>
     </>
