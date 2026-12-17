@@ -11,6 +11,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
+import { listFilled } from './listFilled.fixtures';
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { InboxListRow, InboxListSection } from '@plannotator/core/inbox-types';
 
@@ -99,7 +100,7 @@ afterEach(() => {
 });
 
 describe.if(hasDom)('the list beside an opened thread', () => {
-  test(`flipping from the wide rows to the three-line rows draws every one of the ${N} rows again (the opened row twice)`, () => {
+  test(`flipping from the wide rows to the three-line rows draws every one of the ${N} rows again (the opened row twice)`, async () => {
     stored.clear();
     setStorageBackend({ getItem: (key) => stored.get(key) ?? null, setItem: (key, value) => void stored.set(key, value), removeItem: (key) => void stored.delete(key) });
     host = document.createElement('div');
@@ -119,6 +120,7 @@ describe.if(hasDom)('the list beside an opened thread', () => {
         </SidebarProvider>,
       );
     React.act(() => draw(null));
+    await listFilled(host);
     expect(host.querySelectorAll('.ib-lbody .ib-row[data-thread-id]').length).toBe(N);
     expect(host.querySelectorAll('.ib-lbody .ib-nrow[data-thread-id]').length).toBe(0);
 
