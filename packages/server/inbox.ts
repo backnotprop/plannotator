@@ -427,6 +427,7 @@ import { ownApprovals } from "@plannotator/shared/inbox/approvals";
 import { mergeDecisions, personDecisions } from "./inbox-decisions-merged";
 import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
+import { createInboxLater } from "./inbox-later";
 import { createInboxResumeSaved } from "./inbox-resume-saved";
 import { createInboxAsk } from "./inbox-ask";
 import type { InboxAskTimes } from "./inbox-ask-live";
@@ -5523,6 +5524,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // A compose draft has no thread: `{ compose: true }` (additive; a window that predates it skips the frame).
         const onDraft = (data: string) => send(`event: drafts\ndata: ${data}\n\n`);
         if (windowId || url.searchParams.get("drafts") === "1") draftListeners.add(onDraft);
+        const onLater = () => send(`event: later\ndata: {}\n\n`);
+        if (windowId) laterListeners.add(onLater);
         // An Ask AI conversation changed: the window reads it again. Only the owner's own window hears of it, and a linked
         // machine that asks (`ask=1`, mark `side-chat`): its windows show this Inbox's threads' chats (inbox-machine-ask.ts).
         const onAsk = (threadId: string) => send(`event: ask\ndata: ${JSON.stringify({ thread_id: threadId })}\n\n`);
@@ -5697,6 +5700,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           statusListeners.delete(onStatus);
           stopReach();
           draftListeners.delete(onDraft);
+          laterListeners.delete(onLater);
           askListeners.delete(onAsk);
           pinListeners.delete(onPins);
           pullHiddenListeners.delete(onPullsHidden);
@@ -8505,7 +8509,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // So do an agent's files held with its answer for a linked computer (inbox-outbox-files.ts), read from the outbox's
     // own files, so the first sweep at start, before the linked machines are made, keeps them too.
     // And a message waiting on the Inbox assistant keeps its files until it is written somewhere (the draft it came from is gone).
-    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir), ...assistantUploads()],
+    keepUploads: () => [...combineUploads(), ...outboxHeldUploadsOnDisk(dataDir), ...assistantUploads(), ...later.uploads()],
     store,
     serverSession,
     live,
@@ -8592,6 +8596,26 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const pullDocketRoute = createInboxPullDocketRoute({ docket: pullDocket, serverSession, codeReviewOn: () => codeReviewOn(), readBody: (req) => readBody(req), json });
   // Reviews' Mark reviewed (inbox-pull-reviewed.ts): stamped with the commit the window showed; this machine's head only when it sent none.
   const pullReviewedRoute = createInboxPullReviewedRoute({ reviewed: pullReviewed, serverSession, codeReviewOn: () => codeReviewOn(), headOf: (key) => pulls.find(key)?.head_sha ?? pulls.readHead(key), readBody: (req) => readBody(req), json });
+  // Send later (inbox-later.ts): at its time the Send the window would have made, answered by this server itself.
+  const laterListeners = new Set<() => void>();
+  const later = createInboxLater({
+    dir: store.dir,
+    send: async (path, body) => {
+      const origin = baseUrl || `http://127.0.0.1:${port}`;
+      const headers = { origin, "sec-fetch-site": "same-origin", "content-type": "application/json" };
+      const res = await handle(new Request(`${origin}${path}`, { method: "POST", headers, body: JSON.stringify({ ...body, serverSession }) }), "local");
+      return { status: res.status, body: ((await res.json().catch(() => ({}))) ?? {}) as Record<string, unknown> };
+    },
+    threadState: (threadId) => {
+      const thread = store.thread(threadId);
+      return !thread ? "gone" : thread.resolved_at ? "archived" : "open";
+    },
+    threadOf: (messageId) => store.message(messageId)?.thread_id ?? null,
+    changed: () => {
+      for (const listener of laterListeners) listener();
+    },
+    log: (line) => process.stderr.write(`${line}\n`),
+  });
   const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });
@@ -11294,6 +11318,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (actedAnswer) return actedAnswer;
       const takenBack = await takeBack.route(req, url);
       if (takenBack) return takenBack;
+      // Send later: only the person's own press (a window here, a phone, a window on a linked computer) is the person's.
+      const laterAnswer = await later.route(req, url, readBody, (body) => {
+        const laterDoor = fromDeviceDoor.get(req);
+        return laterDoor ? laterDoor.platform !== MACHINE_PLATFORM || laterDoor.window : isWindowRequest(req, body, serverSession);
+      });
+      if (laterAnswer) return laterAnswer;
       const resumed = await resumeSaved.route(req, url, door ? { window: door.window, from: machineDoor ? machines.machineOfDevice(door.device_id) : null } : null);
       if (resumed) return resumed;
       // Ask AI: on for everyone; only the owner's own window is answered.
@@ -12783,6 +12813,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     machines.start();
   }
   alertHold.start();
+  later.start();
 
   updates.start();
   // An Inbox whose data folder was removed (a test's temp dir, an uninstall
@@ -12879,6 +12910,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     unsubscribeWaits();
     unsubscribeFarTags();
     scheduled.stop();
+    later.stop();
     superThreads?.stop();
     launch.stop();
     unsubscribeSubagents();
