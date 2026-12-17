@@ -7,9 +7,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { ComposioKeyRow } from './ComposioKeyRow';
+import { ComposioKeyField } from './ComposioKeyRow';
 import { searchComposioApps } from './composioApps';
+import { useSuperDialogMachine } from './dialogState';
 import { SuperMark } from './rowLook';
+import { superComputerName } from './superWhere';
 import { ValueMenu, type Popup, type SuperDraft } from './NewSuperRows';
 import { SUPER_WORDS as W } from './words';
 
@@ -79,66 +81,86 @@ export function FocusApps({ draft, set, labelledBy, popup }: { draft: SuperDraft
 /**
  * The app search: one field, and the apps whose name has its words, as values to press. Escape or leaving it drops it.
  * A press on a result keeps focus in the field: Safari focuses no button it clicks, so the field's blur would drop the
- * search before the click lands.
+ * search before the click lands. With no apps from Composio (no key, or the saved one not working) the key's field
+ * takes the search's place, and a save or Remove searches again. Another computer's key goes in at that computer.
  */
 function AddApp({ taken, add, left, escaped }: { taken: readonly string[]; add: (app: App) => void; left: () => void; escaped: () => void }) {
+  const machine = useSuperDialogMachine();
   const [q, setQ] = useState('');
   const [found, setFound] = useState<{ q: string; apps: InboxComposioToolkit[]; code: string | null; error: string | null } | null>(null);
-  // Bumped when a key is saved here, to search again with it.
+  // Bumped by a save or Remove in the key's field, to search again.
   const [keyed, setKeyed] = useState(0);
   useEffect(() => {
     let live = true;
-    const timer = setTimeout(() => {
-      searchComposioApps(9, q).then(
-        (read) => live && setFound({ q, ...read }),
-        () => live && setFound({ q, apps: [], code: null, error: null }),
-      );
-    }, 200);
+    const timer = setTimeout(
+      () => {
+        searchComposioApps(9, q).then(
+          (read) => live && setFound({ q, ...read }),
+          () => live && setFound({ q, apps: [], code: null, error: null }),
+        );
+      },
+      q ? 200 : 0,
+    );
     return () => {
       live = false;
       clearTimeout(timer);
     };
   }, [q, keyed]);
-  const needsKey = found?.code === 'key_missing' || found?.code === 'key_rejected';
   const apps = (found?.apps ?? []).filter((a) => !taken.includes(a.slug)).slice(0, 6);
+  const needsKey = found?.code != null;
+  const again = () => setKeyed((n) => n + 1);
   return (
     <div
       className="sp-app-add"
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) left();
       }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') {
+          // Drops the search, not the dialog.
+          e.preventDefault();
+          e.stopPropagation();
+          escaped();
+        }
+      }}
     >
-      <input
-        className="sp-repo-in"
-        type="search"
-        autoFocus
-        value={q}
-        placeholder={W.anyAppSearch}
-        aria-label={W.addApp}
-        onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape') {
-            // Drops the search, not the dialog.
-            e.preventDefault();
-            e.stopPropagation();
-            escaped();
-          }
-        }}
-        data-super-app-add-input=""
-      />
-      <div className="sp-app-found">
-        {apps.map((app) => (
-          <button key={app.slug} type="button" className="sp-pv" onMouseDown={(e) => e.preventDefault()} onClick={() => add({ slug: app.slug, name: app.name })} data-super-app-add={app.slug}>
-            <Named app={app} />
-          </button>
-        ))}
-        {found && found.q === q && apps.length === 0 && !found.code && <span className="sp-note">{W.anyAppNone}</span>}
-        {found && !needsKey && found.code && <span className="sp-note" data-super-app-problem="">{found.error}</span>}
-      </div>
-      {needsKey && (
+      {needsKey && !machine ? (
         <>
-          <span className="sp-note" data-super-app-needs-key="">{W.focusNeedsKey}</span>
-          <ComposioKeyRow open problem={found?.code === 'key_rejected' ? found.error : null} saved={() => setKeyed((n) => n + 1)} removed={() => setKeyed((n) => n + 1)} cancelled={escaped} />
+          <span className="sp-note" data-super-app-needs-key="">
+            {W.focusNeedsKey}
+          </span>
+          <ComposioKeyField problem={found.code === 'key_missing' ? null : found.error} saved={again} removed={again} cancelled={escaped} />
+        </>
+      ) : (
+        <>
+          <input
+            className="sp-repo-in"
+            type="search"
+            autoFocus
+            value={q}
+            placeholder={W.anyAppSearch}
+            aria-label={W.addApp}
+            onChange={(e) => setQ(e.target.value)}
+            data-super-app-add-input=""
+          />
+          <div className="sp-app-found">
+            {apps.map((app) => (
+              <button key={app.slug} type="button" className="sp-pv" onMouseDown={(e) => e.preventDefault()} onClick={() => add({ slug: app.slug, name: app.name })} data-super-app-add={app.slug}>
+                <Named app={app} />
+              </button>
+            ))}
+            {needsKey && machine ? (
+              <span className="sp-note" data-super-key-far="">
+                {W.composioKeyThere(superComputerName(machine))}
+              </span>
+            ) : (
+              found && found.q === q && apps.length === 0 && (
+                <span className="sp-note" data-super-app-none="">
+                  {W.anyAppNone}
+                </span>
+              )
+            )}
+          </div>
         </>
       )}
     </div>

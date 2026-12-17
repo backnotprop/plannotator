@@ -308,7 +308,7 @@ export function NewSuperThread() {
         ) : (
           <>
             <div className="sp-nh sp-nh2">
-              <button type="button" className="ib-iconbtn sp-back" aria-label={W.back} onClick={() => setStep(1)} data-super-back="">
+              <button type="button" className="ib-iconbtn sp-back" aria-label={W.back} onClick={() => (setStep(1), void readApps())} data-super-back="">
                 <Icon name="chevL" size={16} />
               </button>
               <div className="sp-nh-main">

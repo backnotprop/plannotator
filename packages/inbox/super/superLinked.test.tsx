@@ -211,3 +211,16 @@ test.skipIf(!hasDom)('New super thread made on studio: Runs on picks it, its sou
   expect(posts().map((c) => c.path)).toEqual([`/api/inbox/m/${STUDIO}/super`]);
   expect(posts()[0]!.body).toMatchObject({ name: 'Checks', triggers: [{ kind: 'github', reasons: ['ci_activity'] }] });
 });
+
+test.skipIf(!hasDom)("a watch made on studio: Focused on's app search says studio's key is added there, and asks for none here", async () => {
+  await draw(<SuperDialogHost />);
+  await act(async () => openSuperDialog({ kind: 'new', machine: STUDIO }));
+  await settle();
+  await click($('[data-super-source="local"]'));
+  await click($('[data-super-add-app]'));
+  await settle(50);
+  expect($('[data-super-key-far]')?.textContent).toBe(W.composioKeyThere('studio'));
+  expect($('[data-super-key-input]')).toBeNull();
+  expect($('[data-super-app-needs-key]')).toBeNull();
+  expect(calls.some((c) => c.path.startsWith(`/api/inbox/m/${STUDIO}/super/sources/composio/toolkits`))).toBe(true);
+});

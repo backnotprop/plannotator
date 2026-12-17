@@ -87,7 +87,8 @@ test.skipIf(!hasDom)('with no Composio key the search asks for one in place, and
   await click($('[data-super-add-app]'));
   await settle(250);
   expect($('[data-super-app-needs-key]')).not.toBeNull();
-  expect($('[data-super-app-add-input]')?.parentElement?.textContent).not.toContain('No app by that name.');
+  expect($('[data-super-app-add-input]')).toBeNull();
+  expectFocusOn($('[data-super-key-input]'), 'the key field in place of the search');
   const field = $<HTMLInputElement>('[data-super-key-input]')!;
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'ak_test');
@@ -96,8 +97,24 @@ test.skipIf(!hasDom)('with no Composio key the search asks for one in place, and
   await click($('[data-super-key-save]'));
   await settle(250);
   expect($('[data-super-app-needs-key]')).toBeNull();
+  expectFocusOn($('[data-super-app-add-input]'), 'the search once the key is saved');
   await click($('[data-super-app-add="linear"]'));
   expect($('[data-super-value="focus-app"]')?.textContent).toBe('Linear');
+});
+
+test.skipIf(!hasDom)('Escape in the key field drops the search and keeps the dialog', async () => {
+  server.records = [CURATED];
+  server.composioKey = false;
+  await openSettings('sch_cur');
+  await click($('[data-super-add-app]'));
+  await settle(50);
+  await act(async () => {
+    $('[data-super-key-input]')!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+  });
+  await settle();
+  expect($('[data-super-save]')).not.toBeNull();
+  expect($('[data-super-key-input]')).toBeNull();
+  expectFocusOn($('[data-super-add-app]'), 'Add an app after Escape');
 });
 
 test.skipIf(!hasDom)('every event with no agent has no row, and an old record of one app saves its trigger as it was', async () => {
