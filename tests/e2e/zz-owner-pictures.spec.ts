@@ -88,7 +88,8 @@ test('owner pictures', async ({ browser }) => {
   await expect(articles).toHaveCount(2, { timeout: 30_000 });
   fake.configure({ silent: true });
   const chat = (await pane.getAttribute('data-thread-id'))!;
-  const as = (body: string, more: Record<string, unknown> = {}) => mcp(harbor, { reply_to: first.id, agent_session: first.sessionId, agent_host: 'claude-code', body, ...more });
+  const chatId = () => chat;
+  const as = (body: string, more: Record<string, unknown> = {}) => mcp(harbor, { reply_to: chatId(), agent_session: first.sessionId, agent_host: 'claude-code', body, ...more });
   const verb = async (body: Record<string, unknown>) => {
     const res = await fetch(`http://127.0.0.1:${port}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ by: { host: 'claude-code', session: first.sessionId }, ...body }) });
     expect(res.ok, await res.text()).toBe(true);
@@ -132,6 +133,11 @@ test('owner pictures', async ({ browser }) => {
   await verb({ verb: 'pass-up', item: `${rates.message_id}/${rates.questions![0]!.key}`, why: 'It changes what customers on the free plan see.' });
   await expect(articles).toHaveCount(7, { timeout: 30_000 });
   void under;
+  // Read once, then open again: the pictures show a chat already read.
+  await page.waitForTimeout(2500);
+  await page.goto('about:blank');
+  await page.goto(`${url.split('#')[0]}#thread=${chat}`);
+  await expect(pane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
 
   const quiet = async (p: Page) => {
     const side = p.locator('.ib-side').first();
