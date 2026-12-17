@@ -146,8 +146,11 @@ for (const [label, ownerOf, viewerOf] of [['Laptop', () => laptop, () => studio]
         { id: 'a0', name: 'Check every link on the site', type: 'general-purpose', state: 'working' },
         { id: 'a1', name: 'Read the redirects file', type: 'general-purpose', state: 'working', parent: 'a0' },
       ],
-      steps: [{ id: 'a0', events: [{ kind: 'tool', id: 't1', name: 'Read', input: { file_path: '/w/links.md' } }] }, { id: 'a1', events: [{ kind: 'tool', id: 't2', name: 'Read', input: { file_path: `/w/${LONG}` } }] }],
+      steps: [{ id: 'a0', events: [{ kind: 'tool', id: 't1', name: 'Read', input: { file_path: '/w/links.md' } }] }],
     });
+    // Its action comes after the first's, so it is the newest (two in one event are a tie the roll may give either).
+    await expect(button.locator('.ib-st-also')).toContainText('links.md', { timeout: 20_000 });
+    await told(owner, session, { steps: [{ id: 'a1', events: [{ kind: 'tool', id: 't2', name: 'Read', input: { file_path: `/w/${LONG}` } }] }] });
     await expect(button.locator('.ib-st-also')).toContainText('BerthMenuAllocation', { timeout: 20_000 });
     expect(await foot.innerText()).not.toMatch(/\d+ subagents?|\d+ s\b/i);
     // Reply and the checklist's start never move; the words are cut with dots, never wrapped.
