@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
@@ -74,7 +74,15 @@ export interface CoordinatorRunAsk {
   idempotency_key?: string;
   /** `start`: where it runs, `boat`; absent: where it starts today (the coordinator's own place, else the setting). */
   in?: string;
+  /** `start` on boat: the branch or commit its own branch starts from; absent: `boatFrom`'s own pick (inbox-launch-boat-work.ts). */
+  from?: string;
 }
+
+/** Where an agent on boat starts, at the end of a start's answer. */
+const startsFrom = (says: unknown): string => {
+  const line = cleanLine(says, 300);
+  return line ? ` It starts from ${line}.` : "";
+};
 
 export interface CoordinatorRunDeps {
   coordinators: InboxCoordinatorStore;
@@ -138,7 +146,7 @@ export interface CoordinatorRunDeps {
   /** The person's home folder (a `~/…` folder). */
   home: string;
   /** New message's Send with a new session in To, marked as the coordinator's; `replayed`: its key had written the thread already. */
-  start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; replayed?: boolean; launch?: { state: string } }>;
+  start: (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => Promise<{ thread_id: string; project?: { name: string }; replayed?: boolean; launch?: { state: string; branch?: string; starts_from?: string } }>;
   tell: (threadId: string, input: { body: string; to: { host: string; session: string; machine?: string } | null; answers?: string; coordinator_note: NonNullable<InboxMessage["coordinator_note"]> }) => InboxMessage | null;
   /** The newest message the coordinator's agent wrote in its chat: a thread it starts hangs under it. */
   newestChatMessage: (chatId: string, session: string) => string | null;
@@ -205,6 +213,17 @@ export function coordinatorWorkerDefault(c: InboxCoordinator, machine: string | 
   if (usual || !workers) return usual;
   const startable = coordinatorStartAgents(offered);
   return workers.find((w) => w.machine === machine && w.agent !== "conductor" && startable.includes(w.agent))?.agent ?? null;
+}
+
+/**
+ * The kinds a linked computer can start now. Its `agents` are every kind its Inbox knows how to start; `workers` says
+ * which are installed and signed in there. One it has not checked yet stays, as does all an older Inbox names.
+ */
+export function kindsReadyThere(said: { agents?: unknown; workers?: unknown; workersPending?: unknown }): string[] {
+  const kinds = (Array.isArray(said.agents) ? said.agents : []).filter((k): k is string => typeof k === "string");
+  if (!Array.isArray(said.workers)) return kinds;
+  const workers = new Map((said.workers as NonNullable<CoordinatorWorkerOffers["workers"]>).map((w) => [w.agent, !w.code && !w.notStartable]));
+  return kinds.filter((k) => workers.get(k) ?? said.workersPending === true);
 }
 
 export function createCoordinatorRun(deps: CoordinatorRunDeps) {
@@ -412,7 +431,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const { verb, name, body, project, folder, model, effort } = ask;
     // A previous Inbox refuses an unfamiliar place instead of silently starting on boat.
     const place = ask.in ?? (coordinatorSettings(c).cloud?.providers.includes("boat") === false ? "local" : undefined);
-    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: place, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
+    const asked = deps.linked!.ask(machine.id, { op: "run", coordinator: who(c), verb, agent, name, body, project, folder, model, effort, in: place, from: ask.from, only, idempotency_key: `coordinator-${c.id}-${t}-${++sends}` });
     const answer = await asked.catch((error) => {
       // No answer: it may have started, and is then taken on as that computer says so.
       if (error instanceof InboxError && error.code === "machine_offline") deps.linked!.look(c.id, machine.id);
@@ -429,7 +448,7 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     await deps.linked!.refresh(c.id);
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
     const where = typeof json.project === "string" ? ` in ${json.project}` : "";
-    return { text: `Started ${thread} · ${label} · ${agent}${where} on ${machine.name} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.`, json: { ...json, computer: machine.name, started_open: after.open } };
+    return { text: `Started ${thread} · ${label} · ${agent}${where} on ${machine.name} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${startsFrom(json.starts_from)}${ask.from !== undefined && !json.starts_from ? ` ${machine.name} has an older Inbox that does not know --from: it starts from the checkout there as it is.` : ""}`, json: { ...json, computer: machine.name, started_open: after.open } };
   };
 
   /** A tell, stop, restart or close of a thread on a linked computer, run there; null for one on this computer. */
@@ -454,9 +473,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const said = await Promise.all(
       (deps.linked?.machines() ?? []).filter((m) => all || ticked.some((one) => one.machine === m.id)).map(async (m) => {
         try {
-          const { projects: list, agents: kinds } = await deps.linked!.ask(m.id, { op: "projects" });
+          const said = await deps.linked!.ask(m.id, { op: "projects", workers: true });
+          const list = said.projects;
           const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string")).filter((p) => all || ticked.some((one) => one.machine === m.id && one.project === p.id));
-          const agents = (Array.isArray(kinds) ? kinds : []).filter((k): k is string => typeof k === "string" && workerAllowed(c, m.id, k));
+          const agents = kindsReadyThere(said).filter((k) => workerAllowed(c, m.id, k));
           const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (no workers available there):`;
           return { lines: [head, ...there.map((p) => `${p.name} · ${p.id} · ${p.folder}`)], computer: { name: m.name, id: m.id, agents, projects: there } };
         } catch (error) {
@@ -541,11 +561,12 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     if (startIn.start_in !== "boat" && deps.trusts(agent, folder) === false) throw new InboxError("folder_untrusted", `${agent} does not trust ${ask.project ?? ask.folder} yet. Only the person can trust a folder: ask them to start one thread there from New message once.`);
     if (deps.fromLinked && (startIn.start_in === "boat" || !deps.fromLinked.keepsTrust(agent)) && !(await inKnownProject(folder)))
       throw new InboxError("folder_untrusted", `${ask.project ?? ask.folder} is not in a project this computer's Inbox has, and from another computer ${agent} starts only in one. Use one that \`projects\` lists, or ask the person to start one thread there from New message once.`);
-    const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
+    const sent = await opened(c, session, t, "started", () => deps.start({ to: { launch }, body, ...(ask.from !== undefined ? { start_at: ask.from } : {}), thread_name: name, idempotency_key: ask.idempotency_key ?? `coordinator-${c.id}-${t}-${++sends}` }, noteOf(c, "start")));
     deps.coordinators.log(c.id, { kind: "started", thread_id: sent.thread_id, text: `${name} (${agent})` }, new Date(t));
     const after = coordinatorStartsOf(deps.coordinators.get(c.id) ?? c);
-    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open };
-    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.`, json };
+    const branch = sent.launch?.branch;
+    const json = { thread: sent.thread_id, name, agent, project: sent.project?.name ?? null, state: sent.launch?.state ?? "starting", started_open: after.open, ...(branch ? { branch } : {}), ...(sent.launch?.starts_from ? { starts_from: sent.launch.starts_from } : {}) };
+    return { text: `Started ${sent.thread_id} · ${name} · ${agent}${json.project ? ` in ${json.project}` : ""} · ${after.open} started ${after.open === 1 ? "thread" : "threads"} open.${branch ? ` In a git repository its commits come back as the branch ${branch}.` : ""}${startsFrom(json.starts_from)}`, json };
   };
 
   /** Whom a tell is for: the agent the thread belongs to, or the one `to` names there. Never the coordinator itself. */

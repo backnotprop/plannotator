@@ -125,7 +125,8 @@ async function startCoordinator(browser: Browser, m: Machine): Promise<void> {
   await d.locator('[data-compose-send]').click();
   await expect(d).toHaveCount(0);
   const pane = paneOf(page);
-  await expect(pane.locator('article.ib-message')).toHaveCount(2, { timeout: 40_000 });
+  // Not counting the card, its first message (inbox-coordinator-first-message.spec.ts).
+  await expect(pane.locator('article.ib-message:not([data-co-first])')).toHaveCount(2, { timeout: 40_000 });
   m.chat = (await pane.getAttribute('data-thread-id'))!;
   const argv = m.fake.starts()[0]!.argv;
   m.session = argv[argv.indexOf('--session-id') + 1]!;
@@ -133,7 +134,7 @@ async function startCoordinator(browser: Browser, m: Machine): Promise<void> {
   await say('Good morning. I read every thread from the night.\n\n- The usage page names the account it counts\n- The tailnet address stays the same after a restart\n- The chat opens faster on a linked computer\n\nNothing is stuck. Two agents are still running their checks, and I will tell you when they are through.');
   await say('Three things went in tonight: the usage page names the account it counts, the tailnet address stays the same after a restart, and the chat opens faster on a linked computer.\n\nStill going:\n\n- The chat that flips one thing at a time, in review\n- Goals with pictures in the side panel\n- The permission card on a phone', { steps: STEPS });
   await say('Both can wait until morning. Nothing is stuck on them.\n\nThe review of the chat found one thing: your place jumped when a card folded. That is being fixed now, and the fix is small.');
-  await expect(pane.locator('article.ib-message')).toHaveCount(5, { timeout: 30_000 });
+  await expect(pane.locator('article.ib-message:not([data-co-first])')).toHaveCount(5, { timeout: 30_000 });
   await page.context().close();
 }
 

@@ -331,7 +331,7 @@ export const INBOX_ROWS_USAGE_LINE = "  plannotator inbox rows [set <name>=<valu
 export const INBOX_ROWS_HELP_SECTION = [
   "## When the person asks you to change how their Inbox list looks",
   "",
-  "Run `plannotator inbox rows`: it prints every row option, what it changes and its value now. Change what they asked with `plannotator inbox rows set <name>=<value> ...`; every open window shows it at once. `plannotator inbox rows undo` puts the last change back. Tell them what changed, in the words the command printed. An ask with no row option (a colour, a font, text size) stays as it is: say so.",
+  "Run `plannotator inbox rows`: it prints every row option, what it changes and its value now. Change what they asked with `plannotator inbox rows set <name>=<value> ...`; every open window shows it at once. `plannotator inbox rows undo` puts the last change back. Tell them what changed, in the words the command printed. Text size, theme and font are settings: `plannotator inbox settings set`. Another ask with no row option (a colour, a new column) stays as it is: say so.",
 ];
 
 /** Who made a rows save, when an agent's command did (the window's own saves carry none). */
