@@ -57,5 +57,5 @@ jobs:
 
       # The verdict is this step's name: `bun run scripts/main-look.ts status`
       # and the next look read it back from the API.
-      - name: ${{ steps.look.outputs.line || 'look: none' }}
+      - name: "${{ steps.look.outputs.line || 'look: none' }}"
         run: "true"
