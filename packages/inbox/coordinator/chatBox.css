@@ -77,6 +77,8 @@
    past the words, so they stand on the box's edge. */
 .pn-inbox .ib-chat-context .ib-fsum { width: calc(100% + 16px); max-width: none; min-height: 26px; margin: 0 -8px; padding: 0 8px; }
 .ib-chat-context .ib-fsum > .ib-ic:last-child { margin-left: auto; }
+/* Who gets the reply (a chat with more than one agent): its words on the box's edge, its pill 7 px past them. */
+.pn-inbox [data-co-chat] .ib-chat-context [data-recipient] { margin-left: -7px; }
 /* What goes with the reply: one short row each over the field. Its heading is still read out, not drawn: an icon column
    would push the rows off the box's edge. */
 .ib-chat-context .ib-ranswers { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
