@@ -122,7 +122,7 @@ export function createInboxCompose(options: {
   coordinatorWorkers?: () => ReadonlySet<string>;
   coordinator?: {
     on: () => boolean;
-    make: (body: Record<string, unknown>, projects: readonly string[]) => InboxCoordinator;
+    make: (body: Record<string, unknown>, projects: readonly string[], by?: string | null) => InboxCoordinator;
     byChat: (thread: string) => InboxCoordinator | undefined;
   };
   /** Linked machines' threads holding unsent work (mark `reply-drafts`; inbox-machine-drafts.ts), listed with this Inbox's own. */
@@ -213,7 +213,7 @@ export function createInboxCompose(options: {
   const startThread = async (body: Record<string, unknown>, from: InboxLaunchFrom | null = null, sent?: (message: InboxMessage) => void, sentFrom: InboxSentFrom | null = null, coordinatorNote: InboxMessage["coordinator_note"] | null = null, routedBy: InboxMessage["routed_by"] | null = null): Promise<Response> => {
     const key = typeof body.idempotency_key === "string" ? body.idempotency_key.trim() : "";
     if (!key) throw new InboxError("validation_error", "idempotency_key: required on a Send.", { field: "idempotency_key" });
-    // Only the window route passes a sent callback. An internal or agent start never promotes a thread.
+    // Only the window route and `startCoordinator` pass a sent callback. A coordinator's own start never promotes a thread.
     const setup = sent && body.coordinator !== undefined ? body.coordinator as Record<string, unknown> : undefined;
     const coordinator = setup !== undefined ? options.coordinator : undefined;
     if (setup !== undefined) {
@@ -360,7 +360,7 @@ export function createInboxCompose(options: {
       // the goal is already sent. Open the ordinary thread and explain the refusal without sending twice.
       if (coordinator && setup) {
         try {
-          made = coordinator.make({ thread_id: result.message.thread_id, looks_after: setup.looks_after, linked: setup.linked, welcome: setup.welcome }, [...new Set(projects)]);
+          made = coordinator.make({ thread_id: result.message.thread_id, looks_after: setup.looks_after, linked: setup.linked, welcome: setup.welcome }, [...new Set(projects)], coordinatorNote?.kind === "made" ? coordinatorNote.name : null);
         } catch (error) {
           coordinatorError = error instanceof Error ? error.message : "Could not make this chat a coordinator.";
         }
@@ -609,5 +609,8 @@ export function createInboxCompose(options: {
    */
   const startRouted = async (body: Record<string, unknown>, routed: NonNullable<InboxMessage["routed_by"]>) => (await startThread(body, null, undefined, null, null, routed)).json() as Promise<{ thread_id: string; replayed: boolean }>;
 
-  return { route, sweep, sessionsModel, startForCoordinator, startRouted };
+  /** A coordinator another agent makes for the person (inbox-coordinator-manage.ts): New coordinator's own Send, its first words marked as that agent's. */
+  const startCoordinator = async (body: Record<string, unknown>, note: NonNullable<InboxMessage["coordinator_note"]>) => (await startThread(body, null, () => {}, null, note)).json() as Promise<{ thread_id: string; coordinator?: InboxCoordinator; coordinator_error?: string }>;
+
+  return { route, sweep, sessionsModel, startForCoordinator, startRouted, startCoordinator };
 }

@@ -1,16 +1,15 @@
 /**
  * Plannotator's daily ping: a Worker in front of three D1 tables of daily totals.
  *
- *  - POST /ping     `{"version":"X.Y.Z","age_week":1-4,"tool":"plan","first":0|1,"favicon":"glass"}`
+ *  - POST /ping     `{"version":"X.Y.Z","age_week":1-4,"tool":"plan","first":0|1}`
  *                   and nothing else: adds 1 to today's (UTC) total for that
  *                   version, age bucket and tool, and, when `first` is 1 (the
  *                   computer's first ping of the day), to the day's user
- *                   total and to the day's count for that `favicon` (glass,
- *                   yellow, face or none), a table of its own, never stored next
- *                   to the version, age bucket or tool. The four-key body
- *                   without `favicon` (every release before it) is accepted
- *                   for ever and counts no favicon. 204, no body. Anything
- *                   else: 400 / 413 / 405.
+ *                   total. The five-key body with `favicon` (glass, yellow,
+ *                   face or none), which the releases with a favicon picker
+ *                   send, is accepted for ever and counted the same; its
+ *                   `favicon` is no longer recorded (there is one favicon
+ *                   now). 204, no body. Anything else: 400 / 413 / 405.
  *                   A body over MAX_BODY_BYTES is refused before it is read
  *                   (its Content-Length) and never read past that size.
  *  - POST /usage    one anonymous usage report about one past UTC day
@@ -66,7 +65,7 @@ export const MAX_BODY_BYTES = 160;
 export const USAGE_MAX_BODY_BYTES = 8192;
 export const AGE_WEEKS = [1, 2, 3, 4] as const;
 export const TOOLS = ["inbox", "plan", "review", "annotate", "last"] as const;
-/** The favicon set in Settings (packages/shared/daily-ping.ts), or none when never picked. */
+/** The `favicon` values older releases send (the favicon picked in Settings, or none). Validated, never recorded. */
 export const FAVICONS = ["glass", "yellow", "face", "none"] as const;
 
 const VERSION_RE = /^\d{1,4}\.\d{1,4}\.\d{1,4}$/;
@@ -75,8 +74,6 @@ export const TOOL_UPSERT_SQL =
   "INSERT INTO daily (day, version, age_week, tool, n) VALUES (?1, ?2, ?3, ?4, 1) ON CONFLICT (day, version, age_week, tool) DO UPDATE SET n = n + 1";
 export const TOTAL_UPSERT_SQL =
   "INSERT INTO daily_total (day, version, age_week, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (day, version, age_week) DO UPDATE SET n = n + 1";
-export const FAVICON_UPSERT_SQL =
-  "INSERT INTO daily_favicon (day, favicon, n) VALUES (?1, ?2, 1) ON CONFLICT (day, favicon) DO UPDATE SET n = n + 1";
 /** One (day, fact, value) counter of the usage reports: n = n + 1. */
 export const USAGE_UPSERT_SQL =
   "INSERT INTO daily_usage (day, fact, value, n) VALUES (?1, ?2, ?3, 1) ON CONFLICT (day, fact, value) DO UPDATE SET n = n + 1";
@@ -89,7 +86,7 @@ export interface Ping {
   age_week: (typeof AGE_WEEKS)[number];
   tool: (typeof TOOLS)[number];
   first: 0 | 1;
-  /** Absent in the four-key body older releases send. */
+  /** Only in the five-key body older releases send; never recorded. */
   favicon?: (typeof FAVICONS)[number];
 }
 
@@ -180,7 +177,6 @@ export async function handleRequest(req: Request, env: Env, now: number = Date.n
     await env.DB.prepare(TOOL_UPSERT_SQL).bind(day, ping.version, ping.age_week, ping.tool).run();
     if (ping.first === 1) {
       await env.DB.prepare(TOTAL_UPSERT_SQL).bind(day, ping.version, ping.age_week).run();
-      if (ping.favicon) await env.DB.prepare(FAVICON_UPSERT_SQL).bind(day, ping.favicon).run();
     }
     return empty(204);
   }

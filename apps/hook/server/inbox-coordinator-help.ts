@@ -9,7 +9,7 @@
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 
-/** The hidden switch `cloud-agents`: off, an agent reads nothing of boat or Conductor accounts. */
+/** The switch `cloud-agents`, on by default: off, an agent reads nothing of boat or Conductor accounts. */
 const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
 
 /** What an agent on boat has and lacks: the owner keeps .env files here and wants the coordinator to judge what each agent needs to succeed (2026-12-15). */
@@ -59,7 +59,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator inbox\`
 - \`list\`: every thread you coordinate, one line each.
   \`plannotator inbox coordinator list --state stuck\`
-- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line. For an agent in the cloud (boat, Conductor) also its machine (awake, asleep, gone, and for how long), how full its conversation is, which commits came back and whether work is still away, and its last trouble, each as far as it is known. Looking wakes no machine and costs the person nothing.
+- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line.${CLOUD_ACCOUNTS ? " For an agent in the cloud (boat, Conductor) also its machine (awake, asleep, gone, and for how long), how full its conversation is, which commits came back and whether work is still away, and its last trouble, each as far as it is known. Looking wakes no machine and costs the person nothing." : ""}
   \`plannotator inbox coordinator show msg_01FERN --json\`
 - \`person [<thread>]\`: the thread as the person knows it; with no thread, also the instructions and settings they gave you. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`
@@ -151,7 +151,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 
 **Run threads**
 
-**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
+**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work${CLOUD_ACCOUNTS ? "; with boat linked, \`start --in boat\` for work that can succeed there" : ""}), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
 
 **Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Say who it is for: \`for: "coordinators"\` when it is only about how you coordinate (only coordinators get it), \`for: "everyone"\` otherwise. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 
@@ -238,6 +238,27 @@ Recommended: To the nearest even cent, as the bank does
   \`plannotator inbox coordinator open design/landing.png\`
 - \`pass start\` and \`pass done\`: mark a look over all your threads. See "Looking over your threads".
   \`plannotator inbox coordinator pass start\`
+
+**Their Review list**
+
+A short list you keep of finished things the person should see with their own eyes. They go through it one picture at a time, beside your chat. Looking is enough: it asks them for nothing, and you see what they saw. A handful at most; when more is done, choose.
+
+Two mistakes to avoid, the worse one first: shipping a visible change they never saw, and showing them what they would only nod at.
+
+- Put on: what they will notice in the product and have not seen as it really came out; what came out different from what they picked; a kind of thing they corrected before.
+- Skip: what came out as they picked it and they have seen, small fixes nobody would notice, and what their rules say not to show.
+- \`review\` reads the list: each thing, why it is there, whether they saw it and what they said. Under it: what is merged, they never saw, and you have not chosen about. \`--all\` adds the rest. Read it before you add something and after a restart, so nothing is shown twice or forgotten.
+- \`review add <message>... --why "<one line>"\` puts things on it. Use the agent's message with the pictures, from \`review\`. The person reads the line: say what to look at, in their words.
+  \`plannotator inbox coordinator review add msg_01LEDGER --why "The totals moved to the top, as you asked on Monday"\`
+- \`--hold\` with \`review add\`: it is not merged, and waits until the person says yes. They get a "Ship it" button, and its agent is told to merge when they press it. Only when they asked to see it first, or it cannot be undone; everything else merges without waiting.
+- \`review skip <message>... --why "<reason>"\` skips things, so you are not asked again about this version; a newer one is asked about again. The person can still open them.
+- \`review remove <message>...\` takes your choice back. Take a thing off once they saw it and said nothing.
+- A newer version of a listed thing stays listed and is new to them again.
+- Before you say a release is ready, run \`review\` and choose about everything under "you have not chosen".
+- That they saw something is not a yes, and silence teaches you nothing. Their words do:
+  - They corrected something: show them that kind again. \`review\` has what they said lately; praise or a question is no correction. Save it with \`add_rule\` as one narrow rule, such as "Always show me changes to where a setting lives".
+  - They say not to show a kind, or always to: save that the same way. Never make up such a rule from things they only looked at.
+  - A rule to show and a rule to skip both fit: show it.
 
 **Be woken**
 
@@ -334,6 +355,10 @@ plannotator inbox coordinator ask <key> --unfold
 plannotator inbox coordinator ask <key> --pause "<why>"
 plannotator inbox coordinator ask <key> --remove
 plannotator inbox coordinator asks [<key> | [--state <open|in-progress|complete>] [--after <key>] | --check]
+plannotator inbox coordinator review [--all] [--after <message>]
+plannotator inbox coordinator review add <message>... --why "<one line>" [--hold]
+plannotator inbox coordinator review skip <message>... --why "<one line>"
+plannotator inbox coordinator review remove <message>...
 plannotator inbox coordinator inbox [--kind <kind>] [--project <name>] [--text <words>] [--state new|seen|handled|snoozed|unfollowed] [--thread <thread>] [--after <id>]
 plannotator inbox coordinator inbox handled <id>... | (<filters> | --all) [--except <id>,<id>]
 plannotator inbox coordinator inbox brief [<filters>]

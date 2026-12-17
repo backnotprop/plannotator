@@ -617,7 +617,7 @@ for (const phone of [false, true]) {
 test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
   const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
-  // Off (the hidden switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
+  // Off (the switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
   for (const [on, linked] of [[false, [{ provider: 'boat', account: 'dana-reyes' }]], [true, []], [true, [{ provider: 'boat', account: 'dana-reyes' }]]] as const) {
     setCloudAgentsSwitch(on);
     const asked: string[] = [];
@@ -881,4 +881,35 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
   } finally {
     setCloudAgentsSwitch(false);
   }
+});
+
+test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, and words take precedence over shipping', async () => {
+  const { ReviewItem } = await import('./ReviewItem');
+  const { useState } = await import('react');
+  const pictures = ['Before', 'After'].map(label => ({
+    label, file: { id: label, kind: 'video', name: label } as import('@plannotator/core/inbox-types').InboxAttachmentState,
+  }));
+  let sent = '';
+  function Example() {
+    const [draft, set] = useState<import('./ReviewItem').ReviewDraft>({ words: '', marks: [] });
+    return <ReviewItem item={{ id: 'new', title: 'A wider card', status: 'Ready', words: 'Use the width', summary: '', pictures, start: 1, waiting: true, ships: true }}
+      draft={draft} change={patch => set(old => ({ ...old, ...patch }))} pending={false} thread={() => {}} send={() => { sent = draft.words; }} />;
+  }
+  await render(<Example />);
+  const send = host!.querySelector<HTMLButtonElement>('.ib-look-go')!;
+  expect(send.textContent).toBe('Ship it');
+  expect(host!.querySelector('textarea')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-controls button.ib-co-btn:not([aria-pressed])')!.click());
+  const field = host!.querySelector('textarea')!;
+  expect(host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.disabled).toBe(true);
+  expect(host!.querySelector('video')!.src).toContain('/After/video?version=sent');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep the margin');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-goal-switch button')!.click());
+  expect(host!.querySelector('video')!.src).toContain('/Before/video?version=sent');
+  expect(host!.querySelector('.ib-look-status .ib-look-go')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.click());
+  expect(sent).toBe('Keep the margin');
 });

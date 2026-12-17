@@ -16,6 +16,7 @@
 import { INBOX_STEP_STATUSES } from "@plannotator/core/inbox-types";
 import { resolve } from "node:path";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { COORDINATOR_REVIEW_OPS } from "@plannotator/shared/inbox/coordinator-review";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_LIST_STATES } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
@@ -32,7 +33,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "steps", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan", "create", "set", "switch", "wake", "clear", "end"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -98,9 +99,18 @@ export interface CoordinatorCall {
   op?: string;
   every?: string;
   kinds?: string[];
+  starts_with?: string;
+  looks_after?: string[];
+  workers?: string[];
+  cloud?: string[];
+  cloud_rule?: string;
+  instructions?: string;
+  tot?: string;
+  cancel?: boolean;
+  lines?: string[];
 }
 
-type StdinField = false | "text" | "body" | "words" | "comments" | "details";
+type StdinField = false | "instructions" | "text" | "body" | "words" | "comments" | "details";
 /** `stdin`: the field `-` stands for. */
 /** `each`: the same command for several threads or questions, one request after another; `call` is the first. */
 export type ParsedCoordinatorCommand = { ok: true; call: CoordinatorCall; each?: CoordinatorCall[]; session: string | null; json: boolean; stdin: StdinField } | { ok: false; error: string };
@@ -113,11 +123,13 @@ export const COORDINATOR_ANSWER_USAGE = {
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
+const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everything). review add <id>... --why "<one line>" puts things on it (--hold: not merged until the person says so), review skip <id>... --why "<one line>" skips them, review remove <id>... takes the choice back.';
+
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into", "--pause"];
-const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--check", "--unfold"];
+const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot"];
+const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--hold", "--check", "--unfold", "--cancel"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
 type CoordinatorInboxOp = (typeof INBOX_OPS)[number];
@@ -131,6 +143,7 @@ export const TAKES: Record<Verb, string[]> = {
   agent: [],
   ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--keep", "--into", "--unfold", "--pause"],
   asks: ["--state", "--after", "--check"],
+  review: ["--why", "--hold", "--all", "--after"],
   status: [],
   summary: ["--clear"],
   point: [],
@@ -164,6 +177,12 @@ export const TAKES: Record<Verb, string[]> = {
   "take-back": [],
   answer: ["--pick", "--words", "--why"],
   plan: ["--comments", "--why"],
+  create: ["--thread", "--name", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--body"],
+  set: ["--name", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot"],
+  switch: ["--agent", "--model", "--effort", "--to", "--cancel"],
+  wake: [],
+  clear: [],
+  end: [],
 };
 
 /** `cwd`: where a relative path for `open` starts. */
@@ -172,12 +191,18 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
   const flags = new Map<string, string | true>();
   const picks: string[] = [];
   const threads: string[] = [];
+  /** `set`'s flags that can be given several times. */
+  const lists: Record<string, string[]> = {};
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i]!;
     if (BOOL_FLAGS.includes(arg)) flags.set(arg, true);
     else if (VALUE_FLAGS.includes(arg)) {
       const value = argv[++i];
       if (value === undefined || value.startsWith("--")) return { ok: false, error: `${arg} takes a value.` };
+      if (["--looks-after", "--workers", "--cloud"].includes(arg)) {
+        if (!value.trim()) return { ok: false, error: `${arg} takes a value.` };
+        (lists[arg] ??= []).push(value.trim());
+      }
       flags.set(arg, value);
       if (arg === "--pick") picks.push(value);
       if (arg === "--thread") threads.push(value);
@@ -238,6 +263,14 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (flags.has("--state") && !isAskState(value("--state"))) return { ok: false, error: `--state takes one of ${ASK_STATES.join(", ")}.` };
       if (flags.has("--check")) return rest.length || flags.has("--state") || flags.has("--after") ? { ok: false, error: "coordinator asks --check takes nothing else." } : done({ check: true });
       return done(rest.length ? { key: rest[0] } : listed("state", "after"));
+    case "review": {
+      const [op, ...ids] = rest;
+      const why = value("--why")?.trim();
+      if (op === undefined) return why === undefined && !flags.has("--hold") ? done({ ...(flags.has("--all") ? { all: true } : {}), ...listed("after") }) : { ok: false, error: REVIEW_USAGE };
+      const chooses = op === "add" || op === "skip";
+      if (!(COORDINATOR_REVIEW_OPS as readonly string[]).includes(op) || !ids.length || chooses !== !!why || (flags.has("--hold") && op !== "add") || flags.has("--all") || flags.has("--after")) return { ok: false, error: REVIEW_USAGE };
+      return done({ op, threads: ids, ...(why ? { why } : {}), ...(flags.has("--hold") ? { hold: true } : {}) });
+    }
     case "ask": {
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state"), details = value("--details");
@@ -297,6 +330,42 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const call = { ...(agent ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(project ? { project } : { folder }), ...(computer ? { computer } : {}), ...(where !== undefined ? { in: "boat" } : {}), name };
       return body === "-" ? done(call, "body") : done({ ...call, body });
     }
+    case "create": {
+      const usage = { ok: false as const, error: 'coordinator create takes --name <name> --agent <agent>, --project <name> or --folder <path>, and --body "<what the person wants it to look after>"; or --thread <id> to make that thread\'s chat one.' };
+      const fields = Object.fromEntries((["name", "agent", "model", "effort", "project", "folder", "computer", "body"] as const).flatMap((field) => (value(`--${field}`)?.trim() ? [[field, value(`--${field}`)!]] : [])));
+      if (rest.length || named !== undefined) return usage;
+      if (threads.length) return threads.length === 1 && !Object.keys(fields).some((field) => field !== "name" && field !== "computer") ? done({ thread: threads[0]!, ...fields }) : usage;
+      if (!fields.name || !fields.agent || !fields.body || !fields.project === !fields.folder) return usage;
+      if (fields.body !== "-") return done(fields);
+      const { body: _stdin, ...call } = fields;
+      return done(call, "body");
+    }
+    case "set": {
+      if (named === undefined || rest.length) return { ok: false, error: 'coordinator set takes --of "<name>" and what to change: --name, --looks-after, --starts-with, --workers, --cloud, --cloud-rule, --instructions, --tot.' };
+      const [name, starts_with, cloud_rule, instructions, tot] = ["--name", "--starts-with", "--cloud-rule", "--instructions", "--tot"].map(value);
+      const call = {
+        ...(name !== undefined ? { name } : {}),
+        ...(starts_with !== undefined ? { starts_with } : {}),
+        ...(cloud_rule !== undefined ? { cloud_rule } : {}),
+        ...(tot !== undefined ? { tot } : {}),
+        ...(lists["--looks-after"] ? { looks_after: lists["--looks-after"] } : {}),
+        ...(lists["--workers"] ? { workers: lists["--workers"] } : {}),
+        ...(lists["--cloud"] ? { cloud: lists["--cloud"] } : {}),
+      };
+      if (!Object.keys(call).length && instructions === undefined) return { ok: false, error: "coordinator set takes what to change: --name, --looks-after, --starts-with, --workers, --cloud, --cloud-rule, --instructions, --tot." };
+      return instructions === "-" ? done(call, "instructions") : done({ ...call, ...(instructions !== undefined ? { instructions } : {}) });
+    }
+    case "switch": {
+      const [agent, model, effort, to] = ["--agent", "--model", "--effort", "--to"].map(value);
+      if (named === undefined || rest.length || [agent !== undefined, to !== undefined, flags.has("--cancel")].filter(Boolean).length !== 1 || (agent === undefined && (model !== undefined || effort !== undefined)))
+        return { ok: false, error: 'coordinator switch takes --of "<name>" and --agent <agent> [--model, --effort], --to <a running agent\'s session>, or --cancel.' };
+      return done({ ...(agent !== undefined ? { agent } : {}), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(to !== undefined ? { to } : {}), ...(flags.has("--cancel") ? { cancel: true } : {}) });
+    }
+    case "clear":
+      return named !== undefined && rest.length && rest.every((line) => line.trim()) ? done({ lines: rest }) : { ok: false, error: 'coordinator clear takes --of "<name>" and the lines of its summary to clear, each in quotes.' };
+    case "wake":
+    case "end":
+      return named !== undefined && !rest.length ? done({}) : { ok: false, error: `coordinator ${verb} takes --of "<name>" and no words${verb === "end" ? "" : ". To start a thread's agent again: coordinator restart <thread>"}.` };
     case "projects":
     case "instructions":
     case "usage":
@@ -580,7 +649,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   if (deps.env.PLANNOTATOR_PAIRING) return refused("not_on_this_computer", "The coordinator's commands work only for an agent on the person's own computer, not through a pairing.");
   const caller = inboxCallerOf(parsed.session, deps.env);
   // Reading a coordinator by name needs no session; one the shell names twice over, or not at all, is left out.
-  const open = outside || parsed.call.of !== undefined;
+  const open = outside || parsed.call.of !== undefined || parsed.call.verb === "create";
   if (!caller.ok && !open) return refused(caller.code, caller.message, caller.usage ? 2 : 1);
   const from = caller.ok ? caller.caller : null;
   if (!from && !open) {
