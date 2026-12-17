@@ -101,6 +101,57 @@ const open = async (browser: Browser, width: number, how: { scheme?: 'light' | '
   } };
 };
 
+
+const RECORDER = () => {
+  const w = window as unknown as Record<string, unknown>;
+  const rec: unknown[] = []; w.__rec = rec; let frame = 0;
+  const now = () => Math.round(performance.now());
+  const desc = (el: Element) => {
+    const a = el.closest('[data-message-article]');
+    const cls = typeof (el as HTMLElement).className === 'string' ? (el as HTMLElement).className.trim().split(/\s+/).filter(Boolean).slice(0, 3).join('.') : '';
+    const data = [...el.attributes].filter((x) => x.name.startsWith('data-') && x.name !== 'data-message-article').map((x) => `[${x.name}]`).slice(0, 3).join('');
+    return `${el.tagName.toLowerCase()}${cls ? '.' + cls : ''}${data}${a ? (a === el ? ' ART ' : ' in ') + (a.textContent ?? '').slice(0, 26) : ''}`;
+  };
+  const sd = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollTop')!;
+  Object.defineProperty(Element.prototype, 'scrollTop', { configurable: true, get() { return sd.get!.call(this); }, set(v: number) {
+    if ((this as Element).classList?.contains('ib-pbody')) rec.push({ f: frame, t: now(), k: 'write', before: Math.round(sd.get!.call(this)), v: Math.round(v), sh: (this as Element).scrollHeight, stack: (new Error().stack ?? '').split('\n').slice(1, 6).join(' | ').slice(0, 500) });
+    sd.set!.call(this, v);
+  } });
+  for (const name of ['scrollBy', 'scrollTo', 'scrollIntoView'] as const) {
+    const orig = (Element.prototype as unknown as Record<string, (...a: unknown[]) => void>)[name];
+    (Element.prototype as unknown as Record<string, unknown>)[name] = function (this: Element, ...args: unknown[]) {
+      rec.push({ f: frame, t: now(), k: name, el: desc(this), args: JSON.stringify(args).slice(0, 80), stack: (new Error().stack ?? '').split('\n').slice(1, 5).join(' | ').slice(0, 400) });
+      return orig.apply(this, args);
+    };
+  }
+  const sizes = new WeakMap<Element, number>();
+  const ro = new ResizeObserver((entries) => { for (const e of entries) {
+    const h = Math.round(e.borderBoxSize?.[0]?.blockSize ?? e.contentRect.height); const was = sizes.get(e.target); sizes.set(e.target, h);
+    if (was !== undefined && was !== h) rec.push({ f: frame, t: now(), k: 'size', el: desc(e.target), was, h, top: Math.round(e.target.getBoundingClientRect().top) });
+  } });
+  const seen = new WeakSet<Element>();
+  const watch = () => { const b = document.querySelector('.ib-pbody'); if (!b) return; for (const el of [b, ...b.querySelectorAll('*')]) if (!seen.has(el)) { seen.add(el); ro.observe(el); } };
+  new MutationObserver(() => watch()).observe(document, { childList: true, subtree: true });
+  document.addEventListener('load', (e) => { const t = e.target as Element; if (t?.tagName === 'IMG') rec.push({ f: frame, t: now(), k: 'imgload', el: desc(t) }); }, true);
+  let last = '';
+  const drawn = new MessageChannel();
+  drawn.port1.onmessage = () => {
+    frame += 1;
+    const b = document.querySelector<HTMLElement>('.ib-pbody');
+    if (b) {
+      const view = b.getBoundingClientRect();
+      const read = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].find((a) => a.getBoundingClientRect().bottom > view.top + 150);
+      const room = b.querySelector<HTMLElement>('[data-fold-room]');
+      const state = { st: Math.round(b.scrollTop), sh: b.scrollHeight, ch: b.clientHeight, pad: getComputedStyle(b).paddingBottom, room: room?.offsetHeight ?? -1, pill: !!document.querySelector('.ib-dm-pill'), read: read ? `${(read.textContent ?? '').slice(0, 22)}@${Math.round(read.getBoundingClientRect().top)}` : '' };
+      const key = JSON.stringify(state);
+      if (key !== last) { last = key; rec.push({ f: frame, t: now(), k: 'frame', ...state }); }
+    }
+    requestAnimationFrame(look);
+  };
+  const look = () => drawn.port2.postMessage(0);
+  requestAnimationFrame(look);
+};
+
 const toEnd = (page: Page) => page.evaluate(() => { const b = document.querySelector<HTMLElement>('.ib-pbody')!; b.scrollTop = b.scrollHeight; });
 
 for (const width of [390, 430]) {
@@ -169,8 +220,11 @@ for (const width of [390, 430]) {
         await new Promise((done) => setTimeout(done, 900));
         await route.continue().catch(() => {});
       });
+      await page.addInitScript(RECORDER);
       await go();
+      await page.evaluate(() => (window as unknown as { __rec: unknown[] }).__rec.push({ k: 'MARK tap fold', t: Math.round(performance.now()) }));
       await page.locator('[data-fold-step]').first().tap();
+      await page.evaluate(() => (window as unknown as { __rec: unknown[] }).__rec.push({ k: 'MARK toEnd', t: Math.round(performance.now()) }));
       await toEnd(page);
       await page.waitForTimeout(400);
       const swing = (count: number) => page.evaluate(async (count) => {
@@ -181,15 +235,21 @@ for (const width of [390, 430]) {
           const view = b.getBoundingClientRect();
           const read = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].find((a) => a.getBoundingClientRect().bottom > view.top + 150)!;
           const was = read.getBoundingClientRect().top, from = b.scrollTop;
+          (window as unknown as { __rec: unknown[] }).__rec.push({ k: `MARK step ${i} start`, t: Math.round(performance.now()), from, was: Math.round(was), sh: b.scrollHeight, read: read.textContent!.slice(0, 22) });
           b.dispatchEvent(new Event('touchmove', { bubbles: true }));
           b.scrollTop = from - 45;
           await tick(); await tick();
           const moved = read.getBoundingClientRect().top - was;
+          (window as unknown as { __rec: unknown[] }).__rec.push({ k: `MARK step ${i} end`, t: Math.round(performance.now()), st: b.scrollTop, sh: b.scrollHeight, moved: Math.round(moved) });
           if (!read.isConnected || Math.abs(moved - 45) > 2) jumps.push(`step ${i}: moved ${Math.round(moved)} for 45 (${read.textContent!.slice(0, 30)})`);
         }
         return jumps;
       }, count);
       const first = await swing(70);
+      const rec = await page.evaluate(() => (window as unknown as { __rec: Array<{ k: string }> }).__rec);
+      const from = rec.findIndex((r) => r.k === 'MARK tap fold'), to = rec.findIndex((r) => r.k === 'MARK step 3 start');
+      mkdirSync(join(out, 'rec'), { recursive: true });
+      writeFileSync(join(out, 'rec', `${width}-${first.length ? 'JUMP' : 'ok'}-${Date.now()}.json`), JSON.stringify(rec.slice(Math.max(0, from), to > 0 ? to : undefined), null, 1));
       console.log(`SWING ${width}: ${slowed} slowed, jumps ${JSON.stringify(first.slice(0, 8))}`);
       expect.soft(slowed, 'pictures came slowly').toBeGreaterThan(0);
       expect.soft(first).toEqual([]);
