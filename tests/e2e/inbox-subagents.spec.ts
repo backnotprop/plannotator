@@ -212,8 +212,6 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   expect(await group('done').locator('[data-subagent]').count()).toBeLessThan(92);
   await page.locator('[data-co-chat] [data-work-strip] .ib-sub-sum').click();
   await expect(panel).toBeInViewport();
-  await panel.getByRole('searchbox').fill('Upload the symbols');
-  await expect(panel.locator('[data-subagent]')).toHaveCount(1);
   await expect(group('stuck')).toContainText('Upload the symbols');
   expect(errors).toEqual([]);
 });

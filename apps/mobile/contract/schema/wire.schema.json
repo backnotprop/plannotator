@@ -4691,6 +4691,10 @@
           "type": "boolean",
           "const": true
         },
+        "skip_rm_prompts": {
+          "type": "boolean",
+          "const": true
+        },
         "own_mode": {
           "type": "boolean",
           "const": true
@@ -6055,6 +6059,9 @@
                 "watch"
               ],
               "x-open": true
+            },
+            "why": {
+              "type": "string"
             }
           },
           "required": [
