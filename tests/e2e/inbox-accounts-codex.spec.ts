@@ -10,7 +10,7 @@
 
 import { expect, test, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { installFakeCodexAccounts, type FakeCodexAccounts } from '../helpers/fake-codex-accounts';
 import { NO_BROWSER } from '../helpers/no-browser';
@@ -46,6 +46,8 @@ function machine(name: string): Machine {
   markTourDecided(dataDir);
   const codex = installFakeCodexAccounts(join(root, 'fake-codex'));
   codex.signIn(join(dataDir, 'agents-home', '.codex'), { email: `${name}@fake.test`, userId: `user-${name}`, plan: 'pro', used: [30, 60] });
+  // Codex as New message finds it, with the Inbox's MCP entry: else its Main reads as unknown.
+  writeFileSync(join(dataDir, 'agents-home', '.codex', 'config.toml'), '[mcp_servers.plannotator-inbox]\ncommand = "plannotator"\nargs = ["inbox", "mcp"]\n');
   const m: Machine = {
     root,
     dataDir,
@@ -148,7 +150,7 @@ test('on this computer: a link with nothing to type, then the account with its o
 test('on a linked machine: the page asks for a code, which shows here, and the account lands there', async ({ page }) => {
   test.setTimeout(60_000);
   await open(page);
-  await expect(group(page).locator('[data-ov-row]', { hasText: 'on Mini' })).toBeVisible({ timeout: 20_000 });
+  await expect(group(page).locator('[data-ov-row^="codex:ibx_"]')).toBeVisible({ timeout: 20_000 });
   await startCodex(page, 'mini work');
   await page.getByLabel('Computer', { exact: true }).selectOption({ label: 'Mini' });
   await page.getByRole('button', { name: 'Sign in with ChatGPT' }).click();
@@ -161,7 +163,8 @@ test('on a linked machine: the page asks for a code, which shows here, and the a
   await page.setViewportSize({ width: 1440, height: 900 });
   mini.codex.approve({ email: 'mini-work@fake.test', userId: 'user-mini-work', used: [3, 4] });
   const added = group(page).locator('[data-ov-row]', { hasText: 'mini work' });
-  await expect(added).toContainText('on Mini', { timeout: 20_000 });
+  await expect(added).toContainText('Mini', { timeout: 20_000 });
+  await expect(added).toHaveAttribute('data-ov-row', /^codex:ibx_\w+:2$/);
   await shot(page, '6-linked');
   expect(folders(mini)).toHaveLength(1);
   expect(folders(studio)).toEqual([]);
