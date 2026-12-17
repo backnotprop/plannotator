@@ -26,3 +26,5 @@
 .ib-decide-stamp { position: absolute; top: 40%; z-index: 5; padding: 10px 18px; border-radius: 999px; font-weight: 700; font-size: var(--ib-fs-16, 16px); pointer-events: none; box-shadow: 0 6px 20px #0006; }
 .ib-decide-stamp[data-way=yes] { left: 14px; background: var(--primary); color: var(--primary-foreground); }
 .ib-decide-stamp[data-way=later] { right: 14px; background: var(--muted); color: var(--foreground); }
+.ib-decide .ib-dm-excerpt { display: none; }
+.ib-decide-why { margin: 0 0 12px; max-width: 78ch; color: var(--foreground); }

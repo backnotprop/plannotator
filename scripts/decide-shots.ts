@@ -73,7 +73,7 @@ async function main() {
     'Partners get 300 a minute today and two of them hit it daily. 600 doubles the worst-case load on the orders database, which peaked at 40% in the test.', '',
     '- [ ] Raise to 600', '- [ ] Keep 300', '', 'Recommended: Raise to 600', 'Holds up: the partner launch email', 'Stakes: every partner integration',
   ])].join('\n') });
-  const stopped = await claude.send({ project_path: projects['harbor']!, thread: 'Checkout redesign', body: ['The new checkout is built. The empty cart is the last screen.', '', q([
+  const stopped = await claude.send({ project_path: projects['harbor']!, thread: 'Checkout redesign', body: ['The new checkout is built and passes its tests on desktop and phone. One screen is left: what a shopper sees with nothing in the cart. About one in six visits to the cart page land there, mostly from the header icon on a first visit.', '', 'I built both versions below on a branch. Each takes under an hour to finish; B also needs the recommendations service, which the product page already uses.', '', q([
     'Which empty cart should the new checkout show?', '',
     'You asked to "make the empty cart less of a dead end". Today it is one grey line with no way onward.', '',
     '- [ ] A · One button — ![One button](shots/cart-a.png) A short message and one way back to the shop.',
