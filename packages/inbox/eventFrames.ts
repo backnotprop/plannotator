@@ -291,6 +291,8 @@ export function dispatchInboxFrame(frame: InboxEventFrame, handlers: InboxEventH
     case 'later':
       // Send later's list changed on this Inbox (data/later.ts).
       void import('./data/later').then((mod) => mod.onLaterFrame()).catch(() => {});
+      // A scheduled New message is a row of the list (it came, went, couldn't start or became its thread): read the list, as a snooze does.
+      handlers.onSnoozes?.();
       return;
     case 'canvas':
     case 'canvas-job':
