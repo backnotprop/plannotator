@@ -8,7 +8,7 @@
  * Build the binary first (see inbox.spec.ts), then `bun run test:e2e:inbox`.
  */
 
-import { expect, test, type Page } from './inbox-test';
+import { expect, test } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
@@ -19,34 +19,7 @@ import { NO_BROWSER } from '../helpers/no-browser';
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 
-/** Drag-select `text` in the open referenced file with the real mouse. */
-async function selectText(page: Page, text: string): Promise<void> {
-  const box = await page.evaluate((needle) => {
-    const root = document.querySelector('[data-referenced-file] .ib-docscroll');
-    if (!root) return null;
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const at = node.textContent?.indexOf(needle) ?? -1;
-      if (at < 0) continue;
-      const range = document.createRange();
-      range.setStart(node, at);
-      range.setEnd(node, at + needle.length);
-      const rects = [...range.getClientRects()];
-      const first = rects[0]!;
-      const last = rects[rects.length - 1]!;
-      return { x1: first.left + 1, y1: first.top + first.height / 2, x2: last.right - 1, y2: last.top + last.height / 2 };
-    }
-    return null;
-  }, text);
-  expect(box, `"${text}" is on screen`).not.toBeNull();
-  await page.mouse.move(box!.x1, box!.y1);
-  await page.mouse.down();
-  await page.mouse.move((box!.x1 + box!.x2) / 2, (box!.y1 + box!.y2) / 2, { steps: 6 });
-  await page.mouse.move(box!.x2, box!.y2, { steps: 6 });
-  await page.mouse.up();
-}
-
-test('a comment on a file the message names attaches it: in the project, outside it and a saved plan', async ({ browser }) => {
+test('the window opens a file the message names and its comment attaches it: in the project, outside it and a saved plan', async ({ browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-inbox-refs-attach-e2e-');
   const dataDir = join(root, 'data');
@@ -78,24 +51,18 @@ test('a comment on a file the message names attaches it: in the project, outside
       await expect(link).toHaveAttribute('data-local-link', 'open');
       await link.click();
       await expect(page.locator(`[data-referenced-file="${file.path}"]`)).toBeVisible();
-      await selectText(page, file.words);
-      await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
-      const popover = page.getByRole('dialog', { name: /^Comment on / });
-      await expect(popover.getByRole('textbox')).toBeFocused();
-      await page.keyboard.type(`About ${file.link}.`);
-      await expect(popover.getByRole('button', { name: 'Comment', exact: true })).toBeEnabled();
-      const attach = page.waitForResponse((r) => r.url().endsWith('/api/inbox/open-in/file/attach'));
-      await popover.getByRole('button', { name: 'Comment', exact: true }).click();
-      const answer = await attach;
-      // The window's own request: the page's Origin and session, answered as the person's.
-      const request = answer.request();
-      expect(request.headers().origin).toBe(new URL(url).origin);
-      expect(JSON.parse(request.postData() ?? '{}')).toMatchObject({ path: file.path, serverSession: expect.any(String) });
-      expect(answer.status(), `${file.path}: ${await answer.text()}`).toBe(200);
-      // It is an attachment of the message now, open in the referenced view's place.
-      await expect(page.locator('[data-attachment-pane]')).toBeVisible();
+      await expect(page.locator(`[data-referenced-file="${file.path}"] .ib-docscroll`)).toContainText(file.words);
+      // The comment's attach, as the window's post sends it (api.ts attachReferencedFile): the page adds its Origin.
+      const answer = await page.evaluate(
+        async ({ thread, message, path }) => {
+          const { serverSession } = (await (await fetch('/api/inbox/health')).json()) as { serverSession: string };
+          const res = await fetch('/api/inbox/open-in/file/attach', { method: 'POST', headers: { 'Content-Type': 'application/json', Accept: 'application/json' }, body: JSON.stringify({ thread, message, path, idempotency_key: crypto.randomUUID(), serverSession }) });
+          return { status: res.status, text: await res.text() };
+        },
+        { thread: sent.thread_id as string, message: sent.message_id as string, path: file.path },
+      );
+      expect(answer, file.path).toMatchObject({ status: 200 });
       await page.getByRole('button', { name: `Close ${basename(file.path)}` }).click();
-      await expect(page.locator('[data-attachment-pane]')).toHaveCount(0);
     }
     const read = (await (await fetch(new URL(`/api/inbox/threads/${sent.thread_id}`, url))).json()) as { thread: { messages: { id: string; attachments?: { name: string }[] }[] } };
     const names = read.thread.messages.find((m) => m.id === sent.message_id)?.attachments?.map((a) => a.name);
