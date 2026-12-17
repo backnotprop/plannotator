@@ -1054,7 +1054,8 @@ for (const phone of [false, true]) {
       await view.getByRole('menuitem', { name: 'Artifacts, 1' }).click();
       await stays();
       await grid.locator('[data-artifact-kind="html"]').click();
-      await expect(file.contentFrame().getByRole('heading', { name: 'Both layouts' })).toBeVisible({ timeout: 30_000 });
+      // The visible frame: the grid's own thumbnail stays mounted behind the file.
+      await expect(view.locator('.ib-co-dock iframe:visible').first().contentFrame().getByRole('heading', { name: 'Both layouts' })).toBeVisible({ timeout: 30_000 });
       await back();
       // A message in a thread opens there, beside the chat; the person's own shows in the chat.
       await goal.locator(`[data-goal-from="${layout}"]`).click();
