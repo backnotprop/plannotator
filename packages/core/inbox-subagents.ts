@@ -20,7 +20,7 @@ export interface InboxSubagentView {
   started_at: number;
   ended_at?: number;
   /** What it does now, or did last. */
-  doing?: { label: string; detail?: string; /** When that step began, on this Inbox's clock. */ at?: number };
+  doing?: { label: string; description?: string; detail?: string; /** When that step began, on this Inbox's clock. */ at?: number };
   steps: number;
   /** Its own checklist's progress. */
   checklist?: { done: number; total: number; doing: string | null };

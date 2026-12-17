@@ -33,6 +33,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { codexWakeTogetherText } from "./inbox-codex-wake";
 import type { LaunchDelivery, LaunchTurnText } from "./inbox-launch-host";
 import { ghostTagUnsettled } from "./inbox-wake-claims";
+import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 
 const CLAIM_DIR = "vibe-deliver";
 const RETRY_FIRST_MS = 30_000;
@@ -135,15 +136,16 @@ export function createInboxVibeWake(options: {
   const chains = new Set<string>();
   const retryAt = new Map<string, { at: number; wait: number }>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
-    if (retryAt.size === 0 || stopped) return;
-    const next = Math.min(...[...retryAt.values()].map((retry) => retry.at));
+    const delay = stopped ? null : retryClock([...retryAt.values()].map((retry) => [retry, retry.at] as const));
+    if (delay === null) return;
     retryTimer = setTimeout(() => {
       retryTimer = null;
       void sweep();
-    }, Math.max(0, next - now()) + 10);
+    }, delay);
     (retryTimer as { unref?: () => void }).unref?.();
   };
 
