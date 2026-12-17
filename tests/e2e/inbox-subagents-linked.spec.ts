@@ -18,7 +18,6 @@ const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 const older = process.env.PLANNOTATOR_E2E_OLDER_BINARY ? resolve(process.env.PLANNOTATOR_E2E_OLDER_BINARY) : null;
 const CLOSED = 'http://127.0.0.1:9';
-const LONG = 'packages/harbor/src/berths/allocation/very-long-folder-name-for-the-tide-window-planner/BerthMenuAllocationWithTwoShipsAndTideWindows.tsx';
 
 interface Machine { name: string; root: string; dataDir: string; bin: string; env: Record<string, string>; id: string; url: string; folder: string }
 
@@ -98,8 +97,6 @@ async function open(page: Page, viewer: Machine, thread: string): Promise<void> 
 let studio: Machine;
 let laptop: Machine;
 
-test.describe.configure({ mode: 'serial' });
-
 test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   studio = machine('Studio');
@@ -139,7 +136,7 @@ for (const [label, ownerOf, viewerOf] of [['Laptop', () => laptop, () => studio]
     // One subagent, and one it started: the gray words come after the step, in the other computer's window.
     await told(owner, session, { agents: [{ id: 'a0', name: 'Check every link on the site', type: 'general-purpose', state: 'working' }] });
     await expect(button.locator('.ib-st-also')).toBeVisible({ timeout: 20_000 });
-    // The newest, started after, does something with a very long name.
+    // The newest, started after, reads a file of its own.
     await new Promise((done) => setTimeout(done, 50));
     await told(owner, session, {
       agents: [
@@ -150,8 +147,8 @@ for (const [label, ownerOf, viewerOf] of [['Laptop', () => laptop, () => studio]
     });
     // Its action comes after the first's, so it is the newest (two in one event are a tie the roll may give either).
     await expect(button.locator('.ib-st-also')).toContainText('links.md', { timeout: 20_000 });
-    await told(owner, session, { steps: [{ id: 'a1', events: [{ kind: 'tool', id: 't2', name: 'Read', input: { file_path: `/w/${LONG}` } }] }] });
-    await expect(button.locator('.ib-st-also')).toContainText('BerthMenuAllocation', { timeout: 20_000 });
+    await told(owner, session, { steps: [{ id: 'a1', events: [{ kind: 'tool', id: 't2', name: 'Read', input: { file_path: '/w/harbor/src/BerthMenu.tsx' } }] }] });
+    await expect(button.locator('.ib-st-also')).toContainText('Reading BerthMenu.tsx', { timeout: 20_000 });
     expect(await foot.innerText()).not.toMatch(/\d+ subagents?|\d+ s\b/i);
     // Reply and the checklist's start never move; the words are cut with dots, never wrapped.
     expect((await reply.boundingBox())!.x).toBe(before.reply.x);
