@@ -98,7 +98,7 @@ async function openAtLine(browser: Browser, url: string, threadId: string, messa
   const page = await context.newPage();
   await page.goto(`${url}#thread=${threadId}`);
   const body = page.locator(`[data-message-id="${messageId}"]`);
-  const ref = (line: number) => body.locator('code[role="button"], a', { hasText: `:${line}-` }).first();
+  const ref = (line: number) => body.locator(':is(code,a,button,[role=button])', { hasText: `:${line}-` }).last();
   await expect(ref(412)).toBeVisible({ timeout: 30_000 });
   await page.waitForTimeout(1500);
   const first = await framesAfterClick(page, ref(412), 412);
