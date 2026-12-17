@@ -1155,3 +1155,49 @@ for (const from of ['laptop', 'studio'] as const) {
     }
   });
 }
+
+// QA 2026-12-17 (6 of 6): a file opened from a passed-up card's Based on opens over the whole window; the browser's
+// Back left the chat. Back returns to the card as Escape does (approval "inbox-fullscreen-close"), and Forward opens it again.
+test("Back from a Based on file opened full screen off a passed-up card returns to the card, and Forward opens it again: an agent here and one on the other computer", async () => {
+  const r = await round([], 4);
+  writeFileSync(join(folder, 'dock-notes.md'), '# Dock notes\n\nCharlie Dunn wants the header row kept.\n');
+  const body = ['The export now keeps the header row.', '', ':::question', 'Which file type for finance?', 'Shows: [Dock notes](dock-notes.md) — what Charlie Dunn asked for', '', '- [ ] A · CSV', '- [ ] B · JSON', ':::'].join('\n');
+  const worker = await say('ses-based-on-back', 'Finance export', body, undefined, [join(folder, 'dock-notes.md')]);
+  await r.verb({ verb: 'adopt', thread: worker.thread_id });
+  await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}`, why: 'Finance reads it.' });
+  const a: Asked = { thread: worker.thread_id, message: worker.message_id, key: worker.questions![0]!.key, prompt: '' };
+  const w = await fresh();
+  try {
+    for (const [page, m] of [[w.here, laptop], [w.far, studio]] as const) {
+      await open(page, m, r.chat);
+      const file = page.locator('[data-attachment-pane]');
+      const feed = pane(page, r.chat).locator('.ib-pbody');
+      await choice(page, a, 'B · JSON').click();
+      await card(page, a).getByRole('button', { name: 'Add note', exact: true }).click();
+      const note = card(page, a).locator('textarea').last();
+      await note.fill('Keep the header row.');
+      await card(page, a).scrollIntoViewIfNeeded();
+      const at = { url: page.url(), scroll: await feed.evaluate((el) => el.scrollTop) };
+      const onCard = async () => {
+        await expect(file).toHaveCount(0);
+        expect(page.url()).toBe(at.url);
+        await expect(card(page, a)).toBeVisible();
+        await expect(picked(page, a, 'B · JSON')).toBeChecked();
+        await expect(note).toHaveValue('Keep the header row.');
+        expect(await feed.evaluate((el) => el.scrollTop)).toBeCloseTo(at.scroll, 0);
+      };
+      await card(page, a).locator('[data-question-looks] button').first().click();
+      await expect(file).toHaveAccessibleName(/dock-notes\.md/, { timeout: 15_000 });
+      await expect(file).toHaveClass(/ib-full/);
+      await page.goBack();
+      await onCard();
+      await page.goForward();
+      await expect(file).toHaveAccessibleName(/dock-notes\.md/, { timeout: 15_000 });
+      await page.keyboard.press('Escape');
+      await onCard();
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await w.close();
+  }
+});
