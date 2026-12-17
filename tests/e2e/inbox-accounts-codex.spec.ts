@@ -1,5 +1,5 @@
 /**
- * Codex accounts on the Usage page (experimental.accounts on) in a real browser: two compiled Inboxes linked on
+ * Codex accounts on the Usage page in a real browser: two compiled Inboxes linked on
  * loopback, Studio and Mini, each in a scratch HOME with a fake `codex` of its own (tests/helpers/fake-codex-accounts.ts).
  * No real Codex runs and nobody signs in: the test approves each sign-in, as the person would in a browser.
  *
@@ -60,7 +60,6 @@ function machine(name: string): Machine {
       PLANNOTATOR_TEST_SANDBOX: root,
       PLANNOTATOR_TEST_LAUNCH_PATH: `${codex.bin}:/usr/bin:/bin`,
       PLANNOTATOR_TEST_CLAUDE_DIR: join(root, 'no-claude'),
-      PLANNOTATOR_EXPERIMENTAL: 'accounts',
       PLANNOTATOR_BROWSER: NO_BROWSER,
       PLANNOTATOR_MACHINE_NAME: name,
       PLANNOTATOR_INBOX_CONNECT: '0',

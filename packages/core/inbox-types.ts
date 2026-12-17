@@ -1714,7 +1714,7 @@ export interface InboxCodexAccountRow {
   account: InboxCodexAccount;
 }
 
-/** `GET /api/inbox/accounts/codex`: Main, then, while `experimental.accounts` is on, those added. */
+/** `GET /api/inbox/accounts/codex`: Main, then those added. */
 export interface InboxCodexAccountsRead {
   state: "accounts";
   accounts: InboxCodexAccountRow[];
@@ -4138,7 +4138,7 @@ export type InboxAccountsFailure = "timed_out" | "run_failed" | "bad_output" | "
 
 /** `GET /api/inbox/accounts` (Settings → Accounts). */
 export type InboxAccountsRead =
-  /** `experimental.accounts` is off on that machine: Claude's usage is not read there, and nothing shows for it. */
+  /** A linked machine on an older Plannotator whose Several accounts switch is off: nothing shows for it. */
   | { state: "off" }
   /** `tool: "claude"`: Claude Code is not on that machine's PATH. An older Plannotator's answer has no `tool` (its claude-swap was missing). */
   | { state: "not_installed"; tool?: "claude" }

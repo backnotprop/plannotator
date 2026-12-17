@@ -1,5 +1,5 @@
 /**
- * Settings → Experimental → Several accounts, then the Accounts page's Add account and Remove, in a real browser
+ * The Accounts page's Add account and Remove, there as installed, in a real browser
  * against the compiled binary under a temp PLANNOTATOR_DATA_DIR and HOME. The Inbox's whole PATH is a fake `claude`
  * (below): it signs in only with the code typed in the page's box, and signs out. The real Claude Code is never run.
  *
@@ -91,23 +91,6 @@ async function shot(page: Page, name: string) {
   await page.waitForTimeout(200);
   await page.screenshot({ path: join(proofDir, `${name}.png`) });
 }
-
-test('off by default: no Add account; the Settings switch turns it on and saves it', async ({ page }) => {
-  await open(page, '#accounts');
-  await expect(page.locator('[data-accounts-page]')).toBeVisible({ timeout: 20_000 });
-  await expect(page.locator('[data-ov-add-open]')).toHaveCount(0);
-
-  await open(page, '#settings/capabilities');
-  const row = page.locator('[data-settings-experimental] [data-settings-accounts-switch]');
-  await expect(row).toBeVisible({ timeout: 20_000 });
-  const sw = row.getByRole('switch', { name: 'Several accounts' });
-  await expect(sw).toHaveAttribute('aria-checked', 'false');
-  await sw.click();
-  await expect(sw).toHaveAttribute('aria-checked', 'true');
-  await expect.poll(() => JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8')).experimental).toEqual({ accounts: true });
-  await row.scrollIntoViewIfNeeded();
-  await shot(page, '0-settings-switch-on');
-});
 
 test('Add account: named, signed in with the code from the sign-in page, and its row arrives with Remove', async ({ page }) => {
   test.setTimeout(60_000);

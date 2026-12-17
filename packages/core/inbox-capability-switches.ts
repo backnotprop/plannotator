@@ -75,11 +75,10 @@ export const INBOX_CAPABILITY_SET_KEYS = [
   "canvas",
   "swarm",
   "thread_pane",
-  "accounts",
 ] as const;
 
 /** The set's switches that are the settings' `experimental` ones (saved as `experimental: { <key>: boolean }`). */
-export const INBOX_CAPABILITY_EXPERIMENTAL_KEYS: readonly InboxCapabilitySetKey[] = ["grid", "swarm", "thread_pane", "accounts"];
+export const INBOX_CAPABILITY_EXPERIMENTAL_KEYS: readonly InboxCapabilitySetKey[] = ["grid", "swarm", "thread_pane"];
 
 export type InboxCapabilitySetKey = (typeof INBOX_CAPABILITY_SET_KEYS)[number];
 

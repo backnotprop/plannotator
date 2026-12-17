@@ -12,13 +12,7 @@ import { reloadSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import type { InboxEventHandlers, InboxExperimentalSettings, SettingsModel } from './api';
 
 /** The switches of Settings → Capabilities → Experimental that a row turns (`POST /api/inbox/settings` `{ experimental: { <name> } }`). */
-export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator' | 'assistant' | 'super' | 'accounts';
-
-// Usage's Turn on for Claude Code: the same shared save as Settings' Several accounts row. Without it
-// nothing on Usage names Claude Code while the switch is off. A forced setting is never a working switch.
-export function canOfferClaudeUsage(setting?: InboxExperimentalSettings['accounts']) {
-  return setting?.env === null && !setting.on;
-}
+export type ExperimentalSwitch = 'grid' | 'swarm' | 'thread_pane' | 'coordinator' | 'assistant' | 'super';
 
 export type InboxCapabilities = Parameters<NonNullable<InboxEventHandlers['onCapabilities']>>[0];
 

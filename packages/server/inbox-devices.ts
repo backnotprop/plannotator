@@ -619,7 +619,7 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "link-through-ask", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-through-offer", grant: "machine", needs: "machines" },
   { method: "POST", route: "link-through-introduce", grant: "machine", needs: "machines" },
-  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts): only while `experimental.accounts` is on here.
+  // Add and Remove on a linked computer's Accounts row (inbox-claude-accounts.ts).
   { method: "GET", route: "accounts-claude", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-claude-add", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-claude-code", grant: "machine", needs: "accounts" },
@@ -916,8 +916,6 @@ export interface InboxDevicesContext {
   machineUpdate?: { read: () => unknown; start: () => Promise<{ outcome: string }> };
   /** Whether the experimental switch `spaces` is on here: off, its door routes are not there. */
   spacesOn?: () => boolean;
-  /** Whether `experimental.accounts` is on here: off, Add and Remove's door routes are not there. */
-  accountsOn?: () => boolean;
   /** Whether the experimental switch `super` is on here: off, Super threads' door routes are not there (inbox-super-door.ts). */
   superOn?: () => boolean;
   /** Add and Remove of this Inbox's own Claude accounts (inbox-claude-accounts.ts), for a linked computer's window. */
@@ -927,9 +925,9 @@ export interface InboxDevicesContext {
     code: (id: string, code: string) => boolean;
     remove: (id: string) => Promise<unknown>;
   };
-  /** This Inbox's own Codex accounts (inbox-codex-accounts.ts), for a linked computer's window: Main first, then, while `experimental.accounts` is on, those added. */
+  /** This Inbox's own Codex accounts (inbox-codex-accounts.ts), for a linked computer's window: Main first, then those added. */
   codexAccounts?: {
-    read: (options: { added: boolean }) => Promise<unknown>;
+    read: () => Promise<unknown>;
     add: (name: string) => Promise<unknown>;
     status: (id: string) => unknown;
     remove: (id: string) => Promise<unknown>;
@@ -1623,7 +1621,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
         : needs === "super"
           ? context.superOn?.() === true
           : needs === "accounts"
-            ? context.claudeAccounts !== undefined && context.accountsOn?.() === true
+            ? context.claudeAccounts !== undefined
             : context.machineUpdate !== undefined;
 
   /** A far tag's write from a linked machine (inbox-far-tags.ts): the machine its token belongs to, and its answer or refusal. */
@@ -1669,7 +1667,7 @@ export function createInboxDevices(context: InboxDevicesContext) {
     "GET accounts-opencode": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.opencode() }) : routeNotFound(device)),
     "GET accounts-codex": async (_req, _url, device) =>
       context.codexAccounts
-        ? json(await context.codexAccounts.read({ added: context.accountsOn?.() === true }))
+        ? json(await context.codexAccounts.read())
         : context.planUsage
           ? json({ state: "accounts", accounts: [{ number: 1, name: "Main", account: await context.planUsage.codex() }] })
           : routeNotFound(device),
