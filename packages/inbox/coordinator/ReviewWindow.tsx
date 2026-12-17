@@ -149,6 +149,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
             void markSeen(current.id).then(() => result.refetch()).catch(() => setError('Could not mark this item as seen.'));
           } : undefined}
           change={patch => review.change(current.id, patch)} pending={pending} send={answer}
+          approve={() => void write(async () => { await markGood(current.id, true); await result.refetch(); review.complete(current); })}
           source={{ id: current.thread.id, messageId: current.id, name: current.thread.thread_name || current.thread.subject || current.title }}
           thread={() => full({ id: current.thread.id, messageId: current.id })} />
           : files.isError ? <button className="ib-co-btn" onClick={() => void files.refetch()}>Try loading pictures again</button> : <p role="status">Loading pictures…</p>

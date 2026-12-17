@@ -13,7 +13,11 @@ type Picture = InboxApproval["pictures"][number];
 /** The pictures a card shows: a choice's, a Before or After in its words, what `Shows:` names. */
 function cardPictures(message: InboxMessage, question: InboxQuestion): Picture[] {
   const text = JSON.stringify(question);
-  return (message.inline_images ?? []).flatMap((image) => (text.includes(JSON.stringify(image.ref).slice(1, -1)) ? [{ sha256: image.sent_sha256, label: image.name }] : []));
+  // The picture of the choice they took, first: that is what they said yes to.
+  const taken = new Set(question.choices.flatMap((c) => (c.image && question.answer?.selected.includes(c.label) ? [c.image.src] : [])));
+  return (message.inline_images ?? [])
+    .flatMap((image) => (text.includes(JSON.stringify(image.ref).slice(1, -1)) ? [{ sha256: image.sent_sha256, label: image.name, id: image.id, ...(taken.has(image.ref) ? { chosen: true } : {}) }] : []))
+    .sort((a, b) => Number(!!b.chosen) - Number(!!a.chosen));
 }
 
 function answerWords(question: InboxQuestion): { how: InboxApprovalHow; words: string } | null {
