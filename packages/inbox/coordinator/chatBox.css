@@ -1,5 +1,5 @@
-/* One line until the message needs more room. The compact column stays measurable
-   across both layouts, and the field, primary action and mic keep their DOM nodes. */
+/* The field has a row of its own over the controls: room to type from the start (the person, 2026-12-17: "look at the
+   lack of space I have to input"). Three lines on a computer, two on a phone, growing with the words. */
 .pn-inbox .ib-rrow.ib-chatbar {
   --chat-size: 34px;
   --chat-gap: 4px;
@@ -21,29 +21,12 @@
 .ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn)::after { content: ''; position: absolute; inset: -4px; }
 .ib-chatbar .ib-vmic { grid-area: 2 / 4; }
 .ib-chatbar .ib-chat-action { grid-area: 2 / 5; }
-.ib-chatbar .ib-rscroll, .ib-chat-fit { grid-area: 2 / 2; min-width: 0; }
-.ib-chat-fit { visibility: hidden; overflow: hidden; height: 1lh; pointer-events: none; }
-.ib-chat-fit > span { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
-.ib-chat-fit, .pn-inbox .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) {
-  padding: 0 4px; min-height: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
+.ib-chatbar .ib-rscroll { grid-area: 1 / 1 / 2 / -1; min-width: 0; margin-block: 5px 8px; }
+.pn-inbox .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) {
+  padding: 0 8px; min-height: 4.5em; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
 }
-.ib-chatbar[data-touch] .ib-chat-fit, .pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { font-size: 16px; }
-/* field-sizing:content also measures the placeholder. A long recipient
-   must never make an empty input taller than a single line. */
-.pn-inbox .ib-pfoot .ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rscroll .ib-rtext:placeholder-shown {
-  height: 1lh; overflow: hidden;
-}
-/* Textareas clip a long placeholder mid-letter. Keep its accessible text
-   on the field and ellipsize the visible copy in the compact column. */
-.ib-chatbar[data-prompt]:not(:has(.ib-vnote)) .ib-rtext::placeholder { color: transparent; white-space: nowrap; }
-.ib-chatbar[data-prompt]:not(:has(.ib-vnote)):has(.ib-rtext:placeholder-shown:not([placeholder=""]))::after {
-  content: attr(data-prompt); grid-area: 2 / 2; min-width: 0; padding: 0 4px;
-  white-space: nowrap; text-overflow: ellipsis; overflow: hidden; pointer-events: none;
-  font-size: var(--ib-fs-15, 15px); color: color-mix(in oklab, var(--muted-foreground) 80%, var(--card)); line-height: 1.5;
-}
-.ib-chatbar[data-prompt][data-touch]:not(:has(.ib-vnote))::after { font-size: 16px; }
-.ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll { grid-area: 1 / 1 / 2 / -1; margin-block: 5px 8px; }
-.pn-inbox .ib-pfoot .ib-chatbar:is([data-extra], :has([data-wrap], .ib-vnote)) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: 8px; }
+.pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 3em; font-size: 16px; }
+.pn-inbox .ib-pfoot .ib-chatbar .ib-rtext::placeholder { color: color-mix(in oklab, var(--muted-foreground) 80%, var(--card)); }
 
 .pn-inbox .ib-pfoot .ib-chatbar :is(.ib-rplus, .ib-vmic) {
   position: relative; inset: auto; width: var(--chat-size); height: var(--chat-size); margin: 0; padding: 0; border-radius: 50%;
@@ -57,7 +40,7 @@
 }
 .pn-inbox .ib-chatbar .ib-vmic[data-state="live"] { background: none; color: var(--primary); }
 
-/* The same right edge and centre point, even as the message wraps. */
+/* The same right edge and centre point, however the message grows. */
 .ib-chat-action { display: inline-grid; place-items: center; width: var(--chat-size, 34px); height: var(--chat-size, 34px); }
 .pn-inbox .ib-chat-action :is(.ib-rstop, .ib-rstop-b, .ib-chat-main, .ib-rstop > .ib-tipwrap) {
   display: inline-flex; align-items: center; justify-content: center; position: relative;
@@ -80,6 +63,11 @@
 }
 .ib-chat-context { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px 0; }
 .ib-chat-context .ib-rsum { flex: 1 1 auto; }
+/* What goes with the reply: one short row each over the field, the check in place of its heading (still read out). */
+.ib-chat-context .ib-ranswers { display: flex; flex: 1 1 100%; align-items: flex-start; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ib-chat-context .ib-ranswers-h { flex: none; height: 26px; margin: 0; font-size: 0; }
+.ib-chat-context .ib-ranswers-l { flex: 1 1 auto; min-width: 0; max-height: 90px; }
+.ib-chat-context :is(.ib-ranswer-p, .ib-ranswer-a) { unicode-bidi: plaintext; }
 .ib-rmid.ib-chat-voice { flex: none; margin: 4px 10px 0; }
 .ib-chat-voice:not(:has(.ib-vline)) { display: none; }
 
