@@ -1962,6 +1962,22 @@
       "relay": true
     },
     {
+      "name": "GET devices",
+      "method": "GET",
+      "path": "devices",
+      "params": [],
+      "call": "getDevices",
+      "window": "/api/inbox/devices",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST coordinators/:id/end",
       "method": "POST",
       "path": "coordinators/{coordinator}/end",
