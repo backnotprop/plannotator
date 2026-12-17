@@ -6445,6 +6445,11 @@ svg.ib-ic.ib-openin-check { width: 14px; height: 14px; stroke: currentColor; fil
   .pn-inbox .question-block [data-question-look-lead] [data-question-look] > span { flex-direction: column; }
   .pn-inbox .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: 200px; width: 100%; }
 }
+/* The other pictures under "Based on": readable too, the name under each, in boxes of a set size. */
+.pn-inbox .question-block [data-question-looks] ul:has([data-question-look-lead] ~ li [data-question-look-preview]) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr)); row-gap: 8px; }
+.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look] > span:has(> [data-question-look-preview]) { flex-direction: column; align-items: stretch; gap: 6px; }
+.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look-preview] { width: 100%; height: clamp(120px, 100vh - 820px, 180px); box-shadow: none !important; }
+.pn-inbox .question-block [data-question-look-lead] ~ li [data-question-look-preview] > img { object-fit: contain; object-position: left top; }
 /* In Decide, three pictured choices (and four phone screenshots) get the room to stand in a row, as they do in the
    thread: stacked or wrapped, they never fit. */
 .ib-dm-main:has([data-question-tiles-count="3"]:not([data-question-tiles-shape="tall"]), [data-question-tiles-count="4"][data-question-tiles-shape="tall"]) { max-width: 1040px; }
