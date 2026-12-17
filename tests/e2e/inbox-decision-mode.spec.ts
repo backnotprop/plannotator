@@ -256,6 +256,10 @@ async function walk(page: Page, run: Run, tag: 'desktop' | 'phone'): Promise<voi
   const dialog = dialogOf(page);
   const send = dialog.locator('[data-decision-send]');
 
+  // The Inbox itself offers no cross-thread sitting on either screen.
+  await expect(page.locator(`.ib-lbody [data-thread-id="${run.thread}"]`)).toBeVisible();
+  await expect(page.locator('[data-decide-head], [data-decide-nav], [data-decision-pill]')).toHaveCount(0);
+
   // 01 · The dialog, on a plain question: the thread's own card, Send there and taking no press yet.
   await openDecide(page, run.thread);
   await goToCard(page, PLAIN);

@@ -176,12 +176,11 @@ function line(i: number): CoordinatorLine {
   };
 }
 
-test.if(hasDom)('the coordinator points at a thread far down: its row is drawn and scrolled to; an ask on a thread out of view steps the others back', async () => {
+test.if(hasDom)('the coordinator points at a thread far down: its row is drawn and scrolled to', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   const lines = Array.from({ length: 400 }, (_, i) => line(i));
   const coordinator: InboxCoordinator = {
     id: 'coo_1', thread_id: 'msg_chat', name: 'Desk', created_at: at, managed: lines.map((l) => l.entry), activity: [],
-    asks: [{ key: 'far', message_id: 'msg_1', name: 'Far one', state: 'open', threads: ['msg_200'] }] as unknown as InboxCoordinator['asks'],
   };
   const all = { lines, groups: [{ group: 'working' as const, lines }], byId: new Map(lines.map((l) => [l.id, l])) };
   const went: (string | null)[] = [];
@@ -190,14 +189,6 @@ test.if(hasDom)('the coordinator points at a thread far down: its row is drawn a
   await draw(panel());
   const worker = (i: number) => host!.querySelector(`[data-co-row="msg_${i}"]`);
   expect(worker(300)).toBeNull();
-
-  const ask = host!.querySelector<HTMLElement>('[data-co-ask="far"]')!;
-  const side = host!.querySelector('[data-coordinator-list]')!;
-  await act(async () => void ask.dispatchEvent(new MouseEvent('mouseover', { bubbles: true })));
-  expect(worker(200)).toBeNull();
-  expect(side.hasAttribute('data-co-ask-links')).toBe(true);
-  await scrollTo(200 * ROW);
-  expect(worker(200)!.hasAttribute('data-co-linked')).toBe(true);
 
   await draw(panel({ thread_id: 'msg_300', at: new Date().toISOString() } as InboxCoordinator['pointed']));
   await act(async () => void (await new Promise((done) => requestAnimationFrame(done))));

@@ -10,10 +10,11 @@
  * DOM-gated (DOM_TESTS=1).
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import React, { useRef, useState } from 'react';
+import React, { useCallback, useRef, useState } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import type { Annotation, Block } from '../../types';
+import type { Annotation } from '../../types';
+import { exportAnnotations, parseMarkdownToBlocks } from '../../utils/parser';
 import { TableBlock } from './TableBlock';
 import { TablePopout } from './TablePopout';
 
@@ -29,10 +30,11 @@ const TABLE = [
   '| unit | pass |',
   '| e2e | n/a |',
 ].join('\n');
-const BLOCK = { id: 'block-3', type: 'table', content: TABLE, order: 3, startLine: 1 } as Block;
+const [BLOCK] = parseMarkdownToBlocks(TABLE);
 
 interface Handle {
   highlightRange: (range: Range, mode?: 'redline' | 'selection' | 'comment') => void;
+  handleCommentSubmit: (text: string) => void;
   applyAnnotations: (annotations: Annotation[]) => void;
 }
 
@@ -44,10 +46,15 @@ let hook: Handle | null = null;
 function Harness({ which, open, annotations, onAdd }: { which: 'plain' | 'touchOffer'; open: boolean; annotations: Annotation[]; onAdd: (a: Annotation) => void }) {
   const ref = useRef<HTMLElement | null>(null);
   const [el, setEl] = useState<HTMLElement | null>(null);
+  const setArticle = useCallback((node: HTMLElement | null) => {
+    ref.current = node;
+    article = node;
+    setEl(node);
+  }, []);
   const use = (which === 'plain' ? plain : touchOffer)!;
   hook = use({ containerRef: ref as React.RefObject<HTMLElement>, annotations, selectedAnnotationId: null, mode: 'redline', onAddAnnotation: onAdd }) as unknown as Handle;
   return (
-    <article ref={(n) => { ref.current = n; article = n; if (n !== el) setEl(n); }}>
+    <article ref={setArticle}>
       <p data-block-id="block-1">The checks on the upload change.</p>
       <TableBlock block={BLOCK} />
       {open && el && <TablePopout block={BLOCK} open onClose={() => {}} container={el} />}
@@ -105,12 +112,34 @@ describe.skipIf(!hasDom)('a comment made in the opened table, after a reload', (
   for (const which of ['plain', 'touchOffer'] as const) {
     test(`${which}: the second "pass" of the column stays on its row`, async () => {
       const added = await mount(which, true);
-      await act(async () => hook!.highlightRange(rangeOver(openedTable(), 'pass', 1), 'redline'));
+      await act(async () => hook!.highlightRange(rangeOver(openedTable(), 'pass', 1), 'comment'));
+      await act(async () => hook!.handleCommentSubmit('Decided.'));
       expect(added).toHaveLength(1);
+      expect(exportAnnotations([BLOCK], added)).toContain('(line 4) Feedback on: "pass"');
       // Reload: the same document, no opened table, the stored comment restored.
       await mount(which, false, added);
       await act(async () => { hook!.applyAnnotations(added); await new Promise((r) => setTimeout(r, 20)); });
       expect(inlineMarks()).toEqual(['unit:pass']);
     });
   }
+
+  test('a sorted table exports the row’s line in the source', async () => {
+    const added = await mount('plain', true);
+    await act(async () => openedTable().querySelector('th')?.click());
+    await act(async () => openedTable().querySelector('th')?.click());
+    expect(openedTable().querySelector('tbody td')?.textContent).toBe('unit');
+    await act(async () => hook?.highlightRange(rangeOver(openedTable(), 'pass', 0), 'comment'));
+    await act(async () => hook?.handleCommentSubmit('Decided.'));
+    expect(exportAnnotations([BLOCK], added)).toContain('(line 4) Feedback on: "pass"');
+  });
+
+  test('a selection across inline rows exports its source range', async () => {
+    const added = await mount('plain', false);
+    const start = rangeOver(inlineTable(), 'pass', 0);
+    const end = rangeOver(inlineTable(), 'pass', 1);
+    start.setEnd(end.endContainer, end.endOffset);
+    await act(async () => hook?.highlightRange(start, 'comment'));
+    await act(async () => hook?.handleCommentSubmit('Decided.'));
+    expect(exportAnnotations([BLOCK], added)).toContain('(lines 3–4) Feedback on:');
+  });
 });

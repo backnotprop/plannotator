@@ -234,32 +234,37 @@ test.afterAll(async () => {
   }
 });
 
-/** Start with an empty Inbox queue and one thread from the other computer. */
-async function openQueue(from: Machine, owner: Machine, body: string) {
+/** Enter Decide through a fresh thread on the other computer. */
+async function openLinkedThread(from: Machine, owner: Machine, body: string) {
   const agent = await SimAgent.connect({ binary, env: owner.env, name: 'Claude Code', host: 'claude-code', cwd: owner.root });
   agents.push(agent);
   const { thread_id } = await agent.send({ project_path: scratchProject(join(owner.root, 'src'), 'dock'), body });
+  // Wait for the new thread to reach this window before opening its questions.
   await page.goto(from.url);
   await expect(page.locator(`.ib-lbody [data-thread-id="${thread_id}"]`)).toBeVisible({ timeout: 20_000 });
-  await page.locator('[data-decide-nav]').click();
-  await expect(dialog()).toBeVisible();
-  return async () => {
+  const open = async () => {
+    await (await decideEntry(page, from.url, thread_id)).click();
+    await expect(dialog()).toBeVisible();
+  };
+  await open();
+  const states = async () => {
     const { thread } = await read<{ thread: { messages: { questions?: WireQuestion[] }[] } }>(owner, `/api/inbox/threads/${thread_id}`);
     return thread.messages.flatMap(m => m.questions ?? []).map(q => q.state);
   };
+  return { open, states };
 }
 
 for (const fromStudio of [true, false]) {
   const way = fromStudio ? 'Studio to Laptop' : 'Laptop to Studio';
-  test(`Inbox queue, ${way}: Done stays sendable through a refresh until its reply lands`, async () => {
+  test(`Thread Decide, ${way}: Done stays sendable through a refresh until its reply lands`, async () => {
     const [from, owner] = fromStudio ? [studio, laptop] : [laptop, studio];
-    const states = await openQueue(from, owner, [':::question', PLAIN, '', '- [ ] Yes', '- [ ] No', ':::', '', ':::action', ACTION, 'Stopped: rollout', ':::'].join('\n'));
+    const { open, states } = await openLinkedThread(from, owner, [':::question', PLAIN, '', '- [ ] Yes', '- [ ] No', ':::', '', ':::action', ACTION, 'Stopped: rollout', ':::'].join('\n'));
     await card().locator('[data-decision-done]').click();
     await expect.poll(states).toEqual(['open', 'picked']);
     // A new read must still include the staged action, even after reopening Decide.
     await page.reload();
-    await page.locator('[data-decide-nav]').click();
-    await expect(card()).toContainText(ACTION);
+    await open();
+    await expect(dialog().locator('[data-decision-send]')).toBeEnabled();
     await dialog().locator('[data-decision-send]').click();
     await expect.poll(states).toEqual(['open', 'sent']);
     await option('Yes').click();
@@ -268,9 +273,9 @@ for (const fromStudio of [true, false]) {
     await expect(dialog()).toHaveCount(0);
   });
 
-  test(`Inbox queue, ${way}: a delivered held reply does not block closing on the last Send`, async () => {
+  test(`Thread Decide, ${way}: a delivered held reply does not block closing on the last Send`, async () => {
     const [from, owner] = fromStudio ? [studio, laptop] : [laptop, studio];
-    const states = await openQueue(from, owner, STUDIO_BODY);
+    const { states } = await openLinkedThread(from, owner, STUDIO_BODY);
     await expect(option('Yes')).toBeVisible();
     await stopScratchInbox(owner.dataDir);
     await expect.poll(() => stateOf(from, owner), { timeout: 30_000 }).toBe('offline');
@@ -278,7 +283,7 @@ for (const fromStudio of [true, false]) {
     const status = dialog().locator('[data-decision-held]');
     await expect(status).toContainText(owner.name, { timeout: 15_000 });
     await dialog().locator('[data-decision-send]').click();
-    await expect(status).toContainText('Will send', { timeout: 15_000 });
+    await expect(dialog().locator('[data-decision-chip-state]')).toContainText('Will send', { timeout: 15_000 });
     await start(owner);
     await expect.poll(states, { timeout: 45_000 }).toEqual(['sent', 'open']);
     await expect(status).toHaveCount(0, { timeout: 30_000 });
