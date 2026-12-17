@@ -27,7 +27,11 @@ export const shownThreadFiles = (threadId: string): AttachmentsModel | null => p
 /** Read them again wherever they show: a Send took its comments. */
 export const rereadThreadFiles = async (threadId: string): Promise<void> => void (await Promise.all(placesOf(threadId).map((place) => place.load())));
 
-/** The window's held copy of a thread's files, for a pane that opens it again, or one that waited for them (coordinator/chatReady.ts). */
+/**
+ * The held copy of a coordinator chat's files: the chat waited for them before it drew (coordinator/chatReady.ts), and
+ * opens with them the next time. Only those threads: any other thread reads its files fresh each time it opens, so a
+ * comment removed or sent meanwhile never shows again. Kept as new as the last read or change here.
+ */
 const held = new Map<string, AttachmentsModel>();
 export const heldThreadFiles = (threadId: string): AttachmentsModel | undefined => held.get(threadId);
 /** One read of a thread's files into the held copy. */
@@ -46,7 +50,8 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     const n = ++asked.current;
     const before = changes.current;
     try {
-      const next = await readThreadFiles(threadId);
+      const next = await inboxApi.attachments(threadId);
+      if (held.has(threadId)) held.set(threadId, next);
       if (n !== asked.current) return;
       if (before !== changes.current) return load();
       setModel((current) => (current === null ? next : current.serverSession === next.serverSession ? replaceEqualDeep(current, next) : current));
@@ -78,6 +83,8 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
       model: () => latest.current,
       change: (update) => {
         changes.current += 1;
+        const kept = held.get(threadId);
+        if (kept) held.set(threadId, { ...kept, annotations: update(kept.annotations) });
         setModel((current) => (current ? { ...current, annotations: update(current.annotations) } : current));
       },
       load,

@@ -35,14 +35,23 @@ afterEach(() => {
 });
 
 describe('Copy shimmer setting', () => {
-  // First in the file: the store is still unresolved, as at a page's import.
+  // In a process of its own: the store is still unresolved there, as at a page's import, whatever ran before this file.
   test('following the switch resolves no settings: no default is written before the app installs its own', () => {
-    const values = memoryStorage();
-    values.set('plannotator-copy-shimmer', 'false');
-    setCopyShimmer(true);
-    stops.push(followCopyShimmerSetting());
-    expect(getCopyShimmer()).toBe(false);
-    expect([...values.keys()]).toEqual(['plannotator-copy-shimmer']);
+    const script = `
+      const { setStorageBackend } = await import('./storage');
+      const { getCopyShimmer, setCopyShimmer } = await import('./copyShimmer');
+      const { followCopyShimmerSetting } = await import('./copyShimmerSetting');
+      const values = new Map([['plannotator-copy-shimmer', 'false']]);
+      setStorageBackend({ getItem: (k) => values.get(k) ?? null, setItem: (k, v) => void values.set(k, v), removeItem: (k) => void values.delete(k) });
+      setCopyShimmer(true);
+      const stop = followCopyShimmerSetting();
+      console.log(JSON.stringify([getCopyShimmer(), [...values.keys()]]));
+      stop();
+      process.exit(0);
+    `;
+    const run = Bun.spawnSync([process.execPath, '-e', script], { cwd: import.meta.dir });
+    expect(run.stderr.toString()).toBe('');
+    expect(JSON.parse(run.stdout.toString())).toEqual([false, ['plannotator-copy-shimmer']]);
   });
 
   test('on by default; reads only an explicit true or false, and is cookie-only', () => {

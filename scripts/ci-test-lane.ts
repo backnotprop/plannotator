@@ -36,9 +36,10 @@ export const repoRoot = resolve(import.meta.dir, '..');
  * scripts/install.test.ts runs the real installers (PowerShell included) and
  * takes about 4.5 min alone: dealt into a unit shard it pushed the slowest
  * shard past the lane's time limit whenever a new test file moved it there.
+ * packages/server/inbox-coordinator-linked.test.ts (about 4.3 min) did the same on 2026-12-17.
  */
 export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
-  'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts'],
+  'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts', 'packages/server/inbox-coordinator-linked.test.ts'],
   'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts', 'packages/server/inbox-launch-boat-scale.test.ts'],
 };
 /**
