@@ -63,6 +63,8 @@ export const SUPER_WORDS = {
   anyAppWhat: 'Search every app',
   anyAppSearch: 'Search apps',
   anyAppNone: 'No app by that name.',
+  // Focused on's search with no Composio key saved (or the saved one refused): the key field follows (FocusApps.tsx).
+  focusNeedsKey: 'Apps come from Composio. Add your Composio key to pick one.',
   // No Composio key saved (or the saved one refused): one source card that opens a field for it (ComposioKeyRow.tsx).
   moreApps: 'More apps',
   moreAppsWhat: 'With a Composio key',

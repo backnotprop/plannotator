@@ -80,6 +80,26 @@ test.skipIf(!hasDom)('an added app removed from its menu is saved as gone', asyn
   expect(saved()[0]!.apps).toEqual([]);
 });
 
+test.skipIf(!hasDom)('with no Composio key the search asks for one in place, and once it is saved lists the apps', async () => {
+  server.records = [CURATED];
+  server.composioKey = false;
+  await openSettings('sch_cur');
+  await click($('[data-super-add-app]'));
+  await settle(250);
+  expect($('[data-super-app-needs-key]')).not.toBeNull();
+  expect($('[data-super-app-add-input]')?.parentElement?.textContent).not.toContain('No app by that name.');
+  const field = $<HTMLInputElement>('[data-super-key-input]')!;
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'ak_test');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await click($('[data-super-key-save]'));
+  await settle(250);
+  expect($('[data-super-app-needs-key]')).toBeNull();
+  await click($('[data-super-app-add="linear"]'));
+  expect($('[data-super-value="focus-app"]')?.textContent).toBe('Linear');
+});
+
 test.skipIf(!hasDom)('every event with no agent has no row, and an old record of one app saves its trigger as it was', async () => {
   server.records = [LINEAR];
   await openSettings('sch_lin');

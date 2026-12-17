@@ -7,7 +7,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxComposioToolkit } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
-import { readComposioApps } from './composioApps';
+import { ComposioKeyRow } from './ComposioKeyRow';
+import { searchComposioApps } from './composioApps';
 import { SuperMark } from './rowLook';
 import { ValueMenu, type Popup, type SuperDraft } from './NewSuperRows';
 import { SUPER_WORDS as W } from './words';
@@ -82,20 +83,23 @@ export function FocusApps({ draft, set, labelledBy, popup }: { draft: SuperDraft
  */
 function AddApp({ taken, add, left, escaped }: { taken: readonly string[]; add: (app: App) => void; left: () => void; escaped: () => void }) {
   const [q, setQ] = useState('');
-  const [found, setFound] = useState<{ q: string; apps: InboxComposioToolkit[] } | null>(null);
+  const [found, setFound] = useState<{ q: string; apps: InboxComposioToolkit[]; code: string | null; error: string | null } | null>(null);
+  // Bumped when a key is saved here, to search again with it.
+  const [keyed, setKeyed] = useState(0);
   useEffect(() => {
     let live = true;
     const timer = setTimeout(() => {
-      readComposioApps(9, q).then(
-        (apps) => live && setFound({ q, apps }),
-        () => live && setFound({ q, apps: [] }),
+      searchComposioApps(9, q).then(
+        (read) => live && setFound({ q, ...read }),
+        () => live && setFound({ q, apps: [], code: null, error: null }),
       );
     }, 200);
     return () => {
       live = false;
       clearTimeout(timer);
     };
-  }, [q]);
+  }, [q, keyed]);
+  const needsKey = found?.code === 'key_missing' || found?.code === 'key_rejected';
   const apps = (found?.apps ?? []).filter((a) => !taken.includes(a.slug)).slice(0, 6);
   return (
     <div
@@ -128,8 +132,15 @@ function AddApp({ taken, add, left, escaped }: { taken: readonly string[]; add: 
             <Named app={app} />
           </button>
         ))}
-        {found && found.q === q && apps.length === 0 && <span className="sp-note">{W.anyAppNone}</span>}
+        {found && found.q === q && apps.length === 0 && !found.code && <span className="sp-note">{W.anyAppNone}</span>}
+        {found && !needsKey && found.code && <span className="sp-note" data-super-app-problem="">{found.error}</span>}
       </div>
+      {needsKey && (
+        <>
+          <span className="sp-note" data-super-app-needs-key="">{W.focusNeedsKey}</span>
+          <ComposioKeyRow open problem={found?.code === 'key_rejected' ? found.error : null} saved={() => setKeyed((n) => n + 1)} removed={() => setKeyed((n) => n + 1)} cancelled={escaped} />
+        </>
+      )}
     </div>
   );
 }

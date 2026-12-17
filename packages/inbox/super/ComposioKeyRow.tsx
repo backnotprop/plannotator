@@ -12,15 +12,18 @@ import { superComputerName } from './superWhere';
 import { superErrorWords } from './superInput';
 import { SUPER_WORDS as W } from './words';
 
-export function ComposioKeyRow(props: { problem: string | null; saved: () => void; removed: () => void }) {
+type KeyRowProps = { problem: string | null; saved: () => void; removed: () => void; open?: boolean; cancelled?: () => void };
+
+export function ComposioKeyRow(props: KeyRowProps) {
   // A key never crosses computers: another computer's is added at that computer (superWhere.ts).
   const machine = useSuperDialogMachine();
   if (machine) return <p className="sp-note" data-super-key-far="">{W.composioKeyThere(superComputerName(machine))}</p>;
   return <KeyRow {...props} />;
 }
 
-function KeyRow({ problem, saved, removed }: { problem: string | null; saved: () => void; removed: () => void }) {
-  const [open, setOpen] = useState(false);
+/** `open`: the field from the start (Focused on's search); `cancelled`: Cancel goes there in place of the card. */
+function KeyRow({ problem, saved, removed, open: startOpen = false, cancelled }: KeyRowProps) {
+  const [open, setOpen] = useState(startOpen);
   const [key, setKey] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +79,7 @@ function KeyRow({ problem, saved, removed }: { problem: string | null; saved: ()
       <button type="submit" className="ib-btn ib-pri" disabled={!key.trim() || busy} data-super-key-save="">
         {W.composioKeySave}
       </button>
-      <button type="button" className="ib-btn" onClick={() => (setOpen(false), setKey(''), setError(null))} data-super-key-cancel="">
+      <button type="button" className="ib-btn" onClick={() => (cancelled ? cancelled() : (setOpen(false), setKey(''), setError(null)))} data-super-key-cancel="">
         {W.composioKeyCancel}
       </button>
       {problem && (

@@ -19,6 +19,9 @@ const readToolkits = async (limit: number, q: string, fresh: boolean) => {
 /** The apps, connected first (`q`: "Any app"'s search, by name; `fresh`: past the server's cache, as Composio says now). */
 export const readComposioApps = async (limit = 6, q = '', fresh = false): Promise<InboxComposioToolkit[]> => (await readToolkits(limit, q, fresh)).apps;
 
+/** "Add an app"'s search: the apps, and with none from Composio, its code and words for why. */
+export const searchComposioApps = (limit: number, q: string) => readToolkits(limit, q, false);
+
 /**
  * The dialog's first read: the apps, and whether to offer the key row (Composio answered nothing). `problem`: with a
  * key saved, the server's words for what is wrong (refused, over its limit, the secret store locked, unreachable).

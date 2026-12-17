@@ -19,7 +19,8 @@ const { setCurateServerForTests } = (hasDom ? await import('./curateApi') : {}) 
 
 /**
  * What the faked server saw, and how it answers: a test changes `modes`, `createRefusal`, the saved super threads
- * (`records`) or whether Linear is connected (`linear`: null leaves it out of Composio's answer) before acting.
+ * (`records`), whether Linear is connected (`linear`: null leaves it out of Composio's answer) or whether a Composio key
+ * is saved (`composioKey`; saving one through the key route sets it) before acting.
  */
 export const server: {
   calls: { path: string; method: string; body: Record<string, unknown> | null }[];
@@ -27,7 +28,8 @@ export const server: {
   createRefusal: Record<string, unknown> | null;
   records: Record<string, unknown>[];
   linear: boolean | null;
-} = { calls: [], modes: undefined, createRefusal: null, records: [], linear: true };
+  composioKey: boolean;
+} = { calls: [], modes: undefined, createRefusal: null, records: [], linear: true, composioKey: true };
 
 let root: Root | null = null;
 let host: HTMLElement | null = null;
@@ -64,6 +66,7 @@ export function useCurateWorld(): void {
     server.createRefusal = null;
     server.records = [];
     server.linear = true;
+    server.composioKey = true;
     adoptSuperOn(false);
     resetSuperStoreForTests();
     setCurateServerForTests({ sessions: async () => SESSIONS, quiet: async () => ({ items: [], next: null }), bring: async () => ({ thread_id: 'thr_x' }), readNow: async () => ({}) });
@@ -74,6 +77,13 @@ export function useCurateWorld(): void {
       server.calls.push({ path, method, body });
       if (path.startsWith(inboxUrl('/super/sources/composio/toolkits/linear/triggers'))) {
         return Response.json({ toolkit: 'linear', triggers: [{ slug: 'LINEAR_ISSUE_CREATED', name: 'Issue created', toolkit: 'linear' }, { slug: 'LINEAR_COMMENT_ADDED', name: 'Comment added', toolkit: 'linear' }], error: null, error_code: null });
+      }
+      if (method === 'POST' && path === inboxUrl('/super/sources/composio/key')) {
+        server.composioKey = body?.key != null;
+        return Response.json({ composio: { state: 'ok' } });
+      }
+      if (path.startsWith(inboxUrl('/super/sources/composio/toolkits')) && !server.composioKey) {
+        return Response.json({ toolkits: [], error: 'No Composio key is saved.', error_code: 'key_missing' });
       }
       if (path.startsWith(inboxUrl('/super/sources/composio/toolkits'))) {
         const linear = server.linear === null ? [] : [{ slug: 'linear', name: 'Linear', description: 'Issues and projects', triggers_count: 2, connected: server.linear, polished: true }];
