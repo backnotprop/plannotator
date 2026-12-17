@@ -420,7 +420,8 @@ test.describe('a new session in To', () => {
       await page.setViewportSize({ width, height });
       await page.emulateMedia({ colorScheme: 'light', reducedMotion: 'reduce' });
       await page.goto(live().url);
-      await page.locator('.ib-side [data-open-compose]').first().click();
+      // The sidebar's pencil, or the list head's where a narrow window hides the sidebar.
+      await page.locator('[data-open-compose]:visible').first().click();
       const dialog = page.locator('dialog[data-compose]');
       const to = dialog.locator('.ib-cp-to [data-compose-to]').first();
       await expect(to).not.toHaveAttribute('data-loading', /.*/, { timeout: 20_000 });
