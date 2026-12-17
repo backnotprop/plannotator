@@ -247,6 +247,8 @@ export interface InboxLiveCommentTarget {
   url: string;
   /** The page it was made on (path and query, the bridge's report), or null for a comment on the whole site. */
   page_url: string | null;
+  /** A site the person opened in Plannotator Desktop's browser panel; absent for a prototype an agent named. */
+  opened_by?: "person";
 }
 
 /** At most this many running-app prototypes (distinct addresses) in one message. */
@@ -499,6 +501,42 @@ export function readInboxVideoTime(annotation: unknown): number | null {
   if (!video || typeof video !== "object") return null;
   const time = (video as { time?: unknown }).time;
   return typeof time === "number" && Number.isFinite(time) && time >= 0 ? time : null;
+}
+
+/**
+ * Where on a video's frame a comment points (handbook decision 0046), stored as `inboxVideo.mark` beside the
+ * moment: a pin (a click) or a freehand line (a drag), every number a fraction 0 to 1 of the frame, so it holds at
+ * any size. The same shape as Spaces' `Mark` (`@plannotator/contract/frame`).
+ */
+export type InboxVideoMark = { shape: "pin"; x: number; y: number } | { shape: "path"; points: number[] };
+
+/** A line has 2 to 256 points, as x, y pairs. */
+export const INBOX_VIDEO_MARK_MAX_NUMBERS = 512;
+
+const isFraction = (value: unknown): value is number => typeof value === "number" && value >= 0 && value <= 1;
+
+/** A mark as stored, or null when it is not one. */
+export function readInboxVideoMark(value: unknown): InboxVideoMark | null {
+  if (!value || typeof value !== "object") return null;
+  const mark = value as { shape?: unknown; x?: unknown; y?: unknown; points?: unknown };
+  if (mark.shape === "pin") return isFraction(mark.x) && isFraction(mark.y) ? { shape: "pin", x: mark.x, y: mark.y } : null;
+  const points = mark.points;
+  if (mark.shape !== "path" || !Array.isArray(points) || points.length < 4 || points.length > INBOX_VIDEO_MARK_MAX_NUMBERS || points.length % 2 !== 0 || !points.every(isFraction)) return null;
+  return { shape: "path", points: [...points] };
+}
+
+/** The mark a stored comment carries, or null. */
+export function inboxVideoMarkOf(annotation: unknown): InboxVideoMark | null {
+  return readInboxVideoTime(annotation) === null ? null : readInboxVideoMark((annotation as { inboxVideo: { mark?: unknown } }).inboxVideo.mark);
+}
+
+/** Where a mark points, in the words an agent reads: it cannot see the film. */
+export function inboxVideoMarkWords(mark: InboxVideoMark): string {
+  const percent = (n: number) => `${Math.round(n * 100)}%`;
+  if (mark.shape === "pin") return `pinned ${percent(mark.x)} from the left, ${percent(mark.y)} from the top`;
+  const xs = mark.points.filter((_, i) => i % 2 === 0);
+  const ys = mark.points.filter((_, i) => i % 2 === 1);
+  return `a line drawn ${percent(Math.min(...xs))} to ${percent(Math.max(...xs))} from the left, ${percent(Math.min(...ys))} to ${percent(Math.max(...ys))} from the top`;
 }
 
 /** A video's length and frame size as its header gave them: "7:41 · 1920 × 1080"; a recording's length, "1:23" (empty when nothing parsed). */

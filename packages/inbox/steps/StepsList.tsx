@@ -5,19 +5,21 @@
  */
 
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
-import { useRef } from 'react';
+import { Fragment, useRef } from 'react';
 import type { InboxStepsWire } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { STEP_STATUS_WORDS, presenceClass, stepMeta, stepsAsOf, stepsCount, stepsListFolds, stepsListLabels, stepsName } from './model';
 import { StepGlyph, StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 
-export function StepsList({ list, onWaiting, now }: { list: InboxStepsWire; onWaiting?: (() => void) | null; now?: Date }) {
+type Work = { history: React.ReactNode; under?: { list: string; index: number } };
+export function StepsList({ list, onWaiting, now, work }: { work?: Work; list: Pick<InboxStepsWire, 'steps'> & { id?: string }; onWaiting?: (() => void) | null; now?: Date }) {
   return (
     <ul className="ib-sts" data-steps-list="">
       {list.steps.map((step, index) => {
         const meta = stepMeta(step, now);
         return (
-          <li key={`${index}:${step.step}`} className="ib-st-row" data-step-status={step.status} aria-label={`${step.step}, ${STEP_STATUS_WORDS[step.status]}${step.note && step.status !== 'done' ? `: ${step.note}` : ''}`}>
+          <Fragment key={`${index}:${step.step}`}>
+          <li className="ib-st-row" data-step-status={step.status} aria-label={`${step.step}, ${STEP_STATUS_WORDS[step.status]}${step.note && step.status !== 'done' ? `: ${step.note}` : ''}`}>
             <span className="ib-st-gl">
               <StepGlyph status={step.status} />
             </span>
@@ -45,6 +47,8 @@ export function StepsList({ list, onWaiting, now }: { list: InboxStepsWire; onWa
                 <span className="ib-st-m ib-st-wait">Waiting on you</span>
               ))}
           </li>
+          {work?.under && work.under.list === list.id && work.under.index === index && <li className="ib-work-under">{work.history}</li>}
+          </Fragment>
         );
       })}
     </ul>
@@ -124,6 +128,7 @@ export type StepsFolds = Readonly<Record<string, boolean>>;
  * session's list beside a live one starts folded to its head (`stepsListFolds`); its head opens it.
  */
 export function StepsLists({
+  work,
   lists,
   onWaiting,
   headExtra,
@@ -133,6 +138,7 @@ export function StepsLists({
   onFold,
 }: {
   lists: readonly InboxStepsWire[];
+  work?: Work;
   folds?: StepsFolds;
   /** The person opened (true) or folded a list; without it no list folds. */
   onFold?: (listId: string, open: boolean) => void;
@@ -167,7 +173,7 @@ export function StepsLists({
             >
               {index === 0 ? headExtra : null}
             </StepsHead>
-            {open && <StepsList list={list} onWaiting={onWaiting?.(list) ?? null} now={now} />}
+            {open && <StepsList work={work} list={list} onWaiting={onWaiting?.(list) ?? null} now={now} />}
           </section>
         );
       })}

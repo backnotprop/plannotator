@@ -6,7 +6,7 @@
  * line under the box says Send asks the agent, with "Add instead" and "Hand
  * off instead"; each switch reads back with "Ask instead", which restores the
  * Ask exactly; Send carries the mode on the tag; a hand-off shows the line in
- * the thread with Undo, who has the thread now and the toast with Undo, and
+ * the thread with Undo, who has the thread now (no toast), and
  * Undo turns it into an Ask; Add marks the session joined and says so; Hand
  * off is offered for one agent only, and neither switch for an agent that is
  * not woken.
@@ -238,15 +238,16 @@ test.skipIf(!hasDom)('Hand off: the line switches and back, Send carries it, the
   expect(posted.filter((p) => p.path.endsWith('/reply')).at(-1)!.body.tags).toEqual([{ host: 'pi', session: S.pi, label: 'Pi', mode: 'handoff' }]);
   const stored = (await serverMessages(tags.ids.t1)).at(-1)!;
   expect(stored.to).toEqual({ host: 'pi', session: S.pi });
-  // After Send: the line in the thread with Undo, who has it now, the toast with Undo, and the box resets to an Ask.
+  // After Send: the line in the thread with Undo, who has it now, and the box resets to an Ask. No toast: it covered
+  // the last line on a phone and Reply on a computer, and the line already holds Undo.
   await until(() => el.querySelector('[data-thread-move="handoff"]') !== null, 'the hand-off line');
   const moved = el.querySelector('[data-thread-move="handoff"]')!;
   expect(moved.textContent).toContain('You handed this thread to Pi');
   expect(moved.querySelector('[data-handoff-undo]')).not.toBeNull();
   expect(el.querySelector('[data-thread-owner]')!.textContent).toContain('Now with Pi');
-  await until(() => document.querySelector('[data-inbox-toast] .ib-tlead')?.textContent === 'Handed to Pi', 'the toast');
-  // Undo from the toast.
-  await click(document.querySelector('[data-inbox-toast] [data-toast-undo]'));
+  expect(document.querySelector('[data-inbox-toast]')?.textContent ?? '').not.toContain('Handed');
+  // Undo from the line.
+  await click(moved.querySelector('[data-handoff-undo]'));
   await until(() => posted.some((p) => p.path.endsWith(`/messages/${stored.id}/handoff/undo`)), 'the Undo');
   await until(async () => !!(await serverMessages(tags.ids.t1)).at(-1)!.handoff?.undone_at, 'the hand-off taken back');
   const undone = (await serverMessages(tags.ids.t1)).at(-1)!;
@@ -291,4 +292,27 @@ test.skipIf(!hasDom)('two agents tagged: Add only, no Hand off; an agent that is
   while (document.querySelector('[data-tag-option][aria-selected="true"]')?.getAttribute('data-tag-option') !== tags.sessions.codex) await press(box, 'ArrowDown');
   await press(box, 'Enter');
   await until(() => modeLinks(el).length === 0, 'no switch');
+}, 30_000);
+
+test.skipIf(!hasDom)('a Send the Inbox refuses keeps its tag and its Hand off: Send again goes to the same agent, the same way', async () => {
+  const S = tags.sessions;
+  const inner = globalThis.fetch;
+  let refuse = true;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!refuse || !String(input).endsWith('/reply')) return inner(input, init);
+    refuse = false;
+    posted.push({ path: String(input), body: JSON.parse(String(init?.body)) });
+    await new Promise((r) => setTimeout(r, 200));
+    return Response.json({ error: 'The disk is full.', code: 'error' }, { status: 500 });
+  }) as typeof fetch;
+  const el = await renderApp(`#thread=${tags.ids.t2}`);
+  const box = await tagPi(el, 'This is the queue side.');
+  await click(el.querySelector('[data-tag-mode-to="handoff"]'));
+  await press(box, 'Enter', { metaKey: true });
+  await until(() => el.querySelector('.ib-pfoot .ib-error[role="alert"]') !== null && replyBox(el)?.value.includes('This is the queue side.') === true, 'the refusal, the words back');
+  expect(modeWords(el)).toBe('Hands this thread to Pi');
+  await press(replyBox(el)!, 'Enter', { metaKey: true });
+  await until(() => posted.filter((p) => p.path.endsWith('/reply')).length === 2, 'Send again');
+  const handed = [{ host: 'pi', session: S.pi, label: 'Pi', mode: 'handoff' }];
+  expect(posted.filter((p) => p.path.endsWith('/reply')).map((p) => p.body.tags)).toEqual([handed, handed]);
 }, 30_000);

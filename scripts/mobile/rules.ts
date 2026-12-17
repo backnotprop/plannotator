@@ -18,7 +18,7 @@ import { buildSchema, schemaWith } from './schema';
 import { buildWords } from './words';
 
 const same = (a: unknown, b: unknown) => isDeepStrictEqual(a, b);
-const sample = (path: string) => path.replace(/\{path\}/g, 'a/b.png').replace(/\{card\}/g, 'crd_x').replace(/\{combine\}/g, 'cmb_x').replace(/\{action\}/g, 'a-0123abcd').replace(/\{routine\}/g, 'sch_x').replace(/\{coordinator\}/g, 'coo_01KBZ0000000000000000000AB').replace(/\{\w+\}/g, 'x_1');
+const sample = (path: string) => path.replace(/\{path\}/g, 'a/b.png').replace(/\{card\}/g, 'crd_x').replace(/\{combine\}/g, 'cmb_x').replace(/\{action\}/g, 'a-0123abcd').replace(/\{routine\}/g, 'sch_x').replace(/\{superThread\}/g, 'sch_x').replace(/\{coordinator\}/g, 'coo_01KBZ0000000000000000000AB').replace(/\{\w+\}/g, 'x_1');
 
 /** door.json is the door: health lists its routes, each reaches the door for the token it names, a write has its key. */
 export function doorRules(): string[] {
@@ -35,8 +35,9 @@ export function doorRules(): string[] {
   }
   for (const e of entries) {
     if (e.method === 'GET' && (e.kind !== 'read' || e.key !== null)) bad.push(`door.json: ${e.name} is a GET, so its kind is read and it has no key`);
+    else if (e.kind === 'live' && (e.key !== null || e.grant !== 'machine')) bad.push(`door.json: ${e.name} is live: a linked computer's only, with no key`);
     else if (e.kind === 'bytes' && (e.key !== 'query' || e.relay)) bad.push(`door.json: ${e.name} takes a file: its key rides the query and the relay never carries it`);
-    else if (e.method === 'POST' && e.kind !== 'bytes' && e.auth === 'token' && e.name !== 'POST revoke' && e.key !== 'body') bad.push(`door.json: ${e.name} is a write with no key in its body`);
+    else if (e.method === 'POST' && e.kind !== 'bytes' && e.kind !== 'live' && e.auth === 'token' && e.name !== 'POST revoke' && e.key !== 'body') bad.push(`door.json: ${e.name} is a write with no key in its body`);
   }
   if (entries.find((e) => e.name === 'GET events')?.relay !== false) bad.push('door.json: GET events, the stream, is carried by the relay');
   if (entries.find((e) => e.name === 'POST pair')?.auth !== 'none') bad.push('door.json: POST pair asks for a token');

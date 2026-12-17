@@ -22,6 +22,7 @@ import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxAccount, InboxAccountsRead, InboxAccountUsage, InboxUsageWindow } from "@plannotator/core/inbox-types";
+import { accountDir, readAccountFolders, type AccountFolder } from "./inbox-account-folders";
 import { runUntilExit, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_CACHE_MS, INBOX_ACCOUNTS_HARD_LIMIT_MS, INBOX_ACCOUNTS_TIMEOUT_MS } from "./inbox-accounts";
 
@@ -38,38 +39,10 @@ export const CLAUDE_USAGE_ARGS = ["-p", "--input-format", "stream-json", "--outp
 /** `initialize`'s answer lists every command and agent: far past the usual 64 KiB a run may print. */
 const OUTPUT_CAP = 8 * 1024 * 1024;
 
-/** An account added here: its folder's id under `<data dir>/accounts/claude`, and the name the person gave it. */
-export interface ClaudeAccountFolder {
-  id: string;
-  name: string;
-}
-
-export const FOLDER_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;
-const NAME_MAX = 80;
-
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
 const text = (value: unknown, max = 1_024): string | null => (typeof value === "string" && value !== "" && value.length <= max ? value : null);
 
-/** The accounts added here, from `<data dir>/inbox/accounts.json`. A missing or unreadable list is none. */
-export function readClaudeAccountFolders(dataDir: string): ClaudeAccountFolder[] {
-  const file = join(dataDir, "inbox", "accounts.json");
-  if (!existsSync(file)) return [];
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(readFileSync(file, "utf8"));
-  } catch {
-    return [];
-  }
-  const rows = isRecord(parsed) && Array.isArray(parsed.claude) ? parsed.claude : [];
-  const seen = new Set<string>();
-  return rows.flatMap((row) => {
-    const id = isRecord(row) && typeof row.id === "string" && FOLDER_ID.test(row.id) ? row.id : null;
-    const name = isRecord(row) ? text(row.name, NAME_MAX) : null;
-    if (!id || !name || seen.has(id)) return [];
-    seen.add(id);
-    return [{ id, name }];
-  });
-}
+export const readClaudeAccountFolders = (dataDir: string): AccountFolder[] => readAccountFolders(dataDir, "claude");
 
 /** Set in the environment, these outrank a folder's own login, so an added account would read Main's. */
 export const LOGIN_VARIABLES = ["CLAUDE_CODE_OAUTH_TOKEN", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"] as const;
@@ -83,7 +56,7 @@ export function withoutLoginVariables(env: Readonly<Record<string, string | unde
 /** Main's key among the readings: not an id `FOLDER_ID` takes, so no added account can share its run. */
 const MAIN_KEY = "";
 
-export const claudeAccountDir = (dataDir: string, id: string) => join(dataDir, "accounts", "claude", id);
+export const claudeAccountDir = (dataDir: string, id: string) => accountDir(dataDir, "claude", id);
 
 /** Main's `.claude.json`: in its config folder when one is set, else in the home folder (as Claude Code keeps it). */
 export function mainAccountFile(environment: AgentEnvironment): string {

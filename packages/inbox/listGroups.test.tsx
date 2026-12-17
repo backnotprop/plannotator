@@ -86,7 +86,7 @@ function row(id: string, section: InboxSectionId, extra: Partial<InboxListRow> =
 }
 
 // This Inbox's own groups: Tagged you comes only from a Spaces server (listTaggedSection.test.tsx); Landed only in a curated super thread.
-const LABELS: Record<Exclude<InboxListGroupId, 'priority' | 'archived' | 'tagged' | 'done' | 'landed'>, string> = {
+const LABELS: Record<Exclude<InboxListGroupId, 'priority' | 'archived' | 'tagged' | 'shipping' | 'done' | 'landed'>, string> = {
   stopped: 'Stopped on you',
   holding: 'Holding up work',
   waiting: 'Waiting on you',

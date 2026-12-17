@@ -1,4 +1,5 @@
-import { cloneElement, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
+import { PaneCanMarkRead } from '../panes/paneReadMenu';
+import { useContext, cloneElement, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactElement } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxMessageWire, InboxThread } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
@@ -22,6 +23,7 @@ import type { InboxToastModel } from './Toast';
 import { TAKE_BACK_LABEL } from '../takeBack';
 import { PaneMenuItems } from '../panes/PaneMenu';
 import { PaneMenuItem } from '../threadPane/PaneMenuItem';
+import { WorkerMenuItems, type WorkerSteps } from '../coordinator/WorkerMenuItems';
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
@@ -330,6 +332,7 @@ export function ThreadMore(
     priority?: { on: boolean; onToggle: () => void };
     /** Mark read (E), offered while something here waits on the person. */
     markRead?: () => void;
+    canMarkRead?: boolean;
     markUnread?: () => void;
     archive?: { archived: boolean; onToggle: () => void };
     snooze?: ThreadSnoozeProps;
@@ -346,14 +349,16 @@ export function ThreadMore(
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
-    /** On phones these coordinator chat actions move here to keep room for the title and Threads. */
+    /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
+      steps?: WorkerSteps;
       artifacts: { label: string; open: () => void } | null;
       fold: { allOpen: boolean; toggle: () => void } | null;
     };
   },
 ) {
-  const { thread, phone, pin, priority, markRead, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
+  const { thread, phone, pin, priority, markUnread, archive, snooze, snoozeRequest = 0, requestGuide, addPull, postDecisions, launch } = props;
+  const markRead = (useContext(PaneCanMarkRead) ?? props.canMarkRead ?? true) ? props.markRead : undefined;
   const markReadKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'markRead' });
   const snoozeKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'snooze' });
   const copies = useCopies(() => props);
@@ -605,6 +610,7 @@ export function ThreadMore(
             ) : (
               // A phone: its rows outgrow a short screen, so a sheet with a head that stays and a way out (PhoneMenuSheet).
               <PhoneMenuSheet phone={phone} title={thread.subject ?? '(no subject)'} onClose={() => { setOpen(false); setView(null); setExportView(false); setTagView(false); }}>
+                <WorkerMenuItems trigger={ref} steps={props.chatActions?.steps} />
                 {ship.items}
                 {launch && (launch.copyAttach || launch.stop || launch.remove) && (
                   <>

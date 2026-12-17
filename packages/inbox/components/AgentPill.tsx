@@ -41,6 +41,7 @@ export function AgentPill({
   agent,
   start = false,
   label,
+  lead,
   detail,
   ask = false,
   struck = false,
@@ -60,6 +61,8 @@ export function AgentPill({
   start?: boolean;
   /** The name beside the mark. Null: the mark and the chevron alone (the mark says who). */
   label: string | null;
+  /** Quiet words before the mark ("Hand off to"): never cut; the name gives way first. */
+  lead?: string | null;
   /** A quiet word after the name ("ended"). */
   detail?: string | null;
   /** Nobody is chosen yet: the pill asks, in the primary colour. */
@@ -75,6 +78,7 @@ export function AgentPill({
           <Icon name="plus" size={12} />
         </span>
       )}
+      {lead && <span className="ib-apill-l">{lead}</span>}
       {host !== undefined && (
         <span className="ib-apill-m">
           <HostMark host={host} agent={agent} />

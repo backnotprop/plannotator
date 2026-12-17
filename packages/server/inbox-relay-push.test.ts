@@ -143,10 +143,11 @@ test("pushes() says what the phone gets: a question pushes; a plain follow-up an
 
 const PERM_AUTHOR = { kind: "agent" as const, host: "claude-code", session: "perm:ses_a", name: null };
 const PERMISSION = [
+  "```", "rm -rf build", "```", "",
   "in `/work/billing-svc`",
   "",
   ":::question",
-  "Claude Code wants to run `rm -rf build`",
+  "Claude Code wants to run a command",
   "",
   "- [ ] Allow once",
   "- [ ] Deny",
@@ -174,12 +175,11 @@ test("push 2: to a phone whose app registered its topic, a new thread that asks 
   expect(asked.summary.kind).toBe("permission");
   expect(asked.summary.message_id).toBe(perm.id);
   expect(asked.summary.time_sensitive).toBe(true);
-  // Only what one tap can answer: no mode switch (Full asks to confirm first), no hand-off to Terminal.
-  expect(asked.summary.question.choices.map((c: { label: string }) => c.label)).toEqual(["Allow once", "Deny"]);
-  expect(asked.summary.actions).toEqual([
-    { id: "choice.0", label: "Allow once" },
-    { id: "choice.1", label: "Deny" },
-  ]);
+  expect(asked.summary.subject).toContain("rm -rf build");
+  expect(asked.summary.subject).toContain("/work/billing-svc");
+  expect(asked.summary.thread_id).toBe(root.id);
+  expect(asked.summary.question).toBeNull();
+  expect(asked.summary.actions).toBeUndefined();
   expect(asked.collapse_id).toBe(w.collapseOf(root.id));
 });
 
@@ -290,7 +290,9 @@ test("a phone in use before relay 1.1 (no topic) gets exactly the pushes it had:
   w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?"), reply_to: root.id });
   expect((await w.nextPush(0)).summary.kind).toBe("question");
   w.store.sendMessage({ project_id: w.project.id, author: PERM_AUTHOR, permission: true, body: PERMISSION, reply_to: root.id });
-  expect((await w.nextPush(1)).summary.kind).toBe("permission");
+  const permission = (await w.nextPush(1)).summary;
+  expect(permission).toMatchObject({ kind: "permission", thread_id: root.id, question: null });
+  expect(permission.actions).toBeUndefined();
   const withdrawn = w.store.sendMessage({ project_id: w.project.id, author: AGENT, subject: "Second", body: QUESTION("Bump the SDK?") }).message;
   await w.nextPush(2);
   w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "No longer needed.", reply_to: withdrawn.id, supersedes: [withdrawn.id] });
@@ -413,4 +415,27 @@ test("a question asked after the archive line is pushed answerable; the archive-
   expect(w.store.questionsOf(later.id)[0]!.state).toBe("picked");
   expect(w.store.questionsOf(first.id)[0]!.state).toBe("closed");
   expect(w.store.message(first.id)!.resolved_at).not.toBeNull();
+});
+
+/** Its agent could settle it, so its alert waits (shared/inbox/do-it.ts). */
+const COULD = [":::question", "Archive the old customers?", "", "- [ ] Keep", "- [ ] Archive", "", "Recommended: Archive", ":::"].join("\n");
+
+test("a question whose alert waits pushes nothing until it is let go, then once", async () => {
+  const w = await world();
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: COULD, alert_hold_ms: 60_000 }).message;
+  expect(await w.settled()).toBe(0);
+  w.store.releaseAlert(asked.id);
+  expect((await w.nextPush(0)).summary.question?.prompt).toBe("Archive the old customers?");
+  expect(await w.settled()).toBe(1);
+});
+
+test("one taken back while its alert waited leaves the phone alone: no push to replace one it never got", async () => {
+  const w = await world();
+  const root = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: QUESTION("Retry a 409?") }).message;
+  await w.nextPush(0);
+  const asked = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: COULD, reply_to: root.id, alert_hold_ms: 60_000 }).message;
+  const key = `${asked.id}/${w.store.questionsOf(asked.id)[0]!.key}`;
+  w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "I archived them.", reply_to: root.id, supersedes: [key] });
+  w.store.releaseAlert(asked.id);
+  expect(await w.settled()).toBe(1);
 });

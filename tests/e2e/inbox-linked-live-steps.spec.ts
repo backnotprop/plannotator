@@ -1,11 +1,11 @@
 /**
- * A linked computer's agent in this window: its rolling lines and its steps popover (mark `run-steps`;
+ * A linked computer's agent in this window: its live action and its steps popover (mark `run-steps`;
  * docs/agent-guides/inbox-launch.md, "A linked computer's launch"), proved in a real browser against two compiled
  * Inboxes on loopback, linked through the real CLI pairing, each running its own launched Pi (tests/helpers/fake-pi/).
  * Both ways: Studio's window shows Laptop's agent, and Laptop's window shows Studio's.
  *
- *  1. Working: the lines show in the other computer's window, and a step taken after it opened arrives with no reload;
- *     pressing the lines opens every step.
+ *  1. Working: the line shows in the other computer's window, and a step taken after it opened arrives with no reload;
+ *     pressing the line opens every step.
  *  2. Finished: "Pi worked for … · 6 steps" under the answer opens the same list, in place; after a reload too.
  *  3. A phone-sized window shows the same.
  *
@@ -14,6 +14,7 @@
  * inbox.spec.ts).
  */
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
+import { expectWorkStop } from './work-strip';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -138,7 +139,7 @@ async function startPi(browser: Browser, m: Machine): Promise<void> {
   await d.locator('[data-compose-send]').click();
   m.thread = (await answer()).thread_id;
   await p.goto(`${m.url}#thread=${m.thread}`);
-  await expect(p.locator('.ib-rsl-row[data-s="1"]')).toContainText('Ran bun test berths', { timeout: 30_000 });
+  await expect(p.locator('.ib-work-current')).toHaveText('Running the tests', { timeout: 30_000 });
   await p.context().close();
 }
 
@@ -174,23 +175,24 @@ test('each linked computer’s window shows the other’s agent: its steps as it
     const phone = await open(browser, true);
     for (const p of [desk, phone]) {
       await p.goto(`${here.url}#thread=${there.thread}`);
-      await expect(p.locator('.ib-run[data-run="working"]')).toBeVisible({ timeout: 30_000 });
+      await expectWorkStop(p.locator('section.ib-pane:has([data-work-strip])'), p === phone);
     }
     // 1. Working: the steps so far, read on the computer that runs the agent.
     for (const p of [desk, phone]) {
-      await expect(p.locator('.ib-rsl-row[data-s="1"]')).toContainText('Ran bun test berths');
-      await expect(p.locator('.ib-run[data-run="working"] .ib-run-text')).toContainText(' · 4 steps');
+      await expect(p.locator('.ib-work-current')).toHaveText('Running the tests', { timeout: 30_000 });
+      await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
     }
     // Pi goes on: its next steps arrive as they happen.
     there.fake.configure({ steps: stepsOn(there.name), hold: true, open: ['more'], answer: ANSWER });
     for (const p of [desk, phone]) {
-      await expect(p.locator('.ib-rsl-row[data-s="1"]')).toContainText('Thinking');
-      await expect(p.locator('.ib-run[data-run="working"] .ib-run-text')).toContainText(' · 6 steps');
+      await expect(p.locator('.ib-work-current')).toHaveText('Thinking', { timeout: 15_000 });
+      await expect(p.locator('[data-work-strip] .ib-work-meta')).toHaveText(/^\d+ (s|min)$/);
     }
     await desk.locator('[data-run-steps-reel]').click();
     const list = desk.locator('[data-run-steps-pop] [data-run-steps-list] li');
     await expect(list).toHaveCount(6);
     await expect(list.nth(1)).toContainText(`Read ${there.name}Berths.ts`);
+    await expect(list.nth(3)).toContainText('Ran bun test berths');
     await expect(list.nth(3)).toHaveAttribute('data-failed', '');
     await shoot(desk, `${shots}-1-working`);
     await shoot(phone, `${shots}-1-working-phone`);

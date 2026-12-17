@@ -58,6 +58,7 @@
  *   held forever (`createRefSlots`).
  */
 
+import { goalReleases } from "./inbox-pull-release";
 import { forgePullUrl, forgeRefKey, forgeRefLabel, parseForgeRefUrl, type ForgePlatform, type ForgeProjectRemote, type ForgeRefCardData } from "@plannotator/core/forge-ref-card";
 import {
   ownGithubRowOffGithub,
@@ -68,6 +69,7 @@ import {
   parseInboxThreadPullRef,
   parseInboxThreadPullRefs,
   type InboxThreadPull,
+  type InboxThreadPullActor,
   type InboxThreadPullChecks,
   type InboxThreadPullRef,
   type InboxThreadPullReview,
@@ -75,6 +77,7 @@ import {
   type InboxThreadPullState,
 } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { commandByOf, commandSenderOf } from "./inbox-command-by";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { CARD_MARK_FAILURE_MS, CARD_MARK_FRESH_MS, CARD_MARK_REFRESH_MS, CARD_MARKS_MAX_CONCURRENT } from "./inbox-card-marks";
 import { sessionLastSawThread } from "./inbox-session-reads";
@@ -638,6 +641,8 @@ export function createThreadPullsRoute(options: {
   sessionMismatch: (body: Record<string, unknown>) => Response | null;
   /** For a short `group/project!45` (`parseProjectPullRefs`). Absent: gitlab.com. */
   projectHost?: ProjectHostOf;
+  /** Whether a write is a window's press (this one, a linked computer's, the phone's); absent, every write is. */
+  fromWindow?: (req: Request, body: Record<string, unknown>) => boolean;
   now?: () => number;
 }) {
   const { store, states, json } = options;
@@ -659,7 +664,12 @@ export function createThreadPullsRoute(options: {
         const all = Array.isArray(body.remove) && body.remove.length === 1 && body.remove[0] === "all";
         const remove = all || body.remove === undefined ? { refs: [] } : await parseProjectPullRefs(body.remove, "remove", message.project_id, options.projectHost, (key) => store.threadPulls(threadId).some((pull) => pull.pull === key));
         if ("error" in remove) throw new InboxError("validation_error", remove.error, { field: remove.field });
-        const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by: { kind: "person" } });
+        // A command's change (`plannotator inbox pulls add|remove`, its `by`) is that agent's, never the person's; so is
+        // one that names no one and is not a window's press.
+        const command = commandByOf(body) ?? (options.fromWindow && !options.fromWindow(req, body) ? {} : null);
+        const sender = command ? commandSenderOf(command) : null;
+        const by: InboxThreadPullActor = sender ? { kind: "agent", session: sender.session ?? "command", host: sender.host, name: sender.name } : { kind: "person" };
+        const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by });
         // A PR just added is read at once, so the popover shows its state; a forge slower than
         // THREAD_PULLS_ADD_WAIT_MS answers later, over the stream (a `thread_pull` record, `event: thread-pulls`).
         if (change.added.length > 0) await settledWithin(states.refresh(change.added), THREAD_PULLS_ADD_WAIT_MS);
@@ -672,7 +682,15 @@ export function createThreadPullsRoute(options: {
         // what the read changes reaches the window over the stream (a `thread_pull` record, `event: thread-pulls`).
         void states.refresh(store.threadPulls(threadId), { refresh: true });
       }
-      return json({ serverSession: options.serverSession, ...threadPullsAnswer(store, states, threadId, now()) });
+      const answer = threadPullsAnswer(store, states, threadId, now());
+      if (req.method === "GET" && new URL(req.url).searchParams.get("releases") === "1" && answer.pulls.some(p => p.state === "merged")) {
+        const project = store.project(message.project_id);
+        const remote = await options.projectHost?.(message.project_id);
+        if (project && remote && typeof remote !== "string" && remote.host === "github.com" && remote.path?.toLowerCase() === "backnotprop/plannotator") {
+          await goalReleases(project.root, answer.pulls);
+        }
+      }
+      return json({ serverSession: options.serverSession, ...answer });
     },
   };
 }

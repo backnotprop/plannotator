@@ -6,19 +6,25 @@
  * The lists, from the computer's launch block (`InboxComposeLaunch.start_in`): "Runs in" offers the background and each
  * place that can start the agent, as Settings → Agents offers them (on that computer, or its setting; a place that is
  * its setting but not there now is listed and can't be picked; its setting not known yet is listed as there); a place
- * that can't start the agent is not listed.
+ * that can't start the agent is not listed. boat (a machine of the person's boat account) is listed while that computer
+ * has it linked, for the agents it runs; an agent that can't start on that computer itself starts there only.
  */
 import { INBOX_START_IN_PLACES, type InboxComposeStartIn, type InboxStartIn, type InboxStartInPlace } from '@plannotator/core/inbox-types';
 import { inboxOwnStartName, inboxOwnStartNothing, isInboxStartInOwn } from '@plannotator/core/inbox-types';
 import { tildePath } from '../format';
 
-export const START_IN_NAMES: Readonly<Record<'inbox' | InboxStartInPlace, string>> = { inbox: 'In the background', orca: 'Orca', rex: 'Rex', t3: 'T3 Code' };
+export const START_IN_NAMES: Readonly<Record<'inbox' | InboxStartInPlace | 'boat', string>> = { inbox: 'In the background', orca: 'Orca', rex: 'Rex', t3: 'T3 Code', boat: 'boat' };
 
 /** What New message calls `id`: a runtime's name, or a config.json start command's own name (`own:<name>`). */
 export const startInName = (id: InboxStartIn): string => (isInboxStartInOwn(id) ? inboxOwnStartName(id) : START_IN_NAMES[id]);
 
 /** The runtime whose own places New message can list (null: the background, or a start command, with none). */
-export const startInRuntime = (id: InboxStartIn): InboxStartInPlace | null => (id === 'inbox' || isInboxStartInOwn(id) ? null : id);
+export const startInRuntime = (id: InboxStartIn): InboxStartInPlace | null => (id === 'inbox' || id === 'boat' || isInboxStartInOwn(id) ? null : id);
+
+/** boat runs `agent` there (that computer has boat linked). */
+const onBoat = (block: InboxComposeStartIn | undefined, agent: string): boolean => !!block?.boat?.agents.includes(agent as never);
+/** `agent` can't start on that computer itself, only on boat. */
+const boatOnly = (block: InboxComposeStartIn | undefined, agent: string): boolean => onBoat(block, agent) && !!block?.boat?.only?.includes(agent as never);
 
 /**
  * Whether `id` can start `agent` now on the computer whose block this is (the background always can). A place not
@@ -27,6 +33,8 @@ export const startInRuntime = (id: InboxStartIn): InboxStartInPlace | null => (i
  * while that computer lists it.
  */
 export function startInUsable(block: InboxComposeStartIn | undefined, agent: string, id: InboxStartIn): boolean {
+  if (id === 'boat') return onBoat(block, agent);
+  if (boatOnly(block, agent)) return false;
   if (id === 'inbox') return true;
   if (isInboxStartInOwn(id)) return !!block?.own?.some((own) => own.id === id);
   const place = block?.places.find((p) => p.id === id);
@@ -39,6 +47,7 @@ const there = (place: Place, block: InboxComposeStartIn) => place.here === true 
 
 /** Where it starts with nothing picked: the computer's setting when it can start this agent there now, else the background (where it starts then). */
 export function startInDefault(block: InboxComposeStartIn | undefined, agent: string): InboxStartIn {
+  if (boatOnly(block, agent)) return 'boat';
   return block && startInUsable(block, agent, block.default) ? block.default : 'inbox';
 }
 
@@ -52,13 +61,22 @@ export interface StartInRow {
 
 /** The "Runs in" rows for `agent` on that computer (`machineName`: a linked one's name; null: this computer). */
 export function startInRows(block: InboxComposeStartIn, agent: string, machineName: string | null): StartInRow[] {
+  const notHere = `Not on ${machineName ?? 'this computer'}`;
+  // An agent that isn't on that computer starts on boat only: the background says so, and nothing else here is offered.
+  if (boatOnly(block, agent)) {
+    return [
+      { id: 'inbox', name: START_IN_NAMES.inbox, note: notHere, off: true },
+      { id: 'boat', name: START_IN_NAMES.boat, note: null, off: false },
+    ];
+  }
   const rows: StartInRow[] = [{ id: 'inbox', name: START_IN_NAMES.inbox, note: block.default === 'inbox' ? 'default' : null, off: false }];
   for (const id of INBOX_START_IN_PLACES) {
     const place = block.places.find((p) => p.id === id);
     if (!place || !takes(place, agent) || (!there(place, block) && block.default !== id)) continue;
     const off = !there(place, block);
-    rows.push({ id, name: START_IN_NAMES[id], note: off ? `Not on ${machineName ?? 'this computer'}` : block.default === id ? 'default' : null, off });
+    rows.push({ id, name: START_IN_NAMES[id], note: off ? notHere : block.default === id ? 'default' : null, off });
   }
+  if (onBoat(block, agent)) rows.push({ id: 'boat', name: START_IN_NAMES.boat, note: block.default === 'boat' ? 'default' : null, off: false });
   // The person's own start commands, in config.json's order, after the runtimes: never the setting, always there.
   for (const own of block.own ?? []) rows.push({ id: own.id, name: own.name, note: null, off: false });
   return rows;
@@ -77,10 +95,12 @@ export function startInPlace(id: InboxStartIn, project: { name: string; root: st
 }
 
 /** The right list when there is nothing to pick: the background's words, or a start command's (`inboxOwnStartNothing`). */
-export const startInNothing = (id: InboxStartIn): string => (isInboxStartInOwn(id) ? inboxOwnStartNothing(inboxOwnStartName(id)) : START_IN_NOTHING);
+export const startInNothing = (id: InboxStartIn): string => (isInboxStartInOwn(id) ? inboxOwnStartNothing(inboxOwnStartName(id)) : id === 'boat' ? START_IN_NOTHING_WINDOWLESS : START_IN_NOTHING);
 
 /** The background's right list: nothing to pick. */
 export const START_IN_NOTHING = 'Nothing to pick. It runs with no window; its line offers Open in Terminal.';
+/** On boat: the same, without Open in Terminal (no terminal here reaches its machine). */
+const START_IN_NOTHING_WINDOWLESS = 'Nothing to pick. It runs with no window.';
 
 /** The button's accessible name (`place`: the place picked in that runtime, approval "starts-in-places"). */
 export const startInButtonName = (id: InboxStartIn, place?: string | null): string =>

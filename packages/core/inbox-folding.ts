@@ -358,9 +358,14 @@ export function sentCommentWords(records: readonly InboxAnnotationRecord[], repl
   return carried.flatMap((record) => (typeof record.annotation.text === 'string' && record.annotation.text.trim() ? [record.annotation.text] : []));
 }
 
+/** Answers on one line, "; " between them: a full stop that ends one gives way to it ("…first; Send 429"). */
+export function joinAnswers(answers: readonly string[]): string {
+  return answers.map((answer, i) => (i < answers.length - 1 ? answer.replace(/(?<![.。])[.。]$/, '') : answer)).join('; ');
+}
+
 /** The snippet as one line of text, whole: a line's title and its screen-reader label. */
 export function snippetText(snippet: FoldSnippet): string {
-  return snippet.kind === 'words' ? snippet.text : snippet.parts.map((p) => `${p.full}: ${p.answer}`).join('; ');
+  return snippet.kind === 'words' ? snippet.text : joinAnswers(snippet.parts.map((p) => `${p.full}: ${p.answer}`));
 }
 
 /**
@@ -528,6 +533,6 @@ export function isDelivered(message: InboxMessageWire, root: InboxMessageWire): 
 
 // A list row's grey line (inbox-row-preview.ts), through this subpath: core 0.25.22 is published, and a new subpath
 // would need a core release (packages/ui smoke:package), as inbox-rows-words goes through inbox-types.
-export { INBOX_ROW_PREVIEW_MAX, inboxRowPreview, inboxRowPreviewWords, type InboxRowPreviewInput, type InboxRowPreviewQuestion } from './inbox-row-preview';
+export { INBOX_ROW_PREVIEW_MAX, inboxRowPreview, inboxRowPreviewParts, inboxRowPreviewWords, type InboxRowPreviewInput, type InboxRowPreviewQuestion } from './inbox-row-preview';
 // A skill emoji's reply as the person reads it (inbox-skill-reaction.ts), through this subpath for the same reason.
 export { skillReactionShownBody, skillReactionText } from './inbox-skill-reaction';

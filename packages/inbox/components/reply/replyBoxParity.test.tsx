@@ -210,16 +210,16 @@ async function until(check: () => boolean, what: string, ms = 3000) {
   }
 }
 
-function draw(id: string, { two = false, phone = false } = {}) {
+function draw(id: string, { two = false, phone = false, coordinatorChat = false } = {}) {
   const thread = id === ONE ? threadOf(two) : { ...threadOf(), thread_id: id, messages: threadOf().messages.map((m) => ({ ...m, id, thread_id: id })) };
   root!.render(
     <div className="pn-inbox">
-      <ThreadPane thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} draftSignal={signal} phone={phone} />
+      <ThreadPane coordinatorChat={coordinatorChat} thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}} draftSignal={signal} phone={phone} />
     </div>,
   );
 }
 
-async function open(options: { two?: boolean; phone?: boolean } = {}): Promise<HTMLElement> {
+async function open(options: { two?: boolean; phone?: boolean; coordinatorChat?: boolean } = {}): Promise<HTMLElement> {
   host = document.createElement('div');
   document.body.appendChild(host);
   act(() => {
@@ -401,9 +401,24 @@ test.skipIf(!hasDom)('two agents: the recipient chip, a second agent ticked ("2 
   await until(() => !replyDraftUnsaved(), 'the words saved');
 });
 
-test.skipIf(!hasDom)('recording a voice note: the mic and its status line', async () => {
-  const el = await open();
-  await reply(el);
+for (const coordinatorChat of [false, true]) test.skipIf(!hasDom)(`${coordinatorChat ? 'coordinator chat' : 'thread'}: a tap keeps the mic ready to finish the take`, async () => {
+  const el = await open({ coordinatorChat });
+  if (!coordinatorChat) await reply(el);
+  const mic = el.querySelector<HTMLButtonElement>('[data-voice-mic]')!;
+  act(() => mic.click());
+  await until(() => mic.dataset.state === 'live', 'listening until the next press');
+  const finish = el.querySelector<HTMLButtonElement>('[data-finish-recording]');
+  expect((coordinatorChat ? finish : mic)?.getAttribute('aria-label')).toBe('Stop dictating');
+  if (coordinatorChat) expect(finish!.closest('.ib-chat-action')).not.toBeNull();
+  else expect(finish).toBeNull();
+  act(() => el.querySelector<HTMLButtonElement>('[data-voice-cancel]')!.click());
+  await until(() => mic.dataset.state === 'idle', 'cancelled dictation');
+  expect(answer).toBeNull();
+});
+
+for (const coordinatorChat of [false, true]) test.skipIf(!hasDom)(`${coordinatorChat ? 'coordinator chat' : 'thread'}: Send waits for the recording and transcription`, async () => {
+  const el = await open({ coordinatorChat });
+  if (!coordinatorChat) await reply(el);
   const mic = el.querySelector('.ib-rbox [data-voice-mic]');
   expect(!!mic).toBe(true);
   const pointer = (type: 'pointerdown' | 'pointerup') => act(() => void mic!.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, button: 0, pointerId: 1 })));
@@ -414,11 +429,22 @@ test.skipIf(!hasDom)('recording a voice note: the mic and its status line', asyn
     voiceClock += 40;
     act(() => tick?.());
   }
-  await same(el, 'voice-recording');
-  pointer('pointerup');
+  if (!coordinatorChat) await same(el, 'voice-recording');
+  const send = () => el.querySelector<HTMLButtonElement>('[data-reply-send]');
+  expect(!!el.querySelector('[data-voice-cancel]')).toBe(true);
+  if (coordinatorChat) {
+    expect(send()).toBeNull();
+    act(() => el.querySelector<HTMLButtonElement>('[data-finish-recording]')!.click());
+  } else {
+    expect(send()!.disabled).toBe(true);
+    pointer('pointerup');
+  }
   await settle();
   await until(() => answer !== null, 'the take sent to be transcribed');
+  expect(send()!.disabled).toBe(true);
   await act(async () => answer!({ text: 'Said into the mic.' }));
+  await until(() => send()?.disabled === false, 'Send available after transcription');
+  expect(el.querySelector('[data-voice-mic]') === mic).toBe(true);
   await until(() => (drafts.get(ONE)?.body ?? '').includes('Said into the mic.'), 'the words saved');
 });
 
@@ -437,4 +463,58 @@ test.skipIf(!hasDom)('a phone with two agents: who gets the reply in the row', a
   await reply(el);
   await settle(3, 30);
   await same(el, 'phone-recipient');
+});
+
+test.skipIf(!hasDom)('coordinator on a phone keeps the way out of a draft conflict without offering to delete the saved draft', async () => {
+  const chat = { phone: true, coordinatorChat: true };
+  const el = await open(chat);
+  expect(el.querySelector('[data-reply-button]')).toBeNull();
+  const field = box(el)!;
+  typeOn(el, 'Review the notes.');
+  await until(() => drafts.get(ONE)?.body === 'Review the notes.', 'the save');
+  expect(box(el) === field).toBe(true);
+  expect(el.querySelectorAll('[data-reply-discard], [data-draft-discard]').length).toBe(0);
+  saveAnswer = noNetwork;
+  typeOn(el, ' Then publish.');
+  await until(() => el.querySelector('[data-draft-failed]') !== null, 'save failed');
+  expect(el.querySelectorAll('[data-draft-discard]').length).toBe(0);
+  act(() => draw(TWO));
+  await settle();
+  saveAnswer = null;
+  saveElsewhere(ONE, 'From the other window.');
+  act(() => draw(ONE, chat));
+  await until(() => el.querySelector('[data-draft-conflict]') !== null, 'the conflict');
+  expect(!!el.querySelector('[data-draft-keep-mine]')).toBe(true);
+  const discard = el.querySelector<HTMLButtonElement>('[data-draft-conflict] [data-draft-discard]');
+  expect(!!discard).toBe(true);
+  act(() => discard!.click());
+  await until(() => box(el)?.value === 'From the other window.', 'the other draft restored');
+  expect(drafts.get(ONE)?.body).toBe('From the other window.');
+});
+
+test.skipIf(!hasDom)('a file in the coordinator preview takes no editor row, and returns on refusal', async () => {
+  saveElsewhere(ONE, 'The export is attached.', [{ upload_id: 'upl_01', name: 'export.csv', size: 2048, kind: 'file', sha256: 'a'.repeat(64), created_at: STAMP }]);
+  const el = await open({ coordinatorChat: true });
+  const expanded = () => el.querySelector('.ib-chatbar[data-extra]');
+  await until(() => !!expanded(), 'the file in the editor');
+  const real = globalThis.fetch;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    if (!String(input).endsWith('/reply')) return real(input, init);
+    await gate;
+    return Response.json({ error: 'Retry this reply.' }, { status: 400 });
+  }) as typeof fetch;
+  try {
+    await act(async () => el.querySelector<HTMLButtonElement>('[data-reply-send]')!.click());
+    await until(() => !!el.querySelector('article[data-sending]'), 'the preview');
+    expect(el.querySelector('article[data-sending]')?.textContent).toContain('export.csv');
+    expect(expanded()).toBeNull();
+  } finally {
+    await act(async () => release());
+    globalThis.fetch = real;
+  }
+  await until(() => !el.querySelector('[data-sending-reply]'), 'the refusal');
+  expect(box(el)?.value).toBe('The export is attached.');
+  expect(expanded()?.textContent).toContain('export.csv');
 });

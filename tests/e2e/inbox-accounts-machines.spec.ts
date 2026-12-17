@@ -258,10 +258,10 @@ test('the Accounts page shows Mini\'s accounts beside this machine\'s, Mini at 9
   test.setTimeout(120_000);
   const { context, page, errors } = await desktop(browser);
   await page.goto(studio.url);
-  await expect(accountsFigure(page)).toHaveText('92%');
+  await expect(accountsFigure(page)).toHaveText('92% used');
   await accountsRow(page).click();
   await expect(page).toHaveURL(/#accounts$/);
-  const onMini = page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'on Mini' });
+  const onMini = page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'Mini' });
   await expect(onMini.first()).toBeVisible();
   await expect(onMini.locator('[data-high]')).toHaveCount(1);
   await shot(page, 'desktop-accounts-page');
@@ -307,7 +307,7 @@ test('phone 390: the same machines in Settings and on the Accounts page, inside 
 
   await page.goto('about:blank');
   await page.goto(`${studio.url}#accounts`);
-  await expect(page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'on Mini' }).first()).toBeVisible();
+  await expect(page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'Mini' }).first()).toBeVisible();
   expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
   await shot(page, 'phone-390-accounts-page');
   await context.close();

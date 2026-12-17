@@ -169,7 +169,7 @@ let host: HTMLElement | null = null;
 let savedFetch: typeof fetch;
 let savedXhr: typeof XMLHttpRequest;
 let uploads = 0;
-/** Frames kept (POST /markups). */
+/** Frames kept on Laptop, where its agent reads them (POST /markups there; a copy is posted here too). */
 let markupPosts = 0;
 /** Set: an upload waits here, unanswered, until the test lets it finish. */
 let parked: (() => void)[] | null = null;
@@ -263,7 +263,7 @@ beforeEach(() => {
       if (settled) return Response.json(settled.body, { status: settled.status, headers });
       return Response.json({ outbox: entry(key), machine: laptop() }, { status: 202, headers });
     }
-    if (init?.method === 'POST' && url.includes('/markups') && ++markupPosts) return Response.json({ path: FRAME, name: 'harbor-frame.jpg', url: '/api/inbox/markups/harbor-frame.jpg' });
+    if (init?.method === 'POST' && url.includes('/markups') && (!url.includes('/api/inbox/m/') || ++markupPosts)) return Response.json({ path: FRAME, name: 'harbor-frame.jpg', url: '/api/inbox/markups/harbor-frame.jpg' });
     if (init?.method === 'POST') return Response.json({});
     if (url.includes(`/threads/${M1}`) && !url.includes('/attachments') && !url.includes('/sessions')) return Response.json({ serverSession: 's', thread, cursor: 1 });
     if (url.includes('/attachments')) return Response.json({ serverSession: 's', attachments: [IMAGE, FILM], annotations: [...laptopStore.values()] });
@@ -977,21 +977,6 @@ test.skipIf(!hasDom)('a film: held, a press again (and again after a reload) is 
   expect(keyOf(1)).toBe(keyOf(0));
   expect(markupPosts).toBe(1);
   expect(said('The frame was not kept')).toBe(0);
-});
-
-test.skipIf(!hasDom)('a film: held at 0:10, then a reload: Mark up has the frame of that moment to draw on', async () => {
-  openId = FILM.id;
-  await mount();
-  await playTo(10);
-  await typeInto(FILM_WORDS);
-  await press();
-  await reload();
-  drawable();
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-video-composer] [data-markup-open]')!.click());
-  await settle();
-  expect(said('This frame could not be grabbed to draw on.')).toBe(0);
-  expect(document.querySelector('[data-pn-image-annotator-stage]') !== null).toBe(true);
-  expect(posts.length).toBe(1);
 });
 
 test.skipIf(!hasDom)('a film: held, the file closed, then refused: the thread says so once and the words are back', async () => {

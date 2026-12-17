@@ -7,7 +7,8 @@
 import type { InboxScheduledFolder } from '@plannotator/core/inbox-scheduled-types';
 import { isInboxStartIn, type InboxLaunchNotReady, type InboxStartIn, type InboxSuperCountEntry, type InboxSuperEventMeta, type InboxSuperSource } from '@plannotator/core/inbox-types';
 import { get, inboxApi, post, type ComposeSessionsModel } from '../api';
-import { inboxUrl } from '../inboxUrl';
+import { superDialogMachine } from './dialogState';
+import { superIdUrl } from './superWhere';
 
 /** Who reads the events: a running session, or a new agent for each event (its settings in `agent`, `model`, `effort`, `folder`). */
 export type CurateReader = { kind: 'session'; host: string; session: string } | { kind: 'new' };
@@ -156,21 +157,22 @@ export interface CurateServer {
 
 const enc = encodeURIComponent;
 const realServer: CurateServer = {
-  sessions: () => inboxApi.composeSessions(null, null, null),
+  // The agents and sessions of the computer the dialog is about: a super thread's agent starts there.
+  sessions: () => inboxApi.composeSessions(null, null, superDialogMachine()),
   quiet: async (id, before, limit) => {
     const query = new URLSearchParams({ limit: String(limit), verdicts: 'quiet' });
     if (before) query.set('before', before);
-    const page = rec(await get<unknown>(inboxUrl(`/super/${enc(id)}/quiet?${query}`)));
+    const page = rec(await get<unknown>(superIdUrl(id, '/quiet', String(query))));
     const items = Array.isArray(page?.items) ? page.items.map(entryOf).filter((e): e is QuietEntry => e !== null) : [];
     return { items, next: str(page?.next) };
   },
   bring: async (id, entry) => {
-    const answer = rec(await post<unknown>(inboxUrl(`/super/${enc(id)}/quiet/${enc(entry)}/bring`), {}));
+    const answer = rec(await post<unknown>(superIdUrl(id, `/quiet/${enc(entry)}/bring`), {}));
     const thread = str(answer?.thread_id);
     if (!thread) throw new Error('Nothing came back.');
     return { thread_id: thread };
   },
-  readNow: (id) => post<unknown>(inboxUrl(`/super/${enc(id)}/read-now`), {}),
+  readNow: (id) => post<unknown>(superIdUrl(id, '/read-now'), {}),
 };
 
 let server: CurateServer = realServer;

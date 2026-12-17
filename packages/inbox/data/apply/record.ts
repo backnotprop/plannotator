@@ -2,6 +2,7 @@ import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-ty
 import type { InboxEvent, ThreadModel } from '../../api';
 import { splitMessageActions } from '../../actions';
 import { recordMovesGhost } from './ghostMembers';
+import { isInboxRunNote } from '@plannotator/core/inbox-run-note';
 
 export type HeldThread = ThreadModel & { applied?: Readonly<Record<string, number>>; sentWith?: Readonly<Record<string, number>>; saved?: Readonly<Record<string, number>> };
 
@@ -59,6 +60,8 @@ export function applyRecord(model: HeldThread, event: InboxEvent): RecordOutcome
     if (isAckNote(record)) return REREAD;
     // The Inbox's quiet note to an agent whose questions moved: never listed in the thread (the read leaves it out).
     if (record.author.kind === 'person' && record.moved_note) return NONE;
+    // The report of a command the person ran, or a secret they saved: its card shows it (the read leaves it out too).
+    if (isInboxRunNote(record)) return NONE;
     const at = thread.messages.findIndex((m) => m.id === record.id);
     const before = at >= 0 ? thread.messages[at]! : undefined;
     if ((model.applied?.[record.id] ?? -1) >= event.seq) return NONE;
@@ -185,7 +188,11 @@ export function reconcileRead(held: HeldThread | undefined, fresh: ThreadModel):
   let messages = read.thread.messages.flatMap((m) => {
     const mine = heldById.get(m.id);
     if (!mine) return keep.has(m.id) ? [] : [m];
-    let out = keep.has(m.id) ? { ...mine, questions: m.questions, actions: m.actions } : m;
+    // Keep the stream's newer words but take the read's questions. Adding
+    // absent keys as undefined would defeat the cache's structural sharing
+    // and redraw the very same message when this late read arrives.
+    let out = keep.has(m.id) ? mine : m;
+    if (out.questions !== m.questions || out.actions !== m.actions) out = { ...out, questions: m.questions, actions: m.actions };
     for (const q of [...(mine.questions ?? []), ...(mine.actions ?? [])]) if (keep.has(`${m.id}/${q.key}`)) out = withQuestion(out, q);
     return [out];
   });

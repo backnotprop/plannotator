@@ -209,7 +209,7 @@ test('beside the thread first, then the switch: ×, Escape and Back go back besi
   const beside = async () => {
     await expect(pane()).toHaveAttribute('data-attachment-pane', world.ids['rollout.md']!);
     await expect(pane()).not.toHaveClass(/ib-full/);
-    await expect(pane().locator('.ib-vhead [data-view-side]')).toBeVisible();
+    await expect(pane().locator('.ib-vhead [data-full-screen-toggle]')).toBeVisible();
   };
   await shot(p, 'desktop-05-beside');
   await toFull();

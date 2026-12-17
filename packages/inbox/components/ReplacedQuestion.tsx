@@ -32,7 +32,7 @@ export interface Replacement {
 }
 
 /** Where a jump lands: a question's card, an action item's checklist row, or a message. */
-export type JumpTarget = { kind: 'question' | 'action'; messageId: string; key: string } | { kind: 'message'; messageId: string };
+export type JumpTarget = { kind: 'question' | 'action'; messageId: string; key: string } | { kind: 'message'; messageId: string; ring?: boolean };
 
 /** The answer's words, as the card's "Your pick" shows them; a picked label as its plain words (`plainLabel`). */
 export function pickWords(answer: QuestionAnswer): string {
@@ -62,6 +62,37 @@ export function replacedBy(messages: readonly InboxMessageWire[], question: Inbo
     }
   }
   return out;
+}
+
+/**
+ * `replacementOf` and `replacedBy` for one thread's messages, from one walk over them: the thread asks both for every
+ * question it draws, and a walk per question made a long thread's draw quadratic. The same answers as the two.
+ */
+export function replacementIndex(messages: readonly InboxMessageWire[]) {
+  const byId = new Map<string, InboxMessageWire>();
+  const replacing = new Map<string, Map<string | null, InboxQuestion[]>>();
+  for (const message of messages) {
+    if (!byId.has(message.id)) byId.set(message.id, message);
+    for (const q of message.questions ?? []) {
+      const by = q.superseded_by;
+      if (!by) continue;
+      const keys = replacing.get(by.message_id) ?? new Map<string | null, InboxQuestion[]>();
+      replacing.set(by.message_id, keys);
+      const list = keys.get(by.key);
+      if (list) list.push(q);
+      else keys.set(by.key, [q]);
+    }
+  }
+  return {
+    replacementOf(question: InboxQuestion): Replacement | null {
+      const by = question.superseded_by;
+      const message = by ? byId.get(by.message_id) : undefined;
+      if (!by || !message) return null;
+      const replacing = by.key ? (message.questions ?? []).find((q) => q.key === by.key) ?? null : null;
+      return { by: replacing, message };
+    },
+    replacedBy: (question: InboxQuestion): InboxQuestion[] => [...(replacing.get(question.message_id)?.get(question.key) ?? [])],
+  };
 }
 
 /** A link to another card or message: the prompt (or words), with an arrow saying which way it is. */

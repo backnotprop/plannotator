@@ -151,3 +151,56 @@ test.skipIf(!hasDom)("a linked computer's coordinator's Looks after reads that c
   expect(reads.filter((p) => p.includes('/launch/folders')).every((p) => p.startsWith(`/api/inbox/m/${STUDIO}/launch/folders`))).toBe(true);
   expect(reads.some((p) => p.includes('/launch/folders'))).toBe(true);
 });
+
+test.skipIf(!hasDom)("Looks after lists the linked computers' projects under their names; a tick there is saved as that computer's, and one on a computer that is away can be taken out", async () => {
+  const MINI = 'ibx_01JZSTVD10000000000000000M';
+  const posts: Record<string, unknown>[] = [];
+  const here = { ...far, machine: undefined, settings: { looks_after: ['prj_harbor'], linked: [{ machine: MINI, project: 'prj_quill', name: 'quill-docs', computer: 'Mac mini' }] } } as unknown as InboxCoordinator;
+  let kept = here;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const path = String(input);
+    if ((init?.method ?? 'GET') !== 'GET') {
+      const body = JSON.parse(String(init?.body)) as { settings: object };
+      posts.push(body.settings as Record<string, unknown>);
+      kept = { ...kept, settings: { ...kept.settings!, ...body.settings } };
+      return Response.json({ serverSession: 's', ok: true, coordinator: kept });
+    }
+    const harbor = { id: 'prj_harbor', name: 'harbor', root: '/Users/sam/src/harbor' };
+    if (path.endsWith('/coordinators/projects')) {
+      return Response.json({
+        computers: [
+          { machine: 'ibx_01JZSTVD10000000000000000A', name: 'MacBook', self: true, home: '/Users/sam', projects: [harbor] },
+          { machine: STUDIO, name: 'Studio', home: '/Users/sam', projects: [{ id: 'prj_ledger', name: 'ledger', root: '/Users/sam/src/ledger' }] },
+          { machine: MINI, name: 'Mac mini', away: true, home: null, projects: [] },
+        ],
+      });
+    }
+    return Response.json({ serverSession: 's', home: '/Users/sam', projects: [], launch: { agents: [], projects: [{ ...harbor, exists: true }] } });
+  }) as typeof fetch;
+  const store = await import('./coordinatorStore');
+  store.setCoordinatorsForTest(true, [here]);
+  const { CoordinatorProjects } = await import('./CoordinatorProjects');
+  const host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  root = createRoot(host);
+  const draw = () => act(async () => root!.render(<CoordinatorProjects coordinator={kept} names={new Map()} />));
+  const press = async (selector: string) => {
+    await act(async () => host.querySelector<HTMLElement>(selector)!.click());
+    await act(async () => new Promise((done) => setTimeout(done, 20)));
+    await draw();
+  };
+  await draw();
+  await press('[data-co-projects]');
+  const options = () => [...host.querySelectorAll<HTMLElement>('[data-compose-folder-option]')].map((o) => [o.dataset.composeFolderMachine ?? 'here', o.dataset.composeFolderOption, o.getAttribute('aria-selected')]);
+  expect(options()).toEqual([['here', 'prj_harbor', 'true'], [STUDIO, 'prj_ledger', 'false'], [MINI, 'prj_quill', 'true']]);
+  // One "All projects", one "Add a folder…": the coordinator's own computer's.
+  expect([host.querySelectorAll('[data-compose-folder-all]').length, host.querySelectorAll('[data-compose-folder-other]').length]).toEqual([1, 1]);
+  await press('[data-compose-folder-option="prj_ledger"]');
+  await press('[data-compose-folder-option="prj_quill"]');
+  expect(posts).toEqual([
+    { linked: [here.settings!.linked![0], { machine: STUDIO, project: 'prj_ledger', name: 'ledger', computer: 'Studio' }] },
+    { linked: [{ machine: STUDIO, project: 'prj_ledger', name: 'ledger', computer: 'Studio' }] },
+  ]);
+  expect(options().at(-1)).toEqual([STUDIO, 'prj_ledger', 'true']);
+});

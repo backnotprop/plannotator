@@ -17,7 +17,7 @@ import { inboxAppShortcuts } from '../shortcuts/app.shortcuts';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { LIST_LOOK_OPTIONS, type ListLook, type MenuLookKey } from '../listLook';
 import { THREAD_PANEL_LABEL } from '../threadPanel';
-import { LIST_VIEW_LABEL, LIST_VIEW_OPTIONS, type ListView } from '../listView';
+import { EXPERIMENTAL_MARK, LIST_VIEW_LABEL, LIST_VIEW_OPTIONS, type ListView } from '../listView';
 import { STARRED_ABOVE_LABEL } from '../starredPills';
 import { SHOW_TAG_COLOURS_LABEL } from '../tagColours';
 import { AGENT_STATUS_LABEL, setAgentStatus, useAgentStatusOn } from '../agents/agentStatus';
@@ -216,6 +216,7 @@ function MenuViewChoice({ view, onChange }: { view: ListView; onChange: (view: L
         <Menu.RadioItem key={option.value} className="ib-pmi" value={option.value} label={option.label} closeOnClick={false} data-list-view={option.value}>
           <span className="ib-pmi-box" aria-hidden="true" data-radio="" data-on={view === option.value ? '' : undefined} />
           <span className="ib-pmi-l">{option.label}</span>
+          {option.experimental && <span className="ib-chip ib-pmi-exp" data-list-view-experimental="">{EXPERIMENTAL_MARK}</span>}
         </Menu.RadioItem>
       ))}
     </Menu.RadioGroup>
@@ -241,6 +242,7 @@ export function TidyMenu({
   view,
   starredAbove,
   onSelect,
+  selectTag,
   markAllRead,
   showArchived,
   tagColours,
@@ -268,6 +270,7 @@ export function TidyMenu({
   starredAbove?: { on: boolean; onChange: (on: boolean) => void };
   /** "Select threads", after Tidy: the list starts picking rows (rowPicks.ts). Absent (the Board, the tour): no item. */
   onSelect?: () => void;
+  selectTag?: { count: number; start: () => void };
   /**
    * "Mark all as read", after Select threads (markAllRead.ts): every row the list shows that takes Mark read, as the
    * project menu's item. Greyed while none does. Absent (the Board, the tour): no item.
@@ -362,6 +365,12 @@ export function TidyMenu({
                   <Menu.Item className="ib-pmi" label="Select threads" data-select-threads="" onClick={onSelect}>
                     <Icon name="todoOpen" size={15} />
                     Select threads
+                  </Menu.Item>
+                )}
+                {selectTag && (
+                  <Menu.Item className="ib-pmi" label="Select all tagged threads" data-select-tag="" onClick={selectTag.start}>
+                    <Icon name="todo" size={15} />
+                    Select all {formatCount(selectTag.count)} tagged threads
                   </Menu.Item>
                 )}
                 {markAllRead && (

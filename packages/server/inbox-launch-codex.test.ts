@@ -71,6 +71,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
   const project = store.ensureProject({ name: "project", root: folder });
   const clock = { ahead: 0 };
   const logs: string[] = [];
+  const limits: unknown[] = [];
   const launch = createInboxLaunch({
     store,
     // Codex has no bridge poll: its host's own process is what is live.
@@ -87,6 +88,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
     json: (body, status = 200) => Response.json(body, { status }),
     onChange: () => {},
+    codexLimits: (params) => void limits.push(params),
     // As the Inbox does: what Terminal did not take goes on here at once (wake is made just below).
     lookAgain: () => void wake.sweep(),
     log: (line) => void logs.push(line),
@@ -126,7 +128,7 @@ function setup(options: { state?: FakeCodexLaunchState; config?: string | null; 
     launch.sweep(true);
     void wake.sweep();
   };
-  return { retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
+  return { limits, retryNow, store, project, folder, dataDir, codexHome, fake, launch, wake, clock, logs, send, stopRoute, retryRoute };
 }
 
 describe("Codex through the launch engine, against the fake codex", () => {
@@ -222,6 +224,15 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(t.store.message(root.id)!.delivery).toMatchObject({ host: "codex", session: thread });
     expect(t.fake.calls().some((call) => call.event === "cli" && call.argv[0] === "queue")).toBe(false);
     expect(readFileSync(join(t.codexHome, "config.toml"), "utf8")).toBe(before);
+  });
+
+  test("how full its plan is, as Codex says it during a turn, is handed on", async () => {
+    const primary = { usedPercent: 82, windowDurationMins: 300, resetsAt: 1 };
+    const t = setup({ state: { limitsUpdate: { limitId: "codex", primary } } });
+    await until("offered", () => t.launch.target({ launch: { agent: "codex", project_id: t.project.id } }));
+    await t.send("Go.");
+    await until("the limits", () => t.limits.length > 0);
+    expect(t.limits).toEqual([{ rateLimits: { limitId: "codex", primary } }]);
   });
 
   test("a reply is a new turn on the same app-server; Stop interrupts the turn and ends it; the next reply resumes the thread", async () => {
@@ -415,6 +426,38 @@ describe("Codex through the launch engine, against the fake codex", () => {
     expect(note.author).toMatchObject({ host: "codex", name: "Codex" });
     // Marked for the window's notification ("Codex couldn't answer").
     expect(note.turn_error).toBe(true);
+  });
+
+  test("a turn that stopped on the plan's usage limit is marked on the run line, so a banked reset can be offered there; another failure is not", async () => {
+    for (const [usageLimit, marked] of [[true, "codex"], [false, undefined]] as const) {
+      const t = setup({ state: { failTurn: "You've hit your usage limit.", usageLimit } });
+      const root = await t.send("Do it.");
+      await until("the final turn state", async () => (t.launch.sweep(true), (await t.launch.runOf(root.id))?.state === (marked ? "waiting_limit" : "failed")));
+      const run = await t.launch.runOf(root.id);
+      expect([run?.usage_limit, run?.no_retry]).toEqual([marked, undefined]);
+    }
+  });
+
+  test("a plan reset and capacity update together resume the original Codex delivery once without a listening window", async () => {
+    const t = setup({ state: { failTurn: "You've hit your usage limit.", usageLimit: true } });
+    const root = await t.send("Finish the download page.");
+    const step = async () => {
+      t.launch.sweep(false);
+      await t.wake.sweep();
+      return t.store.message(root.id)!.launch!;
+    };
+    await until("waiting for Codex", async () => (await step()).limit_pause?.phase === "waiting");
+    expect(t.fake.turnTexts()).toHaveLength(1);
+    t.fake.set({ failTurn: null, turnMs: 150 });
+    const available = { at: Date.now(), windows: [{ used: 0, end: null, window: "five_hour" as const }] };
+    t.launch.observeLimits("codex", available);
+    await step();
+    t.launch.observeLimits("codex", available);
+    await until("the second delivery", async () => (await step()).limit_resumed?.wave);
+    await until("Codex idle", async () => (await step(), (await t.launch.runOf(root.id)) === null));
+    expect(t.fake.turnTexts()).toHaveLength(2);
+    expect(t.fake.turnTexts().every(text => text.includes("Finish the download page."))).toBe(true);
+    expect(t.fake.rpc("account/rateLimitResetCredit/consume")).toHaveLength(0);
   });
 
   test("a model refusal's note names the Codex the Inbox ran: the version and path its check found; the Inbox log has them for any failed turn", async () => {
@@ -649,6 +692,23 @@ describe("Codex through the launch engine, against the fake codex", () => {
       await until("the second turn", () => (t.launch.sweep(true), t.fake.turnTexts().length === 2));
       expect(t.store.message(t.root.id)!.launch!.full_permissions).toBeUndefined();
     });
+  });
+
+  test("Open in Terminal from another computer or a phone never takes a Codex session from the Inbox: refused, and its process goes on", async () => {
+    const t = setup();
+    const osascript = join(t.fake.bin, "osascript");
+    writeFileSync(osascript, `#!/bin/sh\ntouch '${osascript}.ran'\n`);
+    chmodSync(osascript, 0o755);
+    const root = await t.send("Plan the move.");
+    await until("the first turn over", async () => (t.launch.sweep(true), t.fake.turnTexts().length === 1 && (await t.launch.runOf(root.id)) === null));
+    const path = `/api/inbox/launch/${root.launch!.id}/open`;
+    const press = (via: string, door: { platform: string; window: boolean } | null) =>
+      t.launch.route(new Request(`http://127.0.0.1${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: "http://127.0.0.1", Host: "127.0.0.1" }, body: JSON.stringify({ serverSession: "srv" }) }), path, via, door);
+    for (const answer of [await press("tailnet", null), await press("local", { platform: "machine", window: true })]) {
+      expect([answer!.status, ((await answer!.json()) as { code: string }).code]).toEqual([403, "owner_only"]);
+    }
+    expect(existsSync(`${osascript}.ran`)).toBe(false);
+    expect(t.fake.alive(t.fake.starts().at(-1)!.pid)).toBe(true);
   });
 
   test("a reply written just after Open in Terminal, while Codex still ends, goes on here without another word", async () => {

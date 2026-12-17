@@ -11,6 +11,7 @@ import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useInitiativePeek } from '../../components/InitiativePeek';
 import type { Block } from '@plannotator/ui/types';
 import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
+import { PicturesLightbox } from '../../choicePictures';
 import { ImageResolverContext } from '@plannotator/ui/components/ImageResolverContext';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
 import { ImageRowsContext } from '@plannotator/ui/components/imageRow';
@@ -28,6 +29,7 @@ import { PullDetailsLine } from '../../pulls/PullDetailsLine';
 import { HostMark } from '../../icons';
 import type { MessageBodyProps } from './types';
 import { noop } from '../../thread/helpers';
+import { isPendingReply } from '../../thread/pendingReply';
 import { sentPartViewer } from './sentPartViewer';
 import { useBodyText } from './useBodyText';
 import { useBodyImages } from './useBodyImages';
@@ -61,14 +63,14 @@ export function MessageBody({
   onOpenFileRef,
   onOpenSkill,
   onOpenInlineImage,
-  onOpenOptionSet,
+  onOpenOptionSet, onOpenChoiceFile,
   onOpenUncapturedImage,
   readOnly,
   movedThread,
   answers,
   onPick,
   footerFor,
-  onReopenSkip,
+  skipStays,
   renderReplacedCard,
   renderReplacesLine,
   renderActions,
@@ -87,11 +89,11 @@ export function MessageBody({
   replyFiles,
   contextNotes,
   onTryPrototype,
-  onlyQuestion,
+  onlyQuestion, hideQuestionStatus,
   openFile, looksHost,
 }: MessageBodyProps) {
   const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
-  const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
+  const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, onlyQuestion, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
   const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;
   // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.
@@ -121,13 +123,13 @@ export function MessageBody({
   // Hover cards for issue, PR and MR links in the body (ui RefHoverCard).
   const refCard = useRefHoverCards(bodyRef);
   const { refsOn, openFileRefRef } = useFileRefs({ message, projectRoot, onOpenFileRef, onOpenAttachment });
-  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenUncapturedImage, openFileRefRef });
+  const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenChoiceFile, onOpenUncapturedImage, openFileRefRef });
   // A code span's hover reads on the message's own machine, under its Code review switch (one set with this
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.
   useLinkedReadsRev();
   const codeHovers = openInFiles && readsServedFor(message.id);
   const { tagLabels, tagAgents, tagLayerRef, tagMarks, resolveLocalLink } = useBodyLinks({ message, bodyRef, skills, replyFiles, replyFileList, projectRoot, threadAttachments, openInFiles, onOpenAttachment, setFallback, refsOn, openFileRefRef });
-  const { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, onReopenSkip, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
+  const { renderFooter, acceptBehavior, notePick, questionCard, belowPrompt, directiveBlock, afterChoices, answerLocked, statusLabel } = useQuestionCards({ message, projectRoot, readOnly, movedThread, footerFor, skipStays, answers, renderReplacedCard, renderReplacesLine, renderActions, renderRunBlock, renderPlan, onTryPrototype, blocks, noteAtLine, notesRef, refRepo });
   const pictures = useCommentPictures();
   const { viewerRef, commentList, selectedBadge, selectBadge, commentsRef, addComment, restoreReport, sideButton, side, answerQuestion, embedAnnotate, repaintRevealed } = useBodyComments({ comments, message, blocks, onPick: (key, answer) => { notePick(key, answer); onPick(key, answer); }, pictures });
   // The message's live html blocks take comments on their elements where its text takes them (the pen under a block).
@@ -175,7 +177,7 @@ export function MessageBody({
     <LocalLinkMatchContext.Provider value={refMatch}>
     <OpenInCodeSpans scope={{ thread: message.thread_id, message: message.id }} on={codeHovers}>
     <FileRefCodeSpans on={refsOn} hover={codeHovers} scope={{ thread: message.thread_id, message: message.id }} openRef={openFileRefRef}>
-    <div className="ib-body" data-message-id={message.id} data-text-comments={comments ? '' : undefined} data-sent-reply={replyParts ? '' : undefined} ref={bodyRef} onMouseUpCapture={comments?.onOpen ? readPress : undefined} onClickCapture={openHashtag} onClick={comments?.onOpen ? openHighlight : undefined}>
+    <div className="ib-body" data-message-id={isPendingReply(message) ? undefined : message.id} data-text-comments={comments ? '' : undefined} data-sent-reply={replyParts ? '' : undefined} ref={bodyRef} onMouseUpCapture={comments?.onOpen ? readPress : undefined} onClickCapture={openHashtag} onClick={comments?.onOpen ? openHighlight : undefined}>
       {refCard}
       {tagPeek.node}
       {/* "What <agent> got": the stored text in place of everything drawn; the link below stays the same button. */}
@@ -220,7 +222,7 @@ export function MessageBody({
         disableCodePathValidation
         imageBaseDir={imageBaseDir}
         onImageClick={onImageClick}
-        onQuestionPictureZoom={onOpenOptionSet ? onZoomChoice : undefined}
+        onQuestionPictureZoom={onZoomChoice}
         resolveLocalLink={resolveLocalLink}
         refRepo={refRepo}
         refUserLink={refUserLink}
@@ -245,6 +247,7 @@ export function MessageBody({
         renderQuestionAfterChoices={onTryPrototype ? afterChoices : undefined}
         questionReadOnly={answerLocked}
         questionStatusLabel={statusLabel}
+        questionStatusTag={hideQuestionStatus ? 'none' : undefined}
         questionPictureBadge={pictureBadge}
         questionPictureSize={pictureSizeOf}
         questionAcceptBehavior={acceptBehavior}
@@ -277,13 +280,14 @@ export function MessageBody({
         <div className="ib-tg-marks" ref={tagLayerRef} aria-hidden="true" data-tag-marks="">
           {tagMarks.map((mark, index) => (
             <span key={index} className="ib-tg-mark" style={{ left: mark.left, top: mark.top, width: mark.size, height: mark.size }}>
-              <HostMark host={tagAgents.get(mark.label)?.host} agent={tagAgents.get(mark.label)?.session} />
+              <HostMark host={tagAgents.get(mark.label)?.host} agent={tagAgents.get(mark.label)?.session} noStatus />
             </span>
           ))}
         </div>
       )}
       <InlineReuseLayer bodyRef={bodyRef} />
       {fallback && createPortal(<ImageLightbox src={fallback.src} alt={fallback.alt} onClose={() => setFallback(null)} />, document.body)}
+      {zoomed && createPortal(<PicturesLightbox {...zoomed} onClose={() => setZoomed(null)} />, document.body)}
     </div>
     </FileRefCodeSpans>
     </OpenInCodeSpans>

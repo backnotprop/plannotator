@@ -49,6 +49,8 @@ const filesOf = (taken: string, uploads: readonly InboxUpload[], kept: InboxRepl
 
 export function createInboxTakeBack(options: {
   store: InboxStore;
+  /** What has to be given up elsewhere before this reply is (a coordinator's answers on a linked computer). */
+  first?: (message: InboxMessage) => Promise<void>;
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -122,6 +124,8 @@ export function createInboxTakeBack(options: {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
       if (checkServerSession(body, options.serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
+      const asked = store.message(match[1]!);
+      if (asked) await options.first?.(asked);
       const before = store.message(match[1]!);
       const already = before?.taken_back_at;
       const actions = !!before && !already && sentActions(before);

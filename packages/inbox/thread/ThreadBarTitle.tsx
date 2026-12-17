@@ -6,8 +6,9 @@ import { HeadMark } from '../parts/HeadMark';
 import { ThreadNameField } from './ThreadNameField';
 import { useThreadRenaming } from './threadRename';
 import { ThreadContextMeter } from './ThreadContextMeter';
+import { TitleFace, titleFaceAuthor } from './TitleFace';
 
-type TitleThread = Parameters<typeof HeadMark>[0]['thread'];
+type TitleThread = Parameters<typeof HeadMark>[0]['thread'] & { messages?: Parameters<typeof titleFaceAuthor>[0] };
 
 /**
  * The thread's title in its bar, the pane's h2 (the owner, 2026-11-15: always in the bar, none in the body). A named
@@ -33,11 +34,11 @@ export function ThreadBarTitle({ meter = false, participants = NO_PARTICIPANTS, 
   );
 }
 
-type TitleProps = { thread: TitleThread; name: string | null; heading: string };
+type TitleProps = { thread: TitleThread; name: string | null; heading: string; face?: boolean };
 type MeterProps = Parameters<typeof ThreadContextMeter>[0];
 const NO_PARTICIPANTS: MeterProps['participants'] = [];
 
-function BarTitle({ thread, name, heading }: TitleProps) {
+function BarTitle({ thread, name, heading, face: faceRoom = true }: TitleProps) {
   const renaming = useThreadRenaming(thread.thread_id);
   const coordinator = useCoordinatorChatName(thread);
   const subject = thread.subject ?? '(no subject)';
@@ -65,9 +66,16 @@ function BarTitle({ thread, name, heading }: TitleProps) {
   }, [text, open, toggles]);
   // A press into a pane beside the active one only makes that pane active (paneKeeper.tsx); a click after opens the title.
   const quiet = useRef(false);
+  // The thread's agent's face before the title (thread/TitleFace.tsx); a coordinator's chat draws its own.
+  // `face` false: a phone's bar, whose buttons keep their room.
+  const faceOf = coordinator || !faceRoom ? null : titleFaceAuthor(thread.messages);
+  const face = faceOf ? <TitleFace author={faceOf} /> : null;
+  const tface = face ? '' : undefined;
   if (renaming) {
     return (
-      <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-renaming="">
+      <>
+      {face}
+      <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-renaming="" data-tface={tface}>
         <ThreadNameField
           threadId={thread.thread_id}
           name={coordinator ?? (thread.thread_name?.trim() ? thread.thread_name : heading)}
@@ -76,6 +84,7 @@ function BarTitle({ thread, name, heading }: TitleProps) {
           }}
         />
       </h2>
+      </>
     );
   }
   const inner = (
@@ -100,7 +109,9 @@ function BarTitle({ thread, name, heading }: TitleProps) {
   // Said once: the h2's name, or the button's when cut (the heading then takes its name from the button).
   const label = name !== null ? `${name}: ${after ?? subject}` : undefined;
   return (
-    <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-header-name={name !== null ? '' : undefined} data-open={open ? '' : undefined} aria-label={toggles ? undefined : label}>
+    <>
+    {face}
+    <h2 ref={box} className="ib-phsubj ib-subject" dir="auto" tabIndex={-1} data-header-subject="" data-header-name={name !== null ? '' : undefined} data-open={open ? '' : undefined} aria-label={toggles ? undefined : label} data-tface={tface}>
       {/* Keyed: the tooltip's hover listens on the element it first mounted on, so the button gets a tooltip of its own. */}
       <Tip key={toggles ? 'button' : 'words'} content={tip} cut={name === null || after !== null}>
         {toggles ? (
@@ -126,5 +137,6 @@ function BarTitle({ thread, name, heading }: TitleProps) {
         )}
       </Tip>
     </h2>
+    </>
   );
 }

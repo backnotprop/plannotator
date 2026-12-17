@@ -97,6 +97,7 @@ import { isExcalidrawLanguage, isGraphvizLanguage, isMermaidLanguage, isNativeDi
 import { excalidrawDrawingsOn } from '../utils/excalidraw';
 import { isHtmlEmbedLanguage, isSvgFenceLanguage } from './html-embed/languages';
 import type { HtmlEmbedHost } from './html-embed/HtmlEmbedBlock';
+import { QuestionFences } from './blocks/QuestionFences';
 import { getIdentity } from '../utils/identity';
 import { type QuickLabel } from '../utils/quickLabels';
 import type { SelectionAction, SelectionActionContext } from '../utils/selectionActions';
@@ -2205,6 +2206,8 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
     <CommentDraftScopeContext.Provider value={commentDraftScope}>
     <RefUserLinksContext.Provider value={refUserLink ?? refRepo?.users !== false}>
     <FootnoteProvider index={footnotes}>
+    <QuestionFences htmlEmbeds={htmlEmbeds} nativeDiagramPoster={nativeDiagramPoster} nativeDiagramCompactCard={nativeDiagramCompactCard}
+      onOpenDiagramFile={onOpenDiagramFile} renderExpandedDiagramFile={renderExpandedDiagramFile}>
     <div
       className={`relative z-50 w-full${fillHeight ? ' flex flex-col print:block' : ''}`}
       data-viewer-fill-height={fillHeight ? '' : undefined}
@@ -2292,7 +2295,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
                 {documentActions}
               </StickyActionsLane>
             ) : (
-              <div data-print-hide data-sticky-actions className={`z-30 float-right flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
+              <div data-print-hide data-sticky-actions className={`relative z-30 float-right flex items-start gap-1 md:gap-2 rounded-lg p-1 md:p-2 transition-colors duration-150 ${gridEnabled ? '-mr-3 md:-mr-5 lg:-mr-7 xl:-mr-9' : '-mr-1 md:-mr-2'} mt-6 md:-mt-5 lg:-mt-7 xl:-mt-9`}>
                 {documentActions}
               </div>
             )}
@@ -2845,6 +2848,7 @@ export const Viewer = forwardRef<ViewerHandle, ViewerProps>(({
         document.body
       )}
     </div>
+    </QuestionFences>
     </FootnoteProvider>
     </RefUserLinksContext.Provider>
     </CommentDraftScopeContext.Provider>

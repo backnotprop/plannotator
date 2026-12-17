@@ -11,7 +11,8 @@
 import { useDiagramQuestionRoutes } from '../ask/DiagramThreadScope';
 import { diagramPartActions } from '../ask/diagramPartActions';
 import { useSideButton } from '../ask/sideButton';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { FileTools, useFileFocus } from '../coordinator/fileTools';
+import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { NativeDiagramFileReference } from '@plannotator/ui/components/diagram/nativeDiagramDrawing';
 import { Viewer, type ViewerHandle } from '@plannotator/ui/components/Viewer';
@@ -24,16 +25,16 @@ import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport'
 import type { Annotation } from '@plannotator/ui/types';
 import { inboxApi, InboxApiError } from '../api';
 import { referencedFileRawUrl, type ReferencedFileScope, type ReferencedFileView } from '../openInWire';
-import { attachmentBlocks, codeCommentAnnotation, inboxViewKind } from '../attachments';
+import { attachmentBlocks, CODE_HIGHLIGHT_MAX_CHARS, codeCommentAnnotation, inboxViewKind } from '../attachments';
+import { attachmentDrawReady } from '../threadDrawReady';
 import { referencedCommentQueue } from '../referencedComments';
 import { InboxFileSourceProvider, useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { Icon } from '../icons';
-import { FileName } from './FileName';
+import { ReferenceHead } from './ReferenceHead';
 import { CopyFileButton } from './CopyFileButton';
 import { ImageAttachmentView } from './ImageAttachmentView';
 import { SkillFilePane } from './SkillFilePane';
-import { VideoAttachmentView } from './VideoAttachmentView';
-import { Tip } from './Tip';
+import { VideoAttachmentView, type VideoAttachmentViewHandle } from './VideoAttachmentView';
 import type { FileRef } from '../fileRefs';
 import { fileNotFoundSentence, fileNotFoundShort, fileNotFoundWords } from '../fileMissingWords';
 
@@ -124,27 +125,32 @@ function ReferencedFile({
   onAttached: (attachmentId: string, focus: string | null) => void | Promise<void>;
 }) {
   const source = useInboxFileSource();
-  const [view, setView] = useState<ReferencedFileView | null>(null);
+  const [loaded, setLoaded] = useState<{ key: string; view: ReferencedFileView } | null>(null);
   /** The view could not be read (a network or server error): its words, never a claim about where the file is. */
   const [failed, setFailed] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const scope = useMemo<ReferencedFileScope>(() => ({ thread: threadId, message: fileRef.messageId, ...(fileRef.from ? { from: fileRef.from } : {}) }), [threadId, fileRef.messageId, fileRef.from]);
-  const key = `${fileRef.messageId}\u0000${fileRef.from ?? ""}\u0000${fileRef.path}`;
+  const key = `${threadId}\u0000${fileRef.messageId}\u0000${fileRef.from ?? ""}\u0000${fileRef.path}`;
+  const view = loaded?.key === key ? loaded.view : null;
   const attachedRef = useRef(onAttached);
   attachedRef.current = onAttached;
   useEffect(() => {
     let live = true;
-    setView(null);
+    setLoaded(null);
     setFailed(null);
     setError(null);
     inboxApi
       .referencedFile(scope, fileRef.path)
       .then(async (answer) => {
-        if (answer.found && answer.contents !== undefined && CODE_KINDS.has(drawnKind(answer, fileRef.line))) await codeFileReady();
+        // Drawn highlighted from its first frame, as an attachment is: a plain draw swapped for the highlighted one puts
+        // WebKit's scroll back at the top (WebKit bug 308027), losing the line it opened at.
+        if (answer.found && answer.contents !== undefined && CODE_KINDS.has(drawnKind(answer, fileRef.line))) {
+          await Promise.all([codeFileReady(), attachmentDrawReady('code', answer.name, { text: answer.contents }, answer.contents.length <= CODE_HIGHLIGHT_MAX_CHARS)]);
+        }
         if (!live) return;
         // The message carries this file already: it opens as that attachment, comments and all.
         if (!inspect && answer.found && answer.attachment_id) void attachedRef.current(answer.attachment_id, null);
-        else setView(answer);
+        else setLoaded({ key, view: answer });
       })
       .catch((cause) => live && setFailed(cause instanceof InboxApiError ? cause.message : 'The file could not be opened.'));
     return () => {
@@ -155,12 +161,17 @@ function ReferencedFile({
   }, [threadId, key, inspect]);
 
   const sectionRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    sectionRef.current?.focus({ preventScroll: true });
-  }, [key]);
+  const videoRef = useRef<VideoAttachmentViewHandle>(null);
+  useFileFocus(sectionRef, fileRef.path, key);
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || event.defaultPrevented) return;
+      // A film in comment mode goes back to playing first (an empty comment box has the key too).
+      if (videoRef.current?.leavesComment(event.target instanceof Element ? event.target : null)) {
+        event.preventDefault();
+        videoRef.current.leaveComment();
+        return;
+      }
       if (!sectionRef.current?.contains(document.activeElement) && document.activeElement !== document.body) return;
       event.preventDefault();
       onClose();
@@ -198,6 +209,7 @@ function ReferencedFile({
   const save = useCallback((annotation: Annotation | object): Promise<boolean> => comments.add(annotation), [comments]);
 
   const name = view?.name ?? fileRef.path.split('/').pop() ?? fileRef.path;
+  const tools = useContext(FileTools);
   const found = view?.found ? view : null;
   // A PR's version is shown: a comment attaches this computer's file, so it is taken only where that is the same text.
   const writes = !inspect && source.writes && !(found?.pull && !found.local_matches);
@@ -229,34 +241,13 @@ function ReferencedFile({
       ref={sectionRef}
       tabIndex={-1}
       className={`ib-view ib-nopanel ib-refview${full ? ' ib-full' : ''}${phone ? ' ib-phone' : ''}`}
+      data-tab-file={!inspect && tools !== undefined ? '' : undefined}
       aria-label={name}
       data-referenced-file={fileRef.path}
     >
-      <div className="ib-vhead">
-        {inspect && <button type="button" className="ib-vlink" onClick={onClose}>Back to diagram</button>}
-        {full && (
-          <Tip content="Back to the thread">
-            <button type="button" className="ib-iconbtn" onClick={onClose} aria-label="Back to the thread" data-ref-back="">
-              <Icon name="chevL" />
-            </button>
-          </Tip>
-        )}
-        <span className="ib-fn" data-header-name="">
-          <FileName name={name} />
-        </span>
-        <span className="ib-from" data-header-from="">
-          {found?.pull ? `${found.pull.label}${linesLabel(fileRef)}` : `${fileRef.path}${linesLabel(fileRef)}`}
-        </span>
-        <span className="ib-sp" />
+      <ReferenceHead slot={inspect ? undefined : tools} name={name} from={`${found?.pull?.label ?? fileRef.path}${linesLabel(fileRef)}`} full={full} inspect={inspect} close={onClose}>
         {htmlComments && <HtmlSurfaceControls armed={armed} onToggleArmed={() => setArmed((v) => !v)} />}
-        {!full && !inspect && (
-          <Tip content="Close">
-            <button type="button" className="ib-iconbtn" onClick={onClose} aria-label={`Close ${name}`}>
-              <Icon name="x" />
-            </button>
-          </Tip>
-        )}
-      </div>
+      </ReferenceHead>
       <div />
       <div className="ib-vbody">
         <div className={`ib-docarea${kind === 'html' ? ' ib-html' : ''}`}>
@@ -368,7 +359,7 @@ function ReferencedFile({
               {kind === 'image' ? (
                 <ImageAttachmentView key={key} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} readOnly={!writes} onSave={save} onError={setError} />
               ) : (
-                <VideoAttachmentView key={key} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} onSelect={noop} readOnly={!writes} onSave={save} onError={setError} phone={phone} />
+                <VideoAttachmentView key={key} ref={videoRef} attachment={media} version="current" annotations={NO_ANNOTATIONS} selectedId={null} onSelect={noop} readOnly={!writes} onSave={save} onError={setError} phone={phone} />
               )}
             </InboxFileSourceProvider>
           )}

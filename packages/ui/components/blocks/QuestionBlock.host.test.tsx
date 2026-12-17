@@ -12,13 +12,13 @@
  * DOM-gated (DOM_TESTS=1).
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { indexQuestionBlocks, type IndexedQuestion, type QuestionAnswer } from '@plannotator/core/question-block';
 import { parseMarkdownToBlocks } from '../../utils/parser';
 import { BlockRenderer } from '../BlockRenderer';
-import { QuestionOtherToolsProvider } from '../QuestionOtherTools';
+import { QuestionOtherToolsProvider, type QuestionFieldToolsProps } from '../QuestionOtherTools';
 
 const hasDom = typeof document !== 'undefined';
 
@@ -140,19 +140,55 @@ async function click(el: Element) {
   });
 }
 
-test.skipIf(!hasDom)('only an opted-in, editable Other field gets host tools', async () => {
-  const Tool = () => <button data-test-other-tool>Dictate</button>;
+const setValue = (el: HTMLTextAreaElement, value: string) =>
+  act(async () => {
+    Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value')!.set!.call(el, value);
+    el.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+test.skipIf(!hasDom)('every field an answer is typed in gets the host tools, when the host gives them and the card is editable', async () => {
+  // The person, 2026-12-16: the note and the free text never had the mic.
+  const Tool = ({ textareaRef }: QuestionFieldToolsProps) => <button type="button" data-test-tool="" onClick={() => textareaRef.current!.setAttribute('data-test-reached', '')} />;
+  const text = parseMarkdownToBlocks(':::question-text\nWhat should it say?\n:::');
+  const free = (readOnly: boolean) => <BlockRenderer block={text[0]!} question={indexQuestionBlocks(text)[0]} questionTotal={1} onSaveQuestionAnswer={readOnly ? undefined : () => {}} />;
   const view = (readOnly: boolean) => (
     <QuestionOtherToolsProvider value={Tool}>
       <Harness readOnly={readOnly} save={() => {}} />
+      {free(readOnly)}
     </QuestionOtherToolsProvider>
   );
-  const el = await mount(<Harness save={() => {}} />);
-  expect(el.querySelector('[data-test-other-tool]')).toBeNull();
+  const el = await mount(<><Harness save={() => {}} />{free(false)}</>);
+  expect(el.querySelector('[data-test-tool]')).toBeNull();
   await act(async () => root!.render(view(false)));
-  expect(el.querySelector('[data-test-other-tool]')).not.toBeNull();
+  for (const card of cards(el)) await click(button(card, 'Add note')!);
+  const fields = [...el.querySelectorAll('textarea')];
+  expect(fields).toHaveLength(8);
+  for (const field of fields) {
+    await click(field.nextElementSibling!);
+    expect(field.hasAttribute('data-test-reached')).toBe(true);
+  }
   await act(async () => root!.render(view(true)));
-  expect(el.querySelector('[data-test-other-tool]')).toBeNull();
+  expect(el.querySelector('[data-test-tool]')).toBeNull();
+});
+
+test.skipIf(!hasDom)('a card’s own Save waits while words are on their way into its note', async () => {
+  const busy: Array<(on: boolean) => void> = [];
+  const Tool = ({ textareaRef, onBusyChange }: QuestionFieldToolsProps) => {
+    useEffect(() => {
+      if (textareaRef.current?.getAttribute('data-question-other') === null) busy.push(onBusyChange!);
+    }, [textareaRef, onBusyChange]);
+    return null;
+  };
+  const el = await mount(<QuestionOtherToolsProvider value={Tool}><Harness save={() => {}} /></QuestionOtherToolsProvider>);
+  const card = cards(el)[0]!;
+  await click(button(card, 'Add note')!);
+  await setValue([...card.querySelectorAll('textarea')].at(-1)!, 'Ask');
+  const save = () => button(cards(el)[0]!, 'Save answer')!;
+  expect(save().disabled).toBe(false);
+  await act(async () => busy.at(-1)!(true));
+  expect(save().disabled).toBe(true);
+  await act(async () => busy.at(-1)!(false));
+  expect(save().disabled).toBe(false);
 });
 
 describe('QuestionBlock decision lines', () => {

@@ -142,9 +142,9 @@ const click = async (el: HTMLElement) => {
   await act(async () => el.click());
   await settle();
 };
-/** Full screen and a phone keep the column closed until the comment button opens it. */
+/** All layouts keep the column closed until the comment button opens it. */
 const openColumn = async () => {
-  const comments = host!.querySelector<HTMLButtonElement>('[data-full-view-comments]');
+  const comments = host!.querySelector<HTMLButtonElement>('[data-full-view-comments], [data-annotations-sheet]');
   if (comments?.getAttribute('aria-expanded') === 'false') await click(comments);
 };
 
@@ -169,7 +169,7 @@ describe('the comments button', () => {
     expect(button().getAttribute('aria-label')).toBe('Comments, 0');
   });
 
-  test.skipIf(!hasDom)('phone: a muted "3" with no current comments, otherwise today\'s number alone', async () => {
+  test.skipIf(!hasDom)('phone: a muted "3" with no current comments, otherwise the combined count with a spoken breakdown', async () => {
     const three = [EARLIER, { ...EARLIER, id: 'b' }, { ...EARLIER, id: 'c' }];
     await render(<Pane phone earlier={three} />);
     expect(reads()).toBe('3');
@@ -178,7 +178,8 @@ describe('the comments button', () => {
     host?.remove();
 
     await render(<Pane phone records={[draft('d1'), draft('d2')]} earlier={three} />);
-    expect(reads()).toBe('2');
+    expect(reads()).toBe('5');
+    expect(button().getAttribute('aria-label')).toBe('Comments, 2, 3 earlier');
     expect(muted(button())).toEqual([]);
   });
 });
@@ -329,6 +330,7 @@ test.skipIf(!hasDom)('the list opening on its own moves nothing; only a press on
   };
   try {
     await render(<Pane full={false} />);
+    await openColumn();
     expect(scrolled.filter(Boolean)).toEqual([]);
     await click(row());
     await click(row());

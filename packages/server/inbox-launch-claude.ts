@@ -31,6 +31,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync, chmodSync, closeSync, existsSync, lstatSync, mkdirSync, openSync, readSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { basename, dirname, join, resolve, sep } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 import { inboxLaunchFullPermissions } from "@plannotator/core/inbox-permission";
 import { CLAUDE_CODE_MOD_MIN_VERSION, claudeCodeTooOldForMod, type InboxLaunchRecord } from "@plannotator/core/inbox-types";
 import { getDefaultPlannotatorDataDir } from "@plannotator/shared/data-dir";
@@ -122,7 +123,7 @@ export function claudeAuthState(result: AgentRunResult): "signed_in" | "signed_o
 
 /** The short id and name `claude --bg` printed, or null. */
 export function parseBackgrounded(stdout: string): { short: string; name: string } | null {
-  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stdout);
+  const match = /backgrounded · ([0-9a-f]{8}) · ([^\n]*?)(?: \(idle[^\n]*\))?\s*$/m.exec(stripVTControlCharacters(stdout));
   return match ? { short: match[1]!, name: match[2]!.trim() } : null;
 }
 
@@ -142,6 +143,8 @@ export function versionAtLeast(version: string, min: string): boolean {
 export interface ClaudeAgent {
   id: string;
   sessionId: string;
+  /** Its process, listed only while that is alive (as `status` is). */
+  pid: number | null;
   status: string | null;
   state: string | null;
   waitingFor: string | null;
@@ -161,7 +164,7 @@ export function parseAgentsJson(stdout: string): ClaudeAgent[] | null {
     const e = entry as Record<string, unknown>;
     const sessionId = text(e.sessionId);
     if (!sessionId) return [];
-    return [{ id: text(e.id) ?? sessionId.slice(0, 8), sessionId, status: text(e.status), state: text(e.state), waitingFor: text(e.waitingFor) }];
+    return [{ id: text(e.id) ?? sessionId.slice(0, 8), sessionId, pid: typeof e.pid === "number" && e.pid > 0 ? e.pid : null, status: text(e.status), state: text(e.state), waitingFor: text(e.waitingFor) }];
   });
 }
 
@@ -171,6 +174,19 @@ export function agentByShort(agents: readonly ClaudeAgent[], short: string): Cla
   if (exact.length === 1) return exact[0]!;
   const prefixed = agents.filter((agent) => agent.sessionId.startsWith(short));
   return prefixed.length === 1 ? prefixed[0]! : null;
+}
+
+/** A live process's `status`, and the `state`s of a session in the middle of something ("running" is an earlier CLI's word). */
+const LIVE_STATUS = new Set(["busy", "waiting", "idle"]);
+const LIVE_STATE = new Set(["working", "blocked", "running"]);
+/**
+ * Whether `short` names exactly the session `sessionId`, and its process runs now. Only what the list says outright
+ * counts: an entry without its process, its status or a known state, or a second one the short id could mean, is a no.
+ */
+export function claudeRunsNow(agents: readonly ClaudeAgent[], short: string, sessionId: string): boolean {
+  const named = agents.filter((agent) => agent.id === short || agent.sessionId === sessionId || agent.sessionId.startsWith(short));
+  const [agent] = named;
+  return named.length === 1 && agent!.id === short && agent!.sessionId === sessionId && agent!.pid !== null && LIVE_STATUS.has(agent!.status ?? "") && LIVE_STATE.has(agent!.state ?? "");
 }
 
 export type ClaudeStartFailure = { code: "untrusted" | "failed"; text: string };
@@ -318,6 +334,12 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
 }
 
 /**
+ * Claude Code's own words for a limit of the person's plan (code.claude.com/docs/en/errors.md). Its `rate_limit` alone
+ * does not say so: a server slowdown has it too, and a spend limit or fast mode's has no reset to use.
+ */
+const CLAUDE_PLAN_LIMIT = /^You['’]ve (?:hit|reached) your (?:(?:session|weekly|usage|opus|sonnet|haiku|fable)[\w .]* )?limit\b/i;
+
+/**
  * How the last turn in a transcript's end ended: the error Claude Code wrote down for it, or null (it ended well,
  * a new prompt came after, or the end holds no turn). Claude Code (2.1.322) writes a turn the API refused as an
  * assistant entry with `isApiErrorMessage: true`, its words in the text, and `error` one of authentication_failed,
@@ -326,7 +348,22 @@ export function claudeTranscriptPath(configDir: string, folder: string, session:
  * and any kind it adds later, is quoted the same way. A line cut short (the read's first, or one still being
  * written) is not read.
  */
-export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
+/** Only the Inbox header of this turn can identify the delivery. A tool result or quoted older prompt cannot. */
+function limitPrompt(lines: string[], end: number): string | null | undefined {
+  for (let i = end - 1; i >= 0; --i) {
+    try {
+      const entry = JSON.parse(lines[i]!);
+      if (entry?.type !== "user" || entry.isSidechain || entry.isMeta) continue;
+      const body = entry.message?.content;
+      if (Array.isArray(body) && body.some(part => part?.type === "tool_result")) continue;
+      const first = typeof body === "string" ? body : Array.isArray(body) ? body.find(part => part?.type === "text")?.text : null;
+      return typeof first === "string" ? /^Plannotator Inbox: [^\n]*\((msg_[0-9A-HJKMNP-TV-Z]{26})\)\.?\s*$/.exec(first.split("\n", 1)[0]!)?.[1] ?? null : null;
+    } catch { /* incomplete transcript line */ }
+  }
+  return undefined;
+}
+
+export function claudeTurnErrorOf(tail: string, cut = false): LaunchTurnError | null {
   const lines = tail.split("\n");
   for (let i = lines.length - 1; i >= 0; i--) {
     const line = lines[i]!.trim();
@@ -357,7 +394,9 @@ export function claudeTurnErrorOf(tail: string): LaunchTurnError | null {
         ? content
         : "";
     const at = typeof entry.timestamp === "string" ? Date.parse(entry.timestamp) : Number.NaN;
-    return { key, text, at: Number.isFinite(at) ? at : Date.now() };
+    const limit = CLAUDE_PLAN_LIMIT.test(text);
+    const item = limit ? limitPrompt(lines, i) : null;
+    return { key, text, at: Number.isFinite(at) ? at : Date.now(), ...(limit ? { limit: true } : {}), ...(item ? { item } : limit && cut && item === undefined ? { promptOutsideTail: true } : {}) };
   }
   return null;
 }
@@ -409,7 +448,7 @@ function claudeTranscriptTail(path: string): { mtime: number; turnError: LaunchT
     // A read that starts inside a line drops that line (it is not whole); a whole file starts at its first.
     let text = buffer.subarray(0, read).toString("utf8");
     if (stat.size > length) text = text.slice(text.indexOf("\n") + 1);
-    const result = { size: stat.size, mtime: stat.mtimeMs, turnError: claudeTurnErrorOf(text), callOpen: claudeCallOpenOf(text, stat.size > length) };
+    const result = { size: stat.size, mtime: stat.mtimeMs, turnError: claudeTurnErrorOf(text, stat.size > length), callOpen: claudeCallOpenOf(text, stat.size > length) };
     transcriptTails.set(path, result);
     return result;
   } catch {
@@ -734,6 +773,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     const settings = person ? mergeClaudeLaunchSettings(person, ours) : ours;
     writeFileSync(path, `${JSON.stringify(settings, null, 2)}\n`, { mode: 0o600 });
     chmodSync(path, 0o600);
+    recordSkipRmPrompts(launch, login);
     return path;
   };
 
@@ -758,6 +798,12 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       ctx.log(`Inbox launch ${launch.id}: its folders were not brought up to date: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
+
+  /**
+   * The person's skip-rm-prompts switch as their login shell has it at this start or restart, on the Inbox's record of
+   * the launch (`skip_rm_prompts`), before the session runs. Never in the settings file: the session can write that.
+   */
+  const recordSkipRmPrompts = (launch: InboxLaunchRecord, login: LaunchEnv): void => ctx.skipRmPrompts?.(launch.id, shellSkipsPermissions(login));
 
   let version: string | null = null;
   const choiceLists = launchChoiceCache(async () => {
@@ -854,6 +900,7 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
 
     /** Claude Code trusts the folder (or one above it), so every scratch folder in it starts without a trust prompt. */
     trusts: cli.trusts,
+    keepsTrust: true,
 
     /**
      * Compose's Trust and start and the run line's Trust folder. Home: Claude never saves trust there. The
@@ -967,6 +1014,12 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
       };
     },
 
+    /** Read anew each time: `claude attach <id>` starts an ended session again, so an old answer is no proof. */
+    async runsNow(ref: string, session: string) {
+      const agents = await cli.agents();
+      return !!agents && claudeRunsNow(agents, ref, session);
+    },
+
     /** The mod's bridge poll. */
     live: (session: string) => ctx.bridge.runStateOf(session),
 
@@ -1002,7 +1055,9 @@ export function createClaudeLaunchHost(ctx: LaunchHostContext) {
     /** `claude respawn <short>`: a pending reply is delivered once it connects. Claude checks trust here too. */
     async resume(launch: InboxLaunchRecord) {
       refreshAlsoFolders(launch);
-      const result = await cli.respawn(launch.session_ref!, loginEnvironment(await ctx.loginEnv()));
+      const login = await ctx.loginEnv();
+      recordSkipRmPrompts(launch, login);
+      const result = await cli.respawn(launch.session_ref!, loginEnvironment(login));
       return { ...resultOf(result), failure: result.exitCode === 0 ? null : startFailureOf(result, ctx.displayFolder(trustFolderOf(launch))) };
     },
     stop: async (ref: string) => resultOf(await cli.stop(ref)),

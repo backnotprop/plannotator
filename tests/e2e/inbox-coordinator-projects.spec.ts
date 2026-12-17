@@ -5,7 +5,8 @@
  *
  * Guards the whole way through: projects ticked and a folder added in New coordinator reach Claude Code's own settings
  * file as folders it may open, the coordinator looks after exactly those, and a tick on its setup page is saved and
- * reaches the next start.
+ * reaches the next start. And with a second computer linked: its projects are ticked in the same menu, in New
+ * coordinator and on the setup page, from either computer's window.
  *
  * Pictures: COORDINATOR_PROJECTS_SHOTS_DIR (default .local/proof/coordinator-projects). Build the binary first.
  */
@@ -163,6 +164,121 @@ test('ticked projects and an added folder reach the agent, and the setup page ch
     expect(errors).toEqual([]);
   } finally {
     fake.stopAll();
+    await context.close();
+  }
+});
+
+/** One of two computers: its own HOME, data, fake `claude` and projects, its Inbox running. */
+async function computer(name: string, projects: string[]) {
+  const root = inboxScratch(`plannotator-coordinator-projects-${name.toLowerCase()}-`);
+  const [bin, dataDir, home] = [join(root, 'bin'), join(root, 'data'), join(root, 'home')];
+  const configDir = refuseRealClaudeConfig(join(root, 'claude-config'), 'inbox-coordinator-projects.spec');
+  for (const dir of [bin, dataDir, home, configDir]) mkdirSync(dir, { recursive: true });
+  writeFileSync(join(configDir, 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
+  writeFileSync(join(configDir, '.claude.json'), '{}');
+  writeFileSync(join(bin, 'tailscale'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+  const fake = installFakeClaude({ bin, state: join(root, 'fake-claude'), config: { workMs: 300 } });
+  markTourDecided(dataDir);
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true }, inboxLaunch: { enabled: true, fullPermissions: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  const env = {
+    PATH: `${bin}:/usr/bin:/bin`, HOME: realpathSync(home), SHELL: fake.shell, CLAUDE_CONFIG_DIR: configDir, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_MACHINE_NAME: name,
+    PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0',
+    PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_FEEDBACK_URL: 'http://127.0.0.1:9/feedback',
+  };
+  const cli = (...args: string[]) => {
+    const run = spawnSync(binary, ['inbox', ...args], { env, encoding: 'utf8', timeout: 60_000 });
+    expect(run.status, run.stderr).toBe(0);
+    return run.stdout.trim();
+  };
+  const url = cli('--background');
+  rememberInboxOf(dataDir);
+  const base = `http://127.0.0.1:${(JSON.parse(readFileSync(join(dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
+  for (const project of projects) {
+    const at = join(env.HOME, 'code', project);
+    mkdirSync(at, { recursive: true });
+    spawnSync('/usr/bin/git', ['init', '-q'], { cwd: at, env: { PATH: '/usr/bin:/bin', HOME: home } });
+    const response = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
+      body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { body: `${project} is ready.`, project_path: at, agent_session: `ses-${project}`, agent_host: 'claude-code', subject: `${project} is ready` } } }),
+    });
+    expect(response.ok, await response.text()).toBe(true);
+  }
+  return { fake, cli, url, base, dataDir };
+}
+
+test("a linked computer's projects are ticked in the same menu, from either computer's window", async ({ browser }) => {
+  test.setTimeout(150_000);
+  mkdirSync(shots, { recursive: true });
+  const macbook = await computer('MacBook', ['harbor', 'website']);
+  const studio = await computer('Studio', ['ledger', 'quill-docs']);
+  const context = await browser.newContext({ viewport: { width: 1180, height: 800 }, deviceScaleFactor: 2, colorScheme: 'light' });
+  const errors: string[] = [];
+  context.on('weberror', (error) => errors.push(error.error().message));
+  try {
+    studio.cli('link', macbook.cli('link', '--offer'), '--address', macbook.base, '--back', studio.base);
+    const page = await context.newPage();
+    await page.goto(macbook.url);
+    await page.locator('[data-coordinator-new]').first().click();
+    const d = page.locator('dialog[data-compose]');
+    await d.getByRole('textbox', { name: 'Message' }).fill('Look after the 2.4 release across our repos.');
+    await d.getByRole('textbox', { name: 'Thread name' }).fill('Release desk');
+    await d.locator('[data-compose-folder]').click();
+    const there = d.locator('[data-compose-folder-option]').filter({ hasText: 'ledger' });
+    await expect(there).toHaveAttribute('aria-selected', 'false', { timeout: 30_000 });
+    await d.locator('[data-compose-folder-all]').click();
+    await there.click();
+    await expect(there).toHaveAttribute('aria-selected', 'true');
+    await page.screenshot({ path: join(shots, '7-linked-new-coordinator.png') });
+    await page.keyboard.press('Escape');
+    await d.locator('[data-compose-send]').click();
+    await expect(d).toHaveCount(0);
+
+    type Saved = { settings?: { looks_after: 'all' | string[]; linked?: { name: string; computer: string }[] } };
+    const saved = () => {
+      const file = join(macbook.dataDir, 'inbox', 'coordinators.json');
+      const settings = existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as { coordinators: Saved[] }).coordinators[0]?.settings : undefined;
+      return settings && [settings.looks_after === 'all' ? 'all' : settings.looks_after.length, (settings.linked ?? []).map((one) => `${one.name} on ${one.computer}`)];
+    };
+    await expect.poll(saved, { timeout: 30_000 }).toEqual([1, ['ledger on Studio']]);
+
+    // Its setup page here, then the same page in Studio's window: the coordinator's own computer first in both.
+    const setup = async (on: typeof page) => {
+      await on.locator('section.ib-pane [data-thread-more]').first().click();
+      await on.locator('[data-coordinator-item="page"]').click();
+      await on.locator('[data-co-projects]').click();
+      const ticks = on.locator('.ib-co-ticks');
+      await expect(ticks.locator('[data-compose-folder-option]')).toHaveCount(4, { timeout: 30_000 });
+      // The coordinator's own computer's two come first, whichever window this is.
+      expect((await ticks.locator('[data-compose-folder-option]').allTextContents()).map((text) => /harbor|website/.test(text))).toEqual([true, true, false, false]);
+      return (name: string) => ticks.locator('[data-compose-folder-option]').filter({ hasText: name });
+    };
+    const here = await setup(page);
+    await expect(here('ledger')).toHaveAttribute('aria-selected', 'true');
+    await here('quill-docs').click();
+    await expect.poll(saved).toEqual([1, ['ledger on Studio', 'quill-docs on Studio']]);
+    await expect(here('quill-docs')).toHaveAttribute('aria-selected', 'true');
+    // The computers' names line up.
+    const names = await page.locator('.ib-co-ticks [data-compose-folder-group] b').evaluateAll((all) => all.map((el) => el.getBoundingClientRect().left));
+    expect(names).toEqual([names[0], names[0]]);
+    await page.mouse.move(1, 1);
+    for (const scheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme: scheme });
+      await page.waitForTimeout(300);
+      await page.screenshot({ path: join(shots, `8-linked-setup-${scheme}.png`) });
+    }
+
+    const far = await context.newPage();
+    await far.goto(studio.url);
+    await far.locator('[data-coordinator-nav]').first().click({ timeout: 30_000 });
+    const fromStudio = await setup(far);
+    await fromStudio('ledger').click();
+    await expect.poll(saved).toEqual([1, ['quill-docs on Studio']]);
+    await far.screenshot({ path: join(shots, '9-linked-setup-from-studio.png') });
+    expect(errors).toEqual([]);
+  } finally {
+    macbook.fake.stopAll();
+    studio.fake.stopAll();
     await context.close();
   }
 });
