@@ -219,6 +219,7 @@ export function ActionCommandRun({
           state={state}
           agent={agent}
           card={card}
+          told={false}
           onSaveAndRun={() => {
             mainRef.current?.focus();
             void start();
