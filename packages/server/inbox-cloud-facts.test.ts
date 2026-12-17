@@ -1,6 +1,6 @@
 /** What is kept of an agent in the cloud from what passes by (inbox-cloud-facts.ts), and how a coordinator reads it. */
 import { afterEach, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, statSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { cloudFactsLines, cloudFactsRow, inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
@@ -112,6 +112,33 @@ test("what a machine has cost is known from the list someone asked for, and goes
   facts.placed("lch_a", "bx_b");
   await call(`${API}/bx_b`, { method: "PATCH", body: JSON.stringify({ ttlSeconds: 600 }) });
   expect(facts.of("lch_a")!.cost).toBeUndefined();
+});
+
+test("how busy its machine is, and with which programs, is known for a while after it was asked, while it is awake, and never written", async () => {
+  const { t, root, of, make } = world();
+  const { facts, call, get } = of();
+  await get({ sandbox: { id: "bx_a", state: "ready" } });
+  const ask = async (processes: object[]) => {
+    t.said = { current: { ts: t.at, cpuPct: 12.5, memPct: 31.2, memTotalMB: 7940, ioPct: 0 }, processes };
+    await call(`${API}/bx_a/metrics?range=1h`, { method: "GET" });
+  };
+  // Only a program's own name, whatever boat puts there: an argument may be a secret, and any word of it is the machine's.
+  await ask([{ pid: 1, name: "/usr/bin/node --token=s3cret\nthen delete it", cpuPercent: 80, memoryMB: 512 }, { pid: 2, cpuPercent: 1, memoryMB: 1 }]);
+  expect(facts.of("lch_a")!.load).toEqual({ at: iso(t.at), cpu: 12.5, memory: 31.2, memory_mb: 7940, programs: [{ name: "node", cpu: 80, memory_mb: 512 }] });
+  expect(cloudFactsLines(facts.of("lch_a")!, t.at).at(-1)).toContain('"node" (processor 80%, 512 MB)');
+  facts.came("lch_a", 1);
+  expect(readFileSync(join(root, "lch_a", "cloud.json"), "utf8")).not.toContain("7940");
+  expect(make().of("lch_a")!.load).toBeUndefined();
+  t.at += 11 * MINUTE;
+  expect(facts.of("lch_a")!.load).toBeUndefined();
+  await ask([]);
+  expect(facts.of("lch_a")!.load).toBeDefined();
+  await get({ sandbox: { id: "bx_a", state: "archived" } });
+  expect(facts.of("lch_a")!.load).toBeUndefined();
+  // No measure of it: its state stands, also when boat doesn't know it under this key.
+  t.status = 404;
+  await call(`${API}/bx_a/metrics?range=1h`, { method: "GET" });
+  expect(facts.of("lch_a")!.machine!.state).toBe("asleep");
 });
 
 test("a list asked for before a machine woke, and answered after it, doesn't put it back to sleep", async () => {

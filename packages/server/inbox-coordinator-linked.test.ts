@@ -195,6 +195,31 @@ describe("a command's pass, by the clock of the computer it runs on", () => {
   });
 });
 
+test("several commands about agents of one computer at once: each one's machine is asked how busy it is, also when a read is out already", async () => {
+  const asks: Json[] = [];
+  const threads = ["msg_a", "msg_b", "msg_c"];
+  const readings = createLinkedReadings({
+    now: () => Date.now(),
+    on: () => true,
+    coordinators: { list: () => [{ id: "coo_x", managed: threads.map((thread_id) => ({ thread_id, machine: "inb_b" })) }] },
+    machines: () => ["inb_b"],
+    rowsOf: () => null,
+    changed: () => {},
+    takeOn: () => {},
+    ask: async (_machine: string, body: Json) => (asks.push(body), await Bun.sleep(20), { threads: {}, as_of: Date.now() }),
+  } as unknown as LinkedReadingsDeps);
+  const about = () => asks.splice(0).map((body) => [body.look, body.about]);
+  const all = () => threads.map((id) => readings.refresh("coo_x", true, id));
+  await Promise.all(all());
+  expect(about()).toEqual([[true, threads]]);
+  const before = readings.refresh("coo_x");
+  await Bun.sleep(5);
+  await Promise.all([before, ...all()]);
+  expect(about()).toEqual([[undefined, undefined], [true, threads]]);
+  await readings.refresh("coo_x");
+  expect(about()).toEqual([[undefined, undefined]]);
+});
+
 describe("a start whose answer was lost", () => {
   test("is taken on once that computer answers, once only, and never one the coordinator released", async () => {
     const state = { at: 0, away: true, asks: [] as Json[] };

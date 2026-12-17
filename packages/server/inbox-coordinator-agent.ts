@@ -79,7 +79,7 @@ export interface CoordinatorAgentDeps {
   /** The names a thread shows its agents under: its own, and the others `tell --to` takes. Absent: not said. */
   agentNames?: Pick<InboxThreadAgents, "nameOf" | "others">;
   /** Read again the threads a coordinator holds on linked computers (inbox-coordinator-linked.ts); one that is away keeps its last reading. `look`: they look at their cloud machines too. */
-  linked?: (coordinatorId: string, look: boolean) => Promise<void>;
+  linked?: (coordinatorId: string, look: boolean, about?: string) => Promise<void>;
   /** The linked computer a held thread is on, and whether it is away now: then what is shown is how it last was. */
   computerOf?: (entry: InboxCoordinatorThread) => { name: string; away: boolean } | null;
   /** A thread on this computer with its messages' seq (`store.windowThread`), or null. */
@@ -128,7 +128,7 @@ export interface CoordinatorAgentDeps {
   /** Reads usage again where the last reading is 15 minutes old (inbox-usage-refresh.ts), before `usage` below. It never rejects. */
   refreshUsage?: () => Promise<void>;
   /** As `LinkedDoorDeps.cloudLook`, for this computer's threads. */
-  cloudLook?: (threadIds: readonly string[]) => Promise<void>;
+  cloudLook?: (threadIds: readonly string[], about?: readonly string[]) => Promise<void>;
   /** What is known of a session in the cloud (`InboxCloudFacts`); null: nothing. */
   cloudOf?: (session: string) => InboxCloudFacts | null;
   /** The usage readers' kept answers (the Accounts page's reads). It starts no read. Absent: none was read. */
@@ -584,6 +584,8 @@ const LINKED_READS: ReadonlySet<string> = new Set(["list", "show", "person", "ag
 const LINKED_READ_WAIT_MS = 4_000;
 /** The commands that say how an agent's cloud machine is. */
 const CLOUD_LOOKS: ReadonlySet<string> = new Set(["list", "show", "agent"]);
+/** The one agent it asks about, whose machine is asked how busy it is too: a call for that machine alone. */
+const aboutOne = (ask: Ask): string | undefined => (ask.verb === "agent" ? ask.thread : undefined);
 /** How long `coordinators` waits for a linked computer's own counts: past it, what its record last said. */
 const FAR_OVERVIEW_WAIT_MS = 6_000;
 /** How the commands' own words name one of them. */
@@ -895,7 +897,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const others = (deps.agentNames?.others(entry.thread_id, ask.session) ?? []).filter((one) => one.session !== held.owner?.session).map((one) => one.name);
       if (ask.verb === "agent") {
         const json = { ...agentOf(one, place), name, others, you_run_in, ...away };
-        return { text: `${json.thread} · ${name ? `${name} · ` : ""}${json.host ?? "agent not known"} · ${runsWords(json)} · session ${json.session ?? "not known"} · ${json.doing ?? "not known"}${json.blocked_on ? ` on ${json.blocked_on}` : ""}${awayText}`, json };
+        const line = `${json.thread} · ${name ? `${name} · ` : ""}${json.host ?? "agent not known"} · ${runsWords(json)} · session ${json.session ?? "not known"} · ${json.doing ?? "not known"}${json.blocked_on ? ` on ${json.blocked_on}` : ""}`;
+        return { text: `${[line, ...cloudText(json.cloud, t)].join("\n")}${awayText}`, json };
       }
       if (ask.verb === "person") {
         const json = { ...personOf(one, chat, t), ...placeOf(entry), passed_up: passedUpOf(one) };
@@ -1073,9 +1076,10 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   });
   const follow = deps.items && deps.where && coordinatorFollow({ items: deps.items, where: deps.where, now });
 
-  /** Reads its threads on linked computers again, for at most `LINKED_READ_WAIT_MS`. `thread`: the one it looks at, which it may only follow. */
-  const freshen = async (c: InboxCoordinator, look = false, thread?: string) => {
-    if (deps.linked && (c.managed.some((m) => m.machine && isLiveEntry(m)) || (thread && deps.items?.prefs(c.id).followed.some((f) => f.thread === thread && f.machine)))) await Promise.race([deps.linked(c.id, look), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
+  /** Reads its threads on linked computers again, for at most `LINKED_READ_WAIT_MS`. `ask`: the command, whose thread it may only follow. */
+  const freshen = async (c: InboxCoordinator, ask?: Ask) => {
+    const follows = () => !!ask?.thread && deps.items?.prefs(c.id).followed.some((f) => f.thread === ask.thread && f.machine);
+    if (deps.linked && (c.managed.some((m) => m.machine && isLiveEntry(m)) || follows())) await Promise.race([deps.linked(c.id, !!ask && CLOUD_LOOKS.has(ask.verb), ask && aboutOne(ask)), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
   };
 
   const overviews = async (ask: Ask): Promise<CoordinatorOverview[]> => {
@@ -1328,8 +1332,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       deps.followed?.(c.id);
       return said;
     }
-    if (CLOUD_LOOKS.has(ask.verb)) await deps.cloudLook?.(ask.thread ? [ask.thread] : c.managed.flatMap((m) => (!m.machine && isLiveEntry(m) ? [m.thread_id] : [])));
-    if (LINKED_READS.has(ask.verb)) await freshen(c, CLOUD_LOOKS.has(ask.verb), ask.thread);
+    const about = aboutOne(ask);
+    if (CLOUD_LOOKS.has(ask.verb)) await deps.cloudLook?.(ask.thread ? [ask.thread] : c.managed.flatMap((m) => (!m.machine && isLiveEntry(m) ? [m.thread_id] : [])), about ? [about] : []);
+    if (LINKED_READS.has(ask.verb)) await freshen(c, ask);
     const result = isCoordinatorRunVerb(ask.verb)
       ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session)
       : isCoordinatorRemindVerb(ask.verb)

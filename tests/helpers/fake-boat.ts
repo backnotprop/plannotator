@@ -228,6 +228,10 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
       return Response.json({ ok: true }, { status: 202 });
     }
     if (m.state !== "ready") return refuse(409, "not_running");
+    if (rest.startsWith("/metrics")) {
+      const current = { ts: Date.now(), cpuPct: 12.5, memPct: 31.2, diskPct: 18.4, ioPct: 0, memUsedMB: 2496, memTotalMB: 7940, diskUsedGB: 9.2, diskTotalGB: 50 };
+      return Response.json({ ok: true, type: "sandbox.metrics", range: "1h", series: [current], current, processes: [{ pid: 4121, name: "python3", cpuPercent: 48.1, memoryMB: 1930 }], deletedAt: null });
+    }
     if (rest === "/files/upload-url" || rest === "/files/download-url") return Response.json({ url: `${FILE_URL}${body.path}` });
     if (rest === "/commands" && body.detached) return Response.json({ success: true, processId: spawn(m, body.command, body.env) });
     if (rest === "/commands" && options.codex) {

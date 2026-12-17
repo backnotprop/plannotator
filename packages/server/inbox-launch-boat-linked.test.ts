@@ -156,6 +156,32 @@ test("boat never answers a look: that look ends by itself, and the next one asks
   expect(asked).toBe(2);
 }, 5_000);
 
+test("how busy a machine is, is asked only of one known to be awake, and once for all who ask at a time", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boat-load-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  const asked: string[] = [];
+  const state: { now: "awake" | "asleep" | null } = { now: null };
+  const linked = linkedLaunchBoat({
+    dataDir: root,
+    keyOf: async () => FAKE_BOAT_KEY,
+    fetch: async (url) => (asked.push(new URL(url).pathname), Response.json({ ok: true })),
+    facts: { heard: (fetch) => fetch, placed: () => {}, of: () => state.now && { machine: { state: state.now, since: new Date().toISOString() } } },
+  });
+  cleanup.push(() => linked.close());
+  mkdirSync(join(root, "lch_a"));
+  writeFileSync(join(root, "lch_a", "boat.json"), JSON.stringify({ launchId: "lch_a", machine: "bx_a" }));
+  linked.boat((id) => join(root, id));
+  await linked.load("lch_a");
+  state.now = "asleep";
+  await linked.load("lch_a");
+  await linked.load("lch_none");
+  expect(asked).toEqual([]);
+  state.now = "awake";
+  await Promise.all([linked.load("lch_a"), linked.load("lch_a")]);
+  await linked.load("lch_a");
+  expect(asked).toEqual(["/api/v1/sandboxes/bx_a/metrics"]);
+}, 5_000);
+
 test("no boat account linked: the start fails in words that say how to link it", async () => {
   const t = await setup({ key: () => null });
   const first = await t.start("Nowhere NOWHERE1");
