@@ -89,11 +89,11 @@ export function MessageBody({
   replyFiles,
   contextNotes,
   onTryPrototype,
-  onlyQuestion, hideQuestionStatus,
+  onlyQuestion, drawnAbove, hideQuestionStatus,
   openFile, looksHost,
 }: MessageBodyProps) {
   const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
-  const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, onlyQuestion, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
+  const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, onlyQuestion, drawnAbove, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
   const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;
   // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.

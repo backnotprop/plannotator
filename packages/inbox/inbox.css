@@ -7851,6 +7851,11 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-stop { color: var(--ib-badge-stop-fg-soft, var(--destructive)); }
 .ib-dm-hold { color: var(--muted-foreground); }
 .ib-dm-excerpt { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
+/* What the agent wrote about the question, above its card (decisions/FoldedProse.tsx). */
+.ib-dm-prose { flex: none; }
+.ib-dm-prose[data-folded] .ib-dm-prose-clip { max-height: 300px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
+.pn-inbox .ib-dm-prose-more { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 32px; border-bottom: 1px solid var(--ib-hair); color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
+.pn-inbox .ib-dm-prose-more[aria-expanded=true] svg { transform: rotate(180deg); }
 /* A question's thing to look at, open beside it in the dialog (decisions/DecisionLook.tsx); above the card on a phone. */
 .ib-dm-look { position: relative; flex: 0 0 48%; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: color-mix(in oklab, var(--muted) 55%, var(--card)); }
 /* One first line for the bar: the kind, the name, "2 of 4" and the arrows sit on the arrows' row (--look-row), however far the reason wraps. */

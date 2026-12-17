@@ -11,7 +11,7 @@
  * Pure; never throws.
  */
 import { inboxInlineMediaKind } from "./inbox-inline-media";
-import { findQuestionBlocks } from "./question-block";
+import { findDirectiveBlocks, findQuestionBlocks } from "./question-block";
 
 /** A picture or film as written: `![alt](src)`, `src` bare or in `<…>`. */
 const PICTURE_RE = /!\[([^\]\n]*)\]\((<[^>\n]+>|[^)\s]+)(?:\s+"[^"\n]*")?\)/g;
@@ -102,11 +102,27 @@ export function questionAround(markdown: string, key: string): QuestionAroundIte
 }
 
 /**
- * `markdown` with the question `key`'s block carrying `questionAround`'s items as `Shows:` lines before its closing
- * `:::`. Unchanged when there is nothing to bring or no such question.
+ * What the message says about the question `key`, as written: the text before its first block, and, for a later
+ * question, the text between the block before it and its own. "" when there is none or no such question.
  */
-export function withQuestionAround(markdown: string, key: string): string {
-  const items = questionAround(markdown, key);
+export function questionProse(markdown: string, key: string): string {
+  if (typeof markdown !== "string" || !markdown.includes(":::question")) return "";
+  const own = findQuestionBlocks(markdown, { frontmatter: false }).find((b) => b.key === key);
+  if (!own) return "";
+  const blocks = findDirectiveBlocks(markdown, { frontmatter: false });
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  const between = (from: number, to: number) => lines.slice(from, to).join("\n").trim();
+  const before = blocks.filter((b) => b.endLine < own.startLine);
+  return [between(0, blocks[0]!.startLine - 1), before.length ? between(before.at(-1)!.endLine, own.startLine - 1) : ""].filter(Boolean).join("\n\n");
+}
+
+/**
+ * `markdown` with the question `key`'s block carrying `questionAround`'s items as `Shows:` lines before its closing
+ * `:::`. Unchanged when there is nothing to bring or no such question. `drawn` is text already shown above the card:
+ * what it names is not listed a second time.
+ */
+export function withQuestionAround(markdown: string, key: string, drawn = ""): string {
+  const items = questionAround(markdown, key).filter((item) => !drawn.includes(`](${item.src}`));
   if (items.length === 0) return markdown;
   const block = findQuestionBlocks(markdown, { frontmatter: false }).find((b) => b.key === key)!;
   const lines = markdown.split("\n");
