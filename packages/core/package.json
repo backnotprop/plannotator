@@ -44,7 +44,6 @@
     "./managed-settings": "./managed-settings.ts",
     "./theme-file": "./theme-file.ts",
     "./theme-import": "./theme-import.ts",
-    "./favicon-style": "./favicon-style.ts",
     "./forge-refs": "./forge-refs.ts",
     "./forge-ref-card": "./forge-ref-card.ts",
     "./problem": "./problem.ts",

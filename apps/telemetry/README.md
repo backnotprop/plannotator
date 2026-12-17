@@ -1,6 +1,6 @@
 # Plannotator daily ping
 
-A Cloudflare Worker in front of three D1 tables of daily totals. Once a UTC day, each Plannotator tool a computer uses sends `POST /ping` with `{"version":"X.Y.Z","age_week":N,"tool":"plan","first":0|1,"favicon":"glass"}`. The Worker adds 1 to that day's total for that version, age bucket and tool, and, when `first` is 1 (the computer's first ping of the day), to the day's user total and to the day's count for that favicon. Releases before the `favicon` field send the same body without it; the Worker accepts that body for ever and counts no favicon for it. The client is `packages/shared/daily-ping.ts`.
+A Cloudflare Worker in front of three D1 tables of daily totals. Once a UTC day, each Plannotator tool a computer uses sends `POST /ping` with `{"version":"X.Y.Z","age_week":N,"tool":"plan","first":0|1}`. The Worker adds 1 to that day's total for that version, age bucket and tool, and, when `first` is 1 (the computer's first ping of the day), to the day's user total. The releases that had a favicon picker send a fifth key, `favicon`; the Worker accepts that body for ever and counts it the same, but no longer records the favicon (there is one favicon now, so the stat was dropped). The client is `packages/shared/daily-ping.ts`.
 
 ## What it stores
 
@@ -11,11 +11,11 @@ A Cloudflare Worker in front of three D1 tables of daily totals. Once a UTC day,
 
 `migrations/0002_daily_favicon.sql`:
 
-- `daily_favicon(day, favicon, n)`: one row per UTC day and favicon, and `n`, how many computers had that favicon set that day (counted on the `first: 1` ping only). It is kept on its own, never next to the version, age bucket or tool.
+- `daily_favicon(day, favicon, n)`: one row per UTC day and favicon, and `n`, how many computers had that favicon set that day (counted on the `first: 1` ping only), kept on its own, never next to the version, age bucket or tool. No longer written: the Worker stopped recording the favicon. The table and its rows stay (dropping it would be a migration on the production database, the owner's call).
 
 Nothing else: no IP address, no header, no `request.cf` field (country, city, network), no time finer than the day, no row per request, and no ID. The Worker never reads a request header and never logs. `wrangler.toml` turns off Workers Logs, observability and Logpush, and serves only the custom domain (`workers_dev = false`, `preview_urls = false`). Never run `wrangler tail` against production.
 
-`age_week` is the Fedora countme bucket: 1 the computer's first week, 2 weeks 2 to 4, 3 weeks 5 to 24, 4 older. `tool` is one of `inbox`, `plan`, `review`, `annotate`, `last`. `favicon` is the favicon set in Settings (config.json `favicon`): `glass`, `yellow`, `face` (the `totman` setting), or `none` when it was never picked (or holds anything else).
+`age_week` is the Fedora countme bucket: 1 the computer's first week, 2 weeks 2 to 4, 3 weeks 5 to 24, 4 older. `tool` is one of `inbox`, `plan`, `review`, `annotate`, `last`. `favicon`, sent only by older releases, is the favicon they had set in Settings: `glass`, `yellow`, `face` or `none`. It is validated and dropped.
 
 ## Routes
 

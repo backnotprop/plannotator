@@ -115,7 +115,7 @@ describe("annotate server: /api/save-notes wiring", () => {
   });
 });
 
-describe("annotate server: /api/config favicon persistence", () => {
+describe("annotate server: /api/config and the retired favicon choice", () => {
   let savedPort: string | undefined;
   let savedRemote: string | undefined;
   let savedDataDir: string | undefined;
@@ -141,7 +141,7 @@ describe("annotate server: /api/config favicon persistence", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("persists the yellow favicon via POST /api/config and ignores unknown values", async () => {
+  test("an older page posting its favicon pick to /api/config is answered 200 and nothing is written", async () => {
     const server = await startAnnotateServer({
       markdown: "# Test",
       filePath: join(tmpdir(), "test.md"),
@@ -149,24 +149,13 @@ describe("annotate server: /api/config favicon persistence", () => {
     });
 
     try {
-      const validResponse = await fetch(`${server.url}/api/config`, {
+      const response = await fetch(`${server.url}/api/config`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ favicon: "yellow" }),
       });
-      expect(validResponse.status).toBe(200);
-      expect(loadConfig().favicon).toBe("yellow");
-      expect(getServerConfig(null).favicon).toBe("yellow");
-
-      const invalidResponse = await fetch(`${server.url}/api/config`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ favicon: "unknown" }),
-      });
-      expect(invalidResponse.status).toBe(200);
-      // "unknown" was not written into config, so "yellow" is retained
-      expect(loadConfig().favicon).toBe("yellow");
-      expect(getServerConfig(null).favicon).toBe("yellow");
+      expect(response.status).toBe(200);
+      expect(loadConfig().favicon).toBeUndefined();
     } finally {
       server.stop();
     }

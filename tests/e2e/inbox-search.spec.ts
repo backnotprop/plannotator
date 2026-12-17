@@ -25,7 +25,7 @@
  *    darker in light, the text keeps AA, and the key footer's keys work
  *    (approval "inbox-search-contrast", option B);
  *  - searched from a project, a result keeps the list on it; the same thread
- *    again replaces its entry; a stray msg= leaves the address;
+ *    again replaces its entry; a message alone finds its thread;
  *  - a phone: the list header's search icon opens a full-screen sheet with
  *    Cancel; a result opens the thread, and Back returns to the list.
  *
@@ -213,7 +213,8 @@ async function projectOf(p: Page, threadId: string): Promise<string> {
   }, threadId);
 }
 
-test('searched from a project, a result keeps the list on that project; a result in the open thread replaces its entry; a stray msg= leaves the address', async () => {
+test('searched from a project, a result keeps the list on that project; a result in the open thread replaces its entry; a message alone finds its thread', async () => {
+  await page.goto(url);
   const projectId = await projectOf(page, world.threads.retry);
   await page.goto(`${url}#project=${projectId}`);
   await openFromSidebar(page);
@@ -238,9 +239,9 @@ test('searched from a project, a result keeps the list on that project; a result
   expect(await page.evaluate(() => history.length)).toBe(length);
   await page.goBack();
   await expect.poll(() => page.evaluate(() => window.location.hash)).toBe(`#project=${projectId}`);
-  // A msg= with no thread is dropped from the address.
+  // A msg= with no thread finds its own thread and preserves the project.
   await page.goto(`${url}#project=${projectId}&msg=${world.retryBudget}`);
-  await expect.poll(() => page.evaluate(() => window.location.hash)).toBe(`#project=${projectId}`);
+  await expect.poll(() => page.evaluate(() => window.location.hash)).toBe(`#project=${projectId}&thread=${world.threads.retry}`);
   // The next tests search from the whole Inbox.
   await page.goto(url);
 });
