@@ -209,7 +209,7 @@ export function usePartReady(part: { isLoaded: () => boolean; preload: () => Pro
 
 /**
  * A part drawn only after a press (a window, a dialog, a page's menu), as a component: in its own chunk, warmed once
- * the list is drawn. Pressed before it is in, nothing is drawn until it is, as before any dialog opens; then it draws
+ * the window has settled. Pressed before it is in, nothing is drawn until it is, as before any dialog opens; then it draws
  * at once. One that cannot arrive says so with ui's notice (PanePart).
  */
 export function pressPart<P extends object>(load: () => Promise<Loaded<P>>) {
@@ -226,27 +226,70 @@ export function pressPart<P extends object>(load: () => Promise<Loaded<P>>) {
   return Object.assign(Later, { part });
 }
 
-/** Resolves once the list has rows on screen (or after a while without them), so warming never competes with them. */
-function listDrawn(): Promise<void> {
+const QUIET_MS = 500;
+const SETTLE_LIMIT_MS = 10_000;
+
+/** The window's own list rows are drawn (inside #root), not a page's picture of them drawn before it ran. */
+const listOnScreen = () => document.querySelector('#root [data-thread-id]') !== null;
+
+/** A thread opened by the address is drawn: its first message is on screen. */
+const openThreadOnScreen = () => !/[#&]thread=/.test(location.hash) || document.querySelector('#root [data-message-id]') !== null;
+
+/** Resolves once nothing has finished loading for QUIET_MS, so warming starts on a quiet line. */
+function lineQuiet(): Promise<void> {
   return new Promise((resolve) => {
-    // The window's own rows (inside #root), not a page's picture of them drawn before it ran.
-    const drawn = () => document.querySelector('#root [data-thread-id]') !== null;
-    if (typeof document === 'undefined' || drawn()) return resolve();
-    const watch = new MutationObserver(() => {
-      if (!drawn()) return;
-      watch.disconnect();
-      clearTimeout(late);
-      resolve();
+    if (typeof PerformanceObserver === 'undefined') return resolve();
+    let timer = setTimeout(done, QUIET_MS);
+    const watch = new PerformanceObserver(() => {
+      clearTimeout(timer);
+      timer = setTimeout(done, QUIET_MS);
     });
-    const late = setTimeout(() => {
+    function done() {
       watch.disconnect();
       resolve();
-    }, 10_000);
-    watch.observe(document.body, { childList: true, subtree: true });
+    }
+    try {
+      watch.observe({ type: 'resource' });
+    } catch {
+      done();
+    }
   });
 }
 
-/** Once the list is drawn, start the other pages, then warm the heavier readers and the later parts one per idle slot. Draws nothing. */
+let settled: Promise<void> | null = null;
+
+export function resetWindowSettledForTests(): void {
+  settled = null;
+}
+
+/**
+ * Resolves once the window has drawn what the person came for (the list, and the thread the address opens) and the
+ * line has gone quiet, or after a while without that. Warming waits for it, so it never competes with the first
+ * screen on a slow line; a press loads its part at once regardless.
+ */
+export function windowSettled(): Promise<void> {
+  settled ??= new Promise<void>((resolve) => {
+    if (typeof document === 'undefined') return resolve();
+    const drawn = () => listOnScreen() && openThreadOnScreen();
+    let finished = false;
+    const finish = () => {
+      if (finished) return;
+      finished = true;
+      watch.disconnect();
+      clearTimeout(late);
+      void lineQuiet().then(resolve);
+    };
+    const watch = new MutationObserver(() => {
+      if (drawn()) finish();
+    });
+    const late = setTimeout(finish, SETTLE_LIMIT_MS);
+    if (drawn()) return finish();
+    watch.observe(document.body, { childList: true, subtree: true });
+  });
+  return settled;
+}
+
+/** Once the window has settled, start the other pages, then warm the heavier readers and the later parts one per idle slot. Draws nothing. */
 export function WarmWindowParts({ preloadPages }: { preloadPages: () => Promise<unknown> }) {
   useEffect(() => {
     let cancelled = false;
@@ -268,7 +311,7 @@ export function WarmWindowParts({ preloadPages }: { preloadPages: () => Promise<
         cancel = () => clearTimeout(id);
       }
     };
-    void listDrawn().then(() => {
+    void windowSettled().then(() => {
       if (!cancelled) void preloadPages().catch(() => {}).finally(() => next(0));
     });
     return () => {
