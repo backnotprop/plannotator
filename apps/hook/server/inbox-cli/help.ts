@@ -3,7 +3,7 @@
 import { COMMANDS, NOUNS } from "./table";
 
 /** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
-const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string; now?: true; writes?: true }> = {
+const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string; now?: true; writes?: true; here?: true }> = {
   projects: {
     intro: "The projects in the Inbox's sidebar, on this computer and on linked ones.",
     naming: [
@@ -88,10 +88,10 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "<rule> is its number in rules list, or its exact words.",
       "add, change and remove go through add_rule and reach no further: add, change or remove a rule only when the person asked you to.",
       "  They run as your session (--session <host>:<id> when your shell names none); a rule only for coordinators comes only from a coordinator.",
-      "Each change prints the rule as it was before and the command that undoes it.",
     ],
     shape: "list answers { rules: [rule, …] }; a rule is { n, text, applies, saved_by } (applies: everyone, coordinators, or the one agent kind whose own list holds it). A change answers { rule, before }",
-    undo: "Each change prints the command that undoes it.",
+    undo: "Each change prints the rule as it was before and the command that undoes it.",
+    here: true,
   },
   settings: {
     intro: "The window's Settings, one key at a time, on this computer (each computer has its own, as in the window).",
@@ -103,8 +103,9 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "source is where the value comes from: environment, Claude Code's settings, config file, or default.",
     ],
     shape: "list answers { settings: [setting, …] }; show answers { setting }. A setting is { key, where, means, value, source, who, values }.\n  set answers { ok, setting, value, before, undo, by }",
-    undo: "set prints the command that undoes it.",
+    undo: "set prints the value before and the command that undoes it.",
     writes: true,
+    here: true,
   },
   plans: {
     intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
@@ -146,7 +147,9 @@ export function nounPage(noun: string): string {
           `--json: one JSON answer. ${page.shape};`,
           ...(page.now
             ? ['  a change answers { "ok": true, …, "undo": null, "by": … }; one that changes nothing, "changed": false; an error, { "error": { code, message } }.']
-            : [
+            : page.here
+              ? ['  a change answers { "ok": true, …, "undo": "<command>", "by": … }; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.']
+              : [
                 '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
                 '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
               ]),

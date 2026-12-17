@@ -40,6 +40,7 @@
  */
 
 import { createAgentTellRoute } from "./inbox-agent-command";
+import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
@@ -10570,6 +10571,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (path === "/api/inbox/coordinator") {
         const answer = await coordinatorAgentRoute(req, url, fromDeviceDoor.has(req));
         if (answer) return answer;
+      }
+      if (path === "/api/inbox/settings/sources") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        return json(inboxSettingsSources(loadConfig()));
       }
       if (path === "/api/inbox/settings") {
         if (req.method === "GET") {

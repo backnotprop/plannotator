@@ -21,7 +21,11 @@ interface Setting {
   who: Who;
   /** Its value now, from the settings the window reads. */
   read: (s: Model) => unknown;
-  /** Its value when nobody chose one; another value was chosen (the config file, written by the window or a command). */
+  /** Its config.json key (`key.field` inside an object), to say a value was chosen there. */
+  config?: string;
+  /** Its id for `plannotator inbox capability`, for a capability. */
+  cap?: string;
+  /** Its value when nobody chose one, for an older Inbox that does not say which keys the config file holds. */
   fallback?: string;
   /** An environment variable that decides it now, when one does. */
   env?: (s: Model) => boolean;
@@ -35,54 +39,60 @@ const onOff = (v: unknown) => (v === true ? "on" : v === false ? "off" : null);
 const switchOf = (field: string) => (value: string) => (value === "on" || value === "off" ? { [field]: { on: value === "on" } } : "on or off");
 
 /** A switch an agent may turn, with its route field and its default. */
-const agentSwitch = (key: string, field: string, fallback: "on" | "off", where: string, means: string): Setting => ({
+const agentSwitch = (key: string, field: string, config: string, fallback: "on" | "off", where: string, means: string): Setting => ({
   key,
   where,
   means,
   who: "agent",
   read: (s) => onOff(at(s, `${field}.on`)),
+  config,
   fallback,
   values: "on, off",
   body: switchOf(field),
 });
 
-const person = (key: string, where: string, means: string, read: (s: Model) => unknown, fallback?: string, env?: (s: Model) => boolean): Setting => ({ key, where, means, who: "person", read, ...(fallback ? { fallback } : {}), ...(env ? { env } : {}) });
+/** A switch of Settings → Capabilities: read here, turned by `plannotator inbox capability` when the person asks. */
+const capability = (key: string, cap: string, field: string, config: string, means: string): Setting => ({ key, cap, where: "Settings → Capabilities", means, who: "capability", read: (s) => onOff(at(s, `${field}.on`)), config, env: (s) => at(s, `${field}.env`) != null });
+
+const person = (key: string, where: string, means: string, read: (s: Model) => unknown, config?: string, env?: (s: Model) => boolean): Setting => ({ key, where, means, who: "person", read, ...(config ? { config } : {}), ...(env ? { env } : {}) });
 
 export const SETTINGS: readonly Setting[] = [
-  { key: "theme", where: "Settings → Appearance → Theme", means: "Light, dark, or as the system is.", who: "agent", read: (s) => at(s, "theme.mode") ?? "system", fallback: "system", values: "light, dark, system", body: (v) => (["light", "dark", "system"].includes(v) ? { theme: { mode: v } } : "light, dark or system") },
-  { key: "text-size", where: "Settings → Appearance → Text size", means: "The window's text size, in px.", who: "agent", read: (s) => s.text_size ?? 14, fallback: "14", values: "12, 13, 14, 15", body: (v) => (["12", "13", "14", "15"].includes(v) ? { text_size: Number(v) } : "12, 13, 14 or 15") },
-  { key: "font", where: "Settings → Appearance → Font", means: "The window's font; default is the theme's.", who: "agent", read: (s) => (typeof s.font === "string" && s.font ? s.font : "default"), fallback: "default", values: "a font's name, or default", body: (v) => ({ font: v === "default" ? "" : v }) },
-  { key: "favicon", where: "Settings → Appearance → Icon", means: "The icon of the window's tab, shared with plan and code review.", who: "agent", read: (s) => s.favicon ?? "glass", fallback: "glass", values: "glass, yellow, totman", body: (v) => (["glass", "yellow", "totman"].includes(v) ? { favicon: v } : "glass, yellow or totman") },
-  { key: "sound", where: "Settings → General → Sound", means: "Whether the Inbox plays its sound for agent messages.", who: "agent", read: (s) => onOff(at(s, "sound.enabled")), fallback: "on", values: "on, off", body: (v) => (v === "on" || v === "off" ? { sound: { enabled: v === "on" } } : "on or off") },
-  { key: "diff-style", where: "Settings → Reviews → Diff layout", means: "Diffs side by side (split) or in one column (unified), shared with code review.", who: "agent", read: (s) => s.diff_style ?? "split", fallback: "split", values: "split, unified", body: (v) => (v === "split" || v === "unified" ? { diff_style: v } : "split or unified") },
-  agentSwitch("checklist", "steps", "on", "Settings → General → Checklist", "An agent's checklist of steps in its thread."),
-  agentSwitch("thread-panes", "split_view", "off", "Settings → Appearance → Thread panes", "Threads open in panes beside the list."),
-  agentSwitch("message-rail", "thread_ticks", "off", "Settings → General → Message rail", "The rail of ticks beside a thread's messages."),
-  agentSwitch("straight-in", "straight_in", "off", "Settings → General → Put new messages straight into the list", "New messages join the list at once, not behind a New messages bar."),
-  agentSwitch("floating-drafts", "float_drafts", "off", "Settings → General → Floating reply drafts", "A reply being written floats over the thread."),
-  agentSwitch("mark-read-warning", "mark_read_warning", "on", "Settings → General → Warn before Mark read", "A warning before a Mark read that sets questions aside."),
-  agentSwitch("show-archived", "show_archived", "off", "The list's Show archived", "Archived threads show in the list (the same on every linked computer)."),
-  agentSwitch("agent-status", "agent_status", "off", "Settings → Agents → Agent status", "What each agent is doing shows beside its name."),
-  person("full-permissions", "Settings → Agents → Start new sessions with full permissions", "What an agent started from the Inbox may do without asking.", (s) => onOff(at(s, "launch.full_permissions")), undefined, (s) => at(s, "launch.follows") === "claude"),
-  person("start-agents", "Settings → Agents → Start agents from New message", "Whether New message can start an agent at all.", (s) => onOff(at(s, "launch.enabled")), "on"),
-  person("inbox-tool", "Settings → Agents", "Which agents get the Inbox tool.", (s) => s.inbox_tool ?? null, undefined),
-  person("notifications", "Settings → General → Notifications", "What reaches the person: desktop and phone notifications.", (s) => onOff(at(s, "notifications.enabled")), undefined),
-  person("decision-mode", "Settings → Capabilities → Decision mode", "How the person answers questions.", (s) => onOff(at(s, "decision_mode.on")), "on", (s) => at(s, "decision_mode.env") != null),
-  person("tailnet", "Settings → Remote devices → Over your tailnet", "Who can reach the Inbox over the person's tailnet.", (s) => onOff(at(s, "tailscale.on") ?? at(s, "tailscale.enabled")), "off"),
-  person("plannotator-localhost", "Settings → General → Open Plannotator at plannotator.localhost", "The address the window opens at.", (s) => onOff(at(s, "cookie_host.on")), undefined),
-  person("public-url", "Settings → Remote devices", "The address links handed to agents use.", (s) => s.public_url ?? null, undefined),
-  person("display-name", "Settings → General → Your name", "The name on the person's comments, shared with plan and code review.", (s) => s.display_name ?? null, undefined),
-  person("voice", "Settings → Voice", "Voice input and its key.", (s) => onOff(at(s, "voice.on")) ?? null),
+  { key: "theme", where: "Settings → Appearance → Theme", means: "Light, dark, or as the system is.", who: "agent", read: (s) => at(s, "theme.mode") ?? "system", config: "theme.mode", fallback: "system", values: "light, dark, system", body: (v) => (["light", "dark", "system"].includes(v) ? { theme: { mode: v } } : "light, dark or system") },
+  { key: "text-size", where: "Settings → Appearance → Text size", means: "The window's text size, in px.", who: "agent", read: (s) => s.text_size ?? 14, config: "inboxTextSize", fallback: "14", values: "12, 13, 14, 15", body: (v) => (["12", "13", "14", "15"].includes(v) ? { text_size: Number(v) } : "12, 13, 14 or 15") },
+  { key: "font", where: "Settings → Appearance → Theme", means: "The window's font; default is the theme's.", who: "agent", read: (s) => (typeof s.font === "string" && s.font ? s.font : "default"), config: "inboxFont", fallback: "default", values: "a font's name, or default", body: (v) => ({ font: v === "default" ? "" : v }) },
+  { key: "favicon", where: "Settings → Appearance → Favicon", means: "The icon of the window's tab, shared with plan and code review.", who: "agent", read: (s) => s.favicon ?? "glass", config: "favicon", fallback: "glass", values: "glass, yellow, totman", body: (v) => (["glass", "yellow", "totman"].includes(v) ? { favicon: v } : "glass, yellow or totman") },
+  { key: "sound", where: "Settings → General → Play a sound", means: "Whether the Inbox plays its sound for agent messages.", who: "agent", read: (s) => onOff(at(s, "sound.enabled")), config: "inboxSound.enabled", fallback: "on", values: "on, off", body: (v) => (v === "on" || v === "off" ? { sound: { enabled: v === "on" } } : "on or off") },
+  { key: "diff-style", where: "Settings → Reviews", means: "Diffs side by side (split) or in one column (unified), shared with code review.", who: "agent", read: (s) => s.diff_style ?? "split", config: "diffOptions.diffStyle", fallback: "split", values: "split, unified", body: (v) => (v === "split" || v === "unified" ? { diff_style: v } : "split or unified") },
+  agentSwitch("thread-panes", "split_view", "inboxSplitView", "off", "Settings → Appearance → Threads side by side", "Threads open in panes beside the list."),
+  agentSwitch("message-rail", "thread_ticks", "inboxThreadTicks", "off", "Settings → General", "The rail of ticks beside a thread's messages."),
+  agentSwitch("straight-in", "straight_in", "inboxStraightIn", "off", "Settings → General", "New messages join the list at once, not behind a New messages bar."),
+  agentSwitch("mark-read-warning", "mark_read_warning", "inboxMarkReadWarning", "on", "Settings → General → Warn before Mark read sets questions aside", "A warning before a Mark read that sets questions aside."),
+  agentSwitch("show-archived", "show_archived", "inboxShowArchived", "off", "The list's menu → Show archived", "Archived threads show in the list (the same on every linked computer)."),
+  agentSwitch("agent-status", "agent_status", "inboxAgentStatus", "off", "Settings → Appearance → Agent status", "What each agent is doing shows beside its name."),
+  person("full-permissions", "Settings → Agents → Start new sessions with full permissions", "What an agent started from the Inbox may do without asking.", (s) => onOff(at(s, "launch.full_permissions")), "inboxLaunch.fullPermissions", (s) => at(s, "launch.follows") === "claude"),
+  person("start-agents", "Settings → Agents → Start agents from New message", "Whether New message can start an agent at all.", (s) => onOff(at(s, "launch.enabled")), "inboxLaunch.enabled"),
+  person("inbox-tool", "Settings → Agents", "Which agents get the Inbox tool.", (s) => s.inbox_tool ?? null, "inboxTool"),
+  person("notifications", "Settings → General → Notifications", "What reaches the person: desktop and phone notifications.", (s) => onOff(at(s, "notifications.enabled")), "inboxNotifications.enabled"),
+  person("tailnet", "Settings → Remote devices → Over your tailnet", "Who can reach the Inbox over the person's tailnet.", (s) => onOff(at(s, "tailscale.on") ?? at(s, "tailscale.enabled")), "inboxTailscale"),
+  person("plannotator-localhost", "Settings → General → Open Plannotator at plannotator.localhost", "The address the window opens at.", (s) => onOff(at(s, "cookie_host.on")), "inboxCookieHost"),
+  person("public-url", "Settings → Remote devices", "The address links handed to agents use.", (s) => s.public_url ?? null, "inboxPublicUrl"),
+  person("display-name", "Settings → General → Your name", "The name on the person's comments, shared with plan and code review.", (s) => s.display_name ?? null, "displayName"),
+  person("voice", "Settings → Voice", "Voice input and its key.", (s) => onOff(at(s, "voice.on")) ?? null, "inboxVoice.on"),
   person("linear-key", "Settings → Accounts → Linear", "The Linear key (never shown).", (s) => at(s, "linear_key.source") ?? null),
   person("accounts", "Settings → Accounts", "The person's signed-in accounts.", () => null),
   person("machines", "Settings → Machines", "Linked computers.", () => null),
   person("phones", "Settings → Remote devices", "Paired phones.", () => null),
-  person("updates", "Settings → About", "Update checks and automatic updates (they install software).", (s) => s.updates ?? null, undefined),
+  person("updates", "Settings → About", "Update checks and automatic updates (they install software).", (s) => s.updates ?? null, "autoUpdate"),
   person("prompts", "Settings → Prompts", "The Inbox reminder and the plan, review and annotate prompts: the person's words to agents.", (s) => ((at(s, "prompts.others") as { custom?: boolean }[] | undefined)?.some((p) => p.custom) ? "custom" : "default")),
-  person("writing-style", "Settings → Prompts → How agents write to you", "How agents write to the person.", (s) => (at(s, "prompts.writing_style.text") ? "set" : "off"), "off"),
-  person("experimental", "Settings → Capabilities → Experimental", "Every hidden or experimental switch.", (s) => Object.fromEntries(Object.entries((s.experimental ?? {}) as Record<string, { on?: boolean }>).map(([k, v]) => [k, onOff(v?.on)])), undefined, (s) => Object.values((s.experimental ?? {}) as Record<string, { env?: unknown }>).some((v) => v?.env != null)),
-  { key: "capabilities", where: "Settings → Capabilities", means: "The Board, Code review, Routines, Canvas and the other capabilities.", who: "capability", read: () => null },
-  { key: "rows", where: "Settings → Rows", means: "How the list's rows look.", who: "rows", read: (s) => s.rows ?? null },
+  person("writing-style", "Settings → Prompts → How agents write to you", "How agents write to the person.", (s) => (at(s, "prompts.writing_style.text") ? "set" : "off"), "inboxWritingStyle"),
+  person("experimental", "Settings → Capabilities → Experimental", "Every hidden or experimental switch.", (s) => Object.fromEntries(Object.entries((s.experimental ?? {}) as Record<string, { on?: boolean }>).map(([k, v]) => [k, onOff(v?.on)])), "experimental", (s) => Object.values((s.experimental ?? {}) as Record<string, { env?: unknown }>).some((v) => v?.env != null)),
+  capability("checklist", "checklist", "steps", "inboxSteps", "An agent's checklist of steps in its thread."),
+  capability("decision-mode", "decision_mode", "decision_mode", "inboxDecisionMode", "How the person answers questions: one at a time."),
+  capability("floating-drafts", "float_drafts", "float_drafts", "inboxFloatDrafts", "A reply being written floats over the thread."),
+  capability("board", "board", "board", "inboxBoard", "The Board of cards."),
+  capability("code-review", "code_review", "code_review", "inboxCodeReview", "Code review and the Pull requests page."),
+  { key: "capabilities", where: "Settings → Capabilities", means: "Routines, Canvas, System and the other capabilities: plannotator inbox capability lists them.", who: "capability", read: () => null },
+  { key: "rows", where: "Settings → Rows", means: "How the list's rows look.", who: "rows", read: (s) => s.rows ?? null, config: "inboxRows" },
 ];
 
 const shown = (v: unknown) => (v === null || v === undefined ? "not set" : typeof v === "string" ? v : JSON.stringify(v));
@@ -91,8 +101,9 @@ const shown = (v: unknown) => (v === null || v === undefined ? "not set" : typeo
  * Where its value comes from: an environment variable or Claude Code's settings when one decides it, else the config
  * file when it is not the default (the window and commands write it there), else the default.
  */
-function sourceOf(setting: Setting, value: unknown, s: Model): string {
+function sourceOf(setting: Setting, value: unknown, s: Model, set: ReadonlySet<string> | null): string {
   if (setting.env?.(s)) return setting.key === "full-permissions" ? "Claude Code's settings" : "environment";
+  if (set) return setting.config && set.has(setting.config) ? "config file" : "default";
   if (value === null || value === undefined) return "default";
   return setting.fallback !== undefined && String(value) === setting.fallback ? "default" : "config file";
 }
@@ -104,15 +115,21 @@ const whoWords: Record<Who, string> = {
   rows: "plannotator inbox rows",
 };
 
-function shapeOf(setting: Setting, s: Model) {
+function shapeOf(setting: Setting, s: Model, set: ReadonlySet<string> | null) {
   const value = setting.read(s) ?? null;
-  return { key: setting.key, where: setting.where, means: setting.means, value, source: sourceOf(setting, value, s), who: setting.who, ...(setting.values ? { values: setting.values } : {}) };
+  return { key: setting.key, where: setting.where, means: setting.means, value, source: sourceOf(setting, value, s, set), who: setting.who, ...(setting.values ? { values: setting.values } : {}) };
 }
 
 async function modelOf(ctx: Ctx<never>): Promise<Model> {
   const answer = await ctx.read("/api/inbox/settings?store=0");
   if (answer.status !== 200 || !answer.body) refuse("inbox_unavailable", "Plannotator Inbox did not say its settings.");
   return answer.body!;
+}
+
+/** The config file's keys, as the Inbox says them; null from an older Inbox, which does not. */
+async function setOf(ctx: Ctx<never>): Promise<ReadonlySet<string> | null> {
+  const answer = await ctx.read("/api/inbox/settings/sources").catch(() => null);
+  return answer?.status === 200 && Array.isArray(answer.body?.set) ? new Set((answer.body!.set as unknown[]).filter((k): k is string => typeof k === "string")) : null;
 }
 
 function settingNamed(asked: string, self: string): Setting {
@@ -132,9 +149,10 @@ export const SETTING_COMMANDS: readonly Command<never>[] = [
     example: "list",
     check: (a) => noComputer(a, "settings"),
     run: async (a, ctx) => {
-      const s = await modelOf(ctx);
-      const all = SETTINGS.filter((x) => !a.flags.has("--mine") || x.who === "agent").map((x) => shapeOf(x, s));
-      const lines = all.map((x) => `${x.key.padEnd(22)}${shown(x.value).slice(0, 40).padEnd(18)}${x.source.padEnd(16)}${whoWords[x.who]}`);
+      const [s, set] = await Promise.all([modelOf(ctx), setOf(ctx)]);
+      const all = SETTINGS.filter((x) => !a.flags.has("--mine") || x.who === "agent").map((x) => shapeOf(x, s, set));
+      const cut = (v: unknown) => (shown(v).length > 16 ? `${shown(v).slice(0, 15)}…` : shown(v));
+      const lines = all.map((x) => `${x.key.padEnd(22)}${cut(x.value).padEnd(18)}${x.source.padEnd(23)}${whoWords[x.who]}`);
       return { text: `${all.length} settings (key, value, from, who changes it):\n${lines.join("\n")}\n'${ctx.self} inbox settings show <key>' says what one means.\n`, json: { settings: all } };
     },
   },
@@ -149,7 +167,8 @@ export const SETTING_COMMANDS: readonly Command<never>[] = [
     check: (a) => noComputer(a, "settings") ?? (a.words.length !== 1 ? "settings show takes one key." : null),
     run: async (a, ctx) => {
       const setting = settingNamed(a.words[0]!, ctx.self);
-      const x = shapeOf(setting, await modelOf(ctx));
+      const [s, set] = await Promise.all([modelOf(ctx), setOf(ctx)]);
+      const x = shapeOf(setting, s, set);
       const text = [`${x.key}: ${shown(x.value)} (from ${x.source})`, `  ${x.means}`, `  In the window: ${x.where}`, ...(x.values ? [`  Takes: ${x.values}`] : []), `  Who changes it: ${whoWords[x.who]}`].join("\n");
       return { text: `${text}\n`, json: { setting: x } };
     },
@@ -167,7 +186,7 @@ export const SETTING_COMMANDS: readonly Command<never>[] = [
       const setting = settingNamed(a.words[0]!, ctx.self);
       const value = a.words.slice(1).join(" ").trim();
       if (setting.who === "person") refuse("person_only", `${setting.key} is the person's to change, in the window: ${setting.where}. Nothing changed.`, "setting");
-      if (setting.who === "capability") refuse("person_only", `Capabilities are the person's: when they ask, run '${ctx.self} inbox capability <capability> on|off'. Nothing changed.`, "setting");
+      if (setting.who === "capability") refuse("capability", `${setting.key} is a capability: turn it on or off only when the person asks, with '${ctx.self} inbox capability ${setting.cap ?? "<capability>"} on|off'. Nothing changed.`, "setting");
       if (setting.who === "rows") refuse("other_command", `The rows' look has its own command: '${ctx.self} inbox rows --help'. Nothing changed.`, "setting");
       const body = setting.body!(value);
       if (typeof body === "string") throw new Refused({ code: "usage", message: `${setting.key} takes ${body}; not ${value}.`, field: "value" }, 2);

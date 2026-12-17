@@ -87,8 +87,8 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
       ];
       for (const [key, ...rest] of attacks) {
         const refused = await command(s.port, "settings", ["set", key!, ...rest]);
-        expect([refused.code, refused.stdout]).toEqual([refused.answer.error.code === "usage" ? 2 : 1, ""]);
-        expect(["person_only", "setting_not_found", "usage"]).toContain(refused.answer.error.code);
+        expect([key, refused.code, refused.stdout]).toEqual([key, refused.answer.error.code === "usage" ? 2 : 1, ""]);
+        expect(["person_only", "capability", "setting_not_found", "usage", "computer_not_found"]).toContain(refused.answer.error.code);
       }
       const after = await settingsOf(s.port);
       for (const key of theirs) expect(after[key]).toEqual(before[key]);
@@ -120,7 +120,7 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
         [["add", "Run the tests first."], { terminal: true } as By, "session_unknown"],
         [["add", "Only for coordinators: Check in hourly."], AGENT, null],
         [["add", "Check in hourly.", "--for", "coordinators"], AGENT, null],
-        [["add", "Run the tests first.", "--computer", "Mini"], AGENT, "usage"],
+        [["add", "Run the tests first.", "--computer", "Mini"], AGENT, "computer_not_found"],
       ] as const;
       for (const [argv, by, code] of refusals) {
         const refused = await command(s.port, "rules", [...argv], by);

@@ -172,7 +172,7 @@ export const PULL_COMMANDS: readonly Command<ThreadRef>[] = [
       if (all.length === 0) return { text: `No pull requests${view === "all" ? "" : ` in ${view}`}.\n`, json };
       const lines = [
         `${all.length} pull ${all.length === 1 ? "request" : "requests"}${view === "all" ? "" : ` in ${view}`}:`,
-        ...page.map(shape).map((p) => `${p.ref}  ${p.title.length > 60 ? `${p.title.slice(0, 59)}…` : p.title}  ${p.state}  ${[p.author ? `by ${p.author}` : "", p.view, p.checks ? `checks ${p.checks}` : "", p.review ? p.review.replace("_", " ") : "", p.computer ? `· ${p.computer}` : ""].filter(Boolean).join(", ")}`.slice(0, 159)),
+        ...page.map(shape).map((p) => `${p.ref}  ${p.title.length > 60 ? `${p.title.slice(0, 59)}…` : p.title}  ${p.state}  ${[p.author ? `by ${p.author}` : "", p.view === "review" ? "asks your review" : p.view, p.checks ? `checks ${p.checks}` : "", p.review ? p.review.replace("_", " ") : ""].filter(Boolean).join(", ")}${p.computer ? `  · ${p.computer}` : ""}`.slice(0, 159)),
       ];
       if (next !== null) lines.push(`${all.length - next} more: --after ${next}`);
       return { text: `${lines.join("\n")}\n`, json };
