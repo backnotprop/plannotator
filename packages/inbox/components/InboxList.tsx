@@ -23,7 +23,7 @@ import { inboxRowArchived } from '@plannotator/core/inbox-types';
 import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superLook, superOf, SuperTile, useScheduled, useSuperOn } from '../scheduled/rowLook';
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
-import { useReturnHold, useShowHold } from '../holdView';
+import { useBesideHold, useReturnHold, useShowHold } from '../holdView';
 import { useStraightInShow } from '../data/actions/straightIn';
 import { ThreadRowMenu, bandMenuId, useRowDragA11y } from './RowMenu';
 import type { RowMenuAction } from '../rowMenu';
@@ -62,7 +62,7 @@ import { QuietBand } from '../super/QuietBand';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, OpenCounts, PreviewLine, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
@@ -286,7 +286,7 @@ function LeadLine({ row, project, filtered, tip = true }: { row: InboxListRow; p
 /** A three-line row's grey preview (`previewOf`), cut with "…" (its tooltip shows it whole), or nothing. */
 function Preview({ row, off = false }: { row: InboxListRow; off?: boolean }) {
   const preview = useListPreview(row) ?? (off ? null : previewOf(row));
-  return preview ? <ClipText className="ib-pv" text={preview} /> : null;
+  return preview ? <PreviewLine row={row} text={preview} /> : null;
 }
 
 const guideWord = (row: InboxListRow) => (row.guide_walkthrough ? 'Walkthrough' : 'Guided review');
@@ -310,11 +310,10 @@ function GuideMark({ row }: { row: InboxListRow }) {
  * tooltip. The mark drops its label to its icon.
  */
 function TitleCell({ row, pill = false, noPreview = false }: { row: InboxListRow; pill?: boolean; noPreview?: boolean }) {
-  const preview = useListPreview(row) ?? (noPreview ? null : previewOf(row));
   return (
     <>
       <RowTitle row={row} className="ib-title" pill={pill} tip />
-      {preview && <ClipText className="ib-pv" text={preview} />}
+      <Preview row={row} off={noPreview} />
       <GuideMark row={row} />
     </>
   );
@@ -640,11 +639,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
       {/* Line 3: the preview (cut first), then the book, the pin, the badge and the count. None on a two-line row. */}
       {!twoLines && (
         <span className="ib-m3">
-          {preview && (
-            <span className="ib-pv" dir="auto">
-              {preview}
-            </span>
-          )}
+          {preview && <PreviewLine row={row} text={preview} phone />}
           {guide && (
             <span className="ib-att" data-guide-mark="" role="img" aria-label={guideWord(row)}>
               <Icon name="book" size={13} />
@@ -691,6 +686,7 @@ export function InboxList(props: InboxListProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   useCoveredMarks(bodyRef, asAgents && !!props.covered);
   useReturnHold(props.phone ? null : bodyRef, props.scope ?? null);
+  useBesideHold(bodyRef, props.selectedThreadId, props.narrow === true, !asAgents && !props.phone && !props.covered); // Open and Back keep the row in place.
   // Filter by typing (TitleFilter.tsx): the rows narrowed by the typed words, the menu's picks already applied (App).
   // Typing redraws this list, never the window; the field sits under the header, "No threads match" in the body.
   const { sections, archived, field: titleField, empty: titleEmpty, query: titleQuery } = useTitleFilterList(useListSections(props.sections, asList), props.archived, props.listFilter !== undefined, props.listFilter?.place ?? '', showArchived ? archivedRows.length : 0);

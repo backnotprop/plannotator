@@ -32,6 +32,13 @@ export interface InboxCloudAccounts {
   accounts: InboxCloudAccount[];
 }
 
+/**
+ * What the Inbox's boat key must be allowed to do: each request it makes, and nothing more. Not boat's `ci` preset, which
+ * also reads the secret values of every environment. `sandbox.delete`, not `delete-own`: keys expire, and the next one
+ * must be able to delete the machines of the last.
+ */
+export const INBOX_BOAT_KEY_ACTIONS = ["sandbox.create", "sandbox.read", "sandbox.update", "sandbox.resume", "sandbox.delete", "exec", "file.read", "file.write", "account.read"] as const;
+
 /** What is linked on a computer, by name (`GET /api/inbox/cloud-accounts/linked`): the coordinator's page reads it. */
 export interface InboxCloudLinked {
   linked: { provider: InboxCloudProvider; account: string | null }[];
