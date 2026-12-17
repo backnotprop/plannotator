@@ -106,6 +106,31 @@ describe("the list's memo", () => {
     expect(updated).toBe(fresh(dir));
   });
 
+  test("a look, a draft and a discard work out only their own thread's row again; an edit of the thread works out every row", () => {
+    const dir = dataDir();
+    const store = InboxStore.open(dir);
+    const project = store.ensureProject({ name: "shop", root: join(dir, "shop") });
+    const ids = Array.from({ length: 5 }, (_, i) => store.sendMessage({ project_id: project.id, author: agent(`ses_${i}`), body: `Note ${i}`, thread: `t${i}` }).message.id);
+    rows(store);
+    const builds = countRowBuilds();
+    const changes: [string, number, () => unknown][] = [
+      // markSeen answers with the row itself: one build of its own.
+      ["a look", 2, () => store.markSeen(ids[2]!)],
+      ["the same look again", 1, () => store.markSeen(ids[2]!)],
+      ["a draft", 1, () => store.saveReplyDraft(ids[1]!, { body: "Later", base: null })],
+      ["its discard", 1, () => store.deleteReplyDraft(ids[1]!)],
+      ["a rename", 5, () => store.renameThread(ids[3]!, "Totals")],
+      ["a rename, then a look", 6, () => { store.renameThread(ids[3]!, "Cards"); store.markSeen(ids[4]!); }],
+    ];
+    for (const [name, expected, change] of changes) {
+      builds.count = 0;
+      change();
+      const after = rows(store);
+      expect({ name, builds: builds.count }).toEqual({ name, builds: expected });
+      expect({ name, rows: after }).toEqual({ name, rows: fresh(dir) });
+    }
+  });
+
   test("a caller that sorts or trims its copy never changes the next answer", () => {
     const dir = dataDir();
     const store = InboxStore.open(dir);

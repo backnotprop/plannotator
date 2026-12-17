@@ -4,8 +4,8 @@
  *
  * Nothing is sent, read or kept until a poll answer asks (`wanted`). Then one
  * event at most every SUBAGENT_SEND_MS, whatever the number of subagents: the
- * list when it changed, and each one's steps since the last event. Words a
- * model streams are cut to their end, so a hundred writing at once stay small.
+ * list when it changed, and each one's steps since the last event. Keep the
+ * whole written reply for the open view and just the end of thinking.
  */
 import { INBOX_SUBAGENT_REPORT_MAX, INBOX_SUBAGENTS_MAX, type InboxBridgeStep, type InboxBridgeSubagent, type InboxBridgeSubagentReport, type InboxBridgeSubagentSteps, type InboxSubagentOrder, type InboxSubagentState } from './inbox-contract'
 
@@ -14,7 +14,7 @@ export const SUBAGENT_SEND_MS = 1_000
 export const SUBAGENT_LIST_MS = 10_000
 /** How many steps one subagent may have waiting; the oldest go first. */
 const STEPS_WAITING_MAX = 60
-const WORDS_KEPT = 300
+const THINKING_KEPT = 300
 const NAME_MAX = 80
 
 /** One entry of `$.agent.list()`, as far as it is read here. */
@@ -122,8 +122,9 @@ export class SubagentFeed {
     this.waiting.set(id, events)
     const last = events[events.length - 1]
     if (event.kind === 'words') {
-      if (last?.kind === 'words' && last.as === event.as) last.text = (last.text + event.text).slice(-WORDS_KEPT)
-      else events.push({ ...event, text: event.text.slice(-WORDS_KEPT) })
+      const keep = event.as === 'writing' ? 65536 : THINKING_KEPT
+      if (last?.kind === 'words' && last.as === event.as) last.text = (last.text + event.text).slice(-keep)
+      else events.push({ ...event, text: event.text.slice(-keep) })
     } else events.push(event)
     if (events.length > STEPS_WAITING_MAX) events.splice(0, events.length - STEPS_WAITING_MAX)
     // Started, ended, or not on the list yet: its name and state are read at the next send.
@@ -164,10 +165,12 @@ export class SubagentFeed {
     this.stale = true
   }
 
-  /** Who `id` is, for a call it makes. Null while the Inbox does not ask for subagents. */
-  async who(id: string): Promise<{ id: string; name: string } | null> {
-    if (!this.on) return null
-    if (!this.known.some((agent) => agent.id === id)) await this.readList()
+  /**
+   * Who `id` is, for a call it makes. Said whether or not the Inbox asks for subagents: what is only for the session
+   * itself (its changed rules) must not go to a subagent. Its name is read only while the Inbox asks.
+   */
+  async who(id: string): Promise<{ id: string; name: string }> {
+    if (this.on && !this.known.some((agent) => agent.id === id)) await this.readList()
     return { id, name: this.known.find((agent) => agent.id === id)?.name ?? 'Subagent' }
   }
 

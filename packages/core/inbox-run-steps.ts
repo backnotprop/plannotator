@@ -2,6 +2,9 @@ export interface InboxRunStep {
   n: number;
   label: string;
   detail?: string;
+  /** Short command title, and the original command or streamed reply for the open view. */
+  description?: string;
+  body?: string;
   /** When it began and, once it is over, ended (ms since the epoch). */
   at: number;
   end?: number;
@@ -17,6 +20,10 @@ export interface InboxRunSteps {
   ended_at?: number;
   /** It waits on the person in its own terminal, for a permission or an answer: the line says so. Additive. */
   waiting?: "permission" | "question";
+}
+
+export function latestRunStep(steps: InboxRunStep[]) {
+  return steps.filter(step => step.end === undefined).pop() ?? steps[steps.length - 1];
 }
 
 export const INBOX_RUN_STEPS_KEPT = 40;
