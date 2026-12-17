@@ -180,13 +180,18 @@ export function queue(g: Graph, changes: Change[]): { items: Item[]; left: strin
   }
   const seen = new Set(guards.map((i) => i.name));
   const left: string[] = [];
-  const items: Item[] = [...types, ...guards];
+  const testItems: Item[] = [];
   for (const { f, why } of ordered) {
     if (seen.has(f)) continue;
     seen.add(f);
     if (heavy.has(f)) { left.push(`${f} (a heavy-lane file: heavy.yml)`); continue; }
-    items.push({ kind: 'test', name: f, file: f, why, ...testCmd(f) });
+    testItems.push({ kind: 'test', name: f, file: f, why, ...testCmd(f) });
   }
+  // The projects that hold a changed file first; then one type check per two tests, so a wide type change cannot starve the tests.
+  const own = (t: Item) => paths.some((c) => c.startsWith(`${dirname(t.cmd[3]!)}/`));
+  types.sort((a, b) => Number(own(b)) - Number(own(a)));
+  const items: Item[] = [...guards];
+  while (types.length || testItems.length) items.push(...types.splice(0, 1), ...testItems.splice(0, 2));
   return { items, left, notes };
 }
 
@@ -194,9 +199,11 @@ async function exec(item: Item, ms: number): Promise<{ ok: boolean; out: string;
   const child = Bun.spawn(item.cmd, { cwd: repoRoot, env: { ...process.env, ...item.env }, stdout: 'pipe', stderr: 'pipe' });
   let cut = false;
   const timer = setTimeout(() => { cut = true; child.kill('SIGKILL'); }, Math.max(ms, 1));
-  const [out, err] = await Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  const text = Promise.all([new Response(child.stdout).text(), new Response(child.stderr).text()]);
   await child.exited;
   clearTimeout(timer);
+  // A process the test left behind can hold the pipes open: its output waits 5 s at most.
+  const [out, err] = (await Promise.race([text, Bun.sleep(5_000).then(() => ['', '(output still open 5 s after the test ended)'])])) as string[];
   return { ok: !cut && child.exitCode === 0, out: `${out}\n${err}`.slice(-20_000), cut };
 }
 
