@@ -189,7 +189,7 @@ async function pictures(page: Page, scene: string) {
   await page.setViewportSize({ width: 1440, height: 960 });
 }
 
-test('the experimental switch stays in Settings and readings replace setup on both computers', async ({ page }) => {
+test('first visit, dismissal, a shared Turn on and readings replace setup on both computers', async ({ page }) => {
   test.setTimeout(210_000);
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
@@ -206,7 +206,7 @@ test('the experimental switch stays in Settings and readings replace setup on bo
   await open(page, studio);
   await expect(step('codex')).toContainText('Mini', { timeout: 20000 });
   await expect(step('opencode').locator('code')).toHaveText('/connect');
-  await expect(step('claude-code')).toHaveCount(0);
+  await expect(step('claude-code').getByRole('button')).toBeEnabled();
   await expect(page.locator('[data-accounts-nav]').first()).toContainText('Set up');
   await pictures(page, 'first');
   await page.locator('.ib-uo-later').click();
@@ -217,20 +217,15 @@ test('the experimental switch stays in Settings and readings replace setup on bo
   await page.locator('.ib-uo-reopen').click();
   await expect(step('codex').locator('code')).toHaveText('codex login');
   await open(page, mini);
-  await expect(step('opencode')).toContainText('Studio', { timeout: 20000 });
-  await expect(step('claude-code')).toHaveCount(0);
+  await expect(step('claude-code')).toContainText('Studio', { timeout: 20000 });
+  await expect(step('opencode')).toContainText('Studio');
   await expect(step('codex')).not.toContainText('Mini');
   await shot(page, 'reverse');
   expect(fakeClaudeCalls(studio.bin)).toEqual([]);
   expect(fakeClaudeCalls(mini.bin)).toEqual([]);
 
   // Only the person's press from the other end of the link enables the existing shared setting.
-  await page.evaluate(() => { location.hash = '#settings/capabilities'; });
-  const several = page.locator('[data-settings-accounts-switch]').getByRole('switch');
-  await expect(several).toHaveAttribute('aria-checked', 'false');
-  await several.click();
-  await expect(several).toHaveAttribute('aria-checked', 'true');
-  await page.evaluate(() => { location.hash = '#accounts'; });
+  await step('claude-code').getByRole('button').click();
   await expect(page.locator('[data-ov-row="claude-code:self:1"]')).toContainText('40% used', { timeout: 20000 });
   await write(mini, 'antigravity', 'Notes');
   writeFakeAgy(mini.bin, { version: '1.5.21' });

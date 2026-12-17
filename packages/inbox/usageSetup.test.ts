@@ -92,11 +92,11 @@ test('Pi gets no independent login, even on a computer with signed-out Codex. Ol
   expect(steps({ ...pi, state: 'ended' })).toEqual([]);
 });
 
-test('a Claude writer never surfaces the held shortcut on either side of a link. Readings already shared still show', () => {
+test('Claude off offers one Turn on, never for a forced setting. Readings already shared still show', () => {
   const input = inputs();
   input.canEnable = canOfferClaudeUsage({ on: false, env: null });
   input.activity = usageActivity([{ author: author('claude-code') }, { author: author('claude-code', 'm') }], null, null);
-  expect(usageSteps(input)).toEqual([]);
+  expect(usageSteps(input).map((s) => [s.key, s.action])).toEqual([['claude-code:self', 'enable']]);
   expect(canOfferClaudeUsage({ on: false, env: false })).toBe(false);
   const read: MachineAccounts['read'] = {
     state: 'accounts',
