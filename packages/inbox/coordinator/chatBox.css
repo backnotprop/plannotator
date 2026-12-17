@@ -121,6 +121,14 @@
   .ib-chat-context .ib-ranswers-l { max-height: 154px; }
 }
 
+/* A phone's reply box stands 8 px from the sides (phoneComposer.css). This one keeps to the messages' column. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  :root .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot:has(.ib-rbox) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
+}
+@media (max-width: 767px) {
+  :root .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot:has(.ib-rbox) { padding-inline: 14px; }
+}
+
 /* A phone with the keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box
    keeps a little room round its edge. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
