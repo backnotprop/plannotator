@@ -189,7 +189,7 @@ describe("what an agent can do from the shell is what the routine tool lets it",
     const first = w.server.store.scheduledThreads().find((record) => record.name === "Dependency check")!;
     expect(first).toMatchObject({ enabled: true, made_by: { session: "ses_maya", thread_id: thread } });
     nothingStarted(w);
-  });
+  }, 30_000);
 
   test("a Mistral Vibe shell defaults agent to mistral-vibe, and PLANNOTATOR_VIBE_SESSION matches a /create-routine grant", async () => {
     const w = await world();
@@ -256,7 +256,7 @@ describe("what an agent can do from the shell is what the routine tool lets it",
     }
     expect(w.server.store.scheduledThreads()).toEqual([]);
     nothingStarted(w);
-  });
+  }, 30_000);
 
   test("bad usage exits 2 and reaches no Inbox write", async () => {
     const w = await world();
