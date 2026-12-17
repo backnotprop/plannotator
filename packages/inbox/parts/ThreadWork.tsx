@@ -1,12 +1,14 @@
 import { useMemo, type ReactNode } from 'react';
 import { RunStopSlot } from '../components/RunStop';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
-import { useThreadSubagents } from '../data/subagents';
+import { useSubagentsSwitch, useThreadSubagents } from '../data/subagents';
 import { useCoordinatorRexWait } from '../coordinator/rexWait';
 import { useOutsideRun } from './outsideRun';
 import { handoffs, Subagents } from './Subagents';
 import { isWorking } from './sharedActivity';
 import { WorkLine, type WorkLineProps } from './WorkLine';
+import { SubagentWords, subagentsAlso } from './SubagentWords';
+import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
 
 interface ThreadWork {
   threadId: string;
@@ -27,11 +29,17 @@ interface ThreadWork {
 export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launched, coordinator = false, onJump, onPanel }: ThreadWork) {
   // An agent the Inbox did not start (opened by hand in a terminal, in T3 Code): the same line, with no Stop.
   const outside = useOutsideRun(inFoot && !hidden && !launched, threadId, machine, feed);
-  const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true })?.subagents;
-  const gaps = useMemo(() => all?.length ? handoffs(feed, all) : null, [feed, all]);
+  // An ordinary thread's for everyone; a coordinator's, and their actions in a run's line, only with the switch `subagents`.
+  const switchOn = useSubagentsSwitch();
+  const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true, ordinary: !coordinator })?.subagents;
+  // Only a coordinator's chat marks where they started; an ordinary thread's conversation says nothing of them (the
+  // person, 2026-12-17: "I'm not certain we need to pollute the thread"): they are in the checklist's panel.
+  const gaps = useMemo(() => coordinator && all?.length ? handoffs(feed, all) : null, [coordinator, feed, all]);
   const workers = inFoot && all?.length ? all : null;
   const running = workers?.filter(isWorking);
   const live = running?.length ? { thread: threadId, since: Math.min(...running.map(one => one.started_at)) } : undefined;
+  // Its subagents at work here speak in the checklist beside Reply, or in its place (SubagentWords.tsx), never in a line of their own.
+  const subs = !!live && !coordinator;
 
   function markersAt(index: number) {
     const gap = gaps?.get(index);
@@ -50,22 +58,30 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   }
 
   function drawn({ stop, waiting = null, empty = null, ...line }: StripProps) {
-    const run = line.run ?? outside;
-    if (!run && !line.pending && !workers && !waiting) return empty;
+    // While its subagents work here, the agent's own line speaks only for a run the Inbox started (it carries their actions too).
+    const run = subs ? line.run : line.run ?? outside;
+    if (!run && !line.pending && !(coordinator && workers) && !waiting) return empty;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
         {waiting && !line.pending ? (
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
-        {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
+        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} />}
+        {workers && coordinator && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
         {stop && line.run && <RunStopSlot slot={stop} />}
       </div>
     );
   }
 
-  return { markersAt, strip, inFoot: !!workers, active: !!live };
+  /** The checklist beside Reply, carrying what its subagents do; with no checklist, those words alone in its place. */
+  function steps(props: StepsButtonProps) {
+    const own = !coordinator && workers ? { threadId, machine, all: workers, onJump } : null;
+    if (props.lists.length) return <StepsButton {...props} also={own && subagentsAlso(own)} />;
+    return own && <SubagentWords {...own} phone={props.phone} />;
+  }
+
+  return { markersAt, strip, steps, inFoot: !!workers, active: !!live && !subs };
 }
 
 /** `empty`: what stands in the foot while nothing shows (a coordinator's chat keeps the line's room, so nothing moves). */
