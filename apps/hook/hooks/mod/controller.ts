@@ -199,6 +199,12 @@ export function classifyHostCloseAnswer(response: HttpResult | null): HostCloseA
 
 export const STORE_LAUNCHES = 'launches'
 export const STORE_APPROVALS = 'approvals'
+/**
+ * "Decide in Claude Code instead", waiting for the plan's next call. Never
+ * under `approvals`: an older mod in another process on the same session
+ * (`claude --continue`) reads every entry there as an approval and allows it.
+ */
+export const STORE_HANDOVERS = 'planHandovers'
 
 const TICK_MS = 1_000
 /** Liveness check of a launch whose server has not decided yet. */
@@ -612,9 +618,19 @@ export class PlannotatorMod {
    * already used it.
    */
   private async loadApproval(): Promise<void> {
-    const approvals = await this.host.storeGet(STORE_APPROVALS)
-    const approval = approvals && typeof approvals === 'object' ? (approvals as Record<string, PendingApproval>)[this.session.sessionId] : undefined
-    this.approval = approval && typeof approval.hash === 'string' ? approval : null
+    const entryOf = async (key: string) => {
+      const all = await this.host.storeGet(key)
+      const entry = all && typeof all === 'object' ? (all as Record<string, PendingApproval>)[this.session.sessionId] : undefined
+      return entry && typeof entry.hash === 'string' ? entry : null
+    }
+    // A hand-over first: never read as an approval.
+    const handover = await entryOf(STORE_HANDOVERS)
+    if (handover) {
+      this.approval = { ...handover, hostDialog: true }
+      return
+    }
+    const approval = await entryOf(STORE_APPROVALS)
+    this.approval = approval && !approval.hostDialog ? approval : null
   }
 
   /**
@@ -883,12 +899,17 @@ export class PlannotatorMod {
     await this.host.storeSet(STORE_LAUNCHES, [...others, ...mine])
   }
 
+  /** A hand-over goes under its own key, an approval under `approvals`; the other key's entry for this session goes. */
   private async persistApproval(): Promise<void> {
-    const stored = await this.host.storeGet(STORE_APPROVALS)
-    const all = stored && typeof stored === 'object' ? { ...(stored as Record<string, PendingApproval>) } : {}
-    if (this.approval) all[this.session.sessionId] = this.approval
-    else delete all[this.session.sessionId]
-    await this.host.storeSet(STORE_APPROVALS, all)
+    for (const key of [STORE_APPROVALS, STORE_HANDOVERS]) {
+      const stored = await this.host.storeGet(key)
+      const all = stored && typeof stored === 'object' ? { ...(stored as Record<string, PendingApproval>) } : {}
+      const mine = this.approval && !!this.approval.hostDialog === (key === STORE_HANDOVERS) ? this.approval : null
+      if (!mine && !(this.session.sessionId in all)) continue
+      if (mine) all[this.session.sessionId] = mine
+      else delete all[this.session.sessionId]
+      await this.host.storeSet(key, all)
+    }
   }
 
   private hasWork(): boolean {

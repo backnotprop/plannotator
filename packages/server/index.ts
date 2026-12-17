@@ -274,6 +274,9 @@ export async function startPlannotatorServer(
   // shows and a stale one is refused (409), so nobody approves unseen text.
   let planRevision = 0;
   let decisionSettled = false;
+  // What settled it: a later decision from another tab is told (`duplicate`), so its page shows what really happened.
+  let settledAs: "approved" | "denied" | "handed-over" | undefined;
+  const duplicateBody = () => ({ ok: true, duplicate: true, ...(settledAs ? { decision: settledAs } : {}) });
   // Hold the revision while a decision awaits note integrations. Count claims
   // so one failed save cannot release another request still in progress.
   let decisionClaims = 0;
@@ -873,7 +876,7 @@ export async function startPlannotatorServer(
             const rawApproveBody = (await req.json().catch(() => ({}))) as Record<string, unknown> | null;
             if (checkServerSession(rawApproveBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
             // Match Pi: a retry before shutdown must not archive a second decision.
-            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
+            if (decisionSettled) return Response.json(duplicateBody());
             if (isStaleRevision(rawApproveBody)) return staleRevisionResponse();
             decisionClaims += 1;
             try {
@@ -966,6 +969,7 @@ export async function startPlannotatorServer(
             // Use permission mode from client request if provided, otherwise fall back to hook input
             const effectivePermissionMode = requestedPermissionMode || permissionMode;
             decisionSettled = true;
+            settledAs = "approved";
             resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode });
             return Response.json({ ok: true, savedPath });
           }
@@ -977,11 +981,14 @@ export async function startPlannotatorServer(
           if (url.pathname === "/api/host-dialog" && req.method === "POST" && hostDialogApproval) {
             const rawBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
             if (checkServerSession(rawBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
-            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
+            // An Approve or Deny already saving (another tab) decides: wait for it, then say which.
+            while (decisionClaims > 0 && !decisionSettled) await Bun.sleep(50);
+            if (decisionSettled) return Response.json(duplicateBody());
             if (isStaleRevision(rawBody)) return staleRevisionResponse();
             deleteDraft(draftKey, readDraftGenerationFromBody(rawBody ?? {}));
             planDocumentDrafts?.settle(url.searchParams.get("client"));
             decisionSettled = true;
+            settledAs = "handed-over";
             resolveDecision({ approved: false, toHostDialog: true });
             return Response.json({ ok: true });
           }
@@ -995,7 +1002,7 @@ export async function startPlannotatorServer(
             let answersOnly = false;
             const rawDenyBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
             if (checkServerSession(rawDenyBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
-            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
+            if (decisionSettled) return Response.json(duplicateBody());
             if (isStaleRevision(rawDenyBody)) return staleRevisionResponse();
             decisionClaims += 1;
             try {
@@ -1035,6 +1042,7 @@ export async function startPlannotatorServer(
             deleteDraft(draftKey, draftGeneration);
             planDocumentDrafts?.settle(url.searchParams.get("client"));
             decisionSettled = true;
+            settledAs = "denied";
             if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
             resolveDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
             return Response.json({ ok: true, savedPath });

@@ -335,7 +335,7 @@ import { blocksForDocument, blocksForRenderAs, collectSubmittedAnnotations, merg
 import { buildDecisionSpec, type DecisionActionId, type DecisionExtraActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
 import { DecisionNoteDialog, type DecisionControlProps, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
 import { AgentSwitchMenuSection, PermissionModeMenuLine } from '@plannotator/ui/components/PlanDecisionMenuExtras';
-import { resolvePlanDecisionAction } from './planDecision';
+import { resolvePlanDecisionAction, settledElsewhere } from './planDecision';
 import {
   compactPrimaryIdForDecision,
   compactRowIdForDecisionItem,
@@ -4524,7 +4524,9 @@ const App: React.FC = () => {
       }
       // A 500 used to fall through to the Approved screen (#1392).
       await assertSendOk(res);
-      setSubmitted('approved');
+      const settled = await settledElsewhere(res);
+      if (settled === 'handed-over') setHandedToHost(true);
+      setSubmitted(settled === 'handed-over' ? 'exited' : settled ?? 'approved');
       return true;
     } catch (error) {
       setIsSubmitting(false);
@@ -4581,7 +4583,9 @@ const App: React.FC = () => {
       }
       // A 500 used to fall through to the Feedback Sent screen (#1392).
       await assertSendOk(res);
-      setSubmitted('denied');
+      const settled = await settledElsewhere(res);
+      if (settled === 'handed-over') setHandedToHost(true);
+      setSubmitted(settled === 'handed-over' ? 'exited' : settled ?? 'denied');
       return true;
     } catch (error) {
       setIsSubmitting(false);
@@ -4774,15 +4778,19 @@ const App: React.FC = () => {
   // host shows its own plan dialog. Nothing is sent and nothing is recorded as
   // approved; comments were warned about first (the row's confirm) and the
   // draft goes, as with Close.
-  const handleDecideInHost = useCallback(async () => {
+  // Another tab may have decided first: the screen says what really happened.
+  // A failure shows Approve's toast (this row is in Approve's menu), with Retry.
+  const handleDecideInHost = useCallback(async (): Promise<void> => {
     setIsExiting(true);
+    sendStarted();
     try {
       flushToolbarCounts();
       const res = await fetch(withDraftClient('/api/host-dialog'), {
         method: 'POST',
+        signal: decisionSendSignal(),
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(withServerSession({ draftGeneration: getDraftGeneration(), ...planRevisionBodyField() })),
-      });
+      }).catch(throwUnreachable);
       if (await noteServerSessionMismatch(res)) {
         setIsExiting(false);
         return;
@@ -4792,11 +4800,19 @@ const App: React.FC = () => {
         handleStaleRevisionRefusal();
         return;
       }
-      if (!res.ok) throw new Error('Failed to close');
+      await assertSendOk(res);
+      const settled = await settledElsewhere(res);
+      if (settled === 'approved' || settled === 'denied') {
+        setSubmitted(settled);
+        return;
+      }
       setHandedToHost(true);
       setSubmitted('exited');
-    } catch {
+    } catch (error) {
       setIsExiting(false);
+      showSendFailureToast({ what: 'approval', error, onRetry: () => { void handleDecideInHost(); } });
+    } finally {
+      sendSettled();
     }
   }, [withDraftClient]);
 

@@ -10,15 +10,18 @@ import { join, resolve } from "node:path";
 import {
   MOD_PLAN_APPROVAL_MAX_AGE_MS,
   MOD_PLAN_APPROVAL_VERSION,
+  MOD_PLAN_HANDOVER_VERSION,
   MOD_PLAN_APPROVALS_DIR,
   modPlanApprovalsDir,
   modPlanHash,
   takeModPlanApproval,
 } from "./mod-plan-approval";
+import { takeModPlanApproval as takeModPlanApprovalV0_29_37 } from "./test-fixtures/mod-plan-approval-v0.29.37";
 import {
   normalizePlanForHash,
   PLAN_APPROVAL_RECORD_VERSION,
   PLAN_APPROVALS_DIR,
+  PLAN_HANDOVER_RECORD_VERSION,
   planApprovalRecord,
 } from "../hooks/mod/plan";
 import { planApprovalPathOf } from "../hooks/mod/launch";
@@ -84,6 +87,7 @@ describe("the mod and the CLI agree on the record", () => {
   test("the folder name, the version and the hash", async () => {
     expect(PLAN_APPROVALS_DIR).toBe(MOD_PLAN_APPROVALS_DIR);
     expect(PLAN_APPROVAL_RECORD_VERSION).toBe(MOD_PLAN_APPROVAL_VERSION);
+    expect(PLAN_HANDOVER_RECORD_VERSION).toBe(MOD_PLAN_HANDOVER_VERSION);
     const plan = `${PLAN}\n\n  `;
     expect(modPlanHash(plan)).toBe(await modSha256(normalizePlanForHash(plan)));
     expect(planApprovalPathOf("/data", SESSION, "t").dir).toBe(modPlanApprovalsDir("/data", SESSION)!);
@@ -114,6 +118,15 @@ describe("takeModPlanApproval", () => {
     expect(existsSync(path)).toBe(false);
     // Used: a later ExitPlanMode (after "keep planning" in the dialog) gets nothing from it.
     expect(takeModPlanApproval(permissionRequest(), { dataDir, now: Date.now() })).toBeNull();
+  });
+
+  test("an older classic hook (v0.29.37) never reads a hand-over as an approval: it skips the record, an approval it still allows", async () => {
+    const dataDir = scratch();
+    const handover = await writeModRecord(dataDir, { hostDialog: true });
+    expect(takeModPlanApprovalV0_29_37(permissionRequest(), { dataDir, now: Date.now() })).toBeNull();
+    expect(existsSync(handover)).toBe(true);
+    await writeModRecord(dataDir, { toolUseId: "toolu_03" });
+    expect(takeModPlanApprovalV0_29_37(permissionRequest(), { dataDir, now: Date.now() })?.behavior).toBe("allow");
   });
 
   test("the plan file wins over a stale inline plan, as the mod matched it (#1667)", async () => {

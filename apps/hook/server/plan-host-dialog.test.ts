@@ -105,11 +105,17 @@ async function view(base: string): Promise<{ hostDialogApproval?: boolean }> {
   return (await (await fetch(`${base}/api/plan`)).json()) as { hostDialogApproval?: boolean };
 }
 
-/** Every file the run wrote under its scratch root (plan snapshots, the feedback archive, history). */
+/**
+ * Every file the run wrote under its scratch root (plan snapshots, the
+ * feedback archive, history). Not Bun's own transpiler cache: HOME is the
+ * scratch root, so a fresh machine caches the CLI's compiled source (which
+ * holds the word "approved") under `.bun`.
+ */
 function written(root: string): string[] {
   return readdirSync(root, { recursive: true, withFileTypes: true })
     .filter((entry) => entry.isFile())
-    .map((entry) => join(entry.parentPath, entry.name));
+    .map((entry) => join(entry.parentPath, entry.name))
+    .filter((file) => !file.startsWith(join(root, ".bun")));
 }
 
 async function allowOf(proc: { exited: Promise<number>; stdout: ReadableStream }) {
@@ -136,6 +142,9 @@ describe("Decide in Claude Code instead (classic hook)", () => {
     const proc = startHook(s, { CLAUDE_CODE_ENTRYPOINT: "cli" });
     const base = await waitForBase(s.ready);
     expect(await post(base, "/api/approve", { permissionMode: "acceptEdits" })).toBe(200);
+    // The row clicked in another tab afterwards: told Approve won, so that tab says so.
+    const late = await fetch(`${base}/api/host-dialog`, { method: "POST", body: "{}" });
+    expect(await late.json()).toEqual({ ok: true, duplicate: true, decision: "approved" });
     const decision = await allowOf(proc);
     expect(decision.behavior).toBe("allow");
     expect(decision.updatedInput.plan).toBe(PLAN);

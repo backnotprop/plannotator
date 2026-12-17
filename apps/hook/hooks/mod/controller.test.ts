@@ -3,7 +3,7 @@ import { PlannotatorMod, STORE_LAUNCHES } from './controller'
 import { PromptDropped } from './host'
 import { PLAN_APPROVAL_NEXT_STEP } from './delivery'
 import { inboxCommandBriefing } from './inbox-contract'
-import { CLASSIC_PLAN_REVIEW_TEXT } from './plan'
+import { CLASSIC_PLAN_REVIEW_TEXT, normalizePlanForHash } from './plan'
 import { PLANNOTATOR_BUNDLE_HINT_LINE, PLANNOTATOR_TOOL_BUNDLE_UNAVAILABLE_TEXT } from './tool'
 import { fakeHost, type FakeHost, type RunCall } from './testing/fake-host'
 
@@ -250,6 +250,35 @@ describe('plan review', () => {
     expect(await reloaded.onPlanCall({ tool_use_id: 'toolu_02', plan: PLAN })).toEqual({ pass: true })
     expect(reloaded.onPlanPermission('toolu_02', { plan: PLAN })).toBeNull()
     expect(JSON.parse(host.files.get('/data/claude-code-mod/session-1/plan-approvals/toolu_02.json') ?? '{}').hostDialog).toBe(true)
+  })
+
+  test("Decide in Claude Code instead, read by an older mod in another process on the session (claude --continue): no approval to it", async () => {
+    // Verbatim from v0.29.37 controller.ts `loadApproval` (v0.28.0 `restore` reads the same) and plan.ts `planCallAction`.
+    const olderMod = (store: Map<string, unknown>, hash: string) => {
+      const approvals = store.get('approvals')
+      const approval = approvals && typeof approvals === 'object' ? (approvals as Record<string, { hash: string }>)[SESSION.sessionId] : undefined
+      const loaded = approval && typeof approval.hash === 'string' ? approval : null
+      return loaded && loaded.hash === hash ? 'pass-approved' : 'start'
+    }
+    const host = fakeHost()
+    serveOnLaunch(host)
+    const mod = new PlannotatorMod(host, { ...SESSION, planHostDialog: true })
+    await mod.onPlanCall({ tool_use_id: 't1', plan: PLAN })
+    decide(host, launches(host)[0]!, { surface: 'plan', decision: 'approved', message: 'ok', noop: false, approvedPlan: PLAN })
+    await host.tick()
+    const hash = await host.sha256(normalizePlanForHash(PLAN))
+    // The older reader does see an approval.
+    expect(olderMod(host.store, hash)).toBe('pass-approved')
+    expect(await mod.onPlanCall({ tool_use_id: 't2', plan: PLAN })).toEqual({ pass: true })
+
+    // The same plan reviewed again and handed over: nothing an older mod reads as approved.
+    await mod.onPlanCall({ tool_use_id: 't3', plan: PLAN })
+    expect(launches(host)).toHaveLength(2)
+    decide(host, launches(host)[1]!, { surface: 'plan', decision: 'dismissed', message: 'm', noop: false, approvedPlan: PLAN, hostDialog: true })
+    await host.tick()
+    expect(olderMod(host.store, hash)).toBe('start')
+    // This mod still passes it on to Claude Code's dialog.
+    expect(await new PlannotatorMod(host, { ...SESSION, planHostDialog: true }).onPlanCall({ tool_use_id: 't4', plan: PLAN })).toEqual({ pass: true })
   })
 
   test("Decide in Claude Code instead, resumed where no one sees that dialog (an Inbox-launched background session): a fresh review, never an allow", async () => {

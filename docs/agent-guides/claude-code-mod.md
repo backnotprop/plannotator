@@ -1444,10 +1444,20 @@ out there. Picking the row (`POST /api/host-dialog`) publishes
 `approvedPlan` (`planHostResult`); its message is `PLAN_HOST_DIALOG_MESSAGE`
 (`host-result.ts`: the person decides in Claude Code's dialog; call
 ExitPlanMode once more), under the heading "Left to Claude Code's dialog"
-(`outcomeOf`), with no `PLAN_APPROVAL_NEXT_STEP`. `settle` stores it like an
-approval (kept in `$.store`, so a reload keeps it) so the next ExitPlanMode
-for that plan passes `tool.call` and writes the record with `hostDialog:
-true`; `onPlanPermission` answers null so `classic.PermissionRequest` calls
+(`outcomeOf`), with no `PLAN_APPROVAL_NEXT_STEP`. `settle` keeps it in
+`$.store` (so a reload keeps it) under its own key, `planHandovers`
+(`STORE_HANDOVERS`), never `approvals`: an older mod in another process on
+the same session (`claude --continue`) reads every `approvals` entry as an
+approval and would allow the call. The next ExitPlanMode for that plan passes
+`tool.call` and writes the record as version 2 with `hostDialog: true`
+(`PLAN_HANDOVER_RECORD_VERSION`): an older command hook knows only version 1,
+skips it and opens its own review, never an allow (proved against the
+v0.29.37 reader, a verbatim copy in
+`apps/hook/server/test-fixtures/mod-plan-approval-v0.29.37.ts`, by
+`mod-plan-approval.test.ts`; the older mod's store read by `controller.test.ts`).
+A decision from a second tab after the review settled gets `duplicate` with
+`decision` (`approved`, `denied` or `handed-over`, both servers), so that tab
+shows what happened; `onPlanPermission` answers null so `classic.PermissionRequest` calls
 `next(e)` and marks a permission prompt up in the terminal
 (`terminal-prompts.ts`, the Inbox's blocked state, until the call runs or
 settles), and `takeModPlanApproval` answers `{ toHostDialog: true }`, so the

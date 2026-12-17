@@ -42,3 +42,15 @@ export function resolvePlanDecisionAction(id: DecisionActionId | DecisionExtraAc
       return { kind: "approve", discardFeedback: true };
   }
 }
+
+/**
+ * What already settled the review when a decision arrives second (another
+ * tab decided first): the server answers `duplicate` with it, so this tab's
+ * screen says what really happened. Undefined for a first decision, or an
+ * older server that does not say.
+ */
+export async function settledElsewhere(res: Response): Promise<"approved" | "denied" | "handed-over" | undefined> {
+  const body = (await res.json().catch(() => null)) as { duplicate?: unknown; decision?: unknown } | null;
+  if (body?.duplicate !== true) return undefined;
+  return body.decision === "approved" || body.decision === "denied" || body.decision === "handed-over" ? body.decision : undefined;
+}

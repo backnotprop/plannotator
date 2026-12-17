@@ -34,6 +34,8 @@ import { resolveClaudePlan } from "./claude-plan";
 export const MOD_PLAN_APPROVALS_DIR = "plan-approvals";
 /** The record's version. */
 export const MOD_PLAN_APPROVAL_VERSION = 1;
+/** A hand-over's version ("Decide in Claude Code instead"): one an older hook skips, never an approval to it. */
+export const MOD_PLAN_HANDOVER_VERSION = 2;
 /** A record older than this is left alone: the call it was written for is long gone. */
 export const MOD_PLAN_APPROVAL_MAX_AGE_MS = 10 * 60_000;
 
@@ -86,10 +88,9 @@ function parseRecord(text: string): ModPlanApprovalRecord | null {
   try {
     const value = JSON.parse(text) as Record<string, unknown>;
     if (!value || typeof value !== "object") return null;
-    if (value.v !== MOD_PLAN_APPROVAL_VERSION) return null;
+    if (value.v === MOD_PLAN_APPROVAL_VERSION ? value.hostDialog !== undefined : value.v !== MOD_PLAN_HANDOVER_VERSION || value.hostDialog !== true) return null;
     if (typeof value.hash !== "string" || typeof value.plan !== "string" || typeof value.at !== "number") return null;
     if (value.permissionMode !== undefined && typeof value.permissionMode !== "string") return null;
-    if (value.hostDialog !== undefined && value.hostDialog !== true) return null;
     return value as unknown as ModPlanApprovalRecord;
   } catch {
     return null;

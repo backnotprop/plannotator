@@ -79,9 +79,15 @@ export function planCallAction(
  */
 export const PLAN_APPROVALS_DIR = 'plan-approvals'
 export const PLAN_APPROVAL_RECORD_VERSION = 1
+/**
+ * "Decide in Claude Code instead": a version an older command hook does not
+ * know, so it skips the record (and opens its own review) instead of reading
+ * it as an approval and allowing the call.
+ */
+export const PLAN_HANDOVER_RECORD_VERSION = 2
 
 export interface PlanApprovalRecord {
-  v: typeof PLAN_APPROVAL_RECORD_VERSION
+  v: typeof PLAN_APPROVAL_RECORD_VERSION | typeof PLAN_HANDOVER_RECORD_VERSION
   hash: string
   plan: string
   permissionMode?: string
@@ -92,7 +98,7 @@ export interface PlanApprovalRecord {
 
 export function planApprovalRecord(approval: PendingApproval, at: number): PlanApprovalRecord {
   return {
-    v: PLAN_APPROVAL_RECORD_VERSION,
+    v: approval.hostDialog ? PLAN_HANDOVER_RECORD_VERSION : PLAN_APPROVAL_RECORD_VERSION,
     hash: approval.hash,
     plan: approval.plan,
     ...(approval.permissionMode ? { permissionMode: approval.permissionMode } : {}),
