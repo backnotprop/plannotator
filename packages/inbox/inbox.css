@@ -5548,11 +5548,12 @@ dialog.ib-cp::backdrop { background: oklch(0 0 0 / 0.45); }
 /* OpenCode's Agent column (build, plan) beside the model and the variant: the same room as a filterable list. */
 .ib-cp-picker.ib-cp-lch:not([data-phone]):has([data-compose-choice-menu="primary_agent"]) { width: min(480px, calc(100% - 28px)); }
 /* A new session's To is one line too (no second row under it): the name (down to its 5ch, never under its neighbour),
-   the agents' stack (before the name, with Swarm on) and the project's name (down to its 3em) are cut with "…", "in" and
-   the model button never are, and the draft's saved line shows whole or not at all: where it does not fit it wraps inside its own
+   the agents' stack (before the name, with Swarm on), the project's name (down to its 3em) and OpenCode's default model's
+   name (down to its 2.5em) are cut with "…", "in" and the rest of the model button never are, and the draft's saved line shows whole or not at all: where it does not fit it wraps inside its own
    one-line box (after the empty ::before) and is clipped, never cut to "Dra…" nor sent to a line of its own. */
 .ib-cp-to[data-start] > .ib-cp-startin { flex: 0 1 auto; }
 .ib-cp-startin > :is(.ib-cp-in, .ib-cp-lchbtn) { flex: none; }
+.ib-cp-startin > .ib-cp-lchbtn:has(> .ib-cp-lchw) { flex: 0 1 auto; min-width: 0; }
 .ib-cp-startin > [data-compose-folder] { flex: 0 1 auto; }
 .ib-cp-startin > [data-compose-folder] > :is(bdi, s) { flex: 0 1 auto; min-width: 3em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-cp-to[data-start] > .ib-cp-toname { min-width: min-content; }
