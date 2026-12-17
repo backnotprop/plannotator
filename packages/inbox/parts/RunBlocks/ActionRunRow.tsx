@@ -60,6 +60,8 @@ export function ActionRunRow({
     if (!at || at === document.body) stopRef.current?.focus({ preventScroll: true });
   }, []);
 
+  // The whole command shows in the panel only when the line cannot hold it.
+  const long = command.trim().includes('\n') || command.trim().length > 72;
   const head = command.split('\n')[0]!.trim() + (command.trim().includes('\n') ? ' …' : '');
   const link = run && live ? inboxRunLink(run.lines, run.partial) : null;
   const question = run && run.state === 'running' ? inboxRunQuestion(run) : null;
@@ -109,8 +111,8 @@ export function ActionRunRow({
       </div>
       {open && (
         <div className="ib-acr-panel" data-run-panel="">
-          <div className="ib-acr-full">
-            <pre>{command}</pre>
+          <div className={`ib-acr-full${long ? '' : ' ib-short'}`}>
+            {long && <pre>{command}</pre>}
             <Tip content="Copy">
               <button type="button" className="ib-acr-icon" aria-label="Copy the command" onClick={() => void copyTextToClipboard(command)}>
                 <Icon name="copy" />
@@ -140,7 +142,8 @@ function OpenLink({ link, computer }: { link: NonNullable<ReturnType<typeof inbo
         <span className="ib-acr-said">{`It opened ${link.label === 'Open the page' ? 'a page' : 'the sign-in page'} on ${computer}`}</span>
       ) : null}
       <a className={`ib-acr-link${link.opened ? ' ib-quiet' : ''}`} href={link.url} target="_blank" rel="noopener noreferrer" data-run-open="">
-        {link.opened ? link.host : link.label}
+        {link.opened ? link.host : <span className="ib-acr-l">{link.label}</span>}
+        {!link.opened && <span className="ib-acr-s">{link.label === 'Open the page' ? 'Open' : 'Sign in'}</span>}
         {!link.opened && <span className="ib-acr-host">{link.host}</span>}
         <Icon name="external" />
       </a>

@@ -137,13 +137,10 @@ async function open(page: Page) {
   await page.goto(`${world.url}/#thread=${world.thread}`);
   await expect(done(page)).toBeVisible();
   await page.waitForTimeout(600);
-  const hide = page.locator('.ib-listcol button').first();
-  const label = (await hide.getAttribute('aria-label').catch(() => null)) ?? '';
-  if (shots) writeFileSync(join(shots, 'debug-sidebar.txt'), `${label}\n`);
-  if (/sidebar|list|panel/i.test(label)) {
-    await hide.click();
-    await page.waitForTimeout(400);
-  }
+  // The sidebar closed, and the pointer away from the left edge (it peeks the sidebar back).
+  await page.locator('[data-sidebar="trigger"]').first().click();
+  await page.mouse.move(1200, 600);
+  await page.waitForTimeout(1200);
   await done(page).scrollIntoViewIfNeeded();
   await page.locator('[data-action-card]').first().evaluate((el) => el.scrollIntoView({ block: 'start' }));
 }
@@ -209,6 +206,12 @@ test('three commands, one after the other: the item keeps its height while each 
     await field.press('Enter');
   });
   await shot(page, today ? '0-today-done' : '5-all-done');
+  if (today) {
+    // The end of the thread: what the runs left there.
+    await done(page).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+    await page.locator('.ib-pane, [data-thread-scroll]').first().evaluate((el) => el.scrollTo({ top: el.scrollHeight })).catch(() => {});
+    await shot(page, '0-today-done-end');
+  }
 
   if (!today) {
     // Run the last one again and say no: it fails, open at its last lines.
