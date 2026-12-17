@@ -117,7 +117,6 @@
 [data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll > .ib-rfiles { padding-top: 0; }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: var(--chat-edge); }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rtext::placeholder { color: color-mix(in oklab, var(--foreground) 62%, var(--card)); }
-[data-co-chat] .ib-chatbar .ib-rplus { margin-left: -1px; }
 /* With a picture or file in the box the field is as tall as its words, as drawn: the box already has its room. An answer
    waiting with it keeps the three lines. */
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:has(.ib-rfiles):not(:has(.ib-ranswers)) .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 0; }
@@ -143,7 +142,7 @@
   .pn-inbox [data-co-chat] .ib-chat-context { padding-top: 6px; row-gap: 0; }
   [data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll { padding-top: 10px; }
   /* The + glyph on the same edge as the words. */
-  [data-co-chat] .ib-chatbar .ib-rplus { margin-left: -4px; }
+  .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rplus { margin-left: -4px; }
   /* The keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box keeps its
      edge and drops its soft shadow, and the row held at the bottom takes the box's own face and corners. */
   :root[data-ib-keyboard-pin] .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent); }
