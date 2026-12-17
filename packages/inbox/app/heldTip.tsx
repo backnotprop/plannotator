@@ -142,7 +142,7 @@ export function HeldTip({ host, onShow }: { host: HeldTipHost; onShow: () => voi
         <button type="button" className="ib-btn ib-ghost" data-held-tip-not-now="" onClick={() => setOpen(false)}>
           {HELD_TIP_WORDS.notNow}
         </button>
-        <button type="button" className="ib-btn ib-pri" data-held-tip-turn-on="" onClick={turnOn}>
+        <button type="button" className="ib-btn ib-ghost" data-held-tip-turn-on="" onClick={turnOn}>
           {HELD_TIP_WORDS.turnOn}
         </button>
       </span>

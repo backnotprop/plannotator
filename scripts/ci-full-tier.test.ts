@@ -227,7 +227,7 @@ describe('CI tiers', () => {
       const ended = (run: Record<string, unknown>) =>
         Boolean(evaluate(blame.jobs.blame!.if!, { github: { event_name: 'workflow_run', repository: 'acme/p', event: { workflow_run: { conclusion: 'failure', path: '.github/workflows/heavy.yml', event: 'schedule', head_branch: 'main', head_repository: { full_name: 'acme/p' }, ...run } } } }));
       expect(ended({}), 'a red heavy run on main').toBe(true);
-      expect(ended({ event: 'workflow_dispatch' }), 'one started by hand on main').toBe(true);
+      expect(ended({ event: 'workflow_dispatch' }), 'one started by hand is read by whoever started it').toBe(false);
       for (const [why, run] of [
         ['green', { conclusion: 'success' }],
         ['cancelled', { conclusion: 'cancelled' }],
@@ -392,5 +392,55 @@ describe('CI tiers', () => {
     expect(checkout?.with?.['fetch-depth'], 'the test-only fix rule diffs the tag against an earlier commit: it needs main\'s history').toBe(0);
     for (const id of ['attest', 'npm-publish']) expect(needsOf(jobs[id]!), id).toContain('heavy-gate');
     expect(needsOf(jobs.release!)).toContain('attest');
+  });
+
+  /**
+   * Which jobs of release.yml run, by GitHub's rules: a job whose `if` calls no
+   * status function runs only when every job before it, all the way up, has
+   * succeeded; one that calls one (`!cancelled()`) is judged by its `if` alone.
+   * `fails` are the jobs that fail when they run.
+   */
+  function releaseRun(github: Record<string, unknown>, fails: string[] = []): Record<string, string> {
+    const { jobs } = workflow('release.yml');
+    const result: Record<string, string> = {};
+    const ancestors = (id: string): string[] => needsOf(jobs[id]!).flatMap((n) => [n, ...ancestors(n)]);
+    const settle = (id: string): string => {
+      if (result[id]) return result[id]!;
+      for (const n of needsOf(jobs[id]!)) settle(n);
+      const cond = (jobs[id]!.if ?? 'true')
+        .replace(/startsWith\(github\.ref, '([^']+)'\)/g, (_, prefix: string) => String(String(github.ref).startsWith(prefix)))
+        .replace(/needs\.([\w-]+)\./g, "needs['$1'].");
+      const needs = Object.fromEntries(needsOf(jobs[id]!).map((n) => [n, { result: result[n] }]));
+      const ok = /\b(always|cancelled|success|failure)\(/.test(cond) || ancestors(id).every((a) => result[a] === 'success');
+      return (result[id] = !(ok && evaluate(cond, { github, needs })) ? 'skipped' : fails.includes(id) ? 'failure' : 'success');
+    };
+    for (const id of Object.keys(jobs)) settle(id);
+    return result;
+  }
+  const TAG = { event_name: 'push', ref: 'refs/tags/v1.2.3', event: {} };
+  const DRY = { event_name: 'workflow_dispatch', ref: 'refs/heads/main', event: { inputs: { 'dry-run': 'true' } } };
+  const PUBLISH = ['attest', 'release', 'npm-publish'];
+
+  test('release.yml: on a tag the test job starts after heavy-gate, so its reuse check sees the heavy run the gate waited for', () => {
+    const { jobs } = workflow('release.yml');
+    expect(needsOf(jobs.test!)).toContain('heavy-gate');
+    const run = releaseRun(TAG);
+    for (const id of Object.keys(jobs)) expect(run[id], id).toBe('success');
+  });
+
+  test('release.yml: a failed or skipped job before them never lets a release or a publish run', () => {
+    const { jobs } = workflow('release.yml');
+    expect(releaseRun(TAG, ['heavy-gate']).test).toBe('skipped');
+    for (const id of Object.keys(jobs).filter((j) => !PUBLISH.includes(j))) {
+      const run = releaseRun(TAG, [id]);
+      for (const out of ['release', 'npm-publish']) expect(run[out], `${id} failed, ${out}`).toBe('skipped');
+    }
+  });
+
+  test('release.yml: a dry run (heavy-gate skipped) still tests, builds, smokes and packs, and publishes nothing', () => {
+    const run = releaseRun(DRY);
+    expect(run['heavy-gate']).toBe('skipped');
+    for (const id of ['test', 'build', 'smoke-binaries', 'pi-extension-ai-runtime-windows', 'install-script-smoke', 'npm-package', 'release-security']) expect(run[id], id).toBe('success');
+    for (const id of [...PUBLISH, 'viewer-pin-live', 'release-eligibility']) expect(run[id], id).toBe('skipped');
   });
 });
