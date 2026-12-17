@@ -724,8 +724,8 @@ export const INBOX_ASK_RECOGNISE_RULE = 'Ask only about things the person would 
 
 /**
  * A question that goes against an earlier decision says so (the understanding brief, 2026-12-15: from the card alone 0 of
- * 12 readers noticed, with one added line 12 of 12). After INBOX_ASK_RECOGNISE_RULE on the MCP `body`, in --help and
- * llms.txt; the agent tool's short body has it in its example's context line. Not in core's guide, for the same cut.
+ * 12 readers noticed, with one added line 12 of 12). After INBOX_ASK_RECOGNISE_RULE on the MCP `body` and in
+ * --help; the agent tool's short body has it in its example's context line. Not in core's guide, for the same cut.
  */
 export const INBOX_EARLIER_DECISION_RULE = 'When a choice goes against something the person already decided, say in the question what they decided and which choice changes it.'
 
