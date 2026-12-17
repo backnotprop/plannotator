@@ -46,6 +46,7 @@ import { useSnoozeBack } from './app/useSnoozeBack';
 import { usePageReload } from './app/usePageReload';
 import { takeBoardChanged } from './board/boardChanged';
 import { WarmWindowParts } from './lazyParts';
+import { useAskAgain } from './askAgain';
 import { TooltipProvider, TOOLTIP_SKIP_DELAY_MS } from '@plannotator/ui/components/Tooltip';
 import { TIP_DELAY_MS } from './components/Tip';
 import { configStore } from '@plannotator/ui/config';
@@ -1866,6 +1867,8 @@ function Inbox() {
       void loadUpdateDetails();
     }
   }, [route.page, refreshSettings, loadUpdateDetails]);
+  // Settings open on a read that got no answer: read again once the line is back, and its words go.
+  useAskAgain(route.page === 'settings' && settingsReadFailed ? 'settings' : null, () => inboxApi.settings(), () => void refreshSettings());
   // While Settings shows, General's and About's version rows follow the update control as it moves
   // (available, installing, failed, checking failing), not only what they read when Settings opened.
   // Only when the key changes: opening Settings already reads them (the effect above).
