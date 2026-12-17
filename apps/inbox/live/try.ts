@@ -31,7 +31,7 @@ parent.postMessage({ type: 'live:ready' }, '*');
   });
   // Open on Review, where the card is.
   const open = setInterval(() => {
-    const button = [...document.querySelectorAll<HTMLButtonElement>('[aria-label="Coordinator view"] button')].find((b) => b.textContent?.startsWith('Review'));
+    const button = document.querySelector<HTMLButtonElement>('button.ib-review-icon');
     if (!button) return;
     clearInterval(open);
     if (button.getAttribute('aria-pressed') !== 'true') button.click();

@@ -48,6 +48,8 @@ async function open(browser: Browser, phone = false): Promise<Page> {
   const context = await browser.newContext({ viewport: phone ? { width: 390, height: 780 } : { width: 1900, height: 1100 }, deviceScaleFactor: phone ? 2 : 1, colorScheme: 'dark' });
   contexts.push(context);
   await context.route('**/voice/status*', (route) => route.fulfill({ json: { state: 'ready', plan: null } }));
+  // A control that moved fails in a minute, not at the end of the run.
+  context.setDefaultTimeout(60_000);
   return context.newPage();
 }
 
@@ -269,7 +271,7 @@ test('record the box in each state, send the preview, photograph the Review card
 
   // The card itself, as they would use it: Review with the live box, then what the Inbox shows after Approve.
   const cardOf = (page: Page) => page.locator('article.ib-look');
-  const toReview = (page: Page) => page.getByRole('group', { name: 'Coordinator view' }).getByRole('button', { name: /^Review/ }).click();
+  const toReview = (page: Page) => page.locator('button.ib-review-icon').first().click();
   const press = async (card: Locator, group: string, button: string, wait = 3000) => {
     await card.getByRole('group', { name: group }).getByRole('button', { name: button, exact: true }).click();
     await card.page().waitForTimeout(wait);
