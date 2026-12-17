@@ -227,7 +227,7 @@ describe('CI tiers', () => {
       const ended = (run: Record<string, unknown>) =>
         Boolean(evaluate(blame.jobs.blame!.if!, { github: { event_name: 'workflow_run', repository: 'acme/p', event: { workflow_run: { conclusion: 'failure', path: '.github/workflows/heavy.yml', event: 'schedule', head_branch: 'main', head_repository: { full_name: 'acme/p' }, ...run } } } }));
       expect(ended({}), 'a red heavy run on main').toBe(true);
-      expect(ended({ event: 'workflow_dispatch' }), 'one started by hand on main').toBe(true);
+      expect(ended({ event: 'workflow_dispatch' }), 'one started by hand is read by whoever started it').toBe(false);
       for (const [why, run] of [
         ['green', { conclusion: 'success' }],
         ['cancelled', { conclusion: 'cancelled' }],
