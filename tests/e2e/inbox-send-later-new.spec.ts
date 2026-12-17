@@ -92,7 +92,7 @@ async function seed(on: Inbox) {
 async function shot(page: Page, name: string) {
   mkdirSync(shots, { recursive: true });
   await page.waitForTimeout(350);
-  await page.screenshot({ path: join(shots, `${name}.png`) });
+  await page.screenshot({ path: join(shots, `${name}.png`), scale: 'css' });
 }
 
 async function closeSidebar(page: Page) {
@@ -120,9 +120,22 @@ async function scheduleFromCompose(page: Page, on: Inbox, pace = 0, pictures = f
   if (pace) await dialog(page).getByRole('textbox', { name: 'Message' }).pressSequentially(TASK, { delay: 12 });
   else await dialog(page).getByRole('textbox', { name: 'Message' }).fill(TASK);
   await calm();
+  const foot = dialog(page).locator('.ib-cp-foot');
+  if (pictures) {
+    // At rest: the + where the paperclip was, nothing else changed; and its bottom row close up.
+    await page.mouse.move(950, 40);
+    await shot(page, 'N-1b-new-message-at-rest');
+    await foot.screenshot({ path: join(shots, 'N-1b-bottom-row-2x.png'), scale: 'device' });
+  }
   await dialog(page).locator('[data-reply-plus]').click();
   await expect(page.locator('[data-reply-plus-item="later"]')).toBeVisible();
-  if (pictures) await shot(page, 'N-1-new-message-plus-menu');
+  if (pictures) {
+    await shot(page, 'N-1-new-message-plus-menu');
+    const box = (await foot.boundingBox())!;
+    const menu = (await page.locator('[data-reply-plus-menu]').boundingBox())!;
+    const top = Math.min(box.y, menu.y) - 8;
+    await page.screenshot({ path: join(shots, 'N-1-bottom-row-2x.png'), scale: 'device', clip: { x: box.x - 8, y: top, width: box.width + 16, height: box.y + box.height + 8 - top } });
+  }
   await calm();
   await page.locator('[data-reply-plus-item="later"]').click();
   await expect(page.locator('[data-reply-plus-menu] [data-snooze-choice="tomorrow"]')).toBeVisible();
@@ -145,7 +158,7 @@ async function dueSoon(on: Inbox, id: string, ms = 3_000) {
 }
 
 async function window(browser: Browser, on: Inbox, video?: string) {
-  const context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', ...(video ? { recordVideo: { dir: video, size: WIDE } } : {}) });
+  const context = await browser.newContext({ viewport: WIDE, colorScheme: 'dark', ...(video ? { recordVideo: { dir: video, size: WIDE } } : { deviceScaleFactor: 2 }) });
   const page = await context.newPage();
   const errors: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -281,7 +294,7 @@ test('film: write a task, schedule it, the row, open it; then it sends and the a
   await seed(on);
   const video = join(shots, 'film-raw');
   const { page, context } = await window(browser, on, video);
-  const frame = async (n: number) => page.screenshot({ path: join(shots, `N-film-frame-${n}.png`) });
+  const frame = async (n: number) => page.screenshot({ path: join(shots, `N-film-frame-${n}.png`), scale: 'css' });
   await page.waitForTimeout(900);
   await scheduleFromCompose(page, on, 700);
   await page.waitForTimeout(900);
