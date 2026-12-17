@@ -15,6 +15,7 @@ import { threadLinkAttachments } from '../artifacts';
 import { AnnotationsChip } from '../components/AnnotationsChip';
 import { CommentPictures } from '../commentPictures';
 import { DontAskCards } from '../components/DontAsk';
+import { useOtherFieldVoice } from '../components/FieldVoice';
 import { isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { agentName, whenTime } from '../format';
 import { HostMark } from '../icons';
@@ -153,9 +154,11 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
   const cardRef = useRef<HTMLDivElement | null>(null);
   const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile });
   const [trying, setTrying] = useState(false);
+  // Words being said into one of its fields: Send waits for them.
+  const voice = useOtherFieldVoice();
   const going = away ? 0 : comments.chip.records.length;
   const send = async () => {
-    if ((!answer && going === 0) || sending || away) return;
+    if ((!answer && going === 0) || sending || away || voice.busyNow()) return;
     onSent();
     setSendState('sending');
     const sent = await here.send(q).catch(() => ({ left: true, uploading: undefined }));
@@ -167,7 +170,7 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
     <div ref={cardRef} className="ib-co-pu-card" data-co-passed-up-question={id}>
       <CommentPictures thread={thread.thread_id} records={comments.records}>
         <DontAskCards message={message} on>
-          <MessageBody
+          {voice.wrap(<MessageBody
             message={message}
             onlyQuestion={q.key}
             projectRoot={thread.project.root}
@@ -186,7 +189,7 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
             onOpenAttachment={(attachment) => openFile?.(attachment)}
             onTryPrototype={() => setTrying(true)}
             comments={sending || away ? undefined : comments.body}
-          />
+          />)}
         </DontAskCards>
       </CommentPictures>
       {trying && createPortal(
@@ -194,7 +197,7 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
         cardRef.current?.closest('.pn-inbox') ?? document.body,
       )}
       <div className="ib-co-pu-foot">
-        <button type="button" className="ib-btn ib-pri" disabled={(!answer && going === 0) || sending || away} onClick={() => void send()} data-co-passed-up-send="">
+        <button type="button" className="ib-btn ib-pri" disabled={(!answer && going === 0) || sending || away || voice.busy} onClick={() => void send()} data-co-passed-up-send="">
           Send
         </button>
         {!away && <AnnotationsChip {...comments.chip} />}

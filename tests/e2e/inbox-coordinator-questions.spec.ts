@@ -20,10 +20,11 @@
  * Pictures: PLANNOTATOR_COORDINATOR_QUESTIONS_SHOTS or .local/test-results/coordinator-questions/. Made-up projects only.
  * Build the binary first (see inbox.spec.ts).
  */
-import { devices, expect, test, type Browser, type Page } from './inbox-test';
+import { devices, expect, test, type Browser, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fakeSpeech, micOf } from './fake-speech';
 import { finger, png } from './phone-touch';
 import { scratchProject } from '../../scripts/inbox-sim';
 import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } from './inbox-scratch';
@@ -705,68 +706,6 @@ test('a before and after on a passed-up card opens as a pair, on the computer th
   }
 });
 
-// The person, 2026-12-16: "What exactly are these floating cards? ... I can't actually do anything." The card under a
-// waiting thread's line says its question, and one press decides it there, with the chat where it was.
-for (const from of ['laptop', 'studio', 'phone'] as const) {
-  test(`10. a waiting thread's card in the chat on ${from}: its question, a press opens Decide on it, the answer goes and the next question takes its place`, async ({ browser }) => {
-    // The permission an earlier test has the agent ask for would wait here too.
-    laptop.fake.configure({ prompts: [] });
-    const r = await round([]);
-    const started = await r.verb({ verb: 'start', agent: 'claude-code', folder, name: `Sources in any space, ${from}`, body: 'Make sources work in any space.' });
-    const worker = /msg_[0-9A-Z]{26}/.exec(started)![0];
-    await say(r.session, null, 'Sources work in any space now. Two things are yours.', r.chat);
-    const asks = await say(`ses-sources-${from}`, null, [
-      ':::question', 'May sources go on staging tonight?', '', '- [ ] Yes, tonight', '- [ ] After the demo', '', 'Holds up: putting sources on staging', ':::', '',
-      ':::question', 'Should a space without a plan still show the Plan tab?', '', '- [ ] Hide it', '- [ ] Show it empty', '', 'Stopped: I build the model once you pick', ':::',
-    ].join('\n'), worker);
-    for (const q of asks.questions!) await r.verb({ verb: 'pass-up', item: `${asks.message_id}/${q.key}`, why: 'Yours to decide.' });
-    const phone = from === 'phone';
-    const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
-    const context = await browser.newContext({ viewport: size, colorScheme: 'dark', recordVideo: { dir: join(shots, `film-wait-${from}`), size } });
-    const home = from === 'studio' ? studio : laptop;
-    await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
-    const page = await context.newPage();
-    page.on('pageerror', (error) => errors.push(error.message));
-    try {
-      await open(page, home, r.chat);
-      // A pointer at the left edge slides the closed sidebar out.
-      if (!phone) await page.mouse.move(950, 500, { steps: 4 });
-      const wait = pane(page, r.chat).locator('[data-co-wait]');
-      const mode = page.locator('[data-decision-mode]');
-      // One card, for the question that stops the agent.
-      await expect(wait).toHaveCount(1, { timeout: 30_000 });
-      await expect(wait).toContainText('Should a space without a plan still show the Plan tab?');
-      await expect(wait).toHaveAttribute('aria-haspopup', 'dialog', { timeout: 15_000 });
-      await wait.scrollIntoViewIfNeeded();
-      await page.waitForTimeout(900);
-      await page.screenshot({ path: join(shots, `10-card-${from}.png`) });
-      const top = (await wait.boundingBox())!.y;
-      await wait.click();
-      await expect(mode.locator('[data-question-part="prompt"]')).toHaveText('Should a space without a plan still show the Plan tab?');
-      await page.waitForTimeout(900);
-      await page.screenshot({ path: join(shots, `10-decide-${from}.png`) });
-      await mode.locator('[data-question-option]', { hasText: 'Hide it' }).click();
-      await expect(mode).toHaveCount(0, { timeout: 15_000 });
-      // Back in this chat at the same spot, on the thread's other question.
-      await expect(wait).toContainText('May sources go on staging tonight?', { timeout: 15_000 });
-      await expect(page).toHaveURL(new RegExp(r.chat));
-      expect(Math.abs((await wait.boundingBox())!.y - top)).toBeLessThan(4);
-      await page.waitForTimeout(900);
-      await page.screenshot({ path: join(shots, `10-next-${from}.png`) });
-      await wait.click();
-      await mode.locator('[data-question-option]', { hasText: 'After the demo' }).click();
-      await expect(mode).toHaveCount(0, { timeout: 15_000 });
-      await expect(wait).toHaveCount(0, { timeout: 15_000 });
-      for (const q of asks.questions!) expect((await questionOf({ thread: worker, message: asks.message_id, key: q.key, prompt: '' })).state).toBe('sent');
-      await page.waitForTimeout(900);
-      await page.screenshot({ path: join(shots, `10-gone-${from}.png`) });
-      expect(errors).toEqual([]);
-    } finally {
-      await context.close();
-    }
-  });
-}
-
 test('a passed-up card brings the pictures and the page its message shows above the block, and each opens beside the chat', async () => {
   const r = await round([]);
   // The real case (the person, 2026-12-16): "finish it like these pictures" with every picture above the block.
@@ -959,6 +898,150 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await expect(page.locator(`[data-co-passed-up="${a.message}/${a.key}"]`).first()).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
       await page.waitForTimeout(1_000);
       await still('9-sent');
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+// The person, 2026-12-16: "What exactly are these floating cards? ... I can't actually do anything." The card under a
+// waiting thread's line says its question, and one press decides it there, with the chat where it was.
+for (const from of ['laptop', 'studio', 'phone'] as const) {
+  test(`10. a waiting thread's card in the chat on ${from}: its question, a press opens Decide on it, the answer goes and the next question takes its place`, async ({ browser }) => {
+    // The permission an earlier test has the agent ask for would wait here too.
+    laptop.fake.configure({ prompts: [] });
+    const r = await round([]);
+    const started = await r.verb({ verb: 'start', agent: 'claude-code', folder, name: `Sources in any space, ${from}`, body: 'Make sources work in any space.' });
+    const worker = /msg_[0-9A-Z]{26}/.exec(started)![0];
+    await say(r.session, null, 'Sources work in any space now. Two things are yours.', r.chat);
+    const asks = await say(`ses-sources-${from}`, null, [
+      ':::question', 'May sources go on staging tonight?', '', '- [ ] Yes, tonight', '- [ ] After the demo', '', 'Holds up: putting sources on staging', ':::', '',
+      ':::question', 'Should a space without a plan still show the Plan tab?', '', '- [ ] Hide it', '- [ ] Show it empty', '', 'Stopped: I build the model once you pick', ':::',
+    ].join('\n'), worker);
+    for (const q of asks.questions!) await r.verb({ verb: 'pass-up', item: `${asks.message_id}/${q.key}`, why: 'Yours to decide.' });
+    const phone = from === 'phone';
+    const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
+    const context = await browser.newContext({ viewport: size, colorScheme: 'dark', recordVideo: { dir: join(shots, `film-wait-${from}`), size } });
+    const home = from === 'studio' ? studio : laptop;
+    await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    try {
+      await open(page, home, r.chat);
+      // A pointer at the left edge slides the closed sidebar out.
+      if (!phone) await page.mouse.move(950, 500, { steps: 4 });
+      const wait = pane(page, r.chat).locator('[data-co-wait]');
+      const mode = page.locator('[data-decision-mode]');
+      // One card, for the question that stops the agent.
+      await expect(wait).toHaveCount(1, { timeout: 30_000 });
+      await expect(wait).toContainText('Should a space without a plan still show the Plan tab?');
+      await expect(wait).toHaveAttribute('aria-haspopup', 'dialog', { timeout: 15_000 });
+      await wait.scrollIntoViewIfNeeded();
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(shots, `10-card-${from}.png`) });
+      const top = (await wait.boundingBox())!.y;
+      await wait.click();
+      await expect(mode.locator('[data-question-part="prompt"]')).toHaveText('Should a space without a plan still show the Plan tab?');
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(shots, `10-decide-${from}.png`) });
+      await mode.locator('[data-question-option]', { hasText: 'Hide it' }).click();
+      await expect(mode).toHaveCount(0, { timeout: 15_000 });
+      // Back in this chat at the same spot, on the thread's other question.
+      await expect(wait).toContainText('May sources go on staging tonight?', { timeout: 15_000 });
+      await expect(page).toHaveURL(new RegExp(r.chat));
+      expect(Math.abs((await wait.boundingBox())!.y - top)).toBeLessThan(4);
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(shots, `10-next-${from}.png`) });
+      await wait.click();
+      await mode.locator('[data-question-option]', { hasText: 'After the demo' }).click();
+      await expect(mode).toHaveCount(0, { timeout: 15_000 });
+      await expect(wait).toHaveCount(0, { timeout: 15_000 });
+      for (const q of asks.questions!) expect((await questionOf({ thread: worker, message: asks.message_id, key: q.key, prompt: '' })).state).toBe('sent');
+      await page.waitForTimeout(900);
+      await page.screenshot({ path: join(shots, `10-gone-${from}.png`) });
+      expect(errors).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  });
+}
+
+// The person, 2026-12-16, from the phone: "Why in the decision question cards, on the input for optional or other
+// answer, is the microphone missing?" The note and the free text never had one, nor any field of a passed-up card.
+for (const from of ['laptop', 'studio', 'phone'] as const) {
+  test(`11. every answer field has its mic on ${from}: in the thread, in Decide and on a passed-up card, whose Send waits for the words`, async ({ browser }) => {
+    const r = await round([]);
+    const asks = await say(`ses-mic-${from}`, `Spring banner ${from}`, [
+      ':::question', 'When should the spring banner go up?', '', 'It sits over the shop header until the end of April.', '', '- [ ] This Friday', '- [ ] With the newsletter on Monday', '', 'Recommended: This Friday', ':::', '',
+      ':::question-text', 'What should the banner say?', ':::',
+    ].join('\n'));
+    await r.verb({ verb: 'adopt', thread: asks.thread_id });
+    for (const q of asks.questions!) await r.verb({ verb: 'pass-up', item: `${asks.message_id}/${q.key}` });
+    const [pick, words] = asks.questions!.map((q): Asked => ({ thread: asks.thread_id, message: asks.message_id, key: q.key, prompt: '' })) as [Asked, Asked];
+    const phone = from === 'phone';
+    const home = from === 'studio' ? studio : laptop;
+    const { serverSession } = await read<{ serverSession: string }>(home, '/api/inbox/health');
+    await post(`${base(home)}/api/inbox/settings`, { serverSession, voice: { on: true } }, { Origin: base(home) });
+    const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
+    const context = await browser.newContext({ viewport: size, hasTouch: phone, colorScheme: 'dark' });
+    await context.addCookies([{ url: home.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    const page = await context.newPage();
+    page.on('pageerror', (error) => errors.push(error.message));
+    const go = async (thread: string) => {
+      await open(page, home, thread);
+      // A pointer at the left edge slides the closed sidebar out.
+      if (!phone) await page.mouse.move(950, 500, { steps: 4 });
+    };
+    /** Each field of `within` has its mic, inside its own right edge; then the picture. */
+    const mics = async (within: Locator, fields: number, name: string) => {
+      const all = within.locator('textarea');
+      await expect(all).toHaveCount(fields);
+      for (const field of await all.all()) {
+        await expect(micOf(field)).toBeVisible();
+        const [box, at] = [(await field.boundingBox())!, (await micOf(field).boundingBox())!];
+        expect(at.x).toBeGreaterThan(box.x + box.width / 2);
+        expect(at.x + at.width).toBeLessThanOrEqual(box.x + box.width + 0.5);
+        expect(at.y + at.height / 2).toBeGreaterThan(box.y);
+        expect(at.y + at.height / 2).toBeLessThan(box.y + box.height);
+      }
+      await within.first().scrollIntoViewIfNeeded();
+      await page.waitForTimeout(600);
+      await page.screenshot({ path: join(shots, `11-${name}-${from}.png`) });
+    };
+    mkdirSync(shots, { recursive: true });
+    try {
+      const speech = await fakeSpeech(page);
+      await go(asks.thread_id);
+      const inThread = page.locator(`section.ib-pane [data-message-id="${asks.message_id}"]`);
+      await inThread.getByRole('button', { name: 'Add note' }).first().click();
+      await mics(inThread, 3, 'thread');
+
+      await page.locator('section.ib-pane [data-open-questions]').click();
+      await page.locator('[data-thread-decide]').click();
+      const decide = page.locator('[data-decision-mode] [data-decision-card]');
+      await decide.getByRole('button', { name: 'Add note' }).click();
+      await mics(decide, 2, 'decide');
+
+      await go(r.chat);
+      await expect(card(page, pick)).toBeVisible({ timeout: 20_000 });
+      await card(page, pick).getByRole('button', { name: 'Add note' }).click();
+      await mics(card(page, words), 1, 'card-words');
+      await mics(card(page, pick), 2, 'card');
+
+      // Said into the note: its card's Send waits while the words are on their way.
+      await choice(page, pick, 'This Friday').locator('input[data-question-control]').click();
+      const note = card(page, pick).locator('textarea').last();
+      const send = card(page, pick).locator('[data-co-passed-up-send]');
+      await expect(send).toBeEnabled();
+      await speech.take(note);
+      await expect(send).toBeDisabled();
+      await page.screenshot({ path: join(shots, `11-saying-${from}.png`) });
+      await speech.finish();
+      await expect(note).toHaveValue('the support team');
+      await expect(send).toBeEnabled();
+      await send.click();
+      await expect.poll(async () => JSON.stringify(await questionOf(pick)), { timeout: 20_000 }).toMatch(/(?=.*"state":"sent")(?=.*the support team)/);
       expect(errors).toEqual([]);
     } finally {
       await context.close();
