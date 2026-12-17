@@ -39,6 +39,10 @@ export function createSharedSessions(deps: SharedSessionsDeps) {
     return open;
   };
   return {
+    /** The open threads of `sessions` (a session and the ones it continues). */
+    open(sessions: readonly string[]): string[] {
+      return [...new Set(sessions.flatMap(openOf))];
+    },
     /** Whether any of `sessions` (a session and the ones it continues) works in an open thread other than `thread`. */
     elsewhere(sessions: readonly string[], thread: string): boolean {
       return !deps.ownChat(thread) && sessions.some((session) => openOf(session).some((other) => other !== thread));
