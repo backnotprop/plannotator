@@ -109,14 +109,29 @@ test("the coordinator's read: what is linked, from the file alone; its room, fro
   expect(await read()).toEqual({ linked: [{ provider: "boat", account: "stand-in" }, { provider: "conductor", account: "Stand-in" }] });
   expect(seen).toEqual([]);
   expect(await accounts.room()).toEqual([
-    "boat (stand-in): 3 of 100 machines running, 103 starts left today; start agents there with coordinator start --in boat.",
-    "Conductor (Stand-in): linked; the Inbox starts agents there (agent \"conductor\").",
+    "boat (stand-in): 3 of 100 machines running, 103 included starts left today; start agents there only when the person has said when and how: coordinator start --in boat.",
+    "Conductor (Stand-in): linked; start agents there only when the person has said when and how: coordinator start --agent conductor.",
   ]);
+});
+
+test("no included starts left is not no starts: the price of the next one, and a stop only when boat refuses it", async () => {
+  const room = async (more: Record<string, unknown>) => {
+    const { accounts } = setup({ limits: { canStart: true, activeSandboxes: 3, maxActiveSandboxes: 100, starts: { unlimited: false, day: { limit: 924, used: 924, remaining: 0 } }, ...more } });
+    await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
+    return (await accounts.room())[0]!;
+  };
+  const paid = await room({ nextStartDollars: 0.03 });
+  expect(paid).toContain("the included starts are used up and each further one costs $0.03; start agents there only when");
+  expect(paid).not.toContain("0 included");
+  expect(await room({ nextStartDollars: 0.004 })).toContain("each further one costs less than $0.01");
+  for (const refused of [{ nextStartDollars: null }, { canStart: false, nextStartDollars: null }, { canStart: false }]) {
+    expect(await room(refused)).toBe("boat (stand-in): 3 of 100 machines running, boat starts no more machines for now; start agents elsewhere until it does.");
+  }
 });
 
 test("boat's own answers: no start limit on an unlimited account, and a cost it left out is unknown, not $0", async () => {
   const { accounts } = setup({ limits: { canStart: true, activeSandboxes: 12, maxActiveSandboxes: null, starts: { unlimited: true } }, usage: { groups: [{ value: null, dollars: 3 }], hasMore: true } });
   await accounts.route(post("boat", GOOD), "/api/inbox/cloud-accounts/boat", "local");
-  expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; start agents there with coordinator start --in boat."]);
+  expect(await accounts.room()).toEqual(["boat (stand-in): 12 machines running; start agents there only when the person has said when and how: coordinator start --in boat."]);
   expect((await accounts.view()).accounts[0]!.now?.dollars_today).toBeNull();
 });

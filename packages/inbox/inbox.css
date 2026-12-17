@@ -460,6 +460,9 @@ button.ib-mut { border-radius: 6px; }
 .ib-side { --muted-foreground: var(--ib-side-mfg); --foreground: var(--ib-side-fg); color: var(--foreground); background: var(--ib-ground); border-right: 1px solid var(--ib-pane-line); display: flex; flex-direction: column; padding: max(14px, var(--pn-window-controls-height, 0px)) 10px 12px; }
 /* Floating (the peek, a phone's sheet), the sidebar keeps room on its right; docked, the panes' gutter is that room. */
 .ib-brand { display: flex; align-items: center; gap: 9px; padding: 0 6px 10px; }
+/* Every part, including each ray, reserves a layer so the next gesture can start
+   immediately. Release those hints while the face is paused out of sight. */
+.pn-inbox .am[data-off] :is(.am-x, .am-look, .am-e) { will-change: auto; }
 /* Workspaces' TaterSpriteSidebar: 24 frames of 77x88 at 2x shown 44 px high
    (a 924 px strip), mirrored, 3.5 s per loop; the first frame under reduced motion.
    The strip slides inside a one-frame window by `transform`, so the compositor runs the loop:
@@ -906,7 +909,6 @@ html[data-pn-inbox] [data-skill-human-only-notice] > p { padding-left: 0; }
 .ib-seg-o:hover { color: var(--foreground); }
 .ib-seg-o[data-on] { background: var(--card); color: var(--foreground); font-weight: 550; box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12); }
 /* Settings → General → Favicon: each choice shows its icon. */
-.ib-seg-o .ib-favicon-o { width: 16px; height: 16px; border-radius: 3px; flex: none; }
 .ib-seg-o input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
 .ib-seg-o:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-seg-o input:focus-visible { outline: none; }
@@ -1274,6 +1276,13 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-row .ib-subj { display: flex; align-items: center; gap: 12px; min-width: 0; overflow: hidden; container-type: inline-size; }
 .ib-row .ib-title { flex: 0 1 auto; min-width: 0; font-size: var(--ib-fs-14-5, 14.5px); line-height: 1.35; letter-spacing: -0.006em; color: var(--foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-row .ib-pv { flex: 0 1000000 auto; min-width: 0; font-size: var(--ib-fs-14, 14px); line-height: 1.35; color: var(--muted-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A long title can normally crowd the preview out. Leave the command and its count some room. */
+.ib-row .ib-pv-command { min-width: min(55%, 21ch); }
+.ib-pv-command { display: flex; align-items: baseline; }
+.ib-pv-command > * { white-space: pre; flex: none; }
+.ib-pv-command > code, .ib-pv-command > :last-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.ib-pv-command > code { flex-shrink: 1; min-width: min(4ch, 100%); font-size: 0.94em; }
+.ib-pv-command > :last-child { flex: 1 1 0; }
 .ib-row .ib-subj > .ib-att { flex: none; }
 .ib-row .ib-c { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; }
 .ib-row .ib-t { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
@@ -1414,9 +1423,12 @@ dialog.ib-dlg::backdrop { background: oklch(0 0 0 / 0.45); }
 :is(.ib-row, .ib-nrow):hover::before { background: color-mix(in oklch, var(--muted) 45%, transparent) !important; }
 :is(.ib-row, .ib-nrow).ib-sel::before { background: var(--ib-sel) !important; }
 :is(.ib-row, .ib-nrow).ib-sel:hover::before { background: var(--ib-sel-hover) !important; }
-/* The ring is the pill's inset shadow; a transparent outline stays for forced colours (Windows High Contrast
-   draws it, and drops the shadow). */
-.pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+/* The inset shadow draws focus. Even a transparent outline makes Chromium repaint the
+   row on every turn of a working mark. Forced colors drops shadows and needs the outline. */
+.pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: none; }
+@media (forced-colors: active) {
+  .pn-inbox :is(.ib-row, .ib-nrow):focus-visible { outline: 2px solid transparent; outline-offset: -2px; }
+}
 .pn-inbox :is(.ib-row, .ib-nrow):focus-visible::before { box-shadow: inset 0 0 0 2px var(--ring); }
 /* After Show (the held list's "N new … Show"): each row it brought in lights up where it landed, on the
    same pill, then fades (App.tsx sets data-lit once the rows have slid into place, for the animation's
@@ -7331,27 +7343,63 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
 /* A new step: its words rise 6 px into place once. */
 .ib-st-words[data-moved] { animation: ib-st-rise 240ms var(--ib-st-calm) both; }
 @keyframes ib-st-rise { from { opacity: 0; transform: translateY(6px); } }
-/* The session working on this very step (`data-steps-live`): a text shimmer, after Motion Primitives' TextShimmer
-   (MIT). Two layers painted into the name's glyphs (background-clip: text): on top a band, transparent, then the
-   foreground, then transparent, its half-width `--ib-st-spread` (2 px per character of the name, set by StepsButton);
-   under it the muted ink (at least 4.5:1). The band's layer is 250% wide and slides from 100% to 0%, 2 s, linear,
-   without end: it crosses left to right with no rest. One change from theirs: the half-width is capped at 10% of the
-   layer (a quarter of the name's box), so the band starts and ends wholly off the name, a cut long name too, and the
-   loop never jumps. None with reduced motion; a hidden tab paints nothing. None in forced colors either: there the
-   paint is dropped and a transparent fill would leave no text. */
+/* Live step (after Motion Primitives' TextShimmer, MIT). Each of the original backgrounds clips to
+   the glyphs separately. Keep the muted ink under the highlight, including at antialiased edges.
+   The band is 250% of the name. Moving it by 60% of its own width travels the original 150% of
+   the name in 2s. The 10% cap keeps the seam outside even an ellipsized name. */
 @media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
   .ib-st-name[data-steps-live] {
     --ib-st-band: min(var(--ib-st-spread, 40px), 10%);
-    background-image: linear-gradient(90deg, transparent calc(50% - var(--ib-st-band)), var(--foreground), transparent calc(50% + var(--ib-st-band))), linear-gradient(var(--muted-foreground), var(--muted-foreground));
-    background-size: 250% 100%, auto;
-    background-repeat: no-repeat;
-    background-position: 100% 50%;
-    -webkit-background-clip: text;
-    background-clip: text;
+    --ib-st-light: linear-gradient(90deg, transparent calc(50% - var(--ib-st-band)), var(--foreground), transparent calc(50% + var(--ib-st-band)));
+    --ib-st-ink: linear-gradient(var(--muted-foreground), var(--muted-foreground));
     -webkit-text-fill-color: transparent;
-    animation: ib-st-shimmer 2s linear infinite;
+  }
+  /* Full-screen phone dialogs hide the foot. Let the sheet finish fading in before
+     pausing, and resume as it closes. The moving strip inherits the name's state. */
+  .pn-inbox[data-steps-covered] .ib-st-name[data-steps-live],
+  .ib-st-line[data-phone][data-popup-open][data-steps-settled] .ib-st-name[data-steps-live] {
+    animation-play-state: paused;
+  }
+  @supports (-webkit-mask-clip: text) {
+    .ib-st-name[data-steps-live] { position: relative; }
+    .ib-st-name[data-steps-live]::before {
+      content: attr(data-steps-live);
+      /* A copy for the light only: screen readers already read the name itself (an engine without alt text keeps the line above). */
+      content: attr(data-steps-live) / "";
+      position: absolute; inset: 0;
+      overflow: hidden; text-overflow: ellipsis;
+      background-image: var(--ib-st-ink);
+      -webkit-background-clip: text;
+      background-clip: text;
+    }
+    .ib-st-light {
+      display: block; position: relative;
+      overflow: hidden; text-overflow: ellipsis;
+      -webkit-mask-image: linear-gradient(black, black);
+      -webkit-mask-clip: text;
+      animation-play-state: inherit;
+    }
+    .ib-st-light::before {
+      content: "";
+      position: absolute; inset: 0 auto 0 0; width: 250%;
+      background-image: var(--ib-st-light);
+      animation: ib-st-sweep 2s linear infinite;
+      animation-play-state: inherit;
+    }
+  }
+  @supports not (-webkit-mask-clip: text) {
+    .ib-st-name[data-steps-live] {
+      background-image: var(--ib-st-light), var(--ib-st-ink);
+      background-size: 250% 100%, auto;
+      background-repeat: no-repeat;
+      background-position: 100% 50%;
+      -webkit-background-clip: text;
+      background-clip: text;
+      animation: ib-st-shimmer 2s linear infinite;
+    }
   }
 }
+@keyframes ib-st-sweep { from { transform: translateX(-60%); } to { transform: translateX(0); } }
 @keyframes ib-st-shimmer { from { background-position: 100% 50%; } to { background-position: 0% 50%; } }
 @media (prefers-reduced-motion: reduce) {
   .ib-st-words[data-moved] { animation: none; }
@@ -8913,45 +8961,6 @@ dialog.ib-rwel.ib-cro-phone .ib-sw::before { content: ""; position: absolute; in
 .ib-rwel-failed { margin: -8px 0 0; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }
 .ib-rwel-acts { justify-content: flex-end; }
 
-/* The tab icon dialog ("Which favicon do you prefer?", components/TabIconChoice.tsx; the owner approved the mock,
-   2026-11-09): Code review's .ib-cro shell. Its picture is the browser's own tab strip at real
-   size, so the body reads as the page under the active tab. Tokens only. */
-.ib-tic { --tic-strip: color-mix(in oklch, var(--foreground) 7%, var(--popover)); --tic-sep: color-mix(in oklch, var(--foreground) 16%, var(--popover)); }
-html:not(.light) .ib-tic { --tic-strip: color-mix(in oklch, black 34%, var(--popover)); --tic-sep: color-mix(in oklch, var(--foreground) 14%, var(--popover)); }
-.ib-tic-strip { display: flex; align-items: flex-end; height: 52px; padding: 0 12px; background: var(--tic-strip); overflow: hidden; }
-.ib-tic-tab { position: relative; display: flex; align-items: center; gap: 8px; flex: 1 1 160px; min-width: 0; height: 36px; padding: 0 8px 0 12px; font: 400 12px/1 -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif; color: var(--muted-foreground); }
-.ib-tic-tab + .ib-tic-tab::before { content: ""; position: absolute; left: 0; top: 10px; width: 1px; height: 16px; background: var(--tic-sep); }
-.ib-tic-tab[data-on]::before, .ib-tic-tab[data-on] + .ib-tic-tab::before { display: none; }
-.ib-tic-tab[data-on] { flex: 0 0 200px; background: var(--popover); color: var(--foreground); border-radius: 8px 8px 0 0; }
-/* The active tab's feet curve out into the page, as a browser draws them. */
-.ib-tic-tab[data-on]::after, .ib-tic-foot { content: ""; position: absolute; bottom: 0; width: 8px; height: 8px; }
-.ib-tic-tab[data-on]::after { right: -8px; background: radial-gradient(circle at 100% 0, transparent 7.5px, var(--popover) 8px); }
-.ib-tic-foot { left: -8px; background: radial-gradient(circle at 0 0, transparent 7.5px, var(--popover) 8px); }
-.ib-tic-tab img { flex: none; width: 16px; height: 16px; }
-.ib-tic-title { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent); }
-.ib-tic-x { flex: none; width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; opacity: 0.7; }
-.ib-tic h2:focus { outline: none; }
-.ib-tic-opts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; min-width: 0; }
-.ib-tic-opt { position: relative; display: grid; justify-items: center; gap: 12px; padding: 20px 8px 16px; border-radius: 10px; box-shadow: inset 0 0 0 1px var(--border); cursor: pointer; transition: background-color 150ms ease-out, box-shadow 150ms ease-out; }
-.ib-tic-opt:hover { background: var(--ib-hover, var(--muted)); }
-.ib-tic-opt[data-on] { box-shadow: inset 0 0 0 2px var(--primary); }
-.ib-tic-opt:has(input:focus-visible) { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ib-tic-opt input { position: absolute; inset: 0; margin: 0; opacity: 0; cursor: pointer; }
-.ib-tic-big { display: block; width: 64px; height: 64px; }
-.ib-tic-name { display: inline-flex; align-items: center; gap: 6px; height: 20px; font-size: var(--ib-fs-14, 14px); font-weight: 500; color: var(--foreground); }
-.ib-tic-name img { width: 16px; height: 16px; flex: none; }
-.ib-tic-opt .ib-lvc-tag { margin-left: 2px; white-space: nowrap; }
-/* A phone: the shell's own (.ib-cro-phone: the button on top, 44 px), and the choices closer. */
-.ib-cro-phone .ib-tic-tab[data-on] { flex: 0 1 200px; }
-.ib-cro-phone .ib-tic-tab:not([data-on]) { flex-basis: 120px; }
-/* A narrow card: the "In use" tag goes under the name, never broken over two lines. */
-.ib-cro-phone .ib-tic-name { flex-wrap: wrap; justify-content: center; height: auto; row-gap: 6px; }
-.ib-cro-phone .ib-tic-opt .ib-lvc-tag { margin-left: 0; }
-.ib-cro-phone .ib-tic-opts { gap: 8px; }
-.ib-cro-phone .ib-tic-opt { padding: 16px 4px 12px; align-content: start; }
-.ib-cro-phone .ib-tic-big { width: 52px; height: 52px; }
-@media (prefers-reduced-motion: reduce) { .ib-tic-opt { transition: none; } }
-
 /* ---------- The one-time "themes" dialog (approval "inbox-theme-chooser", 2026-11-10; components/ThemeChooser.tsx) ----------
    A fan of three cards in one 3D context. Each card is one layer moved by one transform; its size comes from its depth, so
    the depth order is the order on screen and no z-index changes between cards. Only transform and opacity animate. The
@@ -10235,7 +10244,7 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-lk-dot .ib-row.ib-u::after { top: calc(50% - 3px); }
 .ib-lk-dot .ib-mrow.ib-u::after { left: 6px; top: 20px; }
 /* "Grey line under the name" 2 lines: the preview wraps to two lines, then "…" (three-line and phone rows). */
-.ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
+.ib-lk-pv2 :is(.ib-nrow .ib-l3, .ib-m3) > .ib-pv:not(.ib-pv-command) { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; white-space: normal; }
 /* With the preview on two lines, the open counts, pin, badge and book sit on its first line, as on a one-line
    preview, not halfway between its lines (the line centres its parts): each is a line of the preview's height,
    centred on it. The badge, taller than that line, starts at its top. A one-line preview looks as before. */
@@ -14280,20 +14289,7 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 /* While the feed follows its end, the browser must not anchor to an earlier paragraph. */
 .ib-pbody[data-follow-end] { overflow-anchor: none; }
 
-/* New coordinator shares New message's To and Send. Only the welcome scrolls when space is tight. */
-.pn-inbox dialog.ib-cp[data-co-welcome="open"]:not([data-phone]) {
-  top: max(12px, 4dvh);
-  max-height: calc(100dvh - max(24px, 8dvh));
-}
-.ib-cp-welcome { display: flex; flex-direction: column; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 20px; border-bottom: 1px solid var(--ib-line); }
-.pn-inbox dialog.ib-cp[data-co-welcome="open"] .ib-cp-body { flex: none; max-height: 22dvh; }
-.pn-inbox dialog.ib-cp[data-co-welcome="open"] .ib-cp-field :is(.ib-rtext,.ib-rmirror) { min-height: 1.6em; max-height: 16dvh; }
-.pn-inbox dialog.ib-cp[data-phone][data-co-welcome="open"] .ib-cp-pcard { flex: none; }
-dialog.ib-cp[data-phone] .ib-cp-welcome { flex: 1 1 auto; padding: 10px 18px 14px; border: 0; }
-.ib-co-fold { display: block; flex: none; padding: 10px 16px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); text-align: left; min-height: 44px; }
-.ib-co-fold:hover { color: var(--foreground); }
 .pn-inbox .ib-co-pagemain > .ib-wc ~ * { display: none; }
-.ib-co-pagemain > [data-welcome-open] { align-self: flex-start; }
 
 /* Usage setup for agents already in the Inbox. */
 .ib-u-fig.ib-uo-nav { color:var(--ib-usage-accent);font-weight:530; }

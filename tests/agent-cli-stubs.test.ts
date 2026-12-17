@@ -144,6 +144,7 @@ const OWN_FAKES = new Set([
   "voice-inbox.ts",
   "inbox-accounts.spec.ts",
   "inbox-accounts-page.spec.ts",
+  "inbox-coordinator-chat-box.spec.ts",
   "inbox-coordinator-projects.spec.ts",
   "inbox-launch-claude.spec.ts",
   "inbox-subagents.spec.ts",

@@ -68,6 +68,8 @@ export interface ComputerLoad {
   memory_pressure: "normal" | "high" | "critical" | null;
   /** Memory moved out to disk. A Mac low on memory swaps until it reads as free again, so this is said beside it. */
   swap_used_gb: number | null;
+  /** The disk the person's home folder is on. Absent: from an Inbox that does not say. */
+  disk?: { free_gb: number; total_gb: number } | null;
   /** The last minute's load, against the cores there are. */
   processor: { load: number; cores: number } | null;
 }
@@ -83,13 +85,19 @@ export interface ComputerAgents {
   not_known: number;
 }
 
-/** Counts the agents whose process runs here: not an ended one, a launch that stopped or failed, or one in the cloud. */
-export function computerAgents(agents: readonly InboxAgent[]): ComputerAgents {
-  const out: ComputerAgents = { open: 0, working: 0, waiting: 0, not_known: 0 };
-  for (const a of agents) {
+/** The agents whose process runs here: not an ended one, a launch that stopped or failed, or one in the cloud. */
+export function agentsRunningHere(agents: readonly InboxAgent[]): InboxAgent[] {
+  return agents.filter((a) => {
     const run = a.launch?.run;
     const gone = run === "stopped" || run === "missing" || run === "clone_failed" || run === "clone_cancelled" || (run === "failed" && !a.launch?.turn_error);
-    if (!a.live || a.state === "ended" || gone || a.moved || a.session.startsWith("cloud.")) continue;
+    return a.live && a.state !== "ended" && !gone && !a.moved && !a.session.startsWith("cloud.");
+  });
+}
+
+export function computerAgents(agents: readonly InboxAgent[]): ComputerAgents {
+  const out: ComputerAgents = { open: 0, working: 0, waiting: 0, not_known: 0 };
+  for (const a of agentsRunningHere(agents)) {
+    const run = a.launch?.run;
     out.open++;
     if (a.state === "working" || run === "working" || run === "starting") out.working++;
     else if (a.turns_unknown) out.not_known++;
@@ -104,12 +112,14 @@ export function computerAgents(agents: readonly InboxAgent[]): ComputerAgents {
  */
 export function cloudAgentsLine(agents: readonly InboxAgent[]): string | null {
   const n = agents.filter((a) => a.live && a.state !== "ended" && a.session.startsWith("cloud.")).length;
-  return n === 0 ? null : `${n} cloud agent${n === 1 ? "" : "s"} connected, off this computer: \`agents\` lists ${n === 1 ? "it" : "them"}, \`send\` gives ${n === 1 ? "it" : "one"} work`;
+  return n === 0 ? null : `${n} cloud agent${n === 1 ? "" : "s"} connected, off this computer: \`agents\` lists ${n === 1 ? "it" : "them"}, \`send\` gives ${n === 1 ? "it" : "one"} work when the person has said so`;
 }
 
 export interface CoordinatorUsage {
   /** Null: not read. */
   computer: (ComputerLoad & { agents: ComputerAgents }) | null;
+  /** The linked computers, each with its line; an agent can start there (`start --computer`). Absent: none linked. */
+  linked?: { name: string; line: string; unread?: "away" | "needs_update"; load: ComputerLoad | null; agents: ComputerAgents | null }[];
   /** The connected cloud agents' line, then one per linked cloud account, in its own words: what room it has. Empty: none of either. */
   cloud: string[];
   accounts: CoordinatorUsageAccount[];
@@ -251,11 +261,16 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
   return { computer, cloud, accounts, not_read, no_reader: NO_READER.filter((name) => name !== NAMES.pi || pi.length === 0) };
 }
 
-function computerText({ memory_free_percent: free, memory_pressure: pressure, swap_used_gb: swap, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string {
+/** Less free than this and a checkout with its packages, or a build, may fill it. */
+const DISK_LOW_GB = 10;
+
+/** How busy one computer is, a part each. */
+export function computerFigures({ memory_free_percent: free, memory_pressure: pressure, swap_used_gb: swap, disk, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string[] {
   const memory = free === null && pressure === null ? "memory not read" : [free !== null && `memory ${free}% free`, pressure && `${free === null ? "memory " : ""}pressure ${pressure}`].filter(Boolean).join(", ");
   const doing = [`${agents.working} working`, agents.waiting > 0 && `${agents.waiting} waiting on the person`, agents.not_known > 0 && `${agents.not_known} may be working (their app does not say)`].filter(Boolean).join(", ");
   const open = `${agents.open} agent${agents.open === 1 ? "" : "s"} open${agents.open > 0 ? `: ${doing}` : ""}`;
-  return ["This computer", memory, swap !== null && swap > 0 && `swap ${swap} GB used`, processor ? `processor load ${processor.load} on ${processor.cores} cores` : "processor load not read", open].filter(Boolean).join(" · ");
+  const room = disk && `disk ${disk.free_gb} GB free of ${disk.total_gb}${disk.free_gb < DISK_LOW_GB ? ", nearly full" : ""}`;
+  return [memory, swap !== null && swap > 0 && `swap ${swap} GB used`, room, processor ? `processor load ${processor.load} on ${processor.cores} cores` : "processor load not read", open].filter((part): part is string => !!part);
 }
 
 /** The lines the command prints: this computer, the cloud accounts, one per plan account, then the kinds not read. */
@@ -274,7 +289,7 @@ export function coordinatorUsageText(usage: CoordinatorUsage, now: number): stri
     const banked = a.resets ? `${a.resets.available} limit ${a.resets.available === 1 ? "reset" : "resets"} banked${a.resets.use_by ? `, first expires ${a.resets.use_by.slice(0, 10)}` : ""} (only the person can use one, on the Usage page or in the stopped thread)` : null;
     return [head, ...figures, banked, read].filter(Boolean).join(" · ");
   });
-  lines.unshift(...(usage.computer ? [computerText(usage.computer)] : []), ...usage.cloud);
+  lines.unshift(...(usage.computer ? [["This computer", ...computerFigures(usage.computer)].join(" · ")] : []), ...(usage.linked ?? []).map((one) => one.line), ...usage.cloud);
   if (usage.not_read.length > 0) lines.push(`Plan usage not read: ${usage.not_read.map((agent) => NAMES[agent]).join(", ")}.`);
   lines.push(`No plan figures for ${usage.no_reader.join(", ")}: the Inbox can't read them.`);
   return lines.join("\n");
