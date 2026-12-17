@@ -132,12 +132,12 @@ async function main() {
   await desk.locator('[data-decide-snooze]').click();
   await shot('a-snooze', desk, () => desk.getByRole('menu').waitFor());
   await desk.keyboard.press('Escape');
-  await go(desk, 'decide=a&item=tabs');
-  await shot('two-piles-waits', desk, () => card(desk).waitFor());
   await go(desk, 'decide=a&item=going');
-  await shot('two-piles-decided', desk, () => desk.locator('.ib-decide-went').waitFor());
+  await shot('a-going', desk, () => desk.locator('.ib-decide-went').waitFor());
   await go(desk, 'decide=a&item=finished');
-  await shot('two-piles-finished', desk, () => desk.locator('.ib-decide img').first().waitFor());
+  await shot('a-going-finished', desk, () => desk.locator('.ib-decide img').first().waitFor());
+  await go(desk, 'decide=c&item=going');
+  await shot('c-going', desk, () => desk.locator('.ib-decide-went').waitFor());
   await go(desk, 'decide=b');
   await shot('b', desk, () => card(desk).waitFor());
   await go(desk, 'decide=c');
@@ -162,7 +162,7 @@ async function main() {
     await phone.mouse.up();
   }
   await go(phone, 'decide=a&item=going');
-  await shot('phone-two-piles-decided', phone, () => phone.locator('.ib-decide-went').waitFor());
+  await shot('phone-a-going', phone, () => phone.locator('.ib-decide-went').waitFor());
   await go(phone, 'decide=b');
   await shot('phone-b', phone, () => phone.locator('.ib-pane').waitFor());
 
