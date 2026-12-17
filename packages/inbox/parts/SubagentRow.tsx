@@ -68,7 +68,8 @@ function Peek({ id, line, held, onJump }: { id: string; line: SubagentLine; held
   const steps = held.open?.launch_id === one.key ? held.open : null;
   // A paused one's last step was cut off when it was last heard, and is not going on now.
   const cut = steps && one.state === 'paused' && steps.ended_at === undefined ? steps.heard_at : null;
-  const doing = one.state === 'working' || one.state === 'waiting' ? one.doing : undefined;
+  // What it does now, only while its steps are not listed below (the last of them says it).
+  const doing = (one.state === 'working' || one.state === 'waiting') && !steps?.steps.length ? one.doing : undefined;
   // Paused, no clock runs: nothing does.
   const said = [whoseWords(line), `${PEEK_WORDS[one.state]}${one.state === 'paused' ? '' : ` ${stepTime((one.ended_at ?? now) - one.started_at)}`}`, doing?.label, doing?.detail].filter(Boolean);
   // Its name, what it was asked, is the row's line above, whole while open: said once.
