@@ -455,7 +455,7 @@ async function threadIdOf(subject: string): Promise<string> {
 // inbox list at all."): with a thread open the held list took no new row, so
 // the thread the person had just started was nowhere in the list until they
 // closed the thread they were reading.
-test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once, "To Claude Code", and the rows on screen keep their places', async () => {
+test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once, without "To Claude Code" (its icon says it), and the rows on screen keep their places', async () => {
   await poll('ses_sent_open', 'claude-code', projects[0]!);
   const el = await renderApp(`#thread=${seeded!.waiting}`);
   await until(() => el.querySelector('section.ib-pane') !== null && el.querySelector('.ib-listcol .ib-lbody [data-thread-id]') !== null, 'the thread and the list');
@@ -468,7 +468,7 @@ test.skipIf(!hasDom)('Send with a thread open: the new thread is in Sent at once
   const id = await threadIdOf('Look at the flaky upload test while I read this');
   await until(() => (rowsOnScreen(el).sent ?? []).includes(id), 'the new row in Sent');
   const row = el.querySelector<HTMLElement>(`.ib-listcol .ib-lbody [data-thread-id="${id}"]`)!;
-  expect(row.textContent).toContain('To Claude Code');
+  expect(row.textContent).not.toContain('To Claude Code');
   // The thread being read stays open, and every other row is where it was.
   expect(el.querySelector('section.ib-pane')).not.toBeNull();
   const after = rowsOnScreen(el);

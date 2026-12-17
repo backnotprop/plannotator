@@ -243,6 +243,7 @@ const CARRIED: Readonly<Record<string, (value: string) => boolean>> = {
   PLANNOTATOR_INBOX_DEBUG: (value) => SWITCH.test(value),
   PLANNOTATOR_REMOTE: (value) => SWITCH.test(value),
   PLANNOTATOR_PORT: (value) => /^\d{1,5}$/.test(value),
+  PLANNOTATOR_INBOX_PORT: (value) => /^\d{0,5}$/.test(value),
 };
 const SECRET_LOOKING = /TOKEN|KEY|SECRET|PASSWORD/i;
 
