@@ -479,10 +479,12 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     );
   }
 }
-// `plannotator inbox pulls ls|add|rm <thread> [<ref>...]`: a thread's PRs, sugar over `inbox call thread_pulls` (inbox-pulls-command.ts).
+// `plannotator inbox pulls ls|rm <thread> [<ref>...]`: the old forms, sugar over `inbox call thread_pulls` (inbox-pulls-command.ts).
+// Every other `pulls` verb is the command table's (inbox-cli/pulls.ts), through `runInboxCommand`.
 {
   const args = rawArgs;
-  if (args[0] === "inbox" && args[1] === "pulls") {
+  const op = args.slice(2).filter((arg, i, all) => !arg.startsWith("-") && all[i - 1] !== "--session")[0];
+  if (args[0] === "inbox" && args[1] === "pulls" && (op === "ls" || op === "rm")) {
     const pullsDataDir = getPlannotatorDataDir();
     process.exit(
       await runInboxPullsCommand(args.slice(2), {
@@ -588,14 +590,14 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
     process.exit(await runInboxAssistantCommand(args.slice(2), { ensureRunning: () => ensureInboxRunning(assistantDataDir) }));
   }
 }
-// `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts). `plannotator inbox coordinators`: any agent or script reads them all.
+// `plannotator inbox coordinator <verb>`: a coordinator chat's agent, a thin client over the Inbox's `/api/inbox/coordinator` (inbox-coordinator-command.ts). `plannotator inbox coordinators`: any agent or script reads them all. `plannotator inbox machines`: the computers, how busy each is and who works on it.
 {
   const args = rawArgs;
-  if (args[0] === "inbox" && (args[1] === "coordinator" || args[1] === "coordinators")) {
+  if (args[0] === "inbox" && (args[1] === "coordinator" || args[1] === "coordinators" || args[1] === "machines")) {
     const coordinatorDataDir = getPlannotatorDataDir();
     const { runInboxCoordinatorCommand } = await import("./inbox-coordinator-command");
     process.exit(
-      await runInboxCoordinatorCommand(args.slice(args[1] === "coordinators" ? 1 : 2), {
+      await runInboxCoordinatorCommand(args.slice(args[1] === "coordinator" ? 2 : 1), {
         env: process.env,
         askAiChild: isAskAiChild(process.env),
         ensureRunning: () => ensureInboxRunning(coordinatorDataDir),

@@ -126,3 +126,6 @@ export function coordinatorStateOf(row: CoordinatorRowIn, agent: CoordinatorAgen
   if (quiet >= GRID_QUIET_MS) return "quiet";
   return "moving";
 }
+
+/** The first words of a coordinator started with no goal yet. Its agent reads them; the window never draws them. */
+export const COORDINATOR_NO_GOAL = "I started you as my coordinator and have no goal for you yet. The Inbox has already said hello for you and asked how you should work. Write nothing now: wait for my next message.";

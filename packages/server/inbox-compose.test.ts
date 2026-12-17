@@ -171,6 +171,21 @@ describe("a thread the person starts", () => {
     expect(await (await send(goal)).json()).toMatchObject({ replayed: true, thread_id: result.thread_id, coordinator: { id: result.coordinator.id } });
   });
 
+  test("a coordinator started with no goal: its agent is told to wait, the window is given no words of the person's, a retry starts no second one", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-nogoal" };
+    await poll(server, to.session, to.host, billing);
+    const send = (extra: Record<string, unknown>) => post(server, "/api/inbox/messages", { to, body: "", idempotency_key: "empty", ...extra }, { Origin: base(server) });
+    expect((await send({})).ok).toBe(false);
+    const result = await (await send({ coordinator: {} })).json() as { thread_id: string };
+    expect(result).toMatchObject({ coordinator: { welcome: "pending" } });
+    expect(await (await send({ coordinator: {} })).json()).toMatchObject({ replayed: true, thread_id: result.thread_id });
+    const { thread } = await (await fetch(`${base(server)}/api/inbox/threads/${result.thread_id}`)).json() as { thread: { messages: { own_words?: string; body: string; subject: string }[]; thread_name: string } };
+    expect(thread.messages[0]).toMatchObject({ own_words: "", subject: "Coordinator" });
+    expect(thread.messages[0]!.body).not.toBe("");
+    expect(thread.thread_name).toBe("Coordinator");
+  });
+
   test("welcome: promotion stays open through its own notice and folds on the person's first reply, before a poll", async () => {
     const { server, billing } = await setup(undefined, undefined, true);
     const to = { host: "pi", session: "ses-promoted" };
