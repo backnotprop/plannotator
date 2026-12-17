@@ -101,12 +101,12 @@ const type = (input: HTMLInputElement, value: string) =>
 const click = (el: Element | null) => act(() => (el as HTMLElement).click());
 const button = (el: HTMLElement, words: string) => [...el.querySelectorAll('button')].find((b) => b.textContent === words) ?? null;
 
-test.skipIf(!hasDom)('with the switch off there is no Add account and no Remove, and the page points to Account settings; on, both', async () => {
+test.skipIf(!hasDom)('with the switch off there is no Add account, no Remove and no Account settings (that page would list no account); on, all', async () => {
   inbox();
   const el = await page(false);
   expect(el.querySelector('[data-ov-add-open]')).toBeNull();
   expect(el.querySelector('.ib-ov-rm')).toBeNull();
-  expect(el.querySelector('[data-ov-settings-link]')!.getAttribute('href')).toBe('#settings/accounts');
+  expect(el.querySelector('[data-ov-settings-link]')).toBeNull();
   act(() => root!.unmount());
   host!.remove();
   inbox();

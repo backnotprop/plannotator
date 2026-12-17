@@ -1,3 +1,4 @@
+import { guestPortOf, isGuestFrame, listenBridgeMessages } from "./guestFrame";
 import { useState, useEffect, useLayoutEffect, useCallback, useRef, type RefObject } from "react";
 import { AnnotationType, type Annotation, type EditorMode, type HostDraft, type HtmlAnnotationTarget, type HtmlElementAnchor, type HtmlElementContext, type ImageAttachment } from "../../types";
 import { THUMBS_UP_LABEL, type QuickLabel } from "../../utils/quickLabels";
@@ -211,6 +212,7 @@ export interface HtmlLiveSession {
 
 /** The bridge's window behind `iframe`: the frame's own, or a nested live session's wrapper's only frame. */
 export function bridgeWindowOf(iframe: HTMLIFrameElement | null | undefined, live?: HtmlLiveSession | null): Window | null {
+  if (isGuestFrame(iframe)) return guestPortOf(iframe);
   const win = iframe?.contentWindow ?? null;
   if (!win || !live?.nested) return win;
   return win.frames[0] ?? null;
@@ -1352,9 +1354,9 @@ export function useHtmlAnnotation({
       }
     }
 
-    window.addEventListener("message", handler);
+    const stopListening = listenBridgeMessages(handler);
     return () => {
-      window.removeEventListener("message", handler);
+      stopListening();
       if (anchorRef.current) {
         anchorRef.current.remove();
         anchorRef.current = null;

@@ -4,6 +4,8 @@ import { useHeldWrite, type HeldScope } from './components/heldWrite';
 import { deliveredRefusal } from './machines';
 
 const NOT_SENT = 'It was not sent now. Try again.';
+/** The refusal's own words, for when the thread could not be read again. */
+const refusalWords = (cause: unknown) => (cause instanceof Error && cause.message ? cause.message : NOT_SENT);
 
 /**
  * Send now, for the thread's last reply and for one tagged session. A press held for the thread's linked computer
@@ -31,9 +33,9 @@ export function useSendNow(lastId: string, changed: () => Promise<void>, reloadL
       await changed();
     } catch (cause) {
       setSendNowState({ id: lastId, busy: false, error: null });
-      heldNow.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadLive), lost: lost(setNowError) });
-      // Refused because it was already delivered: the thread is read again, so its line says so (failing, the refusal's line stays).
-      if (deliveredRefusal(cause)) changed().catch(() => undefined);
+      // Already delivered (an older Inbox refuses such a press): done, not a failure. The thread is read again, so its line says so.
+      if (deliveredRefusal(cause)) changed().catch(() => setNowError(refusalWords(cause)));
+      else heldNow.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadLive), lost: lost(setNowError) });
     }
     void reloadLive();
   };
@@ -45,8 +47,8 @@ export function useSendNow(lastId: string, changed: () => Promise<void>, reloadL
       await changed();
     } catch (cause) {
       setTagSendNow({ id: lastId, session, busy: false, error: null });
-      heldTag.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadTags), lost: lost(setTagError) });
-      if (deliveredRefusal(cause)) changed().catch(() => undefined);
+      if (deliveredRefusal(cause)) changed().catch(() => setTagError(refusalWords(cause)));
+      else heldTag.say(cause, NOT_SENT, { delivered: () => void changed().finally(reloadTags), lost: lost(setTagError) });
     }
     void reloadTags();
   };

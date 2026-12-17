@@ -5,7 +5,8 @@
  * What regresses: Try again not reading again; a Try again taking back what the thread opened with; a pane closed
  * or removed mid-read still drawing, or keeping its thread in memory; the window's unmount leaving reads out; a thread
  * opened beside the active pane marked seen (the opening look) before the person is in that pane; a pane the person
- * goes back into never looking at what reached it while they were in another, so its thread stays new for good.
+ * goes back into never looking at what reached it while they were in another, so its thread stays new for good; a
+ * page loaded hidden (a restored or background tab) marking its thread seen before anyone was shown it.
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -214,5 +215,27 @@ describe.skipIf(!hasDom)('each pane opens its thread', () => {
     w.draw(focusPane(twoPanes(), 'p2'));
     w.draw(twoPanes());
     expect(w.opened).toEqual(['thr_a', 'thr_b', 'thr_a']);
+  });
+
+  test('a page loaded hidden looks at its thread only once it is shown, and only at what the open read', async () => {
+    const visibility = (state: 'hidden' | 'visible') =>
+      act(() => {
+        Object.defineProperty(document, 'visibilityState', { value: state, configurable: true });
+        document.dispatchEvent(new Event('visibilitychange'));
+      });
+    visibility('hidden');
+    try {
+      const w = mount(singlePane('thr_a'));
+      await w.land(() => w.take('thr_a').answer(threadOf('thr_a', [2])));
+      expect(w.opened).toEqual([]);
+      visibility('visible');
+      expect(w.opened).toEqual(['thr_a']);
+      // Hidden and shown again with nothing new opened: no second look (seen on sight takes what arrives).
+      visibility('hidden');
+      visibility('visible');
+      expect(w.opened).toEqual(['thr_a']);
+    } finally {
+      visibility('visible');
+    }
   });
 });

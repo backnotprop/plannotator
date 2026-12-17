@@ -380,6 +380,9 @@ const leakedIds =
   const settled: Record<string, unknown> = {
     ...(config.inboxThemeChooser === undefined ? { inboxThemeChooser: { notNeededAt: "2026-10-01T10:00:00.000Z" } } : {}),
     ...(config.inboxMarkReadWarning === undefined ? { inboxMarkReadWarning: false } : {}),
+    // The start view (listView.ts): the window's tests were written for Smart groups, so each world is an Inbox already
+    // in use unless it set one. INBOX_DOM_LIST_START=list runs the same tests on Simple list.
+    ...(config.inboxListStart === undefined ? { inboxListStart: process.env.INBOX_DOM_LIST_START === "list" ? "list" : "grouped" } : {}),
     ...((config.inboxReveals as { view_choice?: unknown } | undefined)?.view_choice === undefined ? { inboxReveals: { ...(config.inboxReveals as Record<string, unknown> | undefined), view_choice: { shownAt: "2026-10-01T10:00:00.000Z" } } } : {}),
   };
   // Code review's one-time offer, as already shown (the switch stays as the world set it): on the release-numbered modes
@@ -389,6 +392,10 @@ const leakedIds =
   // The Search tip (search-tip.ts) as shown, so no test's first search opens it beside the palette.
   const revealsLast = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsLast?.search_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsLast, search_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
+  // The "straight into the list" tip (held-tip.ts) as shown, so no "N new · Show" line a test draws has it hanging from
+  // it. A test about the tip writes its own `held_tip` (one without `shownAt`) before the Inbox starts.
+  const revealsHeld = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
+  if (revealsHeld?.held_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsHeld, held_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });
   // The message rail pointer (ticks-tip.ts) as shown, so no long thread a test opens shows it at the thread's ⋯.
   const revealsRail = (settled.inboxReveals ?? config.inboxReveals) as Record<string, unknown> | undefined;
   if (revealsRail?.rail_tip === undefined) Object.assign(settled, { inboxReveals: { ...revealsRail, rail_tip: { shownAt: "2026-10-01T10:00:00.000Z" } } });

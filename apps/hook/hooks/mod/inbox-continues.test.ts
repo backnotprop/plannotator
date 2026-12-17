@@ -48,7 +48,7 @@ import {
   effortLevelOf,
 } from './inbox'
 import type { InboxLinkOptions, TranscriptScanFile } from './inbox'
-import { INBOX_BRIDGE_POLL_PATH, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_MODEL_POLL_FIELD } from './inbox-contract'
+import { INBOX_BRIDGE_POLL_PATH, INBOX_CONTEXT_POLL_FIELD, INBOX_CONTEXT_SINCE_POLL_FIELD, INBOX_CONTINUES_POLL_FIELD, INBOX_EFFORT_POLL_FIELD, INBOX_HANDED_OVER_POLL_FIELD, INBOX_MODEL_POLL_FIELD } from './inbox-contract'
 import { fakeHost } from './testing/fake-host'
 
 const scratch = mkdtempSync(join(tmpdir(), 'plannotator-continues-'))
@@ -889,6 +889,14 @@ describe('what the poll says', () => {
       expect(poll[INBOX_CONTINUES_POLL_FIELD]).toEqual([OLD])
       expect(INBOX_HANDED_OVER_POLL_FIELD in poll).toBe(false)
     }
+  })
+
+  test('every poll says when the context last started fresh; none when the session does not know', async () => {
+    let since = '2026-12-16T08:00:00.000Z'
+    for (const poll of await pollsOf(undefined, undefined, { contextSince: () => since })) expect(poll[INBOX_CONTEXT_SINCE_POLL_FIELD]).toBe(since)
+    since = '2026-12-16T10:00:00.000Z'
+    for (const poll of await pollsOf(undefined, undefined, { contextSince: () => since })) expect(poll[INBOX_CONTEXT_SINCE_POLL_FIELD]).toBe(since)
+    for (const poll of await pollsOf()) expect(INBOX_CONTEXT_SINCE_POLL_FIELD in poll).toBe(false)
   })
 
   test('the model and the last effort ride on every poll; neither when the engine says nothing or the read fails', async () => {
