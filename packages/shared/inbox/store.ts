@@ -152,6 +152,7 @@ import {
   type InboxRowDelivery,
 } from "@plannotator/core/inbox-types";
 import { INBOX_COMMENT_PICTURES_MAX, inboxCommentPicture, inboxCommentPictureUploads, inboxRuntimeNamed } from "@plannotator/core/inbox-types";
+import { isInboxRunNote } from "@plannotator/core/inbox-run-note";
 import { inboxListSections, inboxRowShownOnly, inboxRowUnread, inboxSectionOf } from "./list";
 import { inboxProjectLabels } from "./project-name";
 import { sameInboxSend } from "./send-same";
@@ -735,9 +736,12 @@ function isNotMarkedNote(message: InboxMessage): boolean {
   return message.author.kind === "person" && (message.not_marked?.length ?? 0) > 0;
 }
 
-/** A note a thread never lists: the 👍's note, the moved-questions note and the not-marked note. */
+/**
+ * A note a thread never lists: the 👍's note, the moved-questions note, the not-marked note, and the report of a
+ * command the person ran or a secret they saved (`isInboxRunNote`: its card shows it).
+ */
 function isUnlistedNote(message: InboxMessage): boolean {
-  return isAckNote(message) || isMovedNote(message) || isNotMarkedNote(message);
+  return isAckNote(message) || isMovedNote(message) || isNotMarkedNote(message) || isInboxRunNote(message);
 }
 
 /**
