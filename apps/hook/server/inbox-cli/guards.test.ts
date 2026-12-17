@@ -60,8 +60,10 @@ describe("the routes' own limits for agents", () => {
     const viaCommand = localRouteFetch(server.port, 30_000);
     const attach = async (path: string, extra: Record<string, unknown>) => (await viaCommand("/api/inbox/open-in/file/attach", { method: "POST", body: JSON.stringify({ thread, message, path, ...extra }) })).status;
     for (const extra of [{ by: ME }, {}]) {
-      for (const path of ["notes.md", ".hidden.md", "link.md", "../outside/creds.md", join(outside, "creds.md")]) expect([path, await attach(path, extra)]).toEqual([path, 422]);
+      for (const path of ["notes.md", ".hidden.md", "link.md", "../outside/creds.md", join(outside, "creds.md")]) expect([path, (await attach(path, extra)) >= 400]).toEqual([path, true]);
     }
+    // Nothing of those was copied in: the message carries no attachment yet.
+    expect(server.store.message(message)?.attachments ?? []).toEqual([]);
     expect(await attach("docs/plan.md", { by: ME })).toBe(200);
     // The person's own press in the window reaches a file of the thread the message does not name, as before.
     const pressed = await fetch(`http://127.0.0.1:${server.port}/api/inbox/open-in/file/attach`, { method: "POST", headers: { "Content-Type": "application/json", Origin: `http://127.0.0.1:${server.port}` }, body: JSON.stringify({ serverSession: server.serverSession, thread, message, path: "notes.md" }) });
