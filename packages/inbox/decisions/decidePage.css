@@ -62,3 +62,5 @@
 .pn-inbox .ib-decide .question-block [data-question-shows] :is(img, video, canvas) { max-height: var(--decide-pic, 360px); width: auto; max-width: 100%; object-fit: contain; }
 .pn-inbox .ib-decide .ib-dm-main { scrollbar-width: none; }
 .pn-inbox .ib-decide .ib-dm-card { animation-duration: 320ms; animation-timing-function: cubic-bezier(.2, .9, .25, 1); }
+/* Pictures of a change (the place, now/after) give way too. */
+.pn-inbox .ib-decide .question-block :is(.qc-pic > img, [data-question-change-picture] img, .qc-v img) { max-height: var(--decide-pic, 360px); }
