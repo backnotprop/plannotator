@@ -31,9 +31,12 @@ let openStep: object = {};
 /** Finished ones the Inbox names only when asked for every one. */
 let older: InboxSubagentView[] = [];
 let work: object | null = null;
+/** The Inbox answers that it placed them by evidence (an older one does not). */
+let placed = true;
 beforeEach(() => {
   if (!hasDom) return;
   asked = [];
+  placed = true;
   answer = [];
   older = [];
   work = null;
@@ -44,7 +47,7 @@ beforeEach(() => {
     const { searchParams } = new URL(url, 'http://inbox');
     const open = searchParams.get('open');
     const every = searchParams.has('every');
-    return Response.json({ subagents: every ? [...answer, ...older] : answer, more_finished: every ? 0 : older.length, now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null, work: open ? work : null });
+    return Response.json({ subagents: every ? [...answer, ...older] : answer, more_finished: every ? 0 : older.length, ...(placed ? { placed: true } : {}), now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null, work: open ? work : null });
   }) as unknown as typeof fetch;
 });
 afterEach(() => {
@@ -253,6 +256,17 @@ test.if(hasDom)('starts in the same message gap share a receipt that opens to th
   expect(el.textContent).not.toContain('Both links work.');
   await settle();
   expect(el.querySelector('.ib-sub-report')?.textContent).toBe('Second result.');
+});
+
+test.if(hasDom)('an older linked Inbox, which does not place them by evidence, shows none; this one still does', async () => {
+  setSubagentsSwitch(true);
+  placed = false;
+  answer = [one('a', 'working')];
+  const Count = ({ machine }: { machine: string | null }) => <i data-machine={machine ?? 'here'}>{useThreadSubagents('msg_A', machine, { rows: false, every: false, open: null })?.subagents.length ?? '-'}</i>;
+  const el = await show();
+  act(() => root!.render(<><Count machine="ibx_boat" /><Count machine={null} /></>));
+  await settle();
+  expect([el.querySelector('[data-machine="ibx_boat"]')?.textContent, el.querySelector('[data-machine="here"]')?.textContent]).toEqual(['0', '1']);
 });
 
 test.if(hasDom)('a terminal session without launch steps names the worker and holds just the newest action of a burst', async () => {

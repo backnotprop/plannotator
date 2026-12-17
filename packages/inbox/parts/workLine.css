@@ -74,3 +74,4 @@
 /* Its subagents at work, in the agent's place (SubagentLine.tsx): the whole line opens their list. */
 .pn-inbox .ib-sub-line { flex: 1 1 0; min-width: 0; }
 .ib-sub-on { flex: none; color: var(--foreground); font-weight: 550; }
+.ib-work-strip > .ib-st-edge:has(~ .ib-sub-line) { flex: 0 1 auto; contain: none; max-width: 55%; }
