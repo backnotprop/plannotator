@@ -7858,8 +7858,17 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-prose { flex: none; }
 /* What sizes itself late gets its height before it arrives, so the choices under the explanation never move: a
    diagram or page in a box of its own, a picture with no recorded size and a film in theirs. */
-.ib-dm-draw { height: 300px; overflow: auto; }
+.ib-dm-draw { position: relative; height: 300px; overflow: auto; }
 .pn-inbox .ib-dm-draw [data-diagram-inline] { height: 260px !important; }
+/* A tall diagram: its own size, the top showing, "Show all" over the box's foot; open, the box takes it whole. */
+.ib-dm-draw[data-tall] { overflow: hidden; }
+.pn-inbox .ib-dm-draw[data-tall] [data-diagram-inline] { height: var(--ib-draw-h) !important; }
+.pn-inbox .ib-dm-draw-more { position: absolute; inset-inline: 0; bottom: 0; z-index: 11; padding-top: 28px; background: linear-gradient(transparent, var(--card) 60%); }
+.ib-dm-prose[data-open] .ib-dm-draw[data-tall] { height: auto; }
+.ib-dm-prose[data-open] .ib-dm-draw-more { display: none; }
+/* A film, or a picture of no recorded size, that cannot play or load keeps its box. */
+.pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ video) { display: flex; align-items: center; justify-content: center; width: 100%; height: 240px; margin-block: .5rem; }
+.pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ img:not([data-ib-fit]):not([data-question-picture])) { display: flex; align-items: center; justify-content: center; width: 100%; height: 200px; }
 .pn-inbox .ib-dm-prose img:not([data-ib-fit]):not([data-question-picture]) { display: block; width: 100%; height: 200px; object-fit: contain; object-position: left; }
 .pn-inbox .ib-dm-prose video { display: block; width: 100%; height: 240px; }
 @media (max-width: 720px) {

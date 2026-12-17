@@ -26,7 +26,42 @@ const BODIES = {
   picture: `Today the menu looks like this.\n\n![Small](shots/small.png)\n\n${card}`,
   drawn: `How an upload travels now.\n\n![Today](shots/today.png)\n\n\`\`\`mermaid\nflowchart LR\n  A[Upload] --> B[Index] --> C[Search]\n\`\`\`\n\n| Step | Time |\n|---|---|\n| Upload | 2 s |\n| Index | 5 s |\n\n\`\`\`svg\n<svg xmlns="http://www.w3.org/2000/svg" width="400" height="90"><rect width="400" height="90" fill="#888"/></svg>\n\`\`\`\n\n${card}`,
   page: `The page as it stands.\n\n\`\`\`html\n<body style="margin:0;background:#eee;font:16px sans-serif"><h1 style="padding:20px">Checkout</h1>${'<p style="padding:0 20px">One line of the page.</p>'.repeat(14)}</body>\n\`\`\`\n\n${card}`,
+  film: `What the upload looks like now.\n\n![A clip](shots/clip.webm)\n\n${card}`,
+  broken: `What the upload looks like now.\n\n![A broken clip](shots/broken.webm)\n\n${card}`,
+  tall: `The steps in order.\n\n\`\`\`mermaid\nflowchart TD\n  A[Upload] --> B[Scan] --> C[Index] --> D[Rank] --> E[Search] --> F[Show] --> G[Log]\n\`\`\`\n\n${card}`,
 };
+
+/** A short real film, recorded from a canvas. */
+async function recordClip(browser: Browser): Promise<Buffer> {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const bytes = await page.evaluate(async () => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 640;
+    canvas.height = 360;
+    document.body.append(canvas);
+    const ctx = canvas.getContext('2d')!;
+    const recorder = new MediaRecorder(canvas.captureStream(15), { mimeType: 'video/webm;codecs=vp8' });
+    const chunks: Blob[] = [];
+    recorder.ondataavailable = (e) => chunks.push(e.data);
+    const stopped = new Promise((done) => (recorder.onstop = done));
+    let frame = 0;
+    const draw = () => {
+      ctx.fillStyle = `hsl(${(frame++ * 24) % 360} 70% 50%)`;
+      ctx.fillRect(0, 0, 640, 360);
+    };
+    draw();
+    recorder.start(100);
+    const timer = setInterval(draw, 66);
+    await new Promise((done) => setTimeout(done, 1000));
+    clearInterval(timer);
+    recorder.stop();
+    await stopped;
+    return Array.from(new Uint8Array(await new Blob(chunks).arrayBuffer()));
+  });
+  await context.close();
+  return Buffer.from(bytes);
+}
 
 let url: string;
 let claude: SimAgent;
@@ -34,7 +69,7 @@ const threads = {} as Record<keyof typeof BODIES, string>;
 
 test.describe.configure({ mode: 'default' });
 
-test.beforeAll(async () => {
+test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
   const root = inboxScratch('plannotator-inbox-decide-prose-e2e-');
   const env = {
@@ -57,6 +92,8 @@ test.beforeAll(async () => {
   mkdirSync(join(project, 'shots'), { recursive: true });
   writeFileSync(join(project, 'shots', 'small.png'), png(420, 160, [37, 99, 235]));
   writeFileSync(join(project, 'shots', 'today.png'), png(900, 420, [22, 163, 74]));
+  writeFileSync(join(project, 'shots', 'clip.webm'), await recordClip(browser));
+  writeFileSync(join(project, 'shots', 'broken.webm'), 'not a film');
   claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   for (const [name, body] of Object.entries(BODIES)) {
     const sent = await claude.send({ project_path: project, subject: `Card ${name}`, thread: `prose-${name}`, body });
@@ -106,6 +143,16 @@ for (const [width, height] of [[1900, 1000], [390, 844]] as const) {
       await page.waitForTimeout(5000);
       const tops = await page.evaluate(() => (window as unknown as { __tops: number[] }).__tops);
       expect(Math.max(...tops) - Math.min(...tops), `drawn at ${tops.join(', ')}`).toBeLessThanOrEqual(1);
+      // A tall diagram shows its top at its own size, and all of it once asked.
+      if (name === 'tall') {
+        const box = page.locator('dialog.ib-dm .ib-dm-draw');
+        const drawing = await box.locator('[data-diagram-inline]').boundingBox();
+        expect(drawing!.height).toBeGreaterThan(400);
+        await box.getByRole('button', { name: 'Show all' }).click();
+        await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(400);
+      }
+      if (name === 'film') await expect.poll(() => page.locator('dialog.ib-dm video').evaluate((v: HTMLVideoElement) => v.videoWidth)).toBe(640);
+      await page.screenshot({ path: join(repo, '.local/card-shots', `${name}-${width}.png`) });
       await context.close();
     });
   }
