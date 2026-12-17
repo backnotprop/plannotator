@@ -734,8 +734,11 @@ button.ib-co-reason:hover { background: var(--co-step); }
 
 /* Another agent's message, or one of an agent that ran the coordinator before a switch: who wrote it, then its bubble. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline { display: flex; align-items: center; gap: 10px; height: 30px; margin-bottom: 4px; padding: 0; }
-/* Not on a passed-up card: its head is its thread's own, naming the thread it was asked in (coordinator/passedUpBody.ts). */
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply], .ib-co-pu) > .ib-fline > :is(.ib-fl-meta, .ib-fl-chips) { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-chips { display: none; }
+/* Not on a passed-up card: its head is its thread's own, naming the thread it was asked in (coordinator/passedUpBody.ts),
+   on the head's one line; a long name gives way first. */
+.pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply], .ib-co-pu) > .ib-fline > .ib-fl-meta { display: none; }
+.pn-inbox [data-co-chat] .ib-co-pu > .ib-fline > .ib-fl-meta { flex: 0 1 auto; flex-wrap: nowrap; overflow: hidden; }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-nm { flex: 0 1 auto; }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm { flex: 1; justify-content: flex-start; }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm > :not([data-full-when]) { opacity: 0; transition: opacity 120ms; }
