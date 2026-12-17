@@ -21,6 +21,7 @@ import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraf
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages } from '../thread/EarlierMessages';
+import { ThreadMetaLine } from '../thread/ThreadMetaLine';
 import { commentGroups } from '../thread/sentFeedbackRows';
 import { PersonMessage, openPersonMessage } from '../coordinator/PersonMessage';
 import { RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
@@ -3414,7 +3415,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const footWork = listHome && shownRun?.state === 'working' && !shownRun.own;
   const work = useThreadWork({
     threadId: thread.thread_id, machine: machine?.id ?? null, feed, hidden: parked || covered || questionsOnly.on,
-    inFoot: listHome, coordinator: coordinatorChat, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
+    inFoot: listHome, launched: !!shownRun, coordinator: coordinatorChat, onJump: messageId => jumpTo({ kind: 'message', messageId }), onPanel: showSubagents,
   });
   const runInMessage = !!shownRun && !coordinatorChat && !footWork;
   const [stopSlot, setStopSlot] = useState<HTMLElement | null>(null);
@@ -4284,7 +4285,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const chatSend = useChatSendLine(coordinatorChat && listHome && launchResumes && !footWork && !shownRun?.own && !questionsOnly.on,
     sendsDrawn.at(-1), last.idempotency_key ?? '', delivered, machine);
   const sendStrip = <SendStrip outbox={visibleOutbox} machine={machine} onDismiss={onDismissOutbox} sends={questionsOnly.on ? sendsDrawn : []} announced={announced} />;
-  const permCard = (message: InboxMessageWire) => <PermissionCard message={message} projectFolder={thread.project.root_shown ?? thread.project.root} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { rex: !!launched && inboxLaunchInRex(launched), open: openTerminal, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
+  const permCard = (message: InboxMessageWire) => <PermissionCard message={message} projectFolder={thread.project.root_shown ?? thread.project.root} time={whenTime(message.created_at)} run={isOthersPrompt(message, otherPrompts) ? null : (runLine ?? null)} phone={phone} newest={message.id === newestId} arrived={arrivedAfterOpen(message.id)} followUp={permFollowUp(message)} terminal={launchMenu && !isOthersPrompt(message, otherPrompts) ? { launch: launched!.id, rex: inboxLaunchInRex(launched!), opens: thread.agent_opens === true, copyAttach: launchMenu.copyAttach } : null} fullUsed={permFullUsed(message)} machine={machine} onChanged={onChanged} />;
 
   // The view's header: in the phone's bar, in a row below the bar elsewhere. Nothing until the thread's files
   // are known: before that "Links" would stand alone and then turn into the toggle.
@@ -4728,10 +4729,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             )}
           </div>
         )}
-        {/* The count and time; a one-message thread has none. No name chip: the top bar shows the name whenever the
-            chip would (the owner, 2026-11-02: never the same words twice). */}
+        {/* The count and time; a one-message thread has none. No name chip: the top bar shows it (the owner, 2026-11-02). */}
         {(!one || !!swarmUi.row) && !reviewView && (
-          <div className="ib-tmeta" data-thread-meta="" data-sessions={sessions.length > 1 || swarmUi.row ? '' : undefined}>
+          <ThreadMetaLine body={bodyRef} sessions={sessions.length > 1 || !!swarmUi.row} words={`${thread.messages.length} ${showNew ? fresh.size : 0} ${sessions.length} ${!!swarmUi.row}`}>
             {/* Two or more sessions: who at the start, the count and time at the end. A swarm thread: its summary row there (swarm/). */}
             {swarmUi.row ?? (sessions.length > 1 && <ThreadSessions sessions={sessions} phone={phone} agentFilter={agentFilter} onAgentFilter={onAgentFilter} foot={swarmUi.make} />)}
             <span className="ib-tmeta-rest" data-thread-meta-rest="">
@@ -4742,7 +4742,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   <><span className="ib-tdot" aria-hidden="true" /><b>{fresh.size} new since you looked</b></>
                 )}
               </span>
-          </div>
+          </ThreadMetaLine>
         )}
         {feed.flatMap((message, index) => withFirstCard(firstCard, message.id, (() => {
           const preview = walks.sendOf.get(message);
@@ -5263,7 +5263,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         {lineError && !errorAbove && errorLine}
       </div>
     </section>
-    {protoWindow}{swarmUi.pane}{sidePane.pane}{browser.pane}{inFileHost(fileHost, <>{filePending && <FilePanePending focus={file.focus} full={shownFull} phone={phone} locked={phone || fileStacked} exitCloses={fullScreenExit(fullFromSide, phone || fileStacked) === 'close'} messages={thread.messages} fileId={file.id} agent={asker} projectName={thread.project.name} pin={{ threadId: thread.thread_id, key: openArtifactKey(artifactList, file.id) }} openIn={openIn} composer={composer} readOnlyOf={fileReadOnly} set={file.set ?? null} onClose={() => onOpenFile(null, { closes: true })} onExitFull={() => setFull(false, 'exit')} onSide={() => pickView(full ? 'side' : currentView)} onFull={() => pickView('full')} />}
+    {protoWindow}{swarmUi.pane}{sidePane.pane}{browser.pane}{inFileHost(fileHost, openAttachment?.kind === 'html' && !shownFull, <>{filePending && <FilePanePending focus={file.focus} full={shownFull} phone={phone} locked={phone || fileStacked} exitCloses={fullScreenExit(fullFromSide, phone || fileStacked) === 'close'} messages={thread.messages} fileId={file.id} agent={asker} projectName={thread.project.name} pin={{ threadId: thread.thread_id, key: openArtifactKey(artifactList, file.id) }} openIn={openIn} composer={composer} readOnlyOf={fileReadOnly} set={file.set ?? null} onClose={() => onOpenFile(null, { closes: true })} onExitFull={() => setFull(false, 'exit')} onSide={() => pickView(full ? 'side' : currentView)} onFull={() => pickView('full')} />}
     {openAttachment && (
       <ThreadSkillFilter.Provider value={skillFilter}>
       <AttachmentPane

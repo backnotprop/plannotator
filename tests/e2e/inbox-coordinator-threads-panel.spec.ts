@@ -715,12 +715,12 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
         await expect(questions.locator('.ib-artbtn-n')).toBeVisible({ timeout: 30_000 });
         const drawn = await bar.evaluate((head) => {
           const box = head.getBoundingClientRect();
-          const name = head.querySelector('.ib-co-head-name')!.getBoundingClientRect();
-          const buttons = [...head.querySelectorAll<HTMLElement>('button')].filter((b) => b.getBoundingClientRect().width > 1);
+          const flip = [...head.querySelectorAll('.ib-flip button')].map((b) => b.getBoundingClientRect());
+          const buttons = [...head.querySelectorAll<HTMLElement>('button:not(.ib-flip button)')].filter((b) => b.getBoundingClientRect().width > 1);
           return {
             over: head.scrollWidth - head.clientWidth,
             right: box.right,
-            name: name.width,
+            flip: flip.map((r) => ({ tall: r.height >= 36, inside: r.left >= box.left && r.right <= box.right })),
             buttons: buttons.map((b) => {
               const r = b.getBoundingClientRect();
               const n = b.querySelector('.ib-artbtn-n')?.getBoundingClientRect();
@@ -729,7 +729,8 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
           };
         });
         expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
-        expect(drawn.name, `${width}: the name has room`).toBeGreaterThanOrEqual(50);
+        // Chat and Review stand where the name was.
+        expect(drawn.flip, `${width}`).toEqual([{ tall: true, inside: true }, { tall: true, inside: true }]);
         for (const want of [/^Back to/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
         for (const [i, b] of drawn.buttons.entries()) {
           expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words, inside: b.inside }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '', inside: true });

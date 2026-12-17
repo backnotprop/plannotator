@@ -163,9 +163,9 @@ describe("projects by command", () => {
     const r = await w.run(["rename", "api", "API"]);
     expect(w.sent.at(-1)!.path).toBe(`/api/inbox/m/${FAR}/projects/${C}/name`);
     expect([r.code, r.stdout]).toEqual([1, ""]);
-    expect(r.stderr).toStartWith("not_yet_linked: Mini");
+    expect(r.stderr).toStartWith("update_needed: Won't go until Plannotator on Mini is updated");
     const json = await w.run(["rename", "api", "API", "--computer", "Mini"], { json: true });
-    expect(JSON.parse(json.stderr)).toMatchObject({ error: { code: "not_yet_linked" } });
+    expect(JSON.parse(json.stderr)).toMatchObject({ error: { code: "update_needed" } });
     const nowhere = await w.run(["list", "--computer", "Laptop"]);
     expect(nowhere.stderr).toStartWith("computer_not_found:");
   });
@@ -183,7 +183,7 @@ describe("projects by command", () => {
     const w = world([{ id: C, name: "api", root: "/Users/x/api", threads: 1 }], undefined, true);
     const r = await w.run(["rename", "api on Mini", "API"]);
     expect([r.code, r.stderr]).toEqual([0, ""]);
-    expect(r.stdout).toStartWith("Waiting for Mini:");
+    expect(r.stdout).toStartWith("Waits and goes when Mini is back.");
     expect(w.sent.at(-1)!.path).toBe(`/api/inbox/m/${FAR}/projects/${C}/name`);
     // It carries the name it saw, so a name given there in the meantime is not written over.
     expect(w.sent.at(-1)!.body).toMatchObject({ name: "API", was: null });

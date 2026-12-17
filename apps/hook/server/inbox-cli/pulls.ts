@@ -7,7 +7,7 @@
  */
 
 import type { InboxPull, InboxThreadPullActor, InboxThreadPullsAnswer, InboxThreadPullWire } from "@plannotator/core/inbox-types";
-import { baseOf, type Command, type Ctx, type Parsed, refuse, shellWord } from "./commands";
+import { baseOf, type Command, type Ctx, type Parsed, refuse, shellWord, backWords, updateWords } from "./commands";
 import type { ThreadRef } from "./threads";
 
 /** A thread's PR as every command prints it (`--json`). */
@@ -56,8 +56,12 @@ function lineOf(p: PullShape): string {
 
 async function pullsOf(ref: ThreadRef, ctx: Ctx<ThreadRef>): Promise<InboxThreadPullsAnswer> {
   const answer = await ctx.read(`${baseOf(ref.computer)}/threads/${encodeURIComponent(ref.row.thread_id)}/pulls`);
-  if (answer.status === 404) refuse("thread_not_found", `${threadName(ref)} is no longer there.`);
-  if (answer.status !== 200 || !Array.isArray(answer.body?.pulls)) refuse("inbox_unavailable", `${ref.computer.self ? "Plannotator Inbox" : ref.computer.name} did not list the thread's pull requests.`);
+  const code = typeof answer.body?.code === "string" ? answer.body.code : null;
+  if (code === "thread_not_found") refuse("thread_not_found", `${threadName(ref)} is no longer there.`);
+  if (code === "code_review_off") refuse("code_review_off", "Code review is off, so the Inbox reads no pull requests. The person turns it on in Settings → Capabilities. Nothing was read.");
+  if (!ref.computer.self && (code === "machine_offline" || answer.status === 503)) refuse("machine_offline", backWords([ref.computer.name], ctx.again));
+  if (!ref.computer.self && answer.status === 404) refuse("update_needed", updateWords(ref.computer, ctx.again));
+  if (answer.status !== 200 || !Array.isArray(answer.body?.pulls)) refuse("inbox_unavailable", "Plannotator Inbox did not list the thread's pull requests.");
   return answer.body as unknown as InboxThreadPullsAnswer;
 }
 

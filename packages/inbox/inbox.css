@@ -13516,6 +13516,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   line-height: 1.5; font-weight: 500; text-align: start; border-radius: 7px;
 }
 .ib-art-mini > :is(img, i) { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 5px; background: var(--muted); }
+.ib-art-mini > i { display: grid; place-items: center; color: var(--muted-foreground); }
+/* A picture waiting to load (a reused cell while scrolling) never shows the browser's broken-image frame. */
+.ib-art-mini > img:not([src]) { visibility: hidden; }
 .ib-art-mini > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 2px 0; }
 .ib-art-mini::after { content: attr(data-badge); position: absolute; bottom: calc(1.5em + 11px); right: 7px; padding: 1px 4px; color: white; background: rgb(0 0 0 / 65%); border-radius: 4px; }
 .ib-art-mini:not([data-badge])::after { display: none; }

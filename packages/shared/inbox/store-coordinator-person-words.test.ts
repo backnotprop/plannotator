@@ -74,6 +74,18 @@ describe("the watch's reads of a coordinator's chat for the person's asks", () =
     expect(big.gets).toBeLessThanOrEqual(10);
   });
 
+  test("each with the chat's agent's first words after it, and none while it has not written", () => {
+    const { store, chat, asked, clock } = world(5, 1);
+    clock.now = T0 + 9 * MIN;
+    store.sendMessage({ project_id: chat.project_id, author: AGENT, reply_to: chat.id, body: "Done." });
+    clock.now = T0 + 10 * MIN;
+    const late = store.sendReply(chat.id, { idempotency_key: "late", words: "And the header?", questions: [] }).reply;
+    expect(store.coordinatorPersonWaits(chat.id, T0 - MIN, T0 + 20 * MIN)).toEqual([
+      { id: asked.id, at: T0, answered_at: T0 + MIN },
+      { id: late.id, at: T0 + 10 * MIN, answered_at: null },
+    ]);
+  });
+
   test("a card's answers sent with an action item done and no words are not the person's words; words beside them are", () => {
     const dir = mkdtempSync(join(tmpdir(), "plannotator-inbox-person-words-"));
     roots.push(dir);

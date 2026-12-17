@@ -45,6 +45,9 @@ import { usePassedUpCount } from './passedUpAnswers';
 import { passedUpOf } from './passedUpItems';
 import { useCoordinatorLines } from './useCoordinatorLines';
 export { TotMark } from './TotMark';
+import { ReviewSwitch } from './ReviewWindow';
+import type { Review } from './useReview';
+export { ReviewWindow } from './ReviewWindow';
 import css from './coordinator.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {
@@ -77,10 +80,11 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   run?: InboxRun | null;
   obscured?: boolean;
   speakers?: ReadonlyMap<string, string> | null;
+  review?: Review;
   showList?: () => void;
 }
 
-export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, review }: HeaderProps) {
   const last = thread.messages.at(-1);
   const answered = last?.author.kind === 'agent' && !last.coordinator_guest && last.author.session && speakers?.has(last.author.session);
   const prompt = run?.state === 'waiting_answer' || (run?.state === 'waiting_terminal' && run.rex?.waiting !== 'auth');
@@ -92,6 +96,7 @@ export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, sp
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
       <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} prompt={prompt} obscured={obscured} />
+      {review?.enabled && <ReviewSwitch review={review} />}
       {compact && (
         <Tip content="Threads">
           <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">

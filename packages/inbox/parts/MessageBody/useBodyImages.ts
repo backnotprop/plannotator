@@ -1,5 +1,6 @@
 /** MessageBody's pictures (parts/MessageBody/MessageBody.tsx). */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { ReviewCaptions, syncReviewCaptions } from './reviewCaptions';
+import { useContext, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
 import type { InboxInlineImage } from '@plannotator/core/inbox-types';
@@ -130,6 +131,7 @@ export function useBodyImages({
     // A new identity when the records change (an older message's pictures are captured on its first open).
   }, [imageOf, message.inline_images]);
   /** One of the body's pictures as a button that opens it (not a question card's, not one that failed). */
+  const captions = useContext(ReviewCaptions);
   const markButton = useCallback(
     (img: HTMLImageElement) => {
       // A question card's picture (a picture choice, `Shows:`): the card makes it pick, or opens it with its own button.
@@ -144,9 +146,9 @@ export function useBodyImages({
       img.setAttribute('aria-label', `Open ${name}${img.alt ? `, ${img.alt}` : ''}`);
       if (image) img.setAttribute('data-inline-image', image.id);
       else img.removeAttribute('data-inline-image');
-      img.style.cursor = 'zoom-in';
+      img.style.cursor = image && captions?.has(image.id) ? 'pointer' : 'zoom-in';
     },
-    [imageOf, refOf],
+    [imageOf, refOf, captions],
   );
   // Each picture's box, from its recorded size before it loads (no jump as the thread fills in), and the
   // "Show all" of a very long one. Before paint on every render; again when a picture loads, the body's
@@ -155,7 +157,8 @@ export function useBodyImages({
   const fitImages = useCallback(() => {
     const body = bodyRef.current;
     if (body) syncMessageImages(body, (img) => imageOf(img.getAttribute('src')), openPictures.current);
-  }, [imageOf]);
+    if (body && captions) syncReviewCaptions(body, captions, imageOf);
+  }, [imageOf, captions]);
   useLayoutEffect(fitImages);
   // A sound or video the text plays: "Open" under it, into the viewer, once the Inbox keeps its file (mediaOpen.ts).
   useLayoutEffect(() => {

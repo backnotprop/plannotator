@@ -415,6 +415,7 @@ export function PassedUpView({ item, siblings = [], line, onOpen, decide, alone 
     case 'waiting':
       return (
         <div ref={boxRef} className={alone ? 'ib-co-pu ib-qo-group' : 'ib-co-pu ib-message'} data-co-passed-up={item.id} data-co-passed-up-state="waiting" data-author={alone ? undefined : 'agent'} {...marks}>
+          {item.why && item.why !== item.prompt && <p className="ib-co-pu-why" dir="auto">{item.why}</p>}
           {alone ? (
             <QuestionGroupHead message={view.message} shown={`${agentName(view.message.author)} · ${line ? titleOf(line.row) : 'its thread'}`} onJump={() => onOpen(item.thread_id)} />
           ) : (

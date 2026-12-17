@@ -85,6 +85,10 @@ export interface CoordinatorCall {
   details?: string;
   result?: string;
   show?: string;
+  now?: string;
+  quote?: string;
+  links?: string[];
+  unlinks?: string[];
   words?: string;
   message?: string;
   outcome?: "start" | "send_back";
@@ -129,7 +133,7 @@ const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everyth
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
-const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot", "--answer"];
+const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--now", "--quote", "--link", "--unlink", "--to", "--as", "--keep", "--into", "--pause", "--starts-with", "--looks-after", "--workers", "--cloud", "--cloud-rule", "--instructions", "--tot", "--answer"];
 const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--hold", "--check", "--unfold", "--cancel", "--question"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
@@ -143,7 +147,7 @@ export const TAKES: Record<Verb, string[]> = {
   show: ["--any"],
   person: ["--after"],
   agent: [],
-  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--keep", "--into", "--unfold", "--pause"],
+  ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--now", "--quote", "--link", "--unlink", "--keep", "--into", "--unfold", "--pause"],
   asks: ["--state", "--after", "--check"],
   review: ["--why", "--hold", "--all", "--after"],
   status: [],
@@ -194,6 +198,8 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
   const flags = new Map<string, string | true>();
   const picks: string[] = [];
   const threads: string[] = [];
+  const links: string[] = [];
+  const unlinks: string[] = [];
   /** `set`'s flags that can be given several times. */
   const lists: Record<string, string[]> = {};
   for (let i = 0; i < argv.length; i++) {
@@ -209,6 +215,8 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       flags.set(arg, value);
       if (arg === "--pick") picks.push(value);
       if (arg === "--thread") threads.push(value);
+      if (arg === "--link") links.push(value);
+      if (arg === "--unlink") unlinks.push(value);
     } else if (arg.startsWith("--")) return { ok: false, error: `Unknown inbox coordinator option: ${arg}.` };
     else positional.push(arg);
   }
@@ -283,8 +291,11 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state"), details = value("--details");
       const result = value("--result"), show = value("--show");
-      if ((result !== undefined || show !== undefined) && (state !== "complete" || !result?.trim())) return { ok: false, error: ASK_USAGE };
+      if (result !== undefined && (state !== "complete" || !result.trim())) return { ok: false, error: ASK_USAGE };
       const unlink = flags.has("--no-thread");
+      const now = value("--now"), quote = value("--quote");
+      const given = { ...(show !== undefined ? { show } : {}), ...(now !== undefined ? { now } : {}), ...(quote !== undefined ? { quote } : {}), ...(links.length ? { links } : {}), ...(unlinks.length ? { unlinks } : {}) };
+      const gives = Object.keys(given).length > 0;
       const keep = value("--keep"), into = value("--into");
       if (flags.has("--unfold")) {
         const alone = [...flags.keys()].every((flag) => ["--json", "--session", "--of", "--unfold"].includes(flag));
@@ -307,14 +318,14 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
         return done(keep !== undefined ? { key, keep } : { key, into });
       }
       if (flags.has("--remove")) {
-        if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || details !== undefined || unlink || threads.length > 0) return { ok: false, error: ASK_USAGE };
+        if (rest.length !== 1 || from !== undefined || name !== undefined || state !== undefined || details !== undefined || unlink || threads.length > 0 || gives) return { ok: false, error: ASK_USAGE };
         if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
         return done({ key, remove: true });
       }
-      const stateOk = state === undefined ? unlink || threads.length > 0 || details !== undefined : isAskState(state);
+      const stateOk = state === undefined ? unlink || threads.length > 0 || details !== undefined || gives : isAskState(state);
       if (rest.length !== 1 || !stateOk || (unlink && threads.length > 0) || (name !== undefined && !name.trim()) || (from !== undefined && !from.trim())) return { ok: false, error: ASK_USAGE };
       if (!isAskKey(key)) return { ok: false, error: ASK_KEY_ERROR };
-      const call = { key, ...(result ? { result } : {}), ...(show !== undefined ? { show } : {}), ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}) };
+      const call = { key, ...(result ? { result } : {}), ...(state ? { state } : {}), ...(from ? { from } : {}), ...(name ? { name } : {}), ...(unlink || threads.length ? { threads } : {}), ...given };
       return details?.trim() === "-" ? done(call, "details") : done(details === undefined ? call : { ...call, details });
     }
     case "list": {
