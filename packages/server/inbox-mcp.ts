@@ -1753,7 +1753,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // A thread only a linked machine holds: read there, the same read (inbox-mcp-far-read.ts).
         const wholeTo = (ids: readonly string[], answer: ToolResult): ToolResult => {
           const session = input.agent_session?.trim();
-          if (session && ids.length > 0 && !subagentCaller(context, ctx, input.agent_session) && !context.quietReaders?.().has(session)) context.readWhole?.((ctx as { _meta?: unknown } | undefined)?._meta, session, ids, answer);
+          if (session && ids.length > 0 && !subagentCaller(context, ctx, input.agent_session) && !context.quietReaders?.().has(session)) context.readWhole?.((ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta, session, ids, answer);
           return answer;
         };
         const far = await farThreadRead(context, input, wholeTo);

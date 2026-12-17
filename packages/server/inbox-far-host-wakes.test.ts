@@ -284,7 +284,8 @@ describe("review: a far wake's queued copy in Codex", () => {
     const farWakes = createInboxFarWakes({ dataDir: join(root, "data") });
     const far = farWakeStore(store, farWakes, () => {});
     const logs: string[] = [];
-    const codex = createInboxCodexWake({ store: far.store, environment, commandOf: (item, session) => far.commandOf(item, session)!, extraClis: [], log: (line) => logs.push(line) });
+    const clock = Date.parse("2026-11-24T09:00:00.000Z");
+    const codex = createInboxCodexWake({ store: far.store, environment, commandOf: (item, session) => far.commandOf(item, session)!, extraClis: [], now: () => clock, log: (line) => logs.push(line) });
     stops.push(() => codex.stop());
     farWakes.receive(STUDIO, { reply_id: MSG(2), thread_id: MSG(1), session: THREAD, host: "codex", command: { type: "reply", id: MSG(2), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: "Look at the retry order.", url: "http://studio/", tagged: { owner: "Claude Code" } } }, () => "");
     await until(() => runs.filter((a) => a[1] === "queue").length === 1);
