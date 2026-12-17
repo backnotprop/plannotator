@@ -148,6 +148,13 @@ describe("files, computers and phones by command on real Inboxes", () => {
       // The person's own unsent words stay theirs: their draft and comment are still there, untouched.
       expect(a.store.replyDraft(onA.thread)?.body).toBe(DRAFT);
 
+      // Tags: one name across both computers, with each computer's threads counted.
+      expect((await command(a.port, "threads", ["tag", onA.thread, "urgent"])).code).toBe(0);
+      expect((await command(b.port, "threads", ["tag", onB.thread, "urgent"])).code).toBe(0);
+      for (const here of [a, b]) {
+        await waitFor("both tagged threads counted", async () => ((await command(here.port, "tags", ["list"])).answer.tags as Json[]).find((t) => t.name === "urgent")?.threads === 2, 20_000);
+      }
+
       // Computers, either way: name, state and version; never an address.
       for (const here of [a, b]) {
         const machines = await command(here.port, "machines", ["list"]);

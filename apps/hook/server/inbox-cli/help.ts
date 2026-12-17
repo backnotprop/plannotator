@@ -118,8 +118,16 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
   },
   machines: {
     intro: "This computer and the computers linked to it (Settings → Linked machines). `computers` is the same command.",
-    naming: ["Linking, unlinking, updating and renaming a computer are the person's, in the window: no command does them."],
-    shape: "list answers { machines: [machine, …] }; a machine is { id, name, self, state, version, last_seen, both_ways, waiting, update }\n  (state: online, connecting, offline, needs_update or revoked; update: the newer version it can take, or null)",
+    naming: [
+      "--computer <name or id> keeps outbox to one computer.",
+      "Linking, unlinking, updating and renaming a computer, and cancelling a kept change, are the person's, in the window: no command does them.",
+    ],
+    shape: "list answers { machines: [machine, …] }; a machine is { id, name, self, state, version, last_seen, both_ways, waiting, update }\n  (state: online, connecting, offline, needs_update or revoked; update: the newer version it can take, or null).\n  outbox answers { waiting: [{ computer, what, thread, state, queued_at }, …] }",
+  },
+  tags: {
+    intro: "The tags of the Inbox's list, one per name across linked computers, with how many threads each holds.",
+    naming: ["To tag or untag a thread: plannotator inbox threads tag|untag <thread> <tag>. Use a tag's name as list prints it."],
+    shape: "list answers { tags: [{ name, threads }, …] }",
   },
   phones: {
     intro: "The phones paired with the Inbox on this computer and on each linked one (an experimental switch: list says where it is off).",

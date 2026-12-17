@@ -108,7 +108,39 @@ export const MACHINE_COMMANDS: readonly Command<never>[] = [
       return { text: `${lines.join("\n")}\n${note}\n`, json: { machines } };
     },
   },
+  {
+    noun: "machines",
+    verb: "outbox",
+    args: "[--computer <c>]",
+    refs: 0,
+    help: "The changes kept here for linked computers that are away, which go when each is back: what, which thread, since when.",
+    example: "outbox --computer Mini",
+    run: async (_a, ctx) => {
+      const linked = ctx.scope.filter((c) => !c.self);
+      if (linked.length === 0) return { text: "Nothing is kept: no linked computer is asked.\n", json: { waiting: [] } };
+      const one = linked.length === 1 && ctx.scope.length === 1 ? `?machine=${encodeURIComponent(linked[0]!.id ?? "")}` : "";
+      const answer = await ctx.read(`/api/inbox/outbox${one}`);
+      if (answer.status !== 200 || !Array.isArray(answer.body?.waiting)) refuse("inbox_unavailable", "Plannotator Inbox did not list what it keeps for linked computers.");
+      const named = (id: unknown) => ctx.computers.find((c) => c.id === id)?.name ?? String(id);
+      const waiting: HeldShape[] = (answer.body!.waiting as Json[]).map((e) => ({ computer: named(e.machine), what: whatOf(str(e.route) ?? ""), thread: str(e.thread), state: str(e.state) ?? "queued", queued_at: str(e.queued_at) ?? "" }));
+      const lines = waiting.map((w) => `${w.computer}: ${w.what}${w.thread ? ` in ${w.thread}` : ""}  since ${when(w.queued_at)}`);
+      const text = waiting.length ? `${waiting.length} kept, each goes when its computer is back:\n${lines.join("\n")}` : "Nothing is kept for a linked computer.";
+      return { text: `${text}\nCancelling a kept change is the person's, in the window.\n`, json: { waiting } };
+    },
+  },
 ];
+
+/** A change kept for a computer that is away, as every command prints it: what kind, about which thread, since when; never its words. */
+export interface HeldShape {
+  computer: string;
+  what: string;
+  thread: string | null;
+  state: string;
+  queued_at: string;
+}
+
+/** `messages/msg_…/reply` → "reply", `threads/msg_…/pin` → "pin": the route's last word, which names the press. */
+const whatOf = (route: string) => route.split("/").filter((part) => !/^(msg|prj|crd|sch|att|launch|own)_/.test(part)).at(-1) ?? route;
 
 export const PHONE_COMMANDS: readonly Command<never>[] = [
   {
