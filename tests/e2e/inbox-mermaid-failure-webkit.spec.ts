@@ -85,8 +85,9 @@ const withoutPele = (page: Page) =>
   page.route(/\/assets\/[^/]+\.js$/, async (route) => {
     const response = await route.fetch();
     const body = await response.text();
-    if (body.includes('PeleError')) return route.fulfill({ status: 404, contentType: 'text/plain', body: 'Not found' });
-    return route.fulfill({ response, body });
+    const answer = body.includes('PeleError') ? { status: 404, contentType: 'text/plain', body: 'Not found' } : { response, body };
+    // The window fetches its parts ahead while idle: one asked for as the page closes has nobody left to answer.
+    await route.fulfill(answer).catch(() => {});
   });
 
 const openOnIpad = async (browser: import('@playwright/test').Browser) => {
