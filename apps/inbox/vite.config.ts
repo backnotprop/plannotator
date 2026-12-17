@@ -12,6 +12,7 @@ import { inboxPageMarks } from '../../build/inbox-page-marks';
 import { webTreeSitterServedWasm } from '../../build/web-tree-sitter-served-wasm';
 import { excalidrawLocal } from '../../build/excalidraw-local';
 import { inboxViewerParts } from '../../build/inbox-viewer-parts';
+import { inboxFetchFirst } from '../../build/inbox-fetch-first';
 
 /**
  * What the window and the phone's surface (vite.surface.config.ts) build with
@@ -111,8 +112,9 @@ export default mergeConfig(
   sharedConfig,
   defineConfig({
     esbuild: { charset: 'ascii' },
+    // inboxFetchFirst: a dynamic import fetches its chunks before it imports, so a dropped line never leaves a module failed in WebKit.
     // The window's sheet keys on page marks, not on :has() anchored on the page (build/inbox-page-marks.ts).
-    plugins: [inboxViewerParts(path.resolve(__dirname, '../..')), compactViewerBridge(), excalidrawLocal(path.resolve(__dirname, '../..')), inboxImports(pkg.version), packedInboxApp(), inboxPageMarks()],
+    plugins: [inboxViewerParts(path.resolve(__dirname, '../..')), compactViewerBridge(), excalidrawLocal(path.resolve(__dirname, '../..')), inboxImports(pkg.version), inboxFetchFirst(), packedInboxApp(), inboxPageMarks()],
     resolve: { alias: { '@pierre/diffs': '@pierre/diffs-sem' } },
     // Fonts and pictures over 4 KB are files in the pack, fetched when drawn and cached across releases
     // (build/pack-inbox.ts); smaller ones stay data URLs. The surface (vite.surface.config.ts) keeps inlining all.
