@@ -72,7 +72,7 @@ export function ActionRunRow({
   else if (question) now = <AnswerField key={question.text} question={question.text} secret={question.secret} onAnswer={onAnswer} />;
   else if (link) now = <OpenLink link={link} computer={computer} />;
   else if (live) now = <span className="ib-acr-said">{lastLine || 'No output yet.'}</span>;
-  else if (failed) now = <span className="ib-acr-said ib-bad">{run!.exit_code !== null ? `exit code ${run!.exit_code}` : runStatus(run!).text}</span>;
+  else if (failed) now = <span className="ib-acr-said ib-bad">{run!.needs_terminal ? 'This one needs a terminal' : run!.exit_code !== null ? `exit code ${run!.exit_code}` : runStatus(run!).text}</span>;
   else if (run!.state !== 'done') now = <span className="ib-acr-said">{runStatus(run!).text}</span>;
 
   return (
