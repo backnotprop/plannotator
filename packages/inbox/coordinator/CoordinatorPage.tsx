@@ -22,7 +22,6 @@ import { CoordinatorAgentRow } from './CoordinatorAgent';
 import { CoordinatorPick } from './CoordinatorPick';
 import { CoordinatorRules } from './CoordinatorRules';
 import { CloudChoices, WorkerPicker } from './CoordinatorWelcome';
-import { ChatWelcome } from './ChatWelcome';
 import { welcomeOf, type WelcomeValue } from './welcomeValue';
 import { CoordinatorProjects } from './CoordinatorProjects';
 import { useCoordinatorOffered } from './coordinatorTags';
@@ -251,7 +250,6 @@ export function CoordinatorPage({ coordinator, name, agent, lines, onOpen }: { c
       </header>
       <div className="ib-co-pagebody">
         <div className="ib-co-pagemain">
-          <ChatWelcome key={`welcome-${coordinator.id}`} setup coordinator={coordinator} host={agent} />
           <Instructions coordinator={coordinator} />
           <Settings coordinator={coordinator} agent={agent} lines={lines} />
           <CoordinatorRules key={coordinator.id} coordinator={coordinator} />

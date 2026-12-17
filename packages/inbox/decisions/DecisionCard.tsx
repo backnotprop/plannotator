@@ -23,7 +23,7 @@ import { useRefRepo } from '../links';
 import { useMentionLink } from '../mentionLinks';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import type { FileRef } from '../fileRefs';
-import { answerWords } from './model';
+import { answerWords, isPermissionDecision } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
 import { DontAskCards } from '../components/DontAsk';
 import { QuestionPictures } from '../commentPictures';
@@ -65,6 +65,8 @@ export interface DecisionCardProps {
   decision: InboxDecision;
   /** The thread's copy of the decision's message, read from the thread: null until it is there (the card waits). */
   body: CardBody | null;
+  /** A permission uses the thread's direct answer buttons, never draft choices. */
+  permission?: ReactNode;
   /** The thread could not be read (every try failed): the card says so, with Try again, never "Reading…" forever. */
   readFailed?: boolean;
   onReadAgain?: () => void;
@@ -199,8 +201,8 @@ export function DecisionCard(props: DecisionCardProps) {
       <div className="ib-dm-main">
         {kind !== 'action' ? (
           <>
-            {decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>}
-            {props.body ? (
+            {!isPermissionDecision(decision) && decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>}
+            {props.permission ?? (props.body && !isPermissionDecision(decision) ? (
               <div className="ib-dm-qcard" data-decision-question="">
                 <DontAskCards message={props.body.message} on>
                 <QuestionPictures thread={decision.thread.id}>
@@ -238,7 +240,7 @@ export function DecisionCard(props: DecisionCardProps) {
               <div className="ib-dm-loading" data-decision-question-loading="">
                 Reading the question…
               </div>
-            )}
+            ))}
           </>
         ) : (
           <>

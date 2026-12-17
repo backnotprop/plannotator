@@ -579,6 +579,8 @@ export interface HtmlViewerProps {
    * the host's policy. Ignored in live (`src`) mode. Absent → srcdoc, unchanged.
    */
   frameUrl?: (document: string) => Promise<string | null>;
+  /** While a host-served viewer is hidden, release its browsing context but keep the prepared document URL. */
+  parkFrame?: boolean;
   /**
    * Opt-in: the page sits in the host's own text, as tall as the host says,
    * with none of the viewer's own chrome around it (the Plannotator Inbox: a
@@ -864,6 +866,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       sandbox,
       allowCommentImages = true,
       frameUrl,
+      parkFrame = false,
       pageNavigation = false,
       frameStart,
       inline,
@@ -1124,7 +1127,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The frame's address: the served document, with the query and fragment
     // it starts at (`frameStart`), and a new link key for this load (`__pnk`,
     // which the guard reads and removes before the page's scripts run).
+    const parked = servesFrame && parkFrame;
     const framedSrc = useMemo(() => {
+      if (parked) return undefined;
       const start = servedUrl && frameStart && typeof window !== "undefined" ? servedFrameStartUrl(servedUrl, window.location.href, frameStart) : servedUrl;
       if (start === undefined) return undefined;
       if (start === "about:blank" || typeof window === "undefined") return { src: start, linkKey: null };
@@ -1133,7 +1138,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       const linkKey = newLinkKey();
       const src = withLinkKey(start, linkKey, window.location.href);
       return { src, linkKey: src === start ? null : linkKey };
-    }, [servedUrl, frameStart]);
+    }, [servedUrl, frameStart, parked]);
     const frameSrc = framedSrc?.src;
     // The key the frame's next link offer must carry: the srcdoc's, or the
     // served address's. Armed when it changes, which is every load the host
@@ -1161,7 +1166,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     const bridgeReadyTimeoutMsRef = useRef(bridgeReadyTimeoutMs);
     bridgeReadyTimeoutMsRef.current = bridgeReadyTimeoutMs;
     useEffect(() => {
-      if (!bridgeUrl || srcdoc === undefined) return;
+      if (parked || !bridgeUrl || srcdoc === undefined) return;
       setBridgeError(null);
       setBridgeErrorDismissed(false);
       const url = bridgeUrl;
@@ -1174,7 +1179,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         if (readyTimerRef.current !== null) clearTimeout(readyTimerRef.current);
         readyTimerRef.current = null;
       };
-    }, [bridgeUrl, srcdoc]);
+    }, [bridgeUrl, srcdoc, parked]);
     useEffect(() => {
       setBridgeErrorDismissed(false);
       if (bridgeError) onBridgeUnavailableRef.current?.(bridgeError);
@@ -2243,7 +2248,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 onFocus={() => setIframeFocused(true)}
                 onBlur={() => setIframeFocused(false)}
               />
-            ) : <iframe
+            ) : !parked && <iframe
               key={resourcePolicy ?? "default"}
               ref={iframeRef}
               allowFullScreen

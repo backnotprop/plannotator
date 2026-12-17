@@ -55,3 +55,16 @@ test("each worker is named with its computer, and the rule applies only to selec
   expect(declined).not.toMatch(/Only long tests|start an agent|Codex/i);
   expect(declined).not.toBe(coordinatorSetupLines({ ...setup, workers: "all" }));
 });
+
+// The owner, 2026-12-17: "it's up to users to decide and dictate when and how coordinators should ever use boat or any
+// cloud agent". The welcome coordinator gets every linked account with no rule, on every wake.
+test("a linked or ticked cloud account is never told to be used: only the person's own rule or setup says when", () => {
+  const welcome = coordinatorSetupLines({ projects: null, instructions: null, workers: "all", cloud: { providers: ["boat", "conductor"], rule: "" } });
+  expect(welcome).toContain("boat and Conductor are linked; use them only when the person has said when and how.");
+  expect(welcome).not.toMatch(/Use boat|for cloud work/);
+  const ruled = coordinatorSetupLines({ projects: null, instructions: null, workers: "all", cloud: { providers: ["boat"], rule: "Only long test runs go to boat." } });
+  expect(ruled).toContain("boat is linked. The person's rule for it: Only long test runs go to boat.");
+  // No worker on their computers and Conductor ticked: the setup itself says where workers go.
+  const onlyConductor = coordinatorSetupLines({ projects: null, instructions: null, workers: [], cloud: { providers: ["conductor"], rule: "" } });
+  expect(onlyConductor).toContain("so workers start in Conductor.");
+});

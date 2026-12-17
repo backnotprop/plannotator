@@ -1,4 +1,4 @@
-import type { DecisionActionId } from "@plannotator/ui/utils/decisionSpec";
+import type { DecisionActionId, DecisionExtraActionId } from "@plannotator/ui/utils/decisionSpec";
 
 /**
  * Pure transport routing for the plan-review decision control (#1057).
@@ -20,10 +20,15 @@ export type PlanDecisionRoute =
   /** /api/approve. `discardFeedback` omits `feedback` from the body: the
    *  confirmed "Approve, discard …" row. Otherwise the session's feedback
    *  rides along, exactly as plan Approve always sent it. */
-  | { kind: "approve"; discardFeedback: boolean };
+  | { kind: "approve"; discardFeedback: boolean }
+  /** /api/host-dialog: "Decide in Claude Code instead". No decision; the
+   *  review closes and Claude Code's own plan dialog asks the person. */
+  | { kind: "decide-in-host" };
 
-export function resolvePlanDecisionAction(id: DecisionActionId): PlanDecisionRoute {
+export function resolvePlanDecisionAction(id: DecisionActionId | DecisionExtraActionId): PlanDecisionRoute {
   switch (id) {
+    case "decide-in-host":
+      return { kind: "decide-in-host" };
     case "primary":
       return { kind: "primary" };
     case "note-with-approval":
@@ -36,4 +41,16 @@ export function resolvePlanDecisionAction(id: DecisionActionId): PlanDecisionRou
     case "discard-and-finish":
       return { kind: "approve", discardFeedback: true };
   }
+}
+
+/**
+ * What already settled the review when a decision arrives second (another
+ * tab decided first): the server answers `duplicate` with it, so this tab's
+ * screen says what really happened. Undefined for a first decision, or an
+ * older server that does not say.
+ */
+export async function settledElsewhere(res: Response): Promise<"approved" | "denied" | "handed-over" | undefined> {
+  const body = (await res.json().catch(() => null)) as { duplicate?: unknown; decision?: unknown } | null;
+  if (body?.duplicate !== true) return undefined;
+  return body.decision === "approved" || body.decision === "denied" || body.decision === "handed-over" ? body.decision : undefined;
 }
