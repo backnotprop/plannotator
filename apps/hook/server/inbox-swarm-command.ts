@@ -119,7 +119,7 @@ export function parseSwarmCommand(argv: readonly string[]): ParsedSwarmCommand {
   if (name && NOT_YET.has(name)) return { ok: false, error: SWARM_NOT_YET_WORDS, notYet: true };
   if (!name || !(ACTIONS as readonly string[]).includes(name)) return { ok: false, error: `inbox swarm takes one of ${ACTIONS.join(", ")}.` };
   const action = name as Action;
-  const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["thread"], say: ["to", "thread"], doing: ["thread"], status: ["thread"], leave: ["thread"] };
+  const allowed: Record<Action, string[]> = { join: ["as", "for"], propose: ["as", "thread"], say: ["as", "to", "thread"], doing: ["as", "thread"], status: ["as", "thread"], leave: ["as", "thread"] };
   const wrong = Object.keys(flags).find((flag) => !allowed[action].includes(flag));
   if (wrong) return { ok: false, error: `--${wrong} is not taken by swarm ${action}.` };
   const call: { action: Action; thread?: string; as?: string; for?: string; text?: string; to?: string } = { action, ...flags };
