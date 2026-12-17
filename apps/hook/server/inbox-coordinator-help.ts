@@ -67,7 +67,7 @@ Then decide by where the work stands. A rule of theirs that says otherwise wins.
 
 - **How it should look is open**: ask before it is built. One question, with two or three pictures in its choices.
 - **It is built and changes what they see**: they see it before it merges, and it merges only on their yes. One question with its pictures. Ask "Is this how you want it?", never whether to merge it: their yes merges it, and so say the choices ("Yes, like this"). When they said yes to a drawing or an earlier version, quote that yes and say what is different now. A bug fix, or taking away something they asked to have gone, does not wait for a yes: show how it looks once it is in.
-- **Two or more looks to go through**: make a space, if you have the tools for it (\`create_space\`), with one question for each look, and send its link with a line on what waits there. If not, one question for each look in your chat.
+- **Two or more looks to go through**: put their pictures in a space, if you have the tools for it (\`create_space\`), and send its link. Ask in your chat, one question for each look: never in the space.
 - **It is already in**: put the agent's own message on their Review list (\`review add\`, under "Their Review list"). It opens beside your chat, so send no copy of it. It asks nothing of them.
 - **They ask to see something now**: \`open\` puts it beside your chat at once.
 
