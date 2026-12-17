@@ -69,6 +69,7 @@ import {
   parseInboxThreadPullRef,
   parseInboxThreadPullRefs,
   type InboxThreadPull,
+  type InboxThreadPullActor,
   type InboxThreadPullChecks,
   type InboxThreadPullRef,
   type InboxThreadPullReview,
@@ -76,6 +77,7 @@ import {
   type InboxThreadPullState,
 } from "@plannotator/core/inbox-types";
 import { InboxError } from "@plannotator/shared/inbox/schema";
+import { commandByOf, commandSenderOf } from "./inbox-command-by";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { CARD_MARK_FAILURE_MS, CARD_MARK_FRESH_MS, CARD_MARK_REFRESH_MS, CARD_MARKS_MAX_CONCURRENT } from "./inbox-card-marks";
 import { sessionLastSawThread } from "./inbox-session-reads";
@@ -660,7 +662,11 @@ export function createThreadPullsRoute(options: {
         const all = Array.isArray(body.remove) && body.remove.length === 1 && body.remove[0] === "all";
         const remove = all || body.remove === undefined ? { refs: [] } : await parseProjectPullRefs(body.remove, "remove", message.project_id, options.projectHost, (key) => store.threadPulls(threadId).some((pull) => pull.pull === key));
         if ("error" in remove) throw new InboxError("validation_error", remove.error, { field: remove.field });
-        const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by: { kind: "person" } });
+        // A command's change (`plannotator inbox pulls add|remove`, its `by`) is that agent's, never the person's.
+        const command = commandByOf(body);
+        const sender = command ? commandSenderOf(command) : null;
+        const by: InboxThreadPullActor = sender ? { kind: "agent", session: sender.session ?? "command", host: sender.host, name: sender.name } : { kind: "person" };
+        const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by });
         // A PR just added is read at once, so the popover shows its state; a forge slower than
         // THREAD_PULLS_ADD_WAIT_MS answers later, over the stream (a `thread_pull` record, `event: thread-pulls`).
         if (change.added.length > 0) await settledWithin(states.refresh(change.added), THREAD_PULLS_ADD_WAIT_MS);
