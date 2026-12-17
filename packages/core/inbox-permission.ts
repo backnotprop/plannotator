@@ -414,7 +414,7 @@ export const INBOX_PERMISSION_TERMINAL = "Approve in Terminal";
 
 /** A terminal handoff releases the hook without sending an approval. */
 export const inboxPermissionHandoffWords = (who: string, rex: boolean) =>
-  `${who} chose to continue in ${rex ? "Rex" : "Terminal"}`;
+  `${who} continued in ${rex ? "Rex" : "Terminal"}`;
 
 export interface InboxPermissionOptions {
   /** A path as the person reads it (`~/…`). */

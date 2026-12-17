@@ -28,11 +28,11 @@ test('a permission handoff names its own host on the card, on a voiced tick, and
   });
   const messages = [launch('first'), launch('second', true), prompt('first'), msg('reply-first', PERSON, ''), prompt('second')];
   const [rex, reply, terminal] = threadTickEntries(messages, (m) => !m.launch);
-  expect(rex?.sub).toBe('You chose to continue in Rex');
-  expect(rex?.said).toContain('chose to continue in Rex');
-  expect(reply?.title).toBe('You chose to continue in Rex');
-  expect(terminal?.sub).toBe('You chose to continue in Terminal');
-  expect(terminal?.said).toContain('chose to continue in Terminal');
+  expect(rex?.sub).toBe('You continued in Rex');
+  expect(rex?.said).toContain('continued in Rex');
+  expect(reply?.title).toBe('You continued in Rex');
+  expect(terminal?.sub).toBe('You continued in Terminal');
+  expect(terminal?.said).toContain('continued in Terminal');
   expect(JSON.stringify([rex, reply, terminal])).not.toContain(INBOX_PERMISSION_TERMINAL);
   const ordinary = { ...prompt('other'), author: AGENT };
   expect(threadTickEntries([ordinary])[0]?.sub).toContain(INBOX_PERMISSION_TERMINAL);
