@@ -7853,6 +7853,7 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-excerpt { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
 /* What the agent wrote about the question, above its card (decisions/FoldedProse.tsx). */
 .ib-dm-prose { flex: none; }
+.ib-dm-prose[data-hold] .ib-dm-prose-clip { height: 300px; overflow: hidden; }
 .ib-dm-prose[data-folded] .ib-dm-prose-clip { max-height: 300px; overflow: hidden; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
 .pn-inbox .ib-dm-prose-more { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 32px; border-bottom: 1px solid var(--ib-hair); color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
 .pn-inbox .ib-dm-prose-more[aria-expanded=true] svg { transform: rotate(180deg); }
