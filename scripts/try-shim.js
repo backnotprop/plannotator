@@ -55,7 +55,7 @@
   addEventListener('DOMContentLoaded', () => {
     const bar = document.createElement('div');
     bar.id = 'try-bar';
-    bar.style.cssText = 'position:fixed;left:12px;bottom:12px;z-index:2147483647;display:flex;gap:4px;align-items:center;padding:6px 8px;border-radius:999px;background:#000c;color:#ddd;font:12px system-ui';
+    bar.style.cssText = 'position:fixed;left:50%;top:10px;transform:translateX(-50%);z-index:2147483647;display:flex;gap:4px;align-items:center;padding:6px 8px;border-radius:999px;background:#000c;color:#ddd;font:12px system-ui';
     bar.textContent = 'Made-up work · look ';
     for (const look of ['a', 'b', 'c']) {
       const b = document.createElement('button');
@@ -64,8 +64,8 @@
       b.onclick = () => { location.hash = 'decide=' + look; };
       bar.appendChild(b);
     }
-    // On a phone the bottom holds the buttons: the switch goes under the top bar.
-    if (innerWidth < 720) { bar.style.left = 'auto'; bar.style.bottom = 'auto'; bar.style.right = '14px'; bar.style.top = '66px'; bar.firstChild.textContent = ''; }
+    // On a phone the top bar is full: the switch goes under it.
+    if (innerWidth < 720) { bar.style.left = 'auto'; bar.style.transform = 'none'; bar.style.right = '14px'; bar.style.top = '66px'; bar.firstChild.textContent = ''; }
     document.body.appendChild(bar);
   });
 })();
