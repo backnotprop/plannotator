@@ -50,8 +50,6 @@ test.beforeAll(async () => {
     // Each window here reads another answer, seconds apart: the 30 s between two runs would stand in the way.
     PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_TEST_CLAUDE_DIR: bin,
-    // Claude's usage is read only with the switch on (off: inbox-accounts-off.spec.ts).
-    PLANNOTATOR_EXPERIMENTAL: 'accounts',
     PLANNOTATOR_TEST_ACCOUNTS_CACHE_MS: '0',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -210,11 +208,12 @@ test('desktop: the row sits above Settings with Claude Code or without, plain un
   await expect(overview(page).locator('[data-ov-row] [data-high]')).toHaveCount(1);
   await shot(page, 'desktop-page-90');
 
-  // Main signed out: no reading, so no figure, and its row is still on the page.
+  // Main signed out: no reading, so no figure. It is a set-up step with its command; the other account stays a row.
   await open(page, SIGNED_OUT);
   await expect(figure(page)).toHaveCount(0);
   await row(page).click();
-  await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(2);
+  await expect(overview(page).locator('[data-ov-tool="claude-code"] [data-ov-row]')).toHaveCount(1);
+  await expect(overview(page).locator('[data-usage-step^="claude-code:"] code')).toHaveText('claude auth login');
 
   await open(page, null);
   await expect(row(page)).toHaveText('Usage');

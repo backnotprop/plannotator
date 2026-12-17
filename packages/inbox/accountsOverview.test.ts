@@ -211,10 +211,16 @@ describe('the Accounts overview', () => {
     expect(groups[1]!.rows[0]!.problem).toEqual({ text: 'Not signed in', command: 'codex login' });
   });
 
-  test('with no Claude Code found, its usage is not read, and never asks for an install', () => {
-    const [group] = overviewGroups(input({ claude: { read: { state: 'not_installed' }, at: NOW } }));
-    expect(group!.rows).toEqual([]);
-    expect(group!.line).not.toMatch(/claude-swap|install/i);
+  test('with no Claude Code found, nothing is said of it here', () => {
+    expect(overviewGroups(input({ claude: { read: { state: 'not_installed' }, at: NOW } }))).toEqual([]);
+  });
+
+  test('an added account that needs a sign-in is added again, never signed in as Main; another provider has no plan to fail', () => {
+    const [group] = overviewGroups(input({ claude: { read: { state: 'accounts', accounts: [claude({ usageStatus: 'no_plan', usage: null }), claude({ number: 2, active: false, id: 'side', alias: 'side', usageStatus: 'relogin_required', usage: null })] }, at: NOW } }));
+    expect(group!.rows.map((row) => [row.problem, row.cells.length])).toEqual([
+      [null, 0],
+      [{ text: 'Login expired. Remove it and add it again.' }, 0],
+    ]);
   });
 });
 
