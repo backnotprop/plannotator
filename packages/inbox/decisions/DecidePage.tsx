@@ -227,7 +227,7 @@ function WentAhead({ row, fine, openThread }: { row: InboxDecided; fine: () => v
       </p>
       {around && <ContextMarkdown className="ib-body ib-decide-around" markdown={around} />}
       <small>Going ahead unless you change it</small>
-      <h2 dir="auto">{row.text.charAt(0).toUpperCase() + row.text.slice(1)}</h2>
+      <h2 dir="auto">{(row.text.charAt(0).toUpperCase() + row.text.slice(1)).replaceAll('`', '')}</h2>
     </article>
     <div className="ib-look-foot" data-decision-nav="">
       <div className="ib-look-field"><textarea rows={1} dir="auto" aria-label="What to change" placeholder="Change it…" value={words} onChange={e => setWords(e.target.value)} /></div>
