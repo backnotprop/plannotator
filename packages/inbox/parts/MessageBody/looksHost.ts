@@ -8,7 +8,8 @@ import type { InboxAttachment, InboxInlineImage, InboxMessageWire } from '@plann
 import type { QuestionShows } from '@plannotator/core/question-block';
 import { useMemo } from 'react';
 import { lookIsPicture, lookKindOf, QuestionLooksHost, type QuestionLooksHostValue } from '@plannotator/ui/components/blocks/QuestionLooks';
-import { messageAttachmentForLink } from '../../links';
+import type { FileRef } from '../../fileRefs';
+import { messageAttachmentForLink, projectFileOfLink } from '../../links';
 import { holdVideoStart } from '../../components/videoStart';
 import { prototypeStart } from '../../prototypes';
 
@@ -29,19 +30,21 @@ export { QuestionLooksHost };
 export function useLooksHost(
   given: QuestionLooksHostValue | undefined,
   openFile: string | null | undefined,
-  place: LookPlace & { onOpenInlineImage?: (image: InboxInlineImage) => void; onOpenFull?: OpenFull },
+  place: LookPlace & { onOpenInlineImage?: (image: InboxInlineImage) => void; onOpenFull?: OpenFull; onOpenNamed?: OpenNamed },
 ): QuestionLooksHostValue {
-  const { message, projectRoot, threadAttachments, onOpenInlineImage, onOpenFull } = place;
+  const { message, projectRoot, threadAttachments, onOpenInlineImage, onOpenFull, onOpenNamed } = place;
   return useMemo(
-    () => given ?? threadLooksHost(openFile, { message, projectRoot, threadAttachments }, onOpenInlineImage, onOpenFull),
-    [given, openFile, message, projectRoot, threadAttachments, onOpenInlineImage, onOpenFull],
+    () => given ?? threadLooksHost(openFile, { message, projectRoot, threadAttachments }, onOpenInlineImage, onOpenFull, onOpenNamed),
+    [given, openFile, message, projectRoot, threadAttachments, onOpenInlineImage, onOpenFull, onOpenNamed],
   );
 }
 
 type OpenFull = (attachment: InboxAttachment, start?: string) => void;
+/** A project file the message only names: the same, read from the project. */
+type OpenNamed = (ref: FileRef) => void;
 
 /** The thread's host: a captured recording opens in the viewer, a file over the window, the rest by the row's own way; and the open row. */
-export function threadLooksHost(openFile: string | null | undefined, place: LookPlace, onOpenInlineImage?: (image: InboxInlineImage) => void, onOpenFull?: OpenFull): QuestionLooksHostValue {
+export function threadLooksHost(openFile: string | null | undefined, place: LookPlace, onOpenInlineImage?: (image: InboxInlineImage) => void, onOpenFull?: OpenFull, onOpenNamed?: OpenNamed): QuestionLooksHostValue {
   return {
     open: (index, looks) => {
       const look = looks[index];
@@ -51,7 +54,9 @@ export function threadLooksHost(openFile: string | null | undefined, place: Look
         if (!onOpenFull || lookIsPicture(look) || /^https?:\/\//i.test(look.src)) return null;
         const { message, projectRoot, threadAttachments } = place;
         const file = messageAttachmentForLink(look.src, { attachments: message.attachments ?? [], thread: threadAttachments, root: projectRoot, base: message.base_path ?? null });
-        return file ? () => onOpenFull(file, file.kind === 'html' ? prototypeStart(look.src) || undefined : undefined) : null;
+        if (file) return () => onOpenFull(file, file.kind === 'html' ? prototypeStart(look.src) || undefined : undefined);
+        const named = onOpenNamed ? projectFileOfLink(look.src) : null;
+        return named ? () => onOpenNamed!({ ...named, full: true }) : null;
       }
       // At the moment its reason names ("at 0:42"), as Decision mode's viewer opens it.
       return () => {
