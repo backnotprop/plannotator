@@ -3284,7 +3284,7 @@ export interface InboxThread {
   resolved_at: string | null;
   /** The window's read only: the Inbox the launched agent runs on can bring its window (Terminal, or Rex's app) to the front. */
   agent_opens?: true;
-  /** The window's read only, with the experimental switch `swarm` on: the thread's swarm (inbox-swarm-types.ts). */
+  /** The window's read only, with Swarm on (config `experimental.swarm`): the thread's swarm (inbox-swarm-types.ts). */
   swarm?: InboxThreadSwarm;
   /** The window's read only: a thread that is no swarm, with two or more agents: its agents' ghost thread (inbox-swarm-types.ts). */
   ghost?: InboxThreadGhost;

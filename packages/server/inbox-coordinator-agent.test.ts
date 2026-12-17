@@ -106,7 +106,7 @@ describe("who may call", () => {
 
   test("the cloud agents' door does not carry the route", async () => {
     const handle = async () => new Response("{}");
-    await expect(inboxAgentRouteAction(handle, { host: "claude-code", session: "ses_coord" }, "route", { method: "POST", path: INBOX_COORDINATOR_AGENT_ROUTE, body: { verb: "list" } }, true)).rejects.toThrow(/method, path/);
+    await expect(inboxAgentRouteAction(handle, { host: "claude-code", session: "ses_coord" }, "route", { method: "POST", path: INBOX_COORDINATOR_AGENT_ROUTE, body: { verb: "list" } })).rejects.toThrow(/method, path/);
   });
 
   test("only the session that owns the chat now: another session, a former owner, an ended coordinator are refused", async () => {
