@@ -827,6 +827,9 @@ export interface InboxMessage {
    * one. The chat moves by this message's `handoff`, which the store writes at once for an agent already running and,
    * for a new one, as it records the note delivered: until then the chat is still its former agent's.
    *
+   * `made`: the first words of a coordinator's chat that another of the person's agents made for them (server
+   * inbox-coordinator-manage.ts). `coordinator` is then that agent's session, `name` and `host` its own.
+   *
    * `answer` and `plan`: the coordinator answered for the person through their own Send. Not an Inbox note, so it closes
    * the question and settles the plan; `isInboxCoordinatorReply` keeps it from reading as the person's.
    */
@@ -834,7 +837,7 @@ export interface InboxMessage {
     coordinator: string;
     name: string;
     host: string | null;
-    kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan";
+    kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan" | "made";
     /** `answer`: the coordinator's `--why`, kept with the answer so its own decisions read with their reasons (coordinator-item-read.ts). Absent: none given, or an older Inbox. */
     why?: string;
     /**
