@@ -54,9 +54,9 @@ export function PersonMessage({ message, answers, comments, landed, stopHold, on
     const full = box.querySelector<HTMLElement>('.ib-co-full')!;
     const measure = () => {
       if (box.hasAttribute('data-long')) return;
-      // Include the bubble padding, the quote, sent rows and tiles, but not the answers, which do not fold. A short
+      // Include the quote, sent rows and tiles, but not the answers, which do not fold. No bubble, so no padding. A short
       // message can wrap after a resize.
-      const limit = 20 + 4 * parseFloat(getComputedStyle(box).lineHeight);
+      const limit = 4 * parseFloat(getComputedStyle(box).lineHeight);
       const rows = [...full.querySelectorAll<HTMLElement>('[data-sent-group^="q:"]')].reduce((sum, group) => sum + group.offsetHeight, 0);
       if (!batch && !(full.offsetHeight - rows > limit + 1)) return;
       box.setAttribute('data-long', '');

@@ -152,6 +152,8 @@ async function chatIn(browser: Browser, here: Machine, there: Machine, phone = f
     const side = page.locator('.ib-side').first();
     if (await side.isVisible()) await pane.locator('.ib-co-navtoggle').click();
     await expect(side).toBeHidden();
+    const hide = pane.getByRole('button', { name: 'Hide Threads' });
+    if (await hide.isVisible().catch(() => false)) await hide.click();
   }
   await page.waitForTimeout(700);
   return { page, pane };

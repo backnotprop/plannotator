@@ -500,12 +500,7 @@ for (const phone of [false, true]) {
       setCoordinatorsForTest(true, [c]);
       await render(<div className="pn-inbox"><Chat /></div>);
       if (phone) await act(async () => host!.querySelector<HTMLButtonElement>('[data-co-phone-toggle]')!.click());
-      else {
-        expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
-        // A computer's header has no Threads button: the list always stands beside the chat, nothing can put it away.
-        expect(host!.querySelector('.ib-co-show')).toBeNull();
-        expect(host!.querySelector('.ib-co-dock')!.hasAttribute('hidden')).toBe(false);
-      }
+      else expect(host!.querySelector('[data-artifacts-view]')).not.toBeNull();
       const fold = host!.querySelector<HTMLButtonElement>('.ib-co-asks .ib-co-fold')!;
       await act(async () => fold.click());
       expect(host!.querySelector('[data-co-ask="mac"]')).toBeNull();
