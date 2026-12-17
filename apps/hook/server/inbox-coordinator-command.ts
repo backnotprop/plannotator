@@ -16,6 +16,7 @@
 import { INBOX_STEP_STATUSES } from "@plannotator/core/inbox-types";
 import { resolve } from "node:path";
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
+import { COORDINATOR_REVIEW_OPS } from "@plannotator/shared/inbox/coordinator-review";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, isAskKey, isAskState } from "@plannotator/shared/inbox/coordinator-asks";
 import { COORDINATOR_LIST_STATES } from "@plannotator/shared/inbox/coordinator-view";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
@@ -32,7 +33,7 @@ import { writeWholeToStdout } from "./write-whole-stdout";
 const REQUEST_TIMEOUT_MS = 30_000;
 const ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "steps", "person", "agent", "ask", "asks", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
+export const COORDINATOR_COMMAND_VERBS = ["coordinators", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "inbox", "follow", "unfollow", "projects", "instructions", "usage", "start", "agents", "send", "tell", "adopt", "release", "done", "stop", "close", "restart", "remind", "reminders", "forget", "wait", "pass-up", "take-back", "answer", "plan"] as const;
 type Verb = (typeof COORDINATOR_COMMAND_VERBS)[number];
 export const COORDINATOR_OFF_WORDS = "The experimental switch coordinator is off in this Plannotator Inbox.";
 
@@ -113,11 +114,13 @@ export const COORDINATOR_ANSWER_USAGE = {
   plan: "coordinator plan takes a message's id, then start or send-back; send-back takes --comments <text | ->.",
 } as const;
 
+const REVIEW_USAGE = 'coordinator review alone reads the list (--all for everything). review add <id>... --why "<one line>" puts things on it (--hold: not merged until the person says so), review skip <id>... --why "<one line>" skips them, review remove <id>... takes the choice back.';
+
 /** A thread's or an event's id: `tell` reads these as its threads, and the first other word starts its text. */
 const TARGET = /^(msg_[A-Za-z0-9_]+|i[1-9]\d*)$/;
 const QUESTION_TARGET = /^(msg_[A-Za-z0-9_]+(\/[A-Za-z0-9_-]+)?|i[1-9]\d*)$/;
 const VALUE_FLAGS = ["--of", "--until", "--kind", "--text", "--after", "--except", "--from", "--state", "--why", "--session", "--agent", "--model", "--effort", "--project", "--folder", "--computer", "--name", "--body", "--in", "--at", "--thread", "--on", "--quiet", "--note", "--timeout", "--pick", "--words", "--comments", "--details", "--result", "--show", "--to", "--as", "--keep", "--into", "--pause"];
-const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--check", "--unfold"];
+const BOOL_FLAGS = ["--long", "--json", "--any", "--clear", "--all", "--no-thread", "--remove", "--hold", "--check", "--unfold"];
 /** As inbox-coordinator-choices.ts on the Inbox's side. */
 const INBOX_OPS = ["every", "silence", "unsilence", "snooze", "unsnooze", "settings", "brief"] as const;
 type CoordinatorInboxOp = (typeof INBOX_OPS)[number];
@@ -131,6 +134,7 @@ export const TAKES: Record<Verb, string[]> = {
   agent: [],
   ask: ["--from", "--name", "--state", "--thread", "--no-thread", "--remove", "--details", "--result", "--show", "--keep", "--into", "--unfold", "--pause"],
   asks: ["--state", "--after", "--check"],
+  review: ["--why", "--hold", "--all", "--after"],
   status: [],
   summary: ["--clear"],
   point: [],
@@ -238,6 +242,14 @@ export function parseCoordinatorCommand(argv: readonly string[], cwd = process.c
       if (flags.has("--state") && !isAskState(value("--state"))) return { ok: false, error: `--state takes one of ${ASK_STATES.join(", ")}.` };
       if (flags.has("--check")) return rest.length || flags.has("--state") || flags.has("--after") ? { ok: false, error: "coordinator asks --check takes nothing else." } : done({ check: true });
       return done(rest.length ? { key: rest[0] } : listed("state", "after"));
+    case "review": {
+      const [op, ...ids] = rest;
+      const why = value("--why")?.trim();
+      if (op === undefined) return why === undefined && !flags.has("--hold") ? done({ ...(flags.has("--all") ? { all: true } : {}), ...listed("after") }) : { ok: false, error: REVIEW_USAGE };
+      const chooses = op === "add" || op === "skip";
+      if (!(COORDINATOR_REVIEW_OPS as readonly string[]).includes(op) || !ids.length || chooses !== !!why || (flags.has("--hold") && op !== "add") || flags.has("--all") || flags.has("--after")) return { ok: false, error: REVIEW_USAGE };
+      return done({ op, threads: ids, ...(why ? { why } : {}), ...(flags.has("--hold") ? { hold: true } : {}) });
+    }
     case "ask": {
       const [key] = rest;
       const from = value("--from"), name = value("--name"), state = value("--state"), details = value("--details");
