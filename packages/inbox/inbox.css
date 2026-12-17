@@ -10350,12 +10350,11 @@ dialog.ib-rl .ib-rl-card .ib-listcol.ib-rl-list { position: relative; inset: aut
 .ib-cp-foot:has(.ib-vline) > :is(.ib-sp, .ib-cp-status, .ib-cp-del) { display: none; }
 /* Full screen's card has one short row: the status takes it from the chips until the words land. */
 .ib-fcomp-foot:has(.ib-vline) > .ib-fcomp-chips { display: none; }
-/* A field's mic (FieldVoice.tsx): inside the field at its right edge, in room the field keeps for it at rest too, so
-   the words never run under it and nothing moves when it comes. Also in the review toolbar's portal, outside .pn-inbox. */
-textarea[data-field-voice-room] { padding-inline-end: 34px; }
-.ib-field-mic { position: absolute; top: 0; inset-inline-end: 3px; z-index: 1; display: flex; align-items: center; animation: ib-field-mic-in 100ms ease-out; }
-@keyframes ib-field-mic-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .ib-field-mic { animation: none; } }
+/* A field's mic (FieldVoice.tsx): inside the field at its right edge, in room the field keeps for it, so the words never
+   run under it. Also in the review toolbar's portal, outside .pn-inbox. */
+textarea[data-field-voice-room], .pn-inbox :is(.ib-dm-ta, .ib-chk-note, .ib-chk-dnote)[data-field-voice-room] { padding-inline-end: 34px; }
+.ib-field-box { position: relative; }
+.ib-field-mic { position: absolute; top: 0; inset-inline-end: 3px; z-index: 1; display: flex; align-items: center; }
 /* Below the field: the take's status and its notes, only while there is one. */
 .ib-field-vfoot { display: flex; flex-direction: column; gap: 2px; min-width: 0; padding-top: 4px; }
 .ib-field-vfoot:empty { display: none; }
@@ -10406,7 +10405,7 @@ mark.ib-vmark.ib-vfade { background: transparent; }
   :is(.pn-inbox, .pn-cbox, .ib-field-voice) .ib-vmic { width: 36px; height: 36px; border-radius: 8px; }
   :is(.pn-inbox, .pn-cbox, .ib-field-voice) .ib-vmic::after { content: ''; position: absolute; inset: -4px; }
   :is(.pn-inbox, .pn-cbox, .ib-field-voice) .ib-dtlink { padding: 8px 2px; }
-  textarea[data-field-voice-room] { padding-inline-end: 40px; }
+  textarea[data-field-voice-room], .pn-inbox :is(.ib-dm-ta, .ib-chk-note, .ib-chk-dnote)[data-field-voice-room] { padding-inline-end: 40px; }
   .ib-field-mic { inset-inline-end: 2px; }
   /* A phone's row holds the status or the chips, not both: they step aside until the words land. Nothing wraps, so the button stays under the finger. */
   /* Each child before the voice foot (the row's last but compose's Send), as a `:has()` of its own: no `:has(…) > :not(…)`, see .ib-pfoot's route form. */
@@ -13517,6 +13516,9 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
   line-height: 1.5; font-weight: 500; text-align: start; border-radius: 7px;
 }
 .ib-art-mini > :is(img, i) { display: block; width: 100%; aspect-ratio: 4 / 3; object-fit: cover; object-position: top; border-radius: 5px; background: var(--muted); }
+.ib-art-mini > i { display: grid; place-items: center; color: var(--muted-foreground); }
+/* A picture waiting to load (a reused cell while scrolling) never shows the browser's broken-image frame. */
+.ib-art-mini > img:not([src]) { visibility: hidden; }
 .ib-art-mini > span { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 2px 0; }
 .ib-art-mini::after { content: attr(data-badge); position: absolute; bottom: calc(1.5em + 11px); right: 7px; padding: 1px 4px; color: white; background: rgb(0 0 0 / 65%); border-radius: 4px; }
 .ib-art-mini:not([data-badge])::after { display: none; }

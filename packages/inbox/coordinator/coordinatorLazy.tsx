@@ -9,6 +9,7 @@ import { lazyPart } from '../lazyParts';
 
 const parts = () => import('./CoordinatorParts');
 export const CoordinatorNoticePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorNotice })));
+export const ReviewPart = lazyPart(() => parts().then(mod => ({ default: mod.ReviewWindow })));
 export const CoordinatorFirstPart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorFirst })));
 export const CoordinatorSidePart = lazyPart(() => parts().then((mod) => ({ default: mod.CoordinatorSide })));
 // The sidebar and list already requested the module. Resolve the chat exports in the

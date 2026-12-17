@@ -282,3 +282,11 @@ export function inboxLooksOf(threadId: string, messages: readonly InboxLookMessa
 
 /** What the agent is told when the person says an unmerged look is good. */
 export const INBOX_LOOK_SHIP_WORDS = "Looks good. Merge it.";
+
+const merged = (item: InboxLookItem): boolean => item.pulls.some((p) => p.state === "merged") && item.pulls.every((p) => p.state === "merged" || p.state === "closed");
+
+/**
+ * Merged, and the person never saw it, did not pick it, and nobody chose about it: it would go out without them knowing.
+ * One on an older linked computer, which cannot say whether it was seen, is named too.
+ */
+export const lookUnchosen = (item: InboxLookItem): boolean => !item.list && !item.seen_at && item.state !== "picked" && item.state !== "good" && merged(item);

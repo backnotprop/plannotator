@@ -209,7 +209,7 @@ describe("threads and projects by command, on two linked computers", () => {
       const err: string[] = [];
       const code = await runInboxCommand("threads", ["delete", gone], { json: false, self: "plannotator", route: async () => localRouteFetch(a.port, 30_000), caller: () => ({ ok: true, by: { host: "codex", session: "ses-cli" } }), out: (t) => void out.push(t), err: (t) => void err.push(t), tidyWaitMs: 0 });
       expect([code, out.join("")]).toEqual([1, ""]);
-      expect(err.join("")).toContain("nothing was deleted and nothing waits for later");
+      expect(err.join("")).toContain("Nothing was deleted: it does not wait for");
       expect((await get(a.port, `/api/inbox/outbox?machine=${bId}`)).waiting).toEqual([]);
       // The window's own Delete while B is away is held, as before.
       await waitFor("B offline on A", async () => ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.state === "offline", 30_000);

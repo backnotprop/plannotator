@@ -109,7 +109,7 @@ describe("threads by command", () => {
       const r = await older.run(argv);
       expect([r.code, r.stdout]).toEqual([1, ""]);
       expect(r.stderr).toStartWith("update_needed: ");
-      expect(r.stderr).toContain("Update Plannotator on Mini");
+      expect(r.stderr).toContain("Won't go until Plannotator on Mini is updated");
     }
     expect(older.sent.filter((s) => s.body)).toEqual([]);
     // A `by` that claims the person, or names no one, is a command's all the same: refused there too.
@@ -138,7 +138,7 @@ describe("threads by command", () => {
     expect(json).toMatchObject({ waiting_for: "Mini", undo: "plannotator inbox threads unpin msg_far1", thread: { pinned: false } });
     expect(json.ok).toBeUndefined();
     const text = await w.run(["pin", "msg_far1"]);
-    expect(text.stdout.startsWith("Waiting for Mini: ")).toBe(true);
+    expect(text.stdout.startsWith("Waits and goes when Mini is back.")).toBe(true);
     expect(text.stdout).not.toContain("Pinned");
   });
 
@@ -146,15 +146,15 @@ describe("threads by command", () => {
     const w = world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "away" });
     const r = await w.run(["delete", "msg_far1"]);
     expect([r.code, r.stdout]).toEqual([1, ""]);
-    expect(r.stderr).toContain("machine_offline: Mini is asleep, so nothing was deleted and nothing waits for later.");
+    expect(r.stderr).toContain("machine_offline: Nothing was deleted: it does not wait for Mini. Run this again when Mini is back: plannotator inbox threads delete msg_far1.");
   });
 
   test("a change on a linked thread gone there says it is gone; an older Inbox there says it is older", async () => {
     const gone = await world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "gone" }).run(["pin", "msg_far1"]);
     expect([gone.code, gone.stderr.split(":")[0]]).toEqual([1, "gone"]);
     const older = await world([{ thread_id: "msg_far1", subject: "Release", machine: FAR }], { far: "older" }).run(["pin", "msg_far1"]);
-    expect([older.code, older.stderr.split(":")[0]]).toEqual([1, "not_yet_linked"]);
-    expect(older.stderr).toContain("older");
+    expect([older.code, older.stderr.split(":")[0]]).toEqual([1, "update_needed"]);
+    expect(older.stderr).toContain("run this again then: plannotator inbox threads pin msg_far1");
   });
 
   test("a change that would change nothing sends nothing and prints no undo, here and on a linked computer", async () => {

@@ -32,9 +32,9 @@ describe("pulls and cards by command", () => {
     const w = world({ farMarks: ["command-by", "agent-command"], board: true });
     const refused = await w.run("pulls", ["add", "msg_far1", "acme/api#4"]);
     expect(refused.code).toBe(1);
-    expect(refused.stderr).toStartWith("update_needed: Plannotator on Mini is too old");
+    expect(refused.stderr).toStartWith("update_needed: Won't go until Plannotator on Mini is updated");
     expect(w.sent.filter((s) => s.post)).toEqual([]);
-    expect((await world({ board: true }).run("pulls", ["add", "msg_far1", "acme/api#4"])).stderr).toStartWith("update_needed: Plannotator on Mini is too old");
+    expect((await world({ board: true }).run("pulls", ["add", "msg_far1", "acme/api#4"])).stderr).toStartWith("update_needed: Won't go until Plannotator on Mini is updated");
     // With the mark, it goes there, through the forward.
     const ok = world({ farMarks: ["command-by", "agent-command", "pulls-by"], board: true });
     expect((await ok.run("pulls", ["add", "msg_far1", "acme/api#4"])).code).toBe(0);

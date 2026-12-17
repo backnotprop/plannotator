@@ -304,7 +304,7 @@ test.skipIf(!hasDom)('a protected Rex prompt releases only its hook, then shows 
   const message = card(CARD_1, 'bun run build', 1);
   const q = message.questions![0]!;
   q.choices = ['Deny', 'Approve in Terminal'].map((label) => ({ ...q.choices[0]!, label }));
-  const thread = threadOf(message);
+  const thread = { ...threadOf(message), agent_opens: true as const };
   await render(thread, idsOf(thread), { ...RUN, rex: { line: 'Rex · app / Claude Code' } });
   expect(once(CARD_1)).toBeNull();
   const handoff = host!.querySelector<HTMLButtonElement>('[data-perm="terminal"]')!;
@@ -314,7 +314,7 @@ test.skipIf(!hasDom)('a protected Rex prompt releases only its hook, then shows 
   await settle();
   expect(posts.map((p) => p.path)).toEqual([`/api/inbox/messages/${CARD_1}/picks`, `/api/inbox/messages/${CARD_1}/reply`, '/api/inbox/rex/show']);
   expect(posts[0]!.body.questions).toMatchObject([{ answer: { selected: ['Approve in Terminal'] } }]);
-  expect(posts[2]!.body.session).toBe('ses_a');
+  expect(posts[2]!.body).toMatchObject({ session: 'ses_a', there: true });
 });
 
 test.skipIf(!hasDom)('reading a folded command reveals the folder and exact script without answering', async () => {

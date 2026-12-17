@@ -228,6 +228,13 @@ export function inboxHealthPeeks(health: unknown, serverSession: string): boolea
 export const INBOX_SESSION_THREADS_MORE = 'More: read_thread with no id lists every thread (asked_by "anyone", include_resolved); search finds older ones by words (all_projects).'
 
 /**
+ * What a coordinator reads under every message of the person's and after a compaction, so it holds when the guide it
+ * read once is gone (docs/agent-guides/inbox-coordinator.md, "A manager, not a worker").
+ */
+export const INBOX_COORDINATOR_MANAGES =
+  'You run the work; you do not do it. Answer the person first: one line that says you have it, what you understood and who is on it. Then hand it out: every change, fix, test run and check goes to an agent, however small, and nothing you run yourself takes longer than a minute. Then end your turn: the Inbox wakes you when an agent has something.'
+
+/**
  * The session's open threads as a few short lines for the agent's context
  * (after a compaction, on a resume), or null when there are none or the
  * result is not a read_thread list. One line per thread: its id, subject,
@@ -253,6 +260,7 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
   const time = (value: unknown): string | null =>
     typeof value === 'string' && /^\d{4}-\d\d-\d\dT\d\d:\d\d/.test(value) ? `${value.slice(0, 10)} ${value.slice(11, 16)}Z` : null
   const lines: string[] = []
+  let coordinates: string | null = null
   for (const row of structured.threads.slice(0, INBOX_SESSION_THREADS_MAX)) {
     const thread = row as Record<string, unknown> | null
     const id = thread?.thread_id
@@ -269,13 +277,14 @@ export function inboxSessionThreadsText(result: unknown, toolName: string = INBO
     if (typeof steps?.done === 'number' && typeof steps.total === 'number' && steps.total > 0) parts.push(`steps ${steps.done}/${steps.total}`)
     const at = time(thread!.last_at)
     if (at) parts.push(`last ${thread!.last_author === 'person' ? 'the person' : 'an agent'} ${at}`)
+    if (thread!.you_coordinate === true) coordinates = id
     lines.push(parts.join(' · '))
   }
   if (lines.length === 0) return null
   const total = typeof structured.total === 'number' && structured.total > lines.length ? structured.total : lines.length
   const count = total > lines.length ? `${lines.length} of ${total}, newest first` : `${lines.length}`
   const check = INBOX_REPLY_TO_CHECK.replace('call read_thread', `call ${toolName} read_thread`)
-  return [`Your open Plannotator Inbox threads in this project (${count}). ${check} ${INBOX_SESSION_THREADS_CHANNEL}`, ...lines, INBOX_SESSION_THREADS_MORE].join('\n')
+  return [`Your open Plannotator Inbox threads in this project (${count}). ${check} ${INBOX_SESSION_THREADS_CHANNEL}`, ...lines, INBOX_SESSION_THREADS_MORE, ...(coordinates ? [`You are the coordinator in ${coordinates}. ${INBOX_COORDINATOR_MANAGES}`] : [])].join('\n')
 }
 
 /** The bridge routes on the Inbox server (bearer token, loopback Host, no Origin). */
@@ -723,6 +732,13 @@ export const INBOX_REREAD_RULE = 'Reread the body once before you send; check ea
 export const INBOX_ASK_RECOGNISE_RULE = 'Ask only about things the person would recognise from using the product; decide the rest and say so in a `Decided:` line.'
 
 /**
+ * A question that goes against an earlier decision says so (the understanding brief, 2026-12-15: from the card alone 0 of
+ * 12 readers noticed, with one added line 12 of 12). After INBOX_ASK_RECOGNISE_RULE on the MCP `body` and in
+ * --help; the agent tool's short body has it in its example's context line. Not in core's guide, for the same cut.
+ */
+export const INBOX_EARLIER_DECISION_RULE = 'When a choice goes against something the person already decided, say in the question what they decided and which choice changes it.'
+
+/**
  * Right before "Ask only what you cannot decide alone" on the agent tool's body, and before INBOX_ASK_RECOGNISE_RULE
  * wherever that rule rides (the MCP `body`, --help, llms.txt). The owner's pick "One short sentence", approved
  * 2026-12-09 (Inbox thread "Questions I shouldn't have to answer").
@@ -782,7 +798,7 @@ export const INBOX_GOAL_ASSUMES_RULE =
  * before the choices, and the card folds it (`packages/core/question-details.ts`). Right after INBOX_GOAL_ASSUMES_RULE.
  */
 export const INBOX_DETAILS_RULE =
-  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. Never write "as listed above": the card is often shown alone.'
+  'When the person needs a list or more than a few sentences to decide (what a delete removes, the files a change touches), put it in the block, last before the choices, under `Details: <what it holds, in a few words>`; the card folds it. The card is often shown alone, without the message around it: what it asks about, pictures too, goes inside the block, never "as listed above" or "like these pictures".'
 
 /**
  * The scenario table (approval "question-scenario-table", words approved by the owner 2026-11-23): when the best
@@ -846,6 +862,16 @@ export const INBOX_ATTACHMENTS_PICTURES_LINE =
 /** send_message's `approval` field (one file of `attachments` the person approves; the owner's words, 2026-12-09). */
 export const INBOX_APPROVAL_FIELD_DESCRIPTION =
   "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way."
+
+/**
+ * send_message's `look` and `look_name` (Review, docs/agent-guides/inbox-review.md): what the person sees of finished
+ * work, kept in one place with its earlier versions. A forgotten word loses no picture (core inbox-looks.ts).
+ */
+export const INBOX_LOOK_DESCRIPTION =
+  "Only on a message whose pictures show the finished thing the person gets, never a draft or choices to pick from. `picked`: they chose this look before you built it. `different`: it came out another way than they chose; say in your first sentence what they chose and why this differs. `redone`: they did not like the last one, and this is it again. `new`: anything else. Put the before and the after in the body, with the words before and after in their alt text; when there was nothing before, just the result.";
+
+export const INBOX_LOOK_NAME_DESCRIPTION =
+  "With `look`, only when this thread shows the person more than one thing: what this one is (\"The phone list\"), not which version. A new version of it takes the same name.";
 
 /**
  * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them), now the
@@ -991,7 +1017,7 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       ':::question',
       'Where should the edit that loses a sync conflict go?',
       '',
-      'Context in one to three plain sentences: what they asked for, in their words, which part of the product this is, what it is like today, what the choice changes. The person switches in cold.',
+      'Context in one to three plain sentences: what they asked for, in their words, which part of the product this is, what it is like today, what the choice changes and, if a choice goes against something they already decided, what that was. The person switches in cold.',
       '',
       '- [ ] Nowhere — silent loss, as today',
       '- [ ] Local only, purged after 30 days — cheap',

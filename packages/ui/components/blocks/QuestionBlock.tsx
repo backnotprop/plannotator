@@ -521,6 +521,10 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
   const OtherTools = useContext(QuestionOtherToolsContext);
   const [otherRevision, setOtherRevision] = useState(0);
   const supersedeOther = () => { if (OtherTools) setOtherRevision((n) => n + 1); };
+  const textRef = useRef<HTMLTextAreaElement>(null);
+  // Words on their way into a field: this card's own Save waits for them.
+  const [answerBusy, setAnswerBusy] = useState(false);
+  const [noteBusy, setNoteBusy] = useState(false);
 
   const save = () => {
     if (!onSaveAnswer || !draft || saving) return;
@@ -1277,11 +1281,13 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       {question.kind === 'text' ? (
         <>
           {suggestedLine}
+          <div className="relative mt-2.5">
           <textarea
+            ref={textRef}
             className={cx(
               // annotation-exclude: typed text is not document text, so a
               // text-search restore of another annotation never lands in it.
-              QUESTION_FIELD, 'annotation-exclude mt-2.5 min-h-[74px] resize-y disabled:cursor-default',
+              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default',
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
@@ -1291,6 +1297,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setText(e.target.value)}
             disabled={readOnly}
           />
+          {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={textRef} onBusyChange={setAnswerBusy} />}
+          </div>
         </>
       ) : (
         <>
@@ -1443,7 +1451,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 </span>
                 {/* One line tall, as the one-line field it replaced; it grows with its lines (wrapped or typed:
                     Enter makes a new line, as in the note) up to a cap, then scrolls. A read-only card shows it whole. */}
-                {/* The host's tools (the Inbox's mic) draw inside this box: over the field's right edge, and below it. */}
+                {/* The host's tools (the Inbox's mic) draw inside this box, as in the note's and the free text's: over the field's right edge, and below it. */}
                 <div className="relative flex min-w-0 flex-1 flex-col">
                 <textarea
                   ref={otherRef}
@@ -1467,7 +1475,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                     !readOnly && 'max-h-48',
                   )}
                 />
-                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} />}
+                {OtherTools && !readOnly && <OtherTools key={`${question.key}:${otherRevision}`} textareaRef={otherRef} onBusyChange={setAnswerBusy} />}
                 </div>
               </div>
             )}
@@ -1576,6 +1584,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           <p id={noteLabelId} data-question-note-label="" className="annotation-exclude select-none mb-1 ml-0.5 text-[10.5px] font-semibold uppercase tracking-[0.07em] text-muted-foreground">
             Note
           </p>
+          <div className="relative">
           <textarea
             ref={noteRef}
             className={cx(QUESTION_FIELD, 'annotation-exclude min-h-[54px] resize-y')}
@@ -1586,6 +1595,8 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             onChange={(e) => setNote(e.target.value)}
             disabled={readOnly}
           />
+          {OtherTools && !readOnly && <OtherTools textareaRef={noteRef} onBusyChange={setNoteBusy} />}
+          </div>
         </div>
       )}
 
@@ -1662,7 +1673,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                   <button
                     type="button"
                     onClick={save}
-                    disabled={saving}
+                    disabled={saving || answerBusy || noteBusy}
                     aria-busy={saving || undefined}
                     className={cx(FOOT_BUTTON, FOOT_FIT, 'rounded-md bg-primary px-2.5 py-[3px] text-[12.5px] font-medium text-primary-foreground hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary disabled:opacity-60')}
                   >
