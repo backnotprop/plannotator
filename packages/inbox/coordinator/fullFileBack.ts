@@ -34,6 +34,7 @@ export function useFullFileBack(chat: string, on: boolean, target: WorkerTarget 
       if (entry && !full) show(entry);
       else if (!entry && full) closeFile(full.id);
     };
+    pop(); // Back from another screen to the file's entry: the chat opens again under it.
     window.addEventListener('popstate', pop);
     return () => window.removeEventListener('popstate', pop);
   }, [on, chat]);
