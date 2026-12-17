@@ -38,7 +38,7 @@ test.beforeAll(async () => {
   const env = { PATH: process.env.PATH ?? '', HOME: root, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: join(root, 'data'), PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0' };
   const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
   expect(started.status, started.stderr).toBe(0);
-  url = started.stdout.trim();
+  url = started.stdout.trim().replace(/\/+$/, '');
   const project = scratchProject(join(root, 'src'), 'harbor');
   mkdirSync(join(project, 'docs'), { recursive: true });
   writeFileSync(join(project, 'docs', 'NOTES.md'), '# Notes\n\nThe per-account totals are in.\n');
