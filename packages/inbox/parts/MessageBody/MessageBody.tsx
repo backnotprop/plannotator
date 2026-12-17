@@ -89,8 +89,7 @@ export function MessageBody({
   replyFiles,
   contextNotes,
   onTryPrototype,
-  onlyQuestion,
-  hideQuestionStatus,
+  onlyQuestion, hideQuestionStatus,
   openFile, looksHost,
 }: MessageBodyProps) {
   const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
