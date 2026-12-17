@@ -76,5 +76,10 @@
 .pn-inbox .ib-sub-line { flex: 1 1 0; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 450; }
 .ib-sub-line .ib-work-pair { padding-inline-start: 8px; }
 .ib-sub-line .ib-work-dot { margin-inline-end: 10px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-sub-line { font-size: var(--ib-fs-15, 15px); }
+  .ib-sub-line .ib-work-pair { padding-inline-start: 10px; }
+  .ib-sub-line .ib-work-dot { margin-inline-end: 9px; }
+}
 .ib-sub-on { flex: none; color: var(--foreground); }
 .ib-work-strip > .ib-st-edge:has(~ .ib-sub-line) { flex: 0 1 auto; contain: none; max-width: 55%; }
