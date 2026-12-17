@@ -11,6 +11,8 @@
  * ordinary thread and its first message and header come a moment later. A marked chat waits for the record's first read.
  */
 import { useEffect, useState } from 'react';
+import type { InboxThread } from '@plannotator/core/inbox-types';
+import type { SettingsModel } from '../api';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { heldComputers, readComputers } from './coordinatorComputers';
 import { cloudLinkedUrl, cloudReachable, heldCloudLinked, readCloudLinked } from './cloudLinked';
@@ -24,6 +26,10 @@ const PARTS = [CoordinatorFirstPart, CoordinatorNoticePart, CoordinatorHeadPart,
 const partsIn = () => PARTS.every((part) => part.isLoaded());
 /** Asked for once per machine at a time: every pane of the same chat waits on the same read. */
 const asking = new Map<string, Promise<unknown>>();
+
+/** Its read marks the thread as a coordinator's chat, and the switch is not known to be off here. */
+export const markedCoordinatorChat = (thread: InboxThread | null, threadId: string | null, settings: SettingsModel | null): boolean =>
+  thread?.thread_id === threadId && thread?.coordinator_chat === true && settings?.experimental?.coordinator?.on !== false;
 
 export function useCoordinatorChatReady(threadId: string | null, marked = false): boolean {
   const list = useCoordinators();

@@ -30,7 +30,7 @@ import { pageOffersUpdates } from '../updateNotice';
 import { fileOpener } from './openFile';
 import { useFocusSubject } from './focusSubject';
 import { withCoordinator } from '../coordinator/CoordinatorScreen';
-import { useCoordinatorChatReady } from '../coordinator/chatReady';
+import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
 import { projectPlusOn } from '../compose/model';
@@ -53,9 +53,7 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const owner = threadId ? machines.linked.find((m) => m.id === machineOf(threadId)) : undefined;
   const away = owner ? threadAwayLine(owner) : null;
   const awayWait = !!load && !(thread && thread.thread_id === threadId) && (((!!away || !!load.waiting) && load.state === 'failed') || load.state === 'refused');
-  // A thread its read marks as a coordinator's chat waits for the coordinators' record, unless the switch is known off here.
-  const coordinatorChat = thread?.thread_id === threadId && thread.coordinator_chat === true && settings?.experimental?.coordinator?.on !== false;
-  const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId, coordinatorChat);
+  const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId, markedCoordinatorChat(thread, threadId, settings));
   const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending && coordinatorReady;
   useEffect(() => {
     if (ready) shown.current = threadId;
