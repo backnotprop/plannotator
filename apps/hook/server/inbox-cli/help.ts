@@ -81,7 +81,8 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
   },
   cards: {
     intro: "The Board's cards, while the person has the Board on (Settings → Capabilities); while it is off each command says so. To make, move, link, ship or drop a card: plannotator card --help.",
-    naming: ["<project> is named as in projects; --computer keeps to one computer. <card> is its id (crd_…) or its exact title."],
+    naming: ["<project> is named as in projects; --computer keeps to one computer. <card> is its id (crd_…) or its exact title.", "edit is recorded as yours, never the person's; it prints the title and notes before as its undo."],
+    undo: "edit prints the command that puts back the title and notes it changed.",
     shape: "list answers { cards: [card, …], total }; show answers { card }. A card is { id, title, column, project, threads, prs, you, said, moved_at, computer }",
   },
   rules: {
@@ -142,6 +143,13 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     naming: ["<thread> is named as in threads; <message id> starts each line of threads show <thread> --all; --to <session> is one of agents list --thread <thread>."],
     shape: "move answers { message: { id, to, was } }",
     undo: "move prints the command that sends it back, where it waited on a session.",
+  },
+  initiatives: {
+    intro: "The Board's initiatives on this computer, while the person has the Board on; while it is off each command says so. They are the tags the list shows: tags rename|delete change one on every linked computer.",
+    naming: ["<initiative> is its id (ini_…) or its name. What you make or rename is recorded as yours."],
+    shape: "list answers { initiatives: [{ id, name, deleted_at }] }; a change answers { initiative }",
+    undo: "create and restore print tags delete as their undo; rename prints the rename back.",
+    here: true,
   },
   artifacts: {
     intro: "The Artifacts wall: every thread's files, pages and guides, on this computer and on linked ones, and their pins.",

@@ -29,7 +29,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST grid/hidden": "not yet",
   "POST pins": "not yet",
   "POST tag-colours": "not yet",
-  "POST cards/(crd_[^/]+)": "not yet",
   "POST cards/move": "not yet",
   "POST cards/seen": "n/a",
   "POST cards/dropped/seen": "n/a",

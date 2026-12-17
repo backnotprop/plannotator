@@ -40,6 +40,7 @@
  */
 
 import { createAgentTellRoute } from "./inbox-agent-command";
+import { commandAuthorOf } from "./inbox-command-by";
 import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
@@ -3155,7 +3156,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    */
   const personCardMove = (id: string, body: Record<string, unknown>) => {
     if (!isInboxId("crd", id)) throw new InboxError("validation_error", "A card id (crd_).", { field: "card" });
-    const by = { kind: "person" } as const;
+    // A command's change is that agent's, never the person's (inbox-command-by.ts).
+    const by = commandAuthorOf(body) ?? ({ kind: "person" } as const);
     const reason = body.reason === undefined || body.reason === null || body.reason === "" ? undefined : body.reason;
     switch (body.op) {
       case "move":
@@ -11238,7 +11240,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
-        return json({ initiative: store.createInitiative({ name: body.name, by: { kind: "person" } }) });
+        return json({ initiative: store.createInitiative({ name: body.name, by: commandAuthorOf(body) ?? { kind: "person" } }) });
       }
       // One initiative: `op` rename (`name`), delete (its cards read as in none; no card is written) or restore (the window's Undo).
       const initiativeAt = /^\/api\/inbox\/initiatives\/([^/]+)$/.exec(path);

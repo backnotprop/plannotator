@@ -2,6 +2,7 @@
 
 import { AGENT_MARK_COMMANDS } from "./agent-marks";
 import { AGENT_COMMANDS, AGENTS_KIND } from "./agents";
+import { CARD_EDIT_COMMANDS, INITIATIVE_COMMANDS } from "./board";
 import { ARTIFACT_COMMANDS, DECIDED_COMMANDS, FILE_ATTACH_COMMANDS, STORAGE_COMMANDS } from "./files-more";
 import { MESSAGE_COMMANDS } from "./messages";
 import { PROJECT_MARK_COMMANDS } from "./project-marks";
@@ -19,8 +20,8 @@ import { THREAD_COMMANDS, THREADS_KIND } from "./threads";
 import { THREAD_MORE_COMMANDS } from "./threads-more";
 
 // Each noun's rows are typed by their own kind; the runner pairs a command with its noun's kind.
-export const COMMANDS = [...PROJECT_COMMANDS, ...PROJECT_MARK_COMMANDS, ...THREAD_COMMANDS, ...THREAD_MORE_COMMANDS, ...MESSAGE_COMMANDS, ...QUESTION_COMMANDS, ...PLAN_COMMANDS, ...AGENT_COMMANDS, ...AGENT_MARK_COMMANDS, ...SUBAGENT_COMMANDS, ...PULL_COMMANDS, ...CARD_COMMANDS, ...RULE_COMMANDS, ...SETTING_COMMANDS, ...FILE_COMMANDS, ...FILE_ATTACH_COMMANDS, ...ARTIFACT_COMMANDS, ...STORAGE_COMMANDS, ...DECIDED_COMMANDS, ...MACHINE_COMMANDS, ...PHONE_COMMANDS, ...TAG_COMMANDS] as unknown as readonly Command<unknown>[];
+export const COMMANDS = [...PROJECT_COMMANDS, ...PROJECT_MARK_COMMANDS, ...THREAD_COMMANDS, ...THREAD_MORE_COMMANDS, ...MESSAGE_COMMANDS, ...QUESTION_COMMANDS, ...PLAN_COMMANDS, ...AGENT_COMMANDS, ...AGENT_MARK_COMMANDS, ...SUBAGENT_COMMANDS, ...PULL_COMMANDS, ...CARD_COMMANDS, ...CARD_EDIT_COMMANDS, ...INITIATIVE_COMMANDS, ...RULE_COMMANDS, ...SETTING_COMMANDS, ...FILE_COMMANDS, ...FILE_ATTACH_COMMANDS, ...ARTIFACT_COMMANDS, ...STORAGE_COMMANDS, ...DECIDED_COMMANDS, ...MACHINE_COMMANDS, ...PHONE_COMMANDS, ...TAG_COMMANDS] as unknown as readonly Command<unknown>[];
 
-export const KINDS = { projects: PROJECTS_KIND, threads: THREADS_KIND, messages: THREADS_KIND, questions: TARGETS_KIND, plans: TARGETS_KIND, agents: AGENTS_KIND, subagents: SUBAGENTS_KIND, pulls: THREADS_KIND, cards: PROJECTS_KIND, rules: NOTHING_KIND, settings: NOTHING_KIND, files: THREADS_KIND, artifacts: NOTHING_KIND, storage: NOTHING_KIND, decided: NOTHING_KIND, machines: NOTHING_KIND, phones: NOTHING_KIND, tags: NOTHING_KIND } as unknown as Readonly<Record<string, Kind<unknown>>>;
+export const KINDS = { projects: PROJECTS_KIND, threads: THREADS_KIND, messages: THREADS_KIND, questions: TARGETS_KIND, plans: TARGETS_KIND, agents: AGENTS_KIND, subagents: SUBAGENTS_KIND, pulls: THREADS_KIND, cards: PROJECTS_KIND, initiatives: NOTHING_KIND, rules: NOTHING_KIND, settings: NOTHING_KIND, files: THREADS_KIND, artifacts: NOTHING_KIND, storage: NOTHING_KIND, decided: NOTHING_KIND, machines: NOTHING_KIND, phones: NOTHING_KIND, tags: NOTHING_KIND } as unknown as Readonly<Record<string, Kind<unknown>>>;
 
 export const NOUNS = Object.keys(KINDS);

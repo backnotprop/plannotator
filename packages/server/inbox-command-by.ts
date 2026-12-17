@@ -1,4 +1,4 @@
-import { INBOX_HOST_NAMES } from "@plannotator/core/inbox-types";
+import { INBOX_HOST_NAMES, type InboxAuthor } from "@plannotator/core/inbox-types";
 import { agentCommandNotice } from "@plannotator/shared/inbox/coordinator-words";
 
 /**
@@ -41,4 +41,12 @@ export function commandAsk(text: string, by: Record<string, unknown>): string {
   const { name } = commandSenderOf(by);
   const said = text.replace(/^The person (picked|asked)/, `${name}, another agent working with the person, $1`).replace(/^The person added/m, `${name} added`).replace(/ their words win\./, " its words win.");
   return `${agentCommandNotice(name)}\n\n${said}`;
+}
+
+/** The author a record keeps for a command's change (a card's edit, a tag it made): that agent, never the person; null for none. */
+export function commandAuthorOf(body: Record<string, unknown>): InboxAuthor | null {
+  const by = commandByOf(body);
+  if (!by) return null;
+  const { host, session, name } = commandSenderOf(by);
+  return { kind: "agent", host, session, name };
 }
