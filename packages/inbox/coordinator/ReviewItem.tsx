@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import type { Annotation } from '@plannotator/ui/types';
 import { attachmentImageUrl, attachmentVideoUrl } from '../attachments';
@@ -100,8 +101,9 @@ export function ReviewItem({ item, draft, change, thread, source, send, pending,
     change({ picture });
   };
   const close = () => {
-    setZoom(false);
-    requestAnimationFrame(() => enlarge.current?.focus({ preventScroll: true }));
+    // At once, never a frame later: by then the person may be in the words field, and their typing would go nowhere.
+    flushSync(() => setZoom(false));
+    enlarge.current?.focus({ preventScroll: true });
   };
   const point = draft.point?.file === file?.id ? draft.point : undefined;
   const openComment = (spot?: ReviewDraft['point']) => {

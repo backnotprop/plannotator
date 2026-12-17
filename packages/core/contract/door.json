@@ -1962,6 +1962,22 @@
       "relay": true
     },
     {
+      "name": "GET devices",
+      "method": "GET",
+      "path": "devices",
+      "params": [],
+      "call": "getDevices",
+      "window": "/api/inbox/devices/phones",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST coordinators/:id/end",
       "method": "POST",
       "path": "coordinators/{coordinator}/end",
@@ -2937,6 +2953,24 @@
       "auth": "token",
       "kind": "hold",
       "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST launch/:id/open",
+      "method": "POST",
+      "path": "launch/{launch}/open",
+      "params": [
+        "launch"
+      ],
+      "call": "postLaunchOpen",
+      "window": "/api/inbox/launch/{launch}/open",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
       "key": "body",
       "answer": "json",
       "range": false,

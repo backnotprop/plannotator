@@ -25,7 +25,6 @@ import { INBOX_RUN_EXAMPLE, INBOX_RUN_GUIDE, INBOX_SECRET_EXAMPLE } from '../../
 import {
   INBOX_ANSWERS_WAKE_LINE,
   INBOX_ASK_RECOGNISE_RULE,
-  INBOX_EARLIER_DECISION_RULE,
   INBOX_PROACTIVE_RULE,
   INBOX_FILLED_ARGUMENTS,
   INBOX_FOLLOW_THROUGH_RULE,
@@ -222,7 +221,6 @@ export function buildLlmsInbox(): string {
     QUESTION_AUTHORING_GUIDE.trimEnd().replace(/^## /m, '### '),
     `- ${INBOX_PROACTIVE_RULE}`,
     `- ${INBOX_ASK_RECOGNISE_RULE}`,
-    `- ${INBOX_EARLIER_DECISION_RULE}`,
     '',
     'Only in the Inbox, a question block can also carry these lines, each on its own line after the question:',
     '',

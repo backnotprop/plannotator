@@ -71,9 +71,6 @@ import { inboxThreadShortcuts } from '../shortcuts/thread.shortcuts';
 import { INBOX_MESSAGE_SKILL_AUDIENCE, INBOX_REPLY_SKILL_AUDIENCE, inboxSkillsBlock, withSkillsBlock } from '../skills';
 import { THREAD_NAME_TAKEN, threadNameHolder, type ThreadNameHolder } from './threadNameHolder';
 import { BoardChip } from './BoardChip';
-import { automaticTot } from '../../shared/inbox/coordinator-tot';
-import { CoordinatorBoundary, CoordinatorWelcomePart } from '../coordinator/coordinatorLazy';
-import type { WelcomeValue } from '../coordinator/welcomeValue';
 import { useShipCompose } from './shipCompose';
 import { NEW_COORDINATOR, useCoordinatorCompose } from '../coordinator/coordinatorCompose'; import { folderOfTick } from '../coordinator/coordinatorTicks';
 import { ThreadPill } from './ThreadPill';
@@ -136,13 +133,9 @@ export function ComposeDialog(props: ComposeDialogProps) {
   const box = request.review ?? null;
   const keepsDrafts = (transport?.drafts ?? true) && !box; // New coordinator's words too, its chip kept with them.
   const co = useCoordinatorCompose(request.coordinator, request.draft?.coordinator === true);
-  const [welcome, setWelcome] = useState<WelcomeValue>(() => {
-    const { folded, ...choices } = request.draft?.coordinator_welcome ?? {};
-    return choices;
-  });
-  const [folded, setFolded] = useState(!!request.draft?.coordinator_welcome?.folded);
-  const keptWelcome = co.kept && (folded || welcome.cloud || welcome.workers || welcome.instructions)
-    ? { ...welcome, ...(folded ? { folded: true as const } : {}) } : undefined;
+  // A draft of an earlier version, which asked for the coordinator's choices here: kept, and sent with it.
+  const { folded: _folded, ...keptChoices } = request.draft?.coordinator_welcome ?? {};
+  const choices = co.kept && Object.keys(keptChoices).length ? keptChoices : undefined;
   const takesFiles = transport?.uploads ?? true;
   const dialogRef = useRef<HTMLDialogElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
@@ -605,13 +598,12 @@ export function ComposeDialog(props: ComposeDialogProps) {
   // A Board card's Create thread starts with the card's title: left as it was, that is nothing written either.
   const cardStart = request.card && !request.draft ? `${request.card.title}\n\n` : null;
   const untouched = cardStart !== null && body === cardStart && files.files.length === 0 && threadName.trim() === '';
-  const empty = untouched || (!keptWelcome && body.trim() === '' && files.files.length === 0 && threadName.trim() === '');
+  const empty = untouched || (body.trim() === '' && files.files.length === 0 && threadName.trim() === '');
   const saved = draftSnapshot(draft);
   const offersAssistant = !box && !card && !pulls && !transport && !co.on, viaAssistant = useAssistantTo(request.draft?.to) && offersAssistant; // A plain New message only: others' Sends carry more.
-  const welcomeKey = JSON.stringify(keptWelcome);
-  const dirty = !untouched && (welcomeKey !== JSON.stringify(draft?.coordinator_welcome) || isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading);
+  const dirty = !untouched && (isDirty({ body, session: viaAssistant ? ASSISTANT_DRAFT_TO.session : chosen, files: uploadIds, threadName, board: boardRequest, startIn: startsIn.kept, coordinator: co.kept }, saved, draft !== null) || files.uploading);
   // A draft from the first key: saved after a pause in typing, and as the page hides or goes (composeAutosave.ts).
-  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept, welcomeKey].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
+  const autosave = useComposeAutosave({ id: draftId.current, opened: request.draft?.updated_at ?? null, fresh: !request.draft, keeps: keepsDrafts, unsaved: dirty, empty, ready: !files.uploading && busy === null && !conflict && body.length <= INBOX_DRAFT_BODY_MAX, written: [body, threadName, uploadIds.join(','), viaAssistant ? ASSISTANT_DRAFT_TO.host : (chosen ?? ''), boardRequest, startsIn.kept ?? '', co.kept].join('\u0000'), input: (base) => draftInput(base), onDraft: setDraft });
   const projectName = current?.name ?? null;
 
   // ── the dialog ──
@@ -626,7 +618,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       }
     } else dialog.setAttribute('open', '');
     // A plain New message starts on To (empty: the person picks first); a draft or "Message <host>" starts in the message.
-    if (!box && (opening.focus === 'to' || (phone && co.on && !folded)) && toRef.current) {
+    if (!box && (opening.focus === 'to' || (phone && co.on)) && toRef.current) {
       toRef.current.focus();
       return;
     }
@@ -713,7 +705,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
     }
     }
     // Words or files, as a reply takes: a message of a pasted text tile alone goes. New review's empty words are a guided review.
-    if (!box && !body.trim() && !files.files.some((file) => file.state !== 'refused')) {
+    if (!box && !co.on && !body.trim() && !files.files.some((file) => file.state !== 'refused')) {
       setError('Write a message first.');
       textRef.current?.focus();
       return;
@@ -747,7 +739,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       if (viaAssistant) return void (await assistantSend({ body: skills ? withSkillsBlock(words, skills) : words, uploads: uploadIds, idempotency_key: sendKey.current, ...(draft ? { draft_id: draft.id } : {}), ...(current?.id ? { project_id: current.id } : {}) }), props.onClose());
       const machine = start ? start.machine : targetOn;
       const input: StartThreadInput = {
-        ...(co.on ? { coordinator: { welcome, looks_after: co.sent.coordinatorScope, linked: co.sent.coordinatorLinked } } : {}),
+        ...(co.on ? { coordinator: { ...(choices ? { welcome: choices } : {}), looks_after: co.sent.coordinatorScope, linked: co.sent.coordinatorLinked } } : {}),
         to: start
           ? {
               launch: {
@@ -913,7 +905,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ...(start.clone ? { clone: { url: start.clone.url, ...(start.clone.branch ? { branch: start.clone.branch } : {}) } } : {}),
           }
         : null;
-    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...co.draft, ...(keptWelcome ? { coordinator_welcome: keptWelcome } : {}), ...(keptStart ? { start: keptStart } : {}), ...startsIn.draft };
+    return { body, to, project, files: draftFiles, base, thread_name: threadName, ...(card ? { card } : {}), ...(pulls ? { pulls } : {}), ...(boardRequest ? { board_request: true as const } : {}), ...co.draft, ...(choices ? { coordinator_welcome: choices } : {}), ...(keptStart ? { start: keptStart } : {}), ...startsIn.draft };
   };
   const save = async (base?: string | null): Promise<DraftView | null> => {
     if (empty) return null;
@@ -1357,7 +1349,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
             ariaLabel="Message"
             ariaDescribedBy={status ? statusId : undefined}
             destination="your message"
-            placeholder={co.on ? 'What’s your goal?' : box ? (reviewKind === 'walkthrough' ? 'What should it walk you through?' : localReviewAsk({ ask: box.ask, words: '', feedback: reviewWork.comments?.feedback }) === 'comments' ? 'Anything to add to your comments?' : 'A guided review, by default. Add words to curate it your way, or ask for a full review.') : 'Write an idea or a request. It starts a new thread.'}
+            placeholder={co.on ? 'What’s your goal? You can also leave this empty and press Send.' : box ? (reviewKind === 'walkthrough' ? 'What should it walk you through?' : localReviewAsk({ ask: box.ask, words: '', feedback: reviewWork.comments?.feedback }) === 'comments' ? 'Anything to add to your comments?' : 'A guided review, by default. Add words to curate it your way, or ask for a full review.') : 'Write an idea or a request. It starts a new thread.'}
             // The field is tall and sits in a scrolling body above the footer: the picker opens at the
             // caret, inside the dialog and above its footer, and Escape closes it before the dialog.
             caretMenu={caretMenu}
@@ -1513,7 +1505,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
     <dialog
       ref={dialogRef}
       className="ib-cp"
-      data-co-welcome={co.on ? folded ? 'folded' : 'open' : undefined}
       role="dialog"
       aria-modal="true"
       aria-labelledby={titleId}
@@ -1719,27 +1710,6 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {noAgent && <NoAgentNote projectName={projectName} box={!!box} />}
       {endedNote && !target && <EndedNote ended={endedNote} draft={!!draft} onPick={anyLive ? () => setPicker(true) : null} />}
       </>)}
-      {co.on && (folded ? (
-        <button type="button" className="ib-co-fold" aria-expanded="false" onClick={() => setFolded(false)}>Coordinator setup · Edit</button>
-      ) : (
-        <div className="ib-cp-welcome">
-          <CoordinatorBoundary retry={CoordinatorWelcomePart.retry}>
-            <CoordinatorWelcomePart.Part
-              computers={co.computers} noAgent={noAgent} value={welcome} onChange={setWelcome} busy={!!busy}
-              tot={automaticTot(draftId.current, start?.agent ?? target?.host)}
-              onOpenCloud={async () => {
-                if (keepsDrafts && !empty && (dirty || autosave.saved())) {
-                  const saved = await save();
-                  if (!saved) return;
-                  props.onSaved(saved);
-                } else props.onClose();
-                window.location.hash = 'settings/cloud-agents';
-              }}
-              onBegin={() => { setFolded(true); textRef.current?.focus(); }}
-            />
-          </CoordinatorBoundary>
-        </div>
-      ))}
       {phone ? (
         // A phone: the words and the row are one card that floats over the keyboard (phoneComposer.css).
         <div className="ib-cp-pcard" data-compose-pcard="">

@@ -325,6 +325,42 @@ test('an HTML page from the chat opens in its tab, and Full screen and back leav
     await expect(expand).toHaveAttribute('aria-pressed', 'false');
     await expect(page.locator('.ib-toast')).toHaveCount(0);
     await shots2(page, '6-chat-html-tab');
+
+    // Returning to this tab must keep the live document, including any work in the page.
+    const heading = viewer(page).frameLocator('iframe').first().locator('h1');
+    await heading.evaluate(el => el.setAttribute('data-edited', 'true'));
+    await threadTab(page, 'threads').click();
+    await expect(dock(page).locator('[data-co-row]').first()).toBeVisible();
+    await expect(tabs.locator('[data-html-annotate-toggle]')).toHaveCount(0);
+
+    // Interrupt the first selected frame before the expensive file can take
+    // over. No sleep or assumption about how fast a particular browser is.
+    for (const input of ['Escape', 'Threads'] as const) {
+      await fileTab(page, 'chat').evaluate((tab, input) => {
+        const observer = new MutationObserver(() => {
+          if (tab.getAttribute('aria-selected') !== 'true') return;
+          observer.disconnect();
+          // A click at the old row's position must not open it behind the file.
+          const row = tab.closest('.ib-co-dock')!.querySelector<HTMLElement>('[data-co-row]')!;
+          const bounds = row.getBoundingClientRect();
+          const hit = document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2);
+          hit?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+          if (input === 'Escape') tab.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          else tab.closest('[role="tablist"]')!.querySelector<HTMLElement>('[data-key="threads"]')!.click();
+        });
+        observer.observe(tab, { attributes: true, attributeFilter: ['aria-selected'] });
+      }, input);
+      await fileTab(page, 'chat').click();
+      await expect(threadTab(page, 'threads')).toHaveAttribute('aria-selected', 'true');
+      await expect(dock(page).locator('[data-co-row]').first()).toHaveAttribute('aria-expanded', 'false');
+      await expect(fileTab(page, 'chat')).toBeVisible();
+    }
+    await fileTab(page, 'chat').click();
+    await expect(heading).toHaveAttribute('data-edited', 'true');
+    await expect(tabs.locator('[data-html-annotate-toggle]')).toBeVisible();
+    await threadTab(page, 'threads').click();
+    await closeOf(fileTab(page, 'chat')).click();
+    await expect(dock(page).locator('iframe')).toHaveCount(0);
   } finally {
     await context.close();
   }
@@ -816,6 +852,28 @@ test('agent opens keep typing in chat, Search and a worker including remembered 
       const result = await coordinator({ verb: 'open', ...what });
       expect(result.json?.at, result.error).toBeTruthy();
     });
+  } finally {
+    await page.close();
+  }
+});
+
+test('a scripted report stops behind Threads and returns without uploading again', async ({ browser }) => {
+  writeFileSync(join(folder, 'counter.html'), '<button onclick="this.textContent=42">Start</button>');
+  await tool({ reply_to: chat, body: 'Try the counter.', agent_host: 'pi', agent_session: PI, attachments: ['counter.html'] });
+  const page = await browser.newPage({ viewport: { width: 1900, height: 1040 } });
+  try {
+    let uploads = 0;
+    page.on('request', request => { if (request.url().endsWith('/pages')) uploads++; });
+    await page.goto(`${url}#thread=${chat}`);
+    await chatPane(page).locator('[data-attachment-name="counter.html"]').first().click();
+    const button = viewer(page).frameLocator('iframe').first().locator('button');
+    await button.click();
+    await expect(button).toHaveText('42');
+    await threadTab(page, 'threads').click();
+    await expect(dock(page).locator('iframe')).toHaveCount(0);
+    await fileTab(page, 'chat').click();
+    await expect(button).toHaveText('Start');
+    expect(uploads).toBe(1);
   } finally {
     await page.close();
   }

@@ -1,4 +1,5 @@
 // In memory only. A keyed step (a call the host names by id) stays open until `finish`: tools run in parallel.
+import { inboxStepIsCommand } from "@plannotator/core/inbox-run-step-words";
 import { INBOX_RUN_STEPS_KEPT, inboxStepDetail, inboxStepLabel, type InboxRunStep, type InboxRunSteps } from "@plannotator/core/inbox-run-steps";
 
 export interface RunStepStart {
@@ -7,7 +8,15 @@ export interface RunStepStart {
   description?: string;
   label: string;
   detail?: string;
+  /** The file the step changes (`InboxStepWords.file`): kept for `work`, never in a frame. */
+  file?: string;
 }
+
+/** What an agent did with its own hands: a file it changed, or a stretch in which it only waited for a command. */
+export type RunWork = { at: number; file: string } | { at: number; waited: number };
+/** A stretch shorter than this is not kept. */
+export const RUN_WORK_WAIT_MS = 2 * 60_000;
+const WORK_KEPT = 30;
 
 export interface RunStepEnd {
   label?: string;
@@ -23,12 +32,17 @@ interface Turn {
   words: { kind: RunStepWords; text: string; pending?: string } | null;
   timer: ReturnType<typeof setTimeout> | null;
   sentAt: number;
+  /** When the agent last did anything: with a command open since, it waits for that command. */
+  movedAt: number;
   /** Steps changed since the last frame: a frame carries all of them, however many. */
   changed: Set<InboxRunStep>;
 }
 
 export interface RunSteps {
-  turnStart(launchId: string): void;
+  /** `at`: when it began, when that was before now. */
+  turnStart(launchId: string, at?: number): void;
+  /** What the turn waits on the person for, where the agent runs; null: nothing. */
+  waiting(launchId: string, kind: InboxRunSteps["waiting"] | null): void;
   begin(launchId: string, step: RunStepStart): void;
   /** The step with this key ended. Unknown keys are ignored (a call from before the Inbox heard the turn). */
   update(launchId: string, key: string, step: RunStepStart): void;
@@ -36,6 +50,8 @@ export interface RunSteps {
   words(launchId: string, kind: RunStepWords, text: string, whole?: boolean): void;
   turnEnd(launchId: string): void;
   read(launchId: string): InboxRunSteps | null;
+  /** Its newest work of its own, over its last turns too, oldest first; a command left running while it went on is none. */
+  work(launchId: string): readonly RunWork[];
   forget(launchId: string): void;
   subscribe(listener: (steps: InboxRunSteps) => void, wants?: (launchId: string) => boolean): () => void;
 }
@@ -64,6 +80,20 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
   const now = options.now ?? Date.now;
   const frameMs = options.frameMs ?? 250;
   const turns = new Map<string, Turn>();
+  const works = new Map<string, RunWork[]>();
+  const worked = (launchId: string, one: RunWork) => {
+    const kept = works.get(launchId) ?? [];
+    kept.push(one);
+    if (kept.length > WORK_KEPT) kept.shift();
+    works.set(launchId, kept);
+  };
+  /** The agent did something: what it waited for until now, when that was a command and took long. */
+  const moved = (t: Turn) => {
+    const at = now();
+    const waited = at - t.movedAt;
+    if (waited >= RUN_WORK_WAIT_MS && [...t.open.values()].some((step) => inboxStepIsCommand(step.label))) worked(t.turn.launch_id, { at, waited });
+    t.movedAt = at;
+  };
   const listeners = new Map<(steps: InboxRunSteps) => void, ((launchId: string) => boolean) | undefined>();
 
   // A burst of tokens usually produces just one visible frame. Only format the latest
@@ -115,7 +145,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
     const old = turns.get(launchId);
     if (old?.timer) clearTimeout(old.timer);
     turns.delete(launchId);
-    const t: Turn = { turn: { launch_id: launchId, turn_at: now(), heard_at: now(), count: 0, steps: [] }, open: new Map(), words: null, timer: null, sentAt: 0, changed: new Set() };
+    const t: Turn = { turn: { launch_id: launchId, turn_at: now(), heard_at: now(), count: 0, steps: [] }, open: new Map(), words: null, timer: null, sentAt: 0, movedAt: now(), changed: new Set() };
     turns.set(launchId, t);
     return t;
   };
@@ -143,10 +173,19 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
   };
 
   return {
-    turnStart(launchId) {
+    turnStart(launchId, at) {
       const t = turns.get(launchId);
       if (t && t.turn.ended_at === undefined && t.turn.count === 0) return;
-      changed(fresh(launchId), true);
+      const next = fresh(launchId);
+      if (at !== undefined) next.turn.turn_at = at;
+      changed(next, true);
+    },
+    waiting(launchId, kind) {
+      const t = live(launchId);
+      if (!t || (t.turn.waiting ?? null) === kind) return;
+      if (kind) t.turn.waiting = kind;
+      else delete t.turn.waiting;
+      changed(t, true);
     },
     begin(launchId, start) {
       const label = inboxStepLabel(start.label);
@@ -157,12 +196,16 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       if (start.key && t.open.has(start.key)) {
         const same = t.open.get(start.key)!;
         same.label = label;
+        // Named while its call still streamed, its file known only now.
+        if (start.file) worked(launchId, { at, file: start.file });
         const detail = inboxStepDetail(start.detail);
         if (detail) same.detail = detail;
         describe(same, start);
         t.changed.add(same);
         return changed(t);
       }
+      moved(t);
+      if (start.file) worked(launchId, { at, file: start.file });
       closeNewest(t, at);
       const step = push(t, label, inboxStepDetail(start.detail) || undefined, at);
       describe(step, start);
@@ -178,6 +221,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       const t = turns.get(launchId);
       const step = t?.open.get(key);
       if (!t || !step) return;
+      moved(t);
       t.open.delete(key);
       step.end = now();
       const label = inboxStepLabel(end.label);
@@ -192,6 +236,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       if (!text) return;
       const t = live(launchId);
       if (!t) return;
+      moved(t);
       const newest = t.turn.steps[t.turn.steps.length - 1];
       if (!t.words || t.words.kind !== kind || newest?.end !== undefined) {
         closeNewest(t, now());
@@ -209,6 +254,7 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
     turnEnd(launchId) {
       const t = turns.get(launchId);
       if (!t || t.turn.ended_at !== undefined) return;
+      moved(t);
       const at = now();
       for (const step of t.turn.steps) {
         if (step.end !== undefined) continue;
@@ -225,7 +271,9 @@ export function createRunSteps(options: { now?: () => number; frameMs?: number }
       const t = turns.get(launchId);
       return t ? snapshot(t) : null;
     },
+    work: (launchId) => works.get(launchId) ?? [],
     forget(launchId) {
+      works.delete(launchId);
       const t = turns.get(launchId);
       if (t?.timer) clearTimeout(t.timer);
       turns.delete(launchId);

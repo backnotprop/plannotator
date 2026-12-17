@@ -388,11 +388,12 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
   const branchReviews = codeReview && options.branchReviews === true;
   const mcpCommand = [...options.command, "inbox", "mcp"];
   const mcp = shellLine(mcpCommand);
-  const self = shellLine(options.command);
+  // Always the program's name: an installed build's own path (or bun and a script) is a place on the person's disk, and
+  // the help is read by agents. The MCP entry above keeps the real command, which an agent's config needs to start it.
+  const self = "plannotator";
   // The person's one turn-on step (INBOX_SETUP_COMMAND), naming this binary.
   const setupCommand = INBOX_SETUP_COMMAND.replace(/^plannotator\b/, self);
   const ctx: ConnectContext = { command: mcpCommand, mcpUrl: INBOX_HELP_MCP_URL, platform: options.platform ?? inboxHelpPlatform() };
-  const inboxPath = join(options.dataDir, "inbox");
   const configPath = join(options.dataDir, "config.json");
   const agents = options.agentEnvironment ?? createAgentEnvironment();
   const noteLines = INBOX_NOTE_AGENT_IDS.map((id) => {
@@ -423,7 +424,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "## What it is",
     "",
-    `The Plannotator Inbox is one local window per machine where you leave the person messages, questions, files to annotate and guided reviews. It binds 127.0.0.1 whatever \`PLANNOTATOR_REMOTE\` and \`PLANNOTATOR_PORT\` say; the person may publish the window over their tailnet, but the MCP server and agent tools answer only on this computer. Its data lives in ${code(inboxPath)} (the data dir is set by \`PLANNOTATOR_DATA_DIR\`). The person reads your message there and answers when they can. Nothing holds your session open: you send, then keep working or end your turn.`,
+    `The Plannotator Inbox is one local window per machine where you leave the person messages, questions, files to annotate and guided reviews. It binds 127.0.0.1 whatever \`PLANNOTATOR_REMOTE\` and \`PLANNOTATOR_PORT\` say; the person may publish the window over their tailnet, but the MCP server and agent tools answer only on this computer. Its data lives in Plannotator's data folder on this computer (\`PLANNOTATOR_DATA_DIR\` sets it). The person reads your message there and answers when they can. Nothing holds your session open: you send, then keep working or end your turn.`,
     "",
     "## When to use it",
     "",
@@ -711,7 +712,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     "",
     "## Data and removal",
     "",
-    `- Everything lives in ${code(inboxPath)}: threads by project, the versions of the files you sent, and \`inbox.json\` (where the running Inbox is).`,
+    "- Everything lives in Plannotator's data folder on this computer: threads by project and the versions of the files you sent. No command says where a file is on disk: `plannotator inbox files save <thread> --to <folder>` puts a copy where you want it.",
     "- The person deletes a thread or a project in the window's Settings.",
     "- `plannotator uninstall` keeps the data. `plannotator uninstall --purge` stops a running Inbox, then deletes it (if it cannot stop it, it says so and keeps the data).",
     "- Both remove the `plannotator-inbox` MCP entries `plannotator inbox` added to the agents on this computer (`plannotator uninstall --dry-run` lists them); an entry changed by hand to run something else is left.",

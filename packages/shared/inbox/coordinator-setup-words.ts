@@ -114,12 +114,19 @@ function workerLines({ workers, cloud }: CoordinatorSetup): string {
   else if (workers?.length) {
     const names = workers.map(({ agent, computer }) => `${named(agent)} on ${named(computer)}`);
     lines.push(`Use only these workers unless the person says otherwise. ${names.join(", ")}.`);
-  } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected. Work in this chat.");
+  } else if (workers) lines.push(cloud?.providers.includes("conductor") ? "No workers selected on the person's computers." : "No worker agents selected, so do the work yourself in this chat. Run anything longer than a minute in the background: the person can't reach you while it runs.");
   if (workers?.length || cloud?.providers.includes("conductor")) lines.push("Give each worker its own thread and keep the person posted here.");
   if (workers && !workers.length && !cloud?.providers.includes("conductor")) return lines.join("\n");
   if (cloud?.providers.length) {
+    // Linked or ticked says which, never when: that is the person's to say (the owner, 2026-12-17: "it's up to users to
+    // decide and dictate when and how coordinators should ever use boat or any cloud agent"). Their rule is that say.
     const providers = cloud.providers.map((one) => one === "boat" ? "boat" : "Conductor");
-    lines.push(`Use ${providers.join(" and ")} for cloud work.${cloud.rule ? " " + cloud.rule : ""}`);
+    const are = `${providers.join(" and ")} ${providers.length === 1 ? "is" : "are"} linked`;
+    const them = providers.length === 1 ? "it" : "them";
+    if (cloud.rule) lines.push(`${are}. The person's rule for ${them}: ${cloud.rule}`);
+    // No worker on their computers and Conductor ticked: the person's own setup says where workers go.
+    else if (workers && !workers.length && cloud.providers.includes("conductor")) lines.push(`${are}. The person picked no workers on their computers, so workers start in Conductor.`);
+    else lines.push(`${are}; use ${them} only when the person has said when and how.`);
   } else if (cloud) lines.push("Keep work off the cloud.");
   return lines.join("\n");
 }
