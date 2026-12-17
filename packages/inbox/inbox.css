@@ -7352,6 +7352,8 @@ ol.ib-rl-two .ib-rw-cmd { font-weight: 400; margin-top: 6px; }
     .ib-st-name[data-steps-live] { position: relative; }
     .ib-st-name[data-steps-live]::before {
       content: attr(data-steps-live);
+      /* A copy for the light only: screen readers already read the name itself (an engine without alt text keeps the line above). */
+      content: attr(data-steps-live) / "";
       position: absolute; inset: 0;
       overflow: hidden; text-overflow: ellipsis;
       background-image: var(--ib-st-ink);
