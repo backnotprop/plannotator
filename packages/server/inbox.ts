@@ -9379,9 +9379,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           return json({ shown: target !== null });
         }
         const ref = typeof body?.thread === "string" ? body.thread.trim() : "";
-        // A thread id, or any message's id (its thread).
-        const threadId = ref ? (store.message(ref)?.thread_id ?? null) : null;
-        if (!threadId || !store.thread(threadId)) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
+        // A thread id, or any message's id (its thread); or a linked machine's thread, as the window lists it.
+        const local = ref ? (store.message(ref)?.thread_id ?? null) : null;
+        const threadId = local && store.thread(local) ? local : ref && machines.farThreadMachine(ref) ? ref : null;
+        if (!threadId) return json({ error: `No thread ${ref || "named"} in this Inbox.`, code: "thread_unknown" }, 404);
         // The window used last, if it is an Inbox tab or the thread's own tab; never another thread's own tab (inbox-windows.ts `pickShowWindow`).
         const target = windows.showTarget(threadId);
         if (target) for (const listener of showListeners) listener(threadId, target);
