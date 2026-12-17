@@ -73,7 +73,7 @@
 
 /* Its subagents at work (SubagentWords.tsx): after the checklist's step and quieter, in its type, cut first when room
    is short; or alone where the checklist would stand. The words roll as the coordinator's line does. */
-.ib-st-also { display: flex; align-items: center; gap: 6px; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; color: var(--muted-foreground); }
+.ib-st-also { display: flex; align-items: center; gap: 6px; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; color: color-mix(in oklab, var(--muted-foreground) 72%, transparent); }
 .ib-st-also .ib-work-window { display: grid; flex: 0 1 auto; height: auto; color: inherit; }
 .ib-st-also .ib-work-window > span { position: static; grid-area: 1 / 1; min-width: 0; line-height: 1.25; }
 .ib-st-also .ib-work-window > .ib-work-previous { width: 0; min-width: 100%; }
