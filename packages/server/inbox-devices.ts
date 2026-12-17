@@ -514,6 +514,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // A thread's Claude Code subagents for a linked machine's window (mark `subagents`, inbox-subagents.md), and its Stop. Writing to one is a reply.
   { method: "GET", route: /^threads\/([^/]+)\/subagents$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents`, machineOnly: true },
   { method: "POST", route: /^threads\/([^/]+)\/subagents\/stop$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents/stop`, machineOnly: true },
+  // Another agent's words into a thread there by command (mark `agent-command`, inbox-agent-command.ts): sent now by the forward, never held.
+  { method: "POST", route: /^threads\/([^/]+)\/tell$/, window: (m) => `/api/inbox/threads/${m[1]}/tell`, machineOnly: true },
   // A thread's side chat for a linked machine's window (mark `side-chat`, inbox-machine-ask.ts): the chats, a thread's
   // chat, a question, what was seen, Stop, and Ask AI's session routes, whose answer streams. `live`: never recorded.
   { method: "GET", route: /^ask$/, window: () => "/api/inbox/ask", machineOnly: true },

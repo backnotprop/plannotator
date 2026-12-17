@@ -39,6 +39,7 @@
  * No CORS headers anywhere, so another site cannot read an answer.
  */
 
+import { createAgentTellRoute } from "./inbox-agent-command";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
@@ -1154,6 +1155,10 @@ const ERROR_STATUS: Record<string, number> = {
   machine_not_linked: 404,
   machine_unreachable: 502,
   machine_needs_update: 409,
+  // Another agent's words by command (inbox-agent-command.ts): its key used for other words, or a session this Inbox
+  // never saw (an addressee outside the thread is `not_in_thread`).
+  key_used: 409,
+  unknown_session: 409,
   machine_mismatch: 409,
   link_to_self: 409,
   link_failed: 502,
@@ -12192,6 +12197,16 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         return json(subagents.read(subagentsOf[1]!, url.searchParams.get("open"), url.searchParams.has("every")));
       }
+      // Another agent's words into a thread by command (inbox-agent-command.ts): an Inbox note, never the person's reply.
+      const agentTell = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/tell$/.exec(path);
+      if (agentTell) {
+        if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
+        if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        const body = await readBody(req);
+        // A linked computer's forward names a session of that computer: only this computer's own are checked here.
+        const knownSession = fromDeviceDoor.get(req) ? undefined : (session: string) => live.hostOf(session) !== null || store.lastThreadOf(session) !== null;
+        return json(createAgentTellRoute({ store, knownSession, subagent: (thread, key) => (subagentsOn() ? subagents.who(thread, key) : null) })(agentTell[1]!, body));
+      }
       const subagentStop = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/subagents\/stop$/.exec(path);
       if (subagentStop && subagentsOn()) {
         if (isCrossSiteRequest(req)) return json(INBOX_CROSS_SITE_BODY, 403);
@@ -12499,6 +12514,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         : {}),
       readBody,
       json,
+      knownSession: (session) => live.hostOf(session) !== null || store.lastThreadOf(session) !== null,
       holds: (kind, id) =>
         kind === "projects" ? store.project(id) !== null : kind === "attachments" ? store.attachment(id) !== null : kind === "annotations" ? store.annotation(id) !== null : kind === "cards" ? store.card(id) !== null : store.message(id) !== null,
       ownVersions: () => ({ current: version, latest: updates.knownLatest() }),
