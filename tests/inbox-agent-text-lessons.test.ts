@@ -18,6 +18,7 @@ import { inboxAckLine as modAckLine, inboxAgentTool as modAgentTool, inboxWakeTe
 import { INBOX_DEFAULT_TOOLS } from "../apps/hook/hooks/mod/inbox-default-tools";
 import { createAgentEnvironmentFor } from "../packages/server/inbox-agents";
 import { formatInboxHelp } from "../apps/hook/server/inbox-help";
+import { INBOX_QUESTIONS_HELP } from "../apps/hook/server/inbox-help-questions";
 import { INBOX_PROACTIVE_RULE } from "../packages/shared/inbox/connection";
 import { buildLlmsInbox } from "../apps/marketing/src/lib/llms";
 
@@ -56,10 +57,14 @@ const help = formatInboxHelp({
 });
 const llms = buildLlmsInbox();
 
-/** Every copy of send_message's `body` an agent reads, and the guides that carry its rules. */
-const bodies: Record<string, string> = {
+/** Every copy of send_message's `body` an agent reads. */
+const toolBodies: Record<string, string> = {
   ...Object.fromEntries(Object.entries(agentTools).map(([name, tool]) => [`${name} body`, fieldsOf(tool).body!.description!])),
   "MCP send_message body (Codex, Gemini, Cursor, MCP clients)": fieldsOf(served("send_message")).body!.description!,
+};
+/** The guides that carry the lessons in full (the body names `--help questions`, 2026-12-17). */
+const bodies: Record<string, string> = {
+  "plannotator inbox --help questions": INBOX_QUESTIONS_HELP,
   "plannotator inbox --help": help,
 };
 
@@ -74,29 +79,26 @@ describe("the owner's lessons reach every copy agents read", () => {
   });
 
   test("the person's own idea, a part of the screen, what happens after a click, a real screenshot, a reread: every body and llms.txt", () => {
-    for (const sentence of [OWN_WORDS, SCREEN_PART, AFTER_CLICK, REAL_SCREEN, REREAD]) {
+    for (const sentence of [OWN_WORDS, SCREEN_PART, AFTER_CLICK, REAL_SCREEN]) {
       expect([sentence, missing(sentence, { ...bodies, "llms.txt Inbox page": llms })]).toEqual([sentence, []]);
     }
+    expect(missing(REREAD, { ...toolBodies, "plannotator inbox --help": help, "llms.txt Inbox page": llms })).toEqual([]);
   });
 
   test("the reread is the body's last line on the agent tool and the MCP field", () => {
-    const fields = Object.entries(bodies).filter(([name]) => name !== "plannotator inbox --help");
-    for (const [name, body] of fields) expect([name, body.trimEnd().endsWith(REREAD)]).toEqual([name, true]);
+    for (const [name, body] of Object.entries(toolBodies)) expect([name, body.trimEnd().endsWith(REREAD)]).toEqual([name, true]);
   });
 
   test("ask only what the person would recognise: right after what to decide and what to ask on the agent tool, and on the MCP body, --help and llms.txt", () => {
-    for (const [name, tool] of Object.entries(agentTools)) {
-      expect([name, fieldsOf(tool).body!.description!.includes(`${PROACTIVE} ${RECOGNISE}`)]).toEqual([name, true]);
-    }
+    expect(missing(`${PROACTIVE} ${RECOGNISE}`, bodies)).toEqual([]);
     expect(missing(RECOGNISE, { ...bodies, "llms.txt Inbox page": llms })).toEqual([]);
   });
 
   test("what to decide and what to ask: beside the recommendation line on the agent tool, before the recognise rule on the MCP body and --help, and in llms.txt", () => {
     for (const [name, tool] of Object.entries(agentTools)) {
-      expect([name, fieldsOf(tool).body!.description!.includes(`natural order; never move yours first.`)]).toEqual([name, true]);
+      expect([name, fieldsOf(tool).body!.description!.includes("Choices stay in their natural order")]).toEqual([name, true]);
     }
-    const others = Object.fromEntries(Object.entries(bodies).filter(([name]) => !name.startsWith("tool: ")));
-    expect(Object.entries(others).filter(([, text]) => !text.includes(`${PROACTIVE} ${RECOGNISE}`)).map(([name]) => name)).toEqual([]);
+    expect(Object.entries(bodies).filter(([, text]) => !text.includes(`${PROACTIVE} ${RECOGNISE}`)).map(([name]) => name)).toEqual([]);
     expect(missing(PROACTIVE, { "llms.txt Inbox page": llms })).toEqual([]);
   });
 

@@ -831,7 +831,8 @@ for (const phone of [false, true]) {
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
-      const last = pane.locator('[data-message-article]').filter({ hasText: 'The signed build is now live.' });
+      // An agent's article: the message it answers carries its first words too, on the link down to it.
+      const last = pane.locator('[data-message-article][data-author="agent"]').filter({ hasText: 'The signed build is now live.' });
       const link = last.locator('[data-sent-quote]');
       await link.scrollIntoViewIfNeeded({ timeout: 30_000 });
       await link.click();
@@ -839,6 +840,18 @@ for (const phone of [false, true]) {
       await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
       await expect(link).toBeInViewport();
       await expect(link).toBeFocused();
+      // The other way round: the message links down to its replies, the newest on the line.
+      const original = pane.locator(`[data-message-article="${ids[0]}"]`);
+      const down = original.locator('[data-reply-link]');
+      await expect(down).toHaveCount(1);
+      await expect(down).toHaveText(/The signed build is now live\./);
+      await expect(original.getByRole('button', { name: 'Show 1 more reply' })).toBeVisible();
+      await down.scrollIntoViewIfNeeded();
+      if (phone) await down.tap();
+      else await down.press('Enter');
+      await expect(last).toBeFocused();
+      await expect(last).toHaveClass(/ib-q-target/);
+      await expect(last).toBeInViewport();
     } finally {
       await view.close();
       await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
@@ -1129,7 +1142,7 @@ for (const phone of [false, true]) {
       await from.scrollIntoViewIfNeeded();
       await settled(page);
       await page.screenshot({path: join(shots, 'chat-source-' + reader.name + '.png')});
-      await pane.locator('.ib-flip button').last().click();
+      await pane.locator('.ib-review-icon').click();
       const review = page.locator('.ib-review-window');
       const source = review.getByRole('link', { name, exact: true });
       await expect(source).toHaveAttribute('href', '#thread=' + worker + '&msg=' + worker);
@@ -1161,14 +1174,14 @@ for (const phone of [false, true]) {
       const view = await browser.newPage({ viewport: phone ? { width: 390, height: 844 } : { width: 1900, height: 1180 }, isMobile: phone, hasTouch: phone });
       try {
         await view.goto(`${reader.url}#thread=${root}`);
-        const toggle = view.locator('[data-co-chat] .ib-flip button').last();
-        await expect(toggle).toHaveText(/Review\s*1/, { timeout: 30000 });
+        const toggle = view.locator('[data-co-chat] .ib-review-icon');
+        await expect(toggle).toHaveAccessibleName('Review, 1', { timeout: 30000 });
         expect(await seen()).toBeNull();
         await toggle.click();
         const window = view.locator('.ib-review-window');
         await expect(large ? window.locator('[data-look-too-large]') : window.frameLocator('iframe').getByRole('heading', { name: 'Release notes, after' })).toBeVisible();
         await expect.poll(async () => !!(await seen())).toBe(true);
-        await expect(window.locator('.ib-flip button').last()).toHaveText('Review');
+        await expect(window.locator('.ib-review-icon')).toHaveAccessibleName('Review');
       } finally { await view.close(); await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner); }
     });
   }
@@ -1221,8 +1234,8 @@ for (const phone of [false, true]) {
       await view.goto(`${reader.url}#thread=${root}`);
       const chat = view.locator('[data-co-chat]');
       const review = view.locator('.ib-review-window');
-      const toggle = chat.locator('.ib-flip button').last();
-      await expect(toggle).toHaveText(/Review\s*3/, { timeout: 30000 });
+      const toggle = chat.locator('.ib-review-icon');
+      await expect(toggle).toHaveAccessibleName('Review, 3', { timeout: 30000 });
       const draft = chat.locator('.ib-rbox').getByRole('textbox').first();
       await draft.fill('Back to this');
       const saved = async () => (await read<{draft: {body:string} | null}>(owner, `/api/inbox/threads/${root}/draft`)).draft?.body;
@@ -1262,25 +1275,25 @@ for (const phone of [false, true]) {
       await expect(view.locator('.ib-co-worker:visible')).toContainText('The title fits');
       await view.locator('.ib-co-tabs').getByRole('button', { name: 'Review', exact: true }).click();
       await expect(review.getByRole('button', { name: 'What you sent back', exact: true })).toHaveAttribute('aria-pressed', 'true');
-      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await review.locator('.ib-review-icon').click();
       await expect(draft).toHaveValue('Back to this');
       expect(await saved()).toBe('Back to this');
       await expect(chat.locator('[data-review-caption="Redone with your words"]').first()).toBeVisible();
       await chat.locator('img[alt="Result"]').first().click();
       await expect(review.getByRole('button', { name: 'After', exact: true })).toHaveAttribute('aria-pressed', 'true');
       const scroll = chat.locator('.ib-pbody').first();
-      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await review.locator('.ib-review-icon').click();
       await scroll.evaluate(node => { node.scrollTop = 120; });
       await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(120);
       await toggle.click();
-      await review.getByRole('button', { name: 'Chat', exact: true }).click();
+      await review.locator('.ib-review-icon').click();
       await expect.poll(() => scroll.evaluate(node => node.scrollTop)).toBe(120);
       await toggle.click();
       await expect(review.locator('.ib-look-foot')).toHaveCount(0);
       const seen = async () => (await read<{ items: {id:string; seen_at?:string | null}[] }>(owner, '/api/inbox/looks')).items;
       await expect.poll(async () => (await seen()).find(i => i.id === finished)?.seen_at).toBeNull();
       await expect(review.locator('.ib-look-why')).toHaveText('The position changed after the drawing.');
-      await expect(review.locator('.ib-flip button').last()).toHaveText(/Review\s*1/);
+      await expect(review.locator('.ib-review-icon')).toHaveAccessibleName('Review, 1');
       await review.getByRole('button', { name: 'Wall' }).click();
       await review.getByRole('button', { name: 'Mark all as seen' }).click();
       await expect.poll(async () => !!(await seen()).find(i => i.id === finished)?.seen_at).toBe(true);
@@ -1295,7 +1308,7 @@ for (const phone of [false, true]) {
       } else await review.getByRole('button', { name: 'Next item' }).click();
       await expect(review.locator('.ib-look-copy')).toContainText('Release notes');
       await expect.poll(async () => !!(await seen()).find(i => i.id === finished)?.seen_at).toBe(true);
-      await expect(review.locator('.ib-flip button').last()).toHaveText('Review');
+      await expect(review.locator('.ib-review-icon')).toHaveAccessibleName('Review');
       await review.getByRole('button', { name: 'Previous item' }).click();
       await expect(review.locator('.ib-look-copy')).toContainText(words);
       await review.getByRole('button', { name: 'Comment on After', exact: true }).click();
