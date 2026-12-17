@@ -591,6 +591,7 @@ import { farRemoteOf } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { createRulesShared, rulesOfConfig, savedByKept, savedByOf, type RulesStampFile, type SharedRules } from "./inbox-rules-shared";
+import { createRuleChanges } from "./inbox-rules-changes";
 import { createRulesTold, inboxCoordinatorRulesFor, jsonFile } from "./inbox-rules-told";
 import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { capabilitySetKeysIn, createCapabilitySet } from "./inbox-capability-set";
@@ -5153,6 +5154,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // OpenCode 1 cannot bring a reply back as a turn: its default is the no-wake line.
   const promptWakes = () => ({ "claude-code": true, pi: true, opencode: inboxPluginStatus("opencode", agentEnvironment)?.generation !== "1" });
+  // The rules agents took out or reworded, this computer's own (inbox-rules-changes.ts).
+  const ruleChanges = createRuleChanges(jsonFile(join(dataDir, "inbox", "rule-changes.json"), () => ({})));
   // The person's rules, one list on every linked machine, merged three ways (inbox-rules-shared.ts).
   const rulesShared = createRulesShared({
     loadConfig,
@@ -5161,6 +5164,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     refreshNotes: () => agentNotes.refresh(),
     readable: () => loadConfigOrNull() !== null,
     stamps: jsonFile<RulesStampFile>(join(dataDir, "inbox", "rules-stamp.json"), () => ({})),
+    rulesChanged: ruleChanges.changed,
   });
   const saveRulesChange = (change: InboxPromptsChange, saver?: { session: string; host: string | null }) => rulesShared.save(change, saver ?? null);
   // Running sessions hear a change of the rules once, on their next wake or Inbox tool result, across restarts (inbox-rules-told.ts).
@@ -10584,12 +10588,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await coordinatorAgentRoute(req, url, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
-      if (path === "/api/inbox/settings/sources") {
+      if (path === "/api/inbox/settings/sources" || path === "/api/inbox/settings/rule-changes") {
         if (req.method !== "GET") return json({ error: "Use GET." }, 405);
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        return json(inboxSettingsSources(loadConfig()));
+        return json(path.endsWith("sources") ? inboxSettingsSources(loadConfig()) : { removed: ruleChanges.removed(rulesOfConfig(loadConfig())) });
       }
       if (path === "/api/inbox/settings") {
         if (req.method === "GET") {
@@ -10747,7 +10751,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           // The person's rules ride in each agent's note: every note Plannotator wrote, untouched, is
           // rewritten with them now (an edited, read-only or busy one is left; Settings → Prompts says so),
           // in the notes' one queue (inbox-review-only-notes.ts), so it never races another writer.
-          if (promptsChange.inbox && ("rules" in promptsChange.inbox || "remove_rule" in promptsChange.inbox || "restore_rule" in promptsChange.inbox || "replace_rule" in promptsChange.inbox || "put_back" in promptsChange.inbox || Object.values(promptsChange.inbox.runtimes ?? {}).some((entry) => entry && "rules" in entry))) {
+          if (promptsChange.inbox && ("rules" in promptsChange.inbox || "remove_rule" in promptsChange.inbox || "restore_rule" in promptsChange.inbox || "replace_rule" in promptsChange.inbox || Object.values(promptsChange.inbox.runtimes ?? {}).some((entry) => entry && "rules" in entry))) {
             await agentNotes.refresh();
           }
         }

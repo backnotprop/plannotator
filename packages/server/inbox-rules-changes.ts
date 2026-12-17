@@ -1,84 +1,86 @@
 /**
- * The rules agents took out or reworded (`add_rule` with `replaces`, the rules command and a coordinator all go through
- * it), kept with their words before (config.json `inboxRulesChanges`), so an agent the person asks can put one back:
- * `plannotator inbox rules list --removed`, then `rules restore <id>` (exactly those words). Nothing of it shows in the
- * window (the owner: "the rule system should be mostly hidden from the user"). The person's own changes make none.
+ * The rules agents took out or reworded through `add_rule` (the tool, the rules command, a coordinator), kept with
+ * their words before in a file of this computer's own (`inbox/rule-changes.json`, no cap), so an agent the person asks
+ * can put one back: `plannotator inbox rules list --removed`, then `rules restore <id>`, which is `add_rule` itself.
+ * Read only by `GET /api/inbox/settings/rule-changes`: never by the window, a settings read or a linked computer.
  *
- * The record travels beside the rules to linked machines (`changes` in their list, inbox-rules-shared.ts) and merges
- * as a union by id: a change made on one machine is known on every other, and put back on any of them, it is settled
- * on all. Nothing is ever dropped, and there is no cap on how many are kept.
+ * Wordings a rewording joins are one rule. Anything but an agent's `add_rule` here that takes one of its wordings out
+ * (the person in Settings, a linked computer's list) forgets that rule, so what the person removed stays gone.
  */
 import { randomUUID } from "node:crypto";
-import { INBOX_PROMPT_HOSTS, type InboxPromptHost, type InboxPromptsChange, type InboxRuleChange } from "@plannotator/core/inbox-types";
+import { INBOX_PROMPT_HOSTS, type InboxPromptHost } from "@plannotator/core/inbox-types";
+import { ruleUnits, type RuleSaver, type RuleSlots } from "./inbox-rules-shared";
 
 type Slot = "shared" | InboxPromptHost;
 const SLOTS: readonly Slot[] = ["shared", ...INBOX_PROMPT_HOSTS];
-type Slots = { shared: string | null; runtimes: Record<InboxPromptHost, string | null> };
-const slotText = (rules: Slots, slot: Slot) => (slot === "shared" ? rules.shared : rules.runtimes[slot]);
 
-const record = (value: unknown): Record<string, unknown> | null => (value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : null);
-const when = (value: unknown) => (typeof value === "string" && value !== "" ? value : undefined);
+/** An agent's change: `after` null when it took the rule out. `slots`: the lists that held the words before. */
+export interface RuleChange {
+  id: string;
+  before: string;
+  after: string | null;
+  slots: Slot[];
+  session: string;
+  host: string | null;
+  at: string;
+}
 
-/** Records as written (config.json, a linked machine's list); anything unreadable is left out. */
-export function ruleChangesOf(value: unknown): InboxRuleChange[] {
-  if (!Array.isArray(value)) return [];
-  return value.flatMap((item) => {
-    const one = record(item);
-    if (!one || typeof one.id !== "string" || typeof one.before !== "string" || one.before === "" || !(one.after === null || typeof one.after === "string")) return [];
-    if (typeof one.session !== "string" || typeof one.at !== "string" || !Array.isArray(one.slots)) return [];
-    const slots = one.slots.filter((slot): slot is Slot => SLOTS.includes(slot as Slot));
-    const back = when(one.back);
-    return [{ id: one.id, before: one.before, after: one.after as string | null, slots, session: one.session, host: typeof one.host === "string" ? one.host : null, at: one.at, ...(back ? { back } : {}) }];
+/** A wording that can go back: `now` is the rule's wording in the lists now, which it replaces (null: it is added). */
+export type RemovedRule = RuleChange & { now: string | null };
+
+const unitsOf = (rules: RuleSlots, slot: Slot) => ruleUnits(slot === "shared" ? rules.shared : rules.runtimes[slot]);
+const allUnits = (rules: RuleSlots) => new Set(SLOTS.flatMap((slot) => unitsOf(rules, slot)));
+
+/** Each wording's rule: one key for the wordings rewordings join. */
+function ruleOf(changes: readonly RuleChange[]): (text: string) => string {
+  const up = new Map<string, string>();
+  const top = (text: string) => {
+    while (up.has(text)) text = up.get(text)!;
+    return text;
+  };
+  for (const { before, after } of changes) {
+    const [a, b] = [top(before), after === null ? null : top(after)];
+    if (b !== null && a !== b) up.set(b, a);
+  }
+  return top;
+}
+
+/** Newest first, each wording once: those not in the lists now, of a rule an agent here took out or that is there now. */
+export function removedRules(changes: readonly RuleChange[], rules: RuleSlots): RemovedRule[] {
+  const top = ruleOf(changes);
+  const held = allUnits(rules);
+  const now = new Map(changes.flatMap(({ before, after }) => [before, after].flatMap((text) => (text !== null && held.has(text) ? [[top(text), text] as const] : []))));
+  const takenOut = new Set(changes.filter(({ after }) => after === null).map(({ before }) => top(before)));
+  const seen = new Set<string>();
+  return [...changes].reverse().flatMap((change) => {
+    const rule = top(change.before);
+    if (held.has(change.before) || seen.has(change.before) || !(now.has(rule) || takenOut.has(rule))) return [];
+    seen.add(change.before);
+    return [{ ...change, now: now.get(rule) ?? null }];
   });
 }
 
-/** Every change either list knows, each once by id, settled where either says so; oldest first. */
-export function mergeRuleChanges(...lists: readonly (readonly InboxRuleChange[])[]): InboxRuleChange[] {
-  const one = new Map<string, InboxRuleChange>();
-  for (const change of lists.flat()) {
-    const was = one.get(change.id);
-    const back = was?.back ?? change.back;
-    one.set(change.id, { ...(was ?? change), ...(back ? { back } : {}) });
-  }
-  return [...one.values()].sort((a, b) => (a.at === b.at ? (a.id < b.id ? -1 : 1) : a.at < b.at ? -1 : 1));
-}
-
-/**
- * What an agent's save changed: each rule no list holds any more, with the words that came in its place when one rule
- * went and one came (a rewording), else as taken out.
- */
-export function ruleChangesMade(before: Slots, after: Slots, units: (value: string | null) => string[], saver: { session: string; host: string | null }, at: string): InboxRuleChange[] {
-  const all = (rules: Slots) => new Set(SLOTS.flatMap((slot) => units(slotText(rules, slot))));
-  const [had, has] = [all(before), all(after)];
-  const gone = [...had].filter((unit) => !has.has(unit));
-  const came = [...has].filter((unit) => !had.has(unit));
-  return gone.map((text) => ({
-    id: randomUUID(),
-    before: text,
-    after: gone.length === 1 && came.length === 1 ? came[0]! : null,
-    slots: SLOTS.filter((slot) => units(slotText(before, slot)).includes(text)),
-    session: saver.session,
-    host: saver.host,
-    at,
-  }));
-}
-
-/**
- * The prompts change that puts the words before back, on the lists as they are now: in place of the new words where
- * those still are (a `replace_rule`), else at the end of the lists that held them (an agent kind's list that is gone
- * since gets none; with none left, the rules for all agents). Null: the words are there already and the new ones gone.
- */
-export function putBackChange(change: InboxRuleChange, now: Slots, units: (value: string | null) => string[]): InboxPromptsChange | null {
-  const holds = (text: string) => SLOTS.some((slot) => units(slotText(now, slot)).includes(text));
-  if (change.after !== null && holds(change.after)) return { inbox: { replace_rule: { from: change.after, to: change.before } } };
-  if (holds(change.before)) return null;
-  const live = change.slots.filter((slot) => slot === "shared" || now.runtimes[slot] !== null);
-  const inbox: NonNullable<InboxPromptsChange["inbox"]> = {};
-  for (const slot of live.length > 0 ? live : (["shared"] as Slot[])) {
-    const current = slotText(now, slot);
-    const text = current ? `${current}\n${change.before}` : change.before;
-    if (slot === "shared") inbox.rules = text;
-    else inbox.runtimes = { ...inbox.runtimes, [slot]: { rules: text } };
-  }
-  return { inbox };
+export function createRuleChanges(file: { load: () => { changes?: RuleChange[] }; save: (value: { changes: RuleChange[] }) => void }) {
+  const held = () => file.load().changes ?? [];
+  return {
+    removed: (rules: RuleSlots) => removedRules(held(), rules),
+    /** A change of the rules here: an agent's is kept; any other forgets each rule it took a wording of out. */
+    changed(before: RuleSlots, after: RuleSlots, saver: RuleSaver | null): void {
+      const [had, has] = [allUnits(before), allUnits(after)];
+      const gone = [...had].filter((unit) => !has.has(unit));
+      const came = [...has].filter((unit) => !had.has(unit));
+      const changes = held();
+      if (gone.length === 0) return;
+      if (saver) {
+        const instead = gone.length === 1 && came.length === 1 ? came[0]! : null;
+        const at = new Date().toISOString();
+        const made = gone.map((text) => ({ id: randomUUID(), before: text, after: instead, slots: SLOTS.filter((slot) => unitsOf(before, slot).includes(text)), session: saver.session, host: saver.host, at }));
+        return file.save({ changes: [...changes, ...made] });
+      }
+      const top = ruleOf(changes);
+      const forgotten = new Set(gone.map(top));
+      const kept = changes.filter(({ before }) => !forgotten.has(top(before)));
+      if (kept.length !== changes.length) file.save({ changes: kept });
+    },
+  };
 }

@@ -5586,12 +5586,6 @@ export interface InboxPromptsSettings {
      */
     saved_by?: InboxRuleSavedBy[];
     /**
-     * Every rule an agent took out or reworded (`add_rule`, the rules command, a coordinator), here or on a linked
-     * machine, oldest first: the words before are kept for good (`rules list --removed`). Not shown in the window.
-     * Absent from an older Inbox.
-     */
-    changes?: InboxRuleChange[];
-    /**
      * The agents found here that do not get their rules (Settings says "Not sent to …"), under the box
      * they come from (`slot`): `none`, no note in its instructions (for Claude Code, Pi and OpenCode:
      * and its reminder off); `edited`, a note the person edited (left as it is); `stale`, a note
@@ -5625,22 +5619,6 @@ export interface InboxRuleSavedBy {
   at: string;
 }
 
-/**
- * A rule an agent took out (`after` null) or reworded, with its words before exactly as they were and the lists that
- * held them (`slots`). `back`: when it was put back (`rules restore`). Synced with the rules across linked machines
- * (server/inbox-rules-changes.ts).
- */
-export interface InboxRuleChange {
-  id: string;
-  before: string;
-  after: string | null;
-  slots: ("shared" | InboxPromptHost)[];
-  session: string;
-  host: string | null;
-  at: string;
-  back?: string;
-}
-
 export interface InboxRulesUnsent {
   agent: InboxNoteAgentId;
   slot: "shared" | InboxPromptHost;
@@ -5666,8 +5644,6 @@ export interface InboxPromptsChange {
      * who saved it (`saved_by`) stays. Nothing changes when `from` is gone.
      */
     replace_rule?: { from: string; to: string };
-    /** A change an agent made (`InboxRuleChange.id`), undone: its words before go back where they were (`rules restore`). */
-    put_back?: string;
   };
   guide?: string | null;
   /** How agents write to you: a string sets it ('' or blank: off), null goes back to the default. */

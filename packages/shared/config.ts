@@ -27,7 +27,6 @@ import { execSync } from "child_process";
 import { homedir } from "os";
 
 import type { DefaultDiffType, DiffLineBgIntensity, DiffOptions, DisplayOptions, JjDefaultDiffType, ReviewDefaults, ThemeConfig } from '@plannotator/core/config-types';
-import type { InboxRuleChange } from '@plannotator/core/inbox-types';
 import { parseAgentSwitchConfig, agentSwitchConfigValue, type AgentSwitchConfigValue } from './agent-switch';
 import { isLocalhostSubdomain } from './loopback-host';
 import { INBOX_TOOL_NAME, inboxAgentWords, inboxNoteHoldsRules, inboxReminderCustomText, inboxReminderFor, inboxReminderRulesText } from './inbox/connection';
@@ -500,8 +499,6 @@ export interface PlannotatorConfig {
   inboxRulesPrevious?: { rules: { shared: string | null; runtimes: Record<string, string | null> }; at: string };
   /** Who saved each rule an agent saved through `add_rule`, by the rule's text; synced with the rules (server/inbox-rules-shared.ts). */
   inboxRulesSavedBy?: { text: string; session: string; host: string | null; at: string }[];
-  /** The rules agents took out or reworded, with the words before (server/inbox-rules-changes.ts); synced with the rules. */
-  inboxRulesChanges?: InboxRuleChange[];
   /** A mark for each time a rule was typed or saved, `gone` once taken out, so no linked machine's old copy brings it back (server/inbox-rules-shared.ts). */
   inboxRulesMarks?: { slot: "shared" | "claude-code" | "pi" | "opencode"; text: string; id: string; gone?: true }[];
   /**

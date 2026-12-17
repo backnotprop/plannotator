@@ -6,7 +6,7 @@
  * computer, either way.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -164,6 +164,51 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
       // A rule only for coordinators: refused to an agent that is none, saying what to do instead.
       await fetch(`${at(s.port)}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompts: { inbox: { rules: "Only for coordinators: Check in hourly." } } }) });
       expect((await command(s.port, "rules", ["remove", "1"])).answer.error).toMatchObject({ code: "coordinators_only", message: expect.stringContaining("add it again as a rule for everyone") });
+    } finally {
+      s.stop();
+    }
+  }, 120_000);
+
+  test("rules restore: exactly add_rule, back to the list it was in, never a rule the person removed", async () => {
+    const dir = scratch("plannotator-cli-restore-");
+    // A coordinator took out a rule only for coordinators (a coordinator session is not made here).
+    mkdirSync(join(dir, "inbox"), { recursive: true });
+    writeFileSync(join(dir, "inbox", "rule-changes.json"), JSON.stringify({ changes: [{ id: "c00rd", before: "Only for coordinators: Check in hourly.", after: null, slots: ["shared"], session: "ses-coord", host: "claude-code", at: "2026-12-01T00:00:00.000Z" }] }));
+    const s = await start(dir);
+    try {
+      const prompts = async () => (await settingsOf(s.port)).prompts.rules as Json;
+      const post = (inbox: Json) => fetch(`${at(s.port)}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompts: { inbox } }) });
+      const removed = async () => (await command(s.port, "rules", ["list", "--removed"])).answer.removed as Json[];
+      // 1. Only as add_rule: an agent that is no coordinator, a shell with no session, a cloud agent; no way around it.
+      for (const by of [AGENT, { terminal: true } as By, { host: "cloud-claude", session: "ses-cloud", name: "Cloud" } as By]) {
+        expect((await command(s.port, "rules", ["restore", "c00rd"], by)).code).not.toBe(0);
+      }
+      expect((await post({ put_back: "c00rd" })).status).toBeGreaterThanOrEqual(400);
+      expect((await prompts()).shared ?? null).toBeNull();
+
+      // 2. A rule only Pi's own list held, taken out as that list's last: never into the rules for every agent.
+      await post({ runtimes: { pi: { rules: "Use made-up names." } } });
+      expect((await command(s.port, "rules", ["remove", "1"])).code).toBe(0);
+      const pi = (await removed()).find((r) => r.before === "Use made-up names.")!;
+      expect((await command(s.port, "rules", ["restore", pi.id], { host: "pi", session: "ses-pi", name: "Pi" })).answer.error.code).toBe("rule_elsewhere");
+      expect(await prompts()).toMatchObject({ shared: null, runtimes: { pi: null } });
+
+      // 3. Reworded twice: an earlier wording goes back in place of the current one, recorded as who put it back.
+      await post({ rules: "Run the tests first." });
+      await command(s.port, "rules", ["change", "1", "Run the whole test file first."]);
+      await command(s.port, "rules", ["change", "1", "Run every test file first."]);
+      const first = (await removed()).find((r) => r.before === "Run the tests first.")!;
+      expect(first.now).toBe("Run every test file first.");
+      const back = await command(s.port, "rules", ["restore", first.id.slice(0, 8)], { host: "claude-code", session: "ses-cli-2", name: "Claude Code" });
+      expect(back.answer).toMatchObject({ rule: "Run the tests first.", before: "Run every test file first." });
+      expect((await prompts()).shared).toBe("Run the tests first.");
+      expect((await command(s.port, "rules", ["list"])).answer.rules).toEqual([{ n: 1, text: "Run the tests first.", applies: "everyone", saved_by: "claude-code (ses-cli-2)" }]);
+      // The person takes it out in Settings: none of its wordings is offered or put back any more.
+      const left = (await removed()).find((r) => r.before === "Run the whole test file first.")!;
+      await post({ rules: "" });
+      expect((await removed()).filter((r) => r.before.startsWith("Run "))).toEqual([]);
+      expect((await command(s.port, "rules", ["restore", left.id])).answer.error.code).toBe("rule_not_found");
+      expect((await prompts()).shared ?? null).toBeNull();
     } finally {
       s.stop();
     }
