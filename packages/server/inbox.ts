@@ -192,9 +192,9 @@ import { combineSuggestions, type InboxAgentWork } from "./inbox-combine-suggest
 import { createInboxTidy } from "./inbox-tidy";
 import { createInboxListBatch, createInboxListVersions } from "./inbox-list-delta";
 import { inboxAgentsApart } from "@plannotator/core/inbox-list-delta";
-import { debugRoute, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
+import { debugRoute, debugRouteLabel, INBOX_DEBUG_PATH, pullCloseFields, pullKeyForLog, resolveInboxDebug } from "@plannotator/shared/inbox/debug-log";
 import { createThreadUpdates } from "./inbox-thread-updates";
-import { inboxTimerStats, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withServerTiming } from "./inbox-perf";
+import { inboxLoopStat, inboxTimerStats, perfPhase, retainPerfPhases, syncSection, watchLoopStalls, withRequestCounts, withServerTiming } from "./inbox-perf";
 import { InboxError, inboxDir } from "@plannotator/shared/inbox/schema";
 import { saveUpdateSwitches, updateSwitchesState } from "./inbox-update-switches";
 import { inboxPromptsModel, parseInboxPromptsChange, saveInboxPromptsChange } from "./inbox-prompts";
@@ -5481,16 +5481,17 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     let cleanup = () => {};
     const stream = new ReadableStream<Uint8Array>({
       start(controller) {
-        const send = (text: string) => {
-          try {
-            controller.enqueue(encoder.encode(text));
-          } catch {
-            cleanup();
-          }
-        };
+        const send = (text: string) =>
+          syncSection("stream:events", () => {
+            try {
+              controller.enqueue(encoder.encode(text));
+            } catch {
+              cleanup();
+            }
+          });
         openEventStreams += 1;
         let counted = true;
-        const sendLine = (line: InboxLine) => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(line))}\n\n`);
+        const sendLine = (line: InboxLine) => syncSection("stream:events:record", () => send(`id: ${line.seq}\nevent: record\ndata: ${JSON.stringify(eventPayload(line))}\n\n`));
         send(`retry: 2000\nevent: hello\ndata: ${JSON.stringify({ serverSession, cursor: store.cursor() })}\n\n`);
         if (cursor !== null) for (const line of store.changesSince(cursor)) sendLine(line);
         const unsubscribe = store.subscribe(sendLine);
@@ -9464,7 +9465,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (caller && phones) return json({ ...health(), door: doorHealth(phones.doorReach(caller.platform)) });
         // What the Inbox's timers cost lately (inbox-perf.ts), only when asked for and never through a door.
         const timers = url.searchParams.get("timers") === "1" && !caller && !fromCfDoor.has(req);
-        return json(timers ? { ...health(), timers: inboxTimerStats() } : health());
+        return json(timers ? { ...health(), timers: inboxTimerStats(), loop: inboxLoopStat() } : health());
       }
       if (path === "/api/inbox/threads" && req.method === "GET") {
         const since = url.searchParams.get("since");
@@ -12509,7 +12510,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return handleMarkingSnoozes(req, via);
       })
     : handleMarkingSnoozes;
-  const served = debugLog ? withServerTiming(logged, debugRoute, (slow) => debugLog.note("slow_req", { ...slow })) : handleMarkingSnoozes;
+  // Every request counted by its route, never its ids (the health answer's `timers`, inbox-perf.ts).
+  const served = withRequestCounts(debugLog ? withServerTiming(logged, debugRoute, (slow) => debugLog.note("slow_req", { ...slow })) : handleMarkingSnoozes, (req) => debugRouteLabel(new URL(req.url).pathname) || "/");
 
   /**
    * The window's own port: everything here came from this computer. A

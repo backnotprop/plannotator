@@ -15,6 +15,8 @@
  * - Always, debug log on or off: each `syncSection` run is counted by name, per minute, and the health answer's
  *   `timers` says, for the last `INBOX_TIMER_STATS_MINUTES` minutes, how often each ran and how long it took
  *   (`inboxTimerStats`): what keeps an idle Inbox busy, read from the running server. Names only, never data.
+ *   Requests count per route (`withRequestCounts`), streams and linked computers' frames as sections; `loop`
+ *   (`inboxLoopStat`) sets the outermost stretches against the process's own CPU time, the rest unclaimed.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -70,17 +72,88 @@ interface SectionMinute {
 /** Per section name: one slot per minute, `INBOX_TIMER_STATS_MINUTES` of them, reused as the minutes go by. */
 const sectionMinutes = new Map<string, SectionMinute[]>();
 
-const countSection = (name: string, ms: number, at: number): void => {
+/** `runs` 0: one more synchronous stretch of a run already counted (a request's work after an await). */
+const countSection = (name: string, ms: number, at: number, runs = 1): void => {
   const minute = Math.floor(at / 60_000);
   let slots = sectionMinutes.get(name);
   if (!slots) sectionMinutes.set(name, (slots = []));
   const slot = minute % INBOX_TIMER_STATS_MINUTES;
   let one = slots[slot];
   if (!one || one.minute !== minute) slots[slot] = one = { minute, runs: 0, ms: 0, max: 0 };
-  one.runs += 1;
+  one.runs += runs;
   one.ms += ms;
   if (ms > one.max) one.max = ms;
 };
+
+// ── The loop's time nobody claimed: the process's own CPU time against the sections' outermost stretches ──
+
+/** Sections running now, one inside the other: only an outermost one (depth 0) counts as claimed, so nothing counts twice. */
+let depth = 0;
+
+interface LoopMinute {
+  minute: number;
+  /** When this minute's first stretch started, and the process's CPU time (ms, all its threads) then. */
+  at: number;
+  cpu: number;
+  claimed: number;
+}
+
+const loopMinutes: (LoopMinute | undefined)[] = [];
+const processCpuMs = (): number => {
+  const used = process.cpuUsage();
+  return (used.user + used.system) / 1000;
+};
+let loopMark: ReturnType<typeof setInterval> | null = null;
+
+/** This minute's slot; a new minute marks the process's CPU time as it starts (also every 10 s, quiet or not). */
+const loopMinute = (at: number): LoopMinute => {
+  const minute = Math.floor(at / 60_000);
+  const slot = minute % INBOX_TIMER_STATS_MINUTES;
+  let one = loopMinutes[slot];
+  if (!one || one.minute !== minute) loopMinutes[slot] = one = { minute, at, cpu: processCpuMs(), claimed: 0 };
+  if (!loopMark) {
+    loopMark = setInterval(() => void loopMinute(Date.now()), 10_000);
+    (loopMark as { unref?: () => void }).unref?.();
+  }
+  return one;
+};
+
+/** The last minutes as a whole: the process's CPU time, the part the named sections claimed and the rest. */
+export interface InboxLoopStat {
+  secs: number;
+  cpu_ms: number;
+  claimed_ms: number;
+  unclaimed_ms: number;
+}
+
+/** From the oldest minute still kept (up to `INBOX_TIMER_STATS_MINUTES` back) to now; null before anything ran. */
+export function inboxLoopStat(at: number = Date.now()): InboxLoopStat | null {
+  const from = Math.floor(at / 60_000) - INBOX_TIMER_STATS_MINUTES;
+  const kept = loopMinutes.filter((one): one is LoopMinute => !!one && one.minute > from).sort((a, b) => a.minute - b.minute);
+  const first = kept[0];
+  if (!first) return null;
+  const cpu = processCpuMs() - first.cpu;
+  const claimed = kept.reduce((sum, one) => sum + one.claimed, 0);
+  return { secs: Math.round((at - first.at) / 1000), cpu_ms: Math.round(cpu), claimed_ms: Math.round(claimed), unclaimed_ms: Math.round(cpu - claimed) };
+}
+
+/** Time `fn` as one synchronous stretch of `name`: counted, and claimed when it is the outermost. */
+function timed<T>(name: string, fn: () => T, runs: number): T {
+  const outer = depth === 0;
+  const started = performance.now();
+  const at = Date.now();
+  const minute = outer ? loopMinute(at) : null;
+  depth++;
+  try {
+    return fn();
+  } finally {
+    depth--;
+    const ms = performance.now() - started;
+    countSection(name, ms, at, runs);
+    if (minute) minute.claimed += ms;
+    if (loopWatches > 0 && runs > 0) noteSection(name, ms, phases.getStore()?.route ?? null);
+  }
+}
 
 /** One section over the last minutes: how many runs, their total and their longest, in ms. */
 export interface InboxTimerStat {
@@ -114,14 +187,28 @@ export function inboxTimerStats(at: number = Date.now()): InboxTimerStat[] {
  * watch running (debug log on), one the loop watch can name when the loop stalls.
  */
 export function syncSection<T>(name: string, fn: () => T): T {
-  const started = performance.now();
-  try {
-    return fn();
-  } finally {
-    const ms = performance.now() - started;
-    countSection(name, ms, Date.now());
-    if (loopWatches > 0) noteSection(name, ms, phases.getStore()?.route ?? null);
-  }
+  return timed(name, fn, 1);
+}
+
+/** The route a request is counted under (`withRequestCounts`), for the work it does after an await (`perfPhase`). */
+const requestRoute = new AsyncLocalStorage<string>();
+
+/**
+ * `handle`, counted per kind of request for the health answer's `timers`, as `route:<METHOD> <route>`: one run per
+ * request, its synchronous part up to its first await, plus each `perfPhase` it runs later (the answer's JSON
+ * included). Other work a handler does after an await is the loop's unclaimed time. `routeOf` names a route
+ * without ids.
+ */
+export function withRequestCounts<Via extends string>(handle: (req: Request, via: Via) => Promise<Response>, routeOf: (req: Request) => string): (req: Request, via: Via) => Promise<Response> {
+  return (req, via) => {
+    let route = "?";
+    try {
+      route = `${req.method} ${routeOf(req)}`;
+    } catch {
+      // Counted under "?".
+    }
+    return requestRoute.run(route, () => syncSection(`route:${route}`, () => handle(req, via)));
+  };
 }
 
 /**
@@ -167,6 +254,13 @@ export function retainPerfPhases(): () => void {
 
 /** Run `fn` as a named phase of the current request (a no-op outside one, and while no server times). Synchronous work only. */
 export function perfPhase<T>(name: string, fn: () => T): T {
+  // Work a request does after an await, claimed for its route (outermost only: inside a section it is counted there).
+  const route = depth === 0 ? requestRoute.getStore() : undefined;
+  if (route !== undefined) return timed(`route:${route}`, () => timedPhase(name, fn), 0);
+  return timedPhase(name, fn);
+}
+
+function timedPhase<T>(name: string, fn: () => T): T {
   if (timedServers === 0) return fn();
   const timed = phases.getStore();
   if (!timed) return fn();
