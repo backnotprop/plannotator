@@ -272,11 +272,14 @@ test('record the box in each state, send the preview, photograph the Review card
   // The card itself, as they would use it: Review with the live box, then what the Inbox shows after Approve.
   const cardOf = (page: Page) => page.locator('article.ib-look');
   // The button is a switch, and a new window may open on Review already; one seen item waits on the wall.
-  const toReview = async (page: Page) => {
+  const enterReview = async (page: Page) => {
     const button = page.locator('button.ib-review-icon').first();
     await button.waitFor();
     await page.waitForTimeout(1500);
     if ((await button.getAttribute('aria-pressed')) !== 'true') await button.click();
+  };
+  const toReview = async (page: Page) => {
+    await enterReview(page);
     const card = cardOf(page);
     if (!(await card.waitFor({ timeout: 8000 }).then(() => true, () => false))) await page.getByRole('button', { name: 'One at a time' }).click();
   };
@@ -302,7 +305,7 @@ test('record the box in each state, send the preview, photograph the Review card
   const answer = await (await approvedAnswer).json();
   await settle(at2.page);
   await at2.page.context().close();
-  const good = await record(browser, 'Approved', async (page) => { await toReview(page); await page.waitForTimeout(1500); });
+  const good = await record(browser, 'Approved', async (page) => { await enterReview(page); await page.waitForTimeout(1500); });
   good.answer = answer;
 
   // The test agent echoes what it was told: keep only its words.
