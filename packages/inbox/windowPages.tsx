@@ -14,6 +14,7 @@ function page<P extends object>(title: string, select: (pages: typeof import('./
     return (
       <PanePart
         onFailed={part.retry}
+        load={part.preload}
         loading={
           <section className="ib-listcol" aria-busy="true" data-page-loading="">
             <div className="ib-lhead">
@@ -39,3 +40,5 @@ export const PullsPage = page('Reviews', (m) => m.PullsPage);
 export const ReviewsOff = page('Reviews', (m) => m.ReviewsOff);
 export const SheetPage = page('Reviews', (m) => m.SheetPage);
 export const StackPage = page('Reviews', (m) => m.StackPage);
+export const PullReview = page('Reviews', (m) => m.PullReview);
+export const ScheduledRoute = page('Routines', (m) => m.ScheduledRoute);
