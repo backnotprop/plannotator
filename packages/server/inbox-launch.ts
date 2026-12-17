@@ -1168,14 +1168,45 @@ export function createInboxLaunch(options: {
    * was taken since the latest start but the session has neither polled busy
    * nor answered.
    */
+  /**
+   * What the run line reads of the store alone, kept while the store holds the same (`memoryVersion`): every launch's
+   * line is read every second while a window watches, and walking a long thread for each costs most of that.
+   */
+  let storeReads: { version: string; permissionSince: Map<string, number | null>; lastOwn: Map<string, InboxMessage | null> } | null = null;
+  const readsNow = () => {
+    const version = store.memoryVersion();
+    if (storeReads?.version !== version) storeReads = { version, permissionSince: new Map(), lastOwn: new Map() };
+    return storeReads;
+  };
+  const permissionSinceOf = (root: InboxMessage): number | null => {
+    const reads = readsNow().permissionSince;
+    if (!reads.has(root.id)) reads.set(root.id, openPermissionSince(store, root));
+    return reads.get(root.id)!;
+  };
+  /** A thread's latest message, the note that a session's questions moved and Ship's stop left out. */
+  const lastOwnOf = (threadId: string): InboxMessage | null => {
+    const reads = readsNow().lastOwn;
+    if (!reads.has(threadId)) {
+      const ids = store.threadMessageIds(threadId);
+      let found: InboxMessage | null = null;
+      for (let i = ids.length - 1; i >= 0; i--) {
+        const message = store.message(ids[i]!);
+        if (message?.moved_note || message?.ship_note?.kind === "stop") continue;
+        found = message ?? null;
+        break;
+      }
+      reads.set(threadId, found);
+    }
+    return reads.get(threadId)!;
+  };
+
   const turnWaitingOf = (root: InboxMessage, memo: Memo): boolean => {
     if (!root.delivery) return true;
     if (root.to && personPending(root.to.session).length > 0) return true;
     // A resumed session (the saved line's Resume) that took the answer: it was delivered, never "Starting" until a busy poll.
     if (memo.busySeen || root.launch?.adopted_session) return false;
     // The note that the session's questions moved is not the person's: the latest is the message before it.
-    const lastId = [...store.threadMessageIds(root.thread_id)].reverse().find((id) => !store.message(id)?.moved_note && store.message(id)?.ship_note?.kind !== "stop");
-    const last = lastId ? store.message(lastId) : null;
+    const last = lastOwnOf(root.thread_id);
     // The person's latest, unless it went to another session (re-addressed), or is a routine's skip line or a run that didn't start.
     return last?.author.kind === "person" && (!last.to || last.to.session === root.to?.session) && !(last.scheduled_run && !last.to);
   };
@@ -1367,7 +1398,7 @@ export function createInboxLaunch(options: {
       ...(launch.t3 ? { t3: { ...(inboxLaunchInT3(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.t3.unavailable ? { unavailable: true as const } : {}), ...(launch.t3.refused ? { refused: true as const } : {}), ...(launch.t3.why ? { why: launch.t3.why } : {}), ...(launch.t3.declined ? { declined: launch.t3.declined } : {}), ...(launch.t3.declined_effort ? { declined_effort: launch.t3.declined_effort } : {}) } } : {}),
       ...(launch.orca ? { orca: { ...(inboxLaunchInOrca(launch) && launch.session_ref ? { started: true as const } : {}), ...(launch.orca.unavailable ? { unavailable: true as const } : {}), ...(launch.orca.refused ? { refused: true as const } : {}), ...(launch.orca.missing ? { missing: true as const } : {}) } } : {}),
       ...(launch.rex ? { rex: { line: launch.rex.line ?? null, ...(launch.rex.unavailable ? { unavailable: true as const, ...(launch.rex.why === "server" || launch.rex.why === "shared" ? { why: launch.rex.why } : {}) } : {}), ...(launch.rex.refused ? { refused: true as const } : {}), ...(rexWaiting ? { waiting: rexWaiting } : {}), ...(inRex && memo.rexCheck?.held ? { held: memo.rexCheck.held } : {}), ...(inRex && ownPaneOf(launch) ? { stops: true as const } : {}) } } : {}),
-      permissionSince: openPermissionSince(store, root),
+      permissionSince: permissionSinceOf(root),
       ...(launch.made_folder || launch.clone ? { shownFolder: options.displayFolder(launch.folder) } : {}),
       ...(launch.clone?.state === "cloning"
         ? {
