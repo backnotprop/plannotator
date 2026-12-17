@@ -299,7 +299,8 @@ async function benchmark() {
   for (let i = 0; i < 3; i++) {
     await page.goto("about:blank");
     await sleep(400);
-    await (i === 1 ? profiled("reopen", () => timedLoad("reopenMs", origin + "/", firstRow)) : timedLoad("reopenMs", origin + "/", firstRow));
+    // BENCH_FRAMES: the second reopen's frames (the list painting), instead of its profile.
+    await (i === 1 ? (framing ? framed("reopen", 1600, () => timedLoad("reopenMs", origin + "/", firstRow)) : profiled("reopen", () => timedLoad("reopenMs", origin + "/", firstRow))) : timedLoad("reopenMs", origin + "/", firstRow));
     await sleep(1500);
   }
   // 6. Reopen at a thread link (the window as it was left), a seen one.
