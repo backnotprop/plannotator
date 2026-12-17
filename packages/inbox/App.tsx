@@ -155,7 +155,8 @@ import { useSystemProjects } from './system/projects';
 import { systemDropped, systemEscapeTo, systemKept } from './system/route';
 import { feedbackCopiedToast, feedbackPrompt } from './feedbackPrompt';
 import { agentsRead, connectLineNews, noteQuestionRows } from './agents';
-import { RoutineChangedLine, ScheduledRoute, useRoutinesRow } from './scheduled/ScheduledPage';
+import { useRoutinesRow } from './scheduled/ScheduledNav';
+import { RoutineChangedLine } from './scheduled/ChangedLine';
 import { HiddenPage, spacesShown, useGridOn } from './app/hiddenPages';
 import { isFirstRun, QuietPane, SuperDialogHost, useExperimentalSwitches, useWorkDecisionsIntro } from './app/experimentalSwitches';
 import { pageLinks } from './app/pageLinks';
@@ -245,7 +246,7 @@ import { hearAgentFacesEvent, onAgentFaceRefused, readAgentFaces } from './agent
 import { DraftsPage, draftThrownAway } from './compose/DraftsPage';
 import { useBoardWrites } from './board/boardWrites';
 import { pullsPageAddress } from './pulls/localRoute';
-import { preloadPages, AccountsPage, BoardPage, PullReview, PullsPage, ReviewsOff, SettingsPage, SheetPage, StackPage } from './windowPages';
+import { preloadPages, AccountsPage, BoardPage, PullReview, PullsPage, ScheduledRoute, ReviewsOff, SettingsPage, SheetPage, StackPage } from './windowPages';
 import { usePulls, useRefCardReviews, useRowsAfterStore } from './pulls/usePulls';
 import type { SheetView } from './prs/SheetPage';
 import { tileOpens } from './prs/sheetModel';

@@ -23,7 +23,9 @@ import { MessageBody } from '../components/Thread';
 import { Sidebar } from '../components/Sidebar';
 import { Tip } from '../components/Tip';
 import { AttachmentTiles } from '../components/AttachmentTiles';
-import { AttachmentPane, type AttachmentPaneHandle } from '../components/AttachmentPane';
+import type { AttachmentPaneHandle } from '../components/AttachmentPane';
+import { AttachmentPanePart } from '../components/AttachmentPaneLazy';
+import { PanePart } from '../lazyParts';
 import { ArtifactsView } from '../components/ArtifactsView';
 import { ArtifactsBar, ThreadViewSwitch } from '../components/ThreadLinksView';
 import { ReplyAnswers, draftAnswerWords, type DraftAnswer } from '../components/ReplyAnswers';
@@ -1175,7 +1177,8 @@ export function TourMain({ fixture, state, dispatch, phone, stacked, reduced, sa
   const records = state.comments.filter((r) => r.attachment_id !== '' && r.thread_id === openThread);
   const waitingHere = state.comments.filter((r) => r.thread_id === openThread && r.sent_reply_id === null).length;
   const file = openAttachment ? (
-    <AttachmentPane
+    <PanePart onFailed={AttachmentPanePart.retry}>
+    <AttachmentPanePart.Part
       ref={paneRef}
       attachment={openAttachment}
       attachments={threadFiles}
@@ -1213,6 +1216,7 @@ export function TourMain({ fixture, state, dispatch, phone, stacked, reduced, sa
         },
       }}
     />
+    </PanePart>
   ) : null;
 
   let main: ReactNode;
