@@ -4264,7 +4264,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Each session's connection that was told so: its first poll is answered at once, so one that starts a subagent right away shows it. */
   const subagentsToldTo = new Map<string, unknown>();
   /**
-   * Agents in the cloud on the person's boat and Conductor accounts: on by default, and nothing goes to either until
+   * Agents in the cloud on the person's boat and Conductor accounts: off by default; on, nothing goes to either until
    * one is linked. Off (`cloud-agents`), no request goes to either (every one goes through `cloudAccounts.fetch` below),
    * their routes answer as unknown ones do, and no window or agent is told of them. A linked key stays where it is kept.
    */
@@ -10527,8 +10527,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const cloudView = () => ({ agents: cloudAgents.listed().map(cloudAgents.view) });
         if (path === "/api/inbox/cloud-agents" && req.method === "GET") return json({ ...cloudView(), available: await cloudGate.available(cloudAgents.listed().length) });
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-        // Pairing, Test, keys and the wake address only while the person has cloud agents on: off, nothing is changed or woken.
-        if (!cloudAgentsOn()) return json({ error: "Cloud agents are off on this computer.", code: "cloud_agents_off" }, 404);
+        // Paired agents (pairing, Test, keys, the wake address) are not behind `cloud-agents`, which is boat and Conductor
+        // alone: they work as in 0.29.37 with that switch off.
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         try {

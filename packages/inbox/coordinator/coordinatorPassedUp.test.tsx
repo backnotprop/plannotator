@@ -155,6 +155,10 @@ test.skipIf(!hasDom)('a passed-up question is the thread\'s own card; Send answe
 
   const item = w.pane.querySelector<HTMLElement>(`[data-co-under="msg_say"] [data-co-passed-up="${id}"]`)!;
   expect(item).not.toBeNull();
+  // The coordinator's reason is its own message: under its name, never a line no one said.
+  const said = item.querySelector<HTMLElement>('[data-co-pu-why]')!;
+  expect(said.querySelector('.ib-co-pu-by-n')?.textContent).toBe('Release week');
+  expect(said.querySelector('.ib-co-pu-why')?.textContent).toBe('It changes statements customers already have.');
   // The thread's own message head, naming the thread where its folder would be.
   expect(item.querySelector('[data-open-head] .ib-fl-nm')?.textContent).toBe('Codex');
   expect(item.querySelector('[data-open-head] .ib-fl-in')?.textContent).toContain('Ledger rounding bug');

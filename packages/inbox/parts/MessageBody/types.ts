@@ -69,6 +69,13 @@ export interface MessageBodyProps {
    */
   onOpenOptionSet?: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /**
+   * An ordinary thread's picture choice zoom: its captured file opens in the thread's file viewer over that question's
+   * choices, on the choice zoomed (`choice`, its place: a picture two choices share opens as the one zoomed). A card of
+   * before and after pairs, or a picture not captured yet, still opens the lightbox. Absent (a coordinator's chat, a
+   * worker's tab): the lightbox.
+   */
+  onOpenChoiceFile?: (key: string, image: InboxInlineImage, choice: number) => void;
+  /**
    * An image the body shows whose file the store has not captured yet (no `inline_images` record) was opened: the
    * host shows it (decision mode: its own viewer, inside its modal dialog, so the picture is never behind it).
    * Absent: the plain lightbox over the page.

@@ -2158,10 +2158,12 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
   const from = (isVideo && inboxVideoMeta(attachment)) || (inline
     ? `${props.fromPerson ? 'You' : props.agent} · ${sentAt}` : `from ${props.agent} in ${props.projectName}`);
   const stepper = multi ? {
-    steps, index,
+    steps, index, choices: optionSet?.choices,
     peek: allSteps !== steps ? { steps: allSteps, index: allIndex, onGo: (target: number) => goTo(target, 'menu', allSteps) } : undefined,
     menuOpen, onMenuOpenChange: setMenuOpen, onStep: step, onGo: (target: number) => goTo(target, 'menu'), endNote, annotationCounts,
   } : null;
+  // A question's picture caption belongs to the question: its options step at the foot. A touch tablet has its own swipe controls.
+  const bottom = !!optionSet || !!touch.bar;
   return (
     <section
       ref={sectionRef}
@@ -2288,7 +2290,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         <div aria-hidden="true" data-host-head="">{hasPanel && inHostSlot(hosted.comments, commentsButton)}</div>
       ) : (
         <ViewHead file={attachment} version={effectiveVersion} versions={versionAction} from={from}
-          stepper={touch.bar ? null : stepper} surface={props.openIn} pin={props.pin} annotate={annotate}
+          stepper={bottom ? null : stepper} surface={props.openIn} pin={props.pin} annotate={annotate}
           open={moreOpen} onOpenChange={setMoreOpen} onKeepView={() => props.onKeepView?.()}
           onFull={() => toggleFull()} onClose={close} end={approval.head}>
           {hasPanel && commentsButton}
@@ -2872,7 +2874,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         />
       )}
       {full ? null : <div />}
-      {stepper && touch.bar ? (
+      {stepper && bottom && (!full || touch.bar) ? (
         <div className="ib-vfoot" data-view-foot="" data-touch-bar={touch.bar ?? undefined}>
           <AttachmentStepper {...stepper} />
         </div>

@@ -337,11 +337,26 @@ function viewOf(item: PassedUpItem, held: HeldThread | null, failed: boolean): V
   return { kind: 'folded', message, answer, at: planReplyAt(thread, item.id, inWords), skipped: null };
 }
 
+/** The coordinator's reason for passing it up: its own words, under its name and time, as any message of its own. */
+function Why({ why, at, by }: { why: string; at: string; by?: string }) {
+  return (
+    <div className="ib-co-pu-said" data-co-pu-why="">
+      {by && (
+        <div className="ib-co-pu-by">
+          <span className="ib-co-pu-by-n" dir="auto">{by}</span>
+          <span className="ib-co-pu-by-t">{whenTime(at)}</span>
+        </div>
+      )}
+      <p className="ib-co-pu-why" dir="auto">{why}</p>
+    </div>
+  );
+}
+
 /**
  * One passed-up item, or the first of those passed up from one message (`siblings`, the rest): its message is drawn
  * once, as its thread draws it.
  */
-export function PassedUpView({ item, siblings = [], line, onOpen, decide, alone = false }: { item: PassedUpItem; siblings?: readonly PassedUpItem[]; line: CoordinatorLine | null; onOpen: Open; decide?: Decide; /** In the chat's "Only the questions": drawn alone, as the thread's own questions view draws a card. */ alone?: boolean }) {
+export function PassedUpView({ item, siblings = [], line, onOpen, decide, alone = false, by }: { item: PassedUpItem; siblings?: readonly PassedUpItem[]; line: CoordinatorLine | null; onOpen: Open; decide?: Decide; /** In the chat's "Only the questions": drawn alone, as the thread's own questions view draws a card. */ alone?: boolean; /** The coordinator's name: its reason for passing it up is its own message. */ by?: string }) {
   const { held, failed, retry, client } = useWorkerThread(item, line?.row.last_at ?? null);
   const marks = useCoordinatorMarks(item.thread_id);
   const now = viewOf(item, held, failed);
@@ -408,14 +423,14 @@ export function PassedUpView({ item, siblings = [], line, onOpen, decide, alone 
               : <Folded message={view.message} item={item} answer={permission ? 'Answered' : view.answer} at={view.at} skipped={view.skipped} onUndo={noteFocus} onOpen={onOpen} foldRef={foldRef} />}
           </div>
           {/* Answered: the next one passed up from its message draws the message now. */}
-          {siblings[0] && <PassedUpView item={siblings[0]} siblings={siblings.slice(1)} line={line} onOpen={onOpen} decide={decide} alone={alone} />}
+          {siblings[0] && <PassedUpView item={siblings[0]} siblings={siblings.slice(1)} line={line} onOpen={onOpen} decide={decide} alone={alone} by={by} />}
         </>
       );
     }
     case 'waiting':
       return (
         <div ref={boxRef} className={alone ? 'ib-co-pu ib-qo-group' : 'ib-co-pu ib-message'} data-co-passed-up={item.id} data-co-passed-up-state="waiting" data-author={alone ? undefined : 'agent'} {...marks}>
-          {item.why && item.why !== item.prompt && <p className="ib-co-pu-why" dir="auto">{item.why}</p>}
+          {item.why && item.why !== item.prompt && <Why why={item.why} at={item.at} by={by} />}
           {alone ? (
             <QuestionGroupHead message={view.message} shown={`${agentName(view.message.author)} · ${line ? titleOf(line.row) : 'its thread'}`} onJump={() => onOpen(item.thread_id)} />
           ) : (
