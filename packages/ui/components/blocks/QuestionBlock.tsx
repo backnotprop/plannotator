@@ -358,6 +358,9 @@ export interface QuestionAcceptBehavior {
   onAccepted?: (undo: () => void, accepted: { key: string; answer: QuestionAnswer }) => void;
 }
 
+/** A question card's text field, for another card of questions to look the same (the Inbox's coordinator). */
+export const QUESTION_FIELD = 'block w-full rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring';
+
 /** A field a person types in: a textarea or a text input (not a choice's radio or checkbox). */
 const isTypingField = (el: EventTarget | null): boolean =>
   el instanceof HTMLTextAreaElement || (el instanceof HTMLInputElement && ['text', 'search', ''].includes(el.type));
@@ -1284,7 +1287,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
             className={cx(
               // annotation-exclude: typed text is not document text, so a
               // text-search restore of another annotation never lands in it.
-              'annotation-exclude block min-h-[74px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring disabled:cursor-default',
+              QUESTION_FIELD, 'annotation-exclude min-h-[74px] resize-y disabled:cursor-default',
               skipped && 'opacity-55',
             )}
             aria-labelledby={promptId}
@@ -1584,7 +1587,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
           <div className="relative">
           <textarea
             ref={noteRef}
-            className="annotation-exclude block min-h-[54px] w-full resize-y rounded-[7px] border border-border bg-background px-2.5 py-2 text-[13.5px] leading-normal text-foreground outline-none placeholder:text-muted-foreground/70 focus:border-ring focus:ring-1 focus:ring-ring"
+            className={cx(QUESTION_FIELD, 'annotation-exclude min-h-[54px] resize-y')}
             aria-labelledby={noteLabelId}
             dir="auto"
             placeholder="Context for the agent…"

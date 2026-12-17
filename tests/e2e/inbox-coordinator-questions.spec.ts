@@ -447,7 +447,13 @@ test("4. an agent's permission prompt is counted and a card in the chat at once,
   await prompt(w.far).locator('[data-perm="once"]').click();
   await expect.poll(() => laptop.fake.permissions().length, { timeout: 20_000 }).toBe(1);
   await expect.poll(() => counts(pages, r.chat), { timeout: 20_000 }).toEqual([2, 2, 2]);
-  for (const page of pages) await expect(prompt(page)).toHaveCount(0, { timeout: 15_000 });
+  // Answered, it stays in the chat as the card's own line of what happened, with nothing left to press on it.
+  for (const page of pages) {
+    const answered = pane(page, r.chat).locator('[data-co-passed-up] [data-perm-record="once"]');
+    await expect(answered).toBeVisible({ timeout: 15_000 });
+    await expect(answered).toContainText('bun run build');
+    await expect(pane(page, r.chat).locator('[data-co-passed-up] [data-perm]')).toHaveCount(0);
+  }
   expect(errors).toEqual([]);
   await w.close();
 });
