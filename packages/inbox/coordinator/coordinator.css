@@ -738,6 +738,8 @@ button.ib-co-reason:hover { background: var(--co-step); }
 /* Not on a passed-up card: its head is its thread's own, naming the thread it was asked in (coordinator/passedUpBody.ts),
    on the head's one line; a long name gives way first. */
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply], .ib-co-pu) > .ib-fline > .ib-fl-meta { display: none; }
+.pn-inbox [data-co-chat] .ib-co-pu > .ib-fline { width: calc(100% + 8px); margin-inline-end: 0; }
+.pn-inbox [data-co-chat] .ib-co-pu > .ib-fline > .ib-fl-nm { flex-shrink: 0; }
 .pn-inbox [data-co-chat] .ib-co-pu > .ib-fline > .ib-fl-meta { flex: 0 1 auto; flex-wrap: nowrap; overflow: hidden; }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-nm { flex: 0 1 auto; }
 .pn-inbox [data-co-chat] .ib-message[data-author="agent"]:not([data-co-reply]) > .ib-fline > .ib-fl-tm { flex: 1; justify-content: flex-start; }
