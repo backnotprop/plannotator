@@ -30,6 +30,8 @@
   background: transparent;
   border-radius: 0;
 }
+/* The wall's tiles keep their own face on the chat's background. */
+.ib-review-window .ib-review-row button:not(:hover) { background: color-mix(in oklch, var(--foreground) 4%, var(--card)); }
 .ib-review-window .ib-dm-deck { margin: 0; padding-inline: 0; }
 .ib-review-window .ib-dm-card { box-shadow: none; border-radius: 0; background: transparent; }
 .ib-review-window .ib-dm-main { justify-content: flex-start; max-width: none; padding: 14px 4px 8px; }
