@@ -263,6 +263,8 @@ import { inboxPairedRouteFetch, runInboxCallCommand } from "./inbox-call-command
 import { isInboxTurnedOn } from "@plannotator/shared/inbox/turned-on";
 import { runRoutineCommand } from "./routine-command";
 import { runInboxStepsCommand } from "./inbox-steps-command";
+import { runInboxApprovalsCommand } from "./inbox-approvals-command";
+import { localRouteFetch } from "./inbox-route-fetch";
 import { runInboxCapabilityCommand } from "./inbox-capability-command";
 import { runInboxSwarmCommand } from "./inbox-swarm-command";
 import { runInboxCanvasCommand } from "./inbox-canvas-command";
@@ -601,6 +603,21 @@ const { args: rawArgs, origin: originFlag } = takeOriginFlag(process.argv.slice(
         env: process.env,
         askAiChild: isAskAiChild(process.env),
         ensureRunning: () => ensureInboxRunning(coordinatorDataDir),
+      }),
+    );
+  }
+}
+// `plannotator inbox approvals …`: the record of what the person said yes to (inbox-approvals-command.ts).
+{
+  const args = rawArgs;
+  if (args[0] === "inbox" && args[1] === "approvals") {
+    const approvalsDataDir = getPlannotatorDataDir();
+    process.exit(
+      await runInboxApprovalsCommand(args.slice(2), {
+        cwd: process.env.PLANNOTATOR_CWD || process.cwd(),
+        route: async () => localRouteFetch((await ensureInboxRunning(approvalsDataDir)).port, 60_000),
+        out: (text) => void process.stdout.write(text),
+        err: (text) => void process.stderr.write(text),
       }),
     );
   }

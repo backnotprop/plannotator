@@ -8,6 +8,7 @@
   "exports": {
     ".": "./index.ts",
     "./review": "./review.ts",
+    "./inbox-approvals-check": "./inbox-approvals-check.ts",
     "./annotate": "./annotate.ts",
     "./remote": "./remote.ts",
     "./browser": "./browser.ts",
