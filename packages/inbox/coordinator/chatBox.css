@@ -1,18 +1,19 @@
-/* The field has a row of its own over the controls: room to type from the start (the person, 2026-12-17: "look at the
-   lack of space I have to input"). Three lines, growing with the words. */
+/* Closed, the box is one slim pill: the plus, the field, the mic and Send in a row (the person, 2026-12-17: "the input box
+   should be closed unless I start typing in it"). With words or a file in it, it opens as drawn in "A · Line above": the
+   field takes a row of its own over the controls, and grows with the words. */
 .pn-inbox .ib-rrow.ib-chatbar {
   --chat-size: 34px;
   --chat-gap: 4px;
   display: grid;
   grid-template-columns: auto minmax(0, 1fr) auto auto auto;
   gap: 0 var(--chat-gap);
-  padding: 8px;
+  padding: 9px;
   align-items: center;
 }
 .pn-inbox .ib-rrow.ib-chatbar[data-touch] { --chat-size: 36px; --chat-gap: 8px; }
-.ib-chatbar .ib-rplus { grid-area: 2 / 1; }
+.ib-chatbar .ib-rplus { grid-area: 1 / 1; }
 /* The controls take the room left over, so the row is never wider than the box: the step line gives way first. */
-.ib-chat-tools { grid-area: 2 / 2 / 3 / 4; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
+.ib-chat-tools { grid-area: 1 / 3; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
 /* At its usual 9rem, never wider (more room would spell out the step), and narrower when the row is full. */
 .pn-inbox .ib-chat-tools .ib-st-edge { flex: 0 1 calc(9rem - var(--ib-st-room, 0px)); min-width: 0; justify-content: flex-end; }
 /* Where the line shows "Step n of m", what would wrap out of sight is not laid out, so no blank stands after it. Where
@@ -29,13 +30,26 @@
 .pn-inbox .ib-chat-tools .ib-ack { width: var(--chat-size); justify-content: center; }
 .ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn) { position: relative; }
 .ib-chatbar[data-touch] .ib-chat-tools :is(.ib-ack, .ib-oq-btn)::after { content: ''; position: absolute; inset: -4px; }
-.ib-chatbar .ib-vmic { grid-area: 2 / 4; }
-.ib-chatbar .ib-chat-action { grid-area: 2 / 5; }
-.ib-chatbar .ib-rscroll { grid-area: 1 / 1 / 2 / -1; min-width: 0; margin-block: 5px 8px; }
+.ib-chatbar .ib-vmic { grid-area: 1 / 4; }
+.ib-chatbar .ib-chat-action { grid-area: 1 / 5; }
+.ib-chatbar .ib-rscroll { grid-area: 1 / 2; min-width: 0; }
 .pn-inbox .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) {
-  padding: 0 8px; min-height: 4.5em; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
+  padding: 6px 8px; min-height: 0; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
 }
 .pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { font-size: 16px; }
+/* A long placeholder ends in dots; on a second line it would be cut. */
+.ib-chatbar .ib-rtext:placeholder-shown { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* Open: there are words or a file. The field takes the first row; the plus, the step, the open count, the mic and Send the
+   second, where they were. */
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { grid-area: 1 / 1 / 2 / -1; }
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rplus { grid-area: 2 / 1; }
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-tools { grid-area: 2 / 2 / 3 / 4; }
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-vmic { grid-area: 2 / 4; }
+.ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-action { grid-area: 2 / 5; }
+/* The step and the open count show only with the box open, so a closed box holds neither. One whose list is open stays. */
+.ib-chatbar:not(:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles)) .ib-chat-tools
+  :is(.ib-st-edge:not(:has([aria-expanded="true"])), [data-open-questions]:not([aria-expanded="true"])) { display: none; }
 
 .pn-inbox .ib-pfoot .ib-chatbar :is(.ib-rplus, .ib-vmic) {
   position: relative; inset: auto; width: var(--chat-size); height: var(--chat-size); margin: 0; padding: 0; border-radius: 50%;
@@ -107,6 +121,14 @@
   .ib-chat-context .ib-ranswers-l { max-height: 154px; }
 }
 
+/* A phone's reply box stands 8 px from the sides (phoneComposer.css). This one keeps to the messages' column. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  :root .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot:has(.ib-rbox) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
+}
+@media (max-width: 767px) {
+  :root .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot:has(.ib-rbox) { padding-inline: 14px; }
+}
+
 /* A phone with the keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box
    keeps a little room round its edge. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
@@ -116,7 +138,7 @@
 /* A coordinator's box (the person's pick "A · Line above", 2026-12-15): one calm raised surface. Its face comes from the
    card: `--secondary` is a bright accent in some themes (plannotator, soft-pop). Words, pictures, answers and the plus
    share one left edge, 20 px in. */
-.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: color-mix(in oklab, var(--foreground) 11%, var(--card)); --chat-edge: 20px; border-radius: 24px; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: color-mix(in oklab, var(--foreground) 11%, var(--card)); --chat-edge: 20px; border-radius: 26px; }
 :root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: var(--card); }
 :root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) {
   border: 0; background: var(--chat-face); transition: box-shadow 140ms ease-out;
@@ -126,23 +148,20 @@
 :root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 15%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
 :root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 24%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
 :root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] .ib-rscroll .ib-vnote { background: var(--chat-face); }
-.pn-inbox [data-co-chat] .ib-rrow.ib-chatbar { padding: 10px; }
 /* Every row starts on the box's edge. The first row's words sit the same way down whatever it is. */
 .pn-inbox [data-co-chat] .ib-chat-context { padding: 14px var(--chat-edge) 0; }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] > .ib-rquote { padding-inline: var(--chat-edge); }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] :is(.ib-rnote, .ib-rscroll .ib-vnote) { padding-inline: var(--chat-edge); }
 .pn-inbox [data-co-chat] .ib-rmid.ib-chat-voice { margin-inline: var(--chat-edge); }
-[data-co-chat] .ib-chatbar .ib-rscroll { display: flex; flex-direction: column; margin: -10px -10px 10px; padding-top: 16px; }
+[data-co-chat] .ib-chatbar .ib-rscroll { display: flex; flex-direction: column; }
 [data-co-chat] .ib-chatbar .ib-rscroll > * { flex: none; }
-/* With rows over it the field's own top room is theirs: one even step between a row and the words. */
-[data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll { padding-top: 12px; }
+/* Open, the words stand on the box's edge, under its own top room. */
+[data-co-chat] .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { margin: -9px -9px 9px; padding-top: 16px; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding: 0 var(--chat-edge); }
+/* With rows over it that room is theirs: one even step between a row and the words. */
+[data-co-chat] .ib-chat-context ~ .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { padding-top: 12px; }
 [data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll > .ib-rfiles { padding-top: 0; }
-.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: var(--chat-edge); }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rtext::placeholder { color: color-mix(in oklab, var(--foreground) 62%, var(--card)); }
-/* With a picture or file in the box the field is as tall as its words, as drawn: the box already has its room. An answer
-   waiting with it keeps the three lines. */
-.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:has(.ib-rfiles):not(:has(.ib-ranswers)) .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 0; }
-
 /* Pictures stand whole, in their own shape, over the words. Their name is for a screen reader. */
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll > .ib-rfiles { order: -1; padding: 4px var(--chat-edge) 14px; }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-files { gap: 12px; align-items: flex-start; }
@@ -162,7 +181,7 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-edge: 18px; }
   .pn-inbox [data-co-chat] .ib-chat-context { padding-top: 6px; row-gap: 0; }
-  [data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll { padding-top: 10px; }
+  [data-co-chat] .ib-chat-context ~ .ib-chatbar:has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-rscroll { padding-top: 10px; }
   /* The + glyph on the same edge as the words. */
   .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rplus { margin-left: -4px; }
   /* The keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box keeps its
