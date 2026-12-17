@@ -14409,3 +14409,11 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .pn-inbox .ib-later-act:hover { background: var(--muted); }
 .pn-inbox .ib-later-act:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-later-act:disabled { opacity: 0.5; cursor: default; }
+/* Send later's New message: its row's line (where a preview stands) and its page (compose/LaterRow.tsx, LaterThread.tsx). */
+.pn-inbox .ib-later-pv { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
+.pn-inbox .ib-later-pv > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pn-inbox .ib-later-pv > .ib-ic { flex: none; }
+.pn-inbox .ib-later-page { padding: 18px 22px; }
+.pn-inbox .ib-later-page .ib-later-words { max-width: 60ch; }
+.ib-later-files { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 8px 6px; }
+.ib-later-files img { height: 72px; max-width: 160px; object-fit: cover; border-radius: 8px; }

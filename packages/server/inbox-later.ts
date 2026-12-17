@@ -16,6 +16,7 @@ import { join } from "node:path";
 import { randomUUID } from "node:crypto";
 import { INBOX_LATER_LATE_MS, inboxLaterRefusal, inboxLaterRow, type InboxLater, type InboxLaterRow } from "@plannotator/core/inbox-later";
 import { INBOX_SNOOZE_TIMER_MAX_MS } from "@plannotator/core/inbox-snooze";
+import type { InboxDraft } from "@plannotator/core/inbox-types";
 
 export const INBOX_LATER_FILE = "later.jsonl";
 const CHECK_MS = 30_000;
@@ -34,7 +35,7 @@ export interface InboxLaterDeps {
   threadState: (threadId: string) => InboxLaterThreadState;
   threadOf: (messageId: string) => string | null;
   /** Cancel and Edit with `put_back`: its words and files go back to the box as a draft (inbox-later-putback.ts). */
-  putBack?: (record: InboxLater) => void;
+  putBack?: (record: InboxLater) => InboxDraft | void;
   /** Something changed: every window's stream says `event: later`. */
   changed?: () => void;
   log?: (line: string) => void;
@@ -177,6 +178,8 @@ export function createInboxLater(deps: InboxLaterDeps) {
         .map(inboxLaterRow);
     },
     get: (id: string) => inboxLaterRow(found(id)),
+    /** Every record not cancelled, as kept (the list's New message rows, inbox-later-rows.ts). */
+    records: (): InboxLater[] => [...records.values()],
     /** Uploads a waiting one keeps: the pending-upload sweep leaves them. */
     uploads(): string[] {
       const ids: string[] = [];
@@ -220,17 +223,17 @@ export function createInboxLater(deps: InboxLaterDeps) {
      * `edit` (`request` and/or `send_at`), `send_now`, `retry` (a failed one, now; into an archived thread too), `ok`
      * (the person's OK on a command's words), `cancel` (answers the words and files, to go back in the box as a draft).
      */
-    async act(id: string, input: Record<string, unknown>, by: InboxLater["by"]): Promise<{ later: InboxLaterRow | null; cancelled?: InboxLaterRow }> {
+    async act(id: string, input: Record<string, unknown>, by: InboxLater["by"]): Promise<{ later: InboxLaterRow | null; cancelled?: InboxLaterRow; draft?: InboxDraft }> {
       const record = found(id);
       const op = input.op;
       if (op === "cancel") {
         stillWaiting(record);
-        if (input.put_back === true) deps.putBack?.(record);
+        const draft = input.put_back === true ? (deps.putBack?.(record) ?? undefined) : undefined;
         append({ id, deleted: true, at: iso() });
         records.delete(id);
         deps.changed?.();
         arm();
-        return { later: null, cancelled: inboxLaterRow(record) };
+        return { later: null, cancelled: inboxLaterRow(record), ...(draft ? { draft } : {}) };
       }
       if (op === "ok") {
         if (by.kind !== "person") throw new LaterError("person_only", "Only the person can OK a message in their name, in the Inbox.", 403);

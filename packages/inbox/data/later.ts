@@ -7,6 +7,7 @@
  */
 import { useEffect, useSyncExternalStore } from 'react';
 import type { InboxLaterRow } from '@plannotator/core/inbox-later';
+import type { InboxDraft } from '@plannotator/core/inbox-types';
 import { get, post } from '../api';
 import { InboxApiError } from '../apiError';
 import { inboxUrl, linkedMachineFacts, machineOf } from '../inboxUrl';
@@ -46,6 +47,7 @@ export async function laterRefresh(threadId?: string | null): Promise<void> {
 /** An `event: later` frame (eventFrames.ts): this Inbox's list changed. */
 export function onLaterFrame(): void {
   void laterRefresh(null);
+  for (const id of one.keys()) void laterRecordRead(id);
   for (const key of rows.keys()) if (key) void laterRefresh(key);
 }
 
@@ -104,7 +106,11 @@ export const isScheduledKey = (key: string) => scheduledKeys.has(key);
 export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?: string; threadId?: string; machine?: string | null }, request: Record<string, unknown>, sendAt: string): Promise<InboxLaterRow> {
   if (typeof request.idempotency_key === 'string') scheduledKeys.add(request.idempotency_key);
   const machine = target.machine ?? (target.threadId ? machineOf(target.threadId) : target.messageId ? machineOf(target.messageId) : null);
-  const { later } = await post<{ later: InboxLaterRow }>(inboxUrl('/later', undefined, machine), { kind, ...(target.messageId ? { message_id: target.messageId } : {}), request, send_at: sendAt });
+  const { later } = await post<{ later: InboxLaterRow }>(inboxUrl('/later', undefined, machine), { kind, ...(target.messageId ? { message_id: target.messageId } : {}), request, send_at: sendAt }).catch((cause: unknown) => {
+    // An older Inbox on that computer has no Send later: nothing was scheduled, and the box says what to do.
+    if (machine && cause instanceof InboxApiError && cause.status === 404 && cause.code !== 'message_not_found') throw new Error(`Update ${linkedMachineFacts(machine)?.name ?? 'that computer'} to send later there`);
+    throw cause;
+  });
   laterDisarm(kind === 'new' ? 'compose' : (target.threadId ?? later.thread_id ?? ''));
   await laterRefresh(target.threadId && machineOf(target.threadId) ? target.threadId : null);
   return later;
@@ -113,10 +119,36 @@ export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?:
 export type LaterOp = 'send_now' | 'retry' | 'ok' | 'cancel';
 
 /** Send now, Try again, OK, Cancel (its words and files back in the box), or Edit: Cancel, and the time back on Send. */
-export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promise<void> {
-  const threadId = row.thread_id ?? null;
+export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promise<{ draft?: InboxDraft }> {
+  // A New message's row is known by its own id (the list named its computer): it acts on that computer.
+  const threadId = row.thread_id ?? (row.kind === 'new' ? row.id : null);
   const body = op === 'edit' || op === 'cancel' ? { op: 'cancel', put_back: true } : { op };
-  await post(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
+  const answer = await post<{ draft?: InboxDraft }>(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
   if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
+  if (row.kind === 'new') void laterRecordRead(row.id);
   await laterRefresh(threadId && machineOf(threadId) ? threadId : null);
+  return answer;
+}
+
+/** One scheduled message by id, read on the computer that keeps it: `gone` once sent's record left or it was cancelled. */
+const one = new Map<string, InboxLaterRow | 'gone'>();
+async function laterRecordRead(id: string): Promise<void> {
+  try {
+    one.set(id, (await get<{ later: InboxLaterRow }>(urlFor(id, `/${encodeURIComponent(id)}`))).later);
+  } catch (cause) {
+    if (cause instanceof InboxApiError && cause.status === 404) one.set(id, 'gone');
+    else return;
+  }
+  changed();
+}
+
+/** A scheduled New message's page (compose/LaterThread.tsx): its record, read again now and then and on every `later` frame. */
+export function useLaterRecord(id: string): InboxLaterRow | 'gone' | null {
+  useLaterVersion();
+  useEffect(() => {
+    void laterRecordRead(id);
+    const timer = setInterval(() => void laterRecordRead(id), 4_000);
+    return () => clearInterval(timer);
+  }, [id]);
+  return one.get(id) ?? null;
 }

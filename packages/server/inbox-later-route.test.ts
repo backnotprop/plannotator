@@ -68,3 +68,49 @@ test("a scheduled reply: unseen by the agent until its time, then sent once as t
   expect(server.store.thread(threadId)!.messages.filter((m) => m.body === words)).toHaveLength(1);
   expect(server.store.thread(threadId)!.messages.some((m) => m.body === "Sneaky")).toBe(false);
 });
+
+test("a scheduled New message: a row of the window's list only, never an agent's, kept through a restart, sent once; Cancel gives back a draft", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-later-new-")));
+  roots.push(root);
+  const folder = join(root, "harbor");
+  mkdirSync(folder, { recursive: true });
+  const dataDir = join(root, "data");
+  let server = await startInboxServer({ dataDir, phones: false });
+  servers.push(server);
+  const client = new Client({ name: "inbox-later-new-test", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${server.port}/mcp`)));
+  clients.push(client);
+  await client.callTool({ name: "send_message", arguments: { project_path: folder, agent_session: "ses_fern", agent_host: "claude-code", body: "Ready when you are." } });
+  const base = () => `http://127.0.0.1:${server.port}`;
+  const post = (path: string, body: Record<string, unknown>) =>
+    fetch(`${base()}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base() }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+  const listed = async () => ((await (await fetch(`${base()}/api/inbox/threads`, { headers: { "Sec-Fetch-Site": "same-origin" } })).json()) as { sections: { threads: { thread_id: string; later?: unknown }[] }[] }).sections.flatMap((s) => s.threads);
+  const words = "Add a retry budget to the webhook worker.";
+  const schedule = async (body: string, ms: number) =>
+    ((await (await post("/api/inbox/later", { kind: "new", send_at: new Date(Date.now() + ms).toISOString(), request: { to: { host: "claude-code", session: "ses_fern" }, body } })).json()) as { later: { id: string } }).later.id;
+  const id = await schedule(words, 4000);
+
+  // The window's list has its row; the agent's own list and search never see the words.
+  expect((await listed()).find((row) => row.thread_id === id)?.later).toBeTruthy();
+  const agentSees = JSON.stringify(await client.callTool({ name: "read_thread", arguments: { project_path: folder, agent_session: "ses_fern" } }));
+  expect(agentSees).toContain("Ready when you are");
+  expect(agentSees).not.toContain("retry budget");
+  expect(server.store.listRows().some((row) => row.thread_id === id)).toBe(false);
+
+  // A restart while it waits: still waiting, then sent once at its time.
+  server.stop();
+  server = await startInboxServer({ dataDir, phones: false });
+  servers.push(server);
+  expect((await listed()).some((row) => row.thread_id === id)).toBe(true);
+  await Bun.sleep(6000);
+  const record = ((await (await fetch(`${base()}/api/inbox/later/${id}`)).json()) as { later: { state: string; sent?: { thread_id: string } } }).later;
+  expect(record.state).toBe("sent");
+  expect(server.store.thread(record.sent!.thread_id)!.messages.filter((m) => m.body.includes("retry budget"))).toHaveLength(1);
+  expect((await listed()).some((row) => row.thread_id === id)).toBe(false);
+
+  // Cancel: the row goes and its words come back as a New message draft.
+  const other = await schedule("Drop the old bulk retry endpoint.", 86_400_000);
+  const cancelled = (await (await post(`/api/inbox/later/${other}`, { op: "cancel", put_back: true })).json()) as { draft?: { body: string; to: { session: string } | null } };
+  expect(cancelled.draft).toMatchObject({ body: "Drop the old bulk retry endpoint.", to: { session: "ses_fern" } });
+  expect((await listed()).some((row) => row.thread_id === other)).toBe(false);
+});

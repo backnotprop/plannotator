@@ -8,6 +8,7 @@ import { useState } from 'react';
 import { inboxLaterLine, type InboxLaterRow } from '@plannotator/core/inbox-later';
 import { laterAct, useLaterRows, type LaterOp } from '../data/later';
 import { Icon } from '../icons';
+import { openComposer } from './openComposer';
 
 const DAY_MS = 86_400_000;
 
@@ -19,7 +20,11 @@ export function LaterLine({ row }: { row: InboxLaterRow }) {
     setBusy(true);
     setError(null);
     laterAct(row, op).then(
-      () => setBusy(false),
+      (answer) => {
+        setBusy(false);
+        // A New message's Edit: New message again, with its words, files, agent, project and the time on Send.
+        if (op === 'edit' && row.kind === 'new' && answer.draft) openComposer({ body: answer.draft.body, draft: { ...answer.draft, status: answer.draft.to ? 'live' : 'none' } });
+      },
       (cause: unknown) => {
         setBusy(false);
         setError(cause instanceof Error && cause.message ? cause.message : 'That did not work. Try again.');

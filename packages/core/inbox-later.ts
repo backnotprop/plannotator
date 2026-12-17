@@ -50,6 +50,9 @@ export interface InboxLaterRow extends Omit<InboxLater, "request"> {
   thread_name?: string;
 }
 
+/** A scheduled message's id (`ltr_…`): a New message's row in the list stands under it until its time. */
+export const isInboxLaterId = (id: string | null | undefined): id is string => !!id && /^ltr_[a-z0-9]+$/.test(id);
+
 export function inboxLaterWords(request: Record<string, unknown>): string {
   return typeof request.words === "string" ? request.words : typeof request.body === "string" ? request.body : "";
 }

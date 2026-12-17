@@ -429,6 +429,7 @@ import { mergeCoordinators } from "./inbox-coordinators-far";
 import { createInboxTakeBack } from "./inbox-take-back";
 import { createInboxLater } from "./inbox-later";
 import { laterPutBack } from "./inbox-later-putback";
+import { inboxLaterListRows } from "./inbox-later-rows";
 import { createInboxResumeSaved } from "./inbox-resume-saved";
 import { createInboxAsk } from "./inbox-ask";
 import type { InboxAskTimes } from "./inbox-ask-live";
@@ -2879,9 +2880,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const tagged = withFarTags(grid ? row : gridRowStripped(row));
       return withActed(inboxRowAsOf(coordinatorRows ? tagged : withoutStepsWaiting(tagged), now));
     };
+    // Send later's waiting New messages (inbox-later-rows.ts): rows of the person's list, never of a coordinator's wake.
+    const laterRows = agentsRead === "every" ? [] : laterListRows();
     const rows: InboxListRow[] = merged
-      ? [...own.map((row) => ({ ...row, machine: machines.selfId })), ...machines.rows().filter((row) => !store.message(row.thread_id)).map(linkedRow)]
-      : own;
+      ? [...[...own, ...laterRows].map((row) => ({ ...row, machine: machines.selfId })), ...machines.rows().filter((row) => !store.message(row.thread_id)).map(linkedRow)]
+      : [...own, ...laterRows];
     // Rows carry the head of a combined project; an id from before the combine (a phone, an API client) means that head.
     const shownProject = projectFilter ? store.canonicalProjectId(projectFilter) : null;
     const scoped = shownProject ? rows.filter((row) => row.project.id === shownProject) : rows;
@@ -8612,12 +8615,20 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       return !thread ? "gone" : thread.resolved_at ? "archived" : "open";
     },
     threadOf: (messageId) => store.message(messageId)?.thread_id ?? null,
-    putBack: (record) => laterPutBack(store, record),
+    putBack: (record) => laterPutBack(store, record, undefined, (id) => store.project(id)),
     changed: () => {
       for (const listener of laterListeners) listener();
     },
     log: (line) => process.stderr.write(`${line}\n`),
   });
+  const laterListRows = () =>
+    inboxLaterListRows(later.records(), {
+      project: (id) => {
+        const project = store.project(store.canonicalProjectId(id));
+        return project ? { id: project.id, name: project.display_name ?? project.name } : null;
+      },
+      projectOfSession: (session) => store.listRows({ session })[0]?.project ?? null,
+    });
   const takeBack = createInboxTakeBack({ store, first: (message) => standIns.beforeTakeBack(message), serverSession, readBody: (req) => readBody(req), json });
   // The saved line's Resume: a reply saved for an ended session brings that same session back (inbox-resume-saved.ts).
   const resumeSaved = createInboxResumeSaved({ store, launch, live, resolveProject, serverSession, readBody: (req) => readBody(req), json });

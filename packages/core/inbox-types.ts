@@ -3155,6 +3155,21 @@ export interface InboxListRow extends InboxThreadSummary {
    * `questions.holds_up`). The window's list only: agents' rows never carry it.
    */
   waits?: InboxRowWait[];
+  /**
+   * Send later (core inbox-later.ts): a New message the person scheduled, listed as a row until its time. `thread_id`
+   * is the record's `ltr_` id and no thread exists yet; the row's line is `inboxLaterLine` read in the reader's zone.
+   * Only on the list model the window, the phone and a linked computer's window read. Absent on every real thread.
+   */
+  later?: InboxListRowLater;
+}
+
+/** `InboxListRow.later`: the scheduled New message the row stands for. */
+export interface InboxListRowLater {
+  id: string;
+  send_at: string;
+  state: "waiting" | "sending" | "failed";
+  failed?: { reason: string; code: string; at: string };
+  needs_ok?: true;
 }
 
 /** One question behind a row's badge (`InboxListRow.waits`). */

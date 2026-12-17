@@ -34,13 +34,23 @@ import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/c
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
 import { projectPlusOn } from '../compose/model';
+import { LaterThread } from '../compose/LaterThread';
+import { isInboxLaterId } from '@plannotator/core/inbox-later';
 export type { ThreadSlotProps } from './slotHost';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
  * and its place on screen are its own, keyed by `paneId`; what it reads from the window it reads by thread id.
  */
-export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, held: given, host }: ThreadSlotProps) {
+export function ThreadSlot(props: ThreadSlotProps) {
+  // A scheduled New message (Send later): its own quiet page until its time, then the thread it became.
+  if (!isInboxLaterId(props.threadId)) return <ThreadSlotOf {...props} />;
+  const { host } = props;
+  const onClose = host.fromCard ? host.backToCard : () => host.close({ ...host.route, thread: null, file: null });
+  return <LaterThread id={props.threadId} phone={host.phone} backLabel={host.listTitle} onClose={onClose} onSent={(thread) => host.go({ ...host.route, thread, file: null })} />;
+}
+
+function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: given, host }: ThreadSlotProps) {
   const { route, routeRef, phone, stack, full, fromCard, fileOpen, settings, machines, go, leave, close, listTitle } = host;
   // A pane that stops being the active one reads its thread itself and keeps showing what it showed.
   const shown = useRef<string | null>(null);
