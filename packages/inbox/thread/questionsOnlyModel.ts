@@ -13,7 +13,6 @@ import type { ReactNode } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { readInboxQuestionKind } from '@plannotator/core/inbox-types';
 import type { OpenActionItem, OpenQuestion } from '../openQuestions';
-import type { DraftAnswer } from '../components/ReplyAnswers';
 import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
 import { hasPlanBlock } from '@plannotator/ui/components/plan-card/planModel';
 
@@ -44,11 +43,6 @@ export interface QuestionsExtra {
   drawn: number;
   done: number;
   draw: (part: 'open' | 'done') => ReactNode;
-  /** The person's picks on them, not sent yet: the reply box lists them and the thread's Send delivers them. */
-  picks: readonly DraftAnswer[];
-  sending: boolean;
-  /** Sends them, each to the agent that asked; `left`: how many did not go (those stay picked), `held`: how many wait for a linked computer. */
-  send: () => Promise<{ left: number; held: number }>;
   /** Brings one's card into view; false when it is none of these. */
   jump: (id: string) => boolean;
 }

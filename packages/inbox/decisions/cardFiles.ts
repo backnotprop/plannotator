@@ -32,7 +32,7 @@ export interface DecisionCardPlace {
 }
 
 /** The srcs the question draws in place: its `Shows:` lines, its picture choices, its `Prototype:` pages. */
-function drawnInPlace(question: InboxDecision['question']): string[] {
+export function drawnInPlace(question: InboxDecision['question']): string[] {
   return [
     question.shows?.src,
     // Every thing to look at: the card lists them, so they are not counted again.

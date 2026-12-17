@@ -1,10 +1,11 @@
 /**
  * The person's answers to passed-up questions in a coordinator's chat, over a real store: a pick is saved as it is made
- * (a reload never loses it), the chat's own Send delivers every one to the agent that asked, and the count of what
- * waits is right after a reload and after an answer given somewhere else.
+ * (a reload never loses it), its card's Send delivers it to the agent that asked and nothing else does, it counts as
+ * open until then, and the count is right after a reload and after an answer given somewhere else.
  *
  * The bug this guards (the person, 2026-12-14: "My answers were lost"): nine picks lived only on their cards, the chat's
- * Send left them behind without a word, and the next reload wiped them.
+ * Send left them behind without a word, and the next reload wiped them. The chat's Send then took them along, so one
+ * answer had two Sends, and words half written to the coordinator went out with it (2026-12-16).
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
@@ -164,74 +165,83 @@ async function world(workers: number, options: { readMs?: (index: number) => num
     count: () => document.querySelector('[data-questions-only-switch]')?.getAttribute('aria-label') ?? null,
     /** The foot's Send, there only while something waits for it. */
     send: () => document.querySelector<HTMLButtonElement>('.ib-pfoot [data-chat-action="send"] [data-reply-send]')!,
+    /** A passed-up card's own Send. */
+    cardSend: (i: number, n = 0) => document.querySelector<HTMLButtonElement>(`[data-co-passed-up="${asked[i]!.id}/${store.questionsOf(asked[i]!.id)[n]!.key}"] [data-co-passed-up-send]`),
+    press: async (i: number, n = 0) => {
+      const button = () => document.querySelector<HTMLButtonElement>(`[data-co-passed-up="${asked[i]!.id}/${store.questionsOf(asked[i]!.id)[n]!.key}"] [data-co-passed-up-send]`);
+      await until(() => button()?.disabled === false);
+      await act(async () => button()!.click());
+    },
     state: (i: number, n = 0) => store.questionsOf(asked[i]!.id)[n]!,
   };
 }
 
-test.skipIf(!hasDom)("the chat's Send delivers the picks on passed-up questions, each to the agent that asked, with the chat's own answer", async () => {
+test.skipIf(!hasDom)("each passed-up answer goes with its own card's Send, and the chat's Send takes only the chat's own", async () => {
   const w = await world(2);
   await w.open();
   await w.pick(0, 0);
-  expect(w.send()?.textContent).toBe('Send answer');
   await w.pick(1, 1);
+  await until(() => w.state(0).state === 'picked' && w.state(1).state === 'picked');
+  // Nothing of the chat's own is picked or written: its Send has nothing to take, and lists neither.
+  expect(w.send()).toBeNull();
   const own = document.querySelector<HTMLInputElement>(`article[data-message-article="${w.chat.id}"] fieldset input[data-question-control]`)!;
   await act(async () => own.click());
-  await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'picked' && w.state(0).state === 'picked' && w.state(1).state === 'picked');
-  expect(w.send()?.disabled).toBe(false);
-  await until(() => w.send()?.textContent === 'Send 3 answers');
-  expect(w.send().getAttribute('aria-label')).toBe(w.send().textContent);
+  await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'picked' && w.send()?.disabled === false);
+  expect(w.send().getAttribute('aria-label')).toBe('Send answer');
   await act(async () => w.send().click());
-  await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'sent' && w.state(0).state === 'sent' && w.state(1).state === 'sent');
+  await until(() => w.store.questionsOf(w.chat.id)[0]!.state === 'sent');
+  await settle(60);
+  expect(w.replies.map((r) => r.messageId)).toEqual([w.chat.id]);
+  expect([w.state(0).state, w.state(1).state]).toEqual(['picked', 'picked']);
+  await until(() => w.count() === 'Only questions, 2 open');
+  expect(w.count()).toBe('Only questions, 2 open');
 
+  await w.press(0);
+  await until(() => w.state(0).state === 'sent' && w.count() === 'Only questions, 1 open');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
+  expect(w.state(1).state).toBe('picked');
+  await w.press(1);
+  await until(() => w.state(1).state === 'sent' && w.count() === null);
   expect(w.state(1)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
-  expect(w.store.questionsOf(w.chat.id)[0]).toMatchObject({ state: 'sent' });
-  expect(w.replies.map((r) => r.messageId).sort()).toEqual([w.asked[0]!.id, w.asked[1]!.id, w.chat.id].sort());
-  await until(() => w.count() === null);
+  expect(w.replies.map((r) => r.messageId)).toEqual([w.chat.id, w.asked[0]!.id, w.asked[1]!.id]);
   expect(w.count()).toBeNull();
 });
 
-test.skipIf(!hasDom)('a pick on a passed-up question outlives a reload, and the Send then delivers it once', async () => {
+test.skipIf(!hasDom)('a pick on a passed-up question outlives a reload, open until its Send delivers it once', async () => {
   const w = await world(1, { chatAsks: false });
   await w.open();
   await w.pick(0, 1);
   await until(() => w.state(0).state === 'picked');
-  // Picked, as the chat's own question: out of the count, beside the Send until it goes.
-  await until(() => w.count() === null);
-  expect(w.count()).toBeNull();
+  await settle(60);
+  expect(w.count()).toBe('Only questions, 1 open');
   await w.open();
-  await until(() => w.choice(0, 1));
-  expect(w.count()).toBeNull();
+  await until(() => w.choice(0, 1) && w.count());
+  expect(w.count()).toBe('Only questions, 1 open');
   expect(w.choice(0, 1)!.checked).toBe(true);
   expect(w.replies).toEqual([]);
-  await until(() => w.send()?.disabled === false);
-  await act(async () => w.send().click());
+  await w.press(0);
   await until(() => w.state(0).state === 'sent');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
   expect(w.replies).toHaveLength(1);
 });
 
-test.skipIf(!hasDom)('an answer that did not go is said at the Send, stays picked, and goes on the next Send; the others went', async () => {
-  const w = await world(2, { chatAsks: false });
+test.skipIf(!hasDom)('an answer that did not go is said on its card, stays picked, and goes on the next Send', async () => {
+  const w = await world(1, { chatAsks: false });
   await w.open();
   await w.pick(0, 0);
-  await w.pick(1, 0);
-  await until(() => w.state(0).state === 'picked' && w.state(1).state === 'picked');
-  expect(w.send()?.textContent).toBe('Send 2 answers');
-  w.refuse.add(w.asked[1]!.id);
-  await until(() => w.send()?.disabled === false);
-  await act(async () => w.send().click());
-  await until(() => document.querySelector('[role="alert"]') && w.state(0).state === 'sent');
-  expect(w.state(0).state).toBe('sent');
-  expect(w.state(1).state).toBe('picked');
-  expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')?.textContent).toContain('1 answer wasn’t sent');
-  expect(w.send()?.getAttribute('aria-label')).toBe('Send answer');
+  await until(() => w.state(0).state === 'picked');
+  w.refuse.add(w.asked[0]!.id);
+  await w.press(0);
+  await until(() => w.card(0)?.querySelector('.ib-co-pu-to')?.textContent?.includes('Couldn’t send'));
+  expect(w.card(0)!.querySelector('.ib-co-pu-to')!.textContent).toBe('Couldn’t send. Try again.');
+  expect(w.state(0).state).toBe('picked');
   w.refuse.clear();
-  await until(() => w.send()?.disabled === false);
-  await act(async () => w.send().click());
-  await until(() => w.state(1).state === 'sent');
-  expect(w.state(1).state).toBe('sent');
-  expect(w.replies.filter((r) => r.messageId === w.asked[0]!.id)).toHaveLength(1);
+  await w.press(0);
+  await until(() => w.state(0).state === 'sent');
+  expect(w.state(0).state).toBe('sent');
+  // Pressed twice, one answer: both presses carry the same key, so it lands once.
+  expect(w.replies).toHaveLength(2);
+  expect(w.replies[1]!.body.idempotency_key).toBe(w.replies[0]!.body.idempotency_key);
 });
 
 test.skipIf(!hasDom)('the count is right after a reload when the worker threads load one after another, their cards folded away in a long chat', async () => {
@@ -293,7 +303,7 @@ test.skipIf(!hasDom)('a confirmed answer removes the card Send even while the wo
   slow = true;
   const { key, revision } = w.state(0);
   w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key, revision }] });
-  await until(() => !w.send());
+  await until(() => !w.card(0));
   expect(w.card(0)).toBeNull();
   expect(document.querySelector('[data-co-passed-up-fold] b')?.textContent).toBe('Yes');
 });
@@ -351,7 +361,7 @@ test.skipIf(!hasDom)('Skip takes a passed-up question out of the count and wakes
   expect(w.card(0)).toBeNull();
 });
 
-test.skipIf(!hasDom)("Send on a card just skipped tells its agent; the chat's own Send never carries a skip by itself", async () => {
+test.skipIf(!hasDom)("Send on a card just skipped tells its agent", async () => {
   const w = await world(1, { chatAsks: false });
   await w.open();
   await until(() => w.card(0));
@@ -381,8 +391,8 @@ test.skipIf(!hasDom)('Unskip opens the question again, pressed after the Skip sa
   await until(() => w.state(0).state === 'open' && w.count() === 'Only questions, 1 open');
   expect(w.state(0)).toMatchObject({ state: 'open', answer: null });
   await w.pick(0, 1);
-  await until(() => w.state(0).state === 'picked' && w.send()?.disabled === false);
-  await act(async () => w.send().click());
+  await until(() => w.state(0).state === 'picked');
+  await w.press(0);
   await until(() => w.state(0).state === 'sent');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['No'] } });
 });
@@ -427,8 +437,7 @@ async function away() {
       else w.store.savePicks(messageId, body.questions as never, { unsentOnly: true });
     },
     press: async () => {
-      await until(() => w.send()?.disabled === false);
-      await act(async () => w.send().click());
+      await w.press(0);
       await settle(60);
     },
   };
@@ -442,7 +451,6 @@ test.skipIf(!hasDom)('a pick held for a linked machine that was away goes with t
   await until(() => w.state(0).state === 'picked');
   await press();
   expect(w.replies).toHaveLength(1);
-  expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')?.textContent ?? '').not.toContain('sent');
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
 });
 
@@ -450,10 +458,9 @@ test.skipIf(!hasDom)('a Send while the linked machine is away waits behind the p
   const { w, foot, frame, apply, press } = await away();
   await press();
   expect(w.held.bodies).toHaveLength(2);
-  // Sent, waiting for that machine: no error, nothing left for the Send, and the card says so.
-  expect(document.querySelector('.ib-pfoot [role="alert"], .ib-error')).toBeNull();
+  // Sent, waiting for that machine: nothing left for the Send, and the card says so.
   await frame('ob_2', `messages/${w.asked[0]!.id}/reply`, 'queued');
-  expect(w.send()).toBeNull();
+  expect(w.cardSend(0)!.disabled).toBe(true);
   expect(foot()).toContain('Sending to');
   w.held.on = false;
   apply(0);
@@ -468,7 +475,7 @@ test.skipIf(!hasDom)('a held Send the linked machine refused comes back as a pic
   apply(0);
   await frame('ob_1', `messages/${w.asked[0]!.id}/picks`, 'delivered');
   await frame('ob_2', `messages/${w.asked[0]!.id}/reply`, 'refused', { notice: { kind: 'refused' }, answer: { error: 'No room left' } });
-  await until(() => w.send()?.disabled === false);
+  await until(() => w.cardSend(0)?.disabled === false);
   expect(foot()).toContain('Not delivered: No room left');
   await press();
   // A new key: the outbox answers the refused one again for the old one.
@@ -477,7 +484,7 @@ test.skipIf(!hasDom)('a held Send the linked machine refused comes back as a pic
   expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
 });
 
-test.skipIf(!hasDom)('two answers to one message, one of them sent elsewhere meanwhile: the other still goes', async () => {
+test.skipIf(!hasDom)('two answers to one message, one of them sent elsewhere meanwhile: the other still goes, the first stays as it was sent', async () => {
   const w = await world(1, { chatAsks: false, two: true });
   await w.open();
   await w.pick(0, 0);
@@ -487,16 +494,17 @@ test.skipIf(!hasDom)('two answers to one message, one of them sent elsewhere mea
   const first = w.state(0);
   // Sent from another device a moment before this Send: this window has not heard.
   w.before.reply = () => w.store.sendReply(w.asked[0]!.id, { idempotency_key: 'elsewhere', words: '', questions: [{ key: first.key, revision: first.revision }] });
-  await until(() => w.send()?.disabled === false);
-  await act(async () => w.send().click());
+  await w.press(0);
+  await w.press(0, 1);
   await until(() => w.state(0, 1).state === 'sent');
   expect(w.state(0, 1)).toMatchObject({ state: 'sent', answer: { selected: ['Red'] } });
+  expect(w.state(0)).toMatchObject({ state: 'sent', answer: { selected: ['Yes'] } });
 });
 
-test.skipIf(!hasDom)('a pick or a Send held for a linked machine that is away leaves the count at the press', async () => {
+test.skipIf(!hasDom)('on a linked machine that is away a pick stays in the count and its Send takes it out at the press', async () => {
   const { w, press } = await away();
-  await until(() => w.count() === null);
-  expect(w.count()).toBeNull();
+  await settle(30);
+  expect(w.count()).toBe('Only questions, 1 open');
   await press();
   await until(() => w.held.bodies.some((b) => b.kind === 'reply'));
   await settle(30);
