@@ -30,7 +30,9 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   // An agent the Inbox did not start (opened by hand in a terminal, in T3 Code): the same line, with no Stop.
   const outside = useOutsideRun(inFoot && !hidden && !launched, threadId, machine, feed);
   const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true })?.subagents;
-  const gaps = useMemo(() => all?.length ? handoffs(feed, all) : null, [feed, all]);
+  // Only a coordinator's chat marks where they started; an ordinary thread's conversation says nothing of them (the
+  // person, 2026-12-17: "I'm not certain we need to pollute the thread"): they are in the checklist's panel.
+  const gaps = useMemo(() => coordinator && all?.length ? handoffs(feed, all) : null, [coordinator, feed, all]);
   const workers = inFoot && all?.length ? all : null;
   const running = workers?.filter(isWorking);
   const live = running?.length ? { thread: threadId, since: Math.min(...running.map(one => one.started_at)) } : undefined;

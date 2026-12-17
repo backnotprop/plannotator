@@ -95,7 +95,8 @@ interface Props {
   line?: React.ReactNode;
 }
 
-/** The list of a thread's subagents. `inside`: within another panel (the checklist's), which has its own close; `first` opens with that one's steps. */
+/** The list of a thread's subagents. `inside`: within another panel (the checklist's), which has its own close, and a
+ * group's heading only when there are two; `first` opens with that one's steps. */
 export function Workers({ threadId, machine, all, marker, onJump, inside = false, first = null }: Props & { inside?: boolean; first?: string | null }) {
   const [open, setOpen] = useState<string | null>(first);
   const [query, setQuery] = useState('');
@@ -123,7 +124,7 @@ export function Workers({ threadId, machine, all, marker, onJump, inside = false
             const rows = found.filter(line => line.place.group === group);
             if (!rows.length) return null;
             return <section key={group} className="ib-co-group" data-co-group-of={group}>
-              <h3 className="ib-co-gh">{GROUP_WORDS[group]} <span className="ib-co-n">{rows.length}</span></h3>
+              {!(inside && rows.length === found.length) && <h3 className="ib-co-gh">{GROUP_WORDS[group]} <span className="ib-co-n">{rows.length}</span></h3>}
               <ul><VisibleRows items={rows} idOf={idOf} kindOf={kindOf} keep={[open]}>
                 {(line, place) => <SubagentRow line={line} held={line.id === open ? held : null} place={place} onPeek={setOpen} onJump={onJump} />}
               </VisibleRows></ul>

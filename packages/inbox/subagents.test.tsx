@@ -98,7 +98,9 @@ test.if(hasDom)('one line, then rows, then one row’s steps; another thread’s
   expect(asked.some((url) => url.includes('open='))).toBe(false);
   await press(el.querySelector('[data-subagent="a1"] .ib-co-row')!);
   expect(asked.at(-1)).toContain('open=s1.a1');
-  expect(el.querySelector('[data-subagent="a1"] .ib-sub-now')!.textContent).toContain('Ran bun test · 12 pass');
+  expect(el.querySelector('[data-subagent="a1"] .ib-sub-now')!.textContent).toMatch(/^Subagent · working for \d+ (s|min) · Ran bun test · 12 pass$/);
+  // What it was asked, its name, is said once: on its line, not again in what it opens to.
+  expect(el.querySelector('[data-subagent="a1"]')!.textContent!.split('Job a1')).toHaveLength(2);
   expect(el.querySelector('[data-subagent="a1"] .ib-rsl-list')!.textContent).toContain('Read sync.ts');
 
   const before = asked.length;
@@ -145,7 +147,7 @@ test.if(hasDom)('a paused one’s last step reads as cut off, not as going on no
   await press(el.querySelector('.ib-sub-sum')!);
   await press(el.querySelector('.ib-co-row')!);
   expect(el.querySelector('.ib-rsl-list')!.textContent).toBe('Ran bun test1 s');
-  expect(el.querySelector('.ib-sub-now')!.textContent).toBe('Paused');
+  expect(el.querySelector('.ib-sub-now')!.textContent).toBe('Subagent · paused');
 });
 
 test.if(hasDom)('its own checklist, question and files on its row; a question keeps a finished one in sight and goes to its message', async () => {

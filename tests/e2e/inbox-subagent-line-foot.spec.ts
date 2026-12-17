@@ -1,7 +1,8 @@
 /**
  * A placed subagent's work (parts/SubagentWords.tsx) shows in the foot's own words: after the checklist's step beside
- * Reply, quieter, or alone where the checklist would stand. No line of its own, no dot, no count, no clock. Reply and
- * the checklist never move, from the first frame, while it comes, changes its action and goes, on a computer and a phone.
+ * Reply, quieter, or alone where the checklist would stand. No line of its own, no dot, no count, no clock, and no row in
+ * the conversation, started or finished. Opened, it says it is a subagent, and its name once. Reply and the checklist
+ * never move, from the first frame, while it comes, changes its action and goes, on a computer and a phone.
  */
 import { expect, test, type Browser, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
@@ -17,19 +18,22 @@ const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/
 test.afterAll(async () => removeInboxScratch());
 
 const FOOT = ['section.ib-pane [data-reply-button]', 'section.ib-pane .ib-pfoot [data-steps-button]'];
+/** A row of their own in the conversation ("Started 1 subagent", "1 subagent finished"): never, in any frame. */
+const ROW = 'section.ib-pane :is(.ib-sub-marker, .ib-sub-receipt)';
 
-/** Every frame from now on, where Reply and the checklist stand (the checklist's start; its words may grow); a frame where either differs from the first is kept. */
+/** Every frame from now on, where Reply and the checklist stand (the checklist's start; its words may grow); a frame where either differs from the first is kept, and whether a row of theirs ever showed. */
 async function watchFoot(page: Page) {
-  await page.evaluate((selectors) => {
+  await page.evaluate(([selectors, row]) => {
     const at = () => selectors.map((s, i) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r ? `${r.x},${r.y},${i ? '' : r.width},${r.height}` : 'gone'; }).join(' | ');
     const first = at();
     const moved: string[] = [];
-    (window as unknown as { footMoves: () => { first: string; moved: string[] } }).footMoves = () => ({ first, moved });
-    const frame = () => { const now = at(); if (now !== first && moved.length < 20) moved.push(now); requestAnimationFrame(frame); };
+    let rowShown = false;
+    (window as unknown as { footMoves: () => { first: string; moved: string[]; rowShown: boolean } }).footMoves = () => ({ first, moved, rowShown });
+    const frame = () => { const now = at(); if (now !== first && moved.length < 20) moved.push(now); rowShown ||= !!document.querySelector(row); requestAnimationFrame(frame); };
     requestAnimationFrame(frame);
-  }, FOOT);
+  }, [FOOT, ROW] as const);
 }
-const footMoves = (page: Page) => page.evaluate(() => (window as unknown as { footMoves: () => { first: string; moved: string[] } }).footMoves());
+const footMoves = (page: Page) => page.evaluate(() => (window as unknown as { footMoves: () => { first: string; moved: string[]; rowShown: boolean } }).footMoves());
 
 test('a subagent’s work shows in the checklist beside Reply, or in its place, and nothing moves', async ({ browser }) => {
   test.setTimeout(150_000);
@@ -97,6 +101,10 @@ test('a subagent’s work shows in the checklist beside Reply, or in its place, 
     const panel = page.locator(checklist ? '[data-steps-panel]' : '.ib-sub.ib-rsl-pop');
     await expect(panel).toContainText('Change BerthMenu to allow two ships');
     if (checklist) await expect(panel.locator('.ib-stp-subs')).toContainText('Subagents');
+    // Open on the newest: it says plainly it is a subagent, how long it works, and its name, what it was asked, once.
+    const entry = panel.locator(`[data-subagent="${id}"]`);
+    await expect(entry.locator('.ib-sub-now')).toHaveText(/^Subagent · working for \d+ s\b/);
+    await expect(entry.getByText('Change BerthMenu to allow two ships', { exact: true })).toHaveCount(1);
     await page.keyboard.press('Escape');
     await expect(panel).toHaveCount(0);
     crew.find((one) => one.id === id)!.state = 'done';
@@ -105,7 +113,8 @@ test('a subagent’s work shows in the checklist beside Reply, or in its place, 
     await expect(foot.locator('.ib-st-also')).toHaveCount(0);
     expect(await foot.innerText()).not.toMatch(/subagent/i);
     await page.waitForTimeout(500);
-    expect(await footMoves(page)).toEqual({ first: checklist ? expect.not.stringContaining('gone') : expect.stringMatching(/^[^g]+ \| gone$/), moved: [] });
+    await expect(page.locator(ROW)).toHaveCount(0);
+    expect(await footMoves(page)).toEqual({ first: checklist ? expect.not.stringContaining('gone') : expect.stringMatching(/^[^g]+ \| gone$/), moved: [], rowShown: false });
     await context.close();
   }
 
