@@ -98,8 +98,10 @@ It does: draw the coordinator's input box live in a real Review card, in four st
 
 It does not yet: show the still picture first, keep an approval record (Approve writes today's Looks good mark), compare builds, or work for any screen other than the coordinator chat. Its preview file leaves parts of the window out.
 
-## Yours to decide
+## Decided (say if not; each is easy to change)
 
-1. **How the card opens:** live first, side by side, or the approved picture first.
-2. **What stops a release:** only taking back something you approved, or also anything visible you have not seen.
-3. **One yes for a whole batch:** do looks you never opened count as approved, or ship and stay marked not seen.
+1. **The card opens on the live screen.** The approved picture is one click away.
+2. **Only taking back something you approved stops a release.** Anything you have not seen is listed for you and ships.
+3. **A change you never opened ships as "not seen".** It is protected from being taken back the same way an approved one is, and it never asks or nags.
+
+**What "taking back" means.** An approved screen changes or disappears and nothing you said replaces that approval. A redesign you asked for replaces the old entry, so it stops nothing. When a release does stop, the coordinator shows you both pictures; it clears when you say the new one is fine, or the old one is put back, or it was taken out for a fault (see above).
