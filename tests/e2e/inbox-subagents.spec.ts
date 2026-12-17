@@ -116,9 +116,9 @@ test('as installed, a hundred subagents show only in the thread they work for, i
   await expect(alone).toContainText('Running the tests');
   await expect(alone).not.toContainText('bun test fonts');
   // A closed one opens on a press, to its own steps; the one open before closes.
-  const other = `a${(at + 1) % 4}`;
-  await block.locator(`[data-subagent="${other}"] .ib-co-row`).click();
-  await expect(block.locator(`[data-subagent="${other}"] .ib-rsl-list li`)).toHaveCount(1);
+  const closed = `a${(at + 1) % 4}`;
+  await block.locator(`[data-subagent="${closed}"] .ib-co-row`).click();
+  await expect(block.locator(`[data-subagent="${closed}"] .ib-rsl-list li`)).toHaveCount(1);
   await expect(block.locator(`[data-subagent="${first}"] .ib-rsl-list`)).toHaveCount(0);
   if (shots) await page.screenshot({ path: join(shots, '2-thread-open.png') });
   await block.getByRole('searchbox').fill('Check page 100');
