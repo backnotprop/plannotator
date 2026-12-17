@@ -34,7 +34,7 @@ export function readScreensMap(cwd: string): ScreensMap | null {
 }
 
 export function git(cwd: string, ...args: string[]): string {
-  const run = spawnSync("git", ["-c", "core.quotepath=off", ...args], { cwd, env: process.env, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const run = spawnSync("git", ["-c", "core.quotepath=off", ...args], { cwd, env: process.env, windowsHide: true, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${(run.stderr || "failed").trim()}`);
   return run.stdout;
 }
