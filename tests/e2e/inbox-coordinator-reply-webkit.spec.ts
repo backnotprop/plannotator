@@ -485,7 +485,11 @@ test('at 360 px the open question count and Send share one row under the field, 
           && send.x + send.width <= box.x + box.width;
       }).toBe(true);
     };
+    // Closed, the box holds no count; words open it.
+    await expect(questions).toBeHidden();
+    await reply.fill('Y');
     await checkRow();
+    await reply.fill('');
     await reply.tap();
     const box = pane(page, chat).locator('.ib-rbox');
     const field = box.getByRole('textbox');
@@ -498,7 +502,7 @@ test('at 360 px the open question count and Send share one row under the field, 
     await field.fill('');
     await field.press('Escape');
     await expect(field).not.toBeFocused();
-    await checkRow();
+    await expect(questions).toBeHidden();
   } finally {
     await context.close();
   }
