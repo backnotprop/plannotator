@@ -102,6 +102,13 @@ export async function laterArm(box: string, at: string): Promise<void> {
 
 export const isScheduledKey = (key: string) => scheduledKeys.has(key);
 
+/** A New message scheduled in this window: the person's own act, so its row goes into the list at once (App.tsx). */
+const ownNew = new Set<(id: string) => void>();
+export function onOwnLaterNew(listener: (id: string) => void): () => void {
+  ownNew.add(listener);
+  return () => void ownNew.delete(listener);
+}
+
 /** A Send pressed with a time picked: kept on the thread's computer instead of sent. Answers as a reply that went. */
 export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?: string; threadId?: string; machine?: string | null }, request: Record<string, unknown>, sendAt: string): Promise<InboxLaterRow> {
   if (typeof request.idempotency_key === 'string') scheduledKeys.add(request.idempotency_key);
@@ -111,6 +118,7 @@ export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?:
     if (machine && cause instanceof InboxApiError && cause.status === 404 && cause.code !== 'message_not_found') throw new Error(`Update ${linkedMachineFacts(machine)?.name ?? 'that computer'} to send later there`);
     throw cause;
   });
+  if (kind === 'new') for (const listener of ownNew) listener(later.id);
   laterDisarm(kind === 'new' ? 'compose' : (target.threadId ?? later.thread_id ?? ''));
   await laterRefresh(target.threadId && machineOf(target.threadId) ? target.threadId : null);
   return later;

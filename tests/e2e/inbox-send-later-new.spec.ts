@@ -149,23 +149,31 @@ async function scheduleFromCompose(page: Page, on: Inbox, pace = 0, pictures = f
   }
   await dialog(page).locator('[data-reply-plus]').click();
   await expect(page.locator('[data-reply-plus-item="later"]')).toBeVisible();
+  /** The window's bottom row at 2x, with the menu open above it. */
+  const closeUp = async (name: string) => {
+    const box = (await foot.boundingBox())!;
+    const menu = await page.locator('[data-reply-plus-menu]').boundingBox();
+    const top = Math.min(box.y, menu?.y ?? box.y) - 8;
+    await page.screenshot({ path: join(shots, `${name}-bottom-row-2x.png`), scale: 'device', clip: { x: box.x - 8, y: top, width: box.width + 16, height: box.y + box.height + 8 - top } });
+  };
   if (pictures) {
     await shot(page, 'N-1-new-message-plus-menu');
-    const box = (await foot.boundingBox())!;
-    const menu = (await page.locator('[data-reply-plus-menu]').boundingBox())!;
-    const top = Math.min(box.y, menu.y) - 8;
-    await page.screenshot({ path: join(shots, 'N-1-bottom-row-2x.png'), scale: 'device', clip: { x: box.x - 8, y: top, width: box.width + 16, height: box.y + box.height + 8 - top } });
+    await closeUp('N-1');
   }
   await calm();
   await page.locator('[data-reply-plus-item="later"]').click();
   await expect(page.locator('[data-reply-plus-menu] [data-snooze-choice="tomorrow"]')).toBeVisible();
-  if (pictures) await shot(page, 'N-2-times');
+  if (pictures) {
+    await shot(page, 'N-2-times');
+    await closeUp('N-2');
+  }
   await calm();
   await page.locator('[data-reply-plus-menu] [data-snooze-choice="tomorrow"]').click();
   await expect(dialog(page).locator('[data-later-at]')).toBeVisible();
   if (pictures) {
     await page.mouse.move(950, 40);
     await shot(page, 'N-3-time-on-send');
+    await closeUp('N-3');
   }
   await calm();
   await dialog(page).locator('[data-compose-send]').click();
@@ -182,6 +190,7 @@ async function window(browser: Browser, on: Inbox, video?: string) {
   // No "Chrome blocks notifications" card: the permission is granted before the page loads.
   await context.grantPermissions(['clipboard-read', 'clipboard-write', 'notifications'], { origin: new URL(on.url).origin });
   const page = await context.newPage();
+  page.setDefaultTimeout(30_000);
   const errors: string[] = [];
   const logs: string[] = [];
   page.on('pageerror', (error) => errors.push(error.message));
@@ -216,6 +225,9 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   await expect(laterRow(page).locator('[data-later-row="waiting"]')).toContainText(/^Sends tomorrow 8:00\sAM$/);
   await page.mouse.move(1250, 990);
   await shot(page, 'N-4-list-waiting-row');
+  // No thread's menu on it (it is no thread yet): its page has Send now, Edit, Cancel.
+  await laterRow(page).locator('[data-thread-id]').first().click({ button: 'right' });
+  await expect(page.locator('[data-row-menu]')).toHaveCount(0);
   // Nothing started, nothing written: the list has one row more and no thread holds the words.
   expect(on.fake.starts()).toEqual([]);
   const rows = await on.rows();
