@@ -50,6 +50,7 @@ import { LocalLinkMatchContext } from '@plannotator/ui/components/LocalLinkConte
 import { threadRefLinkMatch } from '../../threadRefs/text';
 import { isPlanBlock } from '../../plan/PlanCard';
 import { QuestionLooksHost, useLooksHost } from './looksHost';
+import { QuestionLooksLead } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { RevealedTextContext } from './revealedText';
 import { routeOf } from '../../app/route';
 import { writeRoute } from '../../app/writeRoute';
@@ -189,6 +190,7 @@ export function MessageBody({
       {/* "What <agent> got": the stored text in place of everything drawn; the link below stays the same button. */}
       {raw ? <SentRawText body={message.body} /> : <>
       {(!(replyParts || actionsSent || feedbackShown) || shown !== '') && (
+      <QuestionLooksLead.Provider value>
       <QuestionLooksHost.Provider value={threadLooks}>
       <RevealedTextContext.Provider value={repaintRevealed}>
       <Viewer
@@ -265,6 +267,7 @@ export function MessageBody({
       />
       </RevealedTextContext.Provider>
       </QuestionLooksHost.Provider>
+      </QuestionLooksLead.Provider>
       )}
       {/* Right after the words: the chips' buttons come in the words' order, before the names on the skills line. */}
       {skills && openSkill && <SkillChips bodyRef={bodyRef} messageId={message.id} skills={skills.skills} onOpen={openSkill} />}
