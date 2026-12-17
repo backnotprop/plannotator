@@ -97,6 +97,7 @@ export const MAP_COLUMNS: MapGroup[][] = [
         { label: 'Next or previous file', keys: [file('next', 0), file('previous', 0)], also: [file('next'), file('previous')] },
         { keys: [file('toggleTools')] },
         { keys: [file('toggleAnnotate')] },
+        { keys: [file('commentVideo')] },
       ],
     },
   ],

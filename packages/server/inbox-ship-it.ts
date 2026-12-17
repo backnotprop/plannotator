@@ -26,6 +26,7 @@ import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionM
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { shipLaunchFailed, shipSessionEnded, shipShipper, type InboxShipAgentDeps } from "./inbox-ship-agent";
+import { syncSection } from "./inbox-perf";
 
 /** How often the clock looks; a reminder is due by `SHIP_IT_REMIND_MS`, so it is at most this late. */
 const TICK_MS = 30_000;
@@ -197,7 +198,7 @@ export function createInboxShipIt(deps: InboxShipItDeps) {
   let timer: ReturnType<typeof setInterval> | null = null;
   const resume = (): void => {
     for (const listed of store.listRows()) if (shipItOn(store.message(listed.thread_id)?.ship_it)) shipping.add(listed.thread_id);
-    timer ??= setInterval(tick, TICK_MS);
+    timer ??= setInterval(() => syncSection("timer:ship-it", tick), TICK_MS);
     (timer as { unref?: () => void }).unref?.();
   };
   const close = (): void => {

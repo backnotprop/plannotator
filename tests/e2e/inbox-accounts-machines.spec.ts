@@ -96,8 +96,6 @@ function machine(name: string, accounts: Accounts | null, from = binary): Machin
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_TEST_CLAUDE_DIR: bin,
-    // Claude's usage is read only with the switch on (off: inbox-accounts-off.spec.ts).
-    PLANNOTATOR_EXPERIMENTAL: 'accounts',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_MACHINE_NAME: name,
     PLANNOTATOR_INBOX_CONNECT: '0',

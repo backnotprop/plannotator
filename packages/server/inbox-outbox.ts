@@ -377,6 +377,7 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST messages/:id/look": "set",
   // Review: it was on their screen (mark `looks-seen`). About that one version, so one held for days is still true.
   "POST messages/:id/look-seen": "set",
+  "POST messages/:id/approval": "set",
   "POST looks": "set",
   "POST messages/:id/send-now": "set",
   "POST messages/:id/take-back": "set",
@@ -529,6 +530,7 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "now",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/hide": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "now",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "now",
   // A local space on a linked computer (inbox-spaces.md): a create and an event are each written once under the body's
@@ -548,6 +550,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST accounts-claude-add": "now",
   "POST accounts-claude-code": "now",
   "POST accounts-claude-remove": "now",
+  "POST accounts-codex-add": "now",
+  "POST accounts-codex-remove": "now",
   // The person's press on a banked limit reset there: never held to run when they are not looking.
   "POST accounts-codex-reset": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.

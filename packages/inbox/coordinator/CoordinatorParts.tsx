@@ -44,6 +44,7 @@ import { closeCoordinatorPage, useCoordinatorPageOpen } from './coordinatorPageO
 import { usePassedUpCount } from './passedUpAnswers';
 import { passedUpOf } from './passedUpItems';
 import { useCoordinatorLines } from './useCoordinatorLines';
+import { shownLines } from './hiddenRows';
 export { TotMark } from './TotMark';
 import { ReviewSwitch } from './ReviewWindow';
 import type { Review } from './useReview';
@@ -91,7 +92,7 @@ export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, sp
   const turn = run?.state === 'working' || run?.state === 'starting' ? 'working' : !run && answered ? 'done' : undefined;
   const lines = useCoordinatorLines(coordinator);
   const waiting = usePassedUpCount(passedUpOf(coordinator));
-  const pending = coordinator.says_now ? waiting : (lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0);
+  const pending = coordinator.says_now ? waiting : (shownLines(lines.groups.find((g) => g.group === 'needs_you')?.lines ?? [], coordinator.hidden).length);
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}

@@ -146,7 +146,8 @@ test.if(hasDom)('Run sends that command and its key; the output and the exit cod
   await until(() => under().dataset.runState === 'done');
   expect(under().querySelector('[data-run-output]')!.textContent).toContain('0.9.0');
   expect(under().querySelector('[data-run-status]')!.textContent).toContain('exit code 0');
-  expect(under().querySelector('[data-run-hint]')!.textContent).toBe('Claude Code got the exit code and the last lines of output.');
+  // Nothing went to the agent yet: the item's Done carries the run, so no line says it did.
+  expect(under().querySelector('[data-run-hint]')).toBeNull();
   // The other command did not run, and nothing marked the item.
   expect(host!.querySelector(`[data-action-command="${PUBLISH}"]`)!.getAttribute('data-run-state')).toBe('idle');
   expect(marks).toEqual([]);

@@ -38,6 +38,7 @@ import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
 import { isForwardedHtmlAssetPath } from "@plannotator/shared/inbox/tailnet";
 import { decodePathSegment } from "@plannotator/shared/path-segment";
 import { INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, isWindowRequest } from "./inbox-cross-site";
+import type { AccountTool } from "./inbox-account-folders";
 import { parsePeerAntigravityUsage } from "./inbox-antigravity-usage";
 import { parsePeerOpenCodeUsage } from "./inbox-opencode-usage";
 import type { PlanUsageTool } from "./inbox-usage-reader";
@@ -1257,7 +1258,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     // Accounts go by `accountsOf` alone: a forward would pass the far answer as it came, past the owner's check, and
     // would hold a write such as a switch on disk. Nothing under `accounts/` either: a linked machine's switch is its own step.
-    // Nor Add and Remove's own routes (`accounts-claude*`): `claudeAccountOf` alone, after this side's switch.
+    // Nor Add and Remove's own routes (`accounts-claude*`, `accounts-codex*`): `accountStepOf` and `codexAccountsOf` alone, after this side's switch.
     // `update` has its own route (`/api/inbox/machines/:id/update`), never a held forward.
     // A far tag's own writes (inbox-far-tags.ts) are this Inbox's, never a window's.
     if (route === "events" || route === "pair" || route === "link-back" || route === "unlink" || route === "revoke" || safeDecode(segments[0]!).startsWith("accounts") || safeDecode(route) === "update" || FAR_TAG_OWN_ROUTES.has(safeDecode(route)) || LINK_THROUGH_ROUTES.has(safeDecode(route))) {
@@ -1858,9 +1859,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
     return tool === "opencode" ? parsePeerOpenCodeUsage(answer.body.usage) : parsePeerAntigravityUsage(answer.body.usage);
   };
 
-  /** A linked machine's Codex account, asked the same way. */
+  /** A linked machine's Codex accounts (inbox-codex-accounts.ts there), asked the same way. */
   const codexAccountsOf = async (machine: string, signal: AbortSignal): Promise<InboxMachineCodexAccountsRead> => {
-    const answer = await askAccounts(machine, ["accounts-codex", "", { method: "GET", headers: {} }], { waitMs: context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS, maxBytes: 64 * 1024, signal });
+    const answer = await askAccounts(machine, ["accounts-codex", "", { method: "GET", headers: {} }], { waitMs: context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS, maxBytes: INBOX_MACHINE_ACCOUNTS_MAX_BYTES, signal });
     return "body" in answer ? parsePeerCodexAccounts(answer.body) : answer;
   };
 
@@ -1871,54 +1872,41 @@ export function createInboxMachines(context: InboxMachinesContext) {
   };
 
   /**
-   * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts there): the same four steps as this
-   * computer's, through that machine's door. Not linked, asleep or a version apart answers as the read does; a door
-   * without the route is an older Plannotator, or one whose `experimental.accounts` is off (`needs_update`). Only the
-   * named fields of its answer are passed on.
+   * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts and inbox-codex-accounts.ts there): the
+   * same steps as this computer's, through that machine's door. Not linked, asleep or a version apart answers as the
+   * read does; a door without the route is an older Plannotator
+   * (`needs_update`). Only the named fields of its answer are passed on.
    */
-  const claudeAccountOf = async (
+  const accountStepOf = async (
     machine: string,
+    tool: AccountTool,
     step: { op: "add"; name: string } | { op: "status"; id: string } | { op: "code"; id: string; code: string } | { op: "remove"; id: string },
   ): Promise<Record<string, unknown>> => {
-    const peer = peers.get(machine);
-    if (!peer) throw new InboxError("machine_not_linked", "That machine is not linked.");
-    if (peer.state === "needs_update") return { state: "needs_update" };
-    if (peer.state === "revoked") return { state: "unreachable" };
-    if (peer.state === "offline") {
-      peer.poke();
-      return { state: "offline" };
-    }
-    // A far sign-out may run to its hard limit: Remove waits past it, so a slow one is not reported as unreachable.
+    // Add waits for the far sign-in's link, as long as a far read may take. A far sign-out may run to its hard limit:
+    // Remove waits past it, so a slow one is not reported as unreachable.
     const waitMs = step.op === "remove" ? INBOX_ACCOUNTS_HARD_LIMIT_MS + 5_000 : (context.timings?.accountsMs ?? INBOX_MACHINE_ACCOUNTS_WAIT_MS);
-    const post = (body: Record<string, unknown>) => ({ method: "POST" as const, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
-    const [route, search, init] =
-      step.op === "status"
-        ? (["accounts-claude", `?id=${encodeURIComponent(step.id)}`, { method: "GET" as const, headers: {} }] as const)
-        : step.op === "add"
-          ? (["accounts-claude-add", "", post({ name: step.name })] as const)
-          : step.op === "code"
-            ? (["accounts-claude-code", "", post({ id: step.id, code: step.code })] as const)
-            : (["accounts-claude-remove", "", post({ id: step.id })] as const);
-    try {
-      // Add waits for the far sign-in's link, Remove for its sign-out: as long as a far read may take.
-      const response = await peer.request(route, search, { ...init, timeoutMs: waitMs, signal: AbortSignal.timeout(waitMs) });
-      const raw = await readCapped(response, 64 * 1024);
-      let body: unknown = null;
-      try {
-        body = raw === null ? null : JSON.parse(raw);
-      } catch {
-        // Not JSON: no answer, below.
-      }
-      if (response.status === 404 && (body as { code?: unknown } | null)?.code === "device_route_not_found") return { state: "needs_update" };
-      if (!response.ok || !body || typeof body !== "object") return { state: "unreachable" };
-      const answer = body as Record<string, unknown>;
-      const word = (value: unknown) => (typeof value === "string" && /^[\w-]{1,40}$/.test(value) ? value : undefined);
-      const url = typeof answer.url === "string" && answer.url.startsWith("https://") && answer.url.length <= 4096 ? answer.url : answer.url === null ? null : undefined;
-      const picked: Record<string, unknown> = { state: word(answer.state), id: word(answer.id), url, code: typeof answer.code === "boolean" ? answer.code : undefined, sameAs: Number.isInteger(answer.sameAs) ? answer.sameAs : undefined, ok: typeof answer.ok === "boolean" ? answer.ok : undefined };
-      return Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== undefined));
-    } catch {
-      return { state: peer.state === "online" ? "unreachable" : "offline" };
-    }
+    const { op, ...fields } = step;
+    const answered = await askAccounts(
+      machine,
+      op === "status"
+        ? [tool === "codex" ? "accounts-codex-sign-in" : "accounts-claude", `?id=${encodeURIComponent(step.id)}`, { method: "GET", headers: {} }]
+        : [`accounts-${tool}-${op}`, "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fields) }],
+      { waitMs, maxBytes: 64 * 1024 },
+    );
+    if (!("body" in answered)) return answered;
+    const answer = answered.body;
+    const word = (value: unknown) => (typeof value === "string" && /^[\w-]{1,40}$/.test(value) ? value : undefined);
+    const url = typeof answer.url === "string" && answer.url.startsWith("https://") && answer.url.length <= 4096 ? answer.url : answer.url === null ? null : undefined;
+    const picked: Record<string, unknown> = {
+      state: word(answer.state),
+      id: word(answer.id),
+      url,
+      code: typeof answer.code === "boolean" ? answer.code : undefined,
+      userCode: word(answer.userCode),
+      sameAs: Number.isInteger(answer.sameAs) ? answer.sameAs : undefined,
+      ok: typeof answer.ok === "boolean" ? answer.ok : undefined,
+    };
+    return Object.fromEntries(Object.entries(picked).filter(([, value]) => value !== undefined));
   };
 
   // ── The window's routes and the CLI's ──
@@ -2371,7 +2359,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     route,
     control,
     accountsOf,
-    claudeAccountOf,
+    accountStepOf,
     planUsageOf,
     codexAccountsOf,
     useCodexResetOf,

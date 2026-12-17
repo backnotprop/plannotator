@@ -340,6 +340,8 @@ test("1. Laptop's checklist on its thread in Studio's window, by Laptop's switch
     await expect.poll(motion).toBe('paused');
     await page.locator('[data-steps-close]').click();
     await expect.poll(motion).toBe('running');
+    // The sheet is gone once focus is back on the checklist button (until then a key belongs to the sheet): `/` from there.
+    await expect(button).toBeFocused();
     await page.keyboard.press('/');
     await expect(page.locator('dialog.ib-sp[open]')).toBeVisible();
     await expect.poll(motion).toBe('paused');

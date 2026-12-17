@@ -91,7 +91,7 @@ beforeAll(async () => {
   bin = join(dataDir, 'claude-bin');
   mkdirSync(join(dir, 'projects'), { recursive: true });
   child = Bun.spawn(['bun', SERVER_SCRIPT, dataDir, join(dir, 'projects'), '1', 'accounts'], {
-    env: { ...process.env, DOM_TESTS: '0', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_EXPERIMENTAL: 'accounts', HOME: dir },
+    env: { ...process.env, DOM_TESTS: '0', PLANNOTATOR_DATA_DIR: dataDir, HOME: dir },
     stdout: 'pipe',
     stderr: 'ignore',
   });
@@ -146,7 +146,7 @@ beforeEach(async () => {
     if (String(input) === '/api/inbox/accounts/switch') {
       switches.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
       if (switchRoute) return switchRoute();
-    } else if (/^\/api\/inbox\/(codex\/account|opencode\/usage|accounts\/antigravity)/.test(String(input))) usageAsked.push(String(input));
+    } else if (/^\/api\/inbox\/(accounts\/codex|opencode\/usage|accounts\/antigravity)/.test(String(input))) usageAsked.push(String(input));
     else if (String(input).startsWith('/api/inbox/accounts')) {
       accountReads.push(String(input));
       if (accountsRoute) {

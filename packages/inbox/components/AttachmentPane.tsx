@@ -117,10 +117,11 @@ import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, useP
 import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
 import { useAttachmentView } from '../thread/useAttachmentView';
+import { recordKey, type FileMemory } from './fileMemory';
 export { unsavedComposer, unsavedComposers };
 
-/** Below this a 300px comments column would leave the file less than 480px. */
-export const FOLD_PANEL_BELOW = 780;
+import { FOLD_PANEL_BELOW } from './attachmentPaneSize';
+export { FOLD_PANEL_BELOW };
 
 /** How long the note says why a link in an attached page opened nothing. */
 export const LINK_NOTE_MS = 5000;
@@ -320,17 +321,8 @@ export interface AttachmentPaneHandle {
 /** The panes on screen (one per thread pane) say what they hold in fileCommentsUnsaved.ts: links (App.tsx) and Reload ask. */
 export { openPaneUnsaved };
 
-/** What the pane keeps per file until it closes: the version chosen, where it was read to, and the image's size. */
-interface FileMemory {
-  version?: 'current' | 'sent';
-  scroll?: { top: number; left: number };
-  fit?: 'fit' | 'actual';
-}
-
 const NO_ANNOTATIONS: Annotation[] = [];
 const noop = () => {};
-
-const recordKey = (path: string, version: string) => (version === 'current' ? path : `${path}#${version.slice(0, 12)}`);
 
 /**
  * An attachment opened (record 2.2 to 2.5): beside the thread for markdown,
@@ -1008,8 +1000,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
    */
   function ladderRung(target: Element | null): EscapeRung | null {
     if (modalOpen()) return null;
+    const commenting = !!videoRef.current?.leavesComment(target);
     if (!full) {
-      // Beside the thread the one rung is a linked page, for a key from inside the pane (or the page).
+      // Beside the thread: a video's comment mode, else a linked page, for a key from inside the pane (or the page).
+      if (commenting && !(target && (inOverlay(target) || target.closest('[role="menu"], [role="listbox"], [aria-expanded="true"]')))) return 'commenting';
       if (!linkedTop || document.querySelector(SELF_CLOSING_DRAFTS)) return null;
       if (target && (!sectionRef.current?.contains(target) || isEditableTarget(target) || inOverlay(target))) return null;
       return 'linked';
@@ -1021,6 +1015,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       full: true,
       popoverOpen: menuOpen || moreOpen || !!props.composer?.reply.comments.list,
       composerOpen: !props.readOnly && openComposer() !== null,
+      commenting,
       inField,
       // Gathered with the tools, the panel is not on screen: Escape has nothing of it to close.
       panelOpen: panelOpen && !(drawerMode && toolbar === 'tucked'),
@@ -1063,6 +1058,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         announce('Comment closed.');
         return;
       }
+      case 'commenting':
+        videoRef.current?.leaveComment();
+        sectionRef.current?.focus({ preventScroll: true });
+        announce('Comment mode off.');
+        return;
       case 'field': {
         const fromReply = !!document.activeElement?.closest('[data-fcomp-field]');
         sectionRef.current?.focus({ preventScroll: true });
@@ -2536,8 +2536,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               phone={phone}
               poster={source.posterUrl?.(attachment) ?? undefined}
               suggestion={suggestion ?? undefined}
-              onRemove={async id => { await remove(id); }}
-              onNotice={props.onToast}
             />
           )}
           {isDownload && (

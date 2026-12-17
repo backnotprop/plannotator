@@ -369,7 +369,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3","unit-4","unit-5"]') }}
+        lane: ${{ fromJSON(needs.plan.outputs.unit_lanes || '["heavy-mod","heavy-agents","unit-1","unit-2","unit-3","unit-4","unit-5","unit-6"]') }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

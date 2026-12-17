@@ -19,11 +19,13 @@ import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { GoalMediaSwitch, GoalPicture } from './GoalResult';
 import { goalRelease, useGoalPulls, type GoalPull } from './goalPulls';
+import { goalAnswers } from './goalAnswers';
 import { fileKindOf } from './coordinatorFiles';
 import { goalWords } from './goalWords';
 import { useGoalNote } from './askDetails';
 import { GROUP_WORDS } from './CoordinatorMark';
 import { panelGroupOf } from './useCoordinatorLines';
+import { useHide } from './useHide';
 
 interface Props {
   coordinator: InboxCoordinator;
@@ -104,6 +106,7 @@ const pullWord = (pull: GoalPull) => (pull.state === 'merged' && pull.release ? 
  */
 export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }: Props) {
   const list = useListModel(useInboxQueryClient());
+  const hide = useHide(coordinator.id);
   const rows = list ? listRows(list) : NO_ROWS;
   const held = useMemo(() => [...lines.byId.keys(), chat.thread_id], [lines.byId, chat.thread_id]);
   const goals = coordinator.asks ?? [];
@@ -123,6 +126,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const paused = done ? undefined : goal.paused?.why;
   const stands = done ? goal.result?.text : (goal.now?.text ?? alone);
   const release = done ? goalRelease(pulls) : null;
+  const answer = useMemo(() => goalAnswers([goal], chat).get(goal.key), [goal, chat]);
 
   const there = (at: { thread_id: string; message_id: string }) => (at.thread_id === chat.thread_id ? chat.messages.some((m) => m.id === at.message_id) : rows.has(at.thread_id));
   const links = (goal.links ?? []).filter((link) => link.kind === 'pull' || link.kind === 'url' || there(link));
@@ -144,6 +148,11 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   return <article className="ib-goal" data-goal={goal.key} aria-label={goal.name}>
     <div className="ib-goal-page">
       <h2 dir="auto">{goal.name}</h2>
+      {coordinator.hidden && (() => {
+        // A touch screen and the phone hide a goal here; a computer also from its row (coordinator.css `.ib-goal-hide`).
+        const isHidden = coordinator.hidden.some((h) => h.kind === 'ask' && h.id === goal.key);
+        return <button type="button" className="ib-goal-hide" onClick={() => hide('ask', goal.key, !isHidden)}><Icon name={isHidden ? 'eye' : 'eyeOff'} size={14} />{isHidden ? 'Unhide' : 'Hide'}</button>;
+      })()}
       <div className="ib-goal-said">
         {words && (asked
           ? <button type="button" className="ib-goal-asked" data-goal-source={asked.id} onClick={() => jump(asked.id)}>
@@ -151,11 +160,13 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
             <p dir="auto">{words}</p>
           </button>
           : <div className="ib-goal-asked"><small>You asked</small><p dir="auto">{words}</p></div>)}
-        {(stands || paused || release || (!done && !goal.threads?.length)) && <section>
-          <small>{done ? 'What was done' : 'Where it stands'}</small>
+        {(stands || paused || release || answer || (!done && !goal.threads?.length)) && <section>
+          <small>{!done ? 'Where it stands' : answer && !goal.threads?.length ? 'The answer' : 'What was done'}</small>
           {paused && <p dir="auto">Paused: {paused}</p>}
           {stands && <p dir="auto">{stands}</p>}
           {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
+          {answer && <button type="button" className="ib-goal-answer" data-goal-answer={answer.message_id} onClick={() => (answer.thread_id === chat.thread_id ? jump(answer.message_id) : open({ id: answer.thread_id, messageId: answer.message_id }))}>
+            See the answer <Icon name="arrowUpRight" size={13} /></button>}
           {!done && !paused && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
         </section>}
       </div>

@@ -25,3 +25,14 @@ export function draftAnswersOf(messages: readonly InboxMessageWire[], pending: R
         }),
   );
 }
+
+/** A message's answers by question key, as its cards show them now: a pick being saved (`pending`) over the saved one. */
+export function messageAnswersOf(message: InboxMessageWire, pending: ReadonlyMap<string, QuestionAnswer | null>): Map<string, QuestionAnswer> {
+  const out = new Map<string, QuestionAnswer>();
+  for (const q of message.questions ?? []) {
+    const id = `${message.id}/${q.key}`;
+    const answer = pending.has(id) ? pending.get(id)! : q.answer;
+    if (answer) out.set(q.key, answer);
+  }
+  return out;
+}

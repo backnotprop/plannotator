@@ -2643,6 +2643,82 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-types.ts"
     },
+    "InboxApprovalLinks": {
+      "type": "object",
+      "properties": {
+        "commits": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "pulls": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "screens": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "replaces": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "out": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "why": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at",
+                "why"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "told": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "at": {
+                  "type": "string"
+                },
+                "quote": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "at"
+              ],
+              "additionalProperties": true
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-approvals.ts"
+    },
     "InboxAttachment": {
       "type": "object",
       "properties": {
@@ -4440,6 +4516,33 @@
         },
         "window_controls": {
           "type": "number"
+        },
+        "timers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "number"
+              },
+              "ms": {
+                "type": "integer"
+              },
+              "max_ms": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "runs",
+              "ms",
+              "max_ms"
+            ],
+            "additionalProperties": true
+          }
         }
       },
       "required": [
@@ -6039,6 +6142,20 @@
           "anyOf": [
             {
               "$ref": "#/$defs/InboxLookSeen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "approvals": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {},
+              "additionalProperties": {
+                "$ref": "#/$defs/InboxApprovalLinks"
+              }
             },
             {
               "type": "null"
@@ -9009,6 +9126,10 @@
           "type": "boolean",
           "const": true
         },
+        "quiet": {
+          "type": "boolean",
+          "const": true
+        },
         "silent_since": {
           "type": "string"
         },
@@ -10462,6 +10583,10 @@
             "by"
           ],
           "additionalProperties": true
+        },
+        "coordinator_chat": {
+          "type": "boolean",
+          "const": true
         },
         "messages": {
           "type": "array",

@@ -122,7 +122,3 @@
 .pn-inbox [data-co-first] textarea.ib-wc-field { min-height: 72px; max-height: 240px; resize: none; field-sizing: content; }
 .ib-wc-wait { display: flex; align-items: center; min-height: 40px; padding-inline: 4px; }
 @media (pointer: coarse), (max-width: 650px) { .ib-wc-wait { min-height: 44px; } }
-
-/* The card, like a question card: the column's full width, no bubble behind it. */
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"][data-co-first] { grid-template-columns: minmax(0, 1fr); }
-.pn-inbox [data-co-chat] .ib-message[data-author="agent"][data-co-first] > .ib-msg > .ib-body { width: 100%; max-width: 100%; padding: 0; background: transparent; }

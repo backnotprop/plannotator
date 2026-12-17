@@ -263,7 +263,7 @@ const STATUS: Record<string, number> = {
   correction_refused: 409,
 };
 
-const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "hold", "details", "result", "show", "now", "quote", "links", "unlinks", "as", "keep", "into", "check", "unfold", "pause", "cancel", "starts_with", "instructions", "tot", "cloud_rule", "looks_after", "workers", "cloud", "lines"];
+const FIELDS = ["steps", "verb", "of", "kind", "after", "until", "long", "items", "except", "handled", "op", "every", "kinds", "thread", "threads", "key", "from", "line", "text", "clear", "question", "why", "state", "any", "by", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "pass", "in", "at", "on", "quiet", "note", "reminder", "all", "timeout", "path", "item", "pick", "words", "message", "outcome", "comments", "remove", "hold", "details", "result", "show", "answer", "now", "quote", "links", "unlinks", "as", "keep", "into", "check", "unfold", "pause", "cancel", "starts_with", "instructions", "tot", "cloud_rule", "looks_after", "workers", "cloud", "lines"];
 const THREAD_RE = /^[A-Za-z0-9_]{1,80}$/;
 const QUESTION_RE = /^([A-Za-z0-9_]{1,80})\/([A-Za-z0-9_-]{1,80})$/;
 const ITEM_RE = /^[A-Za-z0-9_]{1,80}(\/[A-Za-z0-9_-]{1,80})?$/;
@@ -330,6 +330,8 @@ interface Ask {
   details?: string;
   result?: string;
   show?: string;
+  /** `ask --answer`: the message that told the person; blank clears. */
+  answer?: GoalGiven["answer"];
   /** `ask --now`, `--quote`; blank clears. `--link`, `--unlink`, one entry each (inbox-coordinator-goal.ts). */
   now?: GoalGiven["now"];
   quote?: GoalGiven["quote"];
@@ -401,7 +403,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   }
   if (body.pass !== undefined && body.pass !== "start" && body.pass !== "done") throw bad("pass", '"start" or "done".');
   if (body.pass !== undefined) ask.pass = body.pass as "start" | "done";
-  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "now", "quote", "kind", "after", "until", "op", "every", "as", "keep", "into", "pause", "starts_with", "instructions", "tot", "cloud_rule"] as const) {
+  for (const field of ["of", "thread", "key", "from", "line", "text", "question", "why", "state", "agent", "model", "effort", "project", "folder", "computer", "name", "body", "to", "in", "at", "on", "quiet", "note", "reminder", "timeout", "path", "item", "words", "message", "comments", "details", "result", "show", "answer", "now", "quote", "kind", "after", "until", "op", "every", "as", "keep", "into", "pause", "starts_with", "instructions", "tot", "cloud_rule"] as const) {
     const value = body[field];
     if (value === undefined || value === null) continue;
     if (typeof value !== "string") throw bad(field, "a string.");
@@ -465,14 +467,14 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.verb === "ask") {
     if (!isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", ASK_USAGE);
-    if (ask.unfold && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.now, ask.quote, ask.links, ask.unlinks, ask.remove, ask.keep, ask.into, ask.pause].some((v) => v !== undefined)) throw bad("unfold", "goes alone with the goal's key.");
-    if (ask.pause !== undefined && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.now, ask.quote, ask.links, ask.unlinks, ask.remove, ask.keep, ask.into].some((v) => v !== undefined)) throw bad("pause", "goes alone with the goal's key.");
+    if (ask.unfold && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.answer, ask.now, ask.quote, ask.links, ask.unlinks, ask.remove, ask.keep, ask.into, ask.pause].some((v) => v !== undefined)) throw bad("unfold", "goes alone with the goal's key.");
+    if (ask.pause !== undefined && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.answer, ask.now, ask.quote, ask.links, ask.unlinks, ask.remove, ask.keep, ask.into].some((v) => v !== undefined)) throw bad("pause", "goes alone with the goal's key.");
     if (ask.pause !== undefined && !cleanLine(ask.pause, COORDINATOR_CAPS.status_line)) throw bad("pause", "why it is paused, one sentence.");
-    if ((ask.keep !== undefined || ask.into !== undefined) && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.now, ask.quote, ask.links, ask.unlinks, ask.remove].some((v) => v !== undefined)) throw bad(ask.keep !== undefined ? "keep" : "into", "goes alone with the goal's key.");
+    if ((ask.keep !== undefined || ask.into !== undefined) && [ask.from, ask.name, ask.state, ask.threads, ask.details, ask.result, ask.show, ask.answer, ask.now, ask.quote, ask.links, ask.unlinks, ask.remove].some((v) => v !== undefined)) throw bad(ask.keep !== undefined ? "keep" : "into", "goes alone with the goal's key.");
     if (ask.keep !== undefined && ask.into !== undefined) throw bad("keep", "keep or into, not both.");
     if (ask.keep !== undefined && !cleanLine(ask.keep, COORDINATOR_CAPS.status_line)) throw bad("keep", "why you keep it open, one sentence.");
     if (ask.into !== undefined && !isAskKey(ask.into)) throw bad("into", ASK_KEY_ERROR);
-    if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined || ask.now !== undefined || ask.quote !== undefined || ask.links !== undefined || ask.unlinks !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
+    if (ask.remove && (ask.from !== undefined || ask.name !== undefined || ask.state !== undefined || ask.threads !== undefined || ask.details !== undefined || ask.now !== undefined || ask.quote !== undefined || ask.answer !== undefined || ask.links !== undefined || ask.unlinks !== undefined)) throw bad("remove", "takes the ask off the list; give it the key alone.");
   } else if (ask.verb === "asks") {
     if (ask.state !== undefined && !isAskState(ask.state)) throw bad("state", `one of ${ASK_STATES.join(", ")}.`);
   } else if (ask.verb === "review") {
@@ -483,6 +485,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (ask.hold !== undefined && (ask.verb !== "review" || ask.op !== "add")) throw bad("hold", "goes with review add.");
   if (ask.verb === "asks" && ask.key !== undefined && !isAskKey(ask.key)) throw bad("key", ASK_KEY_ERROR);
   if (ask.show !== undefined && ask.verb !== "ask") throw bad("show", ASK_USAGE);
+  if (ask.answer !== undefined && ask.verb !== "ask") throw bad("answer", ASK_USAGE);
   if (ask.result !== undefined && (ask.verb !== "ask" || ask.state !== "complete" || !cleanLine(ask.result, 320))) throw bad("result", ASK_USAGE);
   if (ask.details !== undefined && ask.verb !== "ask") throw bad("details", "only coordinator ask takes it.");
   for (const field of ["keep", "into", "unfold", "pause"] as const) if (ask[field] !== undefined && ask.verb !== "ask") throw bad(field, "only coordinator ask takes it.");
@@ -547,12 +550,13 @@ export function coordinatorThreadReader(
 const liveEntry = (c: InboxCoordinator, threadId: string): InboxCoordinatorThread | null => c.managed.find((m) => m.thread_id === threadId && isLiveEntry(m)) ?? null;
 
 /** `asks <key>`: one ask in full, as plain lines. */
-function askText(ask: { result: InboxCoordinatorAsk["result"] | null; now: InboxCoordinatorAsk["now"] | null; quote: string | null; key: string; state: string; name: string; details: { text: string; at: string } | null; threads: { id: string; name: string }[]; message: { id: string; at: string | null; words: string | null } }, links: readonly string[], t: number): string {
+function askText(ask: { answer: { id: string } | null; result: InboxCoordinatorAsk["result"] | null; now: InboxCoordinatorAsk["now"] | null; quote: string | null; key: string; state: string; name: string; details: { text: string; at: string } | null; threads: { id: string; name: string }[]; message: { id: string; at: string | null; words: string | null } }, links: readonly string[], t: number): string {
   const indent = (text: string) => text.split("\n").map((line) => (line ? `  ${line}` : ""));
   const ago = (before: string, at: string | null) => (at && Number.isFinite(Date.parse(at)) ? `${before}${ageWords(t - Date.parse(at))} ago` : "");
   return [
     `${ask.key}  ${ask.state}  ${ask.name}`,
     ...(ask.result ? [ask.result.text] : []),
+    ...(ask.answer ? [`Answered in ${ask.answer.id}.`] : []),
     ...(ask.now ? [`Now${ago(", written ", ask.now.at)}: ${ask.now.text}`] : []),
     ...(ask.details ? [`Details${ago(", written ", ask.details.at)}:`, ...indent(ask.details.text)] : ["No details."]),
     ...(ask.threads.length ? ["Threads:", ...ask.threads.map((one) => `  ${one.id}  ${one.name}`)] : ["No threads."]),
@@ -981,7 +985,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       const refuse = (why: string) => {
         throw new InboxError("correction_refused", `${thread} is not corrected: ${why}`);
       };
-      if (state === "needs_person") refuse("it needs the person (a question, an action item or a step waits on them). A correction never hides that.");
+      if (state === "needs_person") refuse("it needs the person (a question, an action item or a plan waits on them). A correction never hides that.");
       if (one.failed) refuse("its agent failed. A correction never hides that; look at it, or start it again (coordinator restart).");
       if (as === "waiting" && state !== "stuck") refuse(`--as waiting is for a thread that reads stuck, and it reads ${state}.`);
       const stuck = as === "waiting" ? stuckReadingOf(one, t) : null;

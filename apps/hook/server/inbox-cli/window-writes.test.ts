@@ -23,6 +23,12 @@ type WindowOnlyReason = "person" | "n/a" | "not yet";
 /** Window writes the forward does not carry (so DOOR_WRITES does not list them), as its keys would name them. */
 const LOCAL_WINDOW_WRITES: readonly string[] = ["POST projects/:id/name", "POST projects/:id/combine", "POST projects/:id/delete", "POST projects/:id/picture"];
 
+/** Writes made by a command with its own handler, not a row of the table. */
+const OWN_COMMANDS: Readonly<Record<string, string>> = {
+  // inbox-approvals-command.ts
+  "POST messages/:id/approval": "inbox approvals link | add | out",
+};
+
 const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST threads/:id/seen": "n/a",
   "POST grid/seen": "n/a",
@@ -125,6 +131,7 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/settings": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/tot": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/clear": "not yet",
+  "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/hide": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/restart": "not yet",
   "POST coordinators/(coo_[0-9A-HJKMNP-TV-Z]{26})/switch": "not yet",
   "POST spaces": "not yet",
@@ -137,11 +144,13 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST accounts-claude-add": "person",
   "POST accounts-claude-code": "person",
   "POST accounts-claude-remove": "person",
+  "POST accounts-codex-add": "person",
+  "POST accounts-codex-remove": "person",
   "POST accounts-codex-reset": "person",
   "POST update": "not yet",
 };
 
-const commandWrites = new Set(COMMANDS.flatMap((c) => [...(c.route ? [c.route.path] : []), ...(c.also ?? [])].map((path) => `POST ${path}`)));
+const commandWrites = new Set([...COMMANDS.flatMap((c) => [...(c.route ? [c.route.path] : []), ...(c.also ?? [])].map((path) => `POST ${path}`)), ...Object.keys(OWN_COMMANDS)]);
 const windowWrites = new Set([...Object.keys(DOOR_WRITES), ...LOCAL_WINDOW_WRITES]);
 
 describe("window writes and commands", () => {

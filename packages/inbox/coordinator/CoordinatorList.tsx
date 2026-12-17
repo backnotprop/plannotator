@@ -9,11 +9,17 @@ import { rowTimeIso } from '../rowDelivery';
 import { SimilarName, similarNames, type NameParts } from '../similarNames';
 import { titleOf } from '../components/rowParts';
 import { CoordinatorAsks } from './CoordinatorAsks';
+import type { GoalAnswer } from './goalAnswers';
+import { CoordinatorHidden, type HiddenItem } from './CoordinatorHidden';
+import { hiddenRows, shownLines } from './hiddenRows';
+import { RowHide } from './RowHide';
+import { useHide } from './useHide';
 import { CoordinatorMark, GROUP_WORDS } from './CoordinatorMark';
 import { coordinatorFocus, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks } from './coordinatorFocus';
 import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, panelGroups, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
-import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+import { CoordinatorPeek, OpenThread, PeekHide } from './CoordinatorPeek';
+import { RowGo } from './RowGo';
 import { reasonOf } from './rowReason';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
@@ -49,7 +55,7 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
   return row.waiting_on ? inboxWaitingWords(row.waiting_on, now).long : null;
 }
 
-const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; place: RowPlace } & PeekProps) {
+const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, onHide, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; onHide?: (thread: string) => void; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
   const status = statusLineOf(line.entry)?.text ?? null;
   const agent = line.thread.agent;
@@ -100,10 +106,12 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
               {status}
             </span>
           )}
+          {/* The room the Open thread arrow takes, right after the words (the person, 2026-12-17); it lies over this. */}
+          <span className="ib-co-goslot" aria-hidden="true" />
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
           {asks.length > 0 && <>
-            <span className="ib-co-askn" title={`Goals: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
-            <span className="ib-sr">{`, Goals: ${asks.join(', ')}`}</span>
+            <span className="ib-co-askn" title={`Goals & asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
+            <span className="ib-sr">{`, Goals & asks: ${asks.join(', ')}`}</span>
           </>}
           <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
@@ -112,16 +120,23 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
         </span>
         {detail && <span className="ib-sr" data-co-waiting={!reason ? '' : undefined} dir="auto">{detail}</span>}
       </button>
+      {/* Straight to the thread, past the row's details (the person, 2026-12-17). */}
+      <span className="ib-co-gos">
+        <RowGo title="Open thread" label={`Open thread: ${title}`} onPress={() => onOpen(line.id)} />
+        {onHide && <RowHide name={title} onPress={() => onHide(line.id)} />}
+      </span>
       {peekOpen && (
-        <CoordinatorPeek
-          id={peekId}
-          threadId={line.id}
-          progress={progress}
-        >
-          {detail && <div className="ib-co-reason" dir="auto">{detail}</div>}
-          {!history && <div className="ib-co-actions"><OpenThread line={line} onOpen={() => onOpen(line.id)} /></div>}
-          {history?.(line)}
-        </CoordinatorPeek>
+        <PeekHide.Provider value={onHide ? () => onHide(line.id) : null}>
+          <CoordinatorPeek
+            id={peekId}
+            threadId={line.id}
+            progress={progress}
+          >
+            {detail && <div className="ib-co-reason" dir="auto">{detail}</div>}
+            {!history && <div className="ib-co-actions"><OpenThread line={line} onOpen={() => onOpen(line.id)} /></div>}
+            {history?.(line)}
+          </CoordinatorPeek>
+        </PeekHide.Provider>
       )}
     </li>
   );
@@ -196,12 +211,17 @@ interface ListProps {
   selectedPlace?: MachinePlace;
   onOpen: (thread: string) => void;
   onJumpToAsk?: (message: string, key: string) => void;
+  /** Where each completed ask was answered, and the way to a message, for the Goals & asks rows. */
+  askAnswers?: ReadonlyMap<string, GoalAnswer>;
+  onShowMessage?: (at: GoalAnswer) => void;
   /** A worker’s question or file lives in the conversation, outside the goal tabs. */
   onJumpToMessage?: (message: string) => void;
   history?: PeekProps['history'];
 }
 
-export function CoordinatorList({ review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, onJumpToMessage, history }: ListProps) {
+const NO_ANSWERS: ReadonlyMap<string, GoalAnswer> = new Map();
+
+export function CoordinatorList({ review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, askAnswers = NO_ANSWERS, onShowMessage, onJumpToMessage, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -216,6 +236,15 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
     openSubagent?.(id);
   }, [openSubagent]);
   const kindOf = useCallback((line: Worker) => (line.id === peek ? 'open' : 'one'), [peek]);
+  const hide = useHide(coordinator.id);
+  const canHide = !!coordinator.hidden;
+  const hidden = useMemo(() => hiddenRows(coordinator.hidden), [coordinator.hidden]);
+  const shown = useMemo(() => shownLines(lines.lines, coordinator.hidden), [lines.lines, coordinator.hidden]);
+  const hideThread = useCallback((id: string) => {
+    onPeek(null);
+    hide('thread', id, true);
+  }, [hide, onPeek]);
+  const hideAsk = useCallback((key: string) => hide('ask', key, true), [hide]);
   const [highlight, setHighlight] = useState(false);
   const subs = subagents?.lines;
   useEffect(() => {
@@ -231,13 +260,24 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
   const groups = useMemo(() => {
     const here = (all: readonly CoordinatorLine[]) => (selectedPlace ? all.filter((line) => selectedPlace.threads.has(line.id)) : all);
     if (subs?.length) {
-      return panelGroups<Worker>([...here(lines.lines), ...subs]);
+      return panelGroups<Worker>([...here(shown), ...subs]);
     }
+    if (shown !== lines.lines) return panelGroups(here(shown));
     return selectedPlace ? lines.groups.flatMap(({ group, lines }) => (here(lines).length ? [{ group, lines: here(lines) }] : [])) : lines.groups;
-  }, [lines, subs, selectedPlace]);
+  }, [lines, shown, subs, selectedPlace]);
   const names = useMemo(() => similarNames(lines.lines.map(({ id, row }) =>
     ({ id, name: titleOf(row), project: row.project?.name }))), [lines.lines]);
   const asks = coordinator.asks ?? NO_ASKS;
+  const shownAsks = useMemo(() => (hidden.asks.size ? asks.filter((ask) => !hidden.asks.has(ask.key)) : asks), [asks, hidden]);
+  const hiddenItems = useMemo(() => [...(coordinator.hidden ?? [])].reverse().flatMap((h): HiddenItem[] => {
+    const id = `${h.kind}:${h.id}`;
+    if (h.kind === 'thread') {
+      const line = lines.byId.get(h.id);
+      return line && (!selectedPlace || selectedPlace.threads.has(h.id)) ? [{ id, line }] : [];
+    }
+    const ask = !selectedPlace && onJumpToAsk ? asks.find((a) => a.key === h.id) : undefined;
+    return ask ? [{ id, ask }] : [];
+  }), [coordinator.hidden, lines.byId, selectedPlace, asks, onJumpToAsk]);
   const asksOn = useMemo(() => {
     const names = new Map<string, string[]>();
     for (const ask of asks) for (const thread of ask.threads ?? []) {
@@ -251,7 +291,7 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
     <aside ref={root} className="ib-co-side" aria-label="Threads" data-coordinator-list="" data-sub-highlight={highlight || undefined}>
       <div className="ib-co-sidehead">
         <h2>Threads</h2>
-        <span className="ib-co-n">{lines.lines.length + (subs?.length ?? 0)}</span>
+        <span className="ib-co-n">{shown.length + (subs?.length ?? 0)}</span>
       </div>
       <div className="ib-co-scroll"><div className="ib-co-rows">
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
@@ -275,11 +315,12 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]}>
               {(line, place) => 'sub' in line
                 ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToMessage ?? NO_JUMP} />
-                : <Row line={line} parts={names.get(line.id)} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={onPeek} asks={asksOn.get(line.id) ?? NO_NAMES} place={place} />}
+                : <Row line={line} parts={names.get(line.id)} history={history} onOpen={onOpen} peekOpen={peek === line.id} onPeek={onPeek} asks={asksOn.get(line.id) ?? NO_NAMES} onHide={canHide ? hideThread : undefined} place={place} />}
             </VisibleRows>
           </WorkerGroup>
         ))}
-        {!selectedPlace && onJumpToAsk && asks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={asks} threads={lines.byId} onJump={onJumpToAsk} />}
+        {!selectedPlace && onJumpToAsk && shownAsks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} chat={coordinator.thread_id} asks={shownAsks} threads={lines.byId} onJump={onJumpToAsk} answers={askAnswers} onShow={onShowMessage ?? NO_JUMP} onHide={canHide ? hideAsk : undefined} />}
+        <CoordinatorHidden items={hiddenItems} onOpen={onOpen} onJump={onJumpToAsk} onUnhide={(kind, id) => hide(kind, id, false)} />
       </div></div>
     </aside>
   );
