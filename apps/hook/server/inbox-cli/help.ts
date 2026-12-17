@@ -10,7 +10,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "<project> is its id (prj_…), the name the window shows, or its folder's name. A name that fits two is refused",
       "  with each as you can type it. A linked computer's project is '<name> on <computer>', or add --computer <name or id>;",
       "  every linked computer is asked unless --computer keeps to one.",
-      "  A change to a linked computer that is away waits and goes when it is back; a delete is refused until it is back.",
+      "  A change to a linked computer that is asleep waits and goes when it is back; a delete is refused until it is back.",
     ],
     shape: "A project is { id, name, root, threads, unread, archived, combined, part_of, computer }",
   },
@@ -19,7 +19,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     naming: [
       "<thread> is its id (msg_…) or the name the window shows. A name that fits two is refused with each id.",
       "  A linked computer's thread is '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
-      "  A change to a linked computer that is away waits and goes when it is back; a delete is refused until it is back.",
+      "  A change to a linked computer that is asleep waits and goes when it is back; a delete is refused until it is back.",
     ],
     shape: "A thread is { id, name, state, project, unread, pinned, priority, snoozed_until, tags, questions, action_items, picked, messages, last_activity, computer } (questions, action_items: how many are open; picked: picked by the person, not sent)",
   },
@@ -27,7 +27,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     intro: "The questions and action items agents asked the person, on this computer and on linked ones. Read any; change only your own.",
     naming: [
       "<question> is its id, <message id>/<key>, as list prints it; an answered one may need --thread <thread> to be found.",
-      "  A thread is its id or name, as in threads. A linked computer's needs nothing more; one that is away gets your change when it is back.",
+      "  A thread is its id or name, as in threads. A linked computer's needs nothing more; one that is asleep gets your change when it is back.",
       "No command answers, picks or reopens a question, or marks an action item for the person: that is theirs alone.",
       "replace, withdraw and done take only what your own session asked, or what the person's Re-ask handed to your session.",
       "A picked question (the person picked an answer and has not sent it) still waits on them: leave it.",
@@ -44,7 +44,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "<agent> is its id as list prints it (a launch id, or a session id), any session id it had, or the exact name it shows.",
       "  A name that fits two is refused with each id; part of a name never names one. A linked computer's agent is",
       "  '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
-      "  A stop, Try again, start or message on a linked computer goes now, or is refused while that computer is away: nothing waits for later.",
+      "  A stop, Try again, start or message on a linked computer goes now, or is refused while that computer is asleep: nothing waits for later.",
       "Only an agent started from the Inbox (New message) has Stop and Try again, as in the window; can says which it offers now.",
       "What you start or write is yours, never the person's: the thread names you, and the agent reads that it is another agent's",
       "  words, not the person's or their approval. It runs with the person's own permission setting; you cannot ask for more.",
@@ -70,7 +70,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     intro: "Pull requests: a thread's, as its card shows them, and the Pull requests page's, on this computer and on linked ones.",
     naming: [
       "<thread> is named as in threads. <ref> is owner/repo#123 (GitHub), group/project!45 (GitLab), or the PR's URL.",
-      "  A change to a linked computer's thread that is away waits and goes when it is back.",
+      "  A change to a linked computer's thread that is asleep waits and goes when it is back.",
       "add and remove record you as who added or removed the PR, never the person. Approve, merge and close are the person's.",
     ],
     shape:
@@ -109,6 +109,33 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     writes: true,
     here: true,
   },
+  files: {
+    intro: "A thread's files, as its Files panel shows them, on this computer and on linked ones: list them, print a text one, or save copies.",
+    naming: [
+      "<thread> is named as in threads. <file> is its id (att_…) as list prints it, or its exact name; a name two files share is refused with each id.",
+      "Only the thread's own files are reached. The person's comments and drafts not sent yet are theirs: no command reads them.",
+      "No command says where a file is on disk (on a linked computer it is not on this one at all): files save puts a copy where you want it.",
+    ],
+    shape: "list answers { thread, files: [file, …] }; a file is { id, name, kind, size, message, sent_at, shown, changed, missing, approval }.\n  read answers { thread, file, text }; save answers { thread, saved: [{ …file, saved_as }] }",
+  },
+  machines: {
+    intro: "This computer and the computers linked to it (Settings → Linked machines). `computers` is the same command.",
+    naming: [
+      "--computer <name or id> keeps outbox to one computer.",
+      "Linking, unlinking, updating and renaming a computer, and cancelling a kept change, are the person's, in the window: no command does them.",
+    ],
+    shape: "list answers { machines: [machine, …] }; a machine is { id, name, self, state, version, last_seen, both_ways, waiting, update }\n  (state: online, connecting, asleep (cannot be reached now), needs_update or revoked; update: the newer version it can take, or null).\n  outbox answers { waiting: [{ computer, what, thread, state, queued_at }, …] }",
+  },
+  tags: {
+    intro: "The tags of the Inbox's list, one per name across linked computers, with how many threads each holds.",
+    naming: ["To tag or untag a thread: plannotator inbox threads tag|untag <thread> <tag>. Use a tag's name as list prints it."],
+    shape: "list answers { tags: [{ name, threads }, …] }",
+  },
+  phones: {
+    intro: "The phones paired with the Inbox on this computer and on each linked one (an experimental switch: list says where it is off).",
+    naming: ["--computer <name or id> keeps to one computer. Pairing and removing a phone are the person's, in the window: no command does them."],
+    shape: "list answers { phones: [phone, …], not_listed }; a phone is { id, name, platform, paired_at, last_seen, app_version, computer }",
+  },
   plans: {
     intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
     naming: [
@@ -124,9 +151,10 @@ const self = "plannotator";
 
 /** One line per noun: its verbs, that each takes --json, and where its page is. */
 export function commandTree(): string[] {
-  return NOUNS.map((noun) => {
+  return NOUNS.flatMap((noun) => {
     const verbs = COMMANDS.filter((c) => c.noun === noun).map((c) => c.verb);
-    return `${self} inbox ${noun} ${verbs.join("|")} [--json]    (${self} inbox ${noun} --help)`;
+    const line = `${self} inbox ${noun} ${verbs.join("|")} [--json]    (${self} inbox ${noun} --help)`;
+    return noun === "machines" ? [line, `${self} inbox computers …    (the same as machines)`] : [line];
   });
 }
 
@@ -153,11 +181,12 @@ export function nounPage(noun: string): string {
               ? ['  a change answers { "ok": true, …, "undo": "<command>", "by": … }; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.']
               : [
                 '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
-                '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
+                '  that computer is asleep; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
               ]),
           "--session <host>:<id> names you on the change when your shell does not.",
         ]
       : [`--json: one JSON answer. ${page.shape}; an error, { "error": { code, message } }.`]),
+    "Times: in text, this computer's own clock with the day and zone; in --json, UTC.",
     "Exit 0 done, 1 refused or no Inbox, 2 bad usage; on failure stdout is empty and stderr says '<code>: <message>'.",
   );
   return `${lines.join("\n")}\n`;
