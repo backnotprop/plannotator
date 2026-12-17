@@ -156,7 +156,7 @@ test('nothing is read before the window has drawn its first list: then each usag
   const usage: string[] = [];
   page.on('request', (request) => {
     const path = new URL(request.url()).pathname;
-    if (/^\/api\/inbox\/(accounts|accounts\/antigravity|codex\/account|opencode\/usage)$/.test(path)) usage.push(path);
+    if (/^\/api\/inbox\/(accounts|accounts\/antigravity|accounts\/codex|opencode\/usage)$/.test(path)) usage.push(path);
   });
   let letList = () => {};
   const held = new Promise<void>((go) => {
@@ -171,7 +171,7 @@ test('nothing is read before the window has drawn its first list: then each usag
   await page.waitForTimeout(1500);
   expect(usage).toEqual([]);
   letList();
-  await expect.poll(() => [...usage].sort()).toEqual(['/api/inbox/accounts', '/api/inbox/accounts/antigravity', '/api/inbox/codex/account', '/api/inbox/opencode/usage']);
+  await expect.poll(() => [...usage].sort()).toEqual(['/api/inbox/accounts', '/api/inbox/accounts/antigravity', '/api/inbox/accounts/codex', '/api/inbox/opencode/usage']);
   await page.waitForTimeout(1000);
   expect(usage).toHaveLength(4);
   await context.close();

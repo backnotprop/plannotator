@@ -48,7 +48,7 @@
 import { INBOX_CAPABILITY_SWITCH_KEYS, isInboxRecipientSessionId, type InboxCodexAccount, type InboxLimitReset } from "@plannotator/core/inbox-types";
 import { CAPABILITY_NOTE_FIELD } from "./inbox-capability-note";
 import { computerName } from "./computer-name";
-import { accountName } from "./inbox-claude-accounts";
+import { accountName } from "./inbox-account-folders";
 import type { PlanUsageTool } from "./inbox-usage-reader";
 import { encodeInboxResponse } from "./inbox-encoding";
 import { randomBytes, randomInt, timingSafeEqual } from "node:crypto";
@@ -624,6 +624,10 @@ const DOOR_OWN_ROUTES = [
   { method: "POST", route: "accounts-claude-add", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-claude-code", grant: "machine", needs: "accounts" },
   { method: "POST", route: "accounts-claude-remove", grant: "machine", needs: "accounts" },
+  // Codex's (inbox-codex-accounts.ts); its read is `accounts-codex` above.
+  { method: "GET", route: "accounts-codex-sign-in", grant: "machine", needs: "accounts" },
+  { method: "POST", route: "accounts-codex-add", grant: "machine", needs: "accounts" },
+  { method: "POST", route: "accounts-codex-remove", grant: "machine", needs: "accounts" },
   { method: "GET", route: "update", grant: "machine", needs: "machine_update" },
   { method: "POST", route: "update", grant: "machine", needs: "machine_update" },
 ] as const satisfies readonly { method: "GET" | "POST"; route: string; grant: "phone" | "machine"; needs?: DoorOwnNeeds }[];
@@ -921,6 +925,13 @@ export interface InboxDevicesContext {
     add: (name: string) => Promise<unknown>;
     status: (id: string) => unknown;
     code: (id: string, code: string) => boolean;
+    remove: (id: string) => Promise<unknown>;
+  };
+  /** This Inbox's own Codex accounts (inbox-codex-accounts.ts), for a linked computer's window: Main first, then, while `experimental.accounts` is on, those added. */
+  codexAccounts?: {
+    read: (options: { added: boolean }) => Promise<unknown>;
+    add: (name: string) => Promise<unknown>;
+    status: (id: string) => unknown;
     remove: (id: string) => Promise<unknown>;
   };
   /** This Inbox's own plan usage by agent, for a linked computer's window. */
@@ -1635,13 +1646,33 @@ export function createInboxDevices(context: InboxDevicesContext) {
     return await door(route, device.id, req.headers.get(MACHINE_WINDOW_HEADER) === "1", await context.readBody(req));
   };
 
+  type AddedAccounts = NonNullable<InboxDevicesContext["codexAccounts"]>;
+  const badAccountId = () => json({ error: "id: an account's id.", code: "validation_error" }, 422);
+  const signInStatus = (accounts: Pick<AddedAccounts, "status">, url: URL): Response => {
+    const id = url.searchParams.get("id") ?? "";
+    return ACCOUNT_ID.test(id) ? json(accounts.status(id) ?? { state: "not_found" }) : badAccountId();
+  };
+  const addAccount = async (accounts: Pick<AddedAccounts, "add">, req: Request): Promise<Response> => {
+    const name = accountName((await context.readBody(req)).name);
+    return name ? json(await accounts.add(name)) : json({ error: "name: the account's name, one line, at most 80 characters.", code: "validation_error" }, 422);
+  };
+  const removeAccount = async (accounts: Pick<AddedAccounts, "remove">, req: Request): Promise<Response> => {
+    const { id } = await context.readBody(req);
+    return typeof id === "string" && ACCOUNT_ID.test(id) ? json(await accounts.remove(id)) : badAccountId();
+  };
+
   /** A linked machine's own routes (`DOOR_OWN_ROUTES`), each answered only when `hasOwn` says so. */
   const machineOwn: Record<MachineOwnName, (req: Request, url: URL, device: InboxDevice, here: boolean) => Promise<Response>> = {
     // Only this Inbox's own read, so it never passes on a third machine's. Of the query, only Refresh's `fresh`.
     "GET accounts": (req, url, device) => toWindow(req, device, "/api/inbox/accounts", url.searchParams.get("fresh") === "1" ? "?fresh=1" : "", null, req.signal),
     "GET accounts-antigravity": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.antigravity() }) : routeNotFound(device)),
     "GET accounts-opencode": async (_req, _url, device) => (context.planUsage ? json({ usage: await context.planUsage.opencode() }) : routeNotFound(device)),
-    "GET accounts-codex": async (_req, _url, device) => (context.planUsage ? json({ state: "accounts", accounts: [{ number: 1, name: "Main", account: await context.planUsage.codex() }] }) : routeNotFound(device)),
+    "GET accounts-codex": async (_req, _url, device) =>
+      context.codexAccounts
+        ? json(await context.codexAccounts.read({ added: context.accountsOn?.() === true }))
+        : context.planUsage
+          ? json({ state: "accounts", accounts: [{ number: 1, name: "Main", account: await context.planUsage.codex() }] })
+          : routeNotFound(device),
     "POST accounts-codex-reset": async (req, _url, device) => {
       if (!context.planUsage) return routeNotFound(device);
       if (req.headers.get(MACHINE_WINDOW_HEADER) !== "1") return json(INBOX_RESET_WINDOW_ONLY_BODY, 403);
@@ -1656,23 +1687,17 @@ export function createInboxDevices(context: InboxDevicesContext) {
     // Tag an agent on another computer (inbox-far-tags.ts): who the machine asking is comes from its token only.
     "GET taggable-agents": async (_req, _url, device) => (context.farTags ? context.farTags.agents() : routeNotFound(device)),
     // Add and Remove (inbox-claude-accounts.ts): this Inbox's own accounts only, each input checked as the window's route checks it.
-    "GET accounts-claude": async (_req, url) => {
-      const id = url.searchParams.get("id") ?? "";
-      return ACCOUNT_ID.test(id) ? json(context.claudeAccounts!.status(id) ?? { state: "not_found" }) : json({ error: "id: an account's id.", code: "validation_error" }, 422);
-    },
-    "POST accounts-claude-add": async (req) => {
-      const name = accountName((await context.readBody(req)).name);
-      return name ? json(await context.claudeAccounts!.add(name)) : json({ error: "name: the account's name, one line, at most 80 characters.", code: "validation_error" }, 422);
-    },
+    "GET accounts-claude": async (_req, url) => signInStatus(context.claudeAccounts!, url),
+    "POST accounts-claude-add": async (req) => addAccount(context.claudeAccounts!, req),
     "POST accounts-claude-code": async (req) => {
       const body = await context.readBody(req);
       const id = typeof body.id === "string" && ACCOUNT_ID.test(body.id) ? body.id : null;
       return json({ ok: !!id && typeof body.code === "string" && context.claudeAccounts!.code(id, body.code) });
     },
-    "POST accounts-claude-remove": async (req) => {
-      const body = await context.readBody(req);
-      return typeof body.id === "string" && ACCOUNT_ID.test(body.id) ? json(await context.claudeAccounts!.remove(body.id)) : json({ error: "id: an account's id.", code: "validation_error" }, 422);
-    },
+    "POST accounts-claude-remove": async (req) => removeAccount(context.claudeAccounts!, req),
+    "GET accounts-codex-sign-in": async (_req, url) => signInStatus(context.codexAccounts!, url),
+    "POST accounts-codex-add": async (req) => addAccount(context.codexAccounts!, req),
+    "POST accounts-codex-remove": async (req) => removeAccount(context.codexAccounts!, req),
     "POST far-wake": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.wake) : routeNotFound(device)),
     "POST agent-reply": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.reply) : routeNotFound(device)),
     "POST far-delivered": async (req, _url, device) => (context.farTags ? await farTagWrite(device, () => context.readBody(req), context.farTags.delivered) : routeNotFound(device)),

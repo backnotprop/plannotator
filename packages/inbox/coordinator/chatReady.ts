@@ -3,7 +3,8 @@
  * notices), the thread's files (drawn under its messages) and, while that message asks which agents to use, the agents
  * and the cloud accounts it names. All are asked for beside the thread's own
  * read, which the chat already waits for, so the chat is its final height from its first frame and a person who
- * scrolls to its end stays there. A chunk or a read that fails does not hold the chat: it draws as it did before.
+ * scrolls to its end stays there. A chunk or a read that fails, or has not come after HOLD_MS
+ * (a linked computer that is away), does not hold the chat: it draws as it did before.
  */
 import { useEffect, useState } from 'react';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
@@ -13,6 +14,8 @@ import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
 import { heldThreadFiles, readThreadFiles } from '../data/queries/files';
 import { CoordinatorFirstPart, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
 
+/** The longest a chat waits for these before it draws without them. */
+export const HOLD_MS = 1_500;
 const PARTS = [CoordinatorFirstPart, CoordinatorNoticePart, CoordinatorHeadPart, CoordinatorSidePart];
 const partsIn = () => PARTS.every((part) => part.isLoaded());
 /** Asked for once per machine at a time: every pane of the same chat waits on the same read. */
@@ -37,6 +40,7 @@ export function useCoordinatorChatReady(threadId: string | null): boolean {
       : null;
     const files = heldThreadFiles(threadId!) ? null : readThreadFiles(threadId!);
     const linked = cloud !== null && heldCloudLinked(cloud) === undefined ? readCloudLinked(cloud) : null;
+    const late = setTimeout(() => live && setFailed(key), HOLD_MS);
     Promise.all([...PARTS.map((part) => part.preload()), read, files, linked]).then(
       () => {
         if (!live) return;
@@ -47,6 +51,7 @@ export function useCoordinatorChatReady(threadId: string | null): boolean {
     );
     return () => {
       live = false;
+      clearTimeout(late);
     };
   }, [waiting, key, agents, machine, cloud]);
   return !waiting || failed === key;

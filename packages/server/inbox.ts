@@ -323,7 +323,9 @@ import { accountsTestOptions } from "./inbox-accounts";
 import { createClaudeUsage } from "./inbox-claude-usage";
 import { createInboxAntigravityUsage } from "./inbox-antigravity-usage";
 import type { PlanUsageTool } from "./inbox-usage-reader";
-import { accountName, createClaudeAccounts } from "./inbox-claude-accounts";
+import { accountName, type AccountTool } from "./inbox-account-folders";
+import { createClaudeAccounts } from "./inbox-claude-accounts";
+import { createCodexAccounts } from "./inbox-codex-accounts";
 import { INBOX_ACTIVITY_MAX_DAYS, type InboxLaunchRecord, type InboxNoteAutoAdd, type InboxPullRiskAnswer } from "@plannotator/core/inbox-types";
 import { createInboxOpenInRoute, inboxDataDirs, inboxViewRefusal, systemOpenInLauncher, type InboxLinkPulls, type InboxOpenInLauncher } from "./inbox-open-in";
 import type { InboxSendLinkPulls } from "./inbox-links-not-found";
@@ -1014,7 +1016,7 @@ export interface InboxServerOptions {
   /** Tests: voice dictation's endpoints, and where to look for a Codex CLI besides PATH (packages/server/inbox-voice.ts). */
   voice?: { chatgptUrl?: string; openaiUrl?: string; extraClis?: readonly string[] };
   /** Tests: the `claude` the Accounts read and Add run, how long a read waits, when a stuck run is killed, and how long an answer serves (inbox-claude-usage.ts). */
-  accounts?: { environment?: AgentEnvironment; timeoutMs?: number; hardLimitMs?: number; cacheMs?: number };
+  accounts?: { environment?: AgentEnvironment; codexEnvironment?: AgentEnvironment; timeoutMs?: number; hardLimitMs?: number; cacheMs?: number };
   /** The Qwen Code wake's clock and time limits (inbox-qwen-wake.ts): tests shorten them. */
   qwenWake?: { now?: () => number; sendTimeoutMs?: number; receiptTimeoutMs?: number; comebackMs?: number; socketParent?: string };
   /** The T3 Code wake (inbox-t3-wake.ts): tests pass a scripted T3, a clock and a log. */
@@ -4264,7 +4266,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Each session's connection that was told so: its first poll is answered at once, so one that starts a subagent right away shows it. */
   const subagentsToldTo = new Map<string, unknown>();
   /**
-   * Agents in the cloud on the person's boat and Conductor accounts: on by default, and nothing goes to either until
+   * Agents in the cloud on the person's boat and Conductor accounts: off by default; on, nothing goes to either until
    * one is linked. Off (`cloud-agents`), no request goes to either (every one goes through `cloudAccounts.fetch` below),
    * their routes answer as unknown ones do, and no window or agent is told of them. A linked key stays where it is kept.
    */
@@ -8839,8 +8841,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Voice dictation (inbox-voice.ts): Settings → Voice, its one-time announcement and its routes. */
   // Settings → Agents' Codex account line: read from Codex when the page asks, never polled (inbox-codex-account.ts).
   // The same `codex` and Codex home a launch finds (the plain env launch uses), so the line is the account a launch runs as.
+  const codexEnvironment = () => options.accounts?.codexEnvironment ?? createAgentEnvironmentFor({ platform: process.platform, homeDir: process.env.PLANNOTATOR_TEST_SANDBOX ? join(dataDir, "agents-home") : homedir(), env: launchOwnEnv() });
   const codexAccount = createInboxCodexAccount({
-    environment: () => createAgentEnvironmentFor({ platform: process.platform, homeDir: process.env.PLANNOTATOR_TEST_SANDBOX ? join(dataDir, "agents-home") : homedir(), env: launchOwnEnv() }),
+    environment: codexEnvironment,
     ready: () => launch.availableFor(INBOX_CODEX_HOST),
     dataDir,
     ...(options.voice?.extraClis ? { extraClis: options.voice.extraClis } : {}),
@@ -8899,6 +8902,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const accountsOn = () => resolveExperimental(loadConfig(), "accounts");
   const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...options.accounts, on: accountsOn, environment: accountsEnvironment });
   const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir, sweepAtStart: accountsOn() });
+  /** Codex's accounts, the read too, as Claude's (inbox-codex-accounts.ts): only while the switch is on. */
+  const codexAccounts = createCodexAccounts({ environment: codexEnvironment, main: { read: readCodexUsage }, dataDir, sweepAtStart: accountsOn(), ...(options.voice?.extraClis ? { extraClis: options.voice.extraClis } : {}) });
 
   /** "Open in" for attachments: launches an app on this computer, so local only (never the tailnet, never the device door). */
   const openInLauncher = options.openInLauncher ?? systemOpenInLauncher();
@@ -10527,8 +10532,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const cloudView = () => ({ agents: cloudAgents.listed().map(cloudAgents.view) });
         if (path === "/api/inbox/cloud-agents" && req.method === "GET") return json({ ...cloudView(), available: await cloudGate.available(cloudAgents.listed().length) });
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-        // Pairing, Test, keys and the wake address only while the person has cloud agents on: off, nothing is changed or woken.
-        if (!cloudAgentsOn()) return json({ error: "Cloud agents are off on this computer.", code: "cloud_agents_off" }, 404);
+        // Paired agents (pairing, Test, keys, the wake address) are not behind `cloud-agents`, which is boat and Conductor
+        // alone: they work as in 0.29.37 with that switch off.
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         try {
@@ -10955,15 +10960,24 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Settings → Accounts: the owner's logins and usage, and a read that goes to the Keychain and to Anthropic,
       // so another site gets no answer and no way to start one. One check for this
       // computer's read and a linked machine's, which is not forwarded any other way. On the door for a machine only.
-      // Add and Remove (experimental.accounts): Claude Code's own sign-in and sign-out, in a folder of this Inbox's.
+      // Add and Remove (experimental.accounts): Claude Code's or Codex's own sign-in and sign-out, in a folder of this Inbox's.
       // Not there at all while the switch is off. The same two checks as the read, and the server session on writes.
-      const claudeAccount = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/claude(?:\/([a-z0-9][a-z0-9-]{0,39})(\/code)?)?$/.exec(path);
-      if (claudeAccount && accountsOn()) {
+      const addedAccount = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/(claude|codex)(?:\/([a-z0-9][a-z0-9-]{0,39})(\/code)?)?$/.exec(path);
+      // Codex's accounts and their usage, here or on a linked machine. Off: Main alone, here and there.
+      const codexRead = addedAccount?.[2] === "codex" && !addedAccount[3] && req.method === "GET";
+      if (addedAccount && (accountsOn() || codexRead) && !(addedAccount[2] === "codex" && addedAccount[4])) {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
-        // A linked machine's row: the same step on that machine, through its door (inbox-machines.ts `claudeAccountOf`).
-        const [, machine, id, code] = claudeAccount;
+        // A linked machine's row: the same step on that machine, through its door (inbox-machines.ts `accountStepOf`).
+        const [, machine, named, id, code] = addedAccount;
+        const tool = named as AccountTool;
+        if (codexRead) {
+          if (!machine) return json(await codexAccounts.read({ added: accountsOn() }));
+          const there = await machines.codexAccountsOf(machine, req.signal);
+          return json(there.state === "accounts" && !accountsOn() ? { ...there, accounts: there.accounts.filter((row) => row.number === 1) } : there);
+        }
+        const accounts = tool === "codex" ? codexAccounts : claudeAccounts;
         const write = async () => {
           const body = await readBody(req);
           return checkServerSession(body, serverSession) === "mismatch" ? null : body;
@@ -10975,19 +10989,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
           if (!body) return stale();
           const name = accountName(body.name);
           if (!name) throw new InboxError("validation_error", "name: the account's name, one line, at most 80 characters.", { field: "name" });
-          return json(machine ? await machines.claudeAccountOf(machine, { op: "add", name }) : await claudeAccounts.add(name, { here: thisComputersWindow(req, via) }));
+          return json(machine ? await machines.accountStepOf(machine, tool, { op: "add", name }) : await accounts.add(name, { here: thisComputersWindow(req, via) }));
         }
         if (code) {
           if (req.method !== "POST") return json({ error: "Use POST." }, 405);
           const body = await write();
           if (!body) return stale();
           const given = typeof body.code === "string" ? body.code : "";
-          return json(machine ? await machines.claudeAccountOf(machine, { op: "code", id, code: given }) : { ok: claudeAccounts.code(id, given) });
+          return json(machine ? await machines.accountStepOf(machine, tool, { op: "code", id, code: given }) : { ok: claudeAccounts.code(id, given) });
         }
-        if (req.method === "GET") return json(machine ? await machines.claudeAccountOf(machine, { op: "status", id }) : (claudeAccounts.status(id) ?? { state: "not_found" }));
+        if (req.method === "GET") return json(machine ? await machines.accountStepOf(machine, tool, { op: "status", id }) : (accounts.status(id) ?? { state: "not_found" }));
         if (req.method === "DELETE") {
           if (!(await write())) return stale();
-          return json(machine ? await machines.claudeAccountOf(machine, { op: "remove", id }) : await claudeAccounts.remove(id));
+          return json(machine ? await machines.accountStepOf(machine, tool, { op: "remove", id }) : await accounts.remove(id));
         }
         return json({ error: "Use GET or DELETE." }, 405);
       }
@@ -11002,16 +11016,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         if (machine) return json({ usage: await machines.planUsageOf(machine, tool as PlanUsageTool, req.signal) });
         return json({ usage: await (tool === "opencode" ? openCodeUsage : antigravityUsage).read() });
       }
-      // A linked machine's Codex account, and the person's press on a banked reset, here or there (inbox-codex-account.ts).
-      const codexAccounts = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/(codex|codex-reset)$/.exec(path);
-      if (codexAccounts) {
-        const [, machine, what] = codexAccounts;
+      // The person's press on a banked Codex reset, here or there (inbox-codex-account.ts). Codex's read is above.
+      const codexReset = /^\/api\/inbox\/accounts(?:\/(ibx_[0-9A-HJKMNP-TV-Z]{26}))?\/codex-reset$/.exec(path);
+      if (codexReset) {
+        const [, machine] = codexReset;
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
-        }
-        if (what === "codex") {
-          if (req.method !== "GET") return json({ error: "Use GET." }, 405);
-          return json(machine ? await machines.codexAccountsOf(machine, req.signal) : { state: "accounts", accounts: [{ number: 1, name: "Main", account: await readCodexUsage() }] });
         }
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
@@ -12585,6 +12595,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Add and Remove from a linked computer's window: this Inbox's own accounts, while its switch is on.
       accountsOn: () => accountsOn(),
       claudeAccounts,
+      codexAccounts,
       planUsage: { antigravity: () => antigravityUsage.read(), opencode: () => openCodeUsage.read(), codex: readCodexUsage, useCodexReset: resetCodexUsage },
       port: () => port,
       registry: () => registry,
@@ -12862,6 +12873,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     cloudWake.stop();
     voice.stop();
     codexAccount.stop();
+    codexAccounts.stop();
     // An answer in progress is saved. Open clients lose the connection (the force below cuts their
     // `closing` short); one that polls the next Inbox gets a 404, and stops.
     ask.stop();

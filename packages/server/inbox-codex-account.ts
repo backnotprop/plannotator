@@ -26,6 +26,7 @@ import { readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { inboxResetWorthIt, type InboxCodexAccount, type InboxCodexAccountRow, type InboxCodexLimit, type InboxLimitReset, type InboxLimitResets, type InboxMachineCodexAccountsRead } from "@plannotator/core/inbox-types";
 import { writeAgentFileAtomic } from "./agent-files";
+import { FOLDER_ID } from "./inbox-account-folders";
 import { codexHome, type AgentEnvironment } from "./inbox-agents";
 import { codexCliCandidates } from "./inbox-codex-wake";
 
@@ -128,7 +129,7 @@ export function parsePeerCodexAccounts(value: unknown): InboxMachineCodexAccount
   for (const row of value.accounts.slice(0, 50)) {
     const account = record(row) ? peerCodexAccount(row.account) : null;
     if (!record(row) || !account || typeof row.name !== "string" || !Number.isInteger(row.number)) return { state: "needs_update" };
-    accounts.push({ number: row.number as number, name: row.name.replace(/\p{Cc}/gu, " ").slice(0, 80), account });
+    accounts.push({ number: row.number as number, name: row.name.replace(/\p{Cc}/gu, " ").slice(0, 80), ...(typeof row.id === "string" && FOLDER_ID.test(row.id) ? { id: row.id } : {}), account });
   }
   return { state: "accounts", accounts };
 }

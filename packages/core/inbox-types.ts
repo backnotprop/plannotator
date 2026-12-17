@@ -1706,15 +1706,22 @@ export interface InboxLimitReset {
   account: InboxCodexAccount | null;
 }
 
-/** One Codex account on a machine: Main, number 1. */
+/** One Codex account on a machine (inbox-codex-accounts.ts): Main, number 1, then those added there, with the folder `id` Remove takes. */
 export interface InboxCodexAccountRow {
   number: number;
   name: string;
+  id?: string;
   account: InboxCodexAccount;
 }
 
+/** `GET /api/inbox/accounts/codex`: Main, then, while `experimental.accounts` is on, those added. */
+export interface InboxCodexAccountsRead {
+  state: "accounts";
+  accounts: InboxCodexAccountRow[];
+}
+
 /** `GET /api/inbox/accounts/<machine>/codex`: a linked machine's Codex accounts, or why there are none (as `InboxMachineAccountsRead`). */
-export type InboxMachineCodexAccountsRead = { state: "accounts"; accounts: InboxCodexAccountRow[] } | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
+export type InboxMachineCodexAccountsRead = InboxCodexAccountsRead | { state: "offline" } | { state: "needs_update" } | { state: "unreachable" };
 
 /** A monthly spend limit, in dollars, that an OpenCode Console workspace sets (Zen's models are paid as used). Words: `inbox-opencode-budget.ts`. */
 export interface InboxOpenCodeBudget {

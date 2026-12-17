@@ -7,9 +7,9 @@ import { useOverview } from '../useOverview';
 import { ageText, overviewNearLimit, resetText, type OverviewMeter } from '../accountsOverview';
 import { usageAccounts, type UsageAccount, type UsageLimit } from '../usageAvailability';
 import { SidebarTrigger } from '../shell/sidebar';
-import { claudeAccounts } from '../data/claudeAccounts';
+import { addedAccounts, type AccountTool } from '../data/addedAccounts';
 import { useAccounts } from '../useAccounts';
-import { AccountAdd, signInHeld } from './AccountAdd';
+import { AccountAdd, toolOfHeldSignIn } from './AccountAdd';
 import { useWaitingAgents } from '../planRecovery';
 import { ClaudeResetLink, LimitReset } from './LimitReset';
 
@@ -37,11 +37,11 @@ function Meter({ limit, now, stale }: { limit: UsageLimit; now: Date; stale: boo
 }
 
 /** Remove on an added account's row (experimental.accounts): signs that folder out, then deletes it. Main has none. */
-function RemoveAccount({ removable, name, onRemoved }: { removable: { id: string; machine: string | null }; name: string; onRemoved: () => void }) {
+function RemoveAccount({ tool, removable, name, onRemoved }: { tool: AccountTool; removable: { id: string; machine: string | null }; name: string; onRemoved: () => void }) {
   const [state, setState] = useState<'idle' | 'removing' | 'failed'>('idle');
   const remove = async () => {
     setState('removing');
-    const answer = await claudeAccounts.remove(removable.id, removable.machine).catch(() => null);
+    const answer = await addedAccounts.remove(tool, removable.id, removable.machine).catch(() => null);
     if (answer?.state === 'removed' || answer?.state === 'not_found') onRemoved();
     else setState('failed');
   };
@@ -68,7 +68,7 @@ function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; 
   const reset = meter && resetText(meter.resetsAt, now);
   const pi = group.tool === 'pi';
   const meta = [
-    group.tool === 'claude-code' && (row.name !== 'Main' || row.removable) && row.name,
+    (group.tool === 'claude-code' || group.tool === 'codex') && (row.name !== 'Main' || row.removable) && row.name,
     row.plan,
     group.tool === 'antigravity' && (primary?.scope ?? (row.name !== 'Main' && row.name)),
     pi && row.name !== 'Codex' && row.name !== 'OpenCode Go' && row.name,
@@ -131,7 +131,7 @@ function AccountRow({ account, solo, now, onRemoved }: { account: UsageAccount; 
             {limits.map((limit, i) => (
               <Meter key={i} limit={limit} now={now} stale={row.stale} />
             ))}
-            {onRemoved && removable && <RemoveAccount removable={removable} name={row.name} onRemoved={onRemoved} />}
+            {onRemoved && removable && <RemoveAccount tool={group.tool === 'codex' ? 'codex' : 'claude'} removable={removable} name={row.name} onRemoved={onRemoved} />}
           </div>
         </div>
         {(row.claudeReset || waiting > 0) && <ClaudeResetLink waiting={waiting} />}
@@ -152,16 +152,19 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
   const setup = useUsageSetup(readings, threads, !!enable);
   const { groups } = setup;
   const { machines, view } = useAccounts();
-  const [addOpen, setAddOpen] = useState(signInHeld);
+  /** The agent the open Add row is for; null while it is closed. */
+  const [addTool, setAddTool] = useState<AccountTool | null>(toolOfHeldSignIn);
   const readAgain = () => refresh(true);
   const add =
-    adding && addOpen ? (
+    adding && addTool ? (
       <AccountAdd
         key="add"
-        rows={groups.find((group) => group.tool === 'claude-code')?.rows ?? []}
+        tool={addTool}
+        onTool={groups.some((group) => group.tool === 'codex') ? setAddTool : null}
+        rows={groups.find((group) => group.tool === (addTool === 'codex' ? 'codex' : 'claude-code'))?.rows ?? []}
         machines={machines.map(({ id, name }) => ({ id, name }))}
         onAdded={readAgain}
-        onClose={() => setAddOpen(false)}
+        onClose={() => setAddTool(null)}
       />
     ) : null;
   // Opening the page reads nothing more: the reads keep their timing, and Refresh is here.
@@ -194,7 +197,7 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
               </a>
             )}
             {adding && (
-              <button type="button" className="ib-u-tool ib-u-add" data-ov-add-open="" disabled={addOpen} onClick={() => setAddOpen(true)}>
+              <button type="button" className="ib-u-tool ib-u-add" data-ov-add-open="" disabled={addTool !== null} onClick={() => setAddTool('claude')}>
                 <Icon name="plus" size={16} />
                 Add account
               </button>
@@ -219,7 +222,7 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
         <div className="ib-u-list">
           {rows.flatMap((account, i) => [
             rows.length > 1 && account.section !== rows[i - 1]?.section && <h2 key={account.section}>{account.section}</h2>,
-            <AccountRow key={account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={adding ? readAgain : null} />,
+            <AccountRow key={account.row.removable ? `${account.row.key}:${account.row.removable.id}` : account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={adding ? readAgain : null} />,
           ])}
         </div>
         <UsageSetup setup={setup} enable={enable && (async () => { await enable(); switched(); })} error={error} />
