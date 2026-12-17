@@ -1,11 +1,11 @@
 /**
- * The one-image overlay (no `images`, no region comments): on a phone its
- * Close button and where its caption sits; on a computer, the overlay as it
- * always was (DOM-gated). happy-dom lays nothing out, so the stage's box, the
+ * The one-image overlay (no `images`, no region comments): its Close button
+ * (at the foot on a phone, top right on a computer) and where its caption sits;
+ * on a computer the picture, caption and keys are as they always were (DOM-gated). happy-dom lays nothing out, so the stage's box, the
  * button's place and the image's own size are given here.
  *
- * What regresses: anything new showing on a computer (a button, the caption
- * moved, the picture fitted differently); a phone with no way to close but a
+ * What regresses: a computer with no visible way to close it, or the caption
+ * moved or the picture fitted differently by the button; a phone with no way to close but a
  * thin strip of dark ground beside a tall picture (no Escape on a phone); a
  * close button that eats Escape or the tap beside the picture; focus left
  * nowhere after the button closes the overlay; a small picture's caption far
@@ -126,19 +126,20 @@ async function pointer(stage: HTMLElement, type: string, x: number, y: number) {
 /** origin/main's caption, byte for byte: at the window's foot, no inline style, no data attribute. */
 const MAIN_CAPTION = '<div class="pointer-events-none absolute inset-x-0 bottom-[2.5vh] mx-auto max-w-[90vw] truncate text-center text-sm text-white/70">Target mark</div>';
 
-describe.if(hasDom)('ImageLightbox: one picture on a computer is as it always was', () => {
+describe.if(hasDom)('ImageLightbox: one picture on a computer has its Close button at the top right, and is otherwise as it always was', () => {
   for (const swipe of [false, true]) {
-    test(`no Close button and the caption at the window's foot, before and after the picture loads and zooms${swipe ? ' (swipe on)' : ''}`, async () => {
+    test(`a Close button at the top right and the caption at the window's foot, before and after the picture loads and zooms${swipe ? ' (swipe on)' : ''}`, async () => {
       screen(1280);
       const { host, dialog } = await open(() => {}, swipe);
       const same = () => {
-        expect(dialog.querySelector('[data-lightbox-close]')).toBeNull();
-        expect(dialog.querySelector('button')).toBeNull();
+        expect(dialog.querySelector('[data-lightbox-close]')!.className).toContain('right-5 top-5');
+        expect(dialog.querySelectorAll('button').length).toBe(1);
         // The caption is the dialog's own last child, outside the stage and the swipe track, as on main.
         expect(dialog.lastElementChild!.outerHTML).toBe(MAIN_CAPTION);
         expect(dialog.querySelector('[data-lightbox-caption]')).toBeNull();
-        expect(dialog.children.length).toBe(2);
-        expect(dialog.firstElementChild!.hasAttribute(swipe ? 'data-lightbox-track' : 'data-lightbox-stage')).toBe(true);
+        expect(dialog.children.length).toBe(3);
+        expect(dialog.firstElementChild!.hasAttribute('data-lightbox-close')).toBe(true);
+        expect(dialog.children[1]!.hasAttribute(swipe ? 'data-lightbox-track' : 'data-lightbox-stage')).toBe(true);
       };
       same();
       const { stage, img } = await load(host, 600, 2400);
@@ -194,13 +195,13 @@ describe.if(hasDom)('ImageLightbox: one picture on a phone, its Close button', (
     expectFocusOn(opener, 'the opener');
   });
 
-  test('just under the phone width (767 px) it has the button; at 768 px it has none', async () => {
+  test('just under the phone width (767 px) the button is at the foot; at 768 px it is at the top right', async () => {
     screen(767);
-    expect((await open()).close()).not.toBeNull();
+    expect((await open()).close()!.className).toContain('bottom-');
     await act(async () => { for (const cleanup of cleanups.splice(0)) cleanup(); });
     document.body.replaceChildren();
     screen(768);
-    expect((await open()).close()).toBeNull();
+    expect((await open()).close()!.className).toContain('top-5');
   });
 
   test('Escape and a tap beside the picture still close it on a phone', async () => {
