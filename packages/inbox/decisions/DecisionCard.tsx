@@ -33,6 +33,10 @@ import { DontAskCards } from '../components/DontAsk';
 import { CommentPictures, QuestionPictures } from '../commentPictures';
 import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
 import { DecisionLookPane, useDecisionLook, useLookStacked } from './DecisionLook';
+import { inboxEmbedUrl } from '../data/actions/embed';
+
+/** A question's ```html and ```svg fences draw here as in the thread. */
+const CONTEXT_EMBEDS = { frameUrl: inboxEmbedUrl };
 
 /**
  * A line the card draws as a sentence: its first letter capitalised, but only when its first word is plain lower-case
@@ -303,6 +307,7 @@ export function DecisionCard(props: DecisionCardProps) {
             <ContextMarkdown
               className="ib-body ib-dm-ctx"
               data-decision-context=""
+              htmlEmbeds={CONTEXT_EMBEDS}
               markdown={contextWithout(q.context ?? '')}
               messageId={decision.message.id}
               sender={{ author: decision.message.author, inline_images: decision.pictures.inline, picturesOnly: true }}

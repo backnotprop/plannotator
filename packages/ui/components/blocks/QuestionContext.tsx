@@ -27,6 +27,8 @@ const QUESTION_CONTEXT_CSS = `
 .question-context h3 { font-size: 13.5px; }
 /* A diagram's labels are paragraphs, measured before they land here: the rules above would clip them. */
 .question-context [data-diagram-block] p { font-size: inherit; line-height: inherit; white-space: inherit; color: inherit; }
+/* A diagram's box is one height from its source to its drawing: the choices under it never move as it loads. */
+.question-context [data-diagram-block] [data-diagram-inline] { height: min(65vh, 20rem) !important; overflow: auto; }
 `;
 
 /**
