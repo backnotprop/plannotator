@@ -19,7 +19,7 @@ const shots = process.env.ASKS_LINKED_SHOTS ? resolve(process.env.ASKS_LINKED_SH
 
 test.afterAll(async () => removeInboxScratch());
 
-test('asks and threads linked: counts on the workers, no agent on an ask, and the row under the mouse changes alone', async ({ browser }) => {
+test('asks and threads linked: no agent on an ask, and the row under the mouse changes alone', async ({ browser }) => {
   test.setTimeout(180_000);
   const root = inboxScratch('plannotator-asks-linked-');
   const dataDir = join(root, 'data');
