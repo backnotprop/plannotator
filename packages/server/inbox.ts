@@ -8618,6 +8618,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     putBack: (record) => laterPutBack(store, record, undefined, (id) => store.project(id)),
     changed: () => {
       for (const listener of laterListeners) listener();
+      // A waiting New message is a row of the list (inbox-later-rows.ts): windows and linked machines read it again, as for a snooze.
+      for (const listener of snoozeListeners) listener();
     },
     log: (line) => process.stderr.write(`${line}\n`),
   });
