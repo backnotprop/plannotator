@@ -82,7 +82,7 @@ import { RunStopPlace } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
 import { ReplyContext, replyContexts } from '../coordinator/ReplyContext';
 import { useWorkerLinks } from '../coordinator/workerLinks';
-import { coordinatorChatSpeaker, coordinatorReplyPosition } from '../coordinator/coordinatorSpeaker';
+import { coordinatorChatSpeaker, speaksForCoordinator } from '../coordinator/coordinatorSpeaker';
 import { runLineSpeaks } from './runLineSpeaks';
 import { OwnStartMark } from '../parts/ownStartMark';
 import { CloudWakeLine } from '../cloud/CloudWakeLine';
@@ -4910,7 +4910,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                 comments={preview?.comments ?? sentCommentsByReply.get(message.id)?.groups}
                 landed={landing?.messageId === message.id || landedOn.current === `${thread.thread_id}/${message.id}`} stopHold={stopHold} onOpenRow={(jump) => openSentRow(jump, allFiles, acts)}>{children}</PersonMessage>
             : children;
-          const ownReply = coordinatorChat ? coordinatorReplyPosition(message, feed[index - 1], hiddenNow, speakerNames, formerSpeakers) : undefined;
+          const ownReply = coordinatorChat && speaksForCoordinator(message, speakerNames, formerSpeakers);
           const routine = coordinatorChat && message === last && delivered?.state === 'delivered'
             && !delivered.stuck && !delivered.ended && !takeBackLast && !shownRun && !savedCard && !tagLines.length;
           before.push(

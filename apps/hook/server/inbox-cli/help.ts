@@ -3,7 +3,7 @@
 import { COMMANDS, NOUNS } from "./table";
 
 /** Each noun's own words: what it is, how one is named, and its JSON shape. The rest of a page is every noun's. */
-const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string }> = {
+const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string; undo?: string; now?: true }> = {
   projects: {
     intro: "The projects in the Inbox's sidebar, on this computer and on linked ones.",
     naming: [
@@ -37,6 +37,34 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     shape:
       "list answers { questions: [question, …], total, next } (next: the mark for --after, or null); show answers { question }.\n  A question is { id, ref, kind, prompt, context, choices, recommendation, why, pictures, stopped, holds_up, state, answer, picked_by,\n  asked_by, asked_at, replaced_by, thread, computer }: ref is <id>@<revision>, the name that withdraws or replaces it on purpose once\n  the person picked it; stopped, what its agent cannot go on without (or null); holds_up, the work it holds up; asked_at, when it was\n  asked; replaced_by, the question or message that superseded it (or null)",
     undo: "A change is a message in the thread, as send_message's: there is no undo. --key <any string> makes a rerun send once.",
+  },
+  agents: {
+    intro: "The agents of the sidebar's Agents, on this computer and on linked ones: what each is doing, Stop and Try again on one the Inbox started, and starting or writing to one.",
+    naming: [
+      "<agent> is its id as list prints it (a launch id, or a session id), any session id it had, or the exact name it shows.",
+      "  A name that fits two is refused with each id; part of a name never names one. A linked computer's agent is",
+      "  '<name> on <computer>', or add --computer <name or id>; its id needs neither.",
+      "  A stop, Try again, start or message on a linked computer goes now, or is refused while that computer is away: nothing waits for later.",
+      "Only an agent started from the Inbox (New message) has Stop and Try again, as in the window; can says which it offers now.",
+      "What you start or write is yours, never the person's: the thread names you, and the agent reads that it is another agent's",
+      "  words, not the person's or their approval. It runs with the person's own permission setting; you cannot ask for more.",
+      "A thread's Claude Code subagents: plannotator inbox subagents --help.",
+    ],
+    shape:
+      "list answers { agents: [agent, …], total, counts, next } (next: the mark for --after, or null); show answers { agent }.\n  An agent is { id, name, host, state, live, waiting, blocked, project, thread, model, effort, run, can, started_at, last_seen_at,\n  computer } (state: waiting, working, idle or ended; waiting: its threads that wait on the person; blocked: \"permission\" or\n  \"question\" while it asks the person in its own terminal; run: the run line's state, for one the Inbox started; can: \"stop\",\n  \"try_again\"); show adds run_line { state, since, cause } and steps { done, total, doing }",
+    undo: "Stop, Try again, start and message have no undo: the next message in its thread starts a stopped agent again. --key <any string> makes a rerun start or send once.",
+    now: true,
+  },
+  subagents: {
+    intro: "A thread's Claude Code subagents, as its Subagents panel shows them (an experimental switch: each command says when it is off).",
+    naming: [
+      "<thread> is named as in threads, or by its agent as in agents. <subagent> is its key (<session>.<id>) as list prints it,",
+      "  its id, or its exact name.",
+    ],
+    shape:
+      "list answers { thread, subagents: [subagent, …], more_finished }. A subagent is { key, name, type, state, doing, steps, checklist,\n  asked, parent, started_at, ended_at, can_stop } (state: working, waiting, paused, done, failed or stopped)",
+    undo: "stop and message have no undo: a stopped subagent's session goes on without it. --key <any string> makes a rerun send once.",
+    now: true,
   },
   plans: {
     intro: "The plans agents sent (:::plan) and the person's verdict, on this computer and on linked ones.",
@@ -76,8 +104,12 @@ export function nounPage(noun: string): string {
       ? [
           page.undo ?? "Each change prints the command that undoes it. delete has none: it is permanent, as in the window.",
           `--json: one JSON answer. ${page.shape};`,
-          '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
-          '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
+          ...(page.now
+            ? ['  a change answers { "ok": true, …, "undo": null, "by": … }; one that changes nothing, "changed": false; an error, { "error": { code, message } }.']
+            : [
+                '  a change answers { "ok": true, …, "undo": "<command>" | null, "by": … }, or { "waiting_for": "<computer>", … } while',
+                '  that computer is away; one that changes nothing, "changed": false and no undo; an error, { "error": { code, message } }.',
+              ]),
           "--session <host>:<id> names you on the change when your shell does not.",
         ]
       : [`--json: one JSON answer. ${page.shape}; an error, { "error": { code, message } }.`]),

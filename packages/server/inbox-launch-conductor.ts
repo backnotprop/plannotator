@@ -40,7 +40,8 @@
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { INBOX_CONDUCTOR_AGENTS, INBOX_CONDUCTOR_HOST, INBOX_CONDUCTOR_NAME, inboxConductorModelOf, isInboxConductorAgent, type InboxConductorAgent, type InboxLaunchRecord, type InboxMessage } from "@plannotator/core/inbox-types";
+import { INBOX_CONDUCTOR_AGENTS, INBOX_CONDUCTOR_HOST, INBOX_CONDUCTOR_NAME, INBOX_HOST_NAMES, inboxConductorModelOf, isInboxConductorAgent, type InboxConductorAgent, type InboxLaunchRecord, type InboxMessage } from "@plannotator/core/inbox-types";
+import { agentCommandLeadOf } from "@plannotator/shared/inbox/coordinator-words";
 import { writeAgentFileAtomic } from "./agent-files";
 import { conductorLeft, type ConductorLeft } from "./inbox-conductor-left";
 import { ConductorNoAnswer, ConductorRefused, conductorMessageId, type ConductorApi, type ConductorMessage, type ConductorSessionStatus, type ConductorWorkspace } from "./inbox-conductor-api";
@@ -678,7 +679,10 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
             wentNot = patch === null;
           }
           const ids = [...files.ids, ...(patch ? [{ id: patch.id }] : [])];
-          text = conductorFirstWords(withMissed(root?.body ?? input.firstTurn ?? "", files.missed), patch && { path: patch.path, files: local!.files });
+          // Another agent's start by command: the notice above its words (coordinator-words.ts), never the person's.
+          const lead = root ? agentCommandLeadOf(root, INBOX_HOST_NAMES) : null;
+          const words = root?.body ?? input.firstTurn ?? "";
+          text = conductorFirstWords(withMissed(lead ? `${lead}\n\n${words}` : words, files.missed), patch && { path: patch.path, files: local!.files });
           if (deleted(launch.id)) return gone();
           await api.send(made.sessionId, { messageId: id, message: text, ...(ids.length ? { attachments: ids } : {}) });
         } catch (error) {

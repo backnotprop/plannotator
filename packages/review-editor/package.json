@@ -8,6 +8,8 @@
     "./tree-styles": "./pierreTree.css",
     "./shortcuts": "./shortcuts.ts",
     "./worker-pool": "./workerPool.tsx",
+    "./components/image-diff/geometry": "./components/image-diff/geometry.ts",
+    "./components/image-diff/imageDiffSettings": "./components/image-diff/imageDiffSettings.ts",
     "./components/*": "./components/*.tsx",
     "./utils/*": "./utils/*.ts",
     "./hooks/*": "./hooks/*.ts",
