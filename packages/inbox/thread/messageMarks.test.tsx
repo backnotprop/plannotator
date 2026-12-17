@@ -107,15 +107,18 @@ test.skipIf(!hasDom)("one agent at work: each of its messages draws its still ic
   expect(heads()).toEqual([['Claude Code', 'face'], ['You', 'none'], ['Claude Code', 'face']]);
   expect(titleFace()?.querySelector('.ib-rxm')).not.toBeNull();
   expect(titleFace()?.querySelector('.ib-sr')?.textContent).toBe('Claude Code, Working. ');
-  expect(document.querySelectorAll('[data-message-article] .ib-rxm')).toHaveLength(0);
+  // Nowhere else in the pane (messages, the sessions pile): the title's face alone moves.
+  expect([...document.querySelectorAll('.ib-rxm')].filter((el) => !el.closest('[data-title-face]'))).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)('several agents at work: every message keeps the icon that says who wrote it, none moving', async () => {
   working(CLAUDE, CODEX);
   await render(threadOf([message(CLAUDE, 1), message(CODEX, 2), message(YOU, 3), message(CLAUDE, 4)]));
   expect(heads()).toEqual([['Claude Code', 'face'], ['Codex', 'face'], ['You', 'none'], ['Claude Code', 'face']]);
+  expect(document.querySelector('.ib-ss-pile')?.querySelectorAll('.ib-mk')).toHaveLength(2);
   expect(titleFace()?.querySelector('.ib-rxm')).not.toBeNull();
-  expect(document.querySelectorAll('[data-message-article] .ib-rxm')).toHaveLength(0);
+  // Nowhere else in the pane (messages, the sessions pile): the title's face alone moves.
+  expect([...document.querySelectorAll('.ib-rxm')].filter((el) => !el.closest('[data-title-face]'))).toHaveLength(0);
 });
 
 test.skipIf(!hasDom)("the title's face is the agent the thread belongs to and stays it as others write", async () => {
