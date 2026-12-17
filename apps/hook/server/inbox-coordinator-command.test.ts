@@ -333,7 +333,7 @@ describe("run", () => {
     };
     const no = { status: 403, json: { code: "not_a_coordinator", error: "Your session is not a coordinator's chat agent." } };
     expect(await guide(["--help"], { status: 200, json: { text: "No instructions.", json: null } })).toBe("# The coordinator: a guide for the agent that is one");
-    expect(await guide(["--help"], no)).toBe("# Coordinators: reading them and acting on them from outside");
+    expect(await guide(["--help"], no)).toBe("# Coordinators: reading, acting on and managing them from outside");
     expect(await guide(["--of", "Release week", "--help"], no)).toBe("# The coordinator: a guide for the agent that is one");
   });
 

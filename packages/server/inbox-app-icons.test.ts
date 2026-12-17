@@ -1,6 +1,6 @@
 /**
  * The Inbox as an installed app: the manifest names only icons this server
- * serves, each at the size the file really is, in the person's favicon style.
+ * serves, each at the size the file really is: Glass, for everybody.
  * The icons are the studio's files, byte for byte.
  */
 import { describe, expect, test } from "bun:test";
@@ -20,7 +20,7 @@ const ICON_SHA256: Record<string, string> = {
 };
 
 type Icon = { src: string; sizes: string; type: string };
-const icons = (style: unknown) => inboxManifest(style).icons as Icon[];
+const icons = () => inboxManifest().icons as Icon[];
 
 /** Width and height from a PNG's IHDR. */
 function pngSize(bytes: Uint8Array): string {
@@ -28,56 +28,49 @@ function pngSize(bytes: Uint8Array): string {
   return `${view.getUint32(16)}x${view.getUint32(20)}`;
 }
 
-async function served(path: string, style: unknown): Promise<{ status: number; type: string | null; bytes: Uint8Array }> {
-  const response = inboxAppIconResponse(path, style)!;
+async function served(path: string): Promise<{ status: number; type: string | null; bytes: Uint8Array }> {
+  const response = inboxAppIconResponse(path)!;
   return { status: response.status, type: response.headers.get("content-type"), bytes: new Uint8Array(await response.arrayBuffer()) };
 }
 
 describe("the Inbox's web app manifest", () => {
-  test("every icon it names is served as a PNG of the size it declares, in each favicon style", async () => {
-    for (const style of ["glass", "yellow", "totman"]) {
-      expect(icons(style).length).toBeGreaterThan(0);
-      for (const icon of icons(style)) {
-        const answer = await served(icon.src, style);
-        expect(answer.status).toBe(200);
-        expect(answer.type).toBe("image/png");
-        expect(pngSize(answer.bytes)).toBe(icon.sizes);
-      }
+  test("every icon it names is served as a PNG of the size it declares", async () => {
+    expect(icons().map((icon) => icon.src)).toEqual(["/app-icon/glass-192.png", "/app-icon/glass-512.png"]);
+    for (const icon of icons()) {
+      const answer = await served(icon.src);
+      expect(answer.status).toBe(200);
+      expect(answer.type).toBe("image/png");
+      expect(pngSize(answer.bytes)).toBe(icon.sizes);
     }
   });
 
-  test("the icons follow the favicon style, Glass for anything that is not a style", () => {
-    const names = (style: unknown) => icons(style).map((icon) => icon.src);
-    expect(names("glass")).toEqual(["/app-icon/glass-192.png", "/app-icon/glass-512.png"]);
-    expect(names("yellow")).toEqual(["/app-icon/yellow-192.png"]);
-    expect(names("totman")).toEqual(["/app-icon/face-256.png"]);
-    expect(names("classic")).toEqual(names("glass"));
-    expect(names(undefined)).toEqual(names("glass"));
+  test("the manifest is served as a manifest, and the touch icon is Glass's 180", async () => {
+    const manifest = inboxAppIconResponse("/manifest.webmanifest")!;
+    expect(manifest.headers.get("content-type")).toBe("application/manifest+json; charset=utf-8");
+    expect(await manifest.json()).toEqual(inboxManifest());
+    expect(pngSize((await served("/apple-touch-icon.png")).bytes)).toBe("180x180");
   });
 
-  test("the manifest is served as a manifest, and the touch icon is the style's", async () => {
-    const manifest = inboxAppIconResponse("/manifest.webmanifest", "yellow")!;
-    expect(manifest.headers.get("content-type")).toBe("application/manifest+json; charset=utf-8");
-    expect(await manifest.json()).toEqual(inboxManifest("yellow"));
-    expect(pngSize((await served("/apple-touch-icon.png", "glass")).bytes)).toBe("180x180");
-    expect(pngSize((await served("/apple-touch-icon.png", "totman")).bytes)).toBe("256x256");
+  test("an app installed from an older manifest still gets the Yellow and Face icons it named", async () => {
+    expect((await served("/app-icon/yellow-192.png")).status).toBe(200);
+    expect((await served("/app-icon/face-256.png")).status).toBe(200);
   });
 
   test("a link launched into the installed app reuses its open window", () => {
-    expect(inboxManifest("glass").launch_handler).toEqual({ client_mode: "navigate-existing" });
+    expect(inboxManifest().launch_handler).toEqual({ client_mode: "navigate-existing" });
   });
 
   test("the icons are the studio's files, byte for byte", async () => {
     expect(Object.keys(INBOX_APP_ICON_PATHS).sort()).toEqual(Object.keys(ICON_SHA256).sort());
     for (const [name, sha256] of Object.entries(ICON_SHA256)) {
-      const bytes = (await served(`/app-icon/${name}`, "glass")).bytes;
+      const bytes = (await served(`/app-icon/${name}`)).bytes;
       expect(createHash("sha256").update(bytes).digest("hex")).toBe(sha256);
     }
   });
 
   test("only the listed names are served, and other paths are left to the server", async () => {
-    expect((await served("/app-icon/../inbox.ts", "glass")).status).toBe(404);
-    expect((await served("/app-icon/toString", "glass")).status).toBe(404);
-    expect(inboxAppIconResponse("/favicon.png", "glass")).toBeNull();
+    expect((await served("/app-icon/../inbox.ts")).status).toBe(404);
+    expect((await served("/app-icon/toString")).status).toBe(404);
+    expect(inboxAppIconResponse("/favicon.png")).toBeNull();
   });
 });
