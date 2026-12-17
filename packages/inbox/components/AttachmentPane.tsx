@@ -117,6 +117,7 @@ import { linkedValue, pageStartAt, splitLinked, usePageClear, usePageStart, useP
 import { fileVersions } from './FileVersions';
 import { versionLineWords } from './versionLineWords';
 import { useAttachmentView } from '../thread/useAttachmentView';
+import { recordKey, type FileMemory } from './fileMemory';
 export { unsavedComposer, unsavedComposers };
 
 /** Below this a 300px comments column would leave the file less than 480px. */
@@ -320,17 +321,8 @@ export interface AttachmentPaneHandle {
 /** The panes on screen (one per thread pane) say what they hold in fileCommentsUnsaved.ts: links (App.tsx) and Reload ask. */
 export { openPaneUnsaved };
 
-/** What the pane keeps per file until it closes: the version chosen, where it was read to, and the image's size. */
-interface FileMemory {
-  version?: 'current' | 'sent';
-  scroll?: { top: number; left: number };
-  fit?: 'fit' | 'actual';
-}
-
 const NO_ANNOTATIONS: Annotation[] = [];
 const noop = () => {};
-
-const recordKey = (path: string, version: string) => (version === 'current' ? path : `${path}#${version.slice(0, 12)}`);
 
 /**
  * An attachment opened (record 2.2 to 2.5): beside the thread for markdown,
