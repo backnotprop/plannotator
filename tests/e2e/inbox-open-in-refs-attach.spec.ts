@@ -80,9 +80,10 @@ test('a comment on a file the message names attaches it: in the project, outside
       await expect(page.locator(`[data-referenced-file="${file.path}"]`)).toBeVisible();
       await selectText(page, file.words);
       await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
-      await page.locator('[data-comment-popover] textarea[data-pn-mobile-editable="true"]').last().fill(`About ${file.link}.`);
+      const popover = page.getByRole('dialog', { name: /^Comment on / });
+      await popover.getByRole('textbox').fill(`About ${file.link}.`);
       const attach = page.waitForResponse((r) => r.url().endsWith('/api/inbox/open-in/file/attach'));
-      await page.locator('[data-comment-popover]').getByRole('button', { name: 'Comment', exact: true }).click();
+      await popover.getByRole('button', { name: 'Comment', exact: true }).click();
       const answer = await attach;
       // The window's own request: the page's Origin and session, answered as the person's.
       const request = answer.request();
