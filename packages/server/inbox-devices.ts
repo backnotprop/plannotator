@@ -313,6 +313,12 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // A project's tags (project-tags.ts, mark `project-tags`): a linked machine's window tags this Inbox's projects by a
   // tag's name, as it tags its threads. Phones do not take them.
   { method: "POST", route: /^projects\/([^/]+)\/tags$/, window: (m) => `/api/inbox/projects/${m[1]}/tags`, machineOnly: true },
+  // A project's Rename…, Combine and its Undo, picture or icon, and Delete (mark `project-writes`): a linked machine's
+  // window changes this Inbox's projects as this window does. Phones do not take them.
+  { method: "POST", route: /^projects\/([^/]+)\/name$/, window: (m) => `/api/inbox/projects/${m[1]}/name`, machineOnly: true },
+  { method: "POST", route: /^projects\/([^/]+)\/combine$/, window: (m) => `/api/inbox/projects/${m[1]}/combine`, machineOnly: true },
+  { method: "POST", route: /^projects\/([^/]+)\/picture$/, window: (m) => `/api/inbox/projects/${m[1]}/picture`, machineOnly: true },
+  { method: "POST", route: /^projects\/([^/]+)\/delete$/, window: (m) => `/api/inbox/projects/${m[1]}/delete`, machineOnly: true },
   // A tag's row colour and "Show tag colors" (mark `tag-colours`): a linked machine's window sets them here too, so
   // every machine shows the same colours, and a phone sets them as the window does (its list ⋮ has the switch).
   { method: "POST", route: /^tag-colours$/, window: () => "/api/inbox/tag-colours" },
@@ -375,6 +381,7 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^looks$/, window: () => "/api/inbox/looks", machineOnly: true },
   { method: "POST", route: /^messages\/([^/]+)\/look$/, window: (m) => `/api/inbox/messages/${m[1]}/look`, machineOnly: true },
+  { method: "POST", route: /^messages\/([^/]+)\/look-seen$/, window: (m) => `/api/inbox/messages/${m[1]}/look-seen`, machineOnly: true },
   // A person's click in an agent's page (inbox-artifact-actions.ts, experimental `views`): a linked machine's window
   // records it on this Inbox's thread. Phones draw no html blocks yet.
   { method: "POST", route: /^messages\/([^/]+)\/action$/, window: (m) => `/api/inbox/messages/${m[1]}/action`, machineOnly: true },
@@ -424,6 +431,9 @@ const ALLOWLIST: readonly DoorRoute[] = [
   { method: "GET", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/asks$/, window: (m) => `/api/inbox/coordinators/${m[1]}/asks`, machineOnly: true },
   // What a linked computer's coordinator can start agents on (mark `cloud-linked`, inbox-cloud-accounts.ts): linked there.
   { method: "GET", route: /^cloud-accounts\/linked$/, window: () => "/api/inbox/cloud-accounts/linked", machineOnly: true },
+  // Its paired phones (names, kinds, when seen; never a token), for `plannotator inbox phones list` on a linked computer:
+  // only what that list shows (phones still paired), never the other computers' tokens or a removed phone.
+  { method: "GET", route: /^devices$/, window: () => "/api/inbox/devices/phones", machineOnly: true },
   { method: "POST", route: /^coordinators\/(coo_[0-9A-HJKMNP-TV-Z]{26})\/(end|instructions|settings|tot|clear|restart|switch)$/, window: (m) => `/api/inbox/coordinators/${m[1]}/${m[2]}`, machineOnly: true },
   { method: "GET", route: /^attachments\/([^/]+)\/view$/, window: (m) => `/api/inbox/attachments/${m[1]}/view` },
   // An image's bytes, a video's or a recording's (by Range) and any kind's download (by Range
@@ -508,6 +518,8 @@ const ALLOWLIST: readonly DoorRoute[] = [
   // A thread's Claude Code subagents for a linked machine's window (mark `subagents`, inbox-subagents.md), and its Stop. Writing to one is a reply.
   { method: "GET", route: /^threads\/([^/]+)\/subagents$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents`, machineOnly: true },
   { method: "POST", route: /^threads\/([^/]+)\/subagents\/stop$/, window: (m) => `/api/inbox/threads/${m[1]}/subagents/stop`, machineOnly: true },
+  // Another agent's words into a thread there by command (mark `agent-command`, inbox-agent-command.ts): sent now by the forward, never held.
+  { method: "POST", route: /^threads\/([^/]+)\/tell$/, window: (m) => `/api/inbox/threads/${m[1]}/tell`, machineOnly: true },
   // A thread's side chat for a linked machine's window (mark `side-chat`, inbox-machine-ask.ts): the chats, a thread's
   // chat, a question, what was seen, Stop, and Ask AI's session routes, whose answer streams. `live`: never recorded.
   { method: "GET", route: /^ask$/, window: () => "/api/inbox/ask", machineOnly: true },
@@ -2418,8 +2430,15 @@ export function createInboxDevices(context: InboxDevicesContext) {
       const answer = await pairingChecks(url.searchParams.get("fresh") === "1");
       return json({ checks: answer, lan: lan.state(), tailnet });
     }
+    if (path === "/api/inbox/devices/phones") {
+      if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      if (crossSiteRead(req)) return crossOrigin();
+      const phones = devices.list().filter((d) => d.platform !== AGENT_PLATFORM && d.platform !== MACHINE_PLATFORM && !d.revoked_at);
+      return json({ devices: phones.map((d) => ({ ...publicDevice(d), app: apps.get(d.id) ?? null })) });
+    }
     if (path === "/api/inbox/devices") {
       if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+      if (crossSiteRead(req)) return crossOrigin();
       return json({ devices: devices.list().filter((d) => d.platform !== AGENT_PLATFORM).map((d) => ({ ...publicDevice(d), app: apps.get(d.id) ?? null })) });
     }
     const revokeMatch = /^\/api\/inbox\/devices\/([A-Za-z0-9_]+)\/revoke$/.exec(path);

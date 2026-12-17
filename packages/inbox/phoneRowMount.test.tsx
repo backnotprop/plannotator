@@ -8,7 +8,8 @@
  * last drawn row, End. The indicator dragged to the bottom reaches the last row in one drag, also when the list gets
  * shorter under it or the view moves up with no input of the person's (rows taking their real height), and the person's
  * scroll up (the finger still on the indicator moving, a mouse held on it, a key, a touch, a wheel) stops that at once. ↑, J and K step, and a Shift range picks, by the list's whole order, the rows not drawn
- * too. Select all picks all 1,000; a computer's list draws every row at once, as before.
+ * too. Select all picks all 1,000. A computer's list draws its first rows (and the open thread's), then every row in
+ * tasks with no scroll, the rest held by one block until then; after that every row at once, as before.
  *
  * happy-dom has no layout, so this file says where things are: with `scrollTo(px)` the list's scroller is 800 px tall
  * at the top and every row 90 px, one after another, the list scrolled `px` down; before it, every box is empty.
@@ -345,13 +346,15 @@ test.skipIf(!hasDom)('after a switch to another project the list starts at its f
 test.skipIf(!hasDom)('a list that drew every row (a wider window) keeps every row when it becomes a phone’s', async () => {
   // A phone draws its own row (InboxList), so the elements change; every row is still there, so the scroll keeps its place.
   draw({ phone: false });
+  await settle();
+  expect(drawnIds().length).toBe(N);
   draw({ phone: true });
   expect(drawnIds().length).toBe(N);
   await settle();
   expect(drawnIds().length).toBe(N);
   draw({ phone: false });
   expect(drawnIds().length).toBe(N);
-});
+}, LONG);
 
 test.skipIf(!hasDom)('rows arriving at the top keep the last drawn row drawn, the same element', async () => {
   draw({ phone: true });
@@ -508,16 +511,47 @@ test.skipIf(!hasDom)('Select all picks all 1,000 threads, not only the rows draw
   expect(drawnIds().length).toBe(FIRST_ROWS);
 });
 
-test.skipIf(!hasDom)("a computer's list draws every row at once, as before: no run component, and a scroll renders nothing", async () => {
-  const first = await drawsDuring(() => draw({ phone: false }));
-  expect(drawnIds().length).toBe(N);
-  expect(first.get('Run') ?? 0).toBe(0);
+test.skipIf(!hasDom)("a computer's short list (a rest no longer than the first rows) is drawn whole in its first commit, with no block", () => {
+  const short = Array.from({ length: FIRST_ROWS * 2 }, (_, i) => row(i));
+  draw({ phone: false, sections: [{ ...SECTIONS[0]!, threads: short }, SECTIONS[1]!] });
+  expect(drawnIds()).toEqual(short.map((r) => r.thread_id));
+  expect(host!.querySelector('[data-rows-rest]')).toBeNull();
+});
+
+test.skipIf(!hasDom)("a computer's list draws its first rows, then every row in tasks with no scroll, its rest held by one block; then rows that come are drawn at once and a scroll renders nothing", async () => {
+  draw({ phone: false });
+  // The first commit: the first rows, and one block for the rest (no row, no thread id), so the indicator is as long.
+  expect(drawnIds().length).toBe(FIRST_ROWS);
+  expect(host!.querySelectorAll('[data-section-id="new"] [data-rows-rest]').length).toBe(1);
+  // Nothing scrolled, nothing pressed: every row, and the block gone.
+  await settle();
+  expect(drawnIds()).toEqual(ROWS.map((r) => r.thread_id));
+  expect(host!.querySelector('[data-rows-rest]')).toBeNull();
+  // Done: rows that come are drawn at once (no step), and a scroll renders nothing.
+  draw({ phone: false, sections: [{ ...SECTIONS[0]!, threads: [...Array.from({ length: 200 }, (_, i) => row(`n${i}`)), ...ROWS] }, SECTIONS[1]!] });
+  expect(drawnIds().length).toBe(N + 200);
   const after = await drawsDuring(async () => {
     scrollTo(N * ROW - VIEW);
     await settle(5);
   });
   expect(after.get('InboxList') ?? 0).toBe(0);
   expect(after.get('ListRow') ?? 0).toBe(0);
+});
+
+test.skipIf(!hasDom)("a computer's Select all, pressed before the rest are drawn, picks all 1,000; J and K step by all of them", () => {
+  draw({ phone: false, sections: [SECTIONS[0]!] });
+  expect(drawnIds().length).toBe(FIRST_ROWS);
+  // A computer's row is in its box (`.ib-rw[data-row]`): the rows not drawn yet are in the order after the last drawn.
+  expect(listOrder(list())).toEqual(ROWS.map((r) => r.thread_id));
+  act(() => void rowEl('msg_0')!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, metaKey: true })));
+  act(() => host!.querySelector<HTMLElement>('[data-pick-bar] [aria-label="Select all"]')!.click());
+  expect(host!.querySelector('[data-pick-bar] [data-pick-count]')!.getAttribute('data-pick-count')).toBe(String(N));
+});
+
+test.skipIf(!hasDom)("a computer's list opened on a thread far down draws its row and AROUND past it in the first commit", () => {
+  draw({ phone: false, selected: 'msg_700' });
+  expect(drawnIds().length).toBe(700 + 1 + AROUND);
+  expect(rowEl('msg_700')).not.toBeNull();
 });
 
 test.skipIf(!hasDom)('the scroll indicator dragged to the bottom at once: the list draws on in bounded steps, the view kept at its growing end, to the last row', async () => {

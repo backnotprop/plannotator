@@ -14,8 +14,8 @@
  */
 
 import { answerWords, carriesSendSections, cleanInline, cutAtWord, firstWords, joinAnswers, replyWords, SENT_COMMENTS } from './inbox-folding';
-import type { InboxMessage, InboxQuestion } from './inbox-types';
-import { inboxPermissionCommandLine, isInboxPermissionSession, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL } from './inbox-permission';
+import type { InboxListRow, InboxMessage, InboxQuestion } from './inbox-types';
+import { inboxPermissionCommandPreview, isInboxPermissionSession, INBOX_PERMISSION_ALLOW_ONCE, INBOX_PERMISSION_DENY, INBOX_PERMISSION_TERMINAL } from './inbox-permission';
 import { skillReactionText } from './inbox-skill-reaction';
 import { artifactActionsPreview } from './artifact-action';
 import { inboxPlanDidWords, parseInboxPlanBlock } from './inbox-plan-block';
@@ -61,6 +61,21 @@ export interface InboxRowPreviewInput {
 
 /** The row's line for one message, or null when it has nothing to say. */
 export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
+  return inboxRowPreviewParts(input).latest_preview ?? null;
+}
+
+/** Keep the boundary between code and the Inbox's words, even when the command itself contains “· +N lines”. */
+export function inboxRowPreviewParts(input: InboxRowPreviewInput): Pick<InboxListRow, 'latest_preview' | 'latest_command'> {
+  const { message } = input;
+  const asking = input.questions?.find((q) => live(q) && q.kind !== 'action' && (q.state === 'open' || q.state === 'picked'));
+  if (asking && message.author.kind === 'agent' && isInboxPermissionSession(message.author.session)) {
+    const command = inboxPermissionCommandPreview(message.body, asking.prompt);
+    if (command) return { latest_preview: cutAtWord(command.text, INBOX_ROW_PREVIEW_MAX), latest_command: command.start.length };
+  }
+  return { latest_preview: rowText(input, asking) };
+}
+
+function rowText(input: InboxRowPreviewInput, asking?: InboxRowPreviewQuestion): string | null {
   const { message } = input;
   let read: string | undefined = input.words;
   // Read only when the line gets that far (an agent's question comes first).
@@ -81,7 +96,7 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     if (picked.length === 1 && picked[0]!.permission) {
       const selected = picked[0]!.answer!.selected[0];
       if (selected === INBOX_PERMISSION_ALLOW_ONCE) return 'You approved';
-      if (selected === INBOX_PERMISSION_TERMINAL) return 'You sent the request to Claude Code';
+      if (selected === INBOX_PERMISSION_TERMINAL) return 'You continued in Claude Code';
       if (selected === INBOX_PERMISSION_DENY) return 'You denied';
     }
     // A note-only answer reads as its note, the sent reply's "Note: …" (no empty part between the semicolons).
@@ -96,19 +111,13 @@ export function inboxRowPreview(input: InboxRowPreviewInput): string | null {
     if (carriesSendSections(message.body)) return `You ${SENT_COMMENTS.toLowerCase()}`;
     return null;
   }
-  const questions = (input.questions ?? []).filter(live);
-  const asking = questions.filter((q) => q.kind !== 'action' && (q.state === 'open' || q.state === 'picked'));
-  if (asking.length > 0 && isInboxPermissionSession(message.author.session)) {
-    const line = inboxPermissionCommandLine(message.body, asking[0]!.prompt);
-    if (line) return cut(line);
-  }
-  if (asking.length > 0) return cut(`Asked: ${plain(asking[0]!.prompt)}`);
+  if (asking) return cut(`Asked: ${plain(asking.prompt)}`);
   // A plan to start (`:::plan`): "Plan: <the plan in one sentence>".
   const plan = parseInboxPlanBlock(message.body);
   if (plan) return cut(`Plan: ${plain(plan.summary ?? plan.steps[0]!.title)}`);
   const words = wordsOf();
   if (words) return words;
-  const todo = questions.find((q) => q.kind === 'action' && q.state === 'open');
+  const todo = input.questions?.find((q) => live(q) && q.kind === 'action' && q.state === 'open');
   if (todo) return cut(`Action item: ${plain(todo.prompt).replace(/[?.!:]+$/, '')}`);
   if (files.length > 0) return cut(filesLine(files));
   if (message.guide?.title) return cut(plain(message.guide.title));

@@ -1,12 +1,13 @@
 /**
  * What a coordinator is told of its setup page (experimental switch `coordinator`,
- * docs/agent-guides/inbox-coordinator.md): its projects, workers and the person's instructions. Under the
- * recap of every wake with the person's words, so it holds after a restart, a new session or a compacted context with
- * nothing to remember; in the made note; and in a note of its own when the person changes the instructions. Read by
+ * docs/agent-guides/inbox-coordinator.md): its projects, workers and the person's instructions. In the made note,
+ * in a note of its own when the person changes the setup, and otherwise given as its rules are (inbox-rules-told.ts):
+ * once, again when its context started fresh or the words changed, never under every wake. Read by
  * the coordinator only. Pure: no runtime APIs.
  */
 
 import type { InboxCoordinatorSettings } from "./coordinator-types";
+import { inboxRuleAsKind, inboxRuleForCoordinators } from "./connection";
 
 /** Characters of the instructions a wake carries: past it the rest is one command away (`instructions`). */
 export const COORDINATOR_SETUP_INSTRUCTIONS_MAX = 1200;
@@ -65,6 +66,35 @@ export function coordinatorInstructionsLines(text: string | null | undefined): s
   ].join("\n");
 }
 
+/** The rules only for coordinators, one entry a rule, without the words that mark them: the heading says it once. */
+export function coordinatorRuleUnits(rules: string | null): string[] {
+  const units: string[] = [];
+  for (const line of (rules ?? "").split("\n")) {
+    if (line.trim() === "") continue;
+    if (/^\S/.test(line) || inboxRuleForCoordinators(line) || units.length === 0) units.push(inboxRuleAsKind(line.trim(), "everyone"));
+    else units[units.length - 1] += `\n${line}`;
+  }
+  return units.filter((unit) => unit.trim() !== "");
+}
+
+/**
+ * The person's rules only for coordinators, given to a coordinator once: as it becomes one, again only after its context
+ * started fresh (a compaction, a restart or a resume), or after hours for an agent that cannot say so. No session start
+ * carries them. Added to its next wake or Inbox tool result, never stored in a message (inbox-rules-told.ts).
+ */
+export function coordinatorRulesLines(rules: readonly string[]): string {
+  return rules.length ? `[The person's rules for you as their coordinator. Follow them while you coordinate.]\n${rules.join("\n")}` : "";
+}
+
+/** Only what changed in them since it was last given them. */
+export function coordinatorRulesChangedLines(added: readonly string[], removed: readonly string[]): string {
+  if (!added.length && !removed.length) return "";
+  return ["[The person's rules for you as their coordinator changed.]", ...added.map((rule) => `New: ${rule}`), ...removed.map((rule) => `No longer: ${rule}`)].join("\n");
+}
+
+/** A session that was given them and coordinates no more. */
+export const COORDINATOR_RULES_OVER_LINE = "[You no longer coordinate: the person's rules for coordinators no longer apply to you.]";
+
 interface CoordinatorSetup {
   projects: readonly string[] | null;
   opens?: readonly string[];
@@ -88,8 +118,15 @@ function workerLines({ workers, cloud }: CoordinatorSetup): string {
   if (workers?.length || cloud?.providers.includes("conductor")) lines.push("Give each worker its own thread and keep the person posted here.");
   if (workers && !workers.length && !cloud?.providers.includes("conductor")) return lines.join("\n");
   if (cloud?.providers.length) {
+    // Linked or ticked says which, never when: that is the person's to say (the owner, 2026-12-17: "it's up to users to
+    // decide and dictate when and how coordinators should ever use boat or any cloud agent"). Their rule is that say.
     const providers = cloud.providers.map((one) => one === "boat" ? "boat" : "Conductor");
-    lines.push(`Use ${providers.join(" and ")} for cloud work.${cloud.rule ? " " + cloud.rule : ""}`);
+    const are = `${providers.join(" and ")} ${providers.length === 1 ? "is" : "are"} linked`;
+    const them = providers.length === 1 ? "it" : "them";
+    if (cloud.rule) lines.push(`${are}. The person's rule for ${them}: ${cloud.rule}`);
+    // No worker on their computers and Conductor ticked: the person's own setup says where workers go.
+    else if (workers && !workers.length && cloud.providers.includes("conductor")) lines.push(`${are}. The person picked no workers on their computers, so workers start in Conductor.`);
+    else lines.push(`${are}; use ${them} only when the person has said when and how.`);
   } else if (cloud) lines.push("Keep work off the cloud.");
   return lines.join("\n");
 }

@@ -91,7 +91,7 @@ describe("which message the line shows", () => {
 });
 
 describe("what the line says", () => {
-  test("a permission names the purpose and late effects without spilling code, then records the handoff as such", () => {
+  test("a permission shows the command, line count and effects without the agent’s description, then records the press", () => {
     const { store, send, row } = open();
     const root = send("Run the release checks.", { thread: "release checks" });
     const author = { ...AGENT, session: inboxPermissionSession("ses_a") };
@@ -102,18 +102,38 @@ describe("what the line says", () => {
     const ask = store.sendMessage({ author, project_id: root.project_id, body, reply_to: root.id, permission: true }).message;
     const decision = store.openDecisions()[0]!;
     const command = threadOpenQuestions(store.windowThread(root.id)!.messages).questions[0]!;
-    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, command.command]) {
-      expect(preview).toContain("Publish the build");
+    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, decisionQueueItem(store.openDecisions({ bare: true })[0]!).command_preview, command.command]) {
+      expect(preview).not.toContain("Publish the build");
       expect(preview).toMatch(/push/i);
-      expect(preview).not.toContain("inside-the-script");
+      expect(preview).toStartWith("echo inside-the-script · +60 lines");
+      expect(preview).not.toContain("git push origin main");
     }
+    expect(row(root.id).latest_command).toBe("echo inside-the-script".length);
     expect(decision.message.excerpt).toBeNull();
     expect(command.prompt).toBe(prompt);
     store.savePicks(ask.id, [pick(decision.question, INBOX_PERMISSION_TERMINAL)]);
     const picked = store.questionsOf(ask.id)[0]!;
     store.sendReply(ask.id, { questions: [{ key: picked.key, revision: picked.revision }], idempotency_key: "terminal" });
+    expect(row(root.id).latest_command).toBeUndefined();
     expect(row(root.id).latest_preview).toContain("Claude Code");
     expect(row(root.id).latest_preview).not.toMatch(/approv/i);
+  });
+
+  test("a permission's credentials stay out of the row (sent to linked computers and the phone), Decide and open questions", () => {
+    const { store, send, row } = open();
+    const root = send("Check the account.", { thread: "account" });
+    const author = { ...AGENT, session: inboxPermissionSession("ses_a") };
+    const { body } = inboxPermissionQuestion({
+      session_id: "ses_a", tool_name: "Bash", cwd: "/work/web", permission_mode: null, permission_suggestions: [],
+      tool_input: { command: 'curl -H "Authorization: Bearer ghp_abcdefghijklmnopqrstuvwxyz0123456789" https://api.github.com/user' },
+    }, { agent: "Claude Code", folder: "/work/web", allowHere: false });
+    store.sendMessage({ author, project_id: root.project_id, body, reply_to: root.id, permission: true });
+    const decision = store.openDecisions()[0]!;
+    const command = threadOpenQuestions(store.windowThread(root.id)!.messages).questions[0]!;
+    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, decisionQueueItem(store.openDecisions({ bare: true })[0]!).command_preview, command.command]) {
+      expect(preview).toStartWith("curl [hidden]");
+      expect(preview).not.toContain("ghp_");
+    }
   });
 
   test("a question: Asked: and its prompt, plain; the person's answer: You answered: and the pick", () => {

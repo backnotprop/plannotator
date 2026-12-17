@@ -123,7 +123,16 @@ export function markFootClose(buttons: HTMLElement): void {
   row?.removeAttribute('data-fit');
   drawStepsFit(buttons, false);
   if (oq) drawOpenQuestionsForm(oq, { form: 'full', tight: false });
-  const cut = name.scrollWidth > name.clientWidth + 0.5;
+  // A live name clips inside its mask. Its outer box no longer sees the overflow,
+  // and the mask's own scrollWidth includes the moving strip. Measure just the text.
+  let width = name.scrollWidth;
+  const light = name.querySelector('.ib-st-light');
+  if (light) {
+    const range = name.ownerDocument.createRange();
+    range.selectNodeContents(light);
+    width = Math.round(range.getBoundingClientRect?.().width ?? width);
+  }
+  const cut = width > name.clientWidth + 0.5;
   if (rowFit !== null) row!.setAttribute('data-fit', rowFit);
   drawStepsFit(buttons, stepsFit);
   if (oq && oqFit) drawOpenQuestionsForm(oq, oqFit);

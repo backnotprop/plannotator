@@ -561,7 +561,7 @@ export function OpenQuestionsButton({ questions, actions = [], reask = null, dec
                   <>
                     <span className="ib-oq-main">
                       <span className="ib-oq-p" dir="auto">
-                        {prompt}
+                        {q.command ? <code className="ib-mono">{prompt}</code> : prompt}
                       </span>
                       <span className="ib-oq-meta">
                         {/* Skipped: the row goes quiet ("Skipped · time · place"), never "Draft · Skipped". */}

@@ -191,6 +191,9 @@ export function linkedLaunchBoat(options: {
     turn(launchId, working) {
       ownOf(launchId)?.boat.turn(launchId, working);
     },
+    background(launchId, open) {
+      ownOf(launchId)?.boat.background?.(launchId, open);
+    },
     machineOf(launchId) {
       const own = ownOf(launchId)?.boat.machineOf(launchId);
       if (own) return own;

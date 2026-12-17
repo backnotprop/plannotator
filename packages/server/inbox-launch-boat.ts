@@ -36,9 +36,19 @@ export interface BoatPlace {
   /** The key that made the machine (`boatKeyMark`). */
   key?: string;
   agent?: string;
+  /** The branch of its own its agent works on (`InboxLaunchRecord.boat_branch`). Absent: it works in the person's folder as it is. */
+  branch?: string;
+  /** With `branch`: the commit that starts from (`boatFrom`). Absent: the checkout's last one. */
+  from?: { commit: string; says: string };
   /** Its machine is deleted; what its agent did is all here. */
   gone?: true;
 }
+
+/** What `--from` may name: a branch, a tag or a commit, never an option or a range of git's. */
+export const BOAT_FROM_NAME = /^(?!.*(?:\.\.|@\{|\/\/))[A-Za-z0-9_][A-Za-z0-9._\/+#@-]{0,199}$/;
+/** An agent's own branch, by its thread's name: the launch's last characters keep two of one name apart. No slash: a branch `boat` would be in its way. */
+export const boatBranch = (name: string | null, launchId: string): string =>
+  `boat-${(name ?? "").normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").slice(0, 48).replace(/^-+|-+$/g, "") || "agent"}-${launchId.slice(-4).toLowerCase()}`;
 
 /** A key by a name that says nothing of it. */
 export const boatKeyMark = (key: string): string => createHash("sha256").update(key).digest("hex").slice(0, 16);
@@ -83,7 +93,7 @@ export interface LaunchBoatTools {
   ended(launchId: string): void;
 }
 
-export type BoatLaunch = Pick<InboxLaunchRecord, "id" | "agent" | "folder">;
+export type BoatLaunch = Pick<InboxLaunchRecord, "id" | "agent" | "folder" | "boat_branch" | "boat_from">;
 
 /** A launch's machine, up and with everything on it, ready for its agent to start. */
 export interface BoatSeat {
@@ -100,6 +110,11 @@ export interface LaunchBoat {
   beforeTurn(launch: BoatLaunch): Promise<string | null>;
   /** Whether the launch's agent works now: its machine stays up for that long; after, its work comes back and it may sleep. */
   turn(launchId: string, working: boolean): void;
+  /**
+   * Whether the agent has background work open (a background shell, a background agent) between its turns: its machine
+   * stays up for that too, at most `BACKGROUND_MS` from when it began, since its end starts a turn of the agent's own.
+   */
+  background?(launchId: string, open: boolean): void;
   /**
    * An agent an earlier Inbox left in the middle of its turn (`LaunchChild.keep`): what its host kept, and its process,
    * heard from there on. Null: none. Read from the launch's folder, so known at once; an idle agent left nothing.
@@ -158,13 +173,24 @@ export function createLaunchBoat(options: {
   };
   const keep = (launch: BoatLaunch, machine: string): BoatPlace => {
     const there = `${options.home?.(machine) ?? BOAT_HOME}/${basename(launch.folder).replace(/[^A-Za-z0-9._-]/g, "-") || "work"}`;
-    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id), key: boatKeyMark(calls.key), agent: launch.agent };
+    const place = { launchId: launch.id, machine, here: launch.folder, there, dir: options.launchDir(launch.id), key: boatKeyMark(calls.key), agent: launch.agent, ...(launch.boat_branch ? { branch: launch.boat_branch } : {}), ...(launch.boat_from ? { from: launch.boat_from } : {}) };
     writeAgentFileAtomic(fileOf(launch.id), JSON.stringify(place), 0o600);
     places.set(launch.id, place);
     options.placed?.(launch.id, machine);
     return place;
   };
   const working = new Set<string>();
+  /** The launches whose agent has background work open between turns, each until `BACKGROUND_MS` is up. */
+  const holds = new Map<string, ReturnType<typeof setTimeout>>();
+  /** Its agent works, in a turn or on background work: its machine stays up. */
+  const busy = (id: string) => working.has(id) || holds.has(id);
+  const unhold = (id: string): boolean => {
+    const timer = holds.get(id);
+    if (timer === undefined) return false;
+    clearTimeout(timer);
+    holds.delete(id);
+    return true;
+  };
   /** The last process of each launch. */
   const children = new Map<string, LaunchChild>();
   /**
@@ -252,7 +278,7 @@ export function createLaunchBoat(options: {
         // Another turn may run by now: that one says when it is over.
         if (bringing.get(id) !== held) return;
         bringing.delete(id);
-        if (rests) fleet.idle(place.machine);
+        if (rests && !holds.has(id)) fleet.idle(place.machine);
       });
     bringing.set(id, held);
     return run;
@@ -269,7 +295,7 @@ export function createLaunchBoat(options: {
   const lost = (place: BoatPlace) => {
     late.delete(place.launchId);
     rmSync(owedFile(place.launchId), { force: true });
-    options.say?.(place, `lost-${place.machine}`, "The boat machine this agent worked on is gone, and what it did there since its work last came back is gone with it. With its next message it starts from your folder as it is now.");
+    options.say?.(place, `lost-${place.machine}`, "The boat machine this agent worked on is gone, and what it did there since its work last came back is gone with it. With its next message it starts from " + (place.branch ? "what came back last." : "your folder as it is now."));
   };
   const chase = async (): Promise<void> => {
     if (chasing) return;
@@ -342,13 +368,29 @@ export function createLaunchBoat(options: {
     return {
       inbox,
       spawn: async (argv, env) => {
-        const child = await boatChild(calls, machine, (on) => startBoatProcess(callsOf(place), machine, { argv, cwd: place.there, env }, on), place, 0, () => working.has(launch.id), options.files);
+        // A new process has no background work yet; one the old process held ends here, whenever that one's end is heard.
+        unhold(launch.id);
+        const child = await boatChild(calls, machine, (on) => startBoatProcess(callsOf(place), machine, { argv, cwd: place.there, env }, on), place, 0, () => busy(launch.id), options.files);
         children.set(launch.id, child);
-        // One that ended with no turn (a start that failed) keeps its machine up for nothing.
-        void child.exited.then(() => !working.has(launch.id) && !bringing.has(launch.id) && fleet.idle(machine));
+        // One that ended with no turn (a start that failed) keeps its machine up for nothing; its background work ended with it.
+        void child.exited.then(() => children.get(launch.id) === child && unhold(launch.id), () => {});
+        void child.exited.then(() => !busy(launch.id) && !bringing.has(launch.id) && fleet.idle(machine));
         return child;
       },
     };
+  };
+
+  const background = (launchId: string, open: boolean): void => {
+    const place = placeOf(launchId);
+    if (!open) {
+      if (unhold(launchId) && place && !working.has(launchId) && !bringing.has(launchId)) fleet.idle(place.machine);
+      return;
+    }
+    if (holds.has(launchId)) return;
+    const timer = setTimeout(() => background(launchId, false), BACKGROUND_MS);
+    (timer as { unref?: () => void }).unref?.();
+    holds.set(launchId, timer);
+    if (place) fleet.working(place.machine);
   };
 
   return {
@@ -384,13 +426,14 @@ export function createLaunchBoat(options: {
         if (!working.has(launchId)) writeFileSync(owedFile(launchId), "");
         return void (working.add(launchId), bringing.delete(launchId), fleet.working(place.machine));
       }
-      if (!working.delete(launchId)) return fleet.idle(place.machine);
+      if (!working.delete(launchId)) return void (holds.has(launchId) || fleet.idle(place.machine));
       round(place, false, true).catch((error) => {
         options.log?.(`Inbox launch ${launchId}: its work did not come back: ${error instanceof Error ? error.message : String(error)}`);
         if (working.has(launchId) || placeOf(launchId) !== place) return;
         behind(place);
       });
     },
+    background,
     catchUp(launchId) {
       const place = placeOf(launchId);
       // Stopped, and that Inbox quit before boat had it: it may still run.
@@ -399,6 +442,7 @@ export function createLaunchBoat(options: {
     },
     close() {
       closed = true;
+      for (const id of [...holds.keys()]) unhold(id);
     },
     left(launch) {
       const left = leftIn(options.launchDir(launch.id));
@@ -412,7 +456,7 @@ export function createLaunchBoat(options: {
       fleet.working(place.machine);
       // Before its output is heard; a tool call that waits there comes again by itself.
       await tools?.ready(place, launch).catch(() => {});
-      const child = await boatChild(calls, place.machine, async (on) => attachBoatProcess(callsOf(place), left!.ref, on), place, left!.ref.stdout, () => working.has(launch.id), options.files);
+      const child = await boatChild(calls, place.machine, async (on) => attachBoatProcess(callsOf(place), left!.ref, on), place, left!.ref.stdout, () => busy(launch.id), options.files);
       children.set(launch.id, child);
       // This computer may have been off for long enough that boat put it to sleep in the middle of its turn.
       void child.up?.().catch(() => {});
@@ -423,6 +467,7 @@ export function createLaunchBoat(options: {
       const place = placeOf(launchId);
       tools?.ended(launchId);
       working.delete(launchId);
+      unhold(launchId);
       if (place && !place.gone) {
         // What it did stays, as with an agent here: its machine goes only once all of that is on this computer. With
         // nothing owed, a job it left running may have done more since: a machine that is up is asked for that as for a
@@ -470,6 +515,8 @@ function folderSwap(from: string, to: string): (text: string) => string {
 const LATE_MS = [10_000, 30_000, 60_000, 300_000];
 /** Failures of one turn's work that are its machine's own, after which it is left to sleep. */
 const STUCK = 3;
+/** The longest an agent's background work keeps its machine up with no turn: a server it left running is no reason for good. */
+const BACKGROUND_MS = 2 * 60 * 60_000;
 /** boat has the machine no more: what was on it can't come. */
 class BoatGone extends Error {}
 

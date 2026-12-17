@@ -269,17 +269,18 @@ test.skipIf(!hasDom)('a question the coordinator did not bring up is not counted
   expect(w.count()).toBe('Only questions, 2 open');
   expect(card()!.textContent).toContain('Publish the build');
   expect(card()!.textContent).toMatch(/push/i);
-  expect(card()!.textContent).not.toContain('inside-the-script');
+  expect(card()!.textContent).not.toContain('git push origin main');
+  expect(card()!.textContent).toContain('inside-the-script');
   // Its answers arm a moment after it appears (PermissionCard).
   await until(() => card()!.querySelector('[data-perm-armed]'));
   await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());
   await until(() => w.store.questionsOf(prompt.id)[0]!.state === 'sent' && w.count() === 'Only questions, 1 open' && card()?.dataset.coPassedUpState === 'folded');
   expect(w.store.questionsOf(prompt.id)[0]).toMatchObject({ state: 'sent', answer: { selected: ['Allow once'] } });
   expect(w.count()).toBe('Only questions, 1 open');
-  expect(card()!.textContent).toMatch(/approved by you/i);
-  expect(card()!.textContent).not.toContain('inside-the-script');
-  await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm-record] button')!.click());
+  expect(card()!.textContent).toMatch(/you approved/i);
   expect(card()!.textContent).toContain('inside-the-script');
+  await act(async () => card()!.querySelector<HTMLButtonElement>('[data-perm-record] button')!.click());
+  expect(card()!.textContent).toContain('git push origin main');
 });
 
 test.skipIf(!hasDom)('a confirmed answer removes the card Send even while the worker thread is still loading', async () => {

@@ -4,6 +4,7 @@
  * the store's records, so nothing of it streams to a linked computer. Fields are only ever added.
  */
 
+import type { InboxLookListed } from "@plannotator/core/inbox-looks";
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import type { InboxLaunchNotReady, InboxRun } from "@plannotator/core/inbox-types";
 import type { CoordinatorNotRunning } from "./coordinator-wake";
@@ -53,6 +54,13 @@ export interface InboxCoordinatorThread {
   done_at?: string | null;
   /** Folded by the coordinator, independently of an Inbox snooze. */
   quiet_at?: string;
+  /**
+   * The coordinator's correction of how the thread reads (`correct`, coordinator-correct.ts): `waiting` where it read stuck,
+   * `working` where it read merged, with its why. Kept until `--clear` or the next correction; it holds only until its
+   * agent does something new or fails (`correctionOf`); `stuck`, for `waiting`: the key of why it read stuck then
+   * (coordinator-stuck.ts), so another reason ends it.
+   */
+  corrected?: { as: "waiting" | "working"; why?: string; at: string; stuck?: string } | null;
   released_at?: string | null;
   /**
    * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state
@@ -185,6 +193,45 @@ export interface InboxCoordinatorAsk {
   details_at?: string;
   /** The last completion. Sent attachment ids, in before/after order. */
   result?: { text: string; media: string[] };
+  /**
+   * Flags the coordinator kept the goal open through (`ask <key> --keep "<why>"`), newest last, at most
+   * `GOAL_KEPT_MAX`: a flag whose `fact` is here is not named again (coordinator-goal-flags.ts).
+   */
+  kept?: InboxCoordinatorGoalKeep[];
+  /** The flag the batches last named it for, and how many times (coordinator-goal-flags.ts). */
+  named?: { fact: string; times: number; at: string };
+  /** Goals folded into this one (`ask <key> --into`), newest last, each as it was, so `ask <key> --unfold` puts it back. */
+  folded?: InboxCoordinatorFold[];
+  /**
+   * Paused on purpose (`ask <key> --pause "<why>"`), and why: the Goals list shows it with a pause icon, the batches never
+   * name it to check, and any `--state` resumes it (the person, 2026-12-16: "If it's paused, it's paused").
+   */
+  paused?: { why: string; at: string };
+  /** When it was last completed: the shipped goals' order in the Goals list. Absent: not complete, or completed before this was kept. */
+  completed_at?: string;
+}
+/**
+ * One fold: the goal folded in, whole with its description and its place in the list, this goal's threads and description
+ * before it, and the block the fold added to that description. Undone, the fold takes back only what it added: what
+ * changed on this goal after it stays (ops, 2026-12-16).
+ */
+export interface InboxCoordinatorFold {
+  goal: InboxCoordinatorAsk;
+  details: string | null;
+  threads: string[];
+  own_details: string | null;
+  at: string;
+  /** Where the folded goal stood in the list: the number, for when its neighbour is gone. */
+  index?: number;
+  /** The goal just before it then (null: it was first). Unfolded, it goes back after that goal, wherever it is now. */
+  after?: string | null;
+  /** What the fold added to this goal's description, as kept. */
+  block?: string;
+}
+export interface InboxCoordinatorGoalKeep {
+  fact: string;
+  why: string;
+  at: string;
 }
 
 /** What the person wants, what was decided and what is left, as the coordinator last wrote it. */
@@ -225,6 +272,8 @@ export interface InboxCoordinator {
   says_now?: true;
   /** Independent of worker lifetimes, in the order the coordinator logged them. */
   asks?: InboxCoordinatorAsk[];
+  /** What it put on the person's Review list, and what it left out, oldest first (docs/agent-guides/inbox-review.md). */
+  review?: InboxLookListed[];
   created_at: string;
   ended_at?: string | null;
   /** The coordinator's "since you were last here" lines, and when it wrote them. */
@@ -252,11 +301,17 @@ export interface InboxCoordinator {
   pass?: { started_at: string; threads: number; ended_at: string | null; last_ended_at?: string | null } | null;
   /**
    * On `GET /api/inbox/coordinators` only (never stored): the held threads whose agent is stopped now (the launch
-   * engine's run line), so the list puts them in Stuck, not Working. Absent from an older Inbox: none read as stopped.
+   * engine's run line), so the list never draws one as working now. Absent from an older Inbox: none read as stopped.
    */
   stopped_threads?: string[];
   /** As `stopped_threads`: the held threads whose agent failed now (its start, its clone, its last turn, or its CLI is gone). */
   failed_threads?: string[];
+  /**
+   * On `GET /api/inbox/coordinators` only (never stored): the held threads that are stuck now, each with why (null: no
+   * words for it), as the commands and the notices read them (coordinator-stuck.ts). The list's Stuck is these and no
+   * others. Absent from an older Inbox: `failed_threads` then.
+   */
+  stuck_threads?: Record<string, string | null>;
   /**
    * On `GET /api/inbox/coordinators` only (never stored): its own session is not running and urgent news waits for it
    * that the Inbox could not wake it for (coordinator-wake.ts). Absent: running, or nothing needs it, or an older Inbox.

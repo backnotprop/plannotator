@@ -275,10 +275,11 @@ test.skipIf(!hasDom)('Decide hides an old linked excerpt and sends only the perm
   await until(() => !!card()?.querySelector('[data-perm-armed]'), 'the permission prompt');
   expect(card()!.textContent).toContain('Publish the build');
   expect(card()!.textContent).toMatch(/push/i);
+  expect(card()!.textContent).not.toContain('git push origin main');
   expect(card()!.textContent).not.toContain('raw excerpt from a linked computer');
-  expect(card()!.textContent).not.toContain('inside-the-script');
-  act(() => card()!.querySelector<HTMLButtonElement>('[data-perm-command]')!.click());
   expect(card()!.textContent).toContain('inside-the-script');
+  act(() => card()!.querySelector<HTMLButtonElement>('[data-perm-command]')!.click());
+  expect(card()!.textContent).toContain('git push origin main');
   expect(send()).toBeNull();
   expect(picks).toBe(0);
   act(() => card()!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());

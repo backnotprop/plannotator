@@ -3,7 +3,7 @@
  * object in the thread (approval "inbox-permission-prompt", .product/approved/):
  * a header naming the runtime and its live status with Stop (it replaces the
  * run line while the session waits), the action, the exact request, and the
- * answers in its own footer. Answered, it shrinks in place to one framed line.
+ * answers in its own footer. Answered, it shrinks in place to one quiet line that says what happened.
  *
  * Every answer is the question's own choice label, picked and sent as a reply
  * (the Inbox reads it by exact label and hands the hook only the choice; the
@@ -27,6 +27,7 @@ import {
   INBOX_PERMISSION_SESSION_PREFIX,
   INBOX_PERMISSION_TERMINAL,
   inboxPermissionCodeSpans,
+  inboxPermissionHandoffWords,
   inboxPermissionCommandSummary,
   readInboxPermissionBody,
   type InboxPermissionBody,
@@ -150,7 +151,7 @@ function Link({ text }: { text: string }) {
 }
 
 /** Only the request unfolds. Reading or copying never touches the answer. */
-function Command({ read, expanded }: { read: InboxPermissionBody; expanded: boolean }) {
+function Command({ read, expanded, projectFolder }: { projectFolder?: string; read: InboxPermissionBody; expanded: boolean }) {
   const [open, setOpen] = useState(expanded);
   const [copied, setCopied] = useState<boolean | null>(null);
   useEffect(() => {
@@ -158,15 +159,25 @@ function Command({ read, expanded }: { read: InboxPermissionBody; expanded: bool
     const timer = setTimeout(() => setCopied(null), 2000);
     return () => clearTimeout(timer);
   }, [copied]);
-  const { summary, effects } = inboxPermissionCommandSummary(read);
+  const { start, hidden, purpose, effects, uncertainty } = inboxPermissionCommandSummary(read);
   const command = read.detail?.text ?? '';
   return (
     <>
       {!expanded && (
         <button type="button" className="pc-command" data-perm-command="" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="pc-command-text">
+            <span className="pc-command-line">
+              <code className="pc-title" dir="ltr">{start}</code>
+              {!open && hidden && <span className="pc-more-lines">{hidden}</span>}
+              {read.folder !== projectFolder && <span className="pc-where">{read.folder ? <>in <code>{read.folder}</code></> : 'Folder unknown'}</span>}
+            </span>
+            <span className="pc-unknown">
+              {effects.length > 0 && <span className="pc-effects" data-perm-unsandboxed={read.unsandboxed || undefined}>{effects.join(' · ')}</span>}
+              {effects.length > 0 && uncertainty && ' · '}{uncertainty}
+            </span>
+            {purpose && <span className="pc-agent-words">Agent says “<bdi>{purpose}</bdi>”</span>}
+          </span>
           <Icon name={open ? 'chevD' : 'chevR'} size={15} />
-          <span className="pc-title" dir="auto">{summary}</span>
-          {effects.length > 0 && <span className="pc-effects" data-perm-unsandboxed={read.unsandboxed || undefined}>{effects.join(' · ')}</span>}
         </button>
       )}
       {open && (
@@ -186,7 +197,7 @@ function Command({ read, expanded }: { read: InboxPermissionBody; expanded: bool
 }
 
 /** The exact request: a command with its purpose and folder, a file's content or change, a link and what Claude looks for, and anything else in the input. */
-function RequestBody({ read, kind, phone, expanded = false }: { read: InboxPermissionBody; kind: Kind; phone: boolean; expanded?: boolean }) {
+function RequestBody({ read, kind, phone, projectFolder, expanded = false }: { projectFolder?: string; read: InboxPermissionBody; kind: Kind; phone: boolean; expanded?: boolean }) {
   const [all, setAll] = useState(false);
   const { detail, preview, purpose, folder, leftover, unsandboxed, linksTo } = read;
   // The path is a symbolic link: the write goes where it points.
@@ -248,7 +259,7 @@ function RequestBody({ read, kind, phone, expanded = false }: { read: InboxPermi
     );
   }
   if (!detail) return rest || null;
-  if (kind === 'bash') return <><Command read={read} expanded={expanded} />{rest}</>;
+  if (kind === 'bash') return <><Command read={read} projectFolder={projectFolder} expanded={expanded} />{rest}</>;
   if (kind === 'fetch' && detail.on === 'line') {
     return (
       <>
@@ -323,34 +334,34 @@ function AskerMark({ author }: { author: InboxMessageWire['author'] }) {
 function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal }: { message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {
   const [open, setOpen] = useState(false);
   const labels = q.choices.map((c) => c.label);
-  const who = q.picked_by?.name || 'you';
+  const who = q.picked_by?.name || 'You';
   const rex = terminal?.rex || inboxRunInRex(run);
   const session = message.author.kind === 'agent' ? message.author.session?.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : null;
   const showError = useRexShowNote(session ?? '');
   const verb =
-    outcome === 'once' ? `Approved by ${who}`
-    : outcome === 'session' ? `Session approval by ${who}`
-    : outcome === 'auto' ? `Auto mode approved by ${who}`
-    : outcome === 'full' ? `Full permissions approved by ${who}`
-    : outcome === 'deny' ? `Denied by ${who}`
-    : outcome === 'terminal' ? `Sent to Claude Code by ${who}`
+    outcome === 'once' ? `${who} approved`
+    : outcome === 'session' ? `${who} approved for this session`
+    : outcome === 'auto' ? `${who} approved and switched to Auto mode`
+    : outcome === 'full' ? `${who} approved and switched to Full permissions`
+    : outcome === 'deny' ? `${who} denied`
+    : outcome === 'terminal' ? inboxPermissionHandoffWords(who, rex)
     : outcome === 'closed' ? 'Not answered'
     : (followUp ?? 'No longer waiting').replace(/\.$/, '');
   const copyHere = outcome === 'terminal' && !terminal?.open && run?.state !== 'waiting_terminal' ? terminal?.copyAttach : null;
+  // The checklist's marks for a finished item, in place of the agent's: a tick, a cross for a no, a dashed ring for none.
+  const mark = outcome === 'deny' ? 'x' : outcome === 'closed' || (outcome === 'withdrawn' && !followUp) ? null : 'check';
   const reason = outcome === 'deny' ? (q.answer?.other?.trim() || q.answer?.note?.trim() || null) : null;
   const command = kind === 'bash' ? inboxPermissionCommandSummary(read) : null;
-  const allowed = outcome === 'once' || outcome === 'session' || outcome === 'auto' || outcome === 'full';
   return (
     <section className="pc-card pc-rec" data-perm-record={outcome} aria-label={`${agentNameOf(message.author)}: ${title}`}>
       <button type="button" className="pc-rec-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <AskerMark author={message.author} />
-        <span className="pc-rec-icon" data-kind={allowed ? 'allow' : 'other'}>
-          <Icon name={allowed ? 'check' : outcome === 'deny' ? 'x' : 'minus'} size={14} />
-        </span>
+        <span className="pc-rec-mark" data-mark={mark ?? 'none'} aria-hidden="true">{mark && <Icon name={mark} size={10} />}</span>
         <span className="pc-rec-verb">{verb}</span>{' '}
-        <span className="pc-rec-what">{command?.summary ?? whatOf(read, title)}</span>
+        <span className="pc-rec-what">{command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
+        {command?.hidden && <span className="pc-more-lines">{command.hidden}</span>}
         <span className="pc-sp" />
         <span className="pc-time">{q.picked_at && q.state === 'sent' ? whenTime(q.picked_at) : time}</span>
+        <Icon name={open ? 'chevD' : 'chevR'} size={14} />
       </button>
       {outcome === 'terminal' && rex && showError && <p className="pc-rec-reason" role="status">{showError} Check the Claude Code tab in Rex.</p>}
       {copyHere && (run?.state === 'waiting_answer' || !run) && (
@@ -360,10 +371,12 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
       )}
       {open && (
         <div className="pc-body">
+          <p className="pc-title">{agentNameOf(message.author)} asked</p>
           {reason && <p className="pc-title">You said: “{reason}”</p>}
           {outcome === 'session' && <p className="pc-title"><Ticks text={sessionLabelOf(labels) ?? ''} /></p>}
           {outcome === 'terminal' && <p className="pc-title" data-perm-handoff="">Confirmation was left to Claude Code{rex ? ' in Rex' : ' in Terminal'}.</p>}
-          <p className="pc-title">{command ? [command.summary, ...command.effects].join(' · ') : title}</p>
+          {command?.purpose && <p className="pc-agent-words">Agent says “<bdi>{command.purpose}</bdi>”</p>}
+          <p className="pc-title">{command?.effectLine ?? title}</p>
           <RequestBody read={read} kind={kind} phone={false} expanded />
         </div>
       )}
@@ -373,6 +386,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
 
 export function PermissionCard({
   message,
+  projectFolder,
   time,
   run,
   phone,
@@ -385,6 +399,7 @@ export function PermissionCard({
   onChanged,
 }: {
   message: InboxMessageWire;
+  projectFolder?: string;
   time: string;
   /** The launched thread's run line: the header's status and Stop while the session waits on this prompt. */
   run: InboxRun | null;
@@ -582,7 +597,7 @@ export function PermissionCard({
       </header>
       <div className="pc-body" data-question-key={q.key}>
         {kind !== 'bash' && <p className="pc-title"><Ticks text={title} /></p>}
-        <RequestBody read={read} kind={kind} phone={phone} />
+        <RequestBody read={read} kind={kind} phone={phone} projectFolder={projectFolder} />
       </div>
       <footer className="pc-foot">
         {mode === 'reason' ? (

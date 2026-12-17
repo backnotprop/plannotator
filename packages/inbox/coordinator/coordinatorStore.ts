@@ -15,7 +15,7 @@ import { InboxApiError } from '../apiError';
 import { inboxUrl, onLinkedMachines } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
 import { tabsByCoordinator } from './coordinatorFiles';
-// Type only: the clear rules load with the presence (PresenceLines.tsx hands them in), never with the window.
+// Type only: the clear rules never load with the window (kept for older windows' summary lines; Recap is gone).
 import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 
@@ -229,7 +229,8 @@ export const coordinatorWrites = {
         ...(next.cloud !== before.cloud ? { cloud: next.cloud ?? null } : {}),
       },
       ...(next.instructions !== before.instructions ? { instructions: next.instructions || null } : {}),
-      ...(finish ? { welcome: 'done' } : {}),
+      // The chat's card: the person's message follows and carries it. Setup's own Save is told by a note.
+      ...(finish ? { welcome: 'done', with_message: true } : {}),
     }),
   make: (threadId: string, scope?: 'all' | 'ticked', linked?: readonly CoordinatorLinkedProject[]) => write('/coordinators', { thread_id: threadId, ...(scope ? { looks_after: scope } : {}), ...(linked?.length ? { linked } : {}) }),
   end: (id: string) => write(`/coordinators/${id}/end`, {}),

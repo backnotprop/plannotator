@@ -9,9 +9,7 @@ preload = ["./tests/setup/gh-tripwire.ts", "./tests/setup/feedback-archive-off.t
 # (scripts/test-claude-code-mod.sh), not bun: they import 'claude-code/testing'.
 # The Inbox's browser proofs run under Playwright (`bun run test:e2e:inbox`),
 # against a compiled binary, not under bun test.
-# The relay's proof (apps/relay/test) runs `wrangler dev`: it runs from its own
-# folder in the relay workflow, not in the root run.
-pathIgnorePatterns = ["apps/hook/tests/**", "tests/e2e/**", "apps/relay/**"]
+pathIgnorePatterns = ["apps/hook/tests/**", "tests/e2e/**"]
 
 # Load image and video assets as files, never as JavaScript. Bun 1.3 loses the
 # file treatment of an extension it has no loader for once the file importing it

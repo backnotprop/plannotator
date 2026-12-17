@@ -332,10 +332,10 @@ import {
 import { applyRestoredAnchors } from './restoredAnchors';
 import { annotationOwnsHighlight } from '@plannotator/ui/utils/annotationOwnsHighlight';
 import { blocksForDocument, blocksForRenderAs, collectSubmittedAnnotations, mergeExternalAnnotations, mergeExternalsIntoMessageEntries, resolveFeedbackSections } from './feedbackDocuments';
-import { buildDecisionSpec, type DecisionActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
+import { buildDecisionSpec, type DecisionActionId, type DecisionExtraActionId, type DecisionMenuItem } from '@plannotator/ui/utils/decisionSpec';
 import { DecisionNoteDialog, type DecisionControlProps, type DecisionHandler } from '@plannotator/ui/components/DecisionControl';
 import { AgentSwitchMenuSection, PermissionModeMenuLine } from '@plannotator/ui/components/PlanDecisionMenuExtras';
-import { resolvePlanDecisionAction } from './planDecision';
+import { resolvePlanDecisionAction, settledElsewhere } from './planDecision';
 import {
   compactPrimaryIdForDecision,
   compactRowIdForDecisionItem,
@@ -368,6 +368,7 @@ import { scrollableEditSurface } from './editScroll';
 import { configurePlannotatorUI } from '@plannotator/ui/configure';
 import { flushToolbarCounts } from '@plannotator/ui/utils/usageCount';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { followCopyShimmerSetting } from '@plannotator/ui/utils/copyShimmerSetting';
 
 // Plannotator's own plan review and annotate: the selection toolbar's Copy
 // copies rich text, and on a touch screen the toolbar sits below the selection
@@ -375,7 +376,10 @@ import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 // @plannotator/ui hosts keep both unchanged unless they opt in.
 // A click on a #12 or a pasted PR / issue URL in the text opens its card pinned (utils/refCardClick).
 // The hidden `?touch-select=new|today` switch (off by default) is read here too (utils/touchSelectionSwitch).
-configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, touchSelectionAddressSwitch: true, refCardClick: true });
+// Copying selected text plays a light across its highlight once (utils/copyShimmer),
+// unless Settings → Display → Copy shimmer is off.
+configurePlannotatorUI({ richCopy: true, touchSelectionToolbar: true, touchSelectionAddressSwitch: true, refCardClick: true, copyShimmer: true });
+followCopyShimmerSetting();
 
 type NoteAutoSaveResults = {
   obsidian?: boolean;
@@ -750,6 +754,10 @@ const App: React.FC = () => {
   const [annotateMode, setAnnotateMode] = useState(false);
   const [gate, setGate] = useState(false);
   const [approvalNotesSupported, setApprovalNotesSupported] = useState(false);
+  // Claude Code can leave the decision to its own plan dialog (`hostDialogApproval` on /api/plan): "Decide in Claude Code instead".
+  const [hostDialogApproval, setHostDialogApproval] = useState(false);
+  // The review closed with "Decide in Claude Code instead": nothing was decided here.
+  const [handedToHost, setHandedToHost] = useState(false);
   const [clientLease, setClientLease] = useState<AnnotateClientLeaseConfig | null>(null);
   const [annotateSource, setAnnotateSource] = useState<'file' | 'message' | 'folder' | null>(null);
   // A review of several files (annotate-bundle): a folder-like session over
@@ -3869,7 +3877,7 @@ const App: React.FC = () => {
         if (!res.ok) throw new Error('Not in API mode');
         return res.json();
       })
-      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
+      .then((data: { plan: string; origin?: Origin; mode?: 'annotate' | 'annotate-last' | 'annotate-folder' | 'annotate-app' | 'annotate-bundle' | 'archive' | 'goal-setup'; bundle?: unknown; goalSetup?: GoalSetupBundle; filePath?: string; appUrl?: string; targetUrl?: string; liveToken?: string; sourceInfo?: string; title?: string; sourceConverted?: boolean; sourceSave?: SourceSaveCapability; gate?: boolean; approvalNotesSupported?: boolean; hostDialogApproval?: boolean; clientLease?: AnnotateClientLeaseConfig; renderAs?: DocumentRenderAs; rawHtml?: string; shareHtml?: string; diffHtml?: string; convertHtml?: boolean; sharingEnabled?: boolean; shareBaseUrl?: string; pasteApiUrl?: string; repoInfo?: { display: string; branch?: string; host?: string }; previousPlan?: string | null; versionInfo?: { version: number; totalVersions: number; project: string }; liveVersions?: boolean; planRevision?: number; serverSession?: string; archivePlans?: ArchivedPlan[]; projectRoot?: string; planDir?: string; planPath?: string; planFilePath?: string; isWSL?: boolean; notion?: boolean; markdownExtensions?: string[]; documentDrafts?: boolean; serverConfig?: { displayName?: string; gitUser?: string; annotateView?: unknown; autoUpdate?: boolean; autoUpdateEnv?: boolean; updateCheck?: boolean; updateCheckEnv?: boolean }; autoUpdateNotice?: unknown; updateAvailable?: unknown; updateCheckFailing?: unknown; autoUpdateSupported?: boolean; autoUpdateActive?: boolean; recentMessages?: PickerMessage[]; feedbackTemplates?: AnnotateFeedbackTemplates }) => {
         // Initialize config store with server-provided values (config file > cookie > default)
         configStore.init(data.serverConfig);
         // The one-time dialogs another browser saw (#1052, firstRunSeen.ts): read the gates again now, before any can
@@ -3971,6 +3979,7 @@ const App: React.FC = () => {
         // gate and, since #1057, plan review (both plan servers advertise it).
         // Absent (an older server) reads as false.
         setApprovalNotesSupported(data.approvalNotesSupported === true);
+        setHostDialogApproval(data.hostDialogApproval === true);
         if (data.mode === 'annotate' || data.mode === 'annotate-last' || folderLike || data.mode === 'annotate-app') {
           setAnnotateMode(true);
           setAnnotateSource(data.mode === 'annotate-last' ? 'message' : folderLike ? 'folder' : 'file');
@@ -4515,7 +4524,9 @@ const App: React.FC = () => {
       }
       // A 500 used to fall through to the Approved screen (#1392).
       await assertSendOk(res);
-      setSubmitted('approved');
+      const settled = await settledElsewhere(res);
+      if (settled === 'handed-over') setHandedToHost(true);
+      setSubmitted(settled === 'handed-over' ? 'exited' : settled ?? 'approved');
       return true;
     } catch (error) {
       setIsSubmitting(false);
@@ -4572,7 +4583,9 @@ const App: React.FC = () => {
       }
       // A 500 used to fall through to the Feedback Sent screen (#1392).
       await assertSendOk(res);
-      setSubmitted('denied');
+      const settled = await settledElsewhere(res);
+      if (settled === 'handed-over') setHandedToHost(true);
+      setSubmitted(settled === 'handed-over' ? 'exited' : settled ?? 'denied');
       return true;
     } catch (error) {
       setIsSubmitting(false);
@@ -4760,6 +4773,48 @@ const App: React.FC = () => {
       setIsExiting(false);
     }
   }, [withDraftGeneration, withDraftClient]);
+
+  // "Decide in Claude Code instead": close the review without a decision; the
+  // host shows its own plan dialog. Nothing is sent and nothing is recorded as
+  // approved; comments were warned about first (the row's confirm) and the
+  // draft goes, as with Close.
+  // Another tab may have decided first: the screen says what really happened.
+  // A failure shows the send-failure toast, titled for the hand-over, with Retry.
+  const handleDecideInHost = useCallback(async (): Promise<void> => {
+    setIsExiting(true);
+    sendStarted();
+    try {
+      flushToolbarCounts();
+      const res = await fetch(withDraftClient('/api/host-dialog'), {
+        method: 'POST',
+        signal: decisionSendSignal(),
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(withServerSession({ draftGeneration: getDraftGeneration(), ...planRevisionBodyField() })),
+      }).catch(throwUnreachable);
+      if (await noteServerSessionMismatch(res)) {
+        setIsExiting(false);
+        return;
+      }
+      if (res.status === 409 && (await refusalCode(res)) === PLAN_REVISED_CODE) {
+        setIsExiting(false);
+        handleStaleRevisionRefusal();
+        return;
+      }
+      await assertSendOk(res);
+      const settled = await settledElsewhere(res);
+      if (settled === 'approved' || settled === 'denied') {
+        setSubmitted(settled);
+        return;
+      }
+      setHandedToHost(true);
+      setSubmitted('exited');
+    } catch (error) {
+      setIsExiting(false);
+      showSendFailureToast({ what: 'hand-over', error, onRetry: () => { void handleDecideInHost(); } });
+    } finally {
+      sendSettled();
+    }
+  }, [withDraftClient]);
 
   const handleGoalSetupSubmit = useCallback(() => {
     goalSetupSurfaceRef.current?.submit();
@@ -6394,9 +6449,13 @@ const App: React.FC = () => {
   // Plan review (#1057): the same control from the spec's plan arm. The
   // Approve rows follow what this host receives (approvalNotesSupported on
   // /api/plan), never the agent's name.
-  const runPlanDecisionAction = useCallback((id: DecisionActionId, note?: string) => {
+  const runPlanDecisionAction = useCallback((id: DecisionActionId | DecisionExtraActionId, note?: string) => {
     const action = resolvePlanDecisionAction(id);
     switch (action.kind) {
+      case 'decide-in-host':
+        if (submitted || isSubmitting || isExiting) return;
+        void handleDecideInHost();
+        return;
       case 'primary':
         submitPrimaryDecision();
         return;
@@ -6409,7 +6468,7 @@ const App: React.FC = () => {
         if (submitted || isSubmitting || isExiting) return;
         void requestPlanApprove(action.discardFeedback ? { discardFeedback: true } : undefined);
     }
-  }, [isExiting, isSubmitting, queueNoteDecision, requestPlanApprove, submitPrimaryDecision, submitted]);
+  }, [handleDecideInHost, isExiting, isSubmitting, queueNoteDecision, requestPlanApprove, submitPrimaryDecision, submitted]);
 
   const storedAgentSwitch = useConfigValue('agentSwitch');
   const planApproveTarget = origin === 'opencode' && availableAgents.length > 0
@@ -6429,8 +6488,11 @@ const App: React.FC = () => {
       agentName,
       approveTarget: planApproveTarget,
       ...(hasOnlySavedFileChanges ? { savedFilesOnly: savedFileAwarenessOnlyText } : {}),
+      ...(hostDialogApproval && origin === 'claude-code' ? { hostDialogApproval: true } : {}),
     },
   }), [
+    hostDialogApproval,
+    origin,
     hasOnlySavedFileChanges,
     savedFileAwarenessOnlyText,
     agentName,
@@ -6443,8 +6505,9 @@ const App: React.FC = () => {
     questionAnswerCount,
   ]);
 
-  const planDecisionHandlers = useMemo<Record<DecisionActionId, DecisionHandler>>(() => ({
+  const planDecisionHandlers = useMemo<DecisionControlProps['handlers']>(() => ({
     'primary': () => runPlanDecisionAction('primary'),
+    'decide-in-host': () => runPlanDecisionAction('decide-in-host'),
     'note-with-approval': (note) => runPlanDecisionAction('note-with-approval', note),
     'request-changes': (note) => runPlanDecisionAction('request-changes', note),
     'note-with-feedback': (note) => runPlanDecisionAction('note-with-feedback', note),
@@ -8170,6 +8233,7 @@ const App: React.FC = () => {
           title={
             archive.archiveMode ? 'Archive Closed'
             : submitted === 'exited' && agentClosed ? closedReviewCopy(agentClosed).title
+            : submitted === 'exited' && handedToHost ? `Decide in ${agentName}`
             : submitted === 'exited' ? 'Session Closed'
             : goalSetupMode ? 'Answers Submitted'
             : submitted === 'approved'
@@ -8190,6 +8254,8 @@ const App: React.FC = () => {
                     : documentDraftsEnabled && annotateSource === 'file' && !/^https?:\/\//i.test(sourceFilePath ?? '') ? 'file'
                     : 'document',
                 ).subtitle
+            : submitted === 'exited' && handedToHost
+              ? `Plannotator closed without a decision. ${agentName} asks you about the plan in its own dialog.`
             : submitted === 'exited'
               ? 'Annotation session closed without feedback.'
               : archive.archiveMode

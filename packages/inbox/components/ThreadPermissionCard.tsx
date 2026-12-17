@@ -36,7 +36,7 @@ export function ThreadPermissionCard({ message, thread, machine, attachCommand, 
   } : null;
   return (
     <>
-      <PermissionCard message={message} time={whenTime(message.created_at)} run={null} phone={phone} newest={false} arrived={false}
+      <PermissionCard message={message} projectFolder={thread.project.root_shown ?? thread.project.root} time={whenTime(message.created_at)} run={null} phone={phone} newest={false} arrived={false}
         followUp={by ? thread.messages.find((m) => m.id === by)?.body.trim() ?? null : null} terminal={terminal} fullUsed={fullUsed}
         machine={machine ? { id: machine, name: linkedMachineFacts(machine)?.name ?? 'the other computer' } : null} onChanged={onChanged} />
       {notice && <p role="status">{notice}</p>}
