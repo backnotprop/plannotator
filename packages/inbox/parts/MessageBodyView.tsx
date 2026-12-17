@@ -29,7 +29,7 @@ import { DontAskCards } from '../components/DontAsk';
  * when they are not found as shown), or the file beside the thread; a file the thread no longer has opens nothing.
  * A file opens at the version `sentRowFileVersion` names.
  */
-function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
+export function openSentRow(jump: SentRowJump, files: readonly InboxAttachmentState[] | null, acts: MessageActsRef) {
   if (jump.kind === 'quote') acts.current.jumpToQuote({ of: jump.messageId, words: jump.words });
   else if (jump.kind === 'file') {
     const file = files?.find((f) => f.id === jump.attachmentId);

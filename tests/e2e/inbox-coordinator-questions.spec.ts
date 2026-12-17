@@ -31,6 +31,7 @@ import { inboxScratch, rememberInboxOf, removeInboxScratch, stopScratchInbox } f
 import { installFakeClaude, type FakeClaude } from '../helpers/fake-claude';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
+import { sideways } from './sideways';
 
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
@@ -304,6 +305,64 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
     await w.close();
   });
 }
+
+test('the chat never slides sideways on a computer, before a passed-up card comes, while it waits and after its answer', async () => {
+  const r = await round([], 6);
+  for (const name of ['a', 'b']) writeFileSync(join(folder, `${name}.png`), readFileSync(join(repo, 'apps/marketing/public/assets/spaces/shelf/question-phone-light.png')));
+  const w = await fresh();
+  const sizes = [[1900, 1000], [1100, 800], [720, 800]] as const;
+  const look = async (when: string, at?: Asked) => {
+    const seen: Record<string, unknown> = {};
+    for (const [who, page] of [['here', w.here], ['linked', w.far]] as const) {
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height });
+        await page.waitForTimeout(500);
+        if (at) await card(page, at).evaluate((el) => el.scrollIntoView({ block: 'center' }));
+        const feed = pane(page, r.chat).locator('.ib-pbody');
+        const box = (await feed.boundingBox())!;
+        // A trackpad's sideways swipe over the messages.
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 3);
+        for (let i = 0; i < 5; i++) await page.mouse.wheel(60, 0);
+        await page.waitForTimeout(200);
+        const swiped = await feed.evaluate((el) => el.scrollLeft);
+        seen[`${who} ${width}`] = { ...(await sideways(page, r.chat)), swiped };
+        mkdirSync(shots, { recursive: true });
+        if (who === 'here') await page.screenshot({ path: join(shots, `sideways-${when}-${width}.png`) });
+      }
+    }
+    console.log(`SIDEWAYS ${when}: ${JSON.stringify(seen)}`);
+    for (const [at, value] of Object.entries(seen)) expect.soft(value, `${when}, ${at}`).toEqual({ wide: [], slid: 0, page: 0, swiped: 0 });
+  };
+  try {
+    await Promise.all([open(w.here, laptop, r.chat), open(w.far, studio, r.chat)]);
+    await look('before');
+    const long = 'averylongwordwithoutabreak'.repeat(6);
+    const m = await say(`ses-wide-${rounds}`, 'Which box goes in, and what does it change for everyone who writes in this chat', [':::question', `Which box goes in? See packages/inbox/${long}.tsx`, '', '- [ ] A · Line above ![A](a.png)', `- [ ] B · Filled ${long} ![B](b.png)`, '', 'Recommended: A · Line above', ':::'].join('\n'));
+    const asked: Asked = { thread: m.thread_id, message: m.message_id, key: m.questions![0]!.key, prompt: '' };
+    await r.verb({ verb: 'adopt', thread: m.thread_id });
+    await r.verb({ verb: 'pass-up', item: `${m.message_id}/${asked.key}`, why: 'It changes what everyone sees.' });
+    for (const page of [w.here, w.far]) await expect(card(page, asked)).toHaveAttribute('data-co-passed-up-state', 'waiting', { timeout: 20_000 });
+    await look('waiting', asked);
+    await card(w.here, asked).locator('input[data-question-control]').first().click({ force: true });
+    await card(w.here, asked).locator('[data-co-passed-up-send]').click();
+    for (const page of [w.here, w.far]) await expect(card(page, asked)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 20_000 });
+    await look('answered', asked);
+    // The coordinator asks for its agent in a message of its own: the newest one, with a card in it, until the answer.
+    const job = await say(`ses-own-${rounds}`, 'The release day', question('When should it ship?', 'Monday', 'Friday'));
+    await r.verb({ verb: 'adopt', thread: job.thread_id });
+    const mine = await say(r.session, null, [':::question', 'When should it ship?', '', `For: ${job.message_id}/${job.questions![0]!.key}`, '', '- [ ] Monday', '- [ ] Friday', ':::'].join('\n'), r.chat);
+    const inChat = (page: Page) => pane(page, r.chat).locator(`[data-message-article="${mine.message_id}"]`);
+    for (const page of [w.here, w.far]) await expect(inChat(page).locator('.question-block')).toBeVisible({ timeout: 20_000 });
+    await look('asked-itself');
+    await w.here.setViewportSize({ width: 1440, height: 900 });
+    await inChat(w.here).locator('[data-question-option]', { hasText: 'Monday' }).first().click();
+    await pane(w.here, r.chat).locator('.ib-pfoot [data-reply-send]').click();
+    await expect.poll(async () => (await questionOf({ thread: job.thread_id, message: job.message_id, key: job.questions![0]!.key, prompt: '' })).answer?.selected, { timeout: 20_000 }).toEqual(['Monday']);
+    await look('asked-itself-answered');
+  } finally {
+    await w.close();
+  }
+});
 
 for (const from of ['laptop', 'studio', 'phone'] as const) {
   // The person, 2026-12-16: "if I had answered some of the proxied questions down below, when I hit send, they get sent as well."

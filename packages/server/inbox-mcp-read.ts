@@ -44,7 +44,8 @@ import { INBOX_DECISION_ASK_BLOCK, INBOX_HOST_NAMES, inboxAgentName, inboxBoardR
 import type { QuestionAnswer } from "@plannotator/core/question-block";
 import { splitInboxSkillsBlock } from "@plannotator/core/skill-reference-block";
 import { INBOX_ACTIONS_HEADING } from "@plannotator/core/inbox-actions";
-import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE } from "@plannotator/core/inbox-review";
+import { INBOX_ATTACHMENT_FEEDBACK_TITLE, INBOX_GUIDE_FEEDBACK_TITLE,
+  INBOX_BROWSER_FEEDBACK_TITLE, INBOX_MESSAGE_FEEDBACK_TITLE, INBOX_OWN_MESSAGE_FEEDBACK_TITLE } from "@plannotator/core/inbox-review";
 import { inboxAckReaction } from "@plannotator/shared/inbox/connection";
 import { assistantRelayAuthor, coordinatorReplyAuthor } from "@plannotator/shared/inbox/coordinator-words";
 import { InboxError } from "@plannotator/shared/inbox/schema";
@@ -623,6 +624,7 @@ const CARRIED_SECTIONS = new Map([
   [`# ${INBOX_ATTACHMENT_FEEDBACK_TITLE}`, "feedback on the attached files"],
   [`# ${INBOX_GUIDE_FEEDBACK_TITLE}`, "feedback on the guided review"],
   ["# Feedback on your running app", "feedback on your running app"],
+  [`# ${INBOX_BROWSER_FEEDBACK_TITLE}`, "feedback on web pages"],
 ]);
 
 /** The sections a person's reply carries after its words, as a Send appends them (each heading after a blank line). */
