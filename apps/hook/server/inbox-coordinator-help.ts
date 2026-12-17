@@ -9,7 +9,7 @@
 import { loadConfig, resolveExperimental } from "@plannotator/shared/config";
 import { COORDINATOR_HELP_AGENTS } from "@plannotator/shared/inbox/coordinator-fields";
 
-/** The hidden switch `cloud-agents`: off, an agent reads nothing of boat or Conductor accounts. */
+/** The switch `cloud-agents`, on by default: off, an agent reads nothing of boat or Conductor accounts. */
 const CLOUD_ACCOUNTS = resolveExperimental(loadConfig({ quiet: true }), "cloud-agents");
 
 /** What an agent on boat has and lacks: the owner keeps .env files here and wants the coordinator to judge what each agent needs to succeed (2026-12-15). */
@@ -67,7 +67,7 @@ Then decide by where the work stands. A rule of theirs that says otherwise wins.
 
 - **How it should look is open**: ask before it is built. One question, with two or three pictures in its choices.
 - **It is built and changes what they see**: they see it before it merges, and it merges only on their yes. One question with its pictures. Ask "Is this how you want it?", never whether to merge it: their yes merges it, and so say the choices ("Yes, like this"). When they said yes to a drawing or an earlier version, quote that yes and say what is different now. A bug fix, or taking away something they asked to have gone, does not wait for a yes: show how it looks once it is in.
-- **Two or more looks to go through**: make a space, if you have the tools for it (\`create_space\`), with one question for each look, and send its link with a line on what waits there. If not, one question for each look in your chat.
+- **Two or more looks to go through**: put their pictures in a space, if you have the tools for it (\`create_space\`), and send its link. Ask in your chat, one question for each look: never in the space.
 - **It is already in**: put the agent's own message on their Review list (\`review add\`, under "Their Review list"). It opens beside your chat, so send no copy of it. It asks nothing of them.
 - **They ask to see something now**: \`open\` puts it beside your chat at once.
 
@@ -83,7 +83,7 @@ Every command is \`plannotator inbox coordinator <verb>\`. Add \`--json\` for on
   \`plannotator inbox coordinator inbox\`
 - \`list\`: every thread you coordinate, one line each.
   \`plannotator inbox coordinator list --state stuck\`
-- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line. For an agent in the cloud (boat, Conductor) also its machine (awake, asleep, gone, and for how long), how full its conversation is, which commits came back and whether work is still away, and its last trouble, each as far as it is known. Looking wakes no machine and costs the person nothing.
+- \`show <thread>\`: one thread's whole state in one call: state, agent, its project, steps, PRs with checks and review, open questions with their age and what changed since each was asked, the last activity, your status line.${CLOUD_ACCOUNTS ? " For an agent in the cloud (boat, Conductor) also its machine (awake, asleep, gone, and for how long), how full its conversation is, which commits came back and whether work is still away, and its last trouble, each as far as it is known. Looking wakes no machine and costs the person nothing." : ""}
   \`plannotator inbox coordinator show msg_01FERN --json\`
 - \`person [<thread>]\`: the thread as the person knows it; with no thread, also the instructions and settings they gave you. See "Seeing it as the person does".
   \`plannotator inbox coordinator person\`
@@ -179,7 +179,7 @@ Keep the goals true yourself; the person trusts that list. When a batch names a 
 
 **Run threads**
 
-**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
+**Compute and budget.** Run \`usage\` before every batch of work you start. It shows how busy this computer is, which cloud agents${CLOUD_ACCOUNTS ? " and cloud accounts" : ""} the person has, and how much of each plan is used. Let it decide where each agent runs and on which model, never whether one starts: all the work still starts right away. Use the person's cloud agents first (\`agents\` marks them "cloud"; \`send\` gives one work${CLOUD_ACCOUNTS ? "; with boat linked, \`start --in boat\` for work that can succeed there" : ""}), above all when this computer is short of memory or busy. Tell every agent to keep heavy jobs (browsers, full test runs, builds) off this computer where it can. When a plan runs high, use a kind of agent with room, or a lighter model. When one is nearly used up, move the work and tell the person which plan it is.
 
 **Their preferences.** When the person says how they want work spread (which agent or model for what, how many at once, what runs where), or keeps choosing the same way, save it as one of their rules with \`add_rule\`. Say who it is for: \`for: "coordinators"\` when it is only about how you coordinate (only coordinators get it), \`for: "everyone"\` otherwise. Save only what came from them, never what you worked out from \`usage\`: that changes by the hour. Their rules come before the paragraph above.
 

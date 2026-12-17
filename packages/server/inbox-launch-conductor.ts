@@ -54,6 +54,8 @@ export const CONDUCTOR_QUICK_MS = 2_000;
 export const CONDUCTOR_SLOW_MS = 60_000;
 /** An agent seen working that the list leaves out is read on its own this often at most. */
 export const CONDUCTOR_ALONE_MS = 15_000;
+/** How long the model list is taken as read, also when that read failed. */
+const CONDUCTOR_MODELS_MS = 60_000;
 /** The list asks from this long before the last check: clocks differ, and an answer takes time. */
 const OVERLAP_MS = 30_000;
 /** Agents read a second at most, two requests each: with 1,000 at work each one's steps come every 40 s. */
@@ -181,6 +183,27 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
   const tracks = new Map<string, Track>(); // by session
   const starting = new Set<string>(); // launch ids
   const left = conductorLeft({ file: join(dirname(dirname(ctx.launchDir("x"))), "conductor-left.json"), api, linked: options.linked, now, log: ctx.log, ...(options.leftAgainMs ? { againMs: options.leftAgainMs } : {}) });
+
+  // The person's models in Conductor. A window reads them every few seconds, and a read Conductor doesn't answer tries
+  // again for half a minute: so one read at a time, the last list at once, and a new read behind it after a while.
+  type Favorites = Awaited<ReturnType<ConductorApi["favoriteModels"]>>;
+  let models: { list: Favorites; at: number } | null = null;
+  let modelsRead: Promise<void> | null = null;
+  const favorites = async (): Promise<Favorites> => {
+    if (!modelsRead && (!models || now() - models.at >= CONDUCTOR_MODELS_MS)) {
+      const reading: Promise<void> = api
+        .favoriteModels()
+        .catch(() => models?.list ?? [])
+        .then((list) => {
+          if (modelsRead !== reading) return; // another account was linked meanwhile
+          models = { list, at: now() };
+          modelsRead = null;
+        });
+      modelsRead = reading;
+    }
+    if (!models) await modelsRead;
+    return models?.list ?? [];
+  };
 
   // ── What a launch keeps ──
   const fileOf = (launchId: string) => join(ctx.launchDir(launchId), FILE);
@@ -604,10 +627,9 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       return options.linked() ? { ok: true, version: "cloud" } : { ok: false, missing: true, reason: "Conductor isn't linked on this computer." };
     },
     async choices() {
-      const favorites = await api.favoriteModels().catch(() => []);
-      const models = favorites.filter((f) => isInboxConductorAgent(f.agent) && f.model).map((f) => `${f.agent}:${f.model}`);
-      const model_efforts = Object.fromEntries(models.map((m) => [m, EFFORTS[inboxConductorModelOf(m)!.agent]]));
-      return { models: [...new Set(models)], efforts: [], effort_word: "Effort", model_efforts };
+      const names = (await favorites()).filter((f) => isInboxConductorAgent(f.agent) && f.model).map((f) => `${f.agent}:${f.model}`);
+      const model_efforts = Object.fromEntries(names.map((m) => [m, EFFORTS[inboxConductorModelOf(m)!.agent]]));
+      return { models: [...new Set(names)], efforts: [], effort_word: "Effort", model_efforts };
     },
     /** Conductor's own approvals are Conductor's: nothing here widens or narrows them. */
     startOf: () => ({ full: false, ownMode: true, bypass: false }),
@@ -829,8 +851,9 @@ export function createConductorLaunchHost(ctx: LaunchHostContext, options: Condu
       letGo(t.launchId, t.kept, "its agent was deleted");
       return { exitCode: 0, text: `Conductor: ${t.kept.workspace} is archived, or will be` };
     },
-    /** Threads deleted with their agents: the workspaces this Inbox made for them are archived, so none runs on unseen. */
+    /** Threads deleted with their agents: the workspaces this Inbox made for them are archived, so none runs on unseen. Also run when an account is linked. */
     async threadsGone(kept: ReadonlySet<string>): Promise<string[]> {
+      models = modelsRead = null; // perhaps another account's
       let ids: string[] = [];
       try {
         ids = readdirSync(dirname(ctx.launchDir("x")));

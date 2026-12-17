@@ -931,7 +931,9 @@ export function SettingsPage(props: SettingsPageProps) {
   } = props;
   const asked: SettingsSection | null = props.section ?? (phone ? null : 'general');
   const cloud = useCloudAgentsGate(settings !== null, asked);
-  const section: SettingsSection | null = asked === 'cloud-agents' && cloud.shown === false ? 'agents' : asked;
+  // Linking boat or Conductor needs no relay: the page is there for them alone.
+  const cloudShown = cloudAgentsOnOf(settings) || cloud.shown;
+  const section: SettingsSection | null = asked === 'cloud-agents' && cloudShown === false ? 'agents' : asked;
   // Settings → Storage's sizes walk every file on the server, so they are read only here, each time Storage is shown.
   // The calm wait: nothing moves, and words show only when the count takes longer than STORE_SLOW_MS. Numbers that
   // come after a wait fade in; numbers kept from an earlier visit are there at once.
@@ -1021,7 +1023,7 @@ export function SettingsPage(props: SettingsPageProps) {
   const [look] = useListLook();
   const reviewsShown = useReviewsShown(settings);
   const sections = SETTINGS_SECTIONS.filter(
-    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloud.shown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
+    (id) => (id !== 'reviews' || reviewsShown) && (id !== 'capabilities' || board !== null || steps !== null || decisionMode !== null || scheduled !== null || codeReview !== null || floatDrafts !== null || experimental !== null) && (id !== 'cloud-agents' || cloudShown === true) && (id !== 'machines' || machines.length > 0) && (id !== 'voice' || voice !== null),
   );
   /** The phone's list of sections, in its groups: settings, then your data and Plannotator. */
   const dataSection = (id: SettingsSection) => id === 'activity' || id === 'archived' || id === 'storage' || id === 'about';
