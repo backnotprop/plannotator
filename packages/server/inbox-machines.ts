@@ -55,6 +55,7 @@ import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorFieldOutside, doorRouteOf } from "./inbox-devices";
 import { forwardAsk, MACHINE_ASK_ROUTE } from "./inbox-machine-ask";
+import { agentCommandNote, checkSenderKnown } from "./inbox-agent-command";
 import { commandSendsNow, doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
@@ -159,6 +160,8 @@ export interface InboxMachineDoor {
 export type HeldKind = "threads" | "messages" | "attachments" | "projects" | "annotations" | "cards";
 /** A project's own writes from a linked machine's window (mark `project-writes`). */
 const PROJECT_WRITE_ROUTE = /^projects\/[^/]+\/(?:name|combine|picture|delete)$/;
+/** Another agent's start or words by command (`messages`, `threads/:id/tell` with `by`). */
+const AGENT_WORDS_ROUTE = /^(?:messages|threads\/[^/]+\/tell)$/;
 const HELD_KINDS = new Set<string>(["threads", "messages", "attachments", "projects", "annotations", "cards"]);
 /** The body fields a forwarded write names an id in, and the kind each is. */
 const BODY_IDS = [
@@ -190,6 +193,8 @@ export interface InboxMachinesContext {
    * whose thread, message, file, comment or project is this machine's: whatever a window believes, it never goes to a peer.
    */
   holds: (kind: HeldKind, id: string) => boolean;
+  /** Whether this Inbox has seen a session: a command's start or words sent on to a linked computer name only one of this computer's. */
+  knownSession?: (session: string) => boolean;
   /** This Inbox's own version and the newest release it knows of: the fallback when a machine knows of no update itself. */
   ownVersions?: () => { current: string; latest: string | null };
   /** A linked machine's list was read: this Inbox takes its "Show archived" switch when that one is newer. */
@@ -1383,7 +1388,14 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // write: it answers a permission prompt, or starts, stops or trusts an agent there, only for one (remote launch).
     // An agent's or a script's bare call is still the owner's for every other write, as before.
     const window = isWindowRequest(req, body, context.serverSession);
-    if (!window && startsAgentThere(route, body)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // A command's Stop or Try again of an agent there, or a subagent's Stop (`commandSendsNow`), goes now, as the window's.
+    if (!window && startsAgentThere(route, body) && !commandSendsNow(req, route, body)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // Another agent's start or words there (inbox-agent-command.ts): only to an Inbox that marks them as that agent's (an
+    // older one would store them as the person's), and in the name of one of this computer's own sessions.
+    if (AGENT_WORDS_ROUTE.test(route) && commandSendsNow(req, route, body)) {
+      if (!peer.list?.marks.includes("agent-command")) throw new InboxError("machine_needs_update", `Update Plannotator on ${links.get(machine)?.name ?? "that machine"}: it cannot take an agent's start or message from a command yet. Nothing was sent.`);
+      checkSenderKnown(agentCommandNote(body.by as Record<string, unknown>, "tell"), context.knownSession);
+    }
     // A reply draft's save or Discard: straight there while it can take it, else held here (inbox-machine-drafts.ts).
     if (kind === "draft") {
       if (!draftWrite) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);

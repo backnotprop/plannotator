@@ -42,7 +42,7 @@ export interface Computer {
 }
 
 /** A `by` that names someone other than the person: an agent, or a shell no one can be told from (inbox-cli/caller.ts). */
-export const namesAgent = (by: Record<string, unknown> | null): boolean => !!by && Object.keys(by).length > 0;
+export const namesAgent = (by: Record<string, unknown> | null): boolean => !!by;
 
 /** A project as the window's list carries it. */
 export interface Folder {
@@ -87,8 +87,17 @@ export interface Ctx<R = Ref> {
    * refusal. A linked computer that is away holds the write for later (a delete is refused instead): the answer is then `{ held: true }`.
    */
   post: (ref: R, body: Record<string, unknown>, path?: string) => Promise<Record<string, unknown>>;
+  /** POST to a route on a computer (`url` as `baseOf` makes it), as `post` does: a start in a project, words into a thread. */
+  postOn: (computer: Computer, url: string, body: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  /** Every computer (this one first), and those the command asks (`--computer`). */
+  computers: readonly Computer[];
+  scope: readonly Computer[];
   /** GET one of a thing's routes on its computer (`show`); null when it does not answer. */
   get: (ref: R, path: string) => Promise<Record<string, unknown> | null>;
+  /** GET a route of this computer's Inbox (`/api/inbox/…`, with its query): its answer, whatever the status. */
+  read: (path: string) => Promise<Answer>;
+  /** Call an agent tool action (`send_message`) as the caller, as `plannotator inbox call` does: its structured result, or it throws the refusal. */
+  tool: (action: string, args: Record<string, unknown>) => Promise<Record<string, unknown>>;
 }
 
 /** What a command answers: its words, its JSON (beside `ok`, `by` and `undo`), and the shell line that undoes it. */
@@ -98,6 +107,8 @@ export interface Done {
   undo?: string | null;
   /** What the change is to, as the person knows it: a change that waits for another computer names it so. */
   subject?: string;
+  /** A tool's write kept for a linked computer that is away (send_message's `held`): that computer. */
+  waiting_for?: string;
 }
 
 export interface Refusal {
@@ -140,6 +151,8 @@ export interface Command<R = Ref> {
   /** Other routes it posts (an undo of its own, `--undo`), for the coverage test, and which one a call takes instead of `route`. */
   also?: readonly string[];
   via?: (a: Parsed<R>) => string | null;
+  /** The agent tool action a change calls instead of a window route (`send_message`): the agent's own write, refused there as the tool refuses it. */
+  tool?: string;
   /** Open to a paired cloud agent (packages/server/inbox-agent-routes.ts `ROUTES`; window-writes.test.ts checks they agree). */
   paired?: true;
   help: string;

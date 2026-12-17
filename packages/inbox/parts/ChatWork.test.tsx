@@ -27,7 +27,7 @@ async function opened(steps: ReturnType<typeof step>[], states: [string, InboxSt
   const button = host.querySelector('button')!;
   button.getBoundingClientRect = () => new DOMRect(50, 500, 120, 24);
   await act(async () => { button.click(); });
-  const panel = host.querySelector<HTMLElement>('.ib-cw')!;
+  const panel = host.querySelector<HTMLElement>('.ib-cwpop')!;
   const close = () => { act(() => root.unmount()); host.remove(); globalThis.fetch = oldFetch; runSteps.clear(); };
   const press = (words: string) => act(async () => { [...panel.querySelectorAll('button')].find((b) => b.textContent?.includes(words))!.click(); });
   return { panel, take, press, close };

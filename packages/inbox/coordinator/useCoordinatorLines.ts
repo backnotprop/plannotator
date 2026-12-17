@@ -7,6 +7,7 @@ import { useQueryClient } from '@tanstack/react-query';
 import { inboxRowArchived, type InboxListRow } from '@plannotator/core/inbox-types';
 import type { InboxCoordinator, InboxCoordinatorThread } from '../../shared/inbox/coordinator-types';
 import { coordinatorGroupsOf, coordinatorPlaceOf, type CoordinatorGroup, type CoordinatorPlace } from '../../shared/inbox/coordinator-groups';
+import { correctionOf } from '../../shared/inbox/coordinator-correct';
 import type { GridThreadIn } from '../../shared/inbox/grid';
 import { useListModel } from '../data/queries/list';
 import { useInboxAgents } from '../agentsList';
@@ -116,6 +117,8 @@ export function coordinatorLinesOf(coordinator: LinesOwner, from: LinesFrom, now
       current: row.run === 'starting' || (!!thread.agent && current.get(thread.agent.key)?.id === thread.id),
       stopped: coordinator.stopped_threads?.includes(entry.thread_id) === true,
       stuck: stuckIn(coordinator, thread),
+      // The coordinator looked and corrected how it reads, until its agent does something new or fails.
+      corrected: correctionOf(entry, thread, coordinator.failed_threads?.includes(entry.thread_id) === true)?.as ?? null,
     });
     // Picking is still a draft. Keep the row visible until Send closes the question in the worker.
     if (row.answered_not_sent && place.group !== 'needs_you') {

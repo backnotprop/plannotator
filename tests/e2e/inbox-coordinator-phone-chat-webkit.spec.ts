@@ -4,6 +4,8 @@
  *
  * - Nothing in the chat makes it wider than the screen, so it never slides sideways; a wide table or code block scrolls
  *   in its own box. The same for a wide table in an ordinary thread.
+ * - "Show 20 earlier" leaves the message under it where it was, in every frame drawn.
+ * - Pictures that come slowly move nothing under a swing, and neither does a message that arrives.
  *
  * WebKit here has no real thumb: a slide is asked of the feed itself, so it fails on the cause and not only on what a thumb can do.
  */
@@ -14,7 +16,7 @@ import { deflateSync, crc32 } from 'node:zlib';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { E2E_LAUNCH_OFF, inboxScratch, rememberInboxOf, removeInboxScratch } from './inbox-scratch';
-import { devices, expect, test, type Browser } from './inbox-test';
+import { devices, expect, test, type Browser, type Page } from './inbox-test';
 import { sideways } from './sideways';
 
 const repo = resolve(__dirname, '../..');
@@ -99,6 +101,8 @@ const open = async (browser: Browser, width: number, how: { scheme?: 'light' | '
   } };
 };
 
+const toEnd = (page: Page) => page.evaluate(() => { const b = document.querySelector<HTMLElement>('.ib-pbody')!; b.scrollTop = b.scrollHeight; });
+
 for (const width of [390, 430]) {
   test(`${width} px: nothing slides the chat sideways, and a wide table scrolls in its own box`, async ({ browser }) => {
     const { context, page, go } = await open(browser, width);
@@ -123,6 +127,79 @@ for (const width of [390, 430]) {
           return Math.round(box.querySelector('td:last-child')!.getBoundingClientRect().right) <= document.documentElement.clientWidth ? 'reached' : 'cut off';
         })).toBe('reached');
       }
+    } finally { await context.close(); }
+  });
+
+  test(`${width} px: Show earlier leaves the message under it where it was`, async ({ browser }) => {
+    const { context, page, go } = await open(browser, width);
+    try {
+      await go();
+      for (const step of [1, 2, 3]) {
+        const fold = page.locator('[data-fold-step]').first();
+        // Mid-view, as a reader who has just scrolled up to it, and at rest.
+        await fold.evaluate((el) => { const b = el.closest<HTMLElement>('.ib-pbody')!; b.scrollTop += el.getBoundingClientRect().top - 250; });
+        await page.waitForTimeout(700);
+        const at = (await fold.boundingBox())!;
+        await page.evaluate(() => {
+          const under = [...document.querySelectorAll<HTMLElement>('.ib-pbody [data-message-article]')].find((a) => a.getBoundingClientRect().top >= document.querySelector('[data-middle-fold]')!.getBoundingClientRect().bottom - 1)!;
+          const w = window as unknown as { __tops: number[]; __under: HTMLElement; __stop: boolean };
+          w.__under = under; w.__tops = [Math.round(under.getBoundingClientRect().top)]; w.__stop = false;
+          // After the frame is drawn, not in its callback: what is put back in between (a resize observer) is never seen.
+          const drawn = new MessageChannel();
+          drawn.port1.onmessage = () => { const top = Math.round(under.getBoundingClientRect().top); if (w.__tops.at(-1) !== top) w.__tops.push(top); if (!w.__stop) requestAnimationFrame(look); };
+          const look = () => drawn.port2.postMessage(0);
+          requestAnimationFrame(look);
+        });
+        await page.touchscreen.tap(at.x + at.width / 2, at.y + at.height / 2);
+        await page.waitForTimeout(2_000);
+        const tops = await page.evaluate(() => { const w = window as unknown as { __tops: number[]; __stop: boolean; __under: HTMLElement }; w.__stop = true; return w.__under.isConnected ? w.__tops : ['gone']; });
+        console.log(`SHOW EARLIER ${width} step ${step}: ${JSON.stringify(tops)}`);
+        for (const top of tops) expect.soft(Math.abs(Number(top) - Number(tops[0])), `step ${step}: the message under the fold, frame by frame: ${tops.join(', ')}`).toBeLessThanOrEqual(2);
+      }
+    } finally { await context.close(); }
+  });
+
+  test(`${width} px: slow pictures move nothing under a swing, and neither does an arrival`, async ({ browser }) => {
+    const { context, page, go } = await open(browser, width);
+    try {
+      let slowed = 0;
+      await page.route((u) => /\/(attachments|files|uploads)\//.test(u.pathname), async (route) => {
+        if (route.request().resourceType() !== 'image') return route.continue();
+        slowed += 1;
+        await new Promise((done) => setTimeout(done, 900));
+        await route.continue().catch(() => {});
+      });
+      await go();
+      await page.locator('[data-fold-step]').first().tap();
+      await toEnd(page);
+      await page.waitForTimeout(400);
+      const swing = (count: number) => page.evaluate(async (count) => {
+        const b = document.querySelector<HTMLElement>('.ib-pbody')!;
+        const jumps: string[] = [];
+        const tick = () => new Promise((d) => requestAnimationFrame(d));
+        for (let i = 0; i < count && b.scrollTop > 60; i++) {
+          const view = b.getBoundingClientRect();
+          const read = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].find((a) => a.getBoundingClientRect().bottom > view.top + 150)!;
+          const was = read.getBoundingClientRect().top, from = b.scrollTop;
+          b.dispatchEvent(new Event('touchmove', { bubbles: true }));
+          b.scrollTop = from - 45;
+          await tick(); await tick();
+          const moved = read.getBoundingClientRect().top - was;
+          if (!read.isConnected || Math.abs(moved - 45) > 2) jumps.push(`step ${i}: moved ${Math.round(moved)} for 45 (${read.textContent!.slice(0, 30)})`);
+        }
+        return jumps;
+      }, count);
+      const first = await swing(70);
+      console.log(`SWING ${width}: ${slowed} slowed, jumps ${JSON.stringify(first.slice(0, 8))}`);
+      expect.soft(slowed, 'pictures came slowly').toBeGreaterThan(0);
+      expect.soft(first).toEqual([]);
+      const t0 = Date.now();
+      const swinging = swing(60);
+      const words = `Just in, ${width}.`;
+      await say(`${words}\n\n![The window](wide.png)`);
+      expect.soft(await swinging).toEqual([]);
+      await expect(page.locator('.ib-pbody').getByText(words)).toHaveCount(1, { timeout: 30_000 });
+      console.log(`ARRIVAL ${width}: drawn ${Date.now() - t0} ms after it was sent`);
     } finally { await context.close(); }
   });
 }
