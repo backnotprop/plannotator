@@ -201,7 +201,7 @@ const paste = (pane: Locator, files: { name: string; type: string; b64: string }
 /** The press on the line, and what must and must not stand in what opens. */
 async function expectPress(page: Page, pane: Locator): Promise<Locator> {
   await lineOf(pane).locator('button').first().click();
-  const panel = page.locator('.ib-cw');
+  const panel = page.locator('.ib-cwpop');
   await expect(panel.locator('[data-cw-now]')).toContainText(SAID);
   await expect(panel.locator('[data-cw-now]')).toContainText('Run the chat tests');
   await expect(panel.locator('[data-cw-before]')).toContainText('Read how the cards fold');
