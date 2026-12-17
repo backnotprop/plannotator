@@ -222,7 +222,7 @@ export function AccountsPage({ phone, adding = false, threads, enable, error }: 
         <div className="ib-u-list">
           {rows.flatMap((account, i) => [
             rows.length > 1 && account.section !== rows[i - 1]?.section && <h2 key={account.section}>{account.section}</h2>,
-            <AccountRow key={account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={adding ? readAgain : null} />,
+            <AccountRow key={account.row.removable ? `${account.row.key}:${account.row.removable.id}` : account.row.key} account={account} solo={rows.length === 1} now={clock} onRemoved={adding ? readAgain : null} />,
           ])}
         </div>
         <UsageSetup setup={setup} enable={enable && (async () => { await enable(); switched(); })} error={error} />

@@ -66,7 +66,7 @@ function inbox(options: { signIn?: Record<string, unknown>; remove?: string; hel
     if (path === '/api/inbox/accounts/claude' && method === 'POST') return json({ id: 'acc-new', state: 'signing_in', url: 'https://claude.ai/oauth/authorize', ...(options.code === undefined ? {} : { code: options.code }) });
     if (path === '/api/inbox/accounts/claude/acc-work' && method === 'DELETE') {
       if (options.remove === 'failed') return json({ state: 'failed' });
-      world.accounts = world.accounts.filter((a) => a.id !== 'acc-work');
+      world.accounts = world.accounts.filter((a) => a.id !== 'acc-work').map((a, i) => ({ ...a, number: i + 1 }));
       return json({ state: 'removed' });
     }
     if (path.startsWith('/api/inbox/accounts')) {
@@ -187,6 +187,20 @@ test.skipIf(!hasDom)('Remove: only an added account has it; it removes that fold
   await until(() => again.querySelector('[data-ov-remove="failed"]') !== null, 'the failure');
   expect(again.querySelector('[data-ov-remove="failed"]')!.textContent).toContain('Couldn’t sign out; kept.');
   expect(rowKeys(again)).toContain('claude-code:self:2');
+}, 20_000);
+
+test.skipIf(!hasDom)('removing an account in the middle leaves the one that moves up into its number with a working Remove, closed', async () => {
+  const { world } = inbox();
+  world.accounts.push(account(3, 'side', 'acc-side'));
+  const el = await page(true);
+  await click(el.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
+  await click(el.querySelector('[aria-label="Remove work"]'));
+  await until(() => el.querySelector('[aria-label="Remove work"]') === null && rowKeys(el).length === 2, 'the row to go');
+  const moved = el.querySelector('[data-ov-row="claude-code:self:2"]')!;
+  expect(moved.querySelector('[aria-expanded="true"]')).toBeNull();
+  await click(moved.querySelector('[aria-expanded="false"]'));
+  const remove = el.querySelector<HTMLButtonElement>('[aria-label="Remove side"]')!;
+  expect([remove.disabled, remove.textContent]).toEqual([false, 'Remove']);
 }, 20_000);
 
 test.skipIf(!hasDom)('a name typed before the first read lands is still there once Claude Code\'s rows arrive', async () => {
