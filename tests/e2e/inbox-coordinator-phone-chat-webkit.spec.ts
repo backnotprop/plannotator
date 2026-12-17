@@ -193,6 +193,18 @@ for (const width of [390, 430]) {
       console.log(`SWING ${width}: ${slowed} slowed, jumps ${JSON.stringify(first.slice(0, 8))}`);
       expect.soft(slowed, 'pictures came slowly').toBeGreaterThan(0);
       expect.soft(first).toEqual([]);
+      // An arrival with the reader still, far up: nothing in the view moves, though the count line above it gets a line taller.
+      const held = await page.evaluate(() => {
+        const b = document.querySelector<HTMLElement>('.ib-pbody')!;
+        const top = b.getBoundingClientRect().top + 100;
+        const a = [...b.querySelectorAll<HTMLElement>('[data-message-article]')].find((el) => el.getBoundingClientRect().top >= top)!;
+        (window as unknown as { __held: HTMLElement }).__held = a;
+        return a.getBoundingClientRect().top;
+      });
+      await say(`Still, ${width}.`);
+      await expect(page.locator('.ib-pbody').getByText(`Still, ${width}.`)).toHaveCount(1, { timeout: 30_000 });
+      const after = await page.evaluate(() => new Promise<number>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done((window as unknown as { __held: HTMLElement }).__held.getBoundingClientRect().top)))));
+      expect.soft(Math.abs(after - held), `the message read moved from ${Math.round(held)} to ${Math.round(after)} as one arrived`).toBeLessThanOrEqual(2);
       const t0 = Date.now();
       const swinging = swing(60);
       const words = `Just in, ${width}.`;
