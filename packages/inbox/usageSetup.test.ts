@@ -1,5 +1,4 @@
 import type { InboxAccount } from '@plannotator/core/inbox-types';
-import type { MachineAccounts } from './useAccounts';
 import { expect, test } from 'bun:test';
 import type { InboxAgent, InboxAuthor } from '@plannotator/core/inbox-types';
 import { overviewGroups, overviewNearLimit } from './accountsOverview';
