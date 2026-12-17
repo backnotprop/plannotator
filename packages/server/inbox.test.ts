@@ -503,9 +503,19 @@ describe("questions end to end: MCP send, window picks and Send, agent reads", (
   test("send_message with question blocks, pick, Send, read_thread returns the answer", async () => {
     const root = tempRoot();
     const project = gitProject(root);
-    // The default tool list: the switches decided here, never by a config.json an earlier file in this process left on.
-    const server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
-    const client = await mcpClient(server);
+    // The default tool list and words: no switch and none of the person's rules from a config.json an earlier file in
+    // this process left on (the server reads the rules through the env as a client connects).
+    const savedDataDir = process.env.PLANNOTATOR_DATA_DIR;
+    process.env.PLANNOTATOR_DATA_DIR = join(root, "settings");
+    let server: InboxServer;
+    let client: Awaited<ReturnType<typeof mcpClient>>;
+    try {
+      server = await start(join(root, "data"), { board: false, steps: false, scheduled: false });
+      client = await mcpClient(server);
+    } finally {
+      if (savedDataDir === undefined) delete process.env.PLANNOTATOR_DATA_DIR;
+      else process.env.PLANNOTATOR_DATA_DIR = savedDataDir;
+    }
 
     expect(client.getInstructions()).toBe(INBOX_MCP_INSTRUCTIONS);
     expect(INBOX_MCP_INSTRUCTIONS.length).toBeLessThan(2048);
