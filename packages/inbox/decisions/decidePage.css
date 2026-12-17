@@ -7,8 +7,8 @@
 .ib-decide-where { font-variant-numeric: tabular-nums; }
 .ib-decide-list { width: min(440px, 100vw - 24px); max-height: min(70vh, 640px); overflow-y: auto; }
 .ib-decide-group { padding: 10px 8px 4px; font-size: var(--ib-fs-12, 12px); font-weight: 600; color: var(--muted-foreground); }
-.pn-inbox .ib-decide-list .ib-decide-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 8px; height: auto; padding: 7px 8px; align-items: center; }
-.pn-inbox .ib-decide-list .ib-decide-row[aria-current] { background: color-mix(in oklab, var(--primary) 14%, transparent); }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; gap: 2px 8px; height: auto; padding: 7px 8px; align-items: center; }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row[aria-current] { background: color-mix(in oklab, var(--primary) 14%, transparent); }
 .ib-decide-row b { grid-column: 2; font-weight: 550; font-size: var(--ib-fs-13-5, 13.5px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ib-decide-row small { grid-column: 2; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .ib-decide-source { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; margin: 0 0 10px; font-size: var(--ib-fs-13-5, 13.5px); color: var(--muted-foreground); }
@@ -46,12 +46,12 @@
 
 /* The two things beside the close button say what they do. */
 .pn-inbox .ib-decide-act.ib-decide-word { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-13, 13px); }
-.pn-inbox .ib-decide-list .ib-decide-row > svg { grid-column: 3; grid-row: 1 / span 2; color: var(--primary); }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row > svg { grid-column: 3; grid-row: 1 / span 2; color: var(--primary); }
 
 /* The open decision stands out in the list: a tinted row, its words stronger, a clear check at the right end. */
-.pn-inbox .ib-decide-list .ib-decide-row[data-here] { background: color-mix(in oklab, var(--primary) 22%, transparent); box-shadow: inset 3px 0 0 var(--primary); }
-.pn-inbox .ib-decide-list .ib-decide-row[data-here] b { font-weight: 650; }
-.pn-inbox .ib-decide-list .ib-decide-row > svg { color: var(--primary); stroke-width: 2.4; }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row[data-here] { background: color-mix(in oklab, var(--primary) 22%, transparent); box-shadow: inset 3px 0 0 var(--primary); }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row[data-here] b { font-weight: 650; }
+.ib-pm.ib-decide-list .ib-pmi.ib-decide-row > svg { color: var(--primary); stroke-width: 2.4; }
 
 /* Send is always there; it waits, greyed, until a choice is picked. */
 .pn-inbox .ib-look-go.ib-look-idle { background: var(--muted); color: var(--muted-foreground); opacity: .7; }
@@ -64,3 +64,7 @@
 .pn-inbox .ib-decide .ib-dm-card { animation-duration: 320ms; animation-timing-function: cubic-bezier(.2, .9, .25, 1); }
 /* Pictures of a change (the place, now/after) give way too. */
 .pn-inbox .ib-decide .question-block :is(.qc-pic > img, [data-question-change-picture] img, .qc-v img) { max-height: var(--decide-pic, 360px); }
+
+.ib-decide-where { white-space: nowrap; }
+/* A phone's top row has room for the icons; their words wait for a wider window. */
+@media (max-width: 560px) { .pn-inbox .ib-decide-word .ib-decide-wordtext { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }

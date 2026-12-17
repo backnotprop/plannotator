@@ -54,9 +54,12 @@ function useFit(box: RefObject<HTMLElement | null>, key: string) {
     const fit = () => {
       const main = root.querySelector<HTMLElement>('.ib-dm-main');
       if (!main) return;
-      let pic = Math.round(Math.min(main.clientHeight * 0.55, 560));
+      // On a phone the card scrolls, not its main part: whichever of the two overflows.
+      const card = main.closest<HTMLElement>('.ib-dm-card');
+      const over = () => Math.max(main.scrollHeight - main.clientHeight, card ? card.scrollHeight - card.clientHeight : 0);
+      let pic = Math.round(Math.min((card?.clientHeight ?? main.clientHeight) * 0.55, 560));
       set(pic);
-      while (main.scrollHeight > main.clientHeight + 1 && pic > 72) {
+      while (over() > 1 && pic > 72) {
         pic = Math.round(pic * 0.9);
         set(pic);
       }
@@ -242,7 +245,7 @@ function SnoozeButton({ pick }: { pick: (until: string) => void }) {
   const [open, setOpen] = useState(false);
   return <Menu.Root open={open} onOpenChange={(o) => { setOpen(o); setView('times'); }}>
     <Tip content="Snooze" side="bottom"><Menu.Trigger className="ib-decide-act ib-decide-word" data-decide-snooze="" aria-label="Snooze this thread">
-      <Icon name="clock" size={16} />Snooze
+      <Icon name="clock" size={16} /><span className="ib-decide-wordtext">Snooze</span>
     </Menu.Trigger></Tip>
     <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={6}>
       <Menu.Popup className="ib-pm">
@@ -262,7 +265,7 @@ function SendToButton({ rows, from }: { rows: ReadonlyMap<string, InboxListRow>;
   }).slice(0, 5);
   return <Menu.Root>
     <Tip content="Send to an agent" side="bottom"><Menu.Trigger className="ib-decide-act ib-decide-word" data-decide-sendto="" aria-label="Send to another agent">
-      <Icon name="send" size={16} />Send to an agent
+      <Icon name="send" size={16} /><span className="ib-decide-wordtext">Send to an agent</span>
     </Menu.Trigger></Tip>
     <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={6}>
       <Menu.Popup className="ib-pm">
