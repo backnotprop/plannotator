@@ -188,10 +188,11 @@ test.skipIf(!hasDom)("in an ordinary thread the zoom on a tile hands the thread'
         projectRoot="/work/shop"
         onOpenAttachment={() => {}}
         onOpenInlineImage={() => {}}
-        onOpenChoiceFile={(key, image, choice) => opened.push({ key, image: image.id, choice })}
+        onOpenChoiceFile={(key, image, choice) => void opened.push({ key, image: image.id, choice })}
         readOnly={false}
         answers={new Map()}
         onPick={() => {}}
+        footerFor={() => null}
       />,
     );
   });
