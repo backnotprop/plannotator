@@ -1086,6 +1086,7 @@ for (const phone of [false, true]) {
       // A passed-up card is its thread's own message (#5553, #5615): its head names the thread ("… in <thread>"), as in the thread.
       const from = pane.locator(phone ? 'fieldset .ib-review-thread' : '[data-co-passed-up] [data-open-head] .ib-fl-in bdi');
       await expect(from).toHaveText(name, { timeout: 15000 });
+      await expect(from).toBeVisible();
       if (phone) await expect(from).toHaveAttribute('href', new RegExp('#thread=' + worker));
       await expect(pane).toContainText(context);
       await from.scrollIntoViewIfNeeded();
