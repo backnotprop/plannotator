@@ -208,6 +208,7 @@ packages/inbox/components/reconnectingLine.test.tsx
 packages/inbox/thread/assistantRelay.test.tsx
 packages/inbox/thread/reconnectFoot.test.tsx
 packages/inbox/thread/reconnectHang.test.tsx
+packages/inbox/thread/useAttachmentView.test.tsx
 packages/inbox/thread/questionsOnlySwitch.test.tsx
 packages/inbox/thread/questionsOnlyView.test.tsx
 packages/inbox/thread/shipItFoot.test.tsx

@@ -47,6 +47,8 @@ interface Track {
   waiting: OutsideState["blocked"] | null;
   /** Its turn is open only while the session waits on the person in its terminal: no steps, no working line. */
   quiet: boolean;
+  /** The turn that went quiet when the session began working in another open thread too: open again, from its start, once it no longer does in the same busy run. */
+  held: { at: number; busySince: number } | null;
 }
 
 export function createOutsideSteps(deps: OutsideStepsDeps) {
@@ -69,9 +71,14 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     deps.steps.turnStart(thread, at);
     Object.assign(track, { open: true, startedAt: at, waiting: null });
   };
-  const end = (thread: string, track: Track): void => {
+  /** Closed for quiet, not ended: no `endedAt`, so its own busy run can open it again. */
+  const close = (thread: string, track: Track): void => {
     deps.steps.turnEnd(thread);
-    Object.assign(track, { open: false, endedAt: deps.now() });
+    track.open = false;
+  };
+  const end = (thread: string, track: Track): void => {
+    close(thread, track);
+    Object.assign(track, { endedAt: deps.now(), held: null });
   };
 
   const settle = (thread: string): Track | null => {
@@ -83,19 +90,27 @@ export function createOutsideSteps(deps: OutsideStepsDeps) {
     }
     if (!session) return null;
     const state = deps.state(session);
-    if (!track) tracks.set(thread, (track = { session, open: false, startedAt: 0, endedAt: 0, waiting: null, quiet: false }));
+    if (!track) tracks.set(thread, (track = { session, open: false, startedAt: 0, endedAt: 0, waiting: null, quiet: false, held: null }));
     const quiet = deps.quiet(session, thread);
-    if (track.open && track.quiet !== quiet) end(thread, track);
+    if (track.open && track.quiet !== quiet) {
+      if (quiet) track.held = state?.busy === true && state.busySince !== null ? { at: track.startedAt, busySince: state.busySince } : null;
+      close(thread, track);
+    }
     track.quiet = quiet;
     if (quiet) {
       // A wait on the person is news, not a log: said as today, for as long as it waits.
-      if (track.open && !state?.blocked) end(thread, track);
+      if (track.open && !state?.blocked) close(thread, track);
       else if (!track.open && state?.blocked) start(thread, track, deps.now());
     } else if (track.open) {
       // Its steps can say a turn before its `busy` does: only an idle that began after this turn did ends it.
       if (!state || (state.busy === false && state.idleSince !== null && state.idleSince >= track.startedAt)) end(thread, track);
-    } else if (state?.busy === true && state.busySince !== null && state.busySince > track.endedAt && deps.belongs(session, thread, state.turnItem)) {
-      start(thread, track, state.busySince);
+    } else {
+      const held = track.held;
+      track.held = null;
+      if (state?.busy !== true || state.busySince === null) {
+        // Not working: nothing opens.
+      } else if (held && state.busySince === held.busySince) start(thread, track, held.at);
+      else if (state.busySince > track.endedAt && deps.belongs(session, thread, state.turnItem)) start(thread, track, state.busySince);
     }
     const waiting = (track.open && state?.blocked) || null;
     if (waiting !== track.waiting) {

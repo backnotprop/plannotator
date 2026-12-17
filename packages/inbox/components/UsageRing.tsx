@@ -4,25 +4,17 @@ import { useOverview } from '../useOverview';
 import { useUsageSetup } from '../useUsageSetup';
 import { ageText, overviewFullest, resetText } from '../accountsOverview';
 import { usageAccounts, type UsageAccount } from '../usageAvailability';
-import { usageGlyph, type UsageGlyphKind } from '../usageGlyph';
+import { USAGE_TRACK, usageFill } from '../usageGlyph';
 import { Tip } from './Tip';
 
-/**
- * The Usage icon. One of three drawings while the person picks; the others leave before this merges. A picture run sets
- * `pn-usage-icon` in localStorage to draw another.
- */
-const USAGE_ICON: UsageGlyphKind = (() => {
-  const asked = typeof localStorage === 'undefined' ? null : localStorage.getItem('pn-usage-icon');
-  return asked === 'ring' || asked === 'gauge' || asked === 'ring-dot' ? asked : 'ring-dot';
-})();
-
-export function UsageGlyph({ kind = USAGE_ICON, pct }: { kind?: UsageGlyphKind; pct: number | null }) {
-  const { track, fill, centre } = usageGlyph(kind, pct);
+/** The Usage icon (approved 2026-12-17): a ring that fills, with a dot in its middle so it never reads as a spinner. */
+export function UsageGlyph({ pct }: { pct: number | null }) {
+  const fill = usageFill(pct);
   return (
-    <svg className="ib-ug" viewBox="0 0 20 20" aria-hidden="true" focusable="false" data-usage-glyph={kind}>
-      <path className="ib-ug-track" d={track} pathLength={100} />
-      {fill > 0 && <path className="ib-ug-fill" d={track} pathLength={100} strokeDasharray={`${fill} 100`} />}
-      {centre?.dot && <circle className="ib-ug-dot" {...centre.dot} />}
+    <svg className="ib-ug" viewBox="0 0 20 20" aria-hidden="true" focusable="false" data-usage-glyph="">
+      <path className="ib-ug-track" d={USAGE_TRACK} pathLength={100} />
+      {!!fill && <path className="ib-ug-fill" d={USAGE_TRACK} pathLength={100} strokeDasharray={`${fill} 100`} />}
+      {fill !== null && <circle className="ib-ug-dot" cx={10} cy={10} r={2.75} />}
     </svg>
   );
 }
