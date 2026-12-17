@@ -2,12 +2,12 @@
  * `plannotator inbox threads …`: every thread action the window's menus have, by command (the command table's second
  * noun; the runner is run.ts). A thread is named by its id or the name the window shows, on this computer or a linked
  * one (`<name> on <computer>`, or --computer); a linked computer's goes through the window's own forward, and waits in
- * the outbox while that computer is away, as the window's press does.
+ * the outbox while that computer is asleep, as the window's press does.
  */
 
 import { inboxRowArchived } from "@plannotator/core/inbox-list";
 import { checkInboxThreadName, type InboxListRow } from "@plannotator/core/inbox-types";
-import { type Command, type Computer, type Ctx, type Kind, namesAgent, type Parsed, refuse, shellWord } from "./commands";
+import { type Command, type Computer, type Ctx, type Kind, localTime, namesAgent, type Parsed, plainName, refuse, shellWord } from "./commands";
 
 /** A thread as the window's list carries it, with its tags by name and its computer. */
 export interface ThreadRef {
@@ -38,7 +38,7 @@ export interface ThreadShape {
 }
 
 const nameOf = (row: InboxListRow) => row.thread_name || row.subject || row.thread_id;
-const labelOf = ({ row, computer }: ThreadRef) => (computer.self || !computer.name ? nameOf(row) : `${nameOf(row)} on ${computer.name}`);
+const labelOf = ({ row, computer }: ThreadRef) => plainName(computer.self || !computer.name ? nameOf(row) : `${nameOf(row)} on ${computer.name}`);
 const snoozedUntil = (row: InboxListRow) => (row.snoozed && Date.parse(row.snoozed.until) > Date.now() ? row.snoozed.until : null);
 const stateOf = (row: InboxListRow) => (inboxRowArchived(row) ? "archived" : snoozedUntil(row) ? "snoozed" : row.section);
 
@@ -66,11 +66,38 @@ export function threadShape(ref: ThreadRef): ThreadShape {
 /** One line of a list, under 160 characters: id, name, where, state and its marks. */
 function lineOf(ref: ThreadRef): string {
   const t = threadShape(ref);
-  const marks = [t.unread ? "unread" : "", t.pinned ? "pinned" : "", t.priority ? "priority" : "", t.questions ? `${t.questions} open ${t.questions === 1 ? "question" : "questions"}` : "", t.action_items ? `${t.action_items} open action ${t.action_items === 1 ? "item" : "items"}` : "", t.picked ? `${t.picked} picked, not sent` : "", ...t.tags.map((tag) => `#${tag}`)].filter(Boolean);
-  const where = `${t.project}${ref.computer.self || !ref.computer.name ? "" : ` · ${ref.computer.name}`}`;
-  const name = t.name.length > 60 ? `${t.name.slice(0, 59)}…` : t.name;
+  const marks = [t.unread ? "unread" : "", t.pinned ? "pinned" : "", t.priority ? "priority" : "", t.questions ? `${t.questions} open ${t.questions === 1 ? "question" : "questions"}` : "", t.action_items ? `${t.action_items} open action ${t.action_items === 1 ? "item" : "items"}` : "", t.picked ? `${t.picked} picked, not sent` : "", ...t.tags.map((tag) => `#${plainName(tag)}`)].filter(Boolean);
+  const where = plainName(`${t.project}${ref.computer.self || !ref.computer.name ? "" : ` · ${ref.computer.name}`}`);
+  const name = plainName(t.name.length > 60 ? `${t.name.slice(0, 59)}…` : t.name);
   return `${t.id}  ${name}  (${where})  ${t.state}${marks.length ? `  ${marks.join(", ")}` : ""}`.slice(0, 159);
 }
+
+/** A message as the thread's read carries it: only what show prints is read from it. */
+interface ShownMessage {
+  id?: string;
+  body?: string;
+  created_at?: string;
+  author?: { kind?: string; host?: string | null; session?: string | null; name?: string | null };
+  attachments?: { name?: string }[];
+}
+
+const whoOf = (m: ShownMessage) => plainName(m.author?.kind === "person" ? "the person" : (m.author?.name ?? m.author?.host ?? "agent"));
+const filesOf = (m: ShownMessage) => (m.attachments ?? []).flatMap((f) => (typeof f.name === "string" ? [f.name] : []));
+
+/** A message whole, as show --all and --expand print it: its id, time and who, its words, and its files by name. */
+function wholeOf(m: ShownMessage): string {
+  const files = filesOf(m);
+  return `── ${m.id ?? ""}  ${localTime(m.created_at)}  ${whoOf(m)}\n${(m.body ?? "").trimEnd()}\n${files.length ? `Files: ${files.map(plainName).join(", ")}\n` : ""}`;
+}
+
+/** A message in --json: its whole words (the person's sent comments are in their reply), and its files by name. */
+const messageJson = (m: ShownMessage) => ({
+  id: m.id ?? null,
+  created_at: m.created_at ?? null,
+  author: { kind: m.author?.kind ?? null, host: m.author?.host ?? null, session: m.author?.session ?? null, name: m.author?.kind === "person" ? null : (m.author?.name ?? null) },
+  body: m.body ?? "",
+  files: filesOf(m),
+});
 
 /** The command for a thread, by id; a linked computer's needs no flag, its id finds it. */
 const line = (ctx: Ctx<ThreadRef>, words: string) => `${ctx.self} inbox threads ${words}`;
@@ -181,35 +208,48 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
   {
     noun: "threads",
     verb: "show",
-    args: "<thread> [--expand <message id>] [--json]",
+    args: "<thread> [--all | --limit <n> [--after <n>]] [--expand <message id>]",
     refs: 1,
-    flags: ["--expand"],
-    help: "One thread: its state, its agents and its latest messages, each cut to one line. --expand <message id> shows that message whole, as read_thread's expand does.",
-    example: "show msg_01JZ…",
+    flags: ["--expand", "--limit", "--after"],
+    switches: ["--all"],
+    help: "One thread: its state, its agents and its latest messages, each cut to one line. --all prints every message whole, oldest first (--limit and --after page them, 20 at a time); --expand <message id> prints one whole. Reading marks nothing read. The person's sent comments are in their reply; what they have not sent never shows.",
+    example: "show msg_01JZ… --all",
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
       const t = threadShape(ref);
       const read = (await ctx.get(ref, "threads/:id"))?.thread as { messages?: unknown } | undefined;
-      const messages = (Array.isArray(read?.messages) ? read.messages : []) as { id?: string; body?: string; created_at?: string; author?: { kind?: string; host?: string | null; session?: string | null; name?: string | null } }[];
-      const who = (m: (typeof messages)[number]) => (m.author?.kind === "person" ? "you" : (m.author?.name ?? m.author?.host ?? "agent"));
+      // A reply the person took back is theirs again, as a draft is: never shown.
+      const messages = ((Array.isArray(read?.messages) ? read.messages : []) as (ShownMessage & { taken_back_at?: string | null })[]).filter((m) => !m.taken_back_at);
       const expand = a.flags.get("--expand");
       if (typeof expand === "string") {
-        const m = messages.find((x) => x.id === expand) ?? refuse("message_not_found", `${labelOf(ref)} has no message ${expand}: each message's id starts its line in '${ctx.self} inbox threads show ${ref.row.thread_id}'.`, "message");
-        return { text: `${m.id}  ${m.created_at ?? ""}  ${who(m)}\n${m.body ?? ""}\n`, json: { message: { id: m.id, created_at: m.created_at ?? null, author: m.author ?? null, body: m.body ?? "" } } };
+        const m = messages.find((x) => x.id === expand) ?? refuse("message_not_found", `${labelOf(ref)} has no message ${plainName(expand)}: each message's id starts its line in '${ctx.self} inbox threads show ${ref.row.thread_id}'.`, "message");
+        return { text: wholeOf(m), json: { message: messageJson(m) } };
       }
       const agents = [...new Map(messages.flatMap((m) => (m.author?.kind === "agent" && m.author.session ? [[m.author.session, `${m.author.name || m.author.host || "agent"} (${m.author.session})`] as const] : []))).values()];
-      const latest = messages.slice(-3).map((m) => {
-        const body = (m.body ?? "").trim();
-        const first = body.split("\n").find((l) => l.trim())?.trim() ?? "";
-        const cut = first.length > 100 || body !== first;
-        return `  ${m.id ?? ""}  ${m.created_at ?? ""}  ${who(m)}: ${first.slice(0, 100)}${cut ? `… (whole: --expand ${m.id})` : ""}`;
-      });
-      const lines = [lineOf(ref), `  ${t.messages} ${t.messages === 1 ? "message" : "messages"}, last ${t.last_activity}${t.snoozed_until ? `, snoozed until ${t.snoozed_until}` : ""}`];
-      if (agents.length) lines.push(`  Agents: ${agents.join(", ")}`);
-      if (latest.length) lines.push("  Latest:", ...latest);
+      const flag = (name: string) => (typeof a.flags.get(name) === "string" ? Number(a.flags.get(name)) : null);
+      const paged = a.flags.has("--all") || a.flags.has("--limit") || a.flags.has("--after");
+      const after = Math.max(0, flag("--after") ?? 0) || 0;
+      const limit = a.flags.has("--all") ? messages.length : Math.max(1, flag("--limit") ?? PAGE) || PAGE;
+      const shown = paged ? messages.slice(after, after + limit) : messages.slice(-3);
+      const next = paged && after + limit < messages.length ? after + limit : null;
+      const lines = [lineOf(ref), `  ${t.messages} ${t.messages === 1 ? "message" : "messages"}, last ${localTime(t.last_activity)}${t.snoozed_until ? `, snoozed until ${localTime(t.snoozed_until)}` : ""}`];
+      if (agents.length) lines.push(`  Agents: ${plainName(agents.join(", "))}`);
+      if (paged) {
+        lines.push("", ...shown.map(wholeOf));
+        if (next !== null) lines.push(`${messages.length - next} more: --after ${next}`);
+      } else if (shown.length) {
+        lines.push("  Latest (every message whole: --all):");
+        for (const m of shown) {
+          const body = (m.body ?? "").trim();
+          const first = body.split("\n").find((l) => l.trim())?.trim() ?? "";
+          const cut = first.length > 100 || body !== first;
+          lines.push(`  ${m.id ?? ""}  ${localTime(m.created_at)}  ${whoOf(m)}: ${first.slice(0, 100)}${cut ? `… (whole: --expand ${m.id})` : ""}`);
+        }
+      }
       // Who named it, as the thread keeps it: an agent's rename by command is that agent's.
       const named = (messages[0] as { named_by?: { kind?: string; host?: string | null; session?: string | null } } | undefined)?.named_by;
-      return { text: `${lines.join("\n")}\n`, json: { thread: { ...t, agents: agents, ...(named?.kind ? { named_by: { kind: named.kind, host: named.host ?? null, session: named.session ?? null } } : {}) } } };
+      const thread = { ...t, agents, ...(named?.kind ? { named_by: { kind: named.kind, host: named.host ?? null, session: named.session ?? null } } : {}) };
+      return { text: `${lines.join("\n").trimEnd()}\n`, json: { thread, messages: shown.map(messageJson), total: messages.length, next } };
     },
   },
   {
@@ -226,7 +266,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
       const ref = a.refs[0]!;
       const name = a.words.join(" ");
       // An agent's rename is recorded as that agent's, as `rename_thread` does; the person's at a terminal as theirs.
-      // `was`: the name it had here, so one given there since (a rename held for an away computer) is not written over.
+      // `was`: the name it had here, so one given there since (a rename held for an asleep computer) is not written over.
       const by = ctx.by ?? {};
       const agent = namesAgent(ctx.by) ? { agent: { session: typeof by.session === "string" ? by.session : null, host: typeof by.host === "string" ? by.host : null } } : {};
       const answer = await ctx.post(ref, { name, was: ref.row.thread_name ?? null, ...agent });
@@ -311,7 +351,7 @@ export const THREAD_COMMANDS: readonly Command<ThreadRef>[] = [
     `Snooze a thread until a time: ${SNOOZE_WHEN}. It comes back then.`,
     "snooze msg_01JZ… 2h",
     (a) => ({ until: untilOf(a.words.join(" ")) }),
-    (ref, a) => `Snoozed ${labelOf(ref)} until ${untilOf(a.words.join(" "))}.`,
+    (ref, a) => `Snoozed ${labelOf(ref)} until ${localTime(untilOf(a.words.join(" ")))}.`,
     (ref, _a, ctx) => (snoozedUntil(ref.row) ? line(ctx, `snooze ${id(ref)} ${snoozedUntil(ref.row)}`) : line(ctx, `unsnooze ${id(ref)}`)),
     (_t, a) => ({ snoozed_until: untilOf(a.words.join(" ")), state: "snoozed" }),
     () => null,

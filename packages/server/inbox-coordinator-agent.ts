@@ -140,7 +140,7 @@ export interface CoordinatorAgentDeps {
   /** Since when the person's words in a coordinator's chat wait for its agent. Absent: not said. */
   personWaits?: CoordinatorComputersDeps["personWaits"];
   /** This computer first, then the linked ones, for `machines` and `usage`. Absent: `machines` is refused. */
-  machines?: CoordinatorComputersDeps["machines"];
+  computers?: CoordinatorComputersDeps["machines"];
   /** `usage`: one line per linked cloud account, what room it has. Absent: no line. */
   cloud?: () => Promise<string[]>;
   /** Tests: how long `usage` waits for those lines (`COORDINATOR_CLOUD_WAIT_MS`). */
@@ -1071,8 +1071,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const made = overviewOf(c, { name: nameOf(c), agent, threads, state, now: t });
     return { overview: made.matching ? { ...made, matching: made.matching.map((one) => ({ ...one, name: recordName(c, one) })) } : made, threads };
   };
-  const computers = deps.machines && createCoordinatorComputers({
-    machines: deps.machines,
+  const computers = deps.computers && createCoordinatorComputers({
+    machines: deps.computers,
     load: async () => (await deps.computerLoad?.()) ?? Promise.reject(new Error("not read")),
     agents: () => deps.list().agents,
     runsIn: deps.runsIn ?? (() => () => null),
@@ -1129,7 +1129,7 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     if (ask.verb === "machines") {
       if (!computers) throw new InboxError("validation_error", "verb: machines is not taken by this Inbox.", { field: "verb" });
       const all = there ? [await computers.here(ask.all === true)] : ask.computer !== undefined ? [await computers.one(ask.computer, ask.session || null)] : await computers.all(ask.session || null);
-      return { text: computersText(all, deps.machines!()[0]?.id ?? "", now()), json: { machines: all } };
+      return { text: computersText(all, deps.computers!()[0]?.id ?? "", now()), json: { machines: all } };
     }
     if (ask.verb === "write") {
       if (!write) throw new InboxError("validation_error", "verb: write is not taken by this Inbox.", { field: "verb" });

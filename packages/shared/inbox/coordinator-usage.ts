@@ -112,7 +112,7 @@ export function computerAgents(agents: readonly InboxAgent[]): ComputerAgents {
  */
 export function cloudAgentsLine(agents: readonly InboxAgent[]): string | null {
   const n = agents.filter((a) => a.live && a.state !== "ended" && a.session.startsWith("cloud.")).length;
-  return n === 0 ? null : `${n} cloud agent${n === 1 ? "" : "s"} connected, off this computer: \`agents\` lists ${n === 1 ? "it" : "them"}, \`send\` gives ${n === 1 ? "it" : "one"} work`;
+  return n === 0 ? null : `${n} cloud agent${n === 1 ? "" : "s"} connected, off this computer: \`agents\` lists ${n === 1 ? "it" : "them"}, \`send\` gives ${n === 1 ? "it" : "one"} work when the person has said so`;
 }
 
 export interface CoordinatorUsage {
