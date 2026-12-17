@@ -162,7 +162,7 @@ const choices = (event: KeyboardEvent) => decideKeyTarget(event, '.ib-decide .ib
 const sendPicked = (event: KeyboardEvent) => decideKeyTarget(event, '.ib-decide [data-decision-send]:not(:disabled)')
   .find(button => document.querySelector('.ib-decide .ib-dm-card [data-question-control]:checked') && button.textContent !== 'Accept recommended');
 
-type Ahead = { id: string; title: string; thread: string; mark: InboxDecided['agent'] | null };
+type Ahead = { id: string; title: string; thread: string | null; mark: { host: string | null; session: string | null } | null };
 
 function Group({ title, list, current, pick }: { title: string; list: InboxDecision[]; current?: string; pick: (id: string) => void }) {
   if (!list.length) return null;

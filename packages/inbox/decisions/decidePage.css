@@ -32,6 +32,7 @@
 @keyframes ib-decide-in { from { opacity: 0; transform: scale(.965); } }
 .pn-inbox .ib-decide-return { position: fixed; z-index: 70; top: calc(env(safe-area-inset-top) + 60px); left: 50%; transform: translateX(-50%); display: inline-flex; align-items: center; gap: 6px; min-height: 32px; padding: 0 14px; border-radius: 999px; border: 1px solid var(--ib-hair); background: var(--card); box-shadow: 0 6px 20px rgb(0 0 0 / .28); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
 .pn-inbox .ib-decide-return:hover { background: var(--muted); }
+@media (max-width: 760px) { .pn-inbox .ib-decide-return { top: auto; bottom: calc(env(safe-area-inset-bottom) + 64px); } }
 @media (max-width: 760px) {
   .pn-inbox .ib-decide .ib-look-field { flex: 1 1 auto; }
 }
