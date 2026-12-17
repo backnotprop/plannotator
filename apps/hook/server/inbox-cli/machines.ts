@@ -90,7 +90,7 @@ async function phonesOn(ctx: Ctx<never>, computer: Computer): Promise<PhoneShape
     }));
 }
 
-const PLATFORM: Record<string, string> = { ios: "iPhone", android: "Android" };
+const PLATFORM: Record<string, string> = { ios: "iOS", android: "Android" };
 
 export const MACHINE_COMMANDS: readonly Command<never>[] = [
   {
@@ -162,7 +162,7 @@ export const PHONE_COMMANDS: readonly Command<never>[] = [
         });
         if (listed === "off") not.push(`Phones are off on ${where} (a hidden switch): nothing to list there`);
         else if (listed === "older") not.push(`Plannotator on ${where} is too old to list its phones from another computer: update Plannotator on ${where}`);
-        else if (listed === "silent") not.push(`${where} did not answer`);
+        else if (listed === "silent") not.push(computer.online === false ? `${where} is away` : `${where} did not answer`);
         else phones.push(...listed);
       }
       const lines = phones.map((p) => `${p.name}  ${p.id}  ${PLATFORM[p.platform] ?? p.platform}${p.app_version ? ` app ${p.app_version}` : ""}  paired ${when(p.paired_at)}  last seen ${when(p.last_seen)}${p.computer ? `  (on ${p.computer})` : ""}`);

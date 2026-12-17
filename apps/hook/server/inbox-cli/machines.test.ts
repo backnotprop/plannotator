@@ -52,7 +52,7 @@ describe("computers and phones by command", () => {
     const { said } = await run("phones", ["list"], true);
     const answer = JSON.parse(said);
     expect(answer.phones.map((p: { name: string }) => p.name)).toEqual(["Ada's iPhone"]);
-    expect(answer.not_listed).toEqual(["Mini did not answer", "Plannotator on Attic is too old to list its phones from another computer: update Plannotator on Attic"]);
+    expect(answer.not_listed).toEqual(["Mini is away", "Plannotator on Attic is too old to list its phones from another computer: update Plannotator on Attic"]);
   });
 
   test("an away computer's last seen is when it went quiet, and this computer's version comes from its health", async () => {
