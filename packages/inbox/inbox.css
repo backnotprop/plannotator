@@ -7865,12 +7865,16 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .pn-inbox .ib-dm-draw[data-tall] [data-diagram-inline] { height: var(--ib-draw-h) !important; }
 .pn-inbox .ib-dm-draw-more { position: absolute; inset-inline: 0; bottom: 0; z-index: 11; padding-top: 28px; background: linear-gradient(transparent, var(--card) 60%); }
 .ib-dm-prose[data-open] .ib-dm-draw[data-tall] { height: auto; }
-.ib-dm-prose[data-open] .ib-dm-draw-more { display: none; }
+/* One "Show all": a folded explanation has its own, which opens the diagram too. */
+.pn-inbox .ib-dm-prose:is([data-open], [data-folded]) .ib-dm-draw-more { display: none; }
 /* A film, or a picture of no recorded size, that cannot play or load keeps its box. */
-.pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ video) { display: flex; align-items: center; justify-content: center; width: 100%; height: 240px; margin-block: .5rem; }
+.pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ video) { display: flex; align-items: center; justify-content: center; width: 100%; height: 280px; margin-block: .5rem 0; }
 .pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ img:not([data-ib-fit]):not([data-question-picture])) { display: flex; align-items: center; justify-content: center; width: 100%; height: 200px; }
 .pn-inbox .ib-dm-prose img:not([data-ib-fit]):not([data-question-picture]) { display: block; width: 100%; height: 200px; object-fit: contain; object-position: left; }
-.pn-inbox .ib-dm-prose video { display: block; width: 100%; height: 240px; }
+/* The "Open" under a film or sound arrives late (mediaOpen.ts): its strip is kept from the first frame. */
+.pn-inbox .ib-dm-prose video { display: block; width: 100%; height: 280px; padding-bottom: 40px; margin-block: .5rem 0; }
+.pn-inbox .ib-dm-prose audio { display: block; box-sizing: content-box; padding-bottom: 40px; margin-block: .5rem 0; }
+.pn-inbox .ib-dm-prose :is(video, audio) + .ib-mediaopen { height: 40px; margin: -40px 0 0; padding-top: 6px; }
 @media (max-width: 720px) {
   .ib-dm-draw { height: 220px; }
   .pn-inbox .ib-dm-draw [data-diagram-inline] { height: 180px !important; }

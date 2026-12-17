@@ -27,9 +27,28 @@ const BODIES = {
   drawn: `How an upload travels now.\n\n![Today](shots/today.png)\n\n\`\`\`mermaid\nflowchart LR\n  A[Upload] --> B[Index] --> C[Search]\n\`\`\`\n\n| Step | Time |\n|---|---|\n| Upload | 2 s |\n| Index | 5 s |\n\n\`\`\`svg\n<svg xmlns="http://www.w3.org/2000/svg" width="400" height="90"><rect width="400" height="90" fill="#888"/></svg>\n\`\`\`\n\n${card}`,
   page: `The page as it stands.\n\n\`\`\`html\n<body style="margin:0;background:#eee;font:16px sans-serif"><h1 style="padding:20px">Checkout</h1>${'<p style="padding:0 20px">One line of the page.</p>'.repeat(14)}</body>\n\`\`\`\n\n${card}`,
   film: `What the upload looks like now.\n\n![A clip](shots/clip.webm)\n\n${card}`,
+  sound: `What the alert sounds like now.\n\n![A tone](shots/tone.wav)\n\n${card}`,
   broken: `What the upload looks like now.\n\n![A broken clip](shots/broken.webm)\n\n${card}`,
   tall: `The steps in order.\n\n\`\`\`mermaid\nflowchart TD\n  A[Upload] --> B[Scan] --> C[Index] --> D[Rank] --> E[Search] --> F[Show] --> G[Log]\n\`\`\`\n\n${card}`,
 };
+
+/** A second of silence. */
+function silence(): Buffer {
+  const header = Buffer.alloc(44);
+  header.write('RIFF', 0, 'latin1');
+  header.writeUInt32LE(36 + 16000, 4);
+  header.write('WAVEfmt ', 8, 'latin1');
+  header.writeUInt32LE(16, 16);
+  header.writeUInt16LE(1, 20);
+  header.writeUInt16LE(1, 22);
+  header.writeUInt32LE(8000, 24);
+  header.writeUInt32LE(16000, 28);
+  header.writeUInt16LE(2, 32);
+  header.writeUInt16LE(16, 34);
+  header.write('data', 36, 'latin1');
+  header.writeUInt32LE(16000, 40);
+  return Buffer.concat([header, Buffer.alloc(16000)]);
+}
 
 /** A short real film, recorded from a canvas. */
 async function recordClip(browser: Browser): Promise<Buffer> {
@@ -94,6 +113,7 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   writeFileSync(join(project, 'shots', 'today.png'), png(900, 420, [22, 163, 74]));
   writeFileSync(join(project, 'shots', 'clip.webm'), await recordClip(browser));
   writeFileSync(join(project, 'shots', 'broken.webm'), 'not a film');
+  writeFileSync(join(project, 'shots', 'tone.wav'), silence());
   claude = await SimAgent.connect({ binary, env, name: 'Claude Code', host: 'claude-code' });
   for (const [name, body] of Object.entries(BODIES)) {
     const sent = await claude.send({ project_path: project, subject: `Card ${name}`, thread: `prose-${name}`, body });
@@ -148,9 +168,11 @@ for (const [width, height] of [[1900, 1000], [390, 844]] as const) {
         const box = page.locator('dialog.ib-dm .ib-dm-draw');
         const drawing = await box.locator('[data-diagram-inline]').boundingBox();
         expect(drawing!.height).toBeGreaterThan(400);
-        await box.getByRole('button', { name: 'Show all' }).click();
+        await page.locator('dialog.ib-dm [data-decision-prose]').getByRole('button', { name: 'Show all' }).click({ timeout: 10_000 });
         await expect.poll(async () => (await box.boundingBox())!.height).toBeGreaterThan(400);
       }
+      // The "Open" that arrives under a film or sound once the Inbox keeps the file.
+      if (name === 'film' || name === 'sound') await expect(page.locator('dialog.ib-dm [data-ib-media-open]')).toBeAttached();
       if (name === 'film') await expect.poll(() => page.locator('dialog.ib-dm video').evaluate((v: HTMLVideoElement) => v.videoWidth)).toBe(640);
       await page.screenshot({ path: join(repo, '.local/card-shots', `${name}-${width}.png`) });
       await context.close();
