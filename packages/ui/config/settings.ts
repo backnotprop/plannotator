@@ -10,7 +10,6 @@
  */
 
 import { parseFirstRunSeen, parsePermissionMode, type DiffLineBgIntensity, type FirstRunSeen, type PermissionMode, type ReviewDefaults } from '@plannotator/core/config-types';
-import { DEFAULT_FAVICON_STYLE, isFaviconStyle, type FaviconStyle } from '@plannotator/core/favicon-style';
 import {
   agentSwitchConfigValue,
   isAgentSwitchName,
@@ -220,20 +219,6 @@ export const SETTINGS = {
       return normalizeThemePair(theme, getDefaultThemePair());
     },
     toServer: (v: ThemePair) => ({ theme: { mode: v.mode, light: v.light, dark: v.dark } }),
-  },
-  faviconStyle: {
-    defaultValue: DEFAULT_FAVICON_STYLE as FaviconStyle,
-    fromCookie: () => {
-      const v = storage.getItem('plannotator-favicon');
-      return isFaviconStyle(v) ? v : undefined;
-    },
-    toCookie: (v: FaviconStyle) => storage.setItem('plannotator-favicon', v),
-    serverKey: 'favicon',
-    fromServer: (sc: Record<string, unknown>) => {
-      const v = sc.favicon;
-      return isFaviconStyle(v) ? v : undefined;
-    },
-    toServer: (v: FaviconStyle) => ({ favicon: v }),
   },
 
   gridEnabled: {
