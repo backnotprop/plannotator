@@ -1,18 +1,8 @@
 /** The line under a 👍 Looks good (parts/AckPill.tsx), pure for the tests. */
-import type { InboxMessageWire, InboxReaction } from '@plannotator/core/inbox-types';
+import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { INBOX_AUTO_SEND_ACK_NOTES, wholeMinutes } from '@plannotator/core/inbox-types';
-import { isShipItReaction } from '@plannotator/core/inbox-ship-it';
 import { whenTime } from '../format';
 import { autoAfterText, deliveryLine, deliveryLinePlainText, TURN_ENDED_TEXT, waitInputs, type RecipientConnection } from '../deliveryLine';
-
-/**
- * What a screen reader hears when a Ship it reaction is put on or taken back (App `acknowledge`), null for any other
- * reaction. It ships at once, as the thread foot's button does: no "goes in 10 seconds", no Undo; Stop ends it.
- */
-export function shipItReactionSpeech(reaction: InboxReaction | null | undefined, on: boolean): string | null {
-  if (!isShipItReaction(reaction)) return null;
-  return on ? 'Ship it. Shipping now.' : 'Ship it reaction removed. Stop ends shipping.';
-}
 
 /** Where a 👍 Looks good is on its way to the agent (amended 2026-10-16: it is sent through). */
 export type AckPillState = 'pending' | 'queued' | 'sending' | 'saved' | 'delivered' | 'not-sent';
@@ -49,8 +39,8 @@ export function ackPillLine(
   // The window ended after the person replied, or the agent wrote again: it was not sent.
   if (ack.not_sent === 'replied') return { state: 'not-sent', text: 'not sent: you replied' };
   if (ack.not_sent === 'wrote_again') return { state: 'not-sent', text: `not sent: ${agent} wrote again` };
-  // A Ship it reaction sent the instruction instead of its own words: "Shipping" only while the thread ships.
-  if (ack.not_sent === 'shipping' || (shipping && ack.settled_seq == null && isShipItReaction(ack.reaction))) return { state: 'not-sent', text: shipping ? 'Shipping' : 'Ship it sent' };
+  // A Ship it reaction from before `/ship` sent the instruction instead of its own words: "Shipping" only while the thread ships.
+  if (ack.not_sent === 'shipping') return { state: 'not-sent', text: shipping ? 'Shipping' : 'Ship it sent' };
   const you = `You, ${time(ack.at)} · `;
   if (ack.settled_seq == null) return { state: 'pending', text: `${you}goes to ${agent} in a few seconds` };
   // A 👍 settled before it was sent through (no note) never reaches a wake: it waits for a read. An agy conversation

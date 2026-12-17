@@ -33,6 +33,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { SimAgent, scratchProject } from '../../scripts/inbox-sim';
+import { openOptionInFileViewer } from './option-viewer';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { finger, pinch, png, type Finger, type Point } from './phone-touch';
@@ -173,9 +174,8 @@ const atRest = (page: Page) =>
 async function openChoice(page: Page, url: string, thread: string, letter: string) {
   await page.goto('about:blank');
   await page.goto(`${url}#thread=${thread}`);
-  const zoom = page.getByRole('button', { name: `Zoom: Option ${letter}` }).first();
-  await zoom.scrollIntoViewIfNeeded();
-  await zoom.tap();
+  await expect(page.locator('[data-question-zoom]').first()).toBeVisible();
+  await openOptionInFileViewer(page, thread, `Option ${letter}`);
   await expect(pane(page)).toHaveAttribute('data-full-view', '');
   await expect(pane(page).locator('[data-image-zoom]')).toBeVisible();
   await expect(caption(page)).toHaveAttribute('data-option-caption', letter);
@@ -571,9 +571,8 @@ test('a picture opens where it stays: it does not slide into place once the rows
     const context = await browser.newContext(sized(pixel, 402, 660));
     const page = await context.newPage();
     await page.goto(`${url}#thread=${thread}`);
-    const zoom = page.getByRole('button', { name: 'Zoom: Option A' }).first();
-    await zoom.scrollIntoViewIfNeeded();
-    // Every frame from the tap on: where the picture is drawn.
+    await expect(page.locator('[data-question-zoom]').first()).toBeVisible();
+    // Every frame from its opening on: where the picture is drawn.
     await page.evaluate(() => {
       const tops: number[] = [];
       (window as unknown as { __tops: number[] }).__tops = tops;
@@ -586,7 +585,7 @@ test('a picture opens where it stays: it does not slide into place once the rows
       };
       requestAnimationFrame(frame);
     });
-    await zoom.tap();
+    await openOptionInFileViewer(page, thread, 'Option A');
     await expect(pane(page).locator('[data-image-zoom]')).toBeVisible();
     await page.waitForTimeout(700);
     const tops = await page.evaluate(() => (window as unknown as { __tops: number[] }).__tops);
