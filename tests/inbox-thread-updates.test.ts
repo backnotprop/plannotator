@@ -45,6 +45,34 @@ for (const path of ["/threads/desk", "/m/other/threads/desk"]) {
   });
 }
 
+test("going back to a long thread after others brings only what changed there, not the whole thread", async () => {
+  const read = createThreadReader();
+  const answer = createThreadUpdates();
+  const chats = new Map(["desk", ...Array.from({ length: 8 }, (_, i) => "other" + i)].map((id) => {
+    const model = chat(40);
+    model.thread.thread_id = id;
+    return ["/threads/" + id, model] as const;
+  }));
+  let sent = 0;
+  const get = async (url: string) => {
+    const { pathname, searchParams } = new URL(url, "http://local");
+    const result = answer(chats.get(pathname)!, searchParams.get("known_messages"));
+    sent = result.thread.messages.length;
+    return JSON.parse(JSON.stringify(result));
+  };
+  const [desk, ...others] = [...chats.keys()];
+  const current = chats.get(desk!)!;
+  await read(desk!, get);
+  for (const path of others.slice(0, 7)) await read(path, get);
+  current.thread.messages.push({ ...current.thread.messages[0]!, id: "new", body: "Next" });
+  expect(await read(desk!, get)).toEqual(current);
+  expect(sent).toBe(1);
+  // One more than is kept: the thread comes whole again, and right.
+  for (const path of others) await read(path, get);
+  expect(await read(desk!, get)).toEqual(current);
+  expect(sent).toBe(41);
+});
+
 test("a late read uses its own base even if another change landed first", async () => {
   const path = "/threads/desk";
   const read = createThreadReader();
