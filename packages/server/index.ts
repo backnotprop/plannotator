@@ -166,6 +166,15 @@ export interface ServerOptions {
    * Default false, so an unknown host is never offered a row that loses text.
    */
   approvalNotesSupported?: boolean;
+  /**
+   * Claude Code only: the host can leave the decision to Claude Code's own
+   * plan dialog. Advertised on /api/plan as `hostDialogApproval: true`, which
+   * offers "Decide in Claude Code instead"; `POST /api/host-dialog` then
+   * closes the review with no decision (`toHostDialog`): nothing approved,
+   * nothing archived. Absent reads as false (every other host, and the Pi
+   * server, which never hosts Claude Code): the route answers 404.
+   */
+  hostDialogApproval?: boolean;
 }
 
 /** What `updatePlan` did with a revised plan pushed into the open review. */
@@ -196,6 +205,9 @@ export interface ServerResult {
      *  (`answersOnly: true` on /api/deny). Consumers pick the
      *  `plan.answered` prompt through `composePlanDeniedMessage`. */
     answersOnly?: boolean;
+    /** "Decide in Claude Code instead" (`approved` false): not a decision.
+     *  The host leaves it to Claude Code's own plan dialog. */
+    toHostDialog?: true;
   }>;
   /** Wait for user to close (archive mode only) */
   waitForDone?: () => Promise<void>;
@@ -250,6 +262,7 @@ export async function startPlannotatorServer(
   const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
   const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
   const approvalNotesSupported = options.approvalNotesSupported === true;
+  const hostDialogApproval = options.hostDialogApproval === true;
   // `plan`, its slug, file trust and version diff are `let`: a host with
   // `planRevisions` pushes revised plans into the open review (updatePlan).
   let plan = options.plan;
@@ -260,6 +273,9 @@ export async function startPlannotatorServer(
   // shows and a stale one is refused (409), so nobody approves unseen text.
   let planRevision = 0;
   let decisionSettled = false;
+  // What settled it: a later decision from another tab is told (`duplicate`), so its page shows what really happened.
+  let settledAs: "approved" | "denied" | "handed-over" | undefined;
+  const duplicateBody = () => ({ ok: true, duplicate: true, ...(settledAs ? { decision: settledAs } : {}) });
   // Hold the revision while a decision awaits note integrations. Count claims
   // so one failed save cannot release another request still in progress.
   let decisionClaims = 0;
@@ -357,6 +373,7 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
+    toHostDialog?: true;
   }) => void;
   let decisionPromise: Promise<{
     approved: boolean;
@@ -365,6 +382,7 @@ export async function startPlannotatorServer(
     agentSwitch?: string;
     permissionMode?: string;
     answersOnly?: boolean;
+    toHostDialog?: true;
   }>;
 
   if (mode !== "archive") {
@@ -559,7 +577,7 @@ export async function startPlannotatorServer(
                 ...getUpdateAdvert(origin, { exposed: isRemote }),
               });
             }
-            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
+            return Response.json({ plan, origin, permissionMode, approvalNotesSupported, ...(hostDialogApproval ? { hostDialogApproval: true } : {}), sharingEnabled, shareBaseUrl, pasteApiUrl, repoInfo, previousPlan, versionInfo, serverSession, ...(planDocumentDrafts ? { documentDrafts: true } : {}),...(options.planRevisions ? { planRevision } : {}), ...(currentPlanPath ? { planPath: currentPlanPath } : {}), projectRoot: process.cwd(), planDir: planFile?.dir, ...(planFile ? { planFilePath: planFile.path } : {}), isWSL: wslFlag, ...(notionAvailable ? { notion: true } : {}), serverConfig: getServerConfig(gitUser, agentToolHostForServer(options.sessionBridge, options.opencodeToolCapable), { cookieHost: !isRemote }), ...getAutoUpdateAdvert(), ...getUpdateAdvert(origin, { exposed: isRemote }) });
           }
 
           // API: The live plan revision (open reviews that receive revised plans)
@@ -856,7 +874,7 @@ export async function startPlannotatorServer(
             const rawApproveBody = (await req.json().catch(() => ({}))) as Record<string, unknown> | null;
             if (checkServerSession(rawApproveBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
             // Match Pi: a retry before shutdown must not archive a second decision.
-            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
+            if (decisionSettled) return Response.json(duplicateBody());
             if (isStaleRevision(rawApproveBody)) return staleRevisionResponse();
             decisionClaims += 1;
             try {
@@ -949,8 +967,28 @@ export async function startPlannotatorServer(
             // Use permission mode from client request if provided, otherwise fall back to hook input
             const effectivePermissionMode = requestedPermissionMode || permissionMode;
             decisionSettled = true;
+            settledAs = "approved";
             resolveDecision({ approved: true, feedback, savedPath, agentSwitch, permissionMode: effectivePermissionMode });
             return Response.json({ ok: true, savedPath });
+          }
+
+          // API: "Decide in Claude Code instead": close with no decision; the
+          // host leaves it to Claude Code's own plan dialog. Not an approval:
+          // no plan snapshot, no feedback-archive line, no integrations. The
+          // draft goes (the tab warned about unsent comments first), as with Close.
+          if (url.pathname === "/api/host-dialog" && req.method === "POST" && hostDialogApproval) {
+            const rawBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+            if (checkServerSession(rawBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
+            // An Approve or Deny already saving (another tab) decides: wait for it, then say which.
+            while (decisionClaims > 0 && !decisionSettled) await Bun.sleep(50);
+            if (decisionSettled) return Response.json(duplicateBody());
+            if (isStaleRevision(rawBody)) return staleRevisionResponse();
+            deleteDraft(draftKey, readDraftGenerationFromBody(rawBody ?? {}));
+            planDocumentDrafts?.settle(url.searchParams.get("client"));
+            decisionSettled = true;
+            settledAs = "handed-over";
+            resolveDecision({ approved: false, toHostDialog: true });
+            return Response.json({ ok: true });
           }
 
           // API: Deny with feedback
@@ -962,7 +1000,7 @@ export async function startPlannotatorServer(
             let answersOnly = false;
             const rawDenyBody = (await req.json().catch(() => null)) as Record<string, unknown> | null;
             if (checkServerSession(rawDenyBody, serverSession) === "mismatch") return Response.json(serverSessionMismatchBody(), { status: 409 });
-            if (decisionSettled) return Response.json({ ok: true, duplicate: true });
+            if (decisionSettled) return Response.json(duplicateBody());
             if (isStaleRevision(rawDenyBody)) return staleRevisionResponse();
             decisionClaims += 1;
             try {
@@ -1002,6 +1040,7 @@ export async function startPlannotatorServer(
             deleteDraft(draftKey, draftGeneration);
             planDocumentDrafts?.settle(url.searchParams.get("client"));
             decisionSettled = true;
+            settledAs = "denied";
             if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
             resolveDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
             return Response.json({ ok: true, savedPath });
