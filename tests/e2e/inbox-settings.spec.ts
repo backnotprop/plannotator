@@ -204,6 +204,26 @@ test('desktop: a focused page with a section nav; addresses, keyboard, focus, Ba
   expect(world.errors).toEqual([]);
 });
 
+test('desktop: ← Inbox and the section nav stay where they are while a long section scrolls, in a short window too', async () => {
+  const { page } = world;
+  for (const height of [900, 480]) {
+    await page.setViewportSize({ width: 1440, height });
+    await page.goto(`${world.url}#settings/capabilities`);
+    const back = page.locator('[data-settings-back]');
+    const current = page.getByRole('navigation', { name: 'Settings sections' }).getByRole('link', { name: 'Capabilities' });
+    await expect(back).toBeInViewport({ ratio: 1 });
+    const rest = await back.boundingBox();
+    const frame = page.locator('.ib-spage.ib-sframe');
+    await frame.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+    await expect.poll(() => frame.evaluate((el) => el.scrollTop)).toBeGreaterThan(300);
+    await expect(back).toBeInViewport({ ratio: 1 });
+    expect(await back.boundingBox()).toEqual(rest);
+    if (height === 900) await expect(current).toBeInViewport({ ratio: 1 });
+  }
+  await page.setViewportSize({ width: 1440, height: 900 });
+  expect(world.errors).toEqual([]);
+});
+
 test('iPhone (WebKit): the list of sections, a section with ‹ Settings, and Pair a phone from step 1 to the code', async () => {
   // The config's launch args are Chromium-only; Linux WebKit refuses them (inbox-mobile.spec.ts does the same).
   const phoneBrowser = await webkit.launch({ args: [] });

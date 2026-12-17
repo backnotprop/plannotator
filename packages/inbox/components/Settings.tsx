@@ -1390,29 +1390,29 @@ export function SettingsPage(props: SettingsPageProps) {
   return (
     <div className="ib-spage ib-sframe" aria-label="Settings">
       <div className="ib-sframe-in">
-        {!phone && (
-          <button type="button" className="ib-sback" onClick={onBack} data-settings-back="">
-            <Icon name="back" size={15} /> {reviewOnlyOf(settings) ? 'Reviews' : 'Inbox'}
-          </button>
-        )}
         <div className="ib-scols">
           {!phone && (
-            <nav className="ib-snav" aria-label="Settings sections">
-              <div className="ib-eyebrow" aria-hidden="true">
-                Settings
-              </div>
-              <ul>
-                {sections.map((id) => (
-                  <li key={id}>
-                    <a href={`#${settingsHash({ section: id })}`} aria-current={id === section ? 'page' : undefined} onClick={go(id)} data-settings-link={id}>
-                      <Icon name={SECTION_ICON[id]} />
-                      {SETTINGS_SECTION_LABEL[id]}
-                      {badge(id)}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </nav>
+            <div className="ib-sside" data-settings-side="">
+              <button type="button" className="ib-sback" onClick={onBack} data-settings-back="">
+                <Icon name="back" size={15} /> {reviewOnlyOf(settings) ? 'Reviews' : 'Inbox'}
+              </button>
+              <nav className="ib-snav" aria-label="Settings sections">
+                <div className="ib-eyebrow" aria-hidden="true">
+                  Settings
+                </div>
+                <ul>
+                  {sections.map((id) => (
+                    <li key={id}>
+                      <a href={`#${settingsHash({ section: id })}`} aria-current={id === section ? 'page' : undefined} onClick={go(id)} data-settings-link={id}>
+                        <Icon name={SECTION_ICON[id]} />
+                        {SETTINGS_SECTION_LABEL[id]}
+                        {badge(id)}
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </nav>
+            </div>
           )}
           {page}
         </div>

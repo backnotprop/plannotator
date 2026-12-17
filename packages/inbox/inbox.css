@@ -2005,7 +2005,10 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-band-hover-s, var(
 .pn-inbox .ib-sback { display: inline-flex; align-items: center; gap: 7px; height: 28px; margin: 0 0 18px -6px; padding: 0 6px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--muted-foreground); border-radius: 6px; }
 .pn-inbox .ib-sback:hover { color: var(--foreground); background: color-mix(in oklch, var(--muted) 55%, transparent); }
 .ib-scols { display: flex; gap: 44px; align-items: flex-start; }
-.ib-snav { width: 184px; flex: none; position: sticky; top: 0; }
+/* "← Inbox" stays with the nav at the frame's top padding while the page scrolls. A short window scrolls the column itself. The side padding keeps hover fills and focus rings inside its clip. */
+.ib-sside { width: 196px; margin: 0 -6px; padding: 0 6px; flex: none; position: sticky; top: 26px; max-height: calc(100dvh - 82px - var(--pn-window-controls-height, 0px)); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.ib-sside + .ib-spg { padding-top: 46px; }
+.ib-snav { width: 184px; }
 .ib-snav ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
 .ib-eyebrow { font-size: var(--ib-fs-11, 11px); font-weight: 600; letter-spacing: 0.07em; text-transform: uppercase; color: var(--muted-foreground); padding: 0 10px 8px; }
 .ib-snav a { display: flex; align-items: center; gap: 9px; height: 30px; padding: 0 10px; border-radius: 7px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; color: var(--muted-foreground); text-decoration: none; }
