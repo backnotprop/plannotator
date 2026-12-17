@@ -100,12 +100,6 @@
 .ib-co-asktip-name { font-weight: 600; }
 .ib-co-asktip-text { margin-top: 4px; white-space: pre-wrap; }
 
-/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks. Pointing at a
-   row changes that row alone, here in CSS (the person, 2026-12-15). */
-.ib-co-askn {
-  flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
-}
 .ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
