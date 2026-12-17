@@ -13,13 +13,13 @@ export function SwitchLine({ message, time, fullWhen }: { message: InboxMessageW
       <span className="ib-tmove-t">
         {from ? (
           <>
-            Switched from <HostMark host={from} agent={message.handoff?.from?.session} />
+            Switched from <HostMark host={from} agent={message.handoff?.from?.session} noStatus />
             <b>{agentName(from)}</b> to{' '}
           </>
         ) : (
           'Switched to '
         )}
-        <HostMark host={to} agent={message.to?.session} />
+        <HostMark host={to} agent={message.to?.session} noStatus />
         <b>{agentName(to)}</b>
         <Tip content={fullWhen}>
           <span className="ib-tmove-tm"> · {time}</span>

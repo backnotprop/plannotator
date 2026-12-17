@@ -26,15 +26,14 @@ import { withMendedInput } from "./inbox-mcp-mend";
 import { isInboxCloudAuthor } from "@plannotator/core/inbox-cloud";
 import { prototypesNotFramedText } from "./inbox-web-prototypes";
 import { questionsToCheckFields, questionsToCheckText } from "@plannotator/shared/inbox/questions-to-check";
-import { INBOX_ACTION_EXAMPLE, INBOX_ACTION_GUIDE, INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
+import { INBOX_DONE_DESCRIPTION } from "@plannotator/core/inbox-actions";
 import { INBOX_ANSWERED_IN_REPLY_DESCRIPTION } from "@plannotator/shared/inbox/answered-words";
-import { INBOX_RUN_TOOL_TEXT } from "@plannotator/core/inbox-run-guide";
 import { INBOX_NOTE_BLOCK_LINE } from "@plannotator/core/inbox-review";
-import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, INBOX_SECTIONS, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxSectionId, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
-import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NAME_DESCRIPTION, INBOX_SCREEN_RULE } from "@plannotator/shared/inbox/connection";
+import { antigravityConversationOfCall, antigravityPrintRun, checkInboxSubject, INBOX_ANTIGRAVITY_HOST, INBOX_CARD_ACTION_ON, INBOX_MCP_WAKING_HOSTS, INBOX_T3_HOST, inboxTidyMcpLine, isInboxCombineRun, INBOX_NAME_THIS_THREAD_HINT, isInboxAssistantRelay, isInboxNote, INBOX_THREAD_NAME_MAX, type InboxGuideRef, type InboxMessage, type InboxProject } from "@plannotator/core/inbox-types";
+import { INBOX_APPROVAL_FIELD_DESCRIPTION, INBOX_LOOK_DESCRIPTION, INBOX_LOOK_NAME_DESCRIPTION } from "@plannotator/shared/inbox/connection";
 import { INBOX_LOOK_WORDS, readInboxLook } from "@plannotator/core/inbox-looks";
 import { approvalReadLines, approvalRefusal, approvalSendLine, markApproval, withApprovalPath } from "./inbox-attachment-approval";
-import { inboxBodyWithStyle, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY,inboxStopNoticeReply, INBOX_DETAILS_RULE, INBOX_EARLIER_DECISION_RULE, INBOX_GOAL_ASSUMES_RULE, INBOX_SHOWS_CLAUSE, INBOX_OPTION_LINES_RULE, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ASK_RECOGNISE_RULE, INBOX_PROACTIVE_RULE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_CHANGE_RULE, INBOX_DELEGATED_OPTIONS_RULE, INBOX_PEEK_META_KEY, INBOX_PICTURES_RULE, INBOX_PLAN_GUIDE, INBOX_REF_LINK_RULE, INBOX_REPLY_TO_CHECK, INBOX_REREAD_RULE, INBOX_SCENARIO_TABLE_RULE, INBOX_SHOWING_RULE, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_SUBAGENT_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
+import { inboxBodyWithStyle, INBOX_BODY_GUIDE, INBOX_BRO_LINE, INBOX_WRITING_STYLE_META_KEY, inboxStopNoticeReply, INBOX_ATTACHMENTS_PICTURES_LINE, INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE, INBOX_PEEK_META_KEY, INBOX_REPLY_TO_CHECK, INBOX_THREAD_NEW_ISSUE_RULE, INBOX_MOVED_TO_FIELD_DESCRIPTION, INBOX_MOVED_TO_RULE, INBOX_WAKES_META_KEY, INBOX_SUBAGENT_META_KEY, INBOX_WORKING_FOLDER_META_KEY, INBOX_OFF_TOOL_TEXT, inboxOffRefuses, type InboxAgentWords } from "@plannotator/shared/inbox/connection";
 import { inboxSectionOf } from "@plannotator/shared/inbox/list";
 import { inboxMcpInstructions, inboxMcpTierOf, type InboxMcpClient, type InboxMcpReminder } from "./inbox-mcp-instructions";
 import { withAntigravityLink, type AntigravityLinkNeeded } from "./inbox-mcp-antigravity-link";
@@ -43,7 +42,7 @@ import { inboxMessageImageRefsInOrder, inboxMessageRemoteImageRefsInOrder } from
 import { inboxInlineMediaKind } from "@plannotator/core/inbox-inline-media";
 import { MEDIA_NOT_SHOWN_MAX, mediaNotShown, mediaNotShownText, type MediaNotShown } from "./inbox-media-not-shown";
 import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLinkPulls, type LinkNotFound } from "./inbox-links-not-found";
-import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
+import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, unaskedFileQuestionsText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
 import { questionsPointingOut, questionsPointingOutText, type QuestionPointsOut } from "./inbox-question-points-out";
 import { questionsAboutLooks, questionsWithoutPictures, questionsWithoutPicturesText, type QuestionWithoutPictures } from "./inbox-question-pictures";
@@ -231,61 +230,8 @@ export const INBOX_TRADEOFFS_EXAMPLE = [
   ":::",
 ].join("\n");
 
-/**
- * send_message's `body`, as an agent reads it. The `Stopped:` and `Holds up:`
- * lines live here, not in QUESTION_AUTHORING_GUIDE (shared with plan review,
- * where they mean nothing) and not in send_message's own description (cut at
- * 2,048 characters, already filled by the guide): a field description reaches
- * the model whole, and the `plannotator_inbox` tool carries it on its `body`.
- */
-const sectionLabel = (id: InboxSectionId): string => INBOX_SECTIONS.find((section) => section.id === id)?.label ?? id;
-
-export const SEND_BODY_DESCRIPTION = [
-  INBOX_SCREEN_RULE,
-  "",
-  "The message, markdown. Question blocks render as answerable cards. Blocks fenced as `mermaid` or `dot` draw as diagrams; one fenced as `html` draws as a live, sandboxed page in the message (chart, SVG, mock; https libraries load). Leave its background transparent; use var(--foreground), var(--chart-1)…var(--chart-5). Let content set its height: no vh units or height:100% on html or body.",
-  INBOX_REF_LINK_RULE,
-  "",
-  "Two Inbox-only lines a question block can carry, each on its own line after the question:",
-  `- \`Stopped: <why>\` only when you truly cannot go on until this is answered: the thread goes first in the person's list, under "${sectionLabel("stopped")}". Otherwise leave the line out. A negative value (\`no\`, \`none\`, \`n/a\`, \`-\`) means no stop, so never write \`Stopped: no\`.`,
-  `- \`Holds up: <work>; <work>\` names the work that waits on the answer while you go on: listed under "${sectionLabel("holding")}" (a \`Stopped:\` line wins). A \`none\` entry holds nothing up.`,
-  "",
-  INBOX_STOP_EXAMPLE,
-  "",
-  // The guide's "Ask only what you cannot decide alone" is in send_message's description, whose 2,048 cut has no room.
-  `${INBOX_PROACTIVE_RULE} ${INBOX_ASK_RECOGNISE_RULE} ${INBOX_EARLIER_DECISION_RULE}`,
-  "",
-  INBOX_SHOWING_RULE,
-  INBOX_PICTURES_RULE,
-  INBOX_CHANGE_RULE,
-  "",
-  "Optional lines after the question, for a decision that needs them. Most questions need none of these:",
-  "- `Stakes: <one sentence>`: what the choice affects, in product terms. Give one whenever you write `Stopped:` or `Holds up:`.",
-  `- ${INBOX_SHOWS_CLAUSE}.`,
-  "- `Why: <one line>`, on its own line after `Recommended:`: why you recommend it.",
-  "- `Reversible: no — <why>`: only when the answer cannot be taken back.",
-  `- ${INBOX_GOAL_ASSUMES_RULE}`,
-  `- ${INBOX_DETAILS_RULE}`,
-  INBOX_OPTION_LINES_RULE,
-  INBOX_SCENARIO_TABLE_RULE,
-  INBOX_DELEGATED_OPTIONS_RULE,
-  "",
-  INBOX_CONTRACT_EXAMPLE,
-  "",
-  // Action items (approval "inbox-next-actions"): when to write one, and when not.
-  INBOX_ACTION_GUIDE,
-  "",
-  INBOX_ACTION_EXAMPLE,
-  "",
-  // A plan to start (the plan card): only when the person asked to plan first; its syntax is `--help plan`.
-  INBOX_PLAN_GUIDE,
-  "",
-  // Run and Secret: a command the person runs with one press, a secret they save on their computer. Short here;
-  // the whole text and its examples are in `plannotator inbox --help` (INBOX_RUN_GUIDE).
-  INBOX_RUN_TOOL_TEXT,
-  "",
-  INBOX_REREAD_RULE,
-].join("\n");
+/** send_message's `body`: one text on every host (INBOX_BODY_GUIDE); every other card line is in `plannotator inbox --help questions`. */
+export const SEND_BODY_DESCRIPTION = INBOX_BODY_GUIDE;
 
 const AGENT_SESSION_DESCRIPTION =
   "Your session id. The `plannotator inbox mcp` shim fills it. read_thread's asked_by \"me\" matches on it.";
@@ -1062,7 +1008,7 @@ export async function sendAgentMessage(
   input: AgentSendInput,
   guide?: InboxGuideRef,
   wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; pointsOut: QuestionPointsOut[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
+): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; pointsOut: QuestionPointsOut[]; unaskedFiles: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
@@ -1092,7 +1038,8 @@ export async function sendAgentMessage(
     }
   }
   // The question blocks inside attached Markdown files (issue #2828): answerable in the window like the body's.
-  const attachmentQuestions = attachments && attachments.length > 0 ? await readInboxAttachmentQuestions(store.dir, attachments) : [];
+  // Only from a file that says to ask, or the one to approve; the others are just read.
+  const { asked: attachmentQuestions, unasked } = await readInboxAttachmentQuestions(store.dir, attachments ?? []);
   const pictureIt = attachments && attachments.length > 0 ? await readInboxPictureItPage(store.dir, attachments) : null;
   const fromProject = await senderProject(context, input.project_path, project);
   const basePath = await sendBasePath(context, here, project, working, fromProject?.root);
@@ -1202,6 +1149,9 @@ export async function sendAgentMessage(
   const notFound = sealed ? [] : await linksNotFound(store, message, undefined, context.linkPulls).catch(() => []);
   const questionMedia = questionMediaNotShown(input.body);
   const bigPages = pagesNotShown(message.attachments);
+  // A file that only repeats the message's own questions left nothing unasked.
+  const askedKeys = new Set((message.questions ?? []).map((q) => q.key));
+  const unaskedFiles = result.replayed ? [] : unasked.filter((file) => file.questions.some((q) => !askedKeys.has(q.key))).map((file) => file.name);
   // Pictures sent only as attachments (tiles at the bottom, away from the words about them):
   // the result advises the next message; the send and what the person sees are unchanged.
   // The message is already stored: advice that fails is left out, never an error for a sent message.
@@ -1252,6 +1202,7 @@ export async function sendAgentMessage(
     linksNotFound: notFound,
     questionMediaNotShown: questionMedia,
     pagesNotShown: bigPages,
+    unaskedFiles,
     attachedImagesNotInBody: attachedOnly,
     questionOpenersWithText: openers,
     noStakes: noStakes.length,
@@ -1686,6 +1637,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           linksNotFoundText(sent.linksNotFound),
           questionMediaNotShownText(sent.questionMediaNotShown),
           pagesNotShownText(sent.pagesNotShown),
+          unaskedFileQuestionsText(sent.unaskedFiles),
           attachedImagesNotInBodyText(sent.attachedImagesNotInBody.length),
           noStakesText(sent.noStakes),
           recommendedInLabelText(sent.recommendedInLabel),

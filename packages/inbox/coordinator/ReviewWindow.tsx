@@ -7,6 +7,7 @@ import { InboxApiError } from '../apiError';
 import { inboxApi } from '../api';
 import { DecisionMode } from '../decisions/DecisionMode';
 import { Icon } from '../icons';
+import { Tip } from '../components/Tip';
 import { CoordinatorTitle } from './CoordinatorPresence';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { Review } from './useReview';
@@ -18,13 +19,13 @@ import { held } from './reviewList';
 import { feedbackSender, markAllSeen, markGood, markSeen, present } from './reviewActions';
 
 export function ReviewSwitch({ review }: { review: Review }) {
-  const { count } = review;
-  return <div className="ib-flip" role="group" aria-label="Coordinator view">
-    <button type="button" aria-pressed={!review.active} onClick={() => review.show(false)}>Chat</button>
-    <button type="button" aria-pressed={review.active} onClick={() => review.show(true)}>
-      Review {!!count && <span>{count}</span>}
+  const { count, active } = review;
+  return <Tip content={active ? 'Back to the chat' : 'Review'}>
+    <button type="button" className="ib-iconbtn ib-artbtn ib-review-icon" aria-pressed={active}
+      aria-label={count ? `Review, ${count}` : 'Review'} onClick={() => review.show(!active)}>
+      <Icon name="stack" size={17} />{!!count && <span className="ib-artbtn-n" aria-hidden="true">{count}</span>}
     </button>
-  </div>;
+  </Tip>;
 }
 
 export function ReviewWindow({ coordinator, thread, review, host, open }: {
@@ -99,7 +100,6 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
   return <section className="ib-review-window" aria-label="Review">
     <header>
       <CoordinatorTitle coordinator={coordinator} thread={thread} />
-      <ReviewSwitch review={review} />
       <div className="ib-review-tools">
         {undo && <button type="button" className="ib-co-btn" disabled={pending} onClick={() => void write(async () => {
           if ('ship' in undo) await markGood(undo.ship, false);
@@ -113,6 +113,7 @@ export function ReviewWindow({ coordinator, thread, review, host, open }: {
           }}><svg width="17" height="17" viewBox="0 0 18 18" aria-hidden="true"><rect x="2" y="2" width="14" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg></button>
           <button type="button" className="ib-iconbtn" aria-label="Wall" aria-pressed={wall} onClick={() => show(true, 'wall')}><Icon name="grid" size={18} /></button>
         </>}
+        <ReviewSwitch review={review} />
       </div>
     </header>
     {error && <p role="alert" className="ib-look-error">{error}</p>}

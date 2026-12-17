@@ -428,11 +428,11 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     await until(host, `[data-co-head] ${status}`);
     expect(host.querySelector('[data-co-presence]')).toBeNull();
     expect([...host.querySelectorAll('[data-co-head] .ib-co-face :is(.ib-rxm, [data-co-working])')].map((el) => el.getAttribute('data-rx-state') ?? 'working')).toEqual([state]);
-    // Not on its messages' marks, of either session, from the first draw the face carries it; another agent's keeps its own.
+    // Not on its messages' marks, of either session, from the first draw the face carries it; nor another agent's (a message's mark is always still).
     expect([...host.querySelectorAll('article')].map((a) => [a.getAttribute('data-m'), a.querySelector('.ib-rxm')?.getAttribute('data-rx-state') ?? null])).toEqual([
       ['now', null],
       ['before', null],
-      ['other', state],
+      ['other', null],
     ]);
     // Said once on the header's face.
     const heard = [...host.querySelectorAll('.ib-co-face :is(.ib-rxm, .ib-co-arc)[role="img"]')].filter((el) => !unsaid(el));
@@ -441,7 +441,7 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
     root = null;
     document.body.innerHTML = '';
 
-    // An ordinary thread with an agent of the same mark: its messages' marks carry it, as before.
+    // An ordinary thread with an agent of the same mark: its messages' marks stay still too (its title's face carries it).
     setInboxAgents([{ agents: [{ id: 'lch_p', session: 'ses_p', host: 'claude-code', state: 'working', rex_mark: mark } as unknown as InboxAgent], total: 1, ended_today: 0 }]);
     function Plain({ notice, sketchHeader }: { notice?: ReactNode; sketchHeader?: ReactNode }) {
       return (
@@ -455,7 +455,8 @@ test.skipIf(!hasDom)("the coordinator's status is announced once in the header w
       );
     }
     const plain = await render(withCoordinator({ thread: other, phone: false, open: () => {} }, <Plain />));
-    expect(plain.querySelector('article .ib-rxm')?.getAttribute('data-rx-state')).toBe(state);
+    expect(plain.querySelector('article .ib-mk')).not.toBeNull();
+    expect(plain.querySelector('article .ib-rxm')).toBeNull();
     expect(plain.querySelector('[data-co-presence], [data-co-head]')).toBeNull();
     act(() => root?.unmount());
     root = null;

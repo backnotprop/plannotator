@@ -9,6 +9,7 @@ import { rowTimeIso } from '../rowDelivery';
 import { SimilarName, similarNames, type NameParts } from '../similarNames';
 import { titleOf } from '../components/rowParts';
 import { CoordinatorAsks } from './CoordinatorAsks';
+import type { GoalAnswer } from './goalAnswers';
 import { CoordinatorHidden, type HiddenItem } from './CoordinatorHidden';
 import { hiddenRows, shownLines } from './hiddenRows';
 import { RowHide } from './RowHide';
@@ -109,8 +110,8 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
           <span className="ib-co-goslot" aria-hidden="true" />
           {line.row.snoozed && <span className="ib-co-snoozed" aria-label="Snoozed in Inbox"><Icon name="clock" size={13} /></span>}
           {asks.length > 0 && <>
-            <span className="ib-co-askn" title={`Goals: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
-            <span className="ib-sr">{`, Goals: ${asks.join(', ')}`}</span>
+            <span className="ib-co-askn" title={`Goals & asks: ${asks.join(', ')}`} aria-hidden="true">{asks.length}</span>
+            <span className="ib-sr">{`, Goals & asks: ${asks.join(', ')}`}</span>
           </>}
           <AgentPlaceName agent={agent} machine={line.machine} />
           {/* Two fixed columns at the row's end, so every agent mark and every count sits on one edge. */}
@@ -210,12 +211,17 @@ interface ListProps {
   selectedPlace?: MachinePlace;
   onOpen: (thread: string) => void;
   onJumpToAsk?: (message: string, key: string) => void;
+  /** Where each completed ask was answered, and the way to a message, for the Goals & asks rows. */
+  askAnswers?: ReadonlyMap<string, GoalAnswer>;
+  onShowMessage?: (at: GoalAnswer) => void;
   /** A worker’s question or file lives in the conversation, outside the goal tabs. */
   onJumpToMessage?: (message: string) => void;
   history?: PeekProps['history'];
 }
 
-export function CoordinatorList({ review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, onJumpToMessage, history }: ListProps) {
+const NO_ANSWERS: ReadonlyMap<string, GoalAnswer> = new Map();
+
+export function CoordinatorList({ review, showWorkers, selectedPlace, coordinator, lines, subagents, onOpen, onJumpToAsk, askAnswers = NO_ANSWERS, onShowMessage, onJumpToMessage, history }: ListProps) {
   const root = useRef<HTMLElement>(null);
   usePointed(coordinator, root);
   // One peek open at a time: opening another closes the first.
@@ -313,7 +319,7 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
             </VisibleRows>
           </WorkerGroup>
         ))}
-        {!selectedPlace && onJumpToAsk && shownAsks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} asks={shownAsks} threads={lines.byId} onJump={onJumpToAsk} onHide={canHide ? hideAsk : undefined} />}
+        {!selectedPlace && onJumpToAsk && shownAsks.length > 0 && <CoordinatorAsks coordinator={coordinator.id} chat={coordinator.thread_id} asks={shownAsks} threads={lines.byId} onJump={onJumpToAsk} answers={askAnswers} onShow={onShowMessage ?? NO_JUMP} onHide={canHide ? hideAsk : undefined} />}
         <CoordinatorHidden items={hiddenItems} onOpen={onOpen} onJump={onJumpToAsk} onUnhide={(kind, id) => hide(kind, id, false)} />
       </div></div>
     </aside>
