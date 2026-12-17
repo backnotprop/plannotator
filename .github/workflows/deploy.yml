@@ -209,10 +209,12 @@ jobs:
       - name: Generate Pi extension shared copies
         run: bash apps/pi-extension/vendor.sh
 
-      - name: Did only the site change, of what it is built from, since the last passed Test run?
+      - name: Did this push change only the site, of what it is built from?
         id: range
         env:
           GH_TOKEN: ${{ github.token }}
+          # The push's own change is what the lane judges (scripts/site-lane.ts laneBase).
+          PUSH_BEFORE: ${{ github.event.before }}
           SITE_LANE: ${{ vars.SITE_LANE }}
           CI_AFFECTED: ${{ vars.CI_AFFECTED }}
         run: bun run scripts/site-lane.ts range

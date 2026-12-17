@@ -39,8 +39,9 @@
 import { appendFileSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
 import {
-  CORE_GUARDS, PUSH_RUNTIME_SITE, SITE_DIR, buildGraph, changesBetween, plan, pushLight, pushRange, repoRoot, type Change, type Graph, type Plan, type RepoApi,
+  CORE_GUARDS, PUSH_RUNTIME_SITE, SITE_DIR, SITE_GUARDS, buildGraph, changesBetween, plan, pushLight, pushRange, repoRoot, testFiles, type Change, type Graph, type Plan, type RepoApi,
 } from './ci-affected';
+import { domList } from './ci-test-lane';
 import { siteInput } from './site-deploy';
 
 export const SITE = SITE_DIR;
@@ -116,8 +117,34 @@ export function laneRange(changes: Change[], reads: ReadonlySet<string>): { elig
 /** The site and docs paths of a range: what the lane plans (the rest is app code the site does not read, left to Test). */
 export const lanePart = (changes: Change[]) => changes.filter((c) => pushLight(c.path));
 
+/** Run by the lane on every push it takes, whatever the plan says: the launch switch's reader (launch.json is a site file). */
+export const LANE_ALWAYS = ['packages/shared/launch-switch.test.ts'];
+
+/**
+ * The base the lane judges: the pushed commits' own change (PUSH_BEFORE, the
+ * push's `before`), so what other merges changed since the last full test run
+ * never holds a site-only push; without one, the last passed Test run (pushRange).
+ */
+export async function laneBase(env: NodeJS.ProcessEnv, api?: RepoApi, repo = repoRoot): Promise<{ base: string; head: string } | { why: string }> {
+  const before = (env.PUSH_BEFORE ?? '').trim();
+  if (!SHA.test(before) || /^0+$/.test(before)) return pushRange(env, api, repo);
+  if ((env.CI_AFFECTED ?? '').trim().toLowerCase() === 'off') return { why: 'the repo variable CI_AFFECTED is off' };
+  if (env.GITHUB_EVENT_NAME !== 'push' || env.GITHUB_REF !== 'refs/heads/main') return { why: `not a push to main (${env.GITHUB_EVENT_NAME || 'no event'})` };
+  try {
+    const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: repo }).stdout.toString().trim();
+    if (Bun.spawnSync(['git', 'cat-file', '-e', `${before}^{commit}`], { cwd: repo }).exitCode !== 0) {
+      if (Bun.spawnSync(['git', 'fetch', '--no-tags', '--depth=1', 'origin', before], { cwd: repo }).exitCode !== 0) return { why: `the push's base ${before.slice(0, 9)} could not be fetched` };
+    }
+    return { base: before, head };
+  } catch (e) {
+    return { why: `the push's base could not be read: ${(e as Error).message.split('\n')[0]}` };
+  }
+}
+
 /** The test files the lane runs: the website plan's (scripts/ci-affected.ts), the core guards left to Test. */
-export function laneTests(p: Plan): { eligible: true; unit: string[]; dom: string[] } | { eligible: false; why: string } {
+export function laneTests(p: Plan, own?: { unit: string[]; dom: string[] }): { eligible: true; unit: string[]; dom: string[] } | { eligible: false; why: string } {
+  // A push the range already judged site-only: when a PR would plan it wider, the lane runs the site's own tests instead.
+  if (own && p.mode !== 'site') return { eligible: true, ...own };
   if (p.mode === 'all') return { eligible: false, why: `a PR with this change would run everything (${p.reasons[0] ?? 'no reason given'})` };
   if (p.mode !== 'site') return { eligible: false, why: `a PR with this change would not plan it as website-only (${p.notes.find((n) => n.startsWith('a website-only change')) ?? p.mode})` };
   return { eligible: true, unit: p.site.unit.filter((f) => !CORE_GUARDS.includes(f)), dom: p.site.dom };
@@ -146,7 +173,7 @@ export async function decideRange(env: NodeJS.ProcessEnv = process.env, api?: Re
   { eligible: true; base: string; head: string; changes: Change[]; reads: ReadonlySet<string> } | { eligible: false; why: string; changes?: Change[]; reads?: ReadonlySet<string> }
 > {
   if ((env.SITE_LANE ?? '').trim().toLowerCase() === 'off') return { eligible: false, why: 'the repo variable SITE_LANE is off' };
-  const range = await pushRange(env, api, repo);
+  const range = await laneBase(env, api, repo);
   if ('why' in range) return { eligible: false, why: range.why };
   const changes = changesBetween(range.base, range.head, repo);
   reads ??= siteReads(buildGraph(repo), repo);
@@ -176,8 +203,12 @@ export function ciTests(env: NodeJS.ProcessEnv = process.env) {
   const base = (env.BASE ?? '').trim();
   if (!SHA.test(base)) throw new Error(`BASE is not a commit id: ${JSON.stringify(base)}`);
   const head = Bun.spawnSync(['git', 'rev-parse', 'HEAD'], { cwd: repoRoot }).stdout.toString().trim();
-  const p = plan(buildGraph(), { changes: lanePart(changesBetween(base, head)), docsOnly: false });
-  const r = laneTests(p);
+  const g = buildGraph();
+  const p = plan(g, { changes: lanePart(changesBetween(base, head)), docsOnly: false });
+  const siteTests = testFiles(g).filter((f) => f.startsWith(SITE));
+  const dom = new Set(domList());
+  const r0 = laneTests(p, { unit: [...siteTests, ...SITE_GUARDS], dom: siteTests.filter((f) => dom.has(f)) });
+  const r = r0.eligible ? { ...r0, unit: [...new Set([...r0.unit, ...LANE_ALWAYS])] } : r0;
   if (!r.eligible) {
     verdict(false, r.why);
     return output({ eligible: 'false' });
