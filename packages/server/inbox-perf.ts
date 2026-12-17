@@ -104,7 +104,7 @@ export function inboxTimerStats(at: number = Date.now()): InboxTimerStat[] {
       ms += one.ms;
       max = Math.max(max, one.max);
     }
-    if (runs > 0) out.push({ name, runs, ms: Math.round(ms), max_ms: Math.round(max * 10) / 10 });
+    if (runs > 0) out.push({ name, runs, ms: Math.round(ms), max_ms: Math.round(max) });
   }
   return out.sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
 }

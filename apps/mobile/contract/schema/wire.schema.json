@@ -4440,6 +4440,33 @@
         },
         "window_controls": {
           "type": "number"
+        },
+        "timers": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "runs": {
+                "type": "number"
+              },
+              "ms": {
+                "type": "integer"
+              },
+              "max_ms": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "name",
+              "runs",
+              "ms",
+              "max_ms"
+            ],
+            "additionalProperties": true
+          }
         }
       },
       "required": [
