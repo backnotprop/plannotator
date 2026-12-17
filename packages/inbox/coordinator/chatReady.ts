@@ -5,6 +5,10 @@
  * read, which the chat already waits for, so the chat is its final height from its first frame and a person who
  * scrolls to its end stays there. A chunk or a read that fails, or has not come after HOLD_MS
  * (a linked computer that is away), does not hold the chat: it draws as it did before.
+ *
+ * `marked`: the thread's read says it is a live coordinator's chat (`coordinator_chat`). The coordinators' record is
+ * read only after the settings, so the thread's read can land first: without the record the chat would draw as an
+ * ordinary thread and its first message and header come a moment later. A marked chat waits for the record's first read.
  */
 import { useEffect, useState } from 'react';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
@@ -21,20 +25,30 @@ const partsIn = () => PARTS.every((part) => part.isLoaded());
 /** Asked for once per machine at a time: every pane of the same chat waits on the same read. */
 const asking = new Map<string, Promise<unknown>>();
 
-export function useCoordinatorChatReady(threadId: string | null): boolean {
-  const coordinator = coordinatorOfChat(useCoordinators(), threadId);
+export function useCoordinatorChatReady(threadId: string | null, marked = false): boolean {
+  const list = useCoordinators();
+  const coordinator = coordinatorOfChat(list, threadId);
+  const unread = marked && !coordinator && !list.on;
   const machine = coordinator?.machine ?? null;
   const agents = coordinator?.welcome === 'pending';
   const cloudOn = useCloudAgentsOn();
   const cloud = agents && cloudReachable(cloudOn, machine) ? cloudLinkedUrl(machine) : null;
   const missing = () => !partsIn() || !heldThreadFiles(threadId!) || (agents && !heldComputers(machine)) || (cloud !== null && heldCloudLinked(cloud) === undefined);
-  const waiting = !!coordinator && missing();
+  const waiting = unread || (!!coordinator && missing());
   const [, setDone] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
-  const key = coordinator ? `${coordinator.id}|${machine ?? ''}` : null;
+  const key = coordinator ? `${coordinator.id}|${machine ?? ''}` : unread ? `chat|${threadId}` : null;
   useEffect(() => {
     if (!waiting || !key) return;
     let live = true;
+    // The record's read redraws this (useCoordinators); it only has HOLD_MS to come.
+    if (!coordinator) {
+      const late = setTimeout(() => live && setFailed(key), HOLD_MS);
+      return () => {
+        live = false;
+        clearTimeout(late);
+      };
+    }
     const read = agents && !heldComputers(machine)
       ? (asking.get(machine ?? '') ?? asking.set(machine ?? '', readComputers(machine).finally(() => asking.delete(machine ?? ''))).get(machine ?? '')!)
       : null;
