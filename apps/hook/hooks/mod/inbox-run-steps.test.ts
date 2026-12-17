@@ -124,6 +124,8 @@ describe('what goes under a tool’s step', () => {
   })
 
   test('a call’s arguments as the words read them: its strings, cut, none of the call’s own fields', () => {
+    const command = 'echo one\n'.repeat(100) + 'echo last'
+    expect(stepInput({ tool: 'Bash', command, description: 'Show all lines' })).toEqual({ command, description: 'Show all lines' })
     expect(stepInput({ tool: 'Write', tool_use_id: 'toolu_1', agentId: 'a', requestMeta: { x: 'y' }, file_path: '/w/a.ts', content: 'x'.repeat(10_000), replace_all: true })).toEqual({ file_path: '/w/a.ts', content: 'x'.repeat(500) })
   })
 })

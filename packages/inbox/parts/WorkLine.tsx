@@ -1,7 +1,7 @@
 import { Popover } from '@base-ui/react/popover';
 import { useLayoutEffect, useMemo, useRef, useState, useId } from 'react';
 import type { InboxRun, InboxStepsWire } from '@plannotator/core/inbox-types';
-import type { InboxRunSteps } from '@plannotator/core/inbox-run-steps';
+import { latestRunStep, type InboxRunSteps } from '@plannotator/core/inbox-run-steps';
 import { inboxRunSilenceWords } from '@plannotator/core/inbox-run-line';
 import { StepsPie } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsButton, type StepsButtonProps } from '../steps/StepsButton';
@@ -11,7 +11,8 @@ import { inboxNow, useRunSteps } from '../data/runSteps';
 import { StepList, StepsPopover } from './RunSteps';
 import { activities, newestAction, type Activity } from './sharedActivity';
 import { useThreadSubagents } from '../data/subagents';
-import { runAction } from './runAction';
+import { chatAction, runAction } from './runAction';
+import { ChatTurn } from './ChatWork';
 import './workLine.css';
 
 export type WorkLineProps = StepsButtonProps & {
@@ -132,14 +133,15 @@ export function WorkLine({ run, machine, session, pending, workers, fallback = '
     return () => clearTimeout(timer);
   }, [active, shared, visible, age, since]);
 
-  const current = turn?.steps.at(-1);
+  const { chat } = props;
+  const current = chat && turn ? latestRunStep(turn.steps) : turn?.steps.at(-1);
   const actor = useMemo(() => pending ? undefined : newestAction(live, current, shown.current), [pending, live, current?.at]);
   if (!active && !pending && !shared) return <StepsButton {...props} />;
   const first = stepsButtonList(props.lists, props.answeredSince);
 
   // The first real snapshot replaces the generic startup text immediately.
   const reel = pending ?? turn?.turn_at ?? (shared && !subs ? 'starting' : 0);
-  const phrase = pending ?? actor?.words ?? (current ? runAction(current) : fallback);
+  const phrase = pending ?? actor?.words ?? (current ? (chat ? chatAction : runAction)(current) : fallback);
   const elapsed = since == null ? '' : age < 60_000 ? `${Math.max(1, Math.floor(age / 1000))} s` : `${Math.floor(age / 60_000)} min`;
   const silence = active ? inboxRunSilenceWords(run, now) : null;
   const edge = first && stepsEdgeLine(first, { now: new Date(now), answeredSince: props.answeredSince });
@@ -156,6 +158,9 @@ export function WorkLine({ run, machine, session, pending, workers, fallback = '
       {silence && <span data-run-silent="">{silence}</span>}
     </span>
   );
+  // A coordinator's chat: now in plain words, the checklist, then what came before (ChatWork.tsx).
+  const panel = chat && (turn || actor)
+    ? (list: React.ReactNode) => <ChatTurn turn={turn} now={now} actor={actor} thread={workers?.thread} machine={machine}>{list}</ChatTurn> : undefined;
   // Only show actions under a specific goal when the launch and goal are
   // unambiguous. Parallel goals share one history at the top of the panel.
   const doing = first?.steps.flatMap((step, i) => step.status === 'doing' ? [i] : []) ?? [];
@@ -164,7 +169,7 @@ export function WorkLine({ run, machine, session, pending, workers, fallback = '
   const history = turn && <History turn={turn} now={now} />;
   return (
     <span ref={ref} className="ib-work-line" data-run-steps={turn ? '' : undefined}>
-      {first ? <StepsButton {...props} work={{ content, description, history, under }} /> : turn ? (
+      {first ? <StepsButton {...props} work={{ content, description, history, under, panel }} /> : turn || panel ? (
         <StepsPopover
           trigger={(button, open) => (
             <Popover.Trigger ref={button} className="ib-work-button" data-run-steps-reel=""
@@ -172,7 +177,8 @@ export function WorkLine({ run, machine, session, pending, workers, fallback = '
               {content}
             </Popover.Trigger>
           )}
-          list={() => history}
+          list={() => panel ? panel(null) : history}
+          chat={chat}
         />
       ) : content}
     </span>

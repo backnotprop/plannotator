@@ -1,0 +1,69 @@
+/* Simple list's one-time dialog (components/SimpleIntro.tsx): Simple list and Smart groups side by side, each the
+   person's own rows, live, in the theme in use, on the list's own background; the picked one bright, the other dimmed. */
+dialog.ib-dlg.ib-sx { width: min(800px, calc(100vw - 32px)); }
+.ib-sx-head { padding: 22px 24px 0; }
+.ib-sx-head h2 { margin: 0; font-size: var(--ib-fs-17, 17px); font-weight: 650; }
+.ib-sx-head h2:focus { outline: none; }
+.ib-sx-head p { margin: 6px 0 0; max-width: 62ch; font-size: var(--ib-fs-13-5, 13.5px); line-height: 1.55; color: var(--muted-foreground); text-wrap: pretty; }
+.ib-sx-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 20px 24px 20px; }
+.ib-sx .ib-sx-foot .ib-btn { min-height: 34px; padding: 0 14px; justify-content: center; }
+
+/* The picture: the real list column, drawn wide and scaled down (--s), its foot fading into the list's background. */
+.ib-sx-pic { --s: 0.66; position: relative; display: block; height: 210px; overflow: hidden; border-radius: 10px; background: var(--background); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 85%, transparent); }
+.ib-sx-frame { position: absolute; left: 0; top: 0; display: flex; width: calc(100% / var(--s)); height: calc(100% / var(--s)); transform: scale(var(--s)); transform-origin: 0 0; text-align: left; pointer-events: none; animation: ib-sx-swap 220ms ease-out; }
+@keyframes ib-sx-swap { from { opacity: 0.35; } }
+@media (prefers-reduced-motion: reduce) { .ib-sx-frame, .ib-sx-pbar { animation: none; } .ib-sx-pick .ib-sx-pic, .ib-sx-dot, .ib-sx-f { transition: none; } }
+.ib-sx-frame::after { content: ""; position: absolute; inset: auto 0 0; height: 22%; background: linear-gradient(to bottom, transparent, var(--background)); }
+.ib-sx .ib-sx-frame .ib-listcol.ib-lo-list { position: relative; inset: auto; visibility: visible; flex: 1; width: auto; height: 100%; border-right: 0; background: var(--background); }
+.ib-sx-frame .ib-lbody { overflow: hidden; padding-top: 4px; }
+.ib-sx-frame .ib-lbody > .ib-group > .ib-rw, .ib-sx-frame .ib-lbody > .ib-group > .ib-mrow { content-visibility: visible; }
+.ib-sx-frame .ib-ract { display: none; }
+.ib-sx-n { font-weight: 450; color: var(--muted-foreground); }
+/* A filter shown in Simple list's picture: its name in a slim bar over the rows. */
+.ib-sx-pbar { position: absolute; inset: 0 0 auto; z-index: 1; display: flex; align-items: center; gap: 6px; height: 26px; padding: 0 12px; font-size: var(--ib-fs-11-5, 11.5px); font-weight: 550; color: var(--foreground); background: color-mix(in oklch, var(--muted) 60%, var(--background)); box-shadow: 0 1px 0 var(--border); animation: ib-sx-swap 220ms ease-out; }
+.ib-sx-pbar .ib-ic { color: var(--muted-foreground); }
+.ib-sx-barred .ib-sx-frame { top: 26px; }
+
+/* The pictures are the choice. */
+.ib-sx-pics { margin: 18px 24px 0; }
+.ib-sx-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 18px; }
+.ib-sx-pick { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 0; border: 0; border-radius: 10px; background: none; color: var(--foreground); font: inherit; text-align: left; cursor: pointer; }
+.ib-sx-pick .ib-sx-pic { opacity: 0.5; transition: opacity 180ms ease; }
+.ib-sx-pick:hover .ib-sx-pic { opacity: 0.75; }
+.ib-sx-pick[data-on] .ib-sx-pic { opacity: 1; }
+.ib-sx-pick .ib-sx-oname { margin-top: 8px; }
+.ib-sx-pick .ib-sx-oline { padding-left: 21px; }
+.ib-sx-dot { flex: none; width: 14px; height: 14px; border-radius: 50%; box-shadow: inset 0 0 0 1.5px color-mix(in oklch, var(--foreground) 45%, transparent); transition: box-shadow 140ms ease; }
+[data-on] > .ib-sx-oname .ib-sx-dot { box-shadow: inset 0 0 0 4.5px var(--primary); }
+.ib-sx-oname { display: flex; align-items: center; gap: 7px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
+.ib-sx-oline { font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-sx-chip { height: 18px; padding: 0 7px; font-size: var(--ib-fs-11, 11px); font-weight: 500; }
+.ib-sx-pick:focus-visible, .ib-sx-f:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
+
+/* Simple list's filters, under its picture: the funnel's names and icons, live counts; pointing at one shows it. */
+/* Its first icon lines up with the words above it (`.ib-sx-oline`, 21 px in), past the filter's own 4 px. */
+.ib-sx-filters { display: flex; flex-wrap: wrap; align-items: center; gap: 0; width: calc(50% - 9px); margin-top: 6px; padding-left: 17px; color: var(--muted-foreground); }
+.ib-sx-filters[data-col="2"] { margin-left: auto; }
+.ib-sx-f { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 4px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: var(--ib-fs-12, 12px); white-space: nowrap; cursor: default; transition: color 140ms ease; }
+.ib-sx-f .ib-sx-n { font-variant-numeric: tabular-nums; opacity: 0.8; }
+.ib-sx-f:hover, .ib-sx-f[data-on] { color: var(--foreground); }
+
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  dialog.ib-dlg.ib-sx.ib-sx-phone { margin: auto 8px calc(8px + env(safe-area-inset-bottom)); width: calc(100vw - 16px); max-width: none; }
+  .ib-sx-phone .ib-sx-head { padding: 18px 18px 0; }
+  .ib-sx-phone .ib-sx-foot { padding: 16px 16px 18px; }
+  .pn-inbox .ib-sx-phone .ib-sx-foot .ib-btn, .ib-sx-phone .ib-sx-foot .ib-btn { flex: 1; min-height: 44px; }
+  .ib-sx-phone .ib-sx-pics { margin: 14px 16px 0; }
+  .ib-sx-phone .ib-sx-row { gap: 12px; }
+  .ib-sx-phone .ib-sx-pic { --s: 0.5; height: 150px; }
+  .ib-sx-phone .ib-sx-pick .ib-sx-oname { flex-wrap: wrap; row-gap: 2px; white-space: nowrap; }
+  /* A phone: Simple list first, the line starts under its words; second, the line is wider than the column, so it ends
+     where the picture ends. */
+  .ib-sx-phone .ib-sx-filters { width: auto; margin: 8px 0 0; padding-left: 17px; flex-wrap: nowrap; }
+  .ib-sx-phone .ib-sx-filters[data-col="2"] { justify-content: flex-end; padding-left: 0; margin-right: -4px; }
+  .ib-sx-phone .ib-sx-f { min-height: 36px; padding: 0 4px; }
+}
+
+/* The ⋮ menu's View: Smart groups carries the Experimental mark. */
+.ib-pmi .ib-pmi-exp { margin-left: auto; height: 18px; padding: 0 7px; font-size: var(--ib-fs-11, 11px); font-weight: 500; }
+.ib-pmi:has(.ib-pmi-exp) .ib-pmi-l { padding-right: 12px; }

@@ -404,7 +404,7 @@ test('Pixel 7 (Chromium), real pinch: the tools tuck while zoomed and come back,
   });
 });
 
-test('Pixel 7 (Chromium), real pinch: the next file opens at full view, and pinch still works there', async () => {
+test('Pixel 7 (Chromium), real pinch: the next file opens at full view, and pinch still works there, twice in a row', async () => {
   await withPhone('chromium', async (w, page) => {
     await open(w, page, 'report.html');
     const before = await page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name=viewport]')!.content);
@@ -420,6 +420,15 @@ test('Pixel 7 (Chromium), real pinch: the next file opens at full view, and pinc
     await expect.poll(() => tools(page)).not.toBe('tucked');
     // The lever put the meta back: zoom is not switched off.
     await expect.poll(() => page.evaluate(() => document.querySelector<HTMLMetaElement>('meta[name=viewport]')!.content)).toBe(before);
+    await pinchIn(page);
+    await expect.poll(() => scale(page)).toBeGreaterThan(1.05);
+    // And again, back to the first file: a `maximum-scale=1` clamp was often not taken in the second time.
+    await page.locator('[data-full-view-handle]').dispatchEvent('click');
+    await expect.poll(() => tools(page)).not.toBe('tucked');
+    await bar(page).locator('[data-full-view-position]').dispatchEvent('click');
+    await page.locator('[data-image-peek-sheet]').getByRole('gridcell', { name: /^report\.html/ }).dispatchEvent('click');
+    await expect(pane(page)).toHaveAttribute('data-attachment-pane', w.ids['report.html']!);
+    await expect.poll(() => scale(page)).toBeLessThanOrEqual(1.05);
     await pinchIn(page);
     await expect.poll(() => scale(page)).toBeGreaterThan(1.05);
   });
