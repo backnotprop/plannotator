@@ -12394,6 +12394,8 @@ a.ib-prd-rlink:hover .ib-prd-rname { text-decoration: underline; }
 /* The scroll region (D1): the words grow and the region scrolls (no box inside a box). A voice note stays in view at
    its foot while the words run on. With a phone's keyboard up, a third of what is left. */
 .ib-rscroll { flex: 0 1 auto; min-height: 0; max-height: max(150px, calc(52vh - 120px)); overflow-y: auto; overscroll-behavior: contain; }
+/* Under the last line, a status's 1px would overflow a one-line box and show a scrollbar. */
+.ib-rscroll .ib-sr { top: 0; }
 .pn-inbox .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { max-height: none; }
 .ib-pfoot .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding: 14px 48px 8px 16px; min-height: 64px; }
 .pn-inbox .ib-pfoot .ib-rscroll .ib-vnote { position: sticky; bottom: 0; z-index: 1; padding: 4px 16px; background: var(--card); overflow: hidden; transition: height 160ms ease-out, opacity 160ms ease-out; }

@@ -55,6 +55,7 @@ import { inboxPersonDiskPicture } from "./inbox-agent-files";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { INBOX_TIDY_WITHDRAWN_HOST } from "@plannotator/shared/inbox/tidy";
 import { isSameOriginOrNoOrigin } from "@plannotator/shared/request-origin";
+import { syncSection } from "./inbox-perf";
 
 const COMBINES_FILE = "combines.json";
 const COMBINES_KEPT = 50;
@@ -426,7 +427,7 @@ export function createInboxCombine(deps: InboxCombineDeps) {
       across.release(record);
     }
   };
-  const timer = setInterval(check, CHECK_MS);
+  const timer = setInterval(() => syncSection("timer:combine", check), CHECK_MS);
   (timer as { unref?: () => void }).unref?.();
 
   const change = async (id: string, action: "cancel" | "undo"): Promise<InboxCombineRecord> => {
