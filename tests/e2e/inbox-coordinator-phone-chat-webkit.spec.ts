@@ -252,12 +252,19 @@ for (const width of [390, 430]) {
       writeFileSync(join(out, 'rec', `${width}-${first.length ? 'JUMP' : 'ok'}-${Date.now()}.json`), JSON.stringify(rec.slice(Math.max(0, from), to > 0 ? to : undefined), null, 1));
       console.log(`SWING ${width}: ${slowed} slowed, jumps ${JSON.stringify(first.slice(0, 8))}`);
       expect.soft(slowed, 'pictures came slowly').toBeGreaterThan(0);
-      expect.soft(first).toEqual([]);
+      expect.soft(first.map((j) => `swing1 ${j}`)).toEqual([]);
       const t0 = Date.now();
+      await page.evaluate(() => (window as unknown as { __rec: unknown[] }).__rec.push({ k: 'MARK swing2', t: Math.round(performance.now()) }));
       const swinging = swing(60);
       const words = `Just in, ${width}.`;
       await say(`${words}\n\n![The window](wide.png)`);
-      expect.soft(await swinging).toEqual([]);
+      const second = await swinging;
+      const rec2 = await page.evaluate(() => (window as unknown as { __rec: Array<{ k: string }> }).__rec);
+      const s2 = rec2.findIndex((r) => r.k === 'MARK swing2');
+      const jumpAt = second.length ? Number(/step (\d+)/.exec(second[0]!)![1]) : 3;
+      const e2 = rec2.findIndex((r, i) => i > s2 && r.k === `MARK step ${jumpAt + 2} start`);
+      writeFileSync(join(out, 'rec', `${width}-swing2-${second.length ? 'JUMP' : 'ok'}-${Date.now()}.json`), JSON.stringify(rec2.slice(s2, e2 > 0 ? e2 : undefined), null, 1));
+      expect.soft(second.map((j) => `swing2 ${j}`)).toEqual([]);
       await expect(page.locator('.ib-pbody').getByText(words)).toHaveCount(1, { timeout: 30_000 });
       console.log(`ARRIVAL ${width}: drawn ${Date.now() - t0} ms after it was sent`);
     } finally { await context.close(); }
