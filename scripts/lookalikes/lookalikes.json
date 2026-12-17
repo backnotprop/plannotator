@@ -1,0 +1,50 @@
+[
+ {
+  "id": "la-01-control",
+  "crack": "none (control: everything inside the card, one picture per choice + today)",
+  "expect": "Draws whole in thread and Decide; Today and each choice visible at a size you can judge",
+  "markdown": ":::question\nWhich sidebar layout should the Projects list use?\n\nYou asked for a sidebar that \"shows what needs me without scrolling\". This is the Projects list on the left of the Inbox. Today every project is one long row with no counts, so waiting items hide below the fold. Each choice changes only that list.\n\n- [ ] A \u00b7 Compact \u2014 ![A, compact sidebar](/tmp/card-evals-lookalikes/pics/choice-a.png) Shorter rows, about twice as many projects fit\n- [ ] B \u00b7 Grouped \u2014 ![B, grouped sidebar](/tmp/card-evals-lookalikes/pics/choice-b.png) Projects grouped by what waits, waiting ones first\n- [ ] C \u00b7 Counts \u2014 ![C, sidebar with counts](/tmp/card-evals-lookalikes/pics/choice-c.png) Same rows as today with a count of what waits\n\nShows: ![Today](/tmp/card-evals-lookalikes/pics/today-sidebar.png) the list as it is now\nRecommended: B \u00b7 Grouped\n:::\n"
+ },
+ {
+  "id": "la-02-shows-thumbnails",
+  "crack": "C2b: several Shows: lines collapse to 60x38 tiles",
+  "expect": "Pictures readable in Decide without extra clicks",
+  "markdown": ":::question\nWhich sidebar layout should the Projects list use?\n\nToday every project is one long row with no counts.\n\n- [ ] A \u00b7 Compact\n- [ ] B \u00b7 Grouped\n- [ ] C \u00b7 Counts\n\nShows: ![Today](/tmp/card-evals-lookalikes/pics/today-sidebar.png) today\nShows: ![A, compact](/tmp/card-evals-lookalikes/pics/choice-a.png) choice A\nShows: ![B, grouped](/tmp/card-evals-lookalikes/pics/choice-b.png) choice B\nShows: ![C, counts](/tmp/card-evals-lookalikes/pics/choice-c.png) choice C\nRecommended: B \u00b7 Grouped\n:::\n"
+ },
+ {
+  "id": "la-03-where-after-next-line",
+  "crack": "C7: Where/Before/After with the picture on the next line (images orphaned from their labels)",
+  "expect": "Before picture sits under Before, After pictures under After",
+  "markdown": ":::question\nShip the shorter header?\n\nWhere: the header at the top of every thread\nBefore:\n![Before, header](/tmp/card-evals-lookalikes/pics/before-header.png)\nAfter:\n![After, header](/tmp/card-evals-lookalikes/pics/after-header.png)\n![After, phone](/tmp/card-evals-lookalikes/pics/after-header-phone.png)\n\n- [ ] Yes, ship it\n- [ ] Not yet\n\nRecommended: Yes, ship it\n:::\n"
+ },
+ {
+  "id": "la-04-title-on-where-line",
+  "crack": "C7b: bold title and Where: on the same first line, so Where never parses",
+  "expect": "Title shows as the question, Where shows as its own line",
+  "markdown": ":::question\n**The header gets shorter.** Where: the header at the top of every thread. Today it takes two lines; now one.\nBefore: ![Before, header](/tmp/card-evals-lookalikes/pics/before-header.png)\nAfter: ![After, header](/tmp/card-evals-lookalikes/pics/after-header.png)\n\n- [ ] Yes, like this\n- [ ] Change something\n\nRecommended: Yes, like this\n:::\n"
+ },
+ {
+  "id": "la-05-context-above-card",
+  "crack": "C1b: the explanation, a picture and a table sit above the card; Decide keeps a 280-character plain strip",
+  "expect": "In Decide, the explanation, table and picture belonging to this question still show",
+  "markdown": "The export menu today offers only Markdown. You asked for \"a way to hand a finished plan to someone without the Inbox\". I looked at what people export most and at what each format costs to keep working.\n\n![Today, the export menu](/tmp/card-evals-lookalikes/pics/export-today.png)\n\n| format | who asked | work |\n|---|---|---|\n| PDF | 14 people | 2 days |\n| HTML page | 6 people | half a day |\n| Word | 2 people | 3 days |\n\nPDF needs a print layout; HTML reuses the share page we already have.\n\n:::question\nWhich export should come first?\n\n- [ ] PDF\n- [ ] HTML page\n- [ ] Word\n\nRecommended: HTML page\n:::\n"
+ },
+ {
+  "id": "la-06-several-cards-one-message",
+  "crack": "C9 + C1c: three questions in one message; the preamble and a diagram belong to the first only",
+  "expect": "Q2 and Q3 in Decide don't carry Q1's diagram or preamble; each shows its own words",
+  "markdown": "Cloud agents: here is how a started agent reaches your computer.\n\n```mermaid\nflowchart LR\n  You --> Inbox --> CloudAgent[Cloud agent] --> Inbox\n```\n\n:::question\nShould cloud agents be able to start from the phone?\n\n- [ ] Yes\n- [ ] Only from a computer\n\nRecommended: Yes\n:::\n\nSeparately, about the install:\n\n:::question\nShould the installer stop adding the hooks you don't use?\n\nToday it adds all of them; most people use two.\n\n- [ ] Only the ones they pick\n- [ ] Keep all of them\n\nRecommended: Only the ones they pick\n:::\n\n:::question\nAnd the word on the button: \"Install\" or \"Set up\"?\n\n- [ ] Install\n- [ ] Set up\n:::\n"
+ },
+ {
+  "id": "la-07-video-in-shows",
+  "crack": "C2d: a clip on a Shows: line starts as a small tile; above-card clips are dropped from Decide",
+  "expect": "The clip plays in place in thread and Decide",
+  "markdown": ":::question\nHow should the image tool strip work?\n\nToday you pick a tool from a menu each time. The clip shows the new strip: four tools side by side, one click each.\n\n- [ ] Four tools side by side\n- [ ] Keep the menu\n\nShows: ![The new tool strip](/tmp/card-evals-lookalikes/pics/tool-strip.mp4) a 4-second run through\nRecommended: Four tools side by side\n:::\n"
+ },
+ {
+  "id": "la-08-diagram-inside-card",
+  "crack": "C1: a mermaid fence inside the card drew as raw code (fixed on fix/card-fences-draw)",
+  "expect": "The diagram draws inside the card",
+  "markdown": ":::question\nShould answers go to agents one per thread, or all at once?\n\nToday each thread's answers go when you press Send in that thread.\n\n```mermaid\nflowchart LR\n  You -->|Send per thread| A[Agent 1]\n  You -->|Send per thread| B[Agent 2]\n```\n\n- [ ] One per thread, as today\n- [ ] All at once from Decide\n\nRecommended: All at once from Decide\n:::\n"
+ }
+]
