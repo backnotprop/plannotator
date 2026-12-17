@@ -35,17 +35,17 @@ export function CoordinatorHidden({ items, onOpen, onJump, onUnhide }: Props) {
       {open && (
         <ul>
           <VisibleRows items={items} idOf={idOf}>
-            {({ line, ask }, place) => {
-              const name = line ? titleOf(line.row) : ask.name;
+            {(item, place) => {
+              const name = item.line ? titleOf(item.line.row) : item.ask.name;
+              const [kind, id] = item.line ? ['thread' as const, item.line.id] : ['ask' as const, item.ask.key];
               return (
-                <li key={line?.id ?? ask.key} ref={place.ref} aria-posinset={place.at} aria-setsize={place.of} className="ib-co-hiddenli">
-                  <button type="button" className="ib-co-hiddenrow" data-co-hidden={line?.id ?? ask.key} title={name}
-                    onClick={() => (line ? onOpen(line.id) : onJump?.(ask.message_id, ask.key))}>
-                    {line ? <CoordinatorMark mark={line.place.mark} seed={line.id} /> : <GoalIcon kind={goalKind(ask)} />}
+                <li key={item.id} ref={place.ref} aria-posinset={place.at} aria-setsize={place.of} className="ib-co-hiddenli">
+                  <button type="button" className="ib-co-hiddenrow" data-co-hidden={id} title={name}
+                    onClick={() => (item.line ? onOpen(id) : onJump?.(item.ask.message_id, id))}>
+                    {item.line ? <CoordinatorMark mark={item.line.place.mark} seed={id} /> : <GoalIcon kind={goalKind(item.ask)} />}
                     <span className="ib-co-askrow-name" dir="auto">{name}</span>
                   </button>
-                  <button type="button" className="ib-co-unhide" aria-label={`Unhide: ${name}`}
-                    onClick={() => onUnhide(line ? 'thread' : 'ask', line?.id ?? ask.key)}>Unhide</button>
+                  <button type="button" className="ib-co-unhide" aria-label={`Unhide: ${name}`} onClick={() => onUnhide(kind, id)}>Unhide</button>
                 </li>
               );
             }}

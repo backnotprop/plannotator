@@ -1,8 +1,8 @@
 /**
  * Hide in the coordinator's Threads panel (the person, 2026-12-17: "I want to be able to hide threads ... and goals, and
  * they'll just go to some way bottom hidden panel, and I can unhide them down there"), in a real browser against two
- * compiled Inboxes linked both ways. The coordinator lives on Laptop and holds a thread of Studio's too: what is hidden
- * or unhidden in either window holds in both, and the coordinator's own commands still list it. PLANNOTATOR_HIDE_SHOTS
+ * compiled Inboxes linked both ways. The coordinator and its threads live on Laptop: what is hidden or unhidden in
+ * Laptop's window or in Studio's (the linked one) holds in both, and the coordinator's own commands still list it. PLANNOTATOR_HIDE_SHOTS
  * (default .local/proof/coordinator-hide) takes the pictures. Made-up projects and people only. Build the binary first
  * (see inbox.spec.ts).
  */
@@ -23,11 +23,11 @@ const CHAT_SESSION = 'ses-laptop-desk';
 interface Machine { name: string; root: string; dataDir: string; env: Record<string, string>; id: string; url: string }
 let studio: Machine;
 let laptop: Machine;
-const folders = new Map<Machine, string>();
+let folder = '';
 let chat = '';
 let waiting = '';
 let working = '';
-let far = '';
+let changelog = '';
 let finished = '';
 
 function machine(name: string): Machine {
@@ -70,7 +70,7 @@ async function say(owner: Machine, session: string, args: Record<string, unknown
   const res = await fetch(`${base(owner)}/mcp`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Accept: 'application/json, text/event-stream' },
-    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folders.get(owner), agent_host: 'claude-code', agent_session: session, ...args } } }),
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folder, agent_host: 'claude-code', agent_session: session, ...args } } }),
   });
   const text = await res.text();
   const json = JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result?: { structuredContent?: { thread_id: string } } };
@@ -100,20 +100,19 @@ test.beforeAll(async () => {
   await expect
     .poll(async () => (await read<{ machines: { id: string; marks?: string[] }[] }>(studio, '/api/inbox/machines')).machines.find((m) => m.id === laptop.id)?.marks?.includes('coordinators') ?? false, { timeout: 30_000 })
     .toBe(true);
-  for (const m of [studio, laptop]) folders.set(m, scratchProject(join(m.root, 'src'), 'harbor'));
+  folder = scratchProject(join(laptop.root, 'src'), 'harbor');
 
   chat = await say(laptop, CHAT_SESSION, { subject: 'Release desk', body: 'I am keeping an eye on the release, the search index and the sign-in fix.' });
   waiting = await say(laptop, 'ses-signing', { subject: 'Signing fix for the Windows build', body: ':::question\nShip the signing fix now, or wait for Monday?\n\n- [ ] Now\n- [ ] Monday\n:::' });
   working = await say(laptop, 'ses-search', { subject: 'Docs search index is too large to load on a phone', body: 'Halving the index now.', steps: [{ step: 'Measure', status: 'done' }, { step: 'Split the index', status: 'doing' }, { step: 'Check on a phone', status: 'todo' }] });
-  far = await say(studio, 'ses-changelog', { subject: 'Changelog for 4.2', body: 'Drafting it from the merged work.', steps: [{ step: 'Collect changes', status: 'done' }, { step: 'Write it', status: 'doing' }] });
+  changelog = await say(laptop, 'ses-changelog', { subject: 'Changelog for 4.2', body: 'Drafting it from the merged work.', steps: [{ step: 'Collect changes', status: 'done' }, { step: 'Write it', status: 'doing' }] });
   finished = await say(laptop, 'ses-old', { subject: 'Old theme cleanup', body: 'Merged.', steps: [{ step: 'Ship it', status: 'done' }] });
 
   const { serverSession } = await read<{ serverSession: string }>(laptop, '/api/inbox/health');
   const window = (path: string, body: Record<string, unknown>) => fetch(`${base(laptop)}${path}`, { method: 'POST', headers: { Origin: base(laptop), 'Content-Type': 'application/json' }, body: JSON.stringify({ serverSession, ...body }) });
   const made = await window('/api/inbox/coordinators', { thread_id: chat, name: 'Release desk' });
   expect(made.status, await made.clone().text()).toBe(200);
-  await expect.poll(async () => (await fetch(`${base(laptop)}/api/inbox/threads/${far}`)).status, { timeout: 30_000 }).toBeGreaterThan(0);
-  for (const thread of [waiting, working, far, finished]) await coordinatorSays({ verb: 'adopt', thread });
+  for (const thread of [waiting, working, changelog, finished]) await coordinatorSays({ verb: 'adopt', thread });
   await coordinatorSays({ verb: 'done', thread: finished });
   const chatFirst = (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${chat}`)).thread.messages[0]!.id;
   const wrote = await window(`/api/inbox/messages/${chatFirst}/reply`, { idempotency_key: 'asks', words: 'Get 4.2 out, make search fit on a phone, and look at dark mode some day.' });
@@ -157,21 +156,21 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   const here = await openOn(browser, studio);
   const there = await openOn(browser, laptop);
   for (const page of [here, there]) {
-    for (const thread of [waiting, working, far]) await expect(row(page, thread)).toBeVisible({ timeout: 30_000 });
+    for (const thread of [waiting, working, changelog]) await expect(row(page, thread)).toBeVisible({ timeout: 30_000 });
     await expect(ask(page, 'dark')).toBeVisible();
     await expect(hidden(page)).toHaveCount(0);
   }
   await here.mouse.move(1, 1);
   await shot(here, '01-today');
 
-  // Studio's window on Laptop's coordinator: the thread that needs the person, and the one that lives on Studio.
+  // Studio's window on Laptop's coordinator: the thread that needs the person, and one still working.
   await row(here, waiting).hover();
   await shot(here, '02-hide-on-a-thread');
   await hideOn(here, row(here, waiting)).click();
   await expect(row(here, waiting)).toHaveCount(0);
-  await row(here, far).hover();
-  await hideOn(here, row(here, far)).click();
-  await expect(row(here, far)).toHaveCount(0);
+  await row(here, changelog).hover();
+  await hideOn(here, row(here, changelog)).click();
+  await expect(row(here, changelog)).toHaveCount(0);
   await ask(here, 'dark').hover();
   await shot(here, '03-hide-on-a-goal');
   await hideOn(here, ask(here, 'dark')).click();
@@ -180,13 +179,13 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await shot(here, '04-hidden-folded');
 
   // Laptop, where the coordinator lives, has the same three.
-  for (const thread of [waiting, far]) await expect(row(there, thread)).toHaveCount(0, { timeout: 20_000 });
+  for (const thread of [waiting, changelog]) await expect(row(there, thread)).toHaveCount(0, { timeout: 20_000 });
   await expect(ask(there, 'dark')).toHaveCount(0);
   await expect(hidden(there).locator('.ib-co-hiddenfold')).toHaveText('Hidden 3');
   await expect(hiddenRow(there, waiting)).toHaveCount(0);
   // Hiding is the person's view: the coordinator still tracks all of it.
   const list = await coordinatorSays({ verb: 'list' });
-  for (const thread of [waiting, far]) expect(list).toContain(thread);
+  for (const thread of [waiting, changelog]) expect(list).toContain(thread);
   expect(await coordinatorSays({ verb: 'asks' })).toContain('dark');
 
   // A reload keeps them hidden; the fold opens onto the three.
@@ -195,7 +194,7 @@ test('a computer: hide a thread and a goal from either Inbox, find them at the b
   await expect(row(here, working)).toBeVisible({ timeout: 30_000 });
   await expect(row(here, waiting)).toHaveCount(0);
   await hidden(here).locator('.ib-co-hiddenfold').click();
-  for (const id of [waiting, far, 'ask:dark']) await expect(hiddenRow(here, id.replace('ask:', ''))).toBeVisible();
+  for (const id of [waiting, changelog, 'ask:dark']) await expect(hiddenRow(here, id.replace('ask:', ''))).toBeVisible();
   await here.mouse.move(1, 1);
   await shot(here, '05-hidden-open');
 

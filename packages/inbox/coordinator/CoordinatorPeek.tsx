@@ -15,7 +15,7 @@ export function OpenThread({ line, onOpen }: { line: CoordinatorLine; onOpen: ()
   const hide = useContext(PeekHide);
   return <>
     <button type="button" className="ib-co-open-thread" onClick={onOpen}><Pierre icon={Comment16} />Open thread</button>
-    {hide && <button type="button" className="ib-co-open-thread ib-co-peekhide" onClick={hide}><Icon name="eyeOff" size={14} />Hide</button>}
+    {hide && <button type="button" className="ib-co-peekhide" onClick={hide}><Icon name="eyeOff" size={14} />Hide</button>}
     {where && <span className="ib-co-runs" title={where} dir="auto">{where}</span>}
   </>;
 }

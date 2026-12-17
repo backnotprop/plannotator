@@ -145,14 +145,13 @@
 .ib-co-li:not([data-co-open]) > .ib-co-row:has(~ .ib-co-hide:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 .ib-co-asks li { position: relative; }
 .ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
-.ib-co-open-thread.ib-co-peekhide, .ib-goal-hide { display: none; }
+.ib-goal-hide { display: none; }
 .ib-goal-hide { align-items: center; gap: 6px; align-self: flex-start; padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
 @media (hover: hover) and (pointer: fine) and (min-width: 768px) {
   .ib-co-asks li:is(:hover, :has(:focus-visible)):has(> .ib-co-hide) > .ib-co-askrow { padding-right: 36px; }
 }
 @media (hover: none), (pointer: coarse), (max-width: 767px) {
   .ib-co-hide { display: none; }
-  .ib-co-open-thread.ib-co-peekhide { display: inline-flex; }
   .ib-goal-hide { display: inline-flex; min-height: 44px; }
 }
 
@@ -618,14 +617,14 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 .ib-co-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 4px; margin-bottom: 9px; }
 .ib-co-runs { flex: 1 0 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); }
-.ib-co-open-thread, .ib-co-decide {
+.ib-co-open-thread, .ib-co-decide, .ib-co-peekhide {
   display: inline-flex; align-items: center; gap: 6px; min-height: 30px; max-width: 100%;
   font: 500 var(--ib-fs-12-5, 12.5px)/16px "Geist", var(--font-sans); cursor: pointer;
   border: 0; border-radius: 8px; padding: 0 8px; background: none; color: var(--muted-foreground);
 }
-:is(.ib-co-open-thread, .ib-co-decide) svg { flex: none; width: 14px; height: 14px; }
-.ib-co-open-thread { padding-inline: var(--co-open-pad); }
-.ib-co-open-thread:hover { background: var(--co-step); color: var(--foreground); }
+:is(.ib-co-open-thread, .ib-co-decide, .ib-co-peekhide) svg { flex: none; width: 14px; height: 14px; }
+.ib-co-open-thread, .ib-co-peekhide { padding-inline: var(--co-open-pad); }
+:is(.ib-co-open-thread, .ib-co-peekhide):hover { background: var(--co-step); color: var(--foreground); }
 .ib-co-decide {
   --co-outline: var(--primary);
   padding-inline: 11px; color: var(--ib-raise-primary-on-tint, var(--foreground)); border: 1px solid var(--co-outline);
@@ -633,16 +632,18 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 /* Reserve the button’s space while the decision queue catches up with the thread. */
 .ib-co-decide:disabled { visibility: hidden; }
+.ib-co-actions .ib-co-peekhide { display: none; }
+@media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-actions .ib-co-peekhide { display: inline-flex; } }
 .ib-co-peek .ib-co-decide:hover { background: color-mix(in srgb, var(--co-outline) 16%, transparent); color: var(--foreground); }
 :is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-decide { --co-outline: #8f80ff; color: #b2a8ff; }
-:is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-open-thread { color: #b8b8b8; }
+:is(.theme-plannotator, .theme-plannotator-graphite) :is(.ib-co-open-thread, .ib-co-peekhide) { color: #b8b8b8; }
 :is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-decide { --co-outline: #5c49ee; color: #4725ce; }
-:is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-open-thread { color: #505050; }
+:is(.theme-plannotator, .theme-plannotator-graphite).light :is(.ib-co-open-thread, .ib-co-peekhide) { color: #505050; }
 @media (max-width: 767px), (pointer: coarse) {
-  .ib-co-decide, .ib-co-open-thread { position: relative; }
+  .ib-co-decide, .ib-co-open-thread, .ib-co-peekhide { position: relative; }
   .ib-co-question:has(+ .ib-co-actions .ib-co-decide) { align-content: center; margin-bottom: 0; padding-block: 7px; }
   .ib-co-actions { margin-top: 7px; }
-  .ib-co-decide::after, .ib-co-open-thread::after { content: ''; position: absolute; inset: -7px 0; }
+  .ib-co-decide::after, .ib-co-open-thread::after, .ib-co-peekhide::after { content: ''; position: absolute; inset: -7px 0; }
   .ib-co-decide::after { inset: -8px -1px; }
 }
 @media (max-width: 344px) {
