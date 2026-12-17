@@ -6,8 +6,7 @@
  * Old forms keep working: `pulls ls` and `pulls rm` (inbox-pulls-command.ts).
  */
 
-import type { InboxPull } from "@plannotator/core/inbox-pulls";
-import type { InboxThreadPullActor, InboxThreadPullsAnswer, InboxThreadPullWire } from "@plannotator/core/inbox-thread-pulls";
+import type { InboxPull, InboxThreadPullActor, InboxThreadPullsAnswer, InboxThreadPullWire } from "@plannotator/core/inbox-types";
 import { baseOf, type Command, type Ctx, type Parsed, refuse, shellWord } from "./commands";
 import type { ThreadRef } from "./threads";
 

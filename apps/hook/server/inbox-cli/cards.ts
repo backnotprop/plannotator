@@ -4,7 +4,7 @@
  * tool's `card` (`plannotator card`). Projects are named as in `projects`.
  */
 
-import type { InboxCardWire } from "@plannotator/core/inbox-cards";
+import type { InboxCardWire } from "@plannotator/core/inbox-types";
 import { type Command, type Ctx, type Ref, refuse } from "./commands";
 
 /** A card as every command prints it (`--json`). */
