@@ -72,6 +72,9 @@
 @keyframes ib-work-out { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
 
 /* Its subagents at work, in the agent's place (SubagentLine.tsx): the whole line opens their list. */
-.pn-inbox .ib-sub-line { flex: 1 1 0; min-width: 0; }
-.ib-sub-on { flex: none; color: var(--foreground); font-weight: 550; }
+/* In the foot's own words (the checklist's size and weight); its dot and words start where Reply's icon and word do. */
+.pn-inbox .ib-sub-line { flex: 1 1 0; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
+.ib-sub-line .ib-work-pair { padding-inline-start: 8px; }
+.ib-sub-line .ib-work-dot { margin-inline-end: 10px; }
+.ib-sub-on { flex: none; color: var(--foreground); }
 .ib-work-strip > .ib-st-edge:has(~ .ib-sub-line) { flex: 0 1 auto; contain: none; max-width: 55%; }

@@ -33,6 +33,8 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   const workers = inFoot && all?.length ? all : null;
   const running = workers?.filter(isWorking);
   const live = running?.length ? { thread: threadId, since: Math.min(...running.map(one => one.started_at)) } : undefined;
+  // Its subagents at work here speak in a line of their own above Reply; the checklist stays beside Reply (SubagentLine.tsx).
+  const subs = !!live && !coordinator;
 
   function markersAt(index: number) {
     const gap = gaps?.get(index);
@@ -53,15 +55,13 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
   function drawn({ stop, waiting = null, empty = null, ...line }: StripProps) {
     const run = line.run ?? outside;
     if (!run && !line.pending && !workers && !waiting) return empty;
-    // Its subagents at work here speak in the agent's place; its checklist stays (SubagentLine.tsx).
-    const subs = !!live && !line.pending && !line.chat && !coordinator;
     return (
       <div className="ib-work-strip" data-work-strip="" data-work-sending={line.pending ? '' : undefined}>
         {waiting && !line.pending ? (
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : subs ? <WorkLine {...line} run={null} machine={machine} />
+        ) : subs ? line.run && <WorkLine {...line} run={null} machine={machine} />
           : (run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
         {workers && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel}
           line={subs && !waiting ? <SubagentLine threadId={threadId} machine={machine} all={workers} /> : undefined} />}
@@ -70,7 +70,7 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
     );
   }
 
-  return { markersAt, strip, inFoot: !!workers, active: !!live };
+  return { markersAt, strip, inFoot: !!workers, active: !!live && !subs };
 }
 
 /** `empty`: what stands in the foot while nothing shows (a coordinator's chat keeps the line's room, so nothing moves). */
