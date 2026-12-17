@@ -37,14 +37,6 @@ export function coordinatorReviewOf(value: unknown): InboxLookListed[] {
   return boundedReview([...out.values()]);
 }
 
-const merged = (item: InboxLookItem): boolean => item.pulls.some((p) => p.state === "merged") && item.pulls.every((p) => p.state === "merged" || p.state === "closed");
-
-/**
- * Merged, and the person never saw it, did not pick it, and nobody chose about it: it would go out without them knowing.
- * One on an older linked computer, which cannot say whether it was seen, is named too.
- */
-export const lookUnchosen = (item: InboxLookItem): boolean => !item.list && !item.seen_at && item.state !== "picked" && item.state !== "good" && merged(item);
-
 /**
  * Where a thread's merged pull requests are: a tag once every one is in a release (the newest of them), "next" while one
  * is not, null when that is not known of one. `releases`: by `pullReleases`, the merged ones alone.

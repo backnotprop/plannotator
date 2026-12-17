@@ -21,6 +21,7 @@ import { INBOX_ASSISTANT_WAITING_HOST, INBOX_UPLOAD_MAX_BYTES, inboxActionInDraf
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { SentBy, StartedBy } from './StartedBy';
 import { EarlierMessages } from '../thread/EarlierMessages';
+import { ThreadMetaLine } from '../thread/ThreadMetaLine';
 import { commentGroups } from '../thread/sentFeedbackRows';
 import { PersonMessage, openPersonMessage } from '../coordinator/PersonMessage';
 import { RunDivider, runFolds, ScheduledFoot } from '../scheduled/thread';
@@ -4758,10 +4759,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
             )}
           </div>
         )}
-        {/* The count and time; a one-message thread has none. No name chip: the top bar shows the name whenever the
-            chip would (the owner, 2026-11-02: never the same words twice). */}
+        {/* The count and time; a one-message thread has none. No name chip: the top bar shows it (the owner, 2026-11-02). */}
         {(!one || !!swarmUi.row) && !reviewView && (
-          <div className="ib-tmeta" data-thread-meta="" data-sessions={sessions.length > 1 || swarmUi.row ? '' : undefined}>
+          <ThreadMetaLine body={bodyRef} sessions={sessions.length > 1 || !!swarmUi.row} words={`${thread.messages.length} ${showNew ? fresh.size : 0} ${sessions.length} ${!!swarmUi.row}`}>
             {/* Two or more sessions: who at the start, the count and time at the end. A swarm thread: its summary row there (swarm/). */}
             {swarmUi.row ?? (sessions.length > 1 && <ThreadSessions sessions={sessions} phone={phone} agentFilter={agentFilter} onAgentFilter={onAgentFilter} foot={swarmUi.make} />)}
             <span className="ib-tmeta-rest" data-thread-meta-rest="">
@@ -4772,7 +4772,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   <><span className="ib-tdot" aria-hidden="true" /><b>{fresh.size} new since you looked</b></>
                 )}
               </span>
-          </div>
+          </ThreadMetaLine>
         )}
         {feed.flatMap((message, index) => withFirstCard(firstCard, message.id, (() => {
           const preview = walks.sendOf.get(message);

@@ -527,6 +527,7 @@ import { coordinatorLinked, coordinatorOpens, linkedProjectName } from "@plannot
 import { createCoordinatorItems } from "./inbox-coordinator-items";
 import { coordinatorFolders } from "./inbox-coordinator-folders";
 import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
+import { coordinatorThreadIds } from "@plannotator/shared/inbox/coordinator-goal-links";
 import { coordinatorRuleUnits, coordinatorRulesLines, coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, stuckThreadsOf, waiting, workStateOf } from "@plannotator/shared/inbox/coordinator-view";
@@ -2462,6 +2463,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // Thread steps: the steps tool and field are listed and served to every agent, whatever the person's Checklist
     // switch says (it only hides the checklist in the window); never while code review only.
     stepsOn: () => agentStepsOn(),
+    looksOn: () => coordinatorOn() || (machines?.farCoordinators.held().size ?? 0) > 0,
     // Tidy's steps rule follows the person's switch: a Tidy wake hands no steps lines while the checklist is hidden.
     stepsShown: () => stepsOn(),
     // Routines: the routine tool is listed and served only while the person has them on.
@@ -2733,7 +2735,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // all of them (`every`: what decides a coordinator's wake), never a window's read.
   /** The threads this Inbox's coordinators hold on linked computers, with the computer each is on (inbox-coordinator-linked.ts). */
   const coordinatorThreadsThere = (): ReadonlyMap<string, string> =>
-    new Map(coordinators.list().flatMap((c) => (c.ended_at ? [] : c.managed.flatMap((m) => (m.machine && !m.released_at ? [[m.thread_id, m.machine] as const] : [])))));
+    new Map(coordinators.list().flatMap((c) => {
+      if (c.ended_at) return [];
+      const named = new Set(coordinatorThreadIds(c));
+      return c.managed.flatMap((m) => (m.machine && named.has(m.thread_id) ? [[m.thread_id, m.machine] as const] : []));
+    }));
   /** `plan_limit` on a row (additive): the limit its agent is near. Boat's agents run on a login of their own. */
   const planLimitDecorator = (): ((row: InboxListRow) => InboxListRow) => {
     if (!planLimits.anyNear()) return (row) => row;
@@ -2871,7 +2877,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (coordinatorRows) {
       const held = new Set<string>();
       for (const c of coordinators.list()) {
-        if (!c.ended_at) for (const m of c.managed) if (!m.released_at) held.add(m.thread_id);
+        if (!c.ended_at) for (const id of coordinatorThreadIds(c)) held.add(id);
       }
       outside = [];
       for (const row of allOwn) {
