@@ -1999,7 +1999,7 @@ export function register(on: On) {
   on('turn.start', async ($: Engine, e: any, next: Next) => {
     if (!e.agentId) await plainReminderAgain($)
     ;(e.agentId ? subagentLink(e.agentId) : stepLink())?.step({ kind: 'turn_start' })
-    if (e.agentId && subagentLink(e.agentId) && reminderOn()) await tellSubagent($, e.agentId)
+    if (e.agentId && subagentLink(e.agentId) && mod?.inbox?.subagents.told && reminderOn()) await tellSubagent($, e.agentId)
     // A main turn no prompt.submit of ours saw start (our own plugin turns):
     // the conversation is classified here, before its first answer exists,
     // whatever session.start has decided yet.

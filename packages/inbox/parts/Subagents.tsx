@@ -97,10 +97,11 @@ interface Props {
 
 /** The list of a thread's subagents. `inside`: within another panel (the checklist's), which has its own close, and a
  * group's heading only when there are two; `first` opens with that one's steps. */
-export function Workers({ threadId, machine, all, marker, onJump, inside = false, first = null }: Props & { inside?: boolean; first?: string | null }) {
+export function Workers({ threadId, machine, all, marker, onJump, line, inside = false, first = null }: Props & { inside?: boolean; first?: string | null }) {
   const [open, setOpen] = useState<string | null>(first);
   const [query, setQuery] = useState('');
-  const held = useThreadSubagents(threadId, machine ?? null, { rows: true, open, every: true });
+  // An ordinary thread's (the checklist's panel, or the words in its place) are read for everyone.
+  const held = useThreadSubagents(threadId, machine ?? null, { rows: true, open, every: true, ordinary: inside || !!line });
   const lines = useMemo(() => {
     const batch = marker ? new Set(all.map(one => one.key)) : null;
     const rows = subagentLines(nestedSubagents(held?.subagents ?? all));

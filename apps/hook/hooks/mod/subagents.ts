@@ -112,8 +112,12 @@ export class SubagentFeed {
     return this.wantedBy !== null
   }
 
+  /** Each subagent is told of the Inbox at its first turn (the switch `subagents`, `subagents_wanted`). */
+  told = false
+
   /** What the last poll answer said. Another word than before: an Inbox that knows nothing yet. */
-  wanted(by: string | null): void {
+  wanted(by: string | null, told = false): void {
+    this.told = by !== null && told
     if (by === this.wantedBy) return
     this.wantedBy = by
     this.sentList = ''

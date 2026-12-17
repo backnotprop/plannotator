@@ -1,7 +1,7 @@
 import { useMemo, type ReactNode } from 'react';
 import { RunStopSlot } from '../components/RunStop';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
-import { useThreadSubagents } from '../data/subagents';
+import { useSubagentsSwitch, useThreadSubagents } from '../data/subagents';
 import { useCoordinatorRexWait } from '../coordinator/rexWait';
 import { useOutsideRun } from './outsideRun';
 import { handoffs, Subagents } from './Subagents';
@@ -29,7 +29,9 @@ interface ThreadWork {
 export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launched, coordinator = false, onJump, onPanel }: ThreadWork) {
   // An agent the Inbox did not start (opened by hand in a terminal, in T3 Code): the same line, with no Stop.
   const outside = useOutsideRun(inFoot && !hidden && !launched, threadId, machine, feed);
-  const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true })?.subagents;
+  // An ordinary thread's for everyone; a coordinator's, and their actions in a run's line, only with the switch `subagents`.
+  const switchOn = useSubagentsSwitch();
+  const all = useThreadSubagents(hidden ? null : threadId, machine, { rows: false, open: null, every: true, ordinary: !coordinator })?.subagents;
   // Only a coordinator's chat marks where they started; an ordinary thread's conversation says nothing of them (the
   // person, 2026-12-17: "I'm not certain we need to pollute the thread"): they are in the checklist's panel.
   const gaps = useMemo(() => coordinator && all?.length ? handoffs(feed, all) : null, [coordinator, feed, all]);
@@ -65,7 +67,7 @@ export function useThreadWork({ threadId, machine, feed, hidden, inFoot, launche
           <span className="ib-work-line" data-work-waiting="" role="status">
             <span className="ib-work-pair"><span className="ib-work-activity"><span className="ib-work-dot" />{waiting}</span></span>
           </span>
-        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={live} machine={machine} />}
+        ) : (run || line.pending || live) && <WorkLine {...line} run={run} workers={switchOn ? live : undefined} machine={machine} />}
         {workers && coordinator && <Subagents threadId={threadId} machine={machine} onJump={onJump} all={workers} onPanel={onPanel} />}
         {stop && line.run && <RunStopSlot slot={stop} />}
       </div>

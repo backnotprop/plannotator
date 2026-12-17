@@ -14,7 +14,7 @@ import { RollingAction } from './WorkLine';
  * at most every few seconds, and simply change under reduced motion. When the last one ends they go.
  */
 function Doing({ threadId, machine }: { threadId: string; machine: string | null }) {
-  const subs = useThreadSubagents(threadId, machine, { rows: 'live', open: null, every: false });
+  const subs = useThreadSubagents(threadId, machine, { rows: 'live', open: null, every: false, ordinary: true });
   const previous = useRef(new Map<string, Activity>());
   const shown = useRef(new Map<string, number>());
   const live = useMemo(() => activities(subs?.subagents ?? [], previous.current, Date.now() - (subs?.ahead ?? 0)), [subs?.subagents]);

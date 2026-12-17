@@ -2571,6 +2571,9 @@ export function parseInboxStepsWanted(text: string): boolean {
  */
 export const INBOX_SUBAGENTS_WANTED_FIELD = 'subagents_wanted'
 
+/** On every poll answer to a Claude Code session, the same word: send the list, steps and the thread ids in their prompts. `subagents_wanted` (the switch) adds telling each subagent of the Inbox. */
+export const INBOX_SUBAGENTS_SEEN_FIELD = 'subagents_seen'
+
 /** The bridge event: `{ type: 'subagents', agents?, steps? }`, at most one a second per session, only when something changed. */
 export const INBOX_BRIDGE_SUBAGENTS_EVENT = 'subagents'
 
@@ -2668,9 +2671,9 @@ export function inboxSubagentWakeText(command: InboxReplyCommand, now: number = 
   return inboxWakeText({ ...rest, ...(context ? { context: { ...details, ...(target ? { replying_to: target } : {}) } } : {}) }, now)
 }
 
-export function parseInboxSubagentsWanted(text: string): string | null {
+export function parseInboxSubagentsWanted(text: string, field: string = INBOX_SUBAGENTS_WANTED_FIELD): string | null {
   try {
-    const value = (JSON.parse(text) as Record<string, unknown>)[INBOX_SUBAGENTS_WANTED_FIELD]
+    const value = (JSON.parse(text) as Record<string, unknown>)[field]
     return typeof value === 'string' && value && value.length <= 64 ? value : null
   } catch {
     return null
