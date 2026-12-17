@@ -89,7 +89,11 @@ async function start(name: string): Promise<Machine> {
   for (const dir of [join(root, 'home'), dataDir]) mkdirSync(dir, { recursive: true });
   const home = realpathSync(join(root, 'home'));
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { coordinator: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  // The person's own look (theme, text size, rows), so the pictures are what they see.
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({
+    experimental: { coordinator: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN },
+    theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'],
+  }));
   const env: Record<string, string> = {
     PATH: '/usr/bin:/bin',
     HOME: home,
@@ -211,6 +215,19 @@ for (const [from, of] of [['Studio', 'Studio'], ['Laptop', 'Laptop'], ['Studio',
     await expect.poll(() => there.wanted, { timeout: 30_000 }).toBe(false);
   });
 }
+
+test('the list, while a session opened by hand works', async ({ browser }) => {
+  await state(studio, true);
+  const desk = await open(browser);
+  await desk.goto(studio.url);
+  await expect(desk.getByText('Berths on Studio').first()).toBeVisible({ timeout: 15_000 });
+  await desk.waitForTimeout(1_500);
+  await desk.mouse.move(1201, 501);
+  await desk.waitForTimeout(800);
+  await desk.screenshot({ path: join(shotsDir, 'list.png') });
+  await desk.context().close();
+  await state(studio, false);
+});
 
 test('a session opened by hand that was made a coordinator has the line in its chat, on both computers', async ({ browser }) => {
   const { serverSession } = (await (await fetch(`${laptop.base}/api/inbox/health`)).json()) as { serverSession: string };
