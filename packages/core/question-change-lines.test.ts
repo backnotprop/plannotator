@@ -457,6 +457,24 @@ describe('change lines: a value written on the lines under a bare label', () => 
     expect(two.change?.groups.map((g) => g.where)).toEqual(['Settings', 'Sidebar']);
   });
 
+  test('a bold title with Where on the prompt line reads as the title on its own and Where on its own line', () => {
+    const tail = ['Before: ![Before, header](/a.png)', 'After: ![After, header](/b.png)', '', '- [ ] Yes, like this', '- [ ] Change something'];
+    const oneLine = ['**The header gets shorter.** Where: the header at the top of every thread.', ...tail].join('\n');
+    const q = read(oneLine);
+    const own = read(['**The header gets shorter.**', 'Where: the header at the top of every thread.', ...tail].join('\n'));
+    expect(q.prompt).toBe('**The header gets shorter.**');
+    expect(q.change).toEqual(own.change);
+    expect(q.change?.where).toBe('the header at the top of every thread.');
+    expect(q.context).toBe(own.context);
+    // The key is the whole line's, as every reader without change lines (the stored record) has it.
+    expect(q.key).toBe(plain(oneLine).key);
+    expect(plain(oneLine).prompt).toBe('**The header gets shorter.** Where: the header at the top of every thread.');
+    // A card line of the contract on the title's line is read the same way; a bold title with plain words after it is all prompt.
+    const staked = read(['**The header gets shorter.** Stakes: every thread header.', '', '- [ ] Yes'].join('\n'));
+    expect([staked.prompt, staked.stakes]).toEqual(['**The header gets shorter.**', 'every thread header.']);
+    expect(read(['**Shorter header.** Should it ship?', '', '- [ ] Yes'].join('\n')).prompt).toBe('**Shorter header.** Should it ship?');
+  });
+
   test('a bold title squeezed before the label stays as text and the label is read', () => {
     const q = read(['Two changes?', '', '**Wider list.** Where: Settings', 'Before: ![today](/a.png)', 'After: ![new](/b.png)', '', '- [ ] Yes'].join('\n'));
     expect(q.change).toEqual({ where: 'Settings', groups: [{ before: pic('today', '/a.png'), after: pic('new', '/b.png') }] });

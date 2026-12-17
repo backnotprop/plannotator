@@ -70,3 +70,19 @@
 }
 @keyframes ib-work-in { from { transform: translateY(100%); opacity: 0; } }
 @keyframes ib-work-out { from { transform: translateY(0); opacity: 1; } to { transform: translateY(-100%); opacity: 0; } }
+
+/* Its subagents at work (SubagentWords.tsx): after the checklist's step and quieter, in its type, cut first when room
+   is short; or alone where the checklist would stand. The words roll as the coordinator's line does. */
+.ib-st-also { display: flex; align-items: center; gap: 6px; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: nowrap; color: color-mix(in oklab, var(--muted-foreground) 72%, transparent); }
+.ib-st-also .ib-work-window { display: grid; flex: 0 1 auto; height: auto; color: inherit; }
+.ib-st-also .ib-work-window > span { position: static; grid-area: 1 / 1; min-width: 0; line-height: 1.25; }
+.ib-st-also .ib-work-window > .ib-work-previous { width: 0; min-width: 100%; }
+.pn-inbox .ib-btn.ib-st-line:has(> .ib-st-also) { max-width: min(100%, 46rem); }
+/* Under the steps in the checklist's panel: who works on it, the newest open with its last steps. */
+.ib-stp-subs { margin-top: 10px; }
+/* Opened, a subagent's name (what it was asked) is said once, whole, on its own line; in the checklist's panel the open
+   one sits on the panel itself, with no box of its own. */
+.ib-co-li[data-subagent][data-co-open] .ib-co-l1 { height: auto; min-height: 22px; align-items: flex-start; padding-block: 5px; }
+.ib-co-li[data-subagent][data-co-open] .ib-co-l1 > * { margin-top: 2px; }
+.ib-co-li[data-subagent][data-co-open] .ib-co-name { flex: 1 1 auto; max-width: none; margin-top: 0; line-height: 20px; white-space: normal; overflow-wrap: anywhere; }
+.ib-stp-subs .ib-co-li[data-co-open] { background: none; }

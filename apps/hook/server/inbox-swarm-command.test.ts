@@ -48,6 +48,9 @@ test("each subcommand's words and flags", () => {
   expect(parseSwarmCommand(["leave"])).toEqual({ ok: true, call: { action: "leave" }, session: null, json: false });
   // The plan, its lines in one argument, as `swarm propose` sends it.
   expect(parseSwarmCommand(["propose", "- Codex: Prices\n- Pi: Invoices", "--thread", "msg_1"])).toEqual({ ok: true, call: { action: "propose", text: "- Codex: Prices\n- Pi: Invoices", thread: "msg_1" }, session: null, json: false });
+  // A sub-agent in its parent's shell names itself with --as on every command after join.
+  expect(parseSwarmCommand(["leave", "--as", "ops lessons"])).toEqual({ ok: true, call: { action: "leave", as: "ops lessons" }, session: null, json: false });
+  expect(parseSwarmCommand(["say", "Done.", "--as", "ops lessons"])).toEqual({ ok: true, call: { action: "say", text: "Done.", as: "ops lessons" }, session: null, json: false });
   for (const argv of [["join"], ["join", "a", "b"], ["say"], ["say", "  "], ["doing", "x", "--to", "Codex"], ["leave", "now"], ["dance"], ["say", "x", "--loud"], ["join", "msg_1", "--as"], ["propose"], ["propose", "x", "--to", "Codex"]]) {
     expect([argv, parseSwarmCommand(argv).ok]).toEqual([argv, false]);
   }
