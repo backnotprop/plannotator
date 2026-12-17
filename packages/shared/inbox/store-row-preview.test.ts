@@ -102,7 +102,7 @@ describe("what the line says", () => {
     const ask = store.sendMessage({ author, project_id: root.project_id, body, reply_to: root.id, permission: true }).message;
     const decision = store.openDecisions()[0]!;
     const command = threadOpenQuestions(store.windowThread(root.id)!.messages).questions[0]!;
-    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, command.command]) {
+    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, decisionQueueItem(store.openDecisions({ bare: true })[0]!).command_preview, command.command]) {
       expect(preview).not.toContain("Publish the build");
       expect(preview).toMatch(/push/i);
       expect(preview).toStartWith("echo inside-the-script · +60 lines");
@@ -130,7 +130,7 @@ describe("what the line says", () => {
     store.sendMessage({ author, project_id: root.project_id, body, reply_to: root.id, permission: true });
     const decision = store.openDecisions()[0]!;
     const command = threadOpenQuestions(store.windowThread(root.id)!.messages).questions[0]!;
-    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, command.command]) {
+    for (const preview of [row(root.id).latest_preview, decisionQueueItem(decision).command_preview, decisionQueueItem(store.openDecisions({ bare: true })[0]!).command_preview, command.command]) {
       expect(preview).toStartWith("curl [hidden]");
       expect(preview).not.toContain("ghp_");
     }
