@@ -81,7 +81,9 @@ test('a comment on a file the message names attaches it: in the project, outside
       await selectText(page, file.words);
       await page.locator('.annotation-toolbar button[aria-label="Comment"]').click();
       const popover = page.getByRole('dialog', { name: /^Comment on / });
-      await popover.getByRole('textbox').fill(`About ${file.link}.`);
+      await expect(popover.getByRole('textbox')).toBeFocused();
+      await page.keyboard.type(`About ${file.link}.`);
+      await expect(popover.getByRole('button', { name: 'Comment', exact: true })).toBeEnabled();
       const attach = page.waitForResponse((r) => r.url().endsWith('/api/inbox/open-in/file/attach'));
       await popover.getByRole('button', { name: 'Comment', exact: true }).click();
       const answer = await attach;
