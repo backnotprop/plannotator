@@ -52,6 +52,6 @@ export function ReviewQuestionFoot({ question, permission, disabled, staged, cha
         // Decide reads the current card synchronously when Send starts.
         if (!changed && recommendation) flushSync(() => change(recommendation));
         send();
-      }}>{changed ? 'Review changes' : recommendation ? 'Accept recommended' : 'Send'}</button></>}
+      }}>{changed ? 'Review changes' : recommendation ? 'Accept recommended' : nav && !answer && !staged ? 'Pick, then send' : 'Send'}</button></>}
   </div>;
 }

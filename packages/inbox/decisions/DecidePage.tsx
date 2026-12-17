@@ -257,7 +257,7 @@ function WentAhead({ row, nav, fine, openThread }: { row: InboxDecided; nav: { b
     <div className="ib-look-foot" data-decision-nav="">
       <Steps {...nav} />
       <div className="ib-look-field"><textarea rows={1} dir="auto" aria-label="What to change" placeholder="Change it…" value={words} onChange={e => setWords(e.target.value)} /></div>
-      <button type="button" className="ib-look-go" data-decision-send="" onClick={fine}>{words.trim() ? 'Send change' : 'Keep going'}</button>
+      <button type="button" className="ib-look-go" data-decision-send="" onClick={fine}>{words.trim() ? 'Send change' : 'Mark as seen'}</button>
     </div>
   </div>;
 }
