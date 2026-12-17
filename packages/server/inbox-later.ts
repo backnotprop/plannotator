@@ -33,6 +33,8 @@ export interface InboxLaterDeps {
   send: (path: string, body: Record<string, unknown>) => Promise<{ status: number; body: Record<string, unknown> }>;
   threadState: (threadId: string) => InboxLaterThreadState;
   threadOf: (messageId: string) => string | null;
+  /** Cancel and Edit with `put_back`: its words and files go back to the box as a draft (inbox-later-putback.ts). */
+  putBack?: (record: InboxLater) => void;
   /** Something changed: every window's stream says `event: later`. */
   changed?: () => void;
   log?: (line: string) => void;
@@ -223,6 +225,7 @@ export function createInboxLater(deps: InboxLaterDeps) {
       const op = input.op;
       if (op === "cancel") {
         stillWaiting(record);
+        if (input.put_back === true) deps.putBack?.(record);
         append({ id, deleted: true, at: iso() });
         records.delete(id);
         deps.changed?.();

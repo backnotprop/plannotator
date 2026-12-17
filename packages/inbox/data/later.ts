@@ -1,0 +1,122 @@
+/**
+ * Send later in the window (docs/agent-guides/inbox-later.md): the waiting messages, read from the computer that owns
+ * each thread, and the time picked in a box before its Send (`armed`, by box: a thread's id, or `compose`).
+ *
+ * A thread on another computer schedules there (`/api/inbox/m/<machine>/later…`), so it waits on the computer that
+ * owns it. One whose Inbox is too old to have it answers 404: the box says so before anything is scheduled.
+ */
+import { useEffect, useSyncExternalStore } from 'react';
+import type { InboxLaterRow } from '@plannotator/core/inbox-later';
+import { get, post } from '../api';
+import { InboxApiError } from '../apiError';
+import { inboxUrl, linkedMachineFacts, machineOf } from '../inboxUrl';
+
+export type LaterArm = { at: string } | { blocked: string };
+
+const listeners = new Set<() => void>();
+const armed = new Map<string, LaterArm>();
+/** Waiting messages: this Inbox's under '', a linked thread's under its id. */
+const rows = new Map<string, InboxLaterRow[]>();
+/** The keys of Sends that became scheduled ones: their "Sending…" bubble is not drawn (sendDraw.ts). */
+const scheduledKeys = new Set<string>();
+let version = 0;
+const changed = () => {
+  version += 1;
+  for (const listener of listeners) listener();
+};
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+};
+
+const urlFor = (threadId: string | null, rest = '', query?: string) => inboxUrl(`/later${rest}`, query, threadId ? machineOf(threadId) : null);
+
+/** Read again: this Inbox's list, and each linked thread a window shows. */
+export async function laterRefresh(threadId?: string | null): Promise<void> {
+  const far = threadId && machineOf(threadId) ? threadId : null;
+  try {
+    const { later } = await get<{ later: InboxLaterRow[] }>(far ? urlFor(far, '', `thread=${encodeURIComponent(far)}`) : urlFor(null));
+    rows.set(far ?? '', later);
+  } catch {
+    if (far) rows.set(far, []);
+  }
+  changed();
+}
+
+/** An `event: later` frame (eventFrames.ts): this Inbox's list changed. */
+export function onLaterFrame(): void {
+  void laterRefresh(null);
+  for (const key of rows.keys()) if (key) void laterRefresh(key);
+}
+
+function useLaterVersion(): number {
+  return useSyncExternalStore(subscribe, () => version);
+}
+
+/** The waiting, late and failed messages of one thread (`null`: the New messages, which have no thread yet). */
+export function useLaterRows(threadId: string | null): InboxLaterRow[] {
+  useLaterVersion();
+  const far = threadId && machineOf(threadId) ? threadId : null;
+  useEffect(() => {
+    void laterRefresh(far);
+    // The clock on that computer sends without telling this window: read again now and then while it is shown.
+    const timer = setInterval(() => void laterRefresh(far), 20_000);
+    return () => clearInterval(timer);
+  }, [far]);
+  const list = rows.get(far ?? '') ?? [];
+  const mine = threadId ? list.filter((row) => row.thread_id === threadId && !(row.state === 'sent' && !row.sent?.late)) : list.filter((row) => row.kind === 'new' && row.state !== 'sent');
+  return mine.sort((a, b) => a.send_at.localeCompare(b.send_at));
+}
+
+/** The time picked in a box, or why it cannot be picked there. */
+export function useLaterArmed(box: string): LaterArm | null {
+  useLaterVersion();
+  return armed.get(box) ?? null;
+}
+export const laterArmedAt = (box: string): string | null => {
+  const arm = armed.get(box);
+  return arm && 'at' in arm ? arm.at : null;
+};
+export function laterDisarm(box: string): void {
+  if (armed.delete(box)) changed();
+}
+
+/** A time picked: on another computer's thread, first whether that Inbox can keep it ("Update Laptop to send later there"). */
+export async function laterArm(box: string, at: string): Promise<void> {
+  const machine = box === 'compose' ? null : machineOf(box);
+  if (machine) {
+    try {
+      await get(urlFor(box, '', `thread=${encodeURIComponent(box)}`));
+    } catch (cause) {
+      if (cause instanceof InboxApiError && cause.status === 404) {
+        armed.set(box, { blocked: `Update ${linkedMachineFacts(machine)?.name ?? 'that computer'} to send later there` });
+        return changed();
+      }
+    }
+  }
+  armed.set(box, { at });
+  changed();
+}
+
+export const isScheduledKey = (key: string) => scheduledKeys.has(key);
+
+/** A Send pressed with a time picked: kept on the thread's computer instead of sent. Answers as a reply that went. */
+export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?: string; threadId?: string; machine?: string | null }, request: Record<string, unknown>, sendAt: string): Promise<InboxLaterRow> {
+  if (typeof request.idempotency_key === 'string') scheduledKeys.add(request.idempotency_key);
+  const machine = target.machine ?? (target.threadId ? machineOf(target.threadId) : target.messageId ? machineOf(target.messageId) : null);
+  const { later } = await post<{ later: InboxLaterRow }>(inboxUrl('/later', undefined, machine), { kind, ...(target.messageId ? { message_id: target.messageId } : {}), request, send_at: sendAt });
+  laterDisarm(kind === 'new' ? 'compose' : (target.threadId ?? later.thread_id ?? ''));
+  await laterRefresh(target.threadId && machineOf(target.threadId) ? target.threadId : null);
+  return later;
+}
+
+export type LaterOp = 'send_now' | 'retry' | 'ok' | 'cancel';
+
+/** Send now, Try again, OK, Cancel (its words and files back in the box), or Edit: Cancel, and the time back on Send. */
+export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promise<void> {
+  const threadId = row.thread_id ?? null;
+  const body = op === 'edit' || op === 'cancel' ? { op: 'cancel', put_back: true } : { op };
+  await post(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
+  if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
+  await laterRefresh(threadId && machineOf(threadId) ? threadId : null);
+}

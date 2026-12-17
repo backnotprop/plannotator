@@ -105,9 +105,9 @@ export function inboxLaterWhen(sendAt: string, now: Date = new Date()): string {
 
 /** Its one line's words: waiting, sending, late, or couldn't be sent. */
 export function inboxLaterLine(row: Pick<InboxLater, "state" | "send_at" | "sent" | "failed" | "needs_ok">, now: Date = new Date()): string {
-  if (row.state === "failed") return `Couldn't be sent: ${row.failed?.reason ?? "it was refused."}`;
-  if (row.state === "sent") return row.sent?.late ? `Sent late: it was due ${inboxSnoozeWhen(row.send_at, now)}.` : "Sent.";
+  if (row.state === "failed") return `Couldn't be sent. ${row.failed?.reason ?? "It was refused."}`;
+  if (row.state === "sent") return row.sent?.late ? "Sent late, your Mac was asleep" : "Sent";
   if (row.state === "sending") return "Sending…";
-  if (row.needs_ok) return `Waits for your OK, then sends ${inboxLaterWhen(row.send_at, now)}`;
+  if (row.needs_ok) return `An agent scheduled this. Sends ${inboxLaterWhen(row.send_at, now)} once you OK it`;
   return `Sends ${inboxLaterWhen(row.send_at, now)}`;
 }

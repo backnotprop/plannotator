@@ -15,6 +15,9 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
+import type { SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
+import { laterArm } from '../data/later';
+import { LaterTimes, useLaterBox } from './SendLater';
 
 /** A phone's picker offers the photo library and Files (compose/ComposeFiles.tsx, the paperclip's). */
 const PHONE_ACCEPT = 'image/*,*/*';
@@ -39,6 +42,9 @@ export function ReplyPlusMenu({
   inputData?: string;
 }) {
   const [open, setOpen] = useState(false);
+  // Send later (SendLater.tsx): its row swaps the menu in place for the times, as Snooze's does in ⋯.
+  const laterBox = useLaterBox();
+  const [later, setLater] = useState<SnoozeView | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
   // Skills puts the caret back in the field. Returning focus to Add would hide its picker.
@@ -53,6 +59,7 @@ export function ReplyPlusMenu({
     <>
       <Menu.Root open={open} onOpenChange={(next) => {
         if (next) skillField.current = null;
+        if (next) setLater(null);
         setOpen(next);
       }} modal={false}>
         <Tip content="Add" when={() => !open}>
@@ -63,6 +70,10 @@ export function ReplyPlusMenu({
         <Menu.Portal container={portal ?? undefined}>
           <Menu.Positioner className="ib-pm-pos ib-rplus-pos" side="top" align="start" sideOffset={6} data-rplus-phone={phone ? '' : undefined}>
             <Menu.Popup className="ib-pm ib-rplus-pm" aria-label="Add to the reply" data-reply-plus-menu="" finalFocus={onSkills ? () => skillField.current ?? true : undefined}>
+              {later && laterBox ? (
+                <LaterTimes view={later} onView={setLater} onBack={() => setLater(null)} onPick={(at) => void laterArm(laterBox, at)} onClose={() => setOpen(false)} />
+              ) : (
+              <>
               <Menu.Item className="ib-pmi" label="Attach a file" onClick={() => input.current?.click()} data-reply-plus-item="attach">
                 <Icon name="clip" size={15} />
                 Attach a file
@@ -81,6 +92,14 @@ export function ReplyPlusMenu({
                   <Icon name="diagram" size={15} />
                   Canvas
                 </Menu.Item>
+              )}
+              {laterBox && (
+                <Menu.Item className="ib-pmi" label="Send later" closeOnClick={false} onClick={() => setLater('times')} data-reply-plus-item="later">
+                  <Icon name="clock" size={15} />
+                  Send later
+                </Menu.Item>
+              )}
+              </>
               )}
             </Menu.Popup>
           </Menu.Positioner>
