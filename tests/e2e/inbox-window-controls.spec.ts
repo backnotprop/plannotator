@@ -202,14 +202,14 @@ test('unset: nothing moves and nothing drags', async () => {
   await page.locator('[data-tour-exit="exit"]').click();
   await page.locator('[data-tour-bar]').waitFor({ state: 'detached' });
   await openRoute(page, world, '#drafts');
-  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 60 px, as `.ib-lhead` below.
+  // Drafts has the Inbox list's head: at the window's top (the panes run full height), 46 px, as `.ib-lhead` below.
   expect((await boxOf(page, '.ib-dh')).top).toBe(0);
-  expect((await boxOf(page, '.ib-dh')).height).toBe(60);
+  expect((await boxOf(page, '.ib-dh')).height).toBe(46);
   await openRoute(page, world, '#whats-new=');
-  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(60);
+  expect((await boxOf(page, '.ib-wn-bar')).height).toBe(46);
   await openRoute(page, world, '');
   expect(await top(page, '.ib-brand')).toBe(14);
-  expect((await boxOf(page, '.ib-lhead')).height).toBe(60);
+  expect((await boxOf(page, '.ib-lhead')).height).toBe(46);
   await nothingDrags(page);
 
   // The Inbox list's toggle box starts at 13, so its ink sits on the band labels' edge at 22.

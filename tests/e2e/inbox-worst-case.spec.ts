@@ -256,10 +256,10 @@ test('the names: real folder names, a parent folder for two "api", days and year
       await expect(page.locator('[data-pn-tooltip]').getByText(items[cutIndex]!.text!, { exact: true })).toBeVisible();
       await page.mouse.move(1, 1);
     }
-    // A long project name and its folder stay in the 60 px header (row 25).
+    // A long project name and its folder stay in the 46 px header (row 25).
     await page.goto(`${world.url}/#project=${world.ids.long}&thread=${world.seed.threads.multiDay}`);
     await page.waitForSelector('section.ib-pane');
-    expect((await page.locator('.ib-lhead').boundingBox())!.height).toBe(60);
+    expect((await page.locator('.ib-lhead').boundingBox())!.height).toBe(46);
     // Yesterday's message says its day (row 10).
     await expect(page.locator('section.ib-pane :is(.ib-tm, .ib-fl-tm)').first()).toContainText(/[A-Z][a-z]{2} \d{1,2}, \d{1,2}:\d{2} [AP]M/);
   } finally {
