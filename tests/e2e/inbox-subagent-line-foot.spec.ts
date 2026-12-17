@@ -43,7 +43,7 @@ test('a subagent’s work shows in the checklist beside Reply, or in its place, 
   for (const dir of [join(root, 'home'), dataDir]) mkdirSync(dir, { recursive: true });
   const home = realpathSync(join(root, 'home'));
   markTourDecided(dataDir);
-  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ experimental: { subagents: true }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const env = {
     PATH: '/usr/bin:/bin', HOME: home, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_TEST_SANDBOX: '1', PLANNOTATOR_INBOX_CONNECT: '0',
     PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
