@@ -1,0 +1,2 @@
+{ "name": "canvas-decide-job", "private": true, "type": "module",
+  "dependencies": { "playwright": "1.66.0", "@fontsource-variable/inter": "^5.1.0", "ffmpeg-static": "^5.2.0" } }
