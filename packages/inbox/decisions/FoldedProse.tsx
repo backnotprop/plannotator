@@ -15,6 +15,9 @@ const FOLD_PX = 300;
 const FOLD_PX_TALL = 640;
 const FOLD_PX_BESIDE_CONTEXT = 140;
 
+/** The Decide page, short of room, folds its words to a few lines before any picture gets smaller than it reads. */
+export const DecideTight = createContext(false);
+
 /** Opens the whole explanation, a tall diagram's included. */
 const OpenProse = createContext<() => void>(() => {});
 
@@ -70,7 +73,8 @@ export function FoldedProse({ cardHasContext, children }: { cardHasContext: bool
   const inner = useRef<HTMLDivElement>(null);
   // A diagram needs its canvas's height to draw at all; a clipped one is an empty box.
   const [drawing, setDrawing] = useState(false);
-  const fold = drawing ? Math.max(tall, CANVAS_PX + 90) : cardHasContext ? FOLD_PX_BESIDE_CONTEXT : tall;
+  const tight = useContext(DecideTight);
+  const fold = drawing ? Math.max(tall, CANVAS_PX + 90) : tight ? 72 : cardHasContext ? FOLD_PX_BESIDE_CONTEXT : tall;
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
   useLayoutEffect(() => {

@@ -5,6 +5,7 @@
  * going ahead with. The thread in place of the card is the Inbox's own thread (App.tsx, `decide=thread`).
  */
 import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
+import { DecideTight } from './FoldedProse';
 import { QuestionLooksLead } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { useQuery } from '@tanstack/react-query';
 import { Menu } from '@base-ui/react/menu';
@@ -42,7 +43,8 @@ const noLooks: InboxLookItem[] = [];
  * at half the card's height and shrink in steps until nothing overflows (the pictures' caps read `--decide-pic`).
  * Long words already fold ("Show all"). Only a card with nothing left to give (tiny window) scrolls.
  */
-function useFit(box: RefObject<HTMLElement | null>, key: string) {
+const READABLE = 150;
+function useFit(box: RefObject<HTMLElement | null>, key: string, tight: boolean, setTight: (v: boolean) => void) {
   useLayoutEffect(() => {
     const root = box.current;
     if (!root) return;
@@ -59,10 +61,13 @@ function useFit(box: RefObject<HTMLElement | null>, key: string) {
       const over = () => Math.max(main.scrollHeight - main.clientHeight, card ? card.scrollHeight - card.clientHeight : 0);
       let pic = Math.round(Math.min((card?.clientHeight ?? main.clientHeight) * 0.55, 560));
       set(pic);
-      while (over() > 1 && pic > 48) {
+      // Pictures shrink to the size they still read at; then the words fold to a few lines; only then pictures go on shrinking.
+      const floor = tight ? 48 : READABLE;
+      while (over() > 1 && pic > floor) {
         pic = Math.round(pic * 0.88);
         set(pic);
       }
+      if (over() > 1 && !tight) setTight(true);
     };
     const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
     fit();
@@ -72,7 +77,7 @@ function useFit(box: RefObject<HTMLElement | null>, key: string) {
     change.observe(root, { childList: true, subtree: true });
     root.addEventListener('load', later, true);
     return () => { cancelAnimationFrame(frame); size.disconnect(); change.disconnect(); root.removeEventListener('load', later, true); };
-  }, [box, key]);
+  }, [box, key, tight, setTight]);
 }
 const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
 /** A title as plain words: the markup an agent wrote around them does not show in a list row. */
@@ -149,7 +154,10 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
   if (at >= 0) lastWhere.current = where;
 
   const swipe = useRef<HTMLDivElement>(null);
-  useFit(swipe, line?.id ?? item?.id ?? 'card');
+  const [tight, setTight] = useState(false);
+  const cardKey = line?.id ?? item?.id ?? current?.id ?? 'card';
+  useLayoutEffect(() => setTight(false), [cardKey]);
+  useFit(swipe, cardKey, tight, setTight);
 
   useShortcutScope({
     scope: inboxDecidePageShortcuts,
@@ -159,7 +167,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
     },
   });
 
-  return <QuestionLooksLead.Provider value><section className="ib-review-window ib-decide" aria-label="Decide">
+  return <DecideTight.Provider value={tight}><QuestionLooksLead.Provider value><section className="ib-review-window ib-decide" aria-label="Decide">
     <div className="ib-decide-top">
       {where && <Menu.Root onOpenChange={(o) => { if (o) setTimeout(() => document.querySelector('.ib-decide-list [data-here]')?.scrollIntoView({ block: 'center' }), 30); }}>
         <Menu.Trigger className="ib-decide-act ib-decide-where">{where}<Icon name="chevD" size={13} /></Menu.Trigger>
@@ -198,7 +206,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
             else toThread(id, q?.messageId, shownId());
           }} onClose={leave} />}
     </div>
-  </section></QuestionLooksLead.Provider>;
+  </section></QuestionLooksLead.Provider></DecideTight.Provider>;
 }
 
 /** The control a Decide key would act on, when the key is the page's: not typed into a field, held down, or over a menu. */
