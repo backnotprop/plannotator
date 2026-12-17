@@ -212,3 +212,56 @@ describe("the list a linked computer tags from (taggable-agents)", () => {
     expect(withWake.liveHere().map((row) => row.session)).toContain(CLOUD);
   });
 });
+
+describe("review: a far wake's queued copy in Codex", () => {
+  function queuingLaptop() {
+    const w = laptop();
+    return w;
+  }
+  test("taken back on the thread's computer after it was queued: nothing is taken out of Codex's queue (no proof the thread has it)", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-unqueue-")));
+    roots.push(root);
+    const dataDir = join(root, "data");
+    mkdirSync(join(root, "bin"), { recursive: true });
+    const cli = join(root, "bin", "codex");
+    writeFileSync(cli, "#!/bin/sh\necho \"$@\" >> \"$(dirname \"$0\")/calls\"\ncat > /dev/null\n", { mode: 0o755 });
+    const runs: string[][] = [];
+    const environment: AgentEnvironment = {
+      platform: "linux",
+      homeDir: root,
+      env: { PLANNOTATOR_TEST_SANDBOX: "1", CODEX_HOME: join(root, "codex"), PATH: process.env.PATH ?? "" },
+      which: (command) => (command === "codex" ? cli : null),
+      run: async (argv): Promise<AgentRunResult> => {
+        runs.push([...argv]);
+        const out = argv[1] === "--version" ? "codex-cli 0.178.0\n" : argv[1] === "queue" ? `Queued message 019b0000-0000-7000-8000-00000000000${runs.length} for thread ${THREAD}.\n` : "";
+        return { exitCode: 0, timedOut: false, stdout: out, stderr: "" };
+      },
+    };
+    const store = InboxStore.open(dataDir);
+    const farWakes = createInboxFarWakes({ dataDir });
+    const told: { wake: FarWake; session: string }[] = [];
+    const far = farWakeStore(store, farWakes, (wake, session) => told.push({ wake, session }));
+    const logs: string[] = [];
+    let clock = Date.parse("2026-11-24T09:00:00.000Z");
+    const codex = createInboxCodexWake({ store: far.store, environment, commandOf: (item, session) => far.commandOf(item, session)!, extraClis: [], now: () => clock, log: (line) => logs.push(line) });
+    stops.push(() => codex.stop());
+    farWakes.receive(STUDIO, { reply_id: MSG(2), thread_id: MSG(1), session: THREAD, host: "codex", command: { type: "reply", id: MSG(2), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: "Look at the retry order.", url: "http://studio/", tagged: { owner: "Claude Code" } } }, () => "");
+    await until(() => runs.filter((a) => a[1] === "queue").length === 1);
+    await codex.sweep();
+    // Taken back there: the claim here is done with, and Codex's copy is not touched (the thread never had it).
+    farWakes.receive(STUDIO, { reply_id: MSG(2), thread_id: MSG(1), session: THREAD, host: "codex", withdrawn: true }, () => "");
+    await codex.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(logs.filter((l) => l.includes("queued copy"))).toEqual([]);
+    // Delivered by its own turn: nothing taken out either.
+    farWakes.receive(STUDIO, { reply_id: MSG(3), thread_id: MSG(1), session: THREAD, host: "codex", command: { type: "reply", id: MSG(3), thread_id: MSG(1), reply_to: MSG(1), subject: "Retry queue", body: "Second.", url: "http://studio/", tagged: { owner: "Claude Code" } } }, () => "");
+    await until(() => runs.filter((a) => a[1] === "queue").length === 2);
+    clock += 1_000;
+    codex.noteToolCall(THREAD, clock);
+    await codex.sweep();
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(told.map((t) => t.wake.reply_id)).toEqual([MSG(3)]);
+    expect(logs.filter((l) => l.includes("queued copy"))).toEqual([]);
+    void queuingLaptop;
+  });
+});

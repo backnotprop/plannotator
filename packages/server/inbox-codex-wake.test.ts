@@ -1022,3 +1022,42 @@ describe("ghost messages queued for a Codex thread", () => {
     expect(existsSync(w.claimPath)).toBe(true);
   }, 30_000);
 });
+
+describe("review: the queued copy is taken out only when the thread had the whole item", () => {
+  test("a reply the read showed only as one clipped line keeps its queued copy", async () => {
+    const w = await world();
+    const sent = await codexSends(w.client, w.project, "Which region?");
+    const running = Date.now() - 60_000;
+    const long = `Start here. ${"more detail ".repeat(120)}TAIL-ONLY-IN-FULL`;
+    await reply(w.server, sent.message_id, { idempotency_key: "k1", words: long });
+    await w.server.codexWake.sweep();
+    await reply(w.server, sent.message_id, { idempotency_key: "k2", words: "And one more thing." });
+    await w.server.codexWake.sweep();
+    expect(queues(w.fake)).toHaveLength(2);
+    // The running turn reads the newest message only: the long reply is one clipped line.
+    const read = await w.client.callTool({ name: "read_thread", arguments: { agent_session: THREAD, thread_id: sent.thread_id, limit: 1 }, _meta: codexMeta(THREAD, running) });
+    const text = (read.content as { text: string }[]).map((c) => c.text).join("\n");
+    expect(text).toContain("And one more thing.");
+    expect(text).not.toContain("TAIL-ONLY-IN-FULL");
+    await w.server.codexWake.sweep();
+    await settle(() => unqueues(w.fake).length > 1);
+    await Bun.sleep(300);
+    // Only the reply shown whole may be taken out; the clipped one must still reach the thread as its queued turn.
+    expect(unqueues(w.fake)).toHaveLength(1);
+  });
+
+  test("a claim queued without an id (made before the change, or a Codex that words its answer otherwise) still reads queued after a restart", async () => {
+    const w = await world();
+    const sent = await codexSends(w.client, w.project, "Which region?");
+    const response = await reply(w.server, sent.message_id, { idempotency_key: "k1", words: "us-east." });
+    const replyId = ((await response.json()) as { reply: { id: string } }).reply.id;
+    await w.server.codexWake.sweep();
+    expect(queues(w.fake)).toHaveLength(1);
+    expect(w.server.codexWake.uncertain(THREAD, replyId)).toBe(false);
+    writeFileSync(join(w.dataDir, "inbox", "codex-queue", `${replyId}.${THREAD}`, "queued.json"), `${JSON.stringify({ at: Date.now() })}\n`);
+    w.server.stop();
+    const again = await w.start();
+    await again.codexWake.sweep();
+    expect(again.codexWake.uncertain(THREAD, replyId)).toBe(false);
+  });
+});
