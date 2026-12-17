@@ -59,8 +59,8 @@ function useFit(box: RefObject<HTMLElement | null>, key: string) {
       const over = () => Math.max(main.scrollHeight - main.clientHeight, card ? card.scrollHeight - card.clientHeight : 0);
       let pic = Math.round(Math.min((card?.clientHeight ?? main.clientHeight) * 0.55, 560));
       set(pic);
-      while (over() > 1 && pic > 72) {
-        pic = Math.round(pic * 0.9);
+      while (over() > 1 && pic > 48) {
+        pic = Math.round(pic * 0.88);
         set(pic);
       }
     };

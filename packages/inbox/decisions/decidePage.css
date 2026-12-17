@@ -68,3 +68,5 @@
 .ib-decide-where { white-space: nowrap; }
 /* A phone's top row has room for the icons; their words wait for a wider window. */
 @media (max-width: 560px) { .pn-inbox .ib-decide-word .ib-decide-wordtext { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); } }
+/* Any other picture in the card (a place's, a pair's) gives way last. */
+.pn-inbox .ib-decide .question-block img:not([data-question-tile-picture] > img, [data-question-look-preview] > img) { max-height: var(--decide-pic, 360px); max-width: 100%; object-fit: contain; }
