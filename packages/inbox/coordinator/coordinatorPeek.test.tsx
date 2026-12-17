@@ -359,6 +359,15 @@ test.skipIf(!hasDom)('a worker without steps or questions still opens in place a
   expect(opened).toEqual([QUIET.id]);
 });
 
+test.skipIf(!hasDom)('the row\'s arrow opens the thread without opening the row\'s details', async () => {
+  const { CoordinatorList } = await import('./CoordinatorList');
+  const opened: string[] = [];
+  await render(<CoordinatorList coordinator={{ ...coordinator(), activity: [] }} lines={linesOf([QUIET])} onOpen={(t) => opened.push(t)} />);
+  await act(async () => li(QUIET.id).querySelector<HTMLButtonElement>('button[title="Open thread"]')!.click());
+  expect(opened).toEqual([QUIET.id]);
+  expect(peek(QUIET.id)).toBeNull();
+});
+
 test.skipIf(!hasDom)('finishing the last step keeps focus on the same row and leaves its actions available', async () => {
   const { CoordinatorList } = await import('./CoordinatorList');
   watch();

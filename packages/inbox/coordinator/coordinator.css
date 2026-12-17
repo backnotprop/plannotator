@@ -106,6 +106,28 @@
 /* Under the mouse: a background step. Pointed at by the coordinator (coordinatorFocus.ts): the list's fading fill. */
 :is(.ib-co-row, .ib-co-tline, .ib-co-since-l):hover { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 :is(.ib-co-row, .ib-co-tline, .ib-co-since-l):focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+/* A row's quick links (RowGo.tsx), on hover and keyboard focus only. A sibling of the row (a button cannot hold a
+   button). Never on a touch screen or the phone. A row with a `.ib-co-goslot` has them right after its words, over
+   that always-empty room, so nothing moves; one without has them at its end, over the step count. */
+.ib-co-gos { position: absolute; top: 5px; right: 4px; display: flex; gap: 2px; opacity: 0; pointer-events: none; }
+.ib-co-go {
+  display: flex; align-items: center; justify-content: center; gap: 2px; min-width: 24px; height: 22px; padding: 0 4px;
+  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-12, 12px);
+  cursor: pointer;
+}
+.ib-co-go:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-go:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+:is(.ib-co-row:hover, .ib-co-row:focus-visible) + .ib-co-gos, .ib-co-gos:is(:hover, :focus-within) { opacity: 1; pointer-events: auto; }
+.ib-co-row:not(:has(.ib-co-goslot)):is(:hover, :focus-visible):has(+ .ib-co-gos) .ib-co-steps,
+.ib-co-row:not(:has(.ib-co-goslot)):has(+ .ib-co-gos:is(:hover, :focus-within)) .ib-co-steps { visibility: hidden; }
+.ib-co-goslot { flex: none; width: 24px; height: 22px; anchor-name: --co-go; }
+/* Every row's slot has one name: a link's anchor is the one inside its own `<li>`, its containing block. */
+@supports (anchor-name: --co-go) {
+  .ib-co-row:has(.ib-co-goslot) + .ib-co-gos { position-anchor: --co-go; top: anchor(top); left: anchor(left); right: auto; }
+}
+/* The row keeps its hover fill while the pointer is on a link. */
+.ib-co-li:not([data-co-open]) > .ib-co-row:has(+ .ib-co-gos:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
+@media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-gos, .ib-co-goslot { display: none; } }
 @media (prefers-reduced-motion: no-preference) {
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="a"] { animation: ib-rws-flash-a 1.6s ease-out; }
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="b"] { animation: ib-rws-flash-b 1.6s ease-out; }
@@ -502,7 +524,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-row, .ib-co-question { min-height: 44px; }
   /* The plain words too, so the row holds still when they become a button. */
-  .ib-co-row[data-co-group="needs_you"] + .ib-co-peek .ib-co-reason { display: grid; align-content: center; min-height: 44px; }
+  .ib-co-row[data-co-group="needs_you"] ~ .ib-co-peek .ib-co-reason { display: grid; align-content: center; min-height: 44px; }
 }
 .ib-co-peek .ib-co-pk-steps { list-style: none; margin: 0; padding: 0; padding-inline-start: var(--co-open-pad); }
 .ib-co-pk { display: flex; align-items: center; gap: 6px; height: 20px; min-width: 0; line-height: 20px; }
