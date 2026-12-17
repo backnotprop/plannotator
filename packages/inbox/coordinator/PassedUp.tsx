@@ -26,7 +26,7 @@ import { DecisionPrototype, useSittingThread } from '../decisions/sittingThread'
 import { UPLOADING_LINE } from '../sendFailure';
 import { usePassedUpComments } from './usePassedUpComments';
 import { PermissionCard } from '../components/PermissionCard';
-import { usePassedUpAnswersHere } from './passedUpAnswers';
+import { NOT_SENT, usePassedUpAnswersHere } from './passedUpAnswers';
 import { WorkerLinks } from './workerLinks';
 import { answerWords } from '../decisions/model';
 import { MessageView } from '../parts/MessageView';
@@ -216,7 +216,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   acts.current = passedUpActs(wire);
   const name = agentName(message.author);
   const data = passedUpBodyData({ thread, message, answerOf: (x) => (message.questions ?? []).some((one) => one.key === x.key) ? answerOf(x) : x.answer, readOnly: sending || away, name, comments: sending || away ? null : comments.body, acts, only: alone ? q.key : undefined });
-  const said = sendState === 'uploading' ? UPLOADING_LINE : sendState === 'failed' ? 'Couldn’t send. Try again.' : null;
+  const said = sendState === 'uploading' ? UPLOADING_LINE : sendState === 'failed' ? NOT_SENT : null;
   // The thread's foot (components/Thread.tsx): its buttons, its open questions, its draft's line, here for this message.
   const picks = (message.questions ?? []).filter((x) => answerOf(x) && !answerOf(x)!.skipped).length;
   const skipped = (message.questions ?? []).filter((x) => answerOf(x)?.skipped).length;

@@ -5,7 +5,7 @@
  * Laptop too. Agents speak through the Inbox's own routes. Nothing else is faked but the `claude` one thread launches.
  *
  *  1. Count: only what the coordinator brought up counts, the same on every device and after a reload.
- *  2. Answer and clear: picks outlive a reload and show on the other devices; the chat's one Send delivers each to the
+ *  2. Answer and clear: picks outlive a reload and show on the other devices; a card's Send, or the chat's, delivers each to the
  *     agent that asked; every count clears everywhere with no reload. Answered on Laptop, then from Studio.
  *  3. Answered in the agent's own thread, or by the coordinator: the same clears.
  *  4. An agent's permission prompt: counted and a card in the chat at once, answered there.
@@ -306,7 +306,8 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
 }
 
 for (const from of ['laptop', 'studio', 'phone'] as const) {
-  test(`one answer has one Send, and words to the coordinator never go with it, on ${from}`, async () => {
+  // The person, 2026-12-16: "if I had answered some of the proxied questions down below, when I hit send, they get sent as well."
+  test(`a card's Send takes its answer alone; the chat's Send takes the words and every card's pick, each to its agent, on ${from}`, async () => {
     const r = await round(['The catalog', 'The digest']);
     const [a, b] = r.asked as [Asked, Asked];
     const w = await fresh();
@@ -339,13 +340,29 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       expect(told[0]).toContain('Yes, ship it');
       expect(told[0]).not.toContain('release notes');
 
-      await send.click();
+      // Enter in the box (a phone's Send: Enter is a new line there): the words to the coordinator, and b's pick to
+      // its own agent, one reply each.
+      const go = () => (from === 'phone' ? send.tap() : field.press('Enter'));
+      await go();
       await expect.poll(async () => (await repliesOf(r.chat)).length, { timeout: 15_000 }).toBe(before + 1);
-      expect((await repliesOf(r.chat)).at(-1)).toContain('Please publish the release notes.');
-      expect((await questionOf(b)).state).toBe('picked');
-      expect(await repliesOf(b.thread)).toEqual([]);
-      await expect(card(page, b).locator('[data-co-passed-up-send]')).toBeEnabled();
-      await expect(picked(page, b, 'No, next week')).toBeChecked();
+      const words = (await repliesOf(r.chat)).at(-1)!;
+      expect(words).toContain('Please publish the release notes.');
+      expect(words).not.toContain('No, next week');
+      await expect.poll(async () => (await questionOf(b)).state, { timeout: 15_000 }).toBe('sent');
+      const toB = await repliesOf(b.thread);
+      expect(toB).toHaveLength(1);
+      expect(toB[0]).toContain('No, next week');
+      expect(toB[0]).not.toContain('release notes');
+      expect(await repliesOf(a.thread)).toHaveLength(1);
+      await expect(card(page, b)).toHaveAttribute('data-co-passed-up-state', 'folded', { timeout: 15_000 });
+      await page.waitForTimeout(800);
+      await page.screenshot({ path: join(shots, `chat-send-${from}.png`) });
+      // Nothing picked: the chat's Send is the words alone.
+      await field.fill('Thanks.');
+      await send.click();
+      await expect.poll(async () => (await repliesOf(r.chat)).length, { timeout: 15_000 }).toBe(before + 2);
+      expect(await repliesOf(b.thread)).toHaveLength(1);
+      expect(errors).toEqual([]);
     } finally {
       await w.close();
     }

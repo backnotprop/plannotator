@@ -3,7 +3,7 @@
  * one record: a pick is saved there as it is made (the thread's own save machinery, decisions/saves.ts), and read back
  * from there (`now.picked`, packages/server/inbox-coordinator-brought.ts). A pick is held here only while its save is on
  * its way, and after it until the record read back is at least that new. Each answer goes with its card's own Send,
- * never with what the person writes to the coordinator.
+ * and with the chat's own (`sendPicked`): the person, 2026-12-16, "when I hit send, they get sent as well".
  */
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { inboxSkipUntold } from '@plannotator/core/inbox-questions';
@@ -55,8 +55,11 @@ export interface PassedUpAnswers {
    * A card with comments and no answer sends those alone.
    */
   send: (q: InboxQuestion) => Promise<PassedUpSent>;
+  /** The chat's own Send: every card holding an answer sends it as its Send would, one reply each; one that did not go says so. */
+  sendPicked: () => Promise<void>;
 }
 
+export const NOT_SENT = 'Couldn’t send. Try again.';
 const Context = createContext<PassedUpAnswers | null>(null);
 export const PassedUpAnswersProvider = Context.Provider;
 /** How many wait on the person, as this window has them; outside the chat, as the record says. */
@@ -272,8 +275,16 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
     if (mine && mine.revision > held.revision) return mine.answer;
     return held.state === 'picked' || inboxSkipUntold(held) ? held.answer : null;
   };
-  const act = useRef({ send, answerOf });
-  act.current = { send, answerOf };
+  const sendPicked = async () => {
+    for (const item of live.current.items) {
+      const at = item.id.lastIndexOf('/');
+      const card = item.kind === 'question' ? heldThread(client, item.thread_id)?.thread.messages.find((m) => m.id === item.id.slice(0, at))?.questions?.find((q) => q.key === item.id.slice(at + 1)) : undefined;
+      if (!card || !answered(item, card)) continue;
+      note(item.id, (await send(card).catch(() => ({ left: true }))).left ? NOT_SENT : null);
+    }
+  };
+  const act = useRef({ send, answerOf, sendPicked });
+  act.current = { send, answerOf, sendPicked };
 
   return useMemo(
     () => ({
@@ -312,6 +323,7 @@ export function usePassedUpAnswers(items: readonly PassedUpItem[]): PassedUpAnsw
         return !(mine && mine.revision > (item.now?.revision ?? 0) && mine.closed);
       },
       send: (q) => act.current.send(q),
+      sendPicked: () => act.current.sendPicked(),
     }),
     [items, pending, saved, sending, heldSends, notes, outbox, skippedHere], // eslint-disable-line react-hooks/exhaustive-deps
   );
