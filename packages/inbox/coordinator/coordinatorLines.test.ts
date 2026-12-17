@@ -130,7 +130,7 @@ test('running places count distinct agents across threads, with one boat for a t
     session_ended: id === 'gone',
   }));
   const managed = rows.map(({ thread_id }) => ({ ...coordinator.managed[0]!, thread_id, done_at: thread_id === 'finished' ? at(6) : undefined }));
-  const lines = coordinatorLinesOf({ managed, says_now: undefined }, {
+  const lines = coordinatorLinesOf({ managed }, {
     sections: [{ id: 'quiet', threads: rows }] as InboxListSection[], machines, labels: {},
     groups: [{ machine: 'studio', agents: agents.filter((a) => a.id !== 'linked') }, { machine: 'mini', agents: agents.filter((a) => a.id === 'linked') }] as unknown as InboxAgentsGroup[],
   }, NOW);
@@ -150,7 +150,7 @@ test('a linked computer can go offline without taking its cloud workers offline'
   }));
   const threads = agents.map(({ session }) => row(session, { machine: 'mini', addressee: { host: 'codex', session } }));
   const managed = threads.map(({ thread_id }) => ({ ...coordinator.managed[0]!, thread_id }));
-  const lines = coordinatorLinesOf({ managed, says_now: undefined }, {
+  const lines = coordinatorLinesOf({ managed }, {
     sections: [{ id: 'quiet', threads }] as InboxListSection[], machines, labels: {},
     groups: [{ machine: 'mini', agents }] as unknown as InboxAgentsGroup[],
   }, NOW);
@@ -163,6 +163,18 @@ test('an agent on a computer whose name is not known counts under Another comput
   const away = row('msg_a', { author: { kind: 'agent', host: 'codex', session: 'ses_1', name: 'Codex', machine: 'gone' }, addressee: null, machine: 'studio' });
   const lines = coordinatorLinesOf(coordinator, { sections: [{ id: 'quiet', threads: [away] }] as unknown as InboxListSection[], groups: [{ machine: 'studio', agents: [agent] }] as unknown as InboxAgentsGroup[], machines, labels: {} }, NOW);
   expect(machinePlaces(lines).map((p) => p.name)).toEqual(['Another computer']);
+});
+
+test('a worker question belongs to Needs you before it is passed up, and leaves when answered', () => {
+  const c: InboxCoordinator = { ...coordinator, says_now: true, managed: [{ ...coordinator.managed[0]!, done_at: null }] };
+  const group = (open: number) => {
+    const worker = row('msg_a', { run: 'working', questions: { open, prompt: open ? 'Which region?' : null } });
+    const sections = [{ id: 'quiet', threads: [worker] }] as InboxListSection[];
+    const lines = coordinatorLinesOf(c, { sections, groups: null, machines: machinesModel(undefined), labels: {} }, NOW);
+    return panelGroups(lines)[0]!.group;
+  };
+  expect(group(1)).toBe('needs_you');
+  expect(group(0)).toBe('working');
 });
 
 test('merged PRs leave work that needs the person in Needs you and unfinished work outside Done', () => {
@@ -254,7 +266,7 @@ test('a thread marked done stands under Done, unread, a step left waiting, its P
   const merged = { pulls: { count: 1, headline: { key: 'gh:o/r#1', state: 'merged' }, items: [{ key: 'gh:o/r#1', state: 'merged', added_at: at(1), read_at: at(6) }] } };
   for (const machine of ['studio', 'mini']) {
     const groupOf = (over: Record<string, unknown>, done = true) =>
-      panelGroups(coordinatorLinesOf({ ...coordinator, says_now: true, managed: [{ ...coordinator.managed[0]!, done_at: done ? at(6) : undefined }] }, { sections: [{ id: 'new', threads: [row('msg_a', { machine, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
+      panelGroups(coordinatorLinesOf({ ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: done ? at(6) : undefined }] }, { sections: [{ id: 'new', threads: [row('msg_a', { machine, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
     expect(groupOf(left, false)).toEqual(['needs_you']);
     expect(groupOf(left)).toEqual(['done']);
     expect(groupOf({ ...left, ...merged })).toEqual(['done']);
@@ -273,7 +285,7 @@ test('a thread in Quiet stays there with a step left waiting, on a linked comput
   const machines = machinesModel([{ id: 'studio', name: 'Studio', self: true }, { id: 'mini', name: 'Mac mini', self: false, state: 'online' }] as never);
   for (const machine of ['studio', 'mini']) {
     const groupOf = (over: Record<string, unknown>, quiet = true) =>
-      panelGroups(coordinatorLinesOf({ ...coordinator, says_now: true, managed: [{ ...coordinator.managed[0]!, done_at: undefined, ...(quiet ? { quiet_at: at(6) } : {}) }] }, { sections: [{ id: 'quiet', threads: [row('msg_a', { machine, steps_waiting: true, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
+      panelGroups(coordinatorLinesOf({ ...coordinator, managed: [{ ...coordinator.managed[0]!, done_at: undefined, ...(quiet ? { quiet_at: at(6) } : {}) }] }, { sections: [{ id: 'quiet', threads: [row('msg_a', { machine, steps_waiting: true, ...over })] }] as unknown as InboxListSection[], groups: null, machines, labels: {} }, NOW)).map((g) => g.group);
     expect(groupOf({}, false)).toEqual(['needs_you']);
     expect(groupOf({})).toEqual(['quiet']);
     expect(groupOf({ questions: { open: 1, actions: 1, prompt: null } })).toEqual(['needs_you']);

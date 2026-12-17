@@ -4691,6 +4691,10 @@
           "type": "boolean",
           "const": true
         },
+        "skip_rm_prompts": {
+          "type": "boolean",
+          "const": true
+        },
         "own_mode": {
           "type": "boolean",
           "const": true
@@ -4729,6 +4733,10 @@
         },
         "stopped_by_coordinator_at": {
           "type": "string"
+        },
+        "stopped_by_command": {
+          "type": "boolean",
+          "const": true
         },
         "held_reply": {
           "type": "string"
@@ -5688,6 +5696,13 @@
               "type": "null"
             }
           ]
+        },
+        "opened_by": {
+          "type": "string",
+          "enum": [
+            "person"
+          ],
+          "x-open": true
         }
       },
       "required": [
@@ -6055,6 +6070,13 @@
                 "watch"
               ],
               "x-open": true
+            },
+            "why": {
+              "type": "string"
+            },
+            "agent": {
+              "type": "boolean",
+              "const": true
             }
           },
           "required": [

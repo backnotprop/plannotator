@@ -26,6 +26,8 @@ export interface RunDeps {
   out: (text: string) => void | Promise<void>;
   err: (text: string) => void;
   tidyWaitMs?: number;
+  /** An agent tool call as `by` (inbox-cli/tool.ts); absent where none can be made. */
+  tool?: (action: string, args: Record<string, unknown>, by: Record<string, string | true> | null) => Promise<{ ok: true; result: Record<string, unknown> } | { ok: false; code: string; message: string }>;
   /** False through a pairing: the door carries no machines list, so this computer is the person's alone. */
   machines?: boolean;
 }
@@ -130,10 +132,16 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
       listed,
       silent,
       suggestions: () => suggestionsOf(request, scope.some((c) => c.self), deps.tidyWaitMs ?? TIDY_WAIT_MS),
-      post: async (ref, body, path = command.route!.path) => {
+      computers,
+      scope,
+      post: (ref, body, path = command.route!.path) => {
         const { computer, url } = at(ref, path);
+        return ctx.postOn(computer, url, body);
+      },
+      postOn: async (computer, url, body) => {
         // A linked computer's write is keyed, as the window's press is: the forward holds it once, whatever is retried.
-        const key = computer.self ? {} : { idempotency_key: `cli-${crypto.randomUUID()}` };
+        // A command's own key (`--key`) is kept, so a retry of the command is one write there too.
+        const key = computer.self || typeof body.idempotency_key === "string" ? {} : { idempotency_key: `cli-${crypto.randomUUID()}` };
         const older = tooOldFor(command, computer, who.by);
         if (older) throw new Refused(older);
         const answer = await request(url, { ...body, ...key, ...(who.by ? { by: who.by } : {}) });
@@ -149,14 +157,22 @@ export async function runInboxCommand(noun: string, argv: readonly string[], dep
         const answer = await request(at(ref, path).url).catch(() => null);
         return answer?.status === 200 ? answer.body : null;
       },
+      read: (path) => request(path),
+      tool: async (action, args) => {
+        if (!deps.tool) return refuse("not_supported", `${noun} ${command.verb} runs on the person's own computers.`);
+        const answer = await deps.tool(action, args, who.by);
+        if (!answer.ok) throw new Refused({ code: answer.code, message: answer.message });
+        return answer.result;
+      },
     };
-    wrote = !!command.route;
+    wrote = !!command.route || !!command.tool;
     const done: Done = await command.run(parsed, ctx);
+    held ??= done.waiting_for ?? null;
     const undo = done.undo ?? null;
     // Kept for a computer that is away: said first, and never as done (no `ok`), until that computer takes it.
     const said = held ? `Waiting for ${held}: it is away, so ${command.verb} ${done.subject ?? words.positionals[0] ?? ""} is kept and goes when ${held} is back.\n` : done.text;
     const text = `${said}${undo ? `To undo: ${undo}\n` : ""}`;
-    const json = !command.route ? done.json : held ? { waiting_for: held, ...done.json, undo, by } : { ok: true, ...done.json, undo, by };
+    const json = !command.route && !command.tool ? done.json : held ? { waiting_for: held, ...done.json, undo, by } : { ok: true, ...done.json, undo, by };
     await deps.out(deps.json ? `${JSON.stringify(json, null, 2)}\n` : text);
     return 0;
   } catch (error) {
@@ -196,6 +212,11 @@ function computerNamed(computers: readonly Computer[], asked: string): Computer 
  * the command refuses and says to update it. The person's own change (`by` naming no one) goes as before.
  */
 function tooOldFor(command: { noun: string; verb: string }, computer: Computer, by: Record<string, unknown> | null): Refusal | null {
+  // Another agent's start or words: an Inbox without `agent-command` would store them as the person's own.
+  if (computer.marks && !computer.marks.includes("agent-command") && (command.verb === "start" || command.verb === "message")) {
+    const where = computer.self ? "this computer" : (computer.name ?? "that computer");
+    return { code: "update_needed", message: `Plannotator on ${where} is too old to take an agent's ${command.verb} from a command: it would read as the person's own. Nothing was sent. Update Plannotator on ${where}, then run it again.` };
+  }
   if (!computer.marks || computer.marks.includes("command-by")) return null;
   const agents = command.noun === "threads" && namesAgent(by);
   const heldRename = command.verb === "rename" && !computer.self && computer.online === false;
@@ -218,6 +239,10 @@ function refusalOf(command: { noun: string; verb: string }, answer: Answer, comp
     // Away, for a change that is never kept for later (a delete): nothing was done and nothing waits.
     if (code === "machine_offline") {
       return { code, message: `${computer.name} is away, so nothing was ${command.verb === "delete" ? "deleted" : "changed"} and nothing waits for later. Run it again when ${computer.name} is back.` };
+    }
+    // A start, stop or Try again that only a window there took: its Inbox is older than commands that act on agents.
+    if (code === "window_only") {
+      return { code: "update_needed", message: `Plannotator on ${computer.name} is too old to take an agent's ${command.verb} from a command. Nothing changed. Update Plannotator on ${computer.name}, then run it again.` };
     }
     // Its Inbox does not know the route: an older version there.
     if (code === "device_route_not_found" || code === "not_found" || (answer.status === 404 && code === null)) {

@@ -835,6 +835,12 @@ export interface InboxMessage {
     kind: "start" | "send" | "tell" | "watch" | "assistant" | "switch" | "answer" | "plan";
     /** `answer`: the coordinator's `--why`, kept with the answer so its own decisions read with their reasons (coordinator-item-read.ts). Absent: none given, or an older Inbox. */
     why?: string;
+    /**
+     * Another agent wrote it by command (`plannotator inbox agents start|message`, `subagents message`; server
+     * inbox-agent-command.ts), not a coordinator: `coordinator` is that agent's session, `name` its name. `start`, `send`
+     * and `tell` only. The wake says it is another agent's, never the person's.
+     */
+    agent?: true;
   };
   /**
    * On an agent's message in a coordinator's chat written by a session that is not its agent while that agent runs
@@ -1821,6 +1827,12 @@ export interface InboxLaunchRecord {
   started_at: string;
   /** Started with Settings → Agents' full permissions (bypass mode): the thread's header says so. */
   full_permissions?: true;
+  /**
+   * Claude Code: the person's login shell exported CLAUDE_CODE_EVEN_MORE_DANGEROUSLY_SKIP_PERMISSIONS when this launch
+   * last started or restarted, so the Claude Code mod may answer Claude's removal-check prompts itself
+   * (apps/hook/hooks/mod/skip-rm-prompts.ts, which asks `skipRmPromptsRoute`). Kept here, never in a file the session can write.
+   */
+  skip_rm_prompts?: true;
   /** Started in the person's own Claude `permissions.defaultMode` (no `--permission-mode`). Neither this nor full: auto mode. */
   own_mode?: true;
   /**
@@ -1851,6 +1863,8 @@ export interface InboxLaunchRecord {
   stopped_by_person_at?: string;
   /** A coordinator stopped it (and the person had not): when. Kept and cleared as `stopped_by_person_at` is. */
   stopped_by_coordinator_at?: string;
+  /** With `stopped_by_coordinator_at`: a command stopped it (`plannotator inbox agents stop`), not a coordinator; the run line says so. */
+  stopped_by_command?: true;
   /** With either Stop: the reply that waited when it was stopped, held for the person's next reply. */
   held_reply?: string;
   /** The ⋯ menu's Delete removed the session and its files; the thread stays, with no run line. */
@@ -4509,10 +4523,14 @@ export type InboxToolCostHost = "pi" | "opencode" | "dsh" | "cline" | "openclaw"
  * What to decide and what to ask, reworded, and the `Decided:` line (2026-12-15), with what main had added since:
  * measured on the entry a running Inbox builds, 20,378 bytes, 22,353 with the Board on; not measured on the real Pi.
  * Tokens scaled as before: 5,480 and 6,110.
+ * A picked question is replaced only on purpose (#5618, 2026-12-16): send_message's `supersedes` field says so. Measured
+ * on the entry a running Inbox builds (the steps test's way), 21,422 bytes; main had drifted to 21,196 since the last
+ * measure, the sentence is +226. The Board entry is not measured: the same +1,044 on 22,353, 23,397. Tokens scaled as
+ * before (3.72, 3.66), rounded to the nearest 10: 5,760 and 6,390.
  */
-const INBOX_TOOL_COST_NOW = { bytes: 20378, tokens: 5480 };
+const INBOX_TOOL_COST_NOW = { bytes: 21422, tokens: 5760 };
 /** The entry with the Board on (the `card` action listed): for the switch's words, measured on Pi. */
-export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 22353, tokens: 6110 } as const;
+export const INBOX_TOOL_COST_WITH_BOARD = { bytes: 23397, tokens: 6390 } as const;
 export const INBOX_TOOL_COST: Readonly<Record<InboxToolCostHost, { bytes: number; tokens: number }>> = {
   pi: INBOX_TOOL_COST_NOW,
   opencode: INBOX_TOOL_COST_NOW,
@@ -4786,8 +4804,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * `command-by`: it records who made a change by command (`by`: an agent, or `terminal` when that cannot be told) on a
  * thread's removal and Priority add, and refuses a command's rename whose name it saw (`was`) is no longer the name, or
  * whose new name another project has by then. A command refuses to write as an agent to a computer without it.
+ * `agent-command`: it takes another agent's start or message by command (`messages` and `threads/:id/tell` with `by`)
+ * and marks it as that agent's, never the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks", "project-writes", "command-by"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks", "project-writes", "command-by", "agent-command"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

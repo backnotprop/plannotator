@@ -38,7 +38,7 @@ import { outboxLine, outboxReadAskedAt } from '../machines';
 import { prefersReducedMotion } from '../settle';
 import { registerReloadFlush } from '../stalePage';
 import { Tip } from '../components/Tip';
-import { choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
+import { cardPictures, choicePictures, PicturesLightbox, type LightboxPictures } from '../choicePictures';
 import { plainLabel } from '../folding';
 import type { FileRef } from '../fileRefs';
 import { usePickSave } from '../data/actions/picks';
@@ -1196,7 +1196,7 @@ export function DecisionMode(props: DecisionModeProps) {
                 props.onTuck(current.thread.id, { ...ref, messageId: current.message.id });
               }}
               onImage={(pictures, index) => setLightbox({ pictures, index })}
-              onOptionSet={(key, choice) => openOptionSet(current, key, choice)}
+              onOptionSet={(key, choice, card) => (card ? setLightbox(cardPictures(card)) : openOptionSet(current, key, choice))}
               onTryPrototype={(key) => {
                 flushTyped();
                 setProto({ messageId: current.message.id, key });
