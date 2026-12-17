@@ -60,3 +60,13 @@ test.skipIf(!hasDom)('a chat its read marks as a coordinator chat waits for the 
   await act(async () => publish({ on: true, coordinator: { id: 'co_1' } }));
   expect(container.textContent).toBe('drawn');
 });
+
+test.skipIf(!hasDom)('a marked chat its pane already drew does not wait again for the record', () => {
+  publish({ on: false, coordinator: null });
+  // ThreadSlot asks with no thread once the chat is drawn: waiting again took the pane down and lost a link's landing.
+  const Probe = () => <p>{useCoordinatorChatReady(null, true) ? 'drawn' : 'waiting'}</p>;
+  const container = document.createElement('div');
+  root = createRoot(container);
+  act(() => root!.render(<Probe />));
+  expect(container.textContent).toBe('drawn');
+});
