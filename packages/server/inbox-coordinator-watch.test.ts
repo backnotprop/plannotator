@@ -2070,14 +2070,14 @@ describe("the person's asks (the person, 2026-12-15: it should know, and get rem
     }
   });
 
-  test("the asks line never pushes a question onto the list: doing nothing is a plain answer, and it says the message is not named again", () => {
+  test("the asks line asks for new work and questions only: doing nothing is a plain answer for the rest, and it says the message is not named again", () => {
     const w = setup([]);
     w.state.chat.push({ id: "msg_how_many", by: "person", at: w.state.now });
     later(w, 6 * MIN);
     expect(w.watch.check()).toBe(1);
     const line = asksLine(w.notes[0])!;
-    expect(line).toMatch(/If it gives you a new piece of work, log it/);
-    expect(line).toMatch(/If it is a question, an answer, a comment or more on work already logged, do nothing\./);
+    expect(line).toMatch(/asks you something, log it/);
+    expect(line).toMatch(/If it is an answer, a comment or more on something already logged, do nothing\./);
     expect(line).toContain("not named again");
     expect(line).not.toMatch(/Log each/);
   });
