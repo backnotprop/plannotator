@@ -1,5 +1,5 @@
 /** Probe (not for main): cold-open cost of a thread and a code file, and the update case (#5706), in Chromium and WebKit. */
-import { chromium, webkit, expect, test, type Browser } from './inbox-test';
+import { expect, test, type Browser } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -35,10 +35,10 @@ test.afterAll(async () => {
 
 const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)]!;
 
-for (const [name, type] of [['chromium', chromium], ['webkit', webkit]] as const) {
-  test(`${name}: cold open of a thread and a code file`, async () => {
+{
+  const name = process.env.PROBE_BROWSER ?? 'browser';
+  test(`${name}: cold open of a thread and a code file`, async ({ browser }) => {
     test.setTimeout(300_000);
-    const browser: Browser = await type.launch();
     const rows: Record<string, number>[] = [];
     try {
       for (let i = 0; i < 7; i++) {
@@ -52,7 +52,7 @@ for (const [name, type] of [['chromium', chromium], ['webkit', webkit]] as const
         const t0 = Date.now();
         await page.goto(`${url}/#thread=${threadId}`);
         const tile = page.locator('[data-attachment-name="app.ts"]').first();
-        await tile.waitFor();
+        await tile.waitFor({ timeout: 30_000 }).catch(async (e) => { console.log('MEASURE no tile at', page.url(), (await page.locator('body').innerText().catch(() => '')).slice(0, 400).replace(/\n/g, ' | ')); throw e; });
         const thread = Date.now() - t0;
         const threadReq = requests;
         const t1 = Date.now();
@@ -71,16 +71,14 @@ for (const [name, type] of [['chromium', chromium], ['webkit', webkit]] as const
         await context.close();
       }
     } finally {
-      await browser.close();
     }
     const keys = Object.keys(rows[0]!);
     console.log(`MEASURE ${LABEL} ${name} median(7): ` + keys.map((k) => `${k}=${median(rows.map((r) => r[k]!))}`).join(' '));
     console.log(`MEASURE ${LABEL} ${name} all thread ms: ${rows.map((r) => r.thread).join(',')} file ms: ${rows.map((r) => r.file).join(',')}`);
   });
 
-  test(`${name}: an old window over a new build whose chunk is gone moves onto the new build`, async () => {
+  test(`${name}: an old window over a new build whose chunk is gone moves onto the new build`, async ({ browser }) => {
     test.setTimeout(120_000);
-    const browser: Browser = await type.launch();
     try {
       const context = await browser.newContext({ viewport: { width: 1900, height: 1000 } });
       const page = await context.newPage();
@@ -92,7 +90,7 @@ for (const [name, type] of [['chromium', chromium], ['webkit', webkit]] as const
       });
       await page.goto(`${url}/#thread=${threadId}`);
       const tile = page.locator('[data-attachment-name="app.ts"]').first();
-      await tile.waitFor();
+      await tile.waitFor({ timeout: 30_000 }).catch(async (e) => { console.log('MEASURE no tile at', page.url(), (await page.locator('body').innerText().catch(() => '')).slice(0, 400).replace(/\n/g, ' | ')); throw e; });
       gone = true;
       const reload = page.waitForRequest((r) => r.isNavigationRequest() && r.frame() === page.mainFrame(), { timeout: 30_000 });
       await tile.click();
@@ -100,7 +98,6 @@ for (const [name, type] of [['chromium', chromium], ['webkit', webkit]] as const
       console.log(`MEASURE ${LABEL} ${name} update case: reloaded onto the new build`);
       await context.close();
     } finally {
-      await browser.close();
     }
   });
 }
