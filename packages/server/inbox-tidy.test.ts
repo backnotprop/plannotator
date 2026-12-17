@@ -74,7 +74,8 @@ const send = async (client: Client, project: string, session: string, args: Reco
   (await call(client, "send_message", { project_path: project, agent_session: session, agent_host: host, ...args })).structuredContent as { message_id: string; thread_id: string };
 
 const post = (server: InboxServer, path: string, body: Record<string, unknown>, headers: Record<string, string> = {}) =>
-  fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+  // The person's press in the window: its Origin and the page's session (a bare call is an agent's).
+  fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base(server), ...headers }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
 const bridge = (server: InboxServer, path: string, body: unknown) =>
   fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify(body) });
 

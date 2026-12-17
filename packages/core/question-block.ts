@@ -1571,6 +1571,12 @@ const parseQuestionBlockWith = (
       continue;
     }
     if (standsForLine?.index === i) {
+      // Above the prompt it stays the key's text, as an id label does: a parse without option lines (the Inbox's
+      // stored key, `findQuestionBlocks`) reads this line as the prompt, and the card's key must be that one.
+      if (!prompt && keyText === undefined) {
+        keyText = line.trim().replace(/^#{1,6}\s+/, '');
+        keyTextLine = i;
+      }
       lastChoice = -1;
       openBullet = null;
       recommendationOpen = false;

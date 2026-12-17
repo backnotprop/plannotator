@@ -732,6 +732,13 @@ export const INBOX_REREAD_RULE = 'Reread the body once before you send; check ea
 export const INBOX_ASK_RECOGNISE_RULE = 'Ask only about things the person would recognise from using the product; decide the rest and say so in a `Decided:` line.'
 
 /**
+ * A question that goes against an earlier decision says so (the understanding brief, 2026-12-15: from the card alone 0 of
+ * 12 readers noticed, with one added line 12 of 12). After INBOX_ASK_RECOGNISE_RULE on the MCP `body` and in
+ * --help; the agent tool's short body has it in its example's context line. Not in core's guide, for the same cut.
+ */
+export const INBOX_EARLIER_DECISION_RULE = 'When a choice goes against something the person already decided, say in the question what they decided and which choice changes it.'
+
+/**
  * Right before "Ask only what you cannot decide alone" on the agent tool's body, and before INBOX_ASK_RECOGNISE_RULE
  * wherever that rule rides (the MCP `body`, --help, llms.txt). The owner's pick "One short sentence", approved
  * 2026-12-09 (Inbox thread "Questions I shouldn't have to answer").
@@ -855,6 +862,16 @@ export const INBOX_ATTACHMENTS_PICTURES_LINE =
 /** send_message's `approval` field (one file of `attachments` the person approves; the owner's words, 2026-12-09). */
 export const INBOX_APPROVAL_FIELD_DESCRIPTION =
   "Only when the person asked to approve a file before you go on: name that one file of `attachments` here. They get Approve and Send Feedback on it, and their verdict comes back as a reply. Never add it on your own. To ask again after a change, send the new version the same way."
+
+/**
+ * send_message's `look` and `look_name` (Review, docs/agent-guides/inbox-review.md): what the person sees of finished
+ * work, kept in one place with its earlier versions. A forgotten word loses no picture (core inbox-looks.ts).
+ */
+export const INBOX_LOOK_DESCRIPTION =
+  "Only on a message whose pictures show the finished thing the person gets, never a draft or choices to pick from. `picked`: they chose this look before you built it. `different`: it came out another way than they chose; say in your first sentence what they chose and why this differs. `redone`: they did not like the last one, and this is it again. `new`: anything else. Put the before and the after in the body, with the words before and after in their alt text; when there was nothing before, just the result.";
+
+export const INBOX_LOOK_NAME_DESCRIPTION =
+  "With `look`, only when this thread shows the person more than one thing: what this one is (\"The phone list\"), not which version. A new version of it takes the same name.";
 
 /**
  * Bro mode's line (approval "bro-mode", 2026-11-05; the owner's own words, and only the owner changes them), now the
@@ -1000,7 +1017,7 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
       ':::question',
       'Where should the edit that loses a sync conflict go?',
       '',
-      'Context in one to three plain sentences: what they asked for, in their words, which part of the product this is, what it is like today, what the choice changes. The person switches in cold.',
+      'Context in one to three plain sentences: what they asked for, in their words, which part of the product this is, what it is like today, what the choice changes and, if a choice goes against something they already decided, what that was. The person switches in cold.',
       '',
       '- [ ] Nowhere — silent loss, as today',
       '- [ ] Local only, purged after 30 days — cheap',

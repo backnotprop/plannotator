@@ -90,15 +90,19 @@ function planReplyAt(thread: InboxThread, messageId: string, inWords: boolean): 
 function Who({ message, item, line, onOpen }: { message: InboxMessageWire; item: PassedUpItem; line: CoordinatorLine | null; onOpen: Open }) {
   const author = message.author;
   const name = agentName(author);
-  const threadName = line ? titleOf(line.row) : null;
+  const threadName = line ? titleOf(line.row) : item.now?.thread_name;
   return (
     <div className="ib-co-pu-who">
       <HostMark host={author.kind === 'agent' ? author.host : null} agent={author.kind === 'agent' ? author.session : null} />
       <span dir="auto">
         {item.kind === 'plan' ? `${name}’s plan in ` : `${name} asks in `}
-        <button type="button" className="ib-co-link" dir="auto" onClick={() => onOpen(item.thread_id)}>
+        <a className="ib-co-link" dir="auto" href={'#thread=' + item.thread_id} data-local-link="" onClick={event => {
+          if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+          event.preventDefault();
+          onOpen(item.thread_id);
+        }}>
           {threadName ?? 'its thread'}
-        </button>
+        </a>
       </span>
     </div>
   );
@@ -336,6 +340,7 @@ export function PassedUpView({ item, line, onOpen }: { item: PassedUpItem; line:
       return (
         <div ref={boxRef} className="ib-co-pu" data-co-passed-up={item.id} data-co-passed-up-state="waiting" {...marks}>
           <Who message={view.message} item={item} line={line} onOpen={onOpen} />
+          {item.why && item.why !== item.prompt && <p className="ib-co-pu-why" dir="auto">{item.why}</p>}
           {permission ? <ThreadPermissionCard attachCommand={held?.attach_command} message={view.message} machine={item.machine} thread={view.held.thread} onChanged={() => onSent(null)} /> : view.q ? <QuestionCard message={view.message} q={view.q} held={view.held} line={line} onSent={noteFocus} /> : <PlanItem message={view.message} thread={view.held.thread} onOpen={onOpen} onSent={onSent} />}
         </div>
       );
