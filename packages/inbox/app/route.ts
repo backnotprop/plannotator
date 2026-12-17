@@ -16,7 +16,10 @@ import { routeIdWithoutLinkTail } from '@plannotator/core';
 import { spacesHashOfPath } from '../spaces/spacesPath';
 
 export interface Route {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces';
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'tour' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces' | 'decide';
+  /** PROTOTYPE: the Decide page's look (a, b, c). */
+  decide?: string | null;
+  decideItem?: string | null;
   /** Spaces (`#spaces`, behind the hidden switch `spaces`): the local space open (`#spaces=pln_…`); absent: the list. */
   space?: string | null;
   /** Routines (`#routines`): the one open beside the list (`#routine=sch_…`, `#routine=new` for a new one). */
@@ -194,6 +197,7 @@ export function routeOf(fullHash: string): Route {
   // Spaces (spaces/SpacesRoute.tsx): `#spaces`, `#spaces=pln_…`; with the switch off the page sends the address to the Inbox.
   if (params.has('spaces') && !params.get('thread')) return { page: 'spaces', project: null, thread: null, space: params.get('spaces') || null };
   // The Artifacts wall (the sidebar's Artifacts row). `#thread=…&artifacts` is a thread's own grid, below.
+  if (params.has('decide') && !params.get('thread')) return { page: 'decide', project: null, thread: null, decide: params.get('decide') || 'a', decideItem: params.get('item') };
   if (params.has('artifacts') && !params.get('thread')) return { page: 'artifacts', project: null, thread: null, pinned: params.get('artifacts') === 'pinned' };
   if (params.has('routine') || params.has('routines')) {
     const scheduled = params.get('routine') || null;
@@ -260,6 +264,7 @@ export function routeOf(fullHash: string): Route {
     guide: thread ? params.get('guide') : null,
     guideAt: thread && params.get('guide') ? reviewAtOf(params) : null,
     msg: params.get('msg') || null,
+    decide: thread ? params.get('decide') : null,
     artifacts: thread ? params.has('artifacts') : false,
     links: thread ? params.has('artifacts') && params.has('links') : false,
     card: thread ? params.get('card') : null,

@@ -26,6 +26,7 @@ export function hashOf(route: Route): string {
   else if (route.page === 'accounts') hash = 'accounts';
   else if (route.page === 'grid') hash = 'grid';
   else if (route.page === 'spaces') hash = route.space ? `spaces=${encodeURIComponent(route.space)}` : 'spaces';
+  else if (route.page === 'decide') hash = `decide=${route.decide ?? 'a'}` + (route.decideItem ? `&item=${route.decideItem}` : '');
   else if (route.page === 'artifacts') hash = route.pinned ? 'artifacts=pinned' : 'artifacts';
   else if (route.page === 'scheduled') hash = route.scheduled ? `routine=${encodeURIComponent(route.scheduled)}${route.routineRuns ? '&runs' : ''}` : 'routines';
   else if (route.page === 'board')
@@ -65,6 +66,7 @@ export function hashOf(route: Route): string {
     if (route.tag) params.set('tag', route.tag);
     if (route.project) params.set('project', route.project);
     if (route.thread) params.set('thread', route.thread);
+    if (route.thread && route.decide) params.set('decide', route.decide);
     if (route.msg) params.set('msg', route.msg);
     if (route.thread && route.artifacts) params.set('artifacts', '');
     if (route.thread && route.artifacts && route.links) params.set('links', '');

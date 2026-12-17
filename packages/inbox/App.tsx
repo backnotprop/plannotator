@@ -54,6 +54,7 @@ import { storage } from '@plannotator/ui/utils/storage';
 import { setSidebarSectionOpen } from './sidebarSections';
 import { inboxPullIsOpen, inboxPullStacks, type InboxDecision, type InboxHealth, type InboxListRow, type InboxReplyDraftRow, type InboxListSection, type InboxQuestion, type InboxAgentRow, type InboxAgentsModel, type InboxPull, type InboxPullStack, type InboxTourChange, type InboxComposeLaunch, type InboxReaction, type InboxRestartAgents } from '@plannotator/core/inbox-types';
 import { DecisionMode } from './decisions/DecisionMode';
+import { DecidePage } from './decisions/DecidePage';
 import { DecisionPill } from './decisions/entry';
 import {
   InboxApiError,
@@ -4781,6 +4782,11 @@ function Inbox() {
   /** A PR's Back, opened from the board in Reviews, from the board, or from a stack's page. */
   const prsBack = (from: Route): Route =>
     from.prsFrom === 'reviews' ? { page: 'reviews', project: from.project ?? null, view: from.view, thread: null } : from.prsFrom === 'sheet' ? prsHome(from) : { ...from, layer: null, scope: 'layer', prsFrom: 'stack' };
+  const decidePage = (look: string) => (
+    <DecidePage key="decide-page" look={look as 'a' | 'b' | 'c'} item={route.decideItem} phone={phone} rows={latestRows} subscribeQuestions={subscribeQuestions} outbox={outbox}
+      host={{ snooze: (threadId, until) => { void inboxApi.snooze(threadId, until).then(() => refreshList(true)); } }}
+      openThread={(threadId, messageId, replace) => writeRoute({ page: 'inbox', project: null, thread: threadId, msg: messageId ?? null, decide: replace ? 'b' : undefined }, replace ? { replace: true } : undefined)} />
+  );
   let main: ReactNode;
   const keepList = route.page === 'settings' || route.page === 'accounts';
   let drawPanes = false, listPage = false;
@@ -5083,6 +5089,8 @@ function Inbox() {
     main = <HiddenPage route={route} settings={settings} gridOn={gridOn} phone={phone} outbox={outbox} bulk={bulk} go={go} />;
   } else if (route.page === 'scheduled') {
     main = <ScheduledRoute route={route} settings={settings} rows={windowRows} phone={phone} stacked={stack.thread} onToast={showToast} />;
+  } else if (route.page === 'decide') {
+    main = decidePage(route.decide ?? 'a');
   } else if (route.page === 'artifacts') {
     // The Artifacts wall (approval "inbox-artifact-stars"): a tile opens its file or guided review in its thread; Back comes here.
     main = (
@@ -5150,7 +5158,8 @@ function Inbox() {
       <>
         {/* Full screen keeps the list for J/K, G I and its scroll position. */}
         {!fileOpen && !fromCard && route.reviews && pullsShown && reviewsList(route.reviews.project, route.reviews.view, route.thread)}
-        {listPage && <InboxList columnId="ib-list"
+        {listPage && route.decide === 'b' && decidePage('b')}
+        {listPage && route.decide !== 'b' && <InboxList columnId="ib-list"
           scope={route.project}
           // One project's list: its window name, the path beside it.
           title={listTitle}
@@ -5444,6 +5453,8 @@ function Inbox() {
             draftsCount={(drafts?.length ?? 0) + replyDrafts.length}
             onDrafts={() => leave({ page: 'drafts', project: null, thread: null })}
             onArtifacts={() => leave({ page: 'artifacts', project: null, thread: null })}
+            onDecidePage={() => leave({ page: 'decide', project: null, thread: null, decide: 'a' })}
+            decidePageCount={decisionQueue?.items.length}
             {...pageLinks({ board: Boolean(boardEnabled), grid: gridOn, scheduled: scheduledOn, reviews: Boolean(pullsShown), spaces: spacesShown(settings) }, leave)}
             pullsCount={pullsShown && pulls.reviews ? reviewsOnYou(pulls.reviews) : 0}
             // On the list it shows, Inbox (or a project) refreshes; with a thread open it closes it as before, and refreshes.

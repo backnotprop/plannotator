@@ -53,7 +53,9 @@ import { SpacesNav } from '../spaces/SpacesNav';
 import { useStickyHeadings } from './stickyHeadings';
 
 export interface SidebarProps {
-  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces';
+  page: 'inbox' | 'settings' | 'whats-new' | 'drafts' | 'board' | 'reviews' | 'prs' | 'artifacts' | 'scheduled' | 'grid' | 'accounts' | 'spaces' | 'decide';
+  onDecidePage?: () => void;
+  decidePageCount?: number;
   /** Spaces (the hidden switch `spaces`, spaces/SpacesRoute.tsx): the row right under Inbox, as Spaces' sidebar has it. Absent: no row. */
   onSpaces?: () => void;
   /** Grid (approval "inbox-agent-grid"): the row under Inbox, only while Settings → Capabilities → Deprecated → Grid is on. */
@@ -576,6 +578,13 @@ export function Sidebar(props: SidebarProps) {
       <span id={refreshHintId} hidden>
         Refresh the list
       </span>
+      {props.onDecidePage && (
+        <button type="button" className={`ib-nav${props.page === 'decide' ? ' ib-on' : ''}`} onClick={pick(() => props.onDecidePage?.())} aria-current={props.page === 'decide' ? 'page' : undefined} data-decide-page-nav="">
+          <Icon name="question" />
+          Decide
+          {(props.decidePageCount ?? 0) > 0 && <span className="ib-n">{formatCount(props.decidePageCount ?? 0)}</span>}
+        </button>
+      )}
           </>
         );
       case 'board':

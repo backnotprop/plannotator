@@ -1,0 +1,169 @@
+/**
+ * PROTOTYPE (design/decide-page): a throwaway Inbox with made-up work, photographed in the owner's look.
+ * Run on a build machine after `build:review`, `build:hook` and the binary compile:
+ *   bun run scripts/decide-shots.ts
+ */
+import { chromium, type Page } from '@playwright/test';
+import { spawnSync } from 'node:child_process';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { SimAgent, scratchProject } from './inbox-sim';
+import { inboxScratch, removeInboxScratch } from '../tests/e2e/inbox-scratch';
+import { NO_BROWSER } from '../tests/helpers/no-browser';
+import { writeAgentCliStubs } from '../tests/e2e/agent-cli-stubs';
+
+const binary = resolve('.local/plannotator');
+const out = resolve('.local/decide-shots');
+mkdirSync(out, { recursive: true });
+
+const page = (inner: string, bg = '#f6f3ee') => `<!doctype html><body style="margin:0;background:${bg};font:15px/1.45 -apple-system,Inter,Segoe UI,sans-serif;color:#1d1b18">${inner}</body>`;
+const bar = (title: string) => `<div style="display:flex;justify-content:space-between;padding:16px 24px;border-bottom:1px solid #e4ded4;background:#fff"><b>Harbor</b><span style="color:#6d665c">${title}</span></div>`;
+const button = (t: string) => `<span style="display:inline-block;background:#1f6f54;color:#fff;border-radius:8px;padding:10px 18px;font-weight:600">${t}</span>`;
+const emptyA = page(bar('Your cart') + `<div style="padding:52px;text-align:center"><div style="font-size:22px;font-weight:650;margin-bottom:8px">Your cart is empty</div><div style="color:#6d665c;margin-bottom:22px">Items you add show up here.</div>${button('Browse the shop')}</div>`);
+const emptyB = page(bar('Your cart') + `<div style="padding:28px"><div style="font-size:20px;font-weight:650;margin-bottom:14px">Nothing here yet. Picked for you:</div><div style="display:flex;gap:14px">${['Tide clock · $48', 'Rope basket · $32', 'Brass lamp · $90'].map((n, i) => `<div style="flex:1;background:#fff;border:1px solid #e4ded4;border-radius:10px;overflow:hidden"><div style="height:110px;background:${['#cfe0d8', '#ead9c0', '#d8d3ea'][i]}"></div><div style="padding:10px">${n}</div></div>`).join('')}</div></div>`);
+const settings = (grouped: boolean) => page(bar('Settings') + `<div style="padding:28px;max-width:520px">${grouped
+  ? `<div style="font-weight:650;margin-bottom:10px">Notifications</div><div style="background:#fff;border:1px solid #e4ded4;border-radius:12px">${['Order shipped', 'Price drops', 'Weekly summary'].map((n) => `<div style="display:flex;justify-content:space-between;padding:14px 16px;border-bottom:1px solid #eee8de">${n}<span style="width:36px;height:20px;border-radius:20px;background:#1f6f54"></span></div>`).join('')}</div>`
+  : ['Order shipped', 'Theme', 'Price drops', 'Language', 'Weekly summary'].map((n) => `<div style="display:flex;justify-content:space-between;background:#fff;border:1px solid #e4ded4;border-radius:12px;padding:14px 16px;margin-bottom:14px">${n}<span style="width:36px;height:20px;border-radius:20px;background:#b9b2a6"></span></div>`).join('')}</div>`);
+
+const q = (lines: string[]) => [':::question', ...lines, ':::'].join('\n');
+
+async function main() {
+  const root = inboxScratch('plannotator-decide-shots-');
+  const dataDir = join(root, 'data');
+  const stubs = writeAgentCliStubs(join(root, 'agent-clis'));
+  const env = {
+    PATH: `${stubs}:${process.env.PATH ?? ''}`, HOME: root, PLANNOTATOR_DATA_DIR: dataDir,
+    PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER, PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
+    PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_UPDATE_CHECK: '0', NO_ANON_PING: '1', PLANNOTATOR_TEST_SANDBOX: root,
+  };
+  // The owner's look.
+  const config = JSON.parse(readFileSync(join(dataDir, 'config.json'), 'utf8'));
+  writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...config, theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'] }));
+  const started = spawnSync(binary, ['inbox', '--background'], { env, encoding: 'utf8', timeout: 60_000 });
+  if (started.status !== 0) throw new Error(started.stderr);
+  const url = started.stdout.trim();
+  const port = new URL(url).port;
+
+  const browser = await chromium.launch();
+  const draw = await browser.newPage({ viewport: { width: 640, height: 360 }, deviceScaleFactor: 2 });
+  const projects = Object.fromEntries(['harbor', 'fern-api', 'quill-docs'].map((n) => [n, scratchProject(join(root, 'src'), n)]));
+  const picture = async (project: string, name: string, html: string) => {
+    mkdirSync(join(projects[project]!, 'shots'), { recursive: true });
+    await draw.setContent(html);
+    await draw.screenshot({ path: join(projects[project]!, 'shots', name) });
+  };
+  await picture('harbor', 'cart-a.png', emptyA);
+  await picture('harbor', 'cart-b.png', emptyB);
+  await picture('harbor', 'settings-before.png', settings(false));
+  await picture('harbor', 'settings-after.png', settings(true));
+
+  const agent = (name: string, host: string) => SimAgent.connect({ binary, env, name, host });
+  const claude = await agent('Claude Code', 'claude-code');
+  const codex = await agent('Codex', 'codex');
+  const claude2 = await agent('Claude Code', 'claude-code');
+  const opencode = await agent('OpenCode', 'opencode');
+
+  await claude2.send({ project_path: projects['quill-docs']!, thread: 'Docs search ranking', body: ['Search now ranks by section. One call is left before it goes out.', '', q([
+    'Should guides rank above API pages in docs search?', '',
+    'You asked for search that "finds the how-to first". Today API pages fill the top of the results.', '',
+    '- [ ] Yes, guides first', '- [ ] No, keep the order by match score', '', 'Recommended: Yes, guides first',
+  ])].join('\n') });
+  await codex.send({ project_path: projects['fern-api']!, thread: 'Partner rate limits', body: ['The limiter is in and load tested.', '', q([
+    'Raise the partner limit to 600 requests a minute?', '',
+    'Partners get 300 a minute today and two of them hit it daily. 600 doubles the worst-case load on the orders database, which peaked at 40% in the test.', '',
+    '- [ ] Raise to 600', '- [ ] Keep 300', '', 'Recommended: Raise to 600', 'Holds up: the partner launch email', 'Stakes: every partner integration',
+  ])].join('\n') });
+  const stopped = await claude.send({ project_path: projects['harbor']!, thread: 'Checkout redesign', body: ['The new checkout is built. The empty cart is the last screen.', '', q([
+    'Which empty cart should the new checkout show?', '',
+    'You asked to "make the empty cart less of a dead end". Today it is one grey line with no way onward.', '',
+    '- [ ] A · One button — ![One button](shots/cart-a.png) A short message and one way back to the shop.',
+    '- [ ] B · Suggestions — ![Suggestions](shots/cart-b.png) Three products under the message.', '',
+    'Recommended: B · Suggestions', 'Stopped: the checkout cannot ship without this screen',
+  ])].join('\n') });
+  await opencode.send({ project_path: projects['harbor']!, thread: 'Search logs', body: ['The log exporter is ready once the formats are picked.', '', ':::question-multi', 'Which formats should the search logs export?', '', '- [ ] CSV', '- [ ] Parquet', '- [ ] JSON lines', '', 'Recommended: CSV', ':::'].join('\n') });
+  await claude.send({ project_path: projects['harbor']!, thread: 'Settings page tidy', body: 'The three notification switches now sit together.\n\n![Before](shots/settings-before.png)\n\n![After](shots/settings-after.png)' });
+  await codex.send({ project_path: projects['fern-api']!, subject: 'Nightly import', body: 'The nightly import ran in 6 minutes. Nothing needs you.' });
+
+  const prefs = () => fetch(`http://127.0.0.1:${port}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
+  await prefs();
+
+  const open = async (width: number, height: number, sidebar: boolean, phone = false) => {
+    const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: phone ? 3 : 1, colorScheme: 'dark', isMobile: phone, hasTouch: phone });
+    await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: sidebar ? 'true' : 'false', url }]);
+    const p = await context.newPage();
+    p.on('pageerror', (e) => console.log('pageerror', e.message));
+    p.on('console', (m) => { if (m.type() === 'error') console.log('console', m.text()); });
+    return p;
+  };
+  const card = (p: Page) => p.locator('.ib-decide [data-decision-card]');
+  const settle = async (p: Page) => {
+    await p.waitForTimeout(1500);
+  };
+  const shot = async (name: string, p: Page, ready: () => Promise<unknown>) => {
+    try {
+      await ready();
+      await settle(p);
+    } catch (error) {
+      console.log('NOT READY', name, String(error).slice(0, 300));
+    }
+    await p.screenshot({ path: join(out, name + '.png') });
+    console.log('shot', name);
+  };
+  const go = async (p: Page, hash: string) => {
+    await p.goto('about:blank');
+    await p.goto(url.replace(/#.*$/, '') + '#' + hash);
+  };
+
+  const desk = await open(1900, 1100, false);
+  // Today: the only way in is inside one thread.
+  await go(desk, `thread=${stopped.thread_id}`);
+  await shot('today-thread', desk, () => desk.locator('section.ib-pane [data-open-questions]').waitFor());
+  await desk.locator('section.ib-pane [data-open-questions]').click();
+  await desk.locator('[data-thread-decide]').click();
+  await shot('today-decide', desk, () => desk.locator('dialog.ib-dm [data-decision-card]').waitFor());
+
+  await go(desk, 'decide=a');
+  await shot('a', desk, () => card(desk).waitFor());
+  await desk.locator('[data-decide-sendto]').click();
+  await shot('a-send-to', desk, () => desk.getByRole('menu').waitFor());
+  await desk.keyboard.press('Escape');
+  await desk.locator('[data-decide-snooze]').click();
+  await shot('a-snooze', desk, () => desk.getByRole('menu').waitFor());
+  await desk.keyboard.press('Escape');
+  await go(desk, 'decide=a&item=finished');
+  await shot('a-finished', desk, () => desk.locator('.ib-decide img').first().waitFor());
+  await go(desk, 'decide=b');
+  await shot('b', desk, () => card(desk).waitFor());
+  await go(desk, 'decide=c');
+  await shot('c', desk, () => card(desk).waitFor());
+
+  const side = await open(1900, 1100, true);
+  await go(side, 'decide=a');
+  await shot('a-sidebar', side, () => card(side).waitFor());
+
+  const phone = await open(390, 844, false, true);
+  await go(phone, 'decide=a');
+  await shot('phone-a', phone, () => card(phone).waitFor());
+  // A swipe held mid-way, each direction.
+  for (const [name, dx] of [['phone-swipe-right', 150], ['phone-swipe-left', -150]] as const) {
+    const box = (await card(phone).boundingBox())!;
+    const x = box.x + box.width / 2, y = box.y + 60;
+    await phone.mouse.move(x, y);
+    await phone.mouse.down();
+    await phone.mouse.move(x + dx, y, { steps: 8 });
+    await shot(name, phone, async () => {});
+    await phone.mouse.move(x, y, { steps: 8 });
+    await phone.mouse.up();
+  }
+  await go(phone, 'decide=a&item=finished');
+  await shot('phone-a-finished', phone, () => phone.locator('.ib-decide img').first().waitFor());
+  await go(phone, 'decide=b');
+  await shot('phone-b', phone, () => phone.locator('.ib-pane').waitFor());
+
+  for (const a of [claude, codex, claude2, opencode]) await a.close();
+  await browser.close();
+  await removeInboxScratch(root);
+}
+
+await main();
+process.exit(0);

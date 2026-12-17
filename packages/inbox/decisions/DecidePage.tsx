@@ -1,0 +1,208 @@
+/**
+ * PROTOTYPE (design/decide-page, not for merge): the Decide page. Today's Review card (DecisionMode embedded) over every
+ * thread's open questions, then the finished work nobody has seen. `look`: a, one card; b, the card beside its thread;
+ * c, the queue down the side.
+ */
+import { useEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { Menu } from '@base-ui/react/menu';
+import type { InboxDecision, InboxListRow } from '@plannotator/core/inbox-types';
+import type { InboxLookItem, InboxLooksWire } from '@plannotator/core/inbox-looks';
+import { SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
+import type { ThreadSlotHost } from '../thread/slotHost';
+import { inboxApi, get } from '../api';
+import { inboxUrl, rememberMachine } from '../inboxUrl';
+import { HostMark, Icon } from '../icons';
+import { relativeTime } from '../relativeTime';
+import { agentLabel } from './EndScreen';
+import { DecisionMode } from './DecisionMode';
+import { useDecisionQueue } from './useDecisionQueue';
+import { ReviewItem, type ReviewDraft } from '../coordinator/ReviewItem';
+import { present, feedbackSender, markSeen } from '../coordinator/reviewActions';
+import '../coordinator/reviewWindow.css';
+import '../coordinator/reviewItem.css';
+import './decidePage.css';
+
+const noLooks: InboxLookItem[] = [];
+const projectName = (d: InboxDecision) => d.thread.project.name ?? d.thread.project.root.split('/').pop() ?? '';
+const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
+
+export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions, host, outbox, openThread }: {
+  look: 'a' | 'b' | 'c';
+  item?: string | null;
+  phone: boolean;
+  rows: ReadonlyMap<string, InboxListRow>;
+  subscribeQuestions: NonNullable<ThreadSlotHost['review']>['subscribeQuestions'];
+  host: { snooze: (threadId: string, until: string) => void };
+  outbox: ThreadSlotHost['outbox'];
+  openThread: (threadId: string, messageId?: string, replace?: boolean) => void;
+}) {
+  const queue = useDecisionQueue(true, true, rows, () => {});
+  const cards = queue.cards;
+  const [current, setCurrent] = useState<InboxDecision | null>(null);
+  const [start, setStart] = useState<{ id: string | null; nonce: number }>({ id: null, nonce: 0 });
+  const [overWork, setOverWork] = useState(wanted === 'finished');
+  const looks = useQuery({
+    queryKey: ['decide-looks'],
+    queryFn: async ({ signal }) => {
+      const wire = await get<InboxLooksWire>(inboxUrl('/looks', 'machines=1'), signal);
+      for (const i of wire.items) rememberMachine([i.id, i.thread.id, ...i.views.map(v => v.attachment_id)], i.machine);
+      return wire;
+    },
+  });
+  const work = (looks.data?.items ?? noLooks).filter(i => (i.state === 'waiting' || i.state === 'finished') && i.seen_at === null);
+  const questions = cards?.length ?? 0;
+  const total = questions + work.length;
+  const showWork = work.length > 0 && (overWork || (cards !== null && questions === 0));
+  const item = showWork ? work[0] : undefined;
+  const at = showWork ? questions + 1 : Math.max(1, (cards?.findIndex(c => c.id === current?.id) ?? 0) + 1);
+  const threadId = item?.thread.id ?? current?.thread.id ?? null;
+  const messageId = item?.id ?? current?.message.id;
+  useEffect(() => {
+    if (look === 'b' && threadId) openThread(threadId, messageId, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [look, threadId, messageId]);
+
+  const head = <header>
+    <h1 className="ib-decide-title">Decide</h1>
+    {total > 0 && <span className="ib-decide-count">{at} of {total}</span>}
+    {threadId && <div className="ib-review-tools">
+      <SnoozeButton phone={phone} pick={until => host.snooze(threadId, until)} />
+      <SendToButton phone={phone} rows={rows} from={threadId} />
+    </div>}
+  </header>;
+
+  const card = <Swipe on={phone}>
+    {showWork && item ? <Finished item={item} openThread={openThread} /> : cards && !cards.length && !work.length
+      ? <p className="ib-review-done" role="status">That’s everything.</p>
+      : <DecisionMode open key="decide" globalQueue decisions={cards} rows={rows} outbox={outbox} phone={phone}
+        start={start.id} startNonce={start.nonce} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
+        subscribeQuestions={subscribeQuestions}
+        embedded={{ chat: '', later: () => setOverWork(true), source: (d) => <Source key={d.id} d={d} shown={setCurrent} open={() => openThread(d.thread.id, d.message.id)} /> }}
+        onTuck={(id, _file, q) => openThread(id, q?.messageId)} onClose={() => {}} />}
+  </Swipe>;
+
+  return <section className="ib-review-window ib-decide" data-look={look} aria-label="Decide">
+    {head}
+    {look === 'c' ? <div className="ib-decide-split">
+      <nav className="ib-decide-queue" aria-label="Waiting">
+        <QueueGroup title="Stopped" list={(cards ?? []).filter(c => c.question.stopped !== null)} current={showWork ? null : current?.id} pick={pickCard} />
+        <QueueGroup title="Holding up work" list={(cards ?? []).filter(c => c.question.stopped === null && c.question.holds_up.length > 0)} current={showWork ? null : current?.id} pick={pickCard} />
+        <QueueGroup title="Waiting" list={(cards ?? []).filter(c => c.question.stopped === null && !c.question.holds_up.length)} current={showWork ? null : current?.id} pick={pickCard} />
+        {work.length > 0 && <><h2>Finished</h2>{work.map(w => <button type="button" key={w.key} aria-current={w.key === item?.key} onClick={() => setOverWork(true)}>
+          <b>{w.title}</b><small>{w.thread.thread_name || w.thread.subject}</small></button>)}</>}
+      </nav>
+      <div className="ib-decide-card">{card}</div>
+    </div> : card}
+  </section>;
+
+  function pickCard(id: string) {
+    setOverWork(false);
+    setStart(s => ({ id, nonce: s.nonce + 1 }));
+  }
+}
+
+/** A phone's swipe: right takes the recommendation (only where the button offers it), left is Later. */
+function Swipe({ on, children }: { on: boolean; children: React.ReactNode }) {
+  const box = useRef<HTMLDivElement>(null);
+  const from = useRef<{ x: number; y: number } | null>(null);
+  const [drag, setDrag] = useState<{ dx: number; yes: string | null }>({ dx: 0, yes: null });
+  const button = (name: string) => box.current?.querySelector<HTMLButtonElement>(name);
+  const end = () => {
+    if (drag.dx > 110 && drag.yes) button('[data-decision-send]')?.click();
+    if (drag.dx < -110) button('[data-decision-later]')?.click();
+    from.current = null;
+    setDrag({ dx: 0, yes: null });
+  };
+  if (!on) return <div className="ib-decide-swipe">{children}</div>;
+  return <div ref={box} className="ib-decide-swipe" data-swiping={drag.dx ? '' : undefined} style={{ '--decide-dx': drag.dx + 'px' } as React.CSSProperties}
+    onPointerDown={e => { if ((e.target as Element).closest('.ib-dm-card')) from.current = { x: e.clientX, y: e.clientY }; }}
+    onPointerMove={e => {
+      const at = from.current;
+      if (!at) return;
+      const dx = e.clientX - at.x;
+      if (Math.abs(dx) < 24 || Math.abs(dx) < Math.abs(e.clientY - at.y)) return;
+      const send = button('[data-decision-send]');
+      setDrag({ dx, yes: send && !send.disabled && send.textContent === 'Accept recommended' ? 'Accept recommended' : null });
+    }}
+    onPointerUp={end} onPointerCancel={end}>
+    {children}
+    {drag.dx > 40 && drag.yes && <span className="ib-decide-stamp" data-way="yes">{drag.yes}</span>}
+    {drag.dx < -40 && <span className="ib-decide-stamp" data-way="later">Later</span>}
+  </div>;
+}
+
+function QueueGroup({ title, list, current, pick }: { title: string; list: InboxDecision[]; current?: string | null; pick: (id: string) => void }) {
+  if (!list.length) return null;
+  return <><h2>{title}</h2>{list.map(d => <button type="button" key={d.id} aria-current={d.id === current} onClick={() => pick(d.id)}>
+    <HostMark host={d.session.host} agent={d.session.session} />
+    <b>{d.question.prompt}</b><small>{threadName(d)}</small>
+  </button>)}</>;
+}
+
+/** Who asks, where, when, and the way to the whole story. */
+function Source({ d, shown, open }: { d: InboxDecision; shown: (d: InboxDecision) => void; open: () => void }) {
+  useEffect(() => shown(d), [d, shown]);
+  return <p className="ib-decide-source">
+    <HostMark host={d.session.host} agent={d.session.session} />
+    <b>{agentLabel(d)}</b>
+    <span>{projectName(d)}</span>
+    <span>{relativeTime(d.message.created_at, Date.now())}</span>
+    <button type="button" className="ib-decide-thread" onClick={open}><span dir="auto">{threadName(d)}</span><Icon name="external" size={13} /></button>
+  </p>;
+}
+
+function SnoozeButton({ phone, pick }: { phone: boolean; pick: (until: string) => void }) {
+  const [view, setView] = useState<SnoozeView>('times');
+  const [open, setOpen] = useState(false);
+  return <Menu.Root open={open} onOpenChange={(o) => { setOpen(o); setView('times'); }}>
+    <Menu.Trigger className="ib-decide-act" data-decide-snooze="" aria-label="Snooze this thread">
+      <Icon name="clock" size={15} />{!phone && <><span>Snooze</span><Icon name="chevD" size={13} /></>}
+    </Menu.Trigger>
+    <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={6}>
+      <Menu.Popup className="ib-pm">
+        <SnoozeTimes view={view} onView={setView} onPick={pick} onClose={() => setOpen(false)} />
+      </Menu.Popup>
+    </Menu.Positioner></Menu.Portal>
+  </Menu.Root>;
+}
+
+function SendToButton({ phone, rows, from }: { phone: boolean; rows: ReadonlyMap<string, InboxListRow>; from: string }) {
+  const seen = new Set<string>();
+  const others = [...rows.values()].filter(r => r.thread_id !== from).flatMap(r => {
+    const name = r.thread_name || r.subject;
+    if (!name || seen.has(name)) return [];
+    seen.add(name);
+    return [{ id: r.thread_id, name }];
+  }).slice(0, 5);
+  return <Menu.Root>
+    <Menu.Trigger className="ib-decide-act" data-decide-sendto="" aria-label="Send to another agent">
+      <Icon name="send" size={15} />{!phone && <><span>Send to an agent</span><Icon name="chevD" size={13} /></>}
+    </Menu.Trigger>
+    <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={6}>
+      <Menu.Popup className="ib-pm">
+        {others.map(o => <Menu.Item key={o.id} className="ib-pmi">{o.name}</Menu.Item>)}
+      </Menu.Popup>
+    </Menu.Positioner></Menu.Portal>
+  </Menu.Root>;
+}
+
+function Finished({ item, openThread }: { item: InboxLookItem; openThread: (threadId: string, messageId?: string) => void }) {
+  const [draft, setDraft] = useState<ReviewDraft>({ words: '', marks: [] });
+  const [send] = useState(feedbackSender);
+  const files = useQuery({
+    queryKey: ['decide-files', item.thread.id, item.id],
+    queryFn: async () => {
+      const model = await inboxApi.attachments(item.thread.id);
+      return [...model.attachments, ...(model.inline_images ?? [])];
+    },
+  });
+  const loaded = useRef(false);
+  if (!files.data) return <p role="status">Loading pictures…</p>;
+  loaded.current = true;
+  return <ReviewItem key={item.id} item={present(item, files.data, undefined)} draft={draft} step={() => {}}
+    onSeen={() => { void markSeen(item.id); }} change={patch => setDraft(d => ({ ...d, ...patch }))} pending={false}
+    send={() => send(item, draft, files.data!)}
+    source={{ id: item.thread.id, messageId: item.id, name: item.thread.thread_name || item.thread.subject || item.title }}
+    thread={() => openThread(item.thread.id, item.id)} />;
+}
