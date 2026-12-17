@@ -56,7 +56,7 @@ const ITEM = [
   ':::',
 ].join('\n');
 
-let world: { url: string; thread: string };
+let world: { url: string; thread: string; message: string };
 
 test.describe.configure({ mode: 'serial' });
 test.use({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
@@ -86,7 +86,7 @@ test.beforeAll(async () => {
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'send_message', arguments: { project_path: folders[project], agent_host: 'claude-code', agent_session: session, ...args } } }),
     });
     const text = await res.text();
-    return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string } } }).result.structuredContent;
+    return (JSON.parse(text.startsWith('{') ? text : text.split('\n').find((l) => l.startsWith('data: '))!.slice(6)) as { result: { structuredContent: { thread_id: string; message_id: string } } }).result.structuredContent;
   };
   // A list like a person's: a few threads in each project.
   const others: [string, string][] = [
@@ -99,7 +99,7 @@ test.beforeAll(async () => {
   ];
   for (const [i, [project, subject]] of others.entries()) await say(project, `ses_calm_other_${i}`, { subject, body: `${subject}. Nothing to answer.` });
   const item = await say('harbor', 'ses_calm_item', { subject: 'Docs setup for harbor, fern-api and quill-docs', body: `The three docs projects need one setup step each on your computer.\n\n${ITEM}` });
-  world = { url, thread: item.thread_id };
+  world = { url, thread: item.thread_id, message: item.message_id };
 });
 
 test.afterAll(async () => {
@@ -137,8 +137,10 @@ async function open(page: Page) {
   await page.goto(`${world.url}/#thread=${world.thread}`);
   await expect(done(page)).toBeVisible();
   await page.waitForTimeout(600);
-  const hide = page.getByRole('button', { name: /sidebar/i }).first();
-  if (await hide.isVisible().catch(() => false)) {
+  const hide = page.locator('.ib-listcol button').first();
+  const label = (await hide.getAttribute('aria-label').catch(() => null)) ?? '';
+  if (shots) writeFileSync(join(shots, 'debug-sidebar.txt'), `${label}\n`);
+  if (/sidebar|list|panel/i.test(label)) {
     await hide.click();
     await page.waitForTimeout(400);
   }
@@ -170,6 +172,7 @@ test('three commands, one after the other: the item keeps its height while each 
     else await expect(page.locator('.ib-acr-run').nth(i)).toHaveAttribute('data-run-state', /done|failed/, { timeout: 30_000 });
     await page.waitForTimeout(400);
     const rest = [settled, ...(await doneTops(page))];
+    if (shots) writeFileSync(join(shots, `debug-run-${today ? 'today' : 'new'}-${i}.json`), JSON.stringify(await (await fetch(`${world.url}/api/inbox/messages/${world.message}/run`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })).json(), null, 1));
     moves.push({ command: COMMANDS[i]!, onPress: settled - before, duringRun: Math.max(...rest) - Math.min(...rest) });
   };
 

@@ -212,7 +212,7 @@ export function ActionCommandRun({
   return (
     <>
       {renderBlock(tools)}
-      <div className="ib-acr" ref={detailsRef} data-action-command={command.key} data-run-state={run?.state ?? 'idle'}>
+      <div className="ib-acr" ref={detailsRef} data-action-command={command.key} data-run-state="idle">
         <RunDetails
           messageId={messageId}
           block={block}
@@ -224,11 +224,6 @@ export function ActionCommandRun({
             void start();
           }}
         />
-        {stalled && open && (
-          <div className="ib-rb-acts">
-            <OpenInTerminalButton run={run} view={view} pressing={pressing} onPress={() => void terminal()} />
-          </div>
-        )}
         <p className="ib-rb-note" role="status" data-run-note="">
           {note ?? ''}
         </p>

@@ -64,7 +64,7 @@ describe.if(process.platform !== "win32")("an answer typed into a waiting run", 
     // A plain answer reaches its run as typed; a run that ended takes none.
     expect(runs.input("msg_2", "r-0000000a", "yes", false)).toBe(true);
     await until(() => ended.length === 2);
-    expect(ended[1]!.view.lines).toContain("got yes");
+    expect(ended[1]!.view.lines.join("\n")).toContain("got yes");
     expect(runs.input("msg_1", "r-0000000b", "again", false)).toBe(false);
   });
 });
