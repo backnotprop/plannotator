@@ -52,3 +52,11 @@
 @media (prefers-reduced-motion: reduce) {
   :root[data-lean~="b"] .pn-inbox .ib-file-head * { transition: none; }
 }
+
+/* B: ⋯ and × close the file's bar side by side, the quiet ones before them (stepper, pen, comments, full screen), so a
+   faded one leaves no hole between them. The actions' box lends its items to the bar so full screen can sit before ⋯. */
+@media (min-width: 768px) {
+  :root[data-lean~="b"] .pn-inbox .ib-file-head > .ib-file-actions:not([hidden]) { display: contents; }
+  :root[data-lean~="b"] .pn-inbox .ib-file-head :is([data-full-view-more], :has(> [data-full-view-more])) { order: 2; }
+  :root[data-lean~="b"] .pn-inbox .ib-file-head > :last-child { order: 3; }
+}

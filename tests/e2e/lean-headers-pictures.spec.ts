@@ -154,10 +154,10 @@ test.afterAll(async () => {
   await removeInboxScratch();
 });
 
-async function open(browser: Browser, phone = false): Promise<Page> {
+async function open(browser: Browser, phone = false, sidebar = false, width = 1900): Promise<Page> {
   const { defaultBrowserType: _, ...iphone } = devices['iPhone 15']!;
-  const context = await browser.newContext({ ...(phone ? iphone : { viewport: { width: 1900, height: 1000 }, deviceScaleFactor: 2 }), colorScheme: 'dark', reducedMotion: 'reduce' });
-  await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url }]);
+  const context = await browser.newContext({ ...(phone ? iphone : { viewport: { width, height: 1000 }, deviceScaleFactor: 2 }), colorScheme: 'dark', reducedMotion: 'reduce' });
+  if (!sidebar) await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url }]);
   await context.route('**/voice/status*', (route) => route.fulfill({ json: { state: 'ready', plan: null } }));
   return context.newPage();
 }
@@ -222,6 +222,12 @@ test('1, 2 and 5: a thread beside its open HTML page, that page full screen, Mar
   const page = await open(browser);
   await openFile(page, 'berth-planner.html');
   await shoot(page, '1-thread-html', true);
+  // B with the pointer on the file's bar: what shows on pointing.
+  await page.evaluate(() => document.documentElement.setAttribute('data-lean', 'a b'));
+  await page.locator('.ib-vhead.ib-file-head .ib-fn').hover();
+  await page.waitForTimeout(500);
+  await page.screenshot({ path: join(shots, '1-thread-html-b-hover.png'), scale: 'css' });
+  await page.screenshot({ path: join(shots, '1-thread-html-b-hover-close.png'), clip: { x: 0, y: 0, width: 1900, height: 120 } });
   await page.locator('[data-full-screen-toggle]').click();
   await expect(pane(page)).toHaveClass(/ib-full/);
   await page.waitForTimeout(1200);
@@ -256,9 +262,26 @@ test('phone: the thread and a file', async ({ browser }) => {
   await page.context().close();
 });
 
+test('7: A with the text one size up and a 700 px thread', async ({ browser }) => {
+  const post = (text_size: number) => fetch(`${base}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text_size }) });
+  await post(15);
+  try {
+    const page = await open(browser, false, false, 1084);
+    await page.goto(`${url}#thread=${plainThread}`);
+    await expect(page.locator('article.ib-message').last()).toBeVisible({ timeout: 30_000 });
+    measured['7-pane'] = await page.locator('section.ib-pane').first().evaluate((el) => Math.round(el.getBoundingClientRect().width));
+    await shoot(page, '7-text15-700', true);
+    await openFile(page, 'berth-planner.html');
+    await shoot(page, '7-text15-file', true);
+    await page.context().close();
+  } finally {
+    await post(14);
+  }
+});
+
 test('4: the coordinator\'s chat with its Threads panel', async ({ browser }) => {
   fake.configure({ workMs: 200, answer: 'On it.' });
-  const page = await open(browser);
+  let page = await open(browser, false, true);
   await page.goto(url);
   await page.locator('[data-coordinator-new]').first().click();
   const d = page.locator('dialog[data-compose]');
@@ -275,7 +298,11 @@ test('4: the coordinator\'s chat with its Threads panel', async ({ browser }) =>
   const session = argv[argv.indexOf('--session-id') + 1]!;
   await tell({ reply_to: id, agent_session: session, body: 'Good morning. I read every thread from the night: the tide import is fixed, the berth planner page is up for review, and nothing is stuck.' });
   await expect(chat.locator('article.ib-message:not([data-co-first])')).toHaveCount(3, { timeout: 30_000 });
-  await page.waitForTimeout(1000);
+  await page.context().close();
+  page = await open(browser);
+  await page.goto(`${url}#thread=${id}`);
+  await expect(page.locator('section.ib-pane[data-co-chat] article.ib-message').last()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1500);
   await shoot(page, '4-coordinator', true);
   await page.context().close();
 });
