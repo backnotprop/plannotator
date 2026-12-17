@@ -783,8 +783,11 @@ Details that surprise people:
 
 - **Separate reviews append separate decisions.** Once a plan review has
   settled, a retry or a late decision from a second tab in that same session
-  gets `{ ok: true, duplicate: true }` from Bun and Pi. Neither writes another
-  record. A new review of the same plan can still append its own decision.
+  gets `{ ok: true, duplicate: true, decision }` from Bun and Pi (`decision`:
+  `approved`, `denied`, or Bun's `handed-over` for "Decide in Claude Code
+  instead"; the page shows that screen, `settledElsewhere`). Neither writes
+  another record. Bun's `/api/host-dialog` waits for an Approve or Deny
+  already saving, so it never settles under one. A new review of the same plan can still append its own decision.
 - **Index durability is a practical guarantee, not a formal one.** One record
   is always exactly one line, and the whole line is handed to a single
   append-mode write. That write is not one syscall (`appendFileSync` loops
