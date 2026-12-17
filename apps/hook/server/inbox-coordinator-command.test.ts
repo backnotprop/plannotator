@@ -333,7 +333,7 @@ describe("run", () => {
     };
     const no = { status: 403, json: { code: "not_a_coordinator", error: "Your session is not a coordinator's chat agent." } };
     expect(await guide(["--help"], { status: 200, json: { text: "No instructions.", json: null } })).toBe("# The coordinator: a guide for the agent that is one");
-    expect(await guide(["--help"], no)).toBe("# Coordinators: reading them and acting on them from outside");
+    expect(await guide(["--help"], no)).toBe("# Coordinators: reading, acting on and managing them from outside");
     expect(await guide(["--of", "Release week", "--help"], no)).toBe("# The coordinator: a guide for the agent that is one");
   });
 
@@ -408,6 +408,14 @@ describe("run", () => {
     expect(await runInboxCoordinatorCommand(["coordinators", "--help"], help.deps)).toBe(0);
     expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
   });
+});
+
+test("inbox machines: all, or one by name; anything else is bad usage, never a guess", () => {
+  const read = (...argv: string[]) => parseCoordinatorCommand(["machines", ...argv]);
+  expect(read()).toMatchObject({ ok: true, call: { verb: "machines" } });
+  expect(read("list", "--json")).toMatchObject({ ok: true, json: true });
+  expect(read("show", "Mac mini")).toMatchObject({ ok: true, call: { verb: "machines", computer: "Mac mini" } });
+  for (const wrong of [["show"], ["list", "Mac mini"], ["Mac mini"], ["show", "Mac", "mini"], ["--of", "Desk"]]) expect(read(...wrong).ok).toBe(false);
 });
 
 describe("the goal commands' help", () => {

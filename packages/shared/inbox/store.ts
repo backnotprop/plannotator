@@ -1073,6 +1073,11 @@ export class InboxStore {
   /** Undelivered Tidy/Combine wakes. Every successful MCP call checks for one. */
   private readonly tidyWakes = new Set<string>();
   private readonly messageSeq = new Map<string, number>();
+  /**
+   * Every root ever set to Ship it (only added to; a reader checks the root still is): `archivedShipping` reads these,
+   * never every message, as each new thread an agent starts asks it.
+   */
+  private readonly shipItRoots = new Set<string>();
   /** Every page action's id and the "Sent from the page" row it is in, taken back or not (`recordPageAction`). */
   private readonly pageActionRows = new Map<string, string>();
   /** "Sent from the page" rows whose burst is still going on (`settlePageActions`). */
@@ -1501,6 +1506,7 @@ export class InboxStore {
     if (record.scheduled_run) this.placeScheduledLine(record);
     if (first && record.coordinator_note?.kind === "switch") this.switchNotes.set(record.thread_id, [...(this.switchNotes.get(record.thread_id) ?? []), record.id]);
     if (record.super_event && record.idempotency_key) this.scheduledKeys.set(record.idempotency_key, record.id);
+    if (record.thread_id === record.id && shipItOn(record.ship_it)) this.shipItRoots.add(record.id);
     if (!first) return;
     this.notePersonAct(record.thread_id, personActOfMessage(record));
     this.messageSeq.set(record.id, firstSeq);
@@ -1625,10 +1631,14 @@ export class InboxStore {
   /** An archived thread still set to Ship it is its agent's thread: that session's message without reply_to lands there. */
   private archivedShipping(projectId: string, session: string | null | undefined): string | null {
     if (!session) return null;
-    for (const root of this.messages.values()) {
-      if (root.thread_id === root.id && root.resolved_at !== null && shipItOn(root.ship_it) && this.sameProject(root.project_id, projectId) && this.isThreadMember(root.id, session)) return root.id;
+    // The oldest such thread, as a walk of every message in the log's order found it.
+    let found: string | null = null;
+    for (const id of this.shipItRoots) {
+      const root = this.messages.get(id);
+      if (!root || root.resolved_at === null || !shipItOn(root.ship_it) || !this.sameProject(root.project_id, projectId) || !this.isThreadMember(root.id, session)) continue;
+      if (found === null || this.messageSeq.get(id)! < this.messageSeq.get(found)!) found = id;
     }
-    return null;
+    return found;
   }
 
   /** The open thread a message with this `thread` name and no reply_to would join in the project, or null. */

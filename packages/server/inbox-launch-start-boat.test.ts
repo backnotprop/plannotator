@@ -245,7 +245,7 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       if (run.exitCode !== 0) throw new Error(run.stderr.toString());
       return run.stdout.toString().trim();
     };
-    git(repo, "git init -q -b main && git config user.name Dana && git config user.email dana@shop.invalid && git remote add origin git@github.com:acme/shop.git && echo one > a.txt && git add -A && git commit -qm base && echo two > a.txt && echo KEY=1 > .env");
+    git(repo, "git init -q -b main && git config user.name Dana && git config user.email dana@shop.invalid && git remote add origin git@git.acme.invalid:acme/shop.git && echo one > a.txt && git add -A && git commit -qm base && echo two > a.txt && echo KEY=1 > .env");
     const shop = studio.server.store.ensureProject({ name: "shop", root: repo });
     const sent = await windowPost(studio, "/api/inbox/messages", send(shop.id, "All together TOGETHER1", { start_in: "boat" }));
     expect(sent.status).toBe(200);
@@ -256,7 +256,9 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
     const there = join(boat.machines.get(machine)!.home, "shop");
     expect(readFileSync(join(there, "a.txt"), "utf8")).toBe("two\n");
     expect(existsSync(join(there, ".env"))).toBe(false);
-    expect(git(there, "git remote get-url origin && git config user.email")).toBe("https://github.com/acme/shop.git\ndana@shop.invalid");
+    expect(git(there, "git remote get-url origin && git config user.email")).toBe("https://git.acme.invalid/acme/shop.git\ndana@shop.invalid");
+    // The person started it: it works in their folder, on their branch.
+    expect(launchOf(thread_id).boat_branch).toBeUndefined();
 
     // Its work, and a message of its own with a file that is only there.
     git(there, "echo three > b.txt && git add b.txt && git commit -qm 'Add b' && echo notes > notes.md");
@@ -291,9 +293,37 @@ describe("starting Codex on boat, on a sandboxed Inbox with the fake boat linked
       const res = await fetch(`${at(studio)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: COORDINATOR }, ...body }) });
       return { status: res.status, json: (await res.json()) as Json };
     };
+    const git = (cwd: string, script: string) => {
+      const run = Bun.spawnSync(["bash", "-c", script], { cwd, env: { PATH: "/usr/bin:/bin", HOME: root } });
+      if (run.exitCode !== 0) throw new Error(run.stderr.toString());
+      return run.stdout.toString().trim();
+    };
+    git(project.root, "git init -q -b main && git config user.name Dana && git config user.email dana@ledger.invalid && echo one > a.txt && git add -A && git commit -qm base && echo loose > somebodys.txt");
     const started = await command({ verb: "start", agent: "codex", project: "ledger", name: "Rounding", body: "From the coordinator COORD1", in: "boat" });
     expect(started.status).toBe(200);
-    await answered(started.json.json.thread, "From the coordinator COORD1");
+    const thread = started.json.json.thread as string;
+    await answered(thread, "From the coordinator COORD1");
+    // On a branch of its own, which it was told of with its first words, without what others left uncommitted.
+    const { id, boat_branch: branch } = launchOf(thread);
+    expect(branch).toMatch(/^boat-rounding-[a-z0-9]{4}$/);
+    expect(started.json.json.branch).toBe(branch);
+    // The answer says which commit it starts from; another one can be named, and one nobody has starts nothing.
+    const base = git(project.root, "git rev-parse HEAD").slice(0, 10);
+    expect(started.json.text).toContain(`It starts from ${base}, the checkout's last commit.`);
+    const threads = studio.server.store.listRows().length;
+    const nowhere = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat", from: "nowhere" });
+    expect(nowhere.json.error).toContain("no branch or commit nowhere");
+    const option = await command({ verb: "start", agent: "codex", project: "ledger", name: "Nope", body: "Never", in: "boat", from: "--upload-pack=x" });
+    expect(option.json.error).toContain("no branch or commit --upload-pack=x");
+    expect(studio.server.store.listRows().length).toBe(threads);
+    expect(fake.turnTexts().find((text) => text.includes("COORD1"))).toContain(`\`${branch}\``);
+    const there = join(boat.machines.get(JSON.parse(readFileSync(join(studio.data, "inbox", "launch", id, "boat.json"), "utf8")).machine)!.home, "ledger");
+    expect(git(there, "git symbolic-ref --short HEAD && ls")).toBe(`${branch}\na.txt`);
+    // Its commit comes back as that branch after a turn; the checkout is as it was.
+    git(there, "echo two > a.txt && git commit -qam 'Round to cents'");
+    expect((await windowPost(studio, `/api/inbox/messages/${thread}/reply`, { words: "Go on COORD2", idempotency_key: "coord-2" })).status).toBe(200);
+    await waitFor("its commit is on its branch", () => git(project.root, "git for-each-ref --format='%(refname:short) %(subject)' 'refs/heads/boat-*'") === `${branch} Round to cents`, 20_000);
+    expect(git(project.root, "git symbolic-ref --short HEAD && git status --porcelain && cat a.txt")).toBe("main\n?? somebodys.txt\none");
     // A kind boat doesn't run is refused with why, before anything is written.
     const pi = await command({ verb: "start", agent: "pi", project: "ledger", name: "Nope", body: "Never", in: "boat" });
     expect(pi.json.error).toContain("can't run on boat");

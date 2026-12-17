@@ -9,7 +9,9 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { COORDINATOR_SETUP_CHANGED } from "@plannotator/shared/inbox/coordinator-setup-words";
+import { INBOX_MOVED_WAKE_INSTRUCTION } from "@plannotator/shared/inbox/connection";
 import { COORDINATOR_MADE_NOTE } from "@plannotator/shared/inbox/coordinator-watch-words";
+import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { createCoordinatorMadeNotes, COORDINATOR_MADE_SETTLE_MS, type CoordinatorMadeNotesDeps } from "./inbox-coordinator-made";
 import { createInboxCoordinators } from "./inbox-coordinators";
 
@@ -67,6 +69,20 @@ describe("a coordinator made while its chat's agent is still starting", () => {
     // Never again: later looks and changes write nothing more.
     expect(notes.check()).toBe(0);
     expect(tells.length).toBe(1);
+  });
+
+  test("one another agent made is never told that the person did, told at once or held, and its wake is still the Inbox's notice", () => {
+    const { coordinators, notes, state, tells } = setup();
+    notes.made(coordinators.make({ thread_id: "msg_held", name: null }), "Claude Code on Mini");
+    state.live = true;
+    notes.check();
+    notes.made(coordinators.make({ thread_id: "msg_now", name: null }), "Claude Code on Mini");
+    expect(tells.map((t) => t.threadId)).toEqual(["msg_held", "msg_now"]);
+    for (const { body } of tells) {
+      expect(body).toContain("(Claude Code on Mini)");
+      expect(body).not.toContain("The person made this chat");
+      expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, body, "Codex")!.notice).toBe(INBOX_MOVED_WAKE_INSTRUCTION);
+    }
   });
 
   test("a change looks again after a short settle, not at once", () => {
