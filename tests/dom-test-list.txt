@@ -175,7 +175,6 @@ packages/inbox/whatsNewLink.test.tsx
 packages/inbox/whatsNewPanel.test.tsx
 packages/inbox/whatsNewHeader.test.tsx
 packages/inbox/whatsNewTailnet.test.tsx
-packages/inbox/windowSettled.test.ts
 packages/inbox/whatsNewImages.test.tsx
 packages/inbox/replaced.test.tsx
 packages/inbox/answeredInReply.test.tsx

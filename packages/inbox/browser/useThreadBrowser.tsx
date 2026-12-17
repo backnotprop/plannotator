@@ -8,7 +8,7 @@ import type { InboxAnnotationRecord } from '@plannotator/core/inbox-types';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
 import { IN_DESKTOP } from '../shell/DesktopRail';
-import { BrowserPane } from './browserPaneLazy';
+import { BrowserPane } from './BrowserPane';
 
 export function useThreadBrowser(input: {
   threadId: string;

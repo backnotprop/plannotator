@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ImageLightbox } from '../viewerParts';
+import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
 
 /** Keep a normal link for modified clicks. A plain press stays above the goal. */
 export function GoalPicture({ src, alt, label = alt }: { src: string; alt: string; label?: string }) {

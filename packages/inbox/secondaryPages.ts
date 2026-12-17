@@ -5,5 +5,3 @@ export { SettingsPage } from './components/Settings';
 export { PullsPage, ReviewsOff } from './pulls/PullsPage';
 export { SheetPage } from './prs/SheetPage';
 export { StackPage } from './prs/StackPage';
-export { PullReview } from './pulls/PullReview';
-export { ScheduledRoute } from './scheduled/ScheduledPage';
