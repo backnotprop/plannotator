@@ -15,6 +15,7 @@ import { coordinatorFocus, POINT_FRESH_MS, POINT_SHOWN_MS, useCoordinatorMarks }
 import { useRowSteps } from './coordinatorStepChanges';
 import { heldEntries, panelGroups, type CoordinatorLine, type CoordinatorLines } from './useCoordinatorLines';
 import { CoordinatorPeek, OpenThread } from './CoordinatorPeek';
+import { RowGo } from './RowGo';
 import { reasonOf } from './rowReason';
 import { VisibleRows, type RowPlace } from './VisibleRows';
 import { inboxWaitingWords } from '@plannotator/core/inbox-waiting';
@@ -113,6 +114,11 @@ const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, 
         </span>
         {detail && <span className="ib-sr" data-co-waiting={!reason ? '' : undefined} dir="auto">{detail}</span>}
       </button>
+      {/* Straight to the thread, past the row's details (the person, 2026-12-17). It lies over the step count, so
+          nothing on the row moves. */}
+      <span className="ib-co-gos">
+        <RowGo title="Open thread" label={`Open thread: ${title}`} onPress={() => onOpen(line.id)} />
+      </span>
       {peekOpen && (
         <CoordinatorPeek
           id={peekId}
