@@ -11383,6 +11383,19 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         return json({ card: store.cardWire(personCardMove(cardMatch[1]!, body)) });
       }
 
+      // An address with only #msg=. The same read-only lookup as read_thread can
+      // find a reply even when its thread isn't in a linked computer's list.
+      const messageLink = /^\/api\/inbox\/messages\/([A-Za-z0-9_]+)\/thread$/.exec(path);
+      if (messageLink && req.method === "GET") {
+        const id = messageLink[1]!;
+        if (!isInboxId("msg", id)) return json({ thread_id: null, machine: null });
+        const local = store.message(id);
+        if (local) return json({ thread_id: local.thread_id, machine: null });
+        const far = url.searchParams.get("machines") === "1" && !fromDeviceDoor.has(req)
+          ? await machines.readThread({ message_id: id, limit: 1 }) : null;
+        return json({ thread_id: far?.answer.thread_id ?? null, machine: far?.machine ?? null });
+      }
+
       const threadMatch = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)$/.exec(path);
       if (threadMatch && req.method === "GET") {
         if (url.searchParams.get("machines") === "1" && !fromDeviceDoor.has(req)) {
