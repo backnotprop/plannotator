@@ -2,15 +2,12 @@
 import path from 'path';
 import { defineConfig, mergeConfig } from 'vite';
 import { viteSingleFile } from 'vite-plugin-singlefile';
-import pkg from '../../package.json';
-import { inboxImports } from '../../build/inbox-imports';
 import { inboxPageMarks } from '../../build/inbox-page-marks';
 import { sharedConfig } from './vite.config';
 
 export default mergeConfig(
   sharedConfig,
   defineConfig({
-    plugins: [inboxImports(pkg.version), inboxPageMarks(), viteSingleFile()],
     resolve: { alias: [{ find: /^@pierre\/diffs$/, replacement: '@pierre/diffs-sem' }] },
     build: {
       emptyOutDir: true,
