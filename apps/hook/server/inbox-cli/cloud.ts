@@ -12,7 +12,7 @@ type C = Ctx<ThreadRef>;
 async function cloudOn(ctx: C): Promise<void> {
   const settings = await ctx.read("/api/inbox/settings?store=0");
   const on = (settings.body?.experimental as { cloud_agents?: { on?: boolean } } | undefined)?.cloud_agents?.on === true;
-  if (settings.status === 200 && !on) refuse("cloud_agents_off", "Cloud agents are off on this computer, so nothing was read or changed. They are an experimental switch only the person turns on.");
+  if (!on) refuse("cloud_agents_off", "Cloud agents are off on this computer, so nothing was read or changed. They are an experimental switch only the person turns on.");
 }
 
 interface CloudAgentView {

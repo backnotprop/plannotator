@@ -42,6 +42,7 @@
  */
 
 import { commandByOf } from "./inbox-command-by";
+import { isWindowRequest } from "./inbox-cross-site";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_OPEN_IN_DEFAULT_APP, inboxOpenInAllows, inboxOpenInPolicy } from "@plannotator/core/inbox-types";
 import { getOpenInApp, type OpenInApp, type OpenInPlatform } from "@plannotator/core/open-in-apps";
@@ -638,7 +639,18 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
     // Refused before any bytes are copied, so a refusal leaves no blob behind.
     if (message.author.kind !== "agent") throw new InboxError("validation_error", "message_id: only an agent's message takes a file it names.", { field: "message_id" });
     if (!store.messageAnswerable(message.id)) throw new InboxError("thread_resolved", "This thread is resolved; reopen it to annotate.");
-    const roots = reachOf(req, scope, body.path);
+    // Not the person's press (a command, a bare call): only a file the message names, as a relative path inside the
+    // thread's project, never a dotfile or a dot-folder, at its realpath there (a link out of the project is not found).
+    const door = context.doorOf?.(req);
+    const press = door ? door.window : isWindowRequest(req, body, serverSession);
+    if (!press) {
+      const parts = body.path.replace(/\\/g, "/").split("/");
+      if (isAbsolute(body.path) || /^[A-Za-z]:/.test(body.path) || body.path.startsWith("~") || parts.some((part) => part === ".." || part.startsWith("."))) {
+        throw new InboxError("validation_error", "path: a file inside the thread's project, as the message names it: no absolute path, no .., no dotfile.", { field: "path" });
+      }
+      if (!namedBy(scope, body.path)) throw new InboxError("validation_error", "path: the message does not name that file.", { field: "path" });
+    }
+    const roots = press ? reachOf(req, scope, body.path) : threadFolders(scope);
     const file = await locate(req, roots, scope, body.path, false);
     if (!file.ok) throw new InboxError("attachment_missing", file.code === "refused" ? `${body.path} does not show here.` : notFoundSentence(req, scope, body.path, away(file)));
     // The pane showed the PR's version: a comment on it attaches this computer's file only when that is the same text.

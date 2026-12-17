@@ -1291,6 +1291,7 @@ const ERROR_STATUS: Record<string, number> = {
   initiative_not_found: 404,
   initiative_exists: 409,
   initiative_person_only: 403,
+  not_ended: 409,
   // Over your tailnet (packages/server/inbox-tailscale.ts).
   tailscale_env_decides: 409,
   // Settings → Capabilities → Experimental, while PLANNOTATOR_EXPERIMENTAL decides.
@@ -8658,6 +8659,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * keep no author of their own (rename, archive, read and delete record theirs where they are written).
    */
   const COMMAND_LOGGED = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/(pin|priority|tags|snooze|mark-unread|remove-agent|remove-agent\/undo)$/;
+  /** The routes `plannotator inbox` commands write (here, or through the forward to a linked computer) that a bare call reaches. */
+  const AGENT_UNLESS_PRESSED = /^\/api\/inbox\/(?:m\/[^/]+\/)?(?:agent-faces|projects\/[^/]+\/(?:picture|tags)|initiatives(?:\/[^/]+)?|messages\/[^/]+\/to|combine(?:\/cmb_[^/]+\/(?:cancel|undo))?|tidy|artifact-pins|settings\/storage\/old-archived\/delete|cards\/crd_[^/]+|cloud-moves\/[^/]+\/(?:move|move-cancel|bring-back))$/;
   /** The other changes a command makes that keep no author of their own: an agent's name or face, a project's icon or tags, a tag's rename, delete or restore, a message sent on, an agent's Delete. */
   const COMMAND_LOGGED_MORE = /^\/api\/inbox\/(?:(agent-faces|artifact-pins|open-in\/file\/attach|combine|tidy|settings\/storage\/old-archived\/delete)|(?:projects|initiatives|messages|launch|scheduled|cloud-moves|cloud-agents)\/([A-Za-z0-9_.-]+)(?:\/(picture|tags|to|delete|stop|restore|move|move-cancel|bring-back|test))?)$/;
   const logCommandWrite = (req: Request, body: Record<string, unknown>) => {
@@ -8681,6 +8684,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     try {
       const value = await req.json();
       const body = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
+      // A bare call to a route a command uses, that is not a window's press (no `by`, no page): an agent's, never the
+      // person's. It is named as "An agent" (inbox-command-by.ts), as a command's `by` is.
+      if (req.method === "POST" && body.by === undefined && !fromDeviceDoor.has(req) && AGENT_UNLESS_PRESSED.test(new URL(req.url).pathname) && !isWindowRequest(req, body, serverSession)) body.by = {};
       logCommandWrite(req, body);
       return body;
     } catch {
@@ -10428,6 +10434,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const cloudView = () => ({ agents: cloudAgents.listed().map(cloudAgents.view) });
         if (path === "/api/inbox/cloud-agents" && req.method === "GET") return json({ ...cloudView(), available: await cloudGate.available(cloudAgents.listed().length) });
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
+        // Pairing, Test, keys and the wake address only while the person has cloud agents on: off, nothing is changed or woken.
+        if (!cloudAgentsOn()) return json({ error: "Cloud agents are off on this computer.", code: "cloud_agents_off" }, 404);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         try {

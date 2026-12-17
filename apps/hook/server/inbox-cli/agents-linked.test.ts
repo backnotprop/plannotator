@@ -164,6 +164,9 @@ describe("agents by command, on two linked computers", () => {
     await waitFor("own listed", async () => ((await command(a, ["list", "--all"])).json?.agents as Json[] | undefined)?.find((x) => x.id === own.launchId)?.can?.includes("stop") === true, 30_000);
     const posingAll = { by: { person: true }, person: true, window: true, from_window: true, serverSession: a.serverSession };
     const viaCommand = localRouteFetch(a.port, 30_000);
+    // An agent at work is never deleted by a command or a bare call, whatever it claims: only an ended one.
+    for (const body of [posingAll, {}]) expect((await viaCommand(`/api/inbox/launch/${own.launchId}/delete`, { method: "POST", body: JSON.stringify(body) })).status).toBe(409);
+    expect(own.rootOf().launch?.deleted_at ?? null).toBeNull();
     expect((await viaCommand(`/api/inbox/launch/${own.launchId}/stop`, { method: "POST", body: JSON.stringify(posingAll) })).status).toBe(200);
     await waitFor("stopped by command", () => own.rootOf().launch?.stopped_by_command === true, 20_000);
     expect(own.rootOf().launch?.stopped_by_person_at).toBeUndefined();

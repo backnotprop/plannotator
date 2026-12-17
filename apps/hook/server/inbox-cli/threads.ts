@@ -87,7 +87,10 @@ const filesOf = (m: ShownMessage) => (m.attachments ?? []).flatMap((f) => (typeo
 /** A message whole, as show --all and --expand print it: its id, time and who, its words, and its files by name. */
 function wholeOf(m: ShownMessage): string {
   const files = filesOf(m);
-  return `── ${m.id ?? ""}  ${localTime(m.created_at)}  ${whoOf(m)}\n${(m.body ?? "").trimEnd()}\n${files.length ? `Files: ${files.map(plainName).join(", ")}\n` : ""}`;
+  // Every line of the words sits behind a gutter, so no message can print a line that reads as another's header:
+  // who wrote it is the stored author's, said only in the header.
+  const words = (m.body ?? "").trimEnd().split("\n").map((l) => `  │ ${l}`).join("\n");
+  return `── ${m.id ?? ""}  ${localTime(m.created_at)}  ${whoOf(m)}\n${words}\n${files.length ? `  Files: ${files.map(plainName).join(", ")}\n` : ""}`;
 }
 
 /** A message in --json: its whole words (the person's sent comments are in their reply), and its files by name. */

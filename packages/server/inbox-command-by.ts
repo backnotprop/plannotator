@@ -39,7 +39,8 @@ export function commandSenderOf(by: Record<string, unknown>): CommandSender {
  */
 export function commandAsk(text: string, by: Record<string, unknown>): string {
   const { name } = commandSenderOf(by);
-  const said = text.replace(/^The person (picked|asked)/, `${name}, another agent working with the person, $1`).replace(/^The person added/m, `${name} added`).replace(/ their words win\./, " its words win.");
+  const who = name === "An agent" ? "Another agent working with the person" : `${name}, another agent working with the person,`;
+  const said = text.replace(/^The person (picked|asked)/, `${who} $1`).replace(/^The person added/m, `${name} added`).replace(/ their words win\./, " its words win.");
   return `${agentCommandNotice(name)}\n\n${said}`;
 }
 

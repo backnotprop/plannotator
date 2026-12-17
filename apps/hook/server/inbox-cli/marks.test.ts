@@ -29,7 +29,8 @@ function world() {
         agents: [{ agents: [agent("done", "ended", false), agent("busy", "working", true)] }],
       });
     }
-    if (path === "/api/inbox/projects") return Response.json({ projects: [{ id: "prj_1", name: "api", root: "/w/api", threads: 1 }] });
+    if (path === "/api/inbox/projects") return Response.json({ projects: [{ id: "prj_1", name: "api", root: "/w/api", threads: 1, look: { hue: 2 } }, { id: "prj_2", name: "web", root: "/w/web", threads: 1, picture: "2026-12-01T00:00:00.000Z" }] });
+    if (path === "/api/inbox/agent-faces") return Response.json({ faces: { done: { face: "glass-red", sessions: [] }, busy: { face: "agent", name: "Ada's helper", sessions: [] } }, rev: 1 });
     if (path === `/api/inbox/m/${FAR}/projects`) return Response.json({ projects: [] });
     if (path === `/api/inbox/threads/${THREAD}`) return Response.json({ thread: { messages: [{ id: THREAD, body: "Hi" }, { id: "msg_reply", body: "Go on", to: { session: "ses-old" } }] } });
     return Response.json({ error: "Not found.", code: "not_found" }, { status: 404 });
@@ -75,6 +76,17 @@ describe("marks, tags and moves by command", () => {
     await w.run("tags", ["rename", "release", "shipping"]);
     expect(w.posts.length).toBeGreaterThanOrEqual(5);
     for (const post of w.posts) expect(post.body.by).toEqual({ host: "codex", session: "s-1" });
+  });
+
+  test("an undo puts back exactly what was there; what the person may have set is never written over", async () => {
+    const w = world();
+    expect((await w.run("agents", ["face", "done", "glass-blue"])).answer.undo).toBe("plannotator inbox agents face done glass-red");
+    expect((await w.run("projects", ["picture", "prj_1", "--letters", "5"])).answer.undo).toBe("plannotator inbox projects picture prj_1 --letters 2");
+    const posts = w.posts.length;
+    expect((await w.run("agents", ["rename", "busy", "Mine"])).answer.error.code).toBe("person_value");
+    expect((await w.run("agents", ["rename", "busy", "--reset"])).answer.error.code).toBe("person_value");
+    expect((await w.run("projects", ["picture", "prj_2", "--reset"])).answer.error.code).toBe("person_value");
+    expect(w.posts.length).toBe(posts);
   });
 
   test("a message is moved only within its own thread", async () => {

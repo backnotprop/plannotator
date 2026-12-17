@@ -1270,6 +1270,8 @@ export function createInboxLaunch(options: {
   };
 
   /** The run line of a launched root; null for an agent with no host here. */
+  /** The run lines of an agent that has ended: what a Delete that is not the person's press may remove. */
+  const ENDED_RUNS: ReadonlySet<string> = new Set(["stopped", "failed", "missing", "clone_failed", "clone_cancelled"]);
   const runOfRoot = (root: InboxMessage): InboxRun | null => {
     // Read again after an await: a saved reply's Resume a move or a take-back dropped meanwhile has no launch (no line).
     const launch = root.launch;
@@ -2850,6 +2852,12 @@ ${result.text}`);
         if (under) return json(await under);
         // Deleted already (a second Delete, from a stale window): nothing more. Its folder path may be another launch's now.
         if (launch.deleted_at) return json({ ok: true });
+        // Not the person's press (a command's, a bare call, another computer's without a window): only an agent that has
+        // ended goes. One at work or waiting is refused, whatever the caller read before.
+        if (byCommand || (door ? !door.window : !isWindowRequest(req, body, options.serverSession))) {
+          const run = runOfRoot(root)?.state ?? null;
+          if (!run || !ENDED_RUNS.has(run)) throw new InboxError("not_ended", "That agent has not ended: only an ended agent's record is deleted this way. Nothing changed.");
+        }
         const done = (async (): Promise<Record<string, unknown>> => {
           // Still cloning: the clone is called off and its folder goes (the record says deleted first, so it stays so).
           const cloning = clones.get(launch.id);

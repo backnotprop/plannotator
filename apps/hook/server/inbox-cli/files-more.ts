@@ -21,11 +21,13 @@ export const FILE_ATTACH_COMMANDS: readonly Command<ThreadRef>[] = [
     refs: 1,
     words: "rest",
     route: { method: "POST", path: "open-in/file/attach" },
-    help: "Attach a file an agent's message names (as it wrote it) to that message, as commenting on it in the window does; it then lists with the thread's files. Only a kind the window takes comments on, at most the upload size.",
+    help: "Attach a file an agent's message names (exactly as it wrote it, a path inside the thread's project: no absolute path, no .., no dotfile) to that message, as commenting on it in the window does; it then lists with the thread's files. Only a kind the window takes comments on, at most the upload size. On this computer's threads only: a linked computer's runs it there.",
     example: "attach msg_01JZ… msg_01JZR… docs/plan.md",
     check: (a) => (a.words.length >= 2 ? null : "attach takes the thread, the message's id and the file it names."),
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
+      // The file is read on the computer the thread lives on, and this one cannot ask that of another computer.
+      if (!ref.computer.self) refuse("not_possible_there", `A file a message names is attached only on the computer its thread lives on: run this on ${ref.computer.name}: ${ctx.again}.`, "thread");
       const [message, ...rest] = a.words;
       const named = rest.join(" ");
       const answer = await ctx.post(ref, { thread: ref.row.thread_id, message, path: named, idempotency_key: `cli-${crypto.randomUUID()}` }, "open-in/file/attach");

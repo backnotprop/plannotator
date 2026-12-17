@@ -58,12 +58,19 @@ export const PROJECT_MARK_COMMANDS: readonly Command<Ref>[] = [
     },
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
+      // What it shows now, so the undo puts back exactly that: a picture uploaded in the window cannot be sent back by
+      // a command, so it is never replaced or removed by one; an icon picked there with a glyph or an agent's icon, the same.
+      const now = ref.folder as { picture?: unknown; look?: { hue?: number; glyph?: string; face?: string } | null };
+      if (now.picture !== undefined || now.look?.face || now.look?.glyph) {
+        refuse("person_value", `${labelOf(ref.folder, ref.computer)} shows an icon set in the window (${now.picture !== undefined ? "an uploaded picture" : "a picked icon"}), which may be the person's. A command does not replace or remove it: it could not be put back. Nothing changed.`, "project");
+      }
+      const back = typeof now.look?.hue === "number" ? `--letters ${now.look.hue}` : "--reset";
       const hue = a.flags.get("--letters");
       const file = a.flags.get("--file");
       const name = labelOf(ref.folder, ref.computer);
       if (typeof hue === "string") {
         await ctx.post(ref, { look: { hue: Number(hue) } });
-        return { text: `${name} shows its letters on colour ${hue}.\n`, json: { project: { id: ref.folder.id, name: ref.folder.name }, letters: Number(hue) }, undo: line(ctx.self, `picture ${ref.folder.id} --reset`, ref), subject: ref.folder.name };
+        return { text: `${name} shows its letters on colour ${hue}.\n`, json: { project: { id: ref.folder.id, name: ref.folder.name }, letters: Number(hue) }, undo: line(ctx.self, `picture ${ref.folder.id} ${back}`, ref), subject: ref.folder.name };
       }
       if (typeof file === "string") {
         let bytes: Buffer | null = null;
@@ -75,11 +82,11 @@ export const PROJECT_MARK_COMMANDS: readonly Command<Ref>[] = [
         if (!bytes) return refuse("validation_error", "The picture is more than 512 KB. Nothing changed.", "file");
         await ctx.post(ref, { look: null });
         await ctx.post(ref, { picture: `data:${TYPES[extname(file).toLowerCase()]};base64,${bytes.toString("base64")}` });
-        return { text: `${name} shows the picture now.\n`, json: { project: { id: ref.folder.id, name: ref.folder.name }, picture: true }, undo: line(ctx.self, `picture ${ref.folder.id} --reset`, ref), subject: ref.folder.name };
+        return { text: `${name} shows the picture now.\n`, json: { project: { id: ref.folder.id, name: ref.folder.name }, picture: true }, undo: line(ctx.self, `picture ${ref.folder.id} ${back}`, ref), subject: ref.folder.name };
       }
       await ctx.post(ref, { look: null });
       await ctx.post(ref, { picture: null });
-      return { text: `${name} shows the picture its repository gives again (or its letters).\n`, json: { project: { id: ref.folder.id, name: ref.folder.name }, reset: true }, undo: null, subject: ref.folder.name };
+      return { text: `${name} shows the picture its repository gives again (or its letters).\n`, json: { project: { id: ref.folder.id, name: ref.folder.name }, reset: true }, undo: back === "--reset" ? null : line(ctx.self, `picture ${ref.folder.id} ${back}`, ref), subject: ref.folder.name };
     },
   },
   tagChange(true),

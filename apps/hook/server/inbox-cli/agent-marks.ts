@@ -5,7 +5,7 @@
  * Delete is permanent: without --yes it only says what it would delete.
  */
 
-import { INBOX_AGENT_FACES } from "@plannotator/core/inbox-types";
+import { INBOX_AGENT_FACES, isInboxAgentFace } from "@plannotator/core/inbox-types";
 import { type AgentRef, labelOf } from "./agents";
 import { type Command, plainName, refuse } from "./commands";
 
@@ -28,6 +28,9 @@ export const AGENT_MARK_COMMANDS: readonly Command<AgentRef>[] = [
     check: (a) => ((a.words.length > 0) === a.flags.has("--reset") ? "rename takes a new name, or --reset." : null),
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
+      // A name given before may be the person's, and agents are never told it, so a command can neither put it back nor
+      // know it: it is never written over or taken off by command.
+      if (ref.look?.named) refuse("person_value", `${labelOf(ref)} already has a name given in the window, which may be the person's. A command does not change or remove it: it could not be put back. Nothing changed.`, "agent");
       const name = a.flags.has("--reset") ? null : a.words.join(" ").replace(/\s+/g, " ").trim();
       await ctx.post(ref, { ...keyOf(ref), name }, "agent-faces");
       return {
@@ -47,15 +50,18 @@ export const AGENT_MARK_COMMANDS: readonly Command<AgentRef>[] = [
     route: { method: "POST", path: "agent-faces" },
     help: "Choose the icon an agent shows, as its icon picker does; agent is its own mark again.",
     example: "face launch_01JZ… glass-blue",
-    check: (a) => (a.words.length === 1 && (INBOX_AGENT_FACES as readonly string[]).includes(a.words[0]!) ? null : `face takes one of: ${INBOX_AGENT_FACES.join(", ")}.`),
+    // Any face the window keeps is taken back (an undo puts back exactly the one there was); the list names the built-in ones.
+    check: (a) => (a.words.length === 1 && isInboxAgentFace(a.words[0]) ? null : `face takes one of: ${INBOX_AGENT_FACES.join(", ")}.`),
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
       const face = a.words[0]!;
+      const before = ref.look?.face ?? "agent";
+      if (before === face) return { text: `${labelOf(ref)} shows ${face} already. Nothing changed.\n`, json: { agent: { id: ref.agent.id, computer: ref.computer.name }, face, changed: false }, undo: null };
       await ctx.post(ref, { ...keyOf(ref), face }, "agent-faces");
       return {
         text: face === "agent" ? `${labelOf(ref)} shows its own mark again.\n` : `${labelOf(ref)} shows ${face} now.\n`,
         json: { agent: { id: ref.agent.id, computer: ref.computer.name }, face },
-        undo: face === "agent" ? null : line(ctx.self, `face ${ref.agent.id} agent`),
+        undo: line(ctx.self, `face ${ref.agent.id} ${before}`),
         subject: labelOf(ref),
       };
     },
