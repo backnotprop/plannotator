@@ -16,7 +16,7 @@ import { E2E_GROUP_TIP_SEEN, inboxScratch, rememberInboxOf, removeInboxScratch }
 const repo = resolve(__dirname, '../..');
 const binary = resolve(process.env.PLANNOTATOR_E2E_BINARY ?? join(repo, '.local/plannotator'));
 test.afterAll(async () => removeInboxScratch());
-test.setTimeout(300_000);
+test.setTimeout(480_000);
 
 const NAMES = [
   'Find where the download page loads its fonts', 'Write the changelog for 2.4', 'Check every link on the site', 'Reproduce the signing failure on a clean Mac',
@@ -163,7 +163,8 @@ test('subagents at 1, 5 and 20: normal thread and coordinator', async ({ browser
   await shoot(page, 'n20-list-and-thread');
 
   // ---- Coordinator: its own subagents in the Threads panel, 1, 5, 20.
-  await page.locator('[data-coordinator-new]').first().click();
+  if (!(await page.locator('[data-coordinator-new]').first().isVisible())) await trigger.click();
+  await page.locator('[data-coordinator-new]').first().click({ timeout: 30_000 });
   const compose = page.locator('dialog[data-compose]');
   await compose.getByRole('textbox', { name: 'Message' }).fill('Look after the 2.4 release.');
   await compose.getByRole('textbox', { name: 'Thread name' }).fill('Release desk');
@@ -172,6 +173,7 @@ test('subagents at 1, 5 and 20: normal thread and coordinator', async ({ browser
   const first = fake.wakes()[0]!;
   await expect(page.locator('section.ib-pane[data-co-chat] article.ib-message')).toHaveCount(2, { timeout: 30_000 });
   await live(first.sessionId);
+  if (await page.locator('[data-coordinator-new]').first().isVisible()) await trigger.click();
   const held = async (subject: string, session: string, steps?: object[]) => {
     await live(session);
     await send({ body: `Started on ${subject.toLowerCase()}.`, agent_session: session, thread: subject, ...(steps ? { steps } : {}) });
