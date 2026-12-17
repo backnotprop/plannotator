@@ -2995,6 +2995,24 @@
       "relay": true
     },
     {
+      "name": "POST threads/:id/tell",
+      "method": "POST",
+      "path": "threads/{thread}/tell",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadTell",
+      "window": "/api/inbox/threads/{thread}/tell",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET ask",
       "method": "GET",
       "path": "ask",
