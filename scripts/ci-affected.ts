@@ -383,7 +383,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'main-look.yml': { look: 'no-pr' },
   'fork-look.yml': { look: 'fork' },
   'snapshots-sign-check.yml': { 'sign-and-notarize': 'no-pr' },
-  'candidate.yml': { build: 'no-pr', roundtrip: 'no-pr', publish: 'no-pr' },
+  'candidate.yml': { build: 'no-pr', roundtrip: 'no-pr', macos: 'no-pr', publish: 'no-pr' },
 };
 
 /** Heavy suites (windows.yml) run every job on these, besides their own paths. */

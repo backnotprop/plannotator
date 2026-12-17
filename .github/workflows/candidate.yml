@@ -34,6 +34,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-24.04
+    timeout-minutes: 30
     permissions:
       contents: read
     outputs:
@@ -101,16 +102,19 @@ jobs:
           name: candidate-binaries
           path: plannotator-*
 
-  # The way back: the latest release must open a store this candidate wrote.
+  # There and back: the latest release writes a store, the candidate opens and
+  # uses it, the release opens it again, record for record. The gate script
+  # comes from this workflow's own commit, never from the candidate's ref.
   roundtrip:
     needs: build
     runs-on: ubuntu-24.04
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.build.outputs.sha }}
+          ref: ${{ github.sha }}
           persist-credentials: false
       - name: Install Bun 1.4.4 (authenticated download)
         shell: bash
@@ -134,12 +138,37 @@ jobs:
           gh release download --repo "$GITHUB_REPOSITORY" --pattern plannotator-linux-x64 --pattern plannotator-linux-x64.sha256 --dir release
           (cd release && sha256sum -c plannotator-linux-x64.sha256)
           chmod +x release/plannotator-linux-x64 candidate/plannotator-linux-x64
-      - name: The release opens the candidate's store
+      - name: Release -> candidate -> release on one store
         run: bun scripts/candidate-roundtrip.ts candidate/plannotator-linux-x64 release/plannotator-linux-x64
 
+  # The macOS binaries are cross-compiled on Linux: run one on a Mac before
+  # anyone can switch to it.
+  macos:
+    needs: build
+    runs-on: macos-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: candidate-binaries
+          path: candidate
+      - name: The darwin-arm64 binary starts and names its version
+        env:
+          TAG: ${{ needs.build.outputs.tag }}
+        run: |
+          set -euo pipefail
+          (cd candidate && shasum -a 256 -c plannotator-darwin-arm64.sha256)
+          chmod +x candidate/plannotator-darwin-arm64
+          said="$(candidate/plannotator-darwin-arm64 --version)"
+          echo "$said"
+          [[ "$said" == *"${TAG#v}"* ]] || { echo "expected ${TAG#v}" >&2; exit 1; }
+
   publish:
-    needs: [build, roundtrip]
+    needs: [build, roundtrip, macos]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: write
     steps:

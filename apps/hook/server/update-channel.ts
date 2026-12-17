@@ -1,19 +1,33 @@
 /**
- * `plannotator update --candidate [<tag>]`, `--release` and `--restore [<name>]`: the candidate channel.
+ * `plannotator update --candidate [<tag>]`, `--release` and `--restore [<backup>]`: the candidate channel.
  *
- * A candidate is a GitHub pre-release `vX.Y.Z-rc.N` built by .github/workflows/candidate.yml. Moving onto one
- * swaps only this binary (checksum checked), the way the installer's binary step does, and leaves skills, plugins
- * and install-flags.json as the last release install wrote them. Before the swap the Inbox's data is copied to
- * `<data dir>/backups/<time>-<version>/` (the newest 3 are kept). `--release` puts the latest release's binary
- * back the same way; `--restore` puts a backup's data back (the data it replaces is kept beside the backups).
- * A running Inbox is stopped and started again on the new binary, as the window's Restart does.
+ * A candidate is a GitHub pre-release `vX.Y.Z-rc.N` built by .github/workflows/candidate.yml. A switch, in order:
+ * check (the install script's own binary, a release or candidate version, a candidate newer than what runs, or the
+ * latest release), download and check the sha256, run the downloaded file with --version, stop the Inbox under its
+ * start lock (`whileInboxStopped`, as `plannotator inbox restart`), back the data folder up (update-channel-data.ts),
+ * swap the binary (the one it replaces stays as `<binary>.previous`), start the Inbox again as it ran, and check it
+ * answers on the new version. Any failure puts the binary and the data back and starts the Inbox as it was.
+ * Only the binary changes: skills, plugins and install-flags.json stay as the last release install left them.
  */
-import { chmodSync, copyFileSync, constants, existsSync, mkdirSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { readInboxRegistry, stopInbox } from "@plannotator/shared/inbox/registry";
-import { parseCandidateVersion, parseStableVersion, releaseApiUrl } from "@plannotator/shared/update-check";
+import { isManagedBinary } from "@plannotator/server/auto-update";
+import {
+  fetchLatestFromPage,
+  installCommandFor,
+  isUpdatableVersion,
+  normalizeStableVersion,
+  parseCandidateVersion,
+  readInstallFlags,
+  releaseApiUrl,
+  releasePageUrl,
+} from "@plannotator/shared/update-check";
 import { UPDATE_COMMAND_USAGE } from "./cli";
+import type { InboxStoppedRun } from "./inbox-command";
+import { backupData, cloneFile, defaultBackup, listBackups, restoreData, type CopyFile } from "./update-channel-data";
 
 export interface ChannelDeps {
   currentVersion: string | undefined;
@@ -26,19 +40,21 @@ export interface ChannelDeps {
   execPath?: string;
   arch?: string;
   fetchImpl?: typeof fetch;
-  /** Stop a running Inbox and start it on the binary on disk. Answers whether one was running. */
-  restartInbox?: (dataDir: string) => Promise<boolean>;
+  /** `whileInboxStopped` (inbox-command.ts); tests pass a stand-in. */
+  whileStopped?: <T>(dataDir: string, work: () => Promise<T> | T, options?: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean }) => Promise<InboxStoppedRun<T>>;
+  /** What `<file> --version` prints, or null when it does not run. */
+  probe?: (file: string) => string | null;
+  copyFile?: CopyFile;
 }
 
-/** How many backups are kept; the oldest goes when a new one is made. */
-export const CANDIDATE_BACKUPS_KEPT = 3;
-/** What a backup holds: the Inbox's folder and the settings files beside it. */
-const BACKED_UP = ["inbox", "config.json", "state.json"];
+interface Asset { name: string; browser_download_url: string }
+interface Release { tag_name: string; prerelease?: boolean; draft?: boolean; assets: Asset[] }
 
-interface Release { tag_name: string; prerelease: boolean; draft: boolean; assets: { name: string; browser_download_url: string }[] }
+const defaultWhileStopped: NonNullable<ChannelDeps["whileStopped"]> = async (dataDir, work, options) => (await import("./inbox-command")).whileInboxStopped(dataDir, work, options);
 
-function apiBase(env: NodeJS.ProcessEnv): string {
-  return releaseApiUrl(env).replace(/\/+$/, "").replace(/\/[^/]*$/, "");
+function defaultProbe(file: string): string | null {
+  const r = spawnSync(file, ["--version"], { encoding: "utf8", timeout: 30_000 });
+  return r.status === 0 ? r.stdout.trim() : null;
 }
 
 async function getJson(fetchImpl: typeof fetch, url: string): Promise<unknown> {
@@ -47,139 +63,226 @@ async function getJson(fetchImpl: typeof fetch, url: string): Promise<unknown> {
   return res.json();
 }
 
-/** The release to install: a named tag, the newest candidate, or (`release`) the latest stable release. */
-async function findRelease(fetchImpl: typeof fetch, env: NodeJS.ProcessEnv, want: { tag?: string; release?: boolean }): Promise<Release> {
+function apiBase(env: NodeJS.ProcessEnv): string {
+  return releaseApiUrl(env).replace(/\/+$/, "").replace(/\/[^/]*$/, "");
+}
+
+/** -1, 0, 1: a release or candidate version against another; a candidate sorts before its release. */
+function compareVersions(a: string, b: string): number {
+  const key = (v: string): number[] => {
+    const c = parseCandidateVersion(v);
+    if (c) return [...c.release, 0, c.rc];
+    return [...(normalizeStableVersion(v) ?? "0.0.0").split(".").map(Number), 1, 0];
+  };
+  const x = key(a);
+  const y = key(b);
+  for (let i = 0; i < x.length; i++) if (x[i] !== y[i]) return x[i]! < y[i]! ? -1 : 1;
+  return 0;
+}
+
+/** The newest candidate, or the named one. Throws with the reason a person reads. */
+async function findCandidate(fetchImpl: typeof fetch, env: NodeJS.ProcessEnv, tag: string | undefined): Promise<Release> {
   const base = apiBase(env);
-  if (want.release) return (await getJson(fetchImpl, `${base}/latest`)) as Release;
-  if (want.tag) return (await getJson(fetchImpl, `${base}/tags/${want.tag.startsWith("v") ? want.tag : `v${want.tag}`}`)) as Release;
-  const list = (await getJson(fetchImpl, `${base}?per_page=30`)) as Release[];
-  const newest = list.find((r) => !r.draft && parseCandidateVersion(r.tag_name));
-  if (!newest) throw new Error("there is no candidate release yet");
+  if (tag) {
+    const named = tag.startsWith("v") ? tag : `v${tag}`;
+    if (!parseCandidateVersion(named)) throw new Error(`${named} is not a candidate (vX.Y.Z-rc.N). Back to the release: plannotator update --release`);
+    const r = (await getJson(fetchImpl, `${base}/tags/${named}`)) as Release;
+    if (!r.prerelease || r.draft) throw new Error(`${named} is not a published pre-release`);
+    return r;
+  }
+  const list = (await getJson(fetchImpl, `${base}?per_page=50`)) as Release[];
+  const all = list.filter((r) => r.prerelease && !r.draft && parseCandidateVersion(r.tag_name));
+  const newest = all.reduce<Release | null>((best, r) => (!best || compareVersions(r.tag_name, best.tag_name) > 0 ? r : best), null);
+  if (!newest) throw new Error("there is no candidate yet");
   return newest;
 }
 
-function assetName(platform: NodeJS.Platform, arch: string): string {
-  return `plannotator-${platform === "win32" ? "win32" : platform}-${arch}${platform === "win32" ? ".exe" : ""}`;
+/** The latest release: GitHub's API, else the release page's redirect (as `plannotator update` reads it). */
+async function findLatestRelease(fetchImpl: typeof fetch, env: NodeJS.ProcessEnv, asset: string): Promise<Release> {
+  try {
+    return (await getJson(fetchImpl, `${apiBase(env)}/latest`)) as Release;
+  } catch (apiError) {
+    const page = releasePageUrl(env);
+    const found = await fetchLatestFromPage(page, fetchImpl);
+    if (!found.ok || !page) throw apiError;
+    const dl = (name: string) => page.replace(/\/latest\/?$/, `/download/v${found.release.tag}/${name}`);
+    return { tag_name: `v${found.release.tag}`, assets: [asset, `${asset}.sha256`].map((name) => ({ name, browser_download_url: dl(name) })) };
+  }
 }
 
-function sizeOf(path: string): number {
-  const st = statSync(path);
-  if (!st.isDirectory()) return st.size;
-  return readdirSync(path).reduce((n, name) => n + sizeOf(join(path, name)), 0);
+async function download(fetchImpl: typeof fetch, release: Release, name: string): Promise<Uint8Array> {
+  const asset = release.assets.find((a) => a.name === name);
+  const sum = release.assets.find((a) => a.name === `${name}.sha256`);
+  if (!asset || !sum) throw new Error(`${release.tag_name} has no ${name} for this computer`);
+  const [bin, digest] = await Promise.all([
+    fetchImpl(asset.browser_download_url).then(async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : Promise.reject(new Error(`the download answered ${r.status}`)))),
+    fetchImpl(sum.browser_download_url).then(async (r) => (r.ok ? (await r.text()).trim().split(/\s+/)[0] : Promise.reject(new Error(`the checksum answered ${r.status}`)))),
+  ]);
+  if (createHash("sha256").update(bin).digest("hex") !== digest) throw new Error("the download didn't match its checksum");
+  return bin;
 }
 
-/** Copy a file or folder; on APFS each file is a clone, so a backup costs almost no space until files change. */
-function copyTree(from: string, to: string): void {
-  if (statSync(from).isDirectory()) {
-    mkdirSync(to, { recursive: true });
-    for (const name of readdirSync(from)) copyTree(join(from, name), join(to, name));
-  } else copyFileSync(from, to, constants.COPYFILE_FICLONE);
+/** After going back to a release: how to put back the data as a release last left it, when the person wants that. */
+function restoreHint(dataDir: string): string {
+  const b = defaultBackup(dataDir);
+  return b ? ` The data as ${b.version} left it before the candidate is backup ${b.name}: plannotator update --restore` : "";
 }
 
-export function backupsDir(dataDir: string): string {
-  return join(dataDir, "backups");
-}
-
-/** Copy the Inbox's data into a new backup and keep the newest CANDIDATE_BACKUPS_KEPT. Answers its folder and size. */
-export function backupInboxData(dataDir: string, version: string, now: number): { path: string; bytes: number } {
-  const stamp = new Date(now).toISOString().replace(/[:.]/g, "-");
-  const path = join(backupsDir(dataDir), `${stamp}-${version}`);
-  mkdirSync(path, { recursive: true });
-  for (const name of BACKED_UP) if (existsSync(join(dataDir, name))) copyTree(join(dataDir, name), join(path, name));
-  const all = readdirSync(backupsDir(dataDir)).filter((n) => !n.startsWith("replaced-")).sort();
-  for (const old of all.slice(0, Math.max(0, all.length - CANDIDATE_BACKUPS_KEPT))) rmSync(join(backupsDir(dataDir), old), { recursive: true, force: true });
-  return { path, bytes: sizeOf(path) };
-}
-
-async function defaultRestart(dataDir: string): Promise<boolean> {
-  if (!readInboxRegistry(dataDir)) return false;
-  const stopped = await stopInbox(dataDir);
-  if (stopped.state !== "stopped") return false;
-  const { ensureInboxRunning } = await import("./inbox-command");
-  await ensureInboxRunning(dataDir);
-  return true;
-}
-
-function mb(bytes: number): string {
-  return `${(bytes / 1e6).toFixed(bytes < 1e7 ? 1 : 0)} MB`;
-}
+const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
 export async function runChannelCommand(args: string[], deps: ChannelDeps): Promise<number> {
-  const { out, err, dataDir, env } = deps;
+  const { out, err, dataDir, env, platform } = deps;
   const fetchImpl = deps.fetchImpl ?? fetch;
-  const restart = deps.restartInbox ?? defaultRestart;
+  const whileStopped = deps.whileStopped ?? defaultWhileStopped;
+  const copyFile = deps.copyFile ?? cloneFile;
   const mode = args.includes("--restore") ? "restore" : args.includes("--release") ? "release" : "candidate";
   const rest = args.filter((a) => a !== "--candidate" && a !== "--release" && a !== "--restore");
-  if (rest.length > 1 || rest.some((a) => a.startsWith("-")) || (mode === "release" && rest.length > 0)) {
+  if (rest.length > 1 || rest.some((a) => a.startsWith("-")) || (mode === "release" && rest.length > 0) || args.filter((a) => /^--(candidate|release|restore)$/.test(a)).length > 1) {
     err(`${UPDATE_COMMAND_USAGE}\n`);
     return 2;
   }
-  const current = deps.currentVersion ?? "dev";
-
-  if (mode === "restore") {
-    const names = existsSync(backupsDir(dataDir)) ? readdirSync(backupsDir(dataDir)).filter((n) => !n.startsWith("replaced-")).sort() : [];
-    const name = rest[0] ?? names.at(-1);
-    if (!name || !names.includes(name)) {
-      err(names.length ? `No backup ${name}. Backups: ${names.join(", ")}\n` : `No backups in ${backupsDir(dataDir)}.\n`);
-      return 1;
-    }
-    const wasRunning = readInboxRegistry(dataDir) ? await stopInbox(dataDir).then((r) => r.state === "stopped") : false;
-    const aside = join(backupsDir(dataDir), `replaced-${new Date(deps.now()).toISOString().replace(/[:.]/g, "-")}`);
-    mkdirSync(aside, { recursive: true });
-    for (const item of BACKED_UP) {
-      if (existsSync(join(dataDir, item))) renameSync(join(dataDir, item), join(aside, item));
-      if (existsSync(join(backupsDir(dataDir), name, item))) copyTree(join(backupsDir(dataDir), name, item), join(dataDir, item));
-    }
-    if (wasRunning) await restart(dataDir);
-    out(`Restored the Inbox's data from ${name}${wasRunning ? " and restarted the Inbox" : ""}. The data it replaced is in ${aside}\n`);
-    return 0;
+  const flags = readInstallFlags(dataDir).flags;
+  const installer = installCommandFor(platform, flags);
+  const current = deps.currentVersion;
+  const execPath = deps.execPath ?? process.execPath;
+  if (platform === "win32") {
+    err("Candidates work on macOS and Linux only for now.\n");
+    return 1;
+  }
+  if (!current || !isUpdatableVersion(current) || !isManagedBinary(execPath, platform, env, env.HOME || homedir())) {
+    err(`Only a Plannotator the install script installed can switch to a candidate or back; this one ${current && isUpdatableVersion(current) ? "lives elsewhere" : "is a development build"}.\nTo install a release: ${installer}\n`);
+    return 1;
   }
 
+  if (mode === "restore") {
+    const all = listBackups(dataDir);
+    const chosen = rest[0] ? all.find((b) => b.name === rest[0]) : defaultBackup(dataDir);
+    if (!chosen) {
+      err(all.length ? `${rest[0] ? `No backup ${rest[0]}.` : "No backup a release wrote; name one."} Backups: ${all.map((b) => b.name).join(", ")}\n` : `No backups in ${join(dataDir, "backups")}.\n`);
+      return 1;
+    }
+    const run = await whileStopped(dataDir, () => {
+      try {
+        return { aside: restoreData(dataDir, chosen.name, current, deps.now(), copyFile).aside, error: null };
+      } catch (error) {
+        return { aside: null, error: message(error) };
+      }
+    });
+    if (!run.ok) {
+      err(`Nothing was restored: ${run.line}\n`);
+      return 1;
+    }
+    if (run.value.error) {
+      err(`Nothing was restored: ${run.value.error}.${run.wasRunning ? (run.started ? " The Inbox runs as before." : ` The Inbox did not start again: ${run.startError}`) : ""}\n`);
+      return 1;
+    }
+    out(
+      `Restored the data written by ${chosen.version} (backup ${chosen.name}).` +
+        (run.wasRunning ? (run.started ? " The Inbox restarted on it." : ` The Inbox did not start again: ${run.startError}`) : "") +
+        ` What it replaced is backup ${run.value.aside}.\n`,
+    );
+    return run.wasRunning && !run.started ? 1 : 0;
+  }
+
+  if (mode === "release" && !parseCandidateVersion(current)) {
+    out(`Plannotator ${current} is a release; plannotator update installs newer releases.\n`);
+    return 0;
+  }
+  if (flags.includes("verify-attestation")) {
+    err(`Your install verifies build attestations, which ${mode === "release" ? "this command does not" : "candidates do not have"}.${mode === "release" ? ` To go back to the release, run:\n  ${installer}` : ""}\n`);
+    return 1;
+  }
+  const name = `plannotator-${platform}-${deps.arch ?? process.arch}`;
   let release: Release;
+  let bytes: Uint8Array;
   try {
-    release = await findRelease(fetchImpl, env, mode === "release" ? { release: true } : { tag: rest[0] });
+    release = mode === "release" ? await findLatestRelease(fetchImpl, env, name) : await findCandidate(fetchImpl, env, rest[0]);
+    const version = release.tag_name.replace(/^v/, "");
+    if (mode === "candidate" && compareVersions(version, current) <= 0) {
+      if (version === current) out(`Plannotator ${current} is already installed.\n`);
+      else err(`${release.tag_name} is older than ${current}, so it is not installed: an older binary never opens data a newer one wrote.\n`);
+      return version === current ? 0 : 1;
+    }
+    bytes = await download(fetchImpl, release, name);
   } catch (error) {
-    err(`Could not find the ${mode === "release" ? "latest release" : "candidate"}: ${error instanceof Error ? error.message : String(error)}\n`);
+    err(`Nothing was changed: ${message(error)}. ${current} is still installed.\n`);
     return 1;
   }
   const version = release.tag_name.replace(/^v/, "");
-  const name = assetName(deps.platform, deps.arch ?? process.arch);
-  const asset = release.assets.find((a) => a.name === name);
-  const sum = release.assets.find((a) => a.name === `${name}.sha256`);
-  if (!asset || !sum) {
-    err(`${release.tag_name} has no ${name} for this computer.\n`);
-    return 1;
-  }
-  let bytes: Uint8Array;
-  try {
-    const [bin, digest] = await Promise.all([
-      fetchImpl(asset.browser_download_url).then(async (r) => (r.ok ? new Uint8Array(await r.arrayBuffer()) : Promise.reject(new Error(`download answered ${r.status}`)))),
-      fetchImpl(sum.browser_download_url).then(async (r) => (r.ok ? (await r.text()).trim().split(/\s+/)[0] : Promise.reject(new Error(`checksum answered ${r.status}`)))),
-    ]);
-    if (createHash("sha256").update(bin).digest("hex") !== digest) throw new Error("the download didn't match its checksum");
-    bytes = bin;
-  } catch (error) {
-    err(`Couldn't download ${release.tag_name}: ${error instanceof Error ? error.message : String(error)}. ${current} is still installed.\n`);
-    return 1;
-  }
 
-  // Before a candidate's first start: a copy of the data as this version left it.
-  const backup = parseCandidateVersion(version) && version !== current && existsSync(join(dataDir, "inbox")) ? backupInboxData(dataDir, current, deps.now()) : null;
-
-  const target = deps.execPath ?? process.execPath;
+  // The new binary beside the old one, proven to run before anything is stopped.
+  const target = realpathSync(execPath);
   const staged = join(dirname(target), `.plannotator-${version}-${process.pid}`);
-  writeFileSync(staged, bytes);
-  if (deps.platform !== "win32") chmodSync(staged, 0o755);
-  renameSync(staged, target);
+  const previous = `${target}.previous`;
+  try {
+    writeFileSync(staged, bytes, { mode: 0o755 });
+    chmodSync(staged, 0o755);
+    const said = (deps.probe ?? defaultProbe)(staged);
+    if (!said?.includes(version)) throw new Error(`the downloaded ${version} did not run here (${said ?? "no answer"})`);
+  } catch (error) {
+    rmSync(staged, { force: true });
+    err(`Nothing was changed: ${message(error)}. ${current} is still installed.\n`);
+    return 1;
+  }
 
-  const restarted = await restart(dataDir);
-  const kind = parseStableVersion(version) ? "release" : "candidate";
+  const swap = await whileStopped(dataDir, () => {
+    let backup: ReturnType<typeof backupData> | null = null;
+    try {
+      backup = backupData(dataDir, current, deps.now(), copyFile);
+      renameSync(target, previous);
+      try {
+        renameSync(staged, target);
+      } catch (error) {
+        renameSync(previous, target);
+        throw error;
+      }
+      return { backup, error: null };
+    } catch (error) {
+      return { backup, error: message(error) };
+    }
+  });
+  if (!swap.ok || swap.value.error) {
+    rmSync(staged, { force: true });
+    err(`Nothing was changed: ${swap.ok ? swap.value.error : swap.line}. ${current} is still installed${swap.ok && swap.wasRunning ? (swap.started ? " and the Inbox runs as before" : `; the Inbox did not start again: ${swap.startError}`) : ""}.\n`);
+    return 1;
+  }
+  const backup = swap.value.backup!;
+  const answered = !swap.wasRunning || swap.started?.version === version;
+  if (!answered) {
+    // Put back the binary and the data as they were, and start the Inbox on them.
+    const why = swap.startError ?? `it answered as ${swap.started?.version}`;
+    const back = await whileStopped(
+      dataDir,
+      () => {
+        try {
+          renameSync(target, `${target}.failed`);
+          renameSync(previous, target);
+          restoreData(dataDir, backup.name, version, deps.now(), copyFile);
+          return null;
+        } catch (error) {
+          return message(error);
+        }
+      },
+      { start: true, tailscale: swap.tailscale },
+    );
+    if (!back.ok || back.value || !back.started) {
+      err(
+        `${version} did not start (${why}) and putting ${current} back failed: ${back.ok ? (back.value ?? back.startError) : back.line}.\n` +
+          `Your data from before is backup ${backup.name}. To get a working release: ${installer}\nthen: plannotator update --restore ${backup.name}\n`,
+      );
+      return 1;
+    }
+    err(`${version} did not start (${why}), so ${current} and its data are back and the Inbox runs on them. Details: ${join(dataDir, "inbox", "inbox.log")}\n`);
+    return 1;
+  }
+  const kind = parseCandidateVersion(version) ? "candidate" : "release";
   out(
     `Plannotator ${version} (${kind}) is installed, was ${current}.` +
-      (restarted ? " The Inbox restarted on it." : "") +
-      (backup ? ` Data backed up to ${backup.path} (${mb(backup.bytes)}); put it back with: plannotator update --restore` : "") +
-      (kind === "candidate" ? " Back to the release: plannotator update --release" : "") +
+      (swap.wasRunning ? " The Inbox restarted on it." : "") +
+      ` Data as ${current} left it: backup ${backup.name}.` +
+      (kind === "candidate" ? " Back: plannotator update --release" : restoreHint(dataDir)) +
       "\n",
   );
   return 0;
 }
+

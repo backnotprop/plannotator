@@ -791,6 +791,64 @@ async function restartCommand(dataDir: string, tailscale: boolean): Promise<numb
   }
 }
 
+/** What `whileInboxStopped` did: refused (the Inbox could not be stopped for sure), or ran `work` and started the Inbox again when asked. */
+export type InboxStoppedRun<T> =
+  | { ok: false; line: string }
+  | { ok: true; value: T; wasRunning: boolean; tailscale: boolean; started: InboxRegistryEntry | null; startError: string | null };
+
+/**
+ * `plannotator update --candidate/--release/--restore`: stop this data dir's Inbox as `restart` does (the start
+ * lock held from before the stop, so an agent that finds it stopped waits for this start instead of starting one),
+ * run `work` only once nothing of this data dir runs, then start it as `restart` does (a run published only by
+ * `--tailscale` is published again) when it was running or `options.start` says so. The lock is kept fresh while
+ * `work` runs. `work` must not throw; it answers what it did.
+ */
+export async function whileInboxStopped<T>(
+  dataDir: string,
+  work: () => Promise<T> | T,
+  options: { start?: boolean; tailscale?: boolean; startIf?: (value: T) => boolean } = {},
+): Promise<InboxStoppedRun<T>> {
+  const unreachable = await outOfReach(await inboxStatus(dataDir));
+  if (unreachable) return { ok: false, line: unreachable.error.message };
+  const release = await takeStartLock(dataDir);
+  if (!release) return { ok: false, line: "Another Plannotator Inbox start holds the start lock and did not finish; try again." };
+  const lock = join(inboxDir(dataDir), INBOX_START_LOCK);
+  const fresh = setInterval(() => {
+    try {
+      const now = new Date();
+      utimesSync(lock, now, now);
+    } catch {
+      // Best effort.
+    }
+  }, 5_000);
+  let handedOver = false;
+  try {
+    const hadRecord = readInboxRegistry(dataDir) !== null;
+    const stopped = await stopInbox(dataDir, { escalate: true });
+    const report = stopReport(stopped, hadRecord);
+    if (!report.ok) return { ok: false, line: report.line };
+    if (stopped.state === "not_running" && stopped.stale?.reason === "not_ours") return { ok: false, line: `${report.line} Nothing was changed.` };
+    const wasRunning = stopped.state === "stopped";
+    const tailscale = options.tailscale ?? (stopped.state === "stopped" && stopped.tailscaleRunOnly);
+    const value = await work();
+    clearInterval(fresh);
+    const start = (options.start ?? wasRunning) && (options.startIf ? options.startIf(value) : true) && isInboxTurnedOn(dataDir);
+    if (!start) return { ok: true, value, wasRunning, tailscale, started: null, startError: null };
+    const now = new Date();
+    utimesSync(lock, now, now);
+    handedOver = true;
+    try {
+      const started = await startDetachedInbox(dataDir, release, tailscale);
+      return { ok: true, value, wasRunning, tailscale, started, startError: null };
+    } catch (error) {
+      return { ok: true, value, wasRunning, tailscale, started: null, startError: error instanceof Error ? error.message : String(error) };
+    }
+  } finally {
+    clearInterval(fresh);
+    if (!handedOver) release();
+  }
+}
+
 function usageError(message: string): never {
   process.stderr.write(`${message}\nRun 'plannotator inbox --help' for usage.\n`);
   process.exit(1);
