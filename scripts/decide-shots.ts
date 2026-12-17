@@ -84,6 +84,8 @@ async function main() {
   await claude.send({ project_path: projects['harbor']!, thread: 'Settings page tidy', body: 'The three notification switches now sit together.\n\n![Before](shots/settings-before.png)\n\n![After](shots/settings-after.png)' });
   await codex.send({ project_path: projects['fern-api']!, subject: 'Nightly import', body: 'The nightly import ran in 6 minutes. Nothing needs you.' });
 
+  await codex.send({ project_path: projects['fern-api']!, thread: 'Log retention', body: ['The exporter now trims old logs on its own, and the nightly job is running.', '', 'Decided: search logs are kept for 30 days, then deleted. Change `export.retention_days` to keep them longer.'].join('\n') });
+  await claude2.send({ project_path: projects['quill-docs']!, thread: 'Docs search ranking', body: 'Decided: the search box keeps the last five searches on this device only; I can remove that in one commit.' });
   const prefs = () => fetch(`http://127.0.0.1:${port}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
   await prefs();
 
@@ -130,8 +132,12 @@ async function main() {
   await desk.locator('[data-decide-snooze]').click();
   await shot('a-snooze', desk, () => desk.getByRole('menu').waitFor());
   await desk.keyboard.press('Escape');
+  await go(desk, 'decide=a&item=tabs');
+  await shot('two-piles-waits', desk, () => card(desk).waitFor());
+  await go(desk, 'decide=a&item=going');
+  await shot('two-piles-decided', desk, () => desk.locator('.ib-decide-went').waitFor());
   await go(desk, 'decide=a&item=finished');
-  await shot('a-finished', desk, () => desk.locator('.ib-decide img').first().waitFor());
+  await shot('two-piles-finished', desk, () => desk.locator('.ib-decide img').first().waitFor());
   await go(desk, 'decide=b');
   await shot('b', desk, () => card(desk).waitFor());
   await go(desk, 'decide=c');
@@ -155,8 +161,8 @@ async function main() {
     await phone.mouse.move(x, y, { steps: 8 });
     await phone.mouse.up();
   }
-  await go(phone, 'decide=a&item=finished');
-  await shot('phone-a-finished', phone, () => phone.locator('.ib-decide img').first().waitFor());
+  await go(phone, 'decide=a&item=going');
+  await shot('phone-two-piles-decided', phone, () => phone.locator('.ib-decide-went').waitFor());
   await go(phone, 'decide=b');
   await shot('phone-b', phone, () => phone.locator('.ib-pane').waitFor());
 

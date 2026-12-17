@@ -17,6 +17,9 @@ import { relativeTime } from '../relativeTime';
 import { agentLabel } from './EndScreen';
 import { DecisionMode } from './DecisionMode';
 import { useDecisionQueue } from './useDecisionQueue';
+import { decisionName, readAgentDecisions } from '../agentDecisions';
+import { agentNamesNow } from '../agents/agentNames';
+import type { InboxDecided } from '../../shared/inbox/decided';
 import { ContextMarkdown } from '../components/ContextMarkdown';
 import { ReviewItem, type ReviewDraft } from '../coordinator/ReviewItem';
 import { present, feedbackSender, markSeen } from '../coordinator/reviewActions';
@@ -42,7 +45,11 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
   const cards = queue.cards;
   const [current, setCurrent] = useState<InboxDecision | null>(null);
   const [start, setStart] = useState<{ id: string | null; nonce: number }>({ id: null, nonce: 0 });
-  const [overWork, setOverWork] = useState(wanted === 'finished');
+  // Two piles (`item=tabs|going|finished`): what waits, and what agents are already going ahead with.
+  const piles = !!wanted;
+  const [pile, setPile] = useState<'waits' | 'going'>(wanted === 'going' || wanted === 'finished' ? 'going' : 'waits');
+  const [gone, setGone] = useState<ReadonlySet<string>>(new Set());
+  const decidedRead = useQuery({ queryKey: ['decide-decided'], enabled: piles, queryFn: ({ signal }) => readAgentDecisions(signal) });
   const looks = useQuery({
     queryKey: ['decide-looks'],
     queryFn: async ({ signal }) => {
@@ -51,14 +58,18 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
       return wire;
     },
   });
-  const work = (looks.data?.items ?? noLooks).filter(i => (i.state === 'waiting' || i.state === 'finished') && i.seen_at === null);
+  const work = piles ? (looks.data?.items ?? noLooks).filter(i => (i.state === 'waiting' || i.state === 'finished') && i.seen_at === null && !gone.has(i.id)) : noLooks;
+  const decided = wanted === 'finished' ? [] : (decidedRead.data?.decided ?? []).filter(d => !d.rule && !gone.has(d.id));
   const questions = cards?.length ?? 0;
-  const total = questions + work.length;
-  const showWork = work.length > 0 && (overWork || (cards !== null && questions === 0));
-  const item = showWork ? work[0] : undefined;
-  const at = showWork ? questions + 1 : Math.max(1, (cards?.findIndex(c => c.id === current?.id) ?? 0) + 1);
-  const threadId = item?.thread.id ?? current?.thread.id ?? null;
-  const messageId = item?.id ?? current?.message.id;
+  const ahead = decided.length + work.length;
+  const showWork = pile === 'going';
+  const line = showWork ? decided[0] : undefined;
+  const item = showWork && !line ? work[0] : undefined;
+  const total = showWork ? ahead : questions;
+  const at = showWork ? 1 : Math.max(1, (cards?.findIndex(c => c.id === current?.id) ?? 0) + 1);
+  const threadId = line?.thread.id ?? item?.thread.id ?? (showWork ? null : current?.thread.id ?? null);
+  const messageId = line?.message_id ?? item?.id ?? current?.message.id;
+  const drop = (id: string) => setGone(g => new Set(g).add(id));
   useEffect(() => {
     if (look === 'b' && threadId) openThread(threadId, messageId, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -66,7 +77,11 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
 
   const head = <header>
     <h1 className="ib-decide-title">Decide</h1>
-    {total > 0 && <span className="ib-decide-count">{at} of {total}</span>}
+    {piles && <div className="ib-flip" role="group" aria-label="Which pile">
+      <button type="button" aria-pressed={!showWork} onClick={() => setPile('waits')}>{phone ? 'Waits' : 'Waits for you'} {questions > 0 && <span>{questions}</span>}</button>
+      <button type="button" aria-pressed={showWork} onClick={() => setPile('going')}>Going ahead {ahead > 0 && <span data-quiet="">{ahead}</span>}</button>
+    </div>}
+    {total > 0 && !(phone && piles) && <span className="ib-decide-count">{at} of {total}</span>}
     {threadId && <div className="ib-review-tools">
       <SnoozeButton phone={phone} pick={until => host.snooze(threadId, until)} />
       <SendToButton phone={phone} rows={rows} from={threadId} />
@@ -74,12 +89,13 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
   </header>;
 
   const card = <Swipe on={phone}>
-    {showWork && item ? <Finished item={item} openThread={openThread} /> : cards && !cards.length && !work.length
+    {line ? <WentAhead key={line.id} row={line} fine={() => drop(line.id)} openThread={openThread} />
+      : item ? <Finished item={item} openThread={openThread} /> : showWork || (cards && !cards.length)
       ? <p className="ib-review-done" role="status">That’s everything.</p>
       : <DecisionMode open key="decide" globalQueue decisions={cards} rows={rows} outbox={outbox} phone={phone}
         start={start.id} startNonce={start.nonce} refresh={queue.refresh} readFailed={queue.failed} onReadAgain={queue.refresh}
         subscribeQuestions={subscribeQuestions}
-        embedded={{ chat: '', later: () => setOverWork(true), source: (d, body) => <Source key={d.id} d={d} body={body} shown={setCurrent} open={() => openThread(d.thread.id, d.message.id)} /> }}
+        embedded={{ chat: '', later: () => {}, source: (d, body) => <Source key={d.id} d={d} body={body} shown={setCurrent} open={() => openThread(d.thread.id, d.message.id)} /> }}
         onTuck={(id, _file, q) => openThread(id, q?.messageId)} onClose={() => {}} />}
   </Swipe>;
 
@@ -87,18 +103,15 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
     {head}
     {look === 'c' ? <div className="ib-decide-split">
       <nav className="ib-decide-queue" aria-label="Waiting">
-        <QueueGroup title="Stopped" list={(cards ?? []).filter(c => c.question.stopped !== null)} current={showWork ? null : current?.id} pick={pickCard} />
-        <QueueGroup title="Holding up work" list={(cards ?? []).filter(c => c.question.stopped === null && c.question.holds_up.length > 0)} current={showWork ? null : current?.id} pick={pickCard} />
-        <QueueGroup title="Waiting" list={(cards ?? []).filter(c => c.question.stopped === null && !c.question.holds_up.length)} current={showWork ? null : current?.id} pick={pickCard} />
-        {work.length > 0 && <><h2>Finished</h2>{work.map(w => <button type="button" key={w.key} aria-current={w.key === item?.key} onClick={() => setOverWork(true)}>
-          <b>{w.title}</b><small>{w.thread.thread_name || w.thread.subject}</small></button>)}</>}
+        <QueueGroup title="Stopped" list={(cards ?? []).filter(c => c.question.stopped !== null)} current={current?.id} pick={pickCard} />
+        <QueueGroup title="Holding up work" list={(cards ?? []).filter(c => c.question.stopped === null && c.question.holds_up.length > 0)} current={current?.id} pick={pickCard} />
+        <QueueGroup title="Waiting" list={(cards ?? []).filter(c => c.question.stopped === null && !c.question.holds_up.length)} current={current?.id} pick={pickCard} />
       </nav>
       <div className="ib-decide-card">{card}</div>
     </div> : card}
   </section>;
 
   function pickCard(id: string) {
-    setOverWork(false);
     setStart(s => ({ id, nonce: s.nonce + 1 }));
   }
 }
@@ -117,14 +130,14 @@ function Swipe({ on, children }: { on: boolean; children: React.ReactNode }) {
   };
   if (!on) return <div className="ib-decide-swipe">{children}</div>;
   return <div ref={box} className="ib-decide-swipe" data-swiping={drag.dx ? '' : undefined} style={{ '--decide-dx': drag.dx + 'px' } as React.CSSProperties}
-    onPointerDown={e => { if ((e.target as Element).closest('.ib-dm-card')) from.current = { x: e.clientX, y: e.clientY }; }}
+    onPointerDown={e => { if ((e.target as Element).closest('.ib-dm-card, .ib-decide-went article')) from.current = { x: e.clientX, y: e.clientY }; }}
     onPointerMove={e => {
       const at = from.current;
       if (!at) return;
       const dx = e.clientX - at.x;
       if (Math.abs(dx) < 24 || Math.abs(dx) < Math.abs(e.clientY - at.y)) return;
       const send = button('[data-decision-send]');
-      setDrag({ dx, yes: send && !send.disabled && send.textContent === 'Accept recommended' ? 'Accept recommended' : null });
+      setDrag({ dx, yes: send && !send.disabled && send.textContent === 'Accept recommended' || send.textContent === 'Fine' ? send.textContent : null });
     }}
     onPointerUp={end} onPointerCancel={end}>
     {children}
@@ -191,6 +204,28 @@ function SendToButton({ phone, rows, from }: { phone: boolean; rows: ReadonlyMap
       </Menu.Popup>
     </Menu.Positioner></Menu.Portal>
   </Menu.Root>;
+}
+
+/** Something an agent decided without asking: fine, or say what to change. Nothing waits on it. */
+function WentAhead({ row, fine, openThread }: { row: InboxDecided; fine: () => void; openThread: (threadId: string, messageId?: string) => void }) {
+  const [words, setWords] = useState('');
+  return <div className="ib-decide-went">
+    <article>
+      <p className="ib-decide-source">
+        <HostMark host={row.agent.host} agent={row.agent.session} />
+        <b>{decisionName(row, agentNamesNow())}</b>
+        <span>{row.project.name}</span>
+        <span>{relativeTime(row.at, Date.now())}</span>
+        <button type="button" className="ib-decide-thread" onClick={() => openThread(row.thread.id, row.message_id)}><span dir="auto">{row.thread.subject || 'Thread'}</span><Icon name="external" size={13} /></button>
+      </p>
+      <small>Decided without asking you</small>
+      <h2 dir="auto">{row.text}</h2>
+    </article>
+    <div className="ib-look-foot">
+      <div className="ib-look-field"><textarea rows={1} dir="auto" aria-label="What to change" placeholder="Change it…" value={words} onChange={e => setWords(e.target.value)} /></div>
+      <button type="button" className="ib-look-go" data-decision-send="" onClick={fine}>{words.trim() ? 'Send' : 'Fine'}</button>
+    </div>
+  </div>;
 }
 
 function Finished({ item, openThread }: { item: InboxLookItem; openThread: (threadId: string, messageId?: string) => void }) {

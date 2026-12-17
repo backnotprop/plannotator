@@ -28,3 +28,8 @@
 .ib-decide-stamp[data-way=later] { right: 14px; background: var(--muted); color: var(--foreground); }
 .ib-decide .ib-dm-excerpt { display: none; }
 .ib-decide-why { margin: 0 0 12px; max-width: 78ch; color: var(--foreground); }
+.ib-decide-went { display: flex; flex-direction: column; width: min(100% - 20px, 820px); margin: clamp(10px, 1.5vw, 22px) auto; background: var(--card); border-radius: 14px; overflow: hidden; }
+.ib-decide-went article { padding: 14px 20px 18px; touch-action: pan-y; }
+.ib-decide-went small { color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); font-weight: 600; }
+.ib-decide-went h2 { margin: 6px 0 0; font-size: var(--ib-fs-18, 18px); font-weight: 600; line-height: 1.45; }
+.ib-decide-swipe[data-swiping] .ib-decide-went article { transform: translateX(var(--decide-dx)); }
