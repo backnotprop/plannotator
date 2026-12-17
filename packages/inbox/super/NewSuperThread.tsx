@@ -95,7 +95,7 @@ export function NewSuperThread() {
   const [anyApp, setAnyApp] = useState(false);
   const composio = apps.length > 0;
   // A routine, offered where Routines are (here, or on a linked computer): the routine editor's new one. Off everywhere,
-  // the press turns them on here (the one switch: Settings' own save, its login item with it), then opens the editor.
+  // the press turns them on here (the one switch: Settings' own save), then opens the editor.
   const scheduled = useScheduled();
   const routinesOn = scheduled.on === true || farRoutinesOn(scheduled);
   const newRoutine = async () => {
