@@ -3,6 +3,7 @@
  * it, and its pictures. Drawn inside parts/MessageView.tsx, which draws it again only when what it draws from changed.
  * Its pieces are hooks beside it, called in the order its effects always ran.
  */
+import type { InboxAttachment } from '@plannotator/core/inbox-types';
 import { useContext, useCallback, useMemo, useRef, type MouseEvent as ReactMouseEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Viewer } from '@plannotator/ui/components/Viewer';
@@ -92,7 +93,10 @@ export function MessageBody({
   onlyQuestion, drawnAbove, hideQuestionStatus,
   openFile, looksHost,
 }: MessageBodyProps) {
-  const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
+  const openFullRef = useRef(onOpenAttachment);
+  openFullRef.current = onOpenAttachment;
+  const onOpenFull = useCallback((attachment: InboxAttachment, start?: string) => openFullRef.current(attachment, start, 'full'), []);
+  const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage, onOpenFull });
   const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, onlyQuestion, drawnAbove, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
   const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;

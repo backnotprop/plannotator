@@ -1,14 +1,16 @@
 /**
- * A question's things to look at in a thread (ui `QuestionLooks`): each row opens its thing the way its link opens
- * (beside the thread); the one open beside the thread now is marked as the open row. A sound or video the body
- * plays (its captured file, however it was written, `![clip](a.mp4)` too) opens in the viewer, as its Open button does.
+ * A question's things to look at in a thread (ui `QuestionLooks`): a picture opens in the card's picture viewer, a
+ * file of the thread over the whole window (the person, 2026-12-17: "open up the light box viewer and not
+ * artifacts"), a web address in its own tab; the open file's row is marked. A sound or video the body plays (its
+ * captured file, however it was written, `![clip](a.mp4)` too) opens in the viewer, as its Open button does.
  */
 import type { InboxAttachment, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { QuestionShows } from '@plannotator/core/question-block';
 import { useMemo } from 'react';
-import { lookKindOf, QuestionLooksHost, type QuestionLooksHostValue } from '@plannotator/ui/components/blocks/QuestionLooks';
+import { lookIsPicture, lookKindOf, QuestionLooksHost, type QuestionLooksHostValue } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { messageAttachmentForLink } from '../../links';
 import { holdVideoStart } from '../../components/videoStart';
+import { prototypeStart } from '../../prototypes';
 
 type LookPlace = { message: Pick<InboxMessageWire, 'attachments' | 'inline_images' | 'base_path'>; projectRoot: string; threadAttachments?: readonly InboxAttachment[] };
 
@@ -27,27 +29,34 @@ export { QuestionLooksHost };
 export function useLooksHost(
   given: QuestionLooksHostValue | undefined,
   openFile: string | null | undefined,
-  place: LookPlace & { onOpenInlineImage?: (image: InboxInlineImage) => void },
+  place: LookPlace & { onOpenInlineImage?: (image: InboxInlineImage) => void; onOpenFull?: OpenFull },
 ): QuestionLooksHostValue {
-  const { message, projectRoot, threadAttachments, onOpenInlineImage } = place;
+  const { message, projectRoot, threadAttachments, onOpenInlineImage, onOpenFull } = place;
   return useMemo(
-    () => given ?? threadLooksHost(openFile, { message, projectRoot, threadAttachments }, onOpenInlineImage),
-    [given, openFile, message, projectRoot, threadAttachments, onOpenInlineImage],
+    () => given ?? threadLooksHost(openFile, { message, projectRoot, threadAttachments }, onOpenInlineImage, onOpenFull),
+    [given, openFile, message, projectRoot, threadAttachments, onOpenInlineImage, onOpenFull],
   );
 }
 
-/** The thread's host: a captured recording opens in the viewer; anything else by the row's own link; and the open row. */
-export function threadLooksHost(openFile: string | null | undefined, place: LookPlace, onOpenInlineImage?: (image: InboxInlineImage) => void): QuestionLooksHostValue {
+type OpenFull = (attachment: InboxAttachment, start?: string) => void;
+
+/** The thread's host: a captured recording opens in the viewer, a file over the window, the rest by the row's own way; and the open row. */
+export function threadLooksHost(openFile: string | null | undefined, place: LookPlace, onOpenInlineImage?: (image: InboxInlineImage) => void, onOpenFull?: OpenFull): QuestionLooksHostValue {
   return {
     open: (index, looks) => {
       const look = looks[index];
-      if (!look || !onOpenInlineImage || lookKindOf(look.src) !== 'recording') return null;
-      const captured = place.message.inline_images?.find((image) => image.ref === look.src);
-      if (!captured) return null;
+      if (!look) return null;
+      const captured = lookKindOf(look.src) === 'recording' && onOpenInlineImage ? place.message.inline_images?.find((image) => image.ref === look.src) : undefined;
+      if (!captured) {
+        if (!onOpenFull || lookIsPicture(look) || /^https?:\/\//i.test(look.src)) return null;
+        const { message, projectRoot, threadAttachments } = place;
+        const file = messageAttachmentForLink(look.src, { attachments: message.attachments ?? [], thread: threadAttachments, root: projectRoot, base: message.base_path ?? null });
+        return file ? () => onOpenFull(file, file.kind === 'html' ? prototypeStart(look.src) || undefined : undefined) : null;
+      }
       // At the moment its reason names ("at 0:42"), as Decision mode's viewer opens it.
       return () => {
         if (look.at) holdVideoStart(captured.id, look.at);
-        onOpenInlineImage(captured);
+        onOpenInlineImage!(captured);
       };
     },
     openIndex: (looks) => {
