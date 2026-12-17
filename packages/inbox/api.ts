@@ -1226,7 +1226,6 @@ export const inboxApi = {
    * reading them through its door, answers 404: both read as none.
    */
   threadPulls: async (threadId: string, signal?: AbortSignal, options?: { retry?: boolean; releases?: boolean }): Promise<InboxThreadPullsAnswer> => {
-    // Retry refreshes a held failure. Only Review and a goal's page ask for the release a merged one is in.
     const within = signalWithin(THREAD_PULLS_READ_MS, signal);
     try {
       return threadPullsOf(await get<unknown>(threadUrl(threadId, '/pulls', options?.retry ? 'retry=1' : options?.releases ? 'releases=1' : undefined), within.signal));
