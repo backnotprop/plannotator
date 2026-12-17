@@ -1,9 +1,10 @@
-import React, { useMemo } from 'react';
+import React, { useContext, useId, useMemo } from 'react';
 import type { Block } from '../../types';
 import { computeListIndices, groupBlocks, parseMarkdownToBlocks } from '../../utils/parser';
 // BlockRenderer renders QuestionBlock, which renders this: a cycle that only
 // meets at render time, after both modules have loaded.
 import { BlockRenderer } from '../BlockRenderer';
+import { QuestionFenceContext } from './questionFenceContext';
 
 /**
  * The document renderers at the card's scale and tone. A stylesheet rather
@@ -17,11 +18,12 @@ const QUESTION_CONTEXT_CSS = `
 .question-context > * { margin-top: 0.5rem; margin-bottom: 0.5rem; }
 .question-context > :first-child { margin-top: 0; }
 .question-context > :last-child { margin-bottom: 0; }
-.question-context p, .question-context .text-sm { font-size: 13px; line-height: 1.5; }
+.question-context p:where(:not([data-diagram-block] *)), .question-context .text-sm { font-size: 13px; line-height: 1.5; }
+/* A diagram's labels are paragraphs measured before they land here: these rules would clip them. */
 /* Context lines stay lines ("Stopped: …" then "Holds up: …"), as the
    authoring guide writes them; the parser keeps them as soft breaks. */
-.question-context p { white-space: pre-line; }
-.question-context p, .question-context [data-question-context-list] span { color: inherit; }
+.question-context p:where(:not([data-diagram-block] *)) { white-space: pre-line; }
+.question-context p:where(:not([data-diagram-block] *)), .question-context [data-question-context-list] span { color: inherit; }
 .question-context h1, .question-context h2, .question-context h3 { margin: 0.75rem 0 0.25rem; font-size: 14px; }
 .question-context h3 { font-size: 13.5px; }
 `;
@@ -30,7 +32,9 @@ const QUESTION_CONTEXT_CSS = `
  * A question card's context, rendered as the document renders markdown: the
  * same block parser and the same block renderers, so a table, a list, a code
  * fence, a quote or an image in the context looks the way it does in the
- * document instead of collapsing into one paragraph.
+ * document instead of collapsing into one paragraph. A diagram, page or
+ * drawing fence draws as in the document where `QuestionFences` is above the
+ * card (`Viewer` provides it).
  *
  * The blocks belong to the card: they carry no `data-block-id` of their own,
  * so a selection or pinpoint inside them resolves to the card (and its
@@ -49,6 +53,9 @@ export const QuestionContext: React.FC<{
   githubRepo?: string;
   repoHost?: string;
 }> = ({ id, markdown, ...inlineProps }) => {
+  const renderFence = useContext(QuestionFenceContext);
+  // Unique per card on the page, and safe in the CSS selectors a diagram engine builds from it.
+  const fenceScope = useId().replace(/[^\w-]/g, '');
   const groups = useMemo((): Array<{ list: Block[]; indices: (number | null)[] } | { block: Block }> => {
     // Ids leave after grouping (grouping keys on them); undefined makes the
     // renderers omit `data-block-id`.
@@ -76,7 +83,9 @@ export const QuestionContext: React.FC<{
             ))}
           </div>
         ) : (
-          <BlockRenderer key={`b-${i}`} block={group.block} {...inlineProps} />
+          <React.Fragment key={`b-${i}`}>
+            {renderFence?.(group.block, `question-fence-${fenceScope}-${i}`) ?? <BlockRenderer block={group.block} {...inlineProps} />}
+          </React.Fragment>
         ),
       )}
     </div>
