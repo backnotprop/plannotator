@@ -109,7 +109,7 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
         <QueueGroup title="Waiting" list={(cards ?? []).filter(c => c.question.stopped === null && !c.question.holds_up.length)} current={showWork ? null : current?.id} pick={pickCard} />
         {ahead > 0 && <><h2>Going ahead</h2>
           {decided.map(d => <button type="button" key={d.id} aria-current={d.id === line?.id} onClick={() => { setPile('going'); setPicked(d.id); }}>
-            <HostMark host={d.agent.host} agent={d.agent.session} /><b>{d.text}</b><small>{d.thread.subject}</small></button>)}
+            <HostMark host={d.agent.host} agent={d.agent.session} /><b>{(d.text.charAt(0).toUpperCase() + d.text.slice(1)).replaceAll('`', '')}</b><small>{d.thread.subject}</small></button>)}
           {work.map(w => <button type="button" key={w.key} aria-current={w.id === item?.id} onClick={() => { setPile('going'); setPicked(w.id); }}>
             <b>{w.title}</b><small>{w.thread.thread_name || w.thread.subject}</small></button>)}
         </>}
