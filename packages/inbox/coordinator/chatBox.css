@@ -26,7 +26,6 @@
   padding: 0 8px; min-height: 4.5em; font-size: var(--ib-fs-15, 15px); line-height: 1.5;
 }
 .pn-inbox .ib-pfoot .ib-chatbar[data-touch] .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 3em; font-size: 16px; }
-.pn-inbox .ib-pfoot .ib-chatbar .ib-rtext::placeholder { color: color-mix(in oklab, var(--muted-foreground) 80%, var(--card)); }
 
 .pn-inbox .ib-pfoot .ib-chatbar :is(.ib-rplus, .ib-vmic) {
   position: relative; inset: auto; width: var(--chat-size); height: var(--chat-size); margin: 0; padding: 0; border-radius: 50%;
@@ -75,4 +74,50 @@
    keeps a little room round its edge. */
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   :root[data-ib-keyboard-pin] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot { padding-block: 2px 6px; }
+}
+
+/* A coordinator's box (the person's pick "A · Line above", 2026-12-15): one calm raised surface. Its face comes from the
+   card: `--secondary` is a bright accent in some themes (plannotator, soft-pop). Words, pictures, answers and the plus
+   share one left edge, 20 px in. */
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: color-mix(in oklab, var(--foreground) 11%, var(--card)); --chat-edge: 20px; border-radius: 24px; }
+:root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-face: var(--card); }
+:root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) {
+  border: 0; background: var(--chat-face); transition: box-shadow 140ms ease-out;
+  box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 9%, transparent), 0 10px 30px -8px rgb(0 0 0 / .34), 0 2px 6px rgb(0 0 0 / .12);
+}
+:root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent), 0 10px 30px -8px rgb(0 0 0 / .34), 0 2px 6px rgb(0 0 0 / .12); }
+:root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]) { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 15%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
+:root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 24%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
+:root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] .ib-rscroll .ib-vnote { background: var(--chat-face); }
+.pn-inbox [data-co-chat] .ib-rrow.ib-chatbar { padding: 10px; }
+.pn-inbox [data-co-chat] .ib-chat-context { padding: 12px var(--chat-edge) 0; }
+[data-co-chat] .ib-chatbar .ib-rscroll { display: flex; flex-direction: column; margin: -10px -10px 10px; padding-top: 16px; }
+[data-co-chat] .ib-chatbar .ib-rscroll > * { flex: none; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: var(--chat-edge); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rtext::placeholder { color: color-mix(in oklab, var(--foreground) 62%, var(--card)); }
+[data-co-chat] .ib-chatbar .ib-rplus { margin-left: -1px; }
+
+/* Pictures stand whole, in their own shape, over the words. Their name is for a screen reader. */
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll > .ib-rfiles { order: -1; padding: 4px var(--chat-edge) 14px; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-files { gap: 12px; align-items: flex-start; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file { flex: 0 1 auto; min-width: 196px; max-width: min(320px, 100%); min-height: 60px; padding: 10px 16px 10px 14px; border-radius: 12px; border-color: transparent; background: color-mix(in oklab, var(--foreground) 6%, transparent); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file.ib-refused { border-color: color-mix(in oklch, var(--destructive) 55%, var(--border)); }
+[data-co-chat] .ib-chatbar .ib-cp-file > .ib-fi:not(.ib-thumb) { display: none; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file .ib-nm { font-size: var(--ib-fs-13-5, 13.5px); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file .ib-kd { font-size: var(--ib-fs-12-5, 12.5px); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file[data-compose-file-picture] { display: block; min-width: 0; min-height: 0; max-width: 100%; padding: 0; border: 0; background: var(--card); box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 14%, transparent); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rfiles .ib-cp-file[data-compose-file-picture] > .ib-thumb { display: block; width: auto; height: auto; border-radius: 12px; background: none; }
+.pn-inbox [data-co-chat] .ib-chatbar .ib-cp-file[data-compose-file-picture] > .ib-thumb img { display: block; width: auto; height: auto; min-width: 56px; min-height: 48px; max-height: 104px; max-width: min(420px, 100%); object-fit: cover; object-position: left top; }
+[data-co-chat] .ib-chatbar .ib-cp-file[data-compose-file-picture] > .ib-att-text { position: absolute; inset: auto 8px 8px; }
+[data-co-chat] .ib-chatbar .ib-cp-file[data-compose-file-picture] > .ib-att-text > :not(.ib-cp-prog) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx { position: absolute; top: -8px; right: -8px; width: 22px; height: 22px; border-radius: 50%; background: color-mix(in oklab, var(--foreground) 24%, var(--card)); color: var(--foreground); box-shadow: 0 0 0 2px var(--chat-face); }
+.pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx:hover { background: color-mix(in oklab, var(--foreground) 38%, var(--card)); }
+.pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { content: ''; position: absolute; inset: -6px; }
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-edge: 18px; }
+  /* The keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box keeps its
+     edge and drops its soft shadow, and the row held at the bottom takes the box's own face and corners. */
+  :root[data-ib-keyboard-pin] .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent); }
+  :root[data-ib-keyboard-pin] .pn-inbox .ib-pane[data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] > .ib-rrow.ib-chatbar { background: var(--chat-face); border-radius: inherit; }
+  .pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { inset: -11px; }
 }
