@@ -269,6 +269,7 @@ describe("review: a far wake's queued copy in Codex", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-far-unqueue-")));
     roots.push(root);
     const runs: string[][] = [];
+    writeFileSync(join(root, "codex-cli"), "#!/bin/sh\ncat > /dev/null\n", { mode: 0o755 });
     const environment: AgentEnvironment = {
       platform: "linux",
       homeDir: root,
