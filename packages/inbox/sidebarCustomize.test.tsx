@@ -206,6 +206,23 @@ test.skipIf(!hasDom)('Routines on: the window\'s panel lists the Routines row th
   expect(panel()!.querySelector('[data-sbc-row="scheduled"]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('the open panel names the Routines slot Super threads while the switch is on, and Routines again when it goes off', async () => {
+  const { adoptSuperOn } = await import('./super/superOn');
+  try {
+    draw({ onScheduled: noop }, customizerDrawnItems({ board: true, grid: false, scheduled: true, reviews: false, usage: false, phone: false }));
+    await act(async () => openSidebarCustomizer(null));
+    const name = () => panel()!.querySelector('[data-sbc-row="scheduled"]')!.textContent;
+    expect(name()).toContain('Routines');
+    await act(async () => adoptSuperOn(true));
+    expect(name()).toContain('Super threads');
+    await act(async () => adoptSuperOn(false));
+    expect(name()).toContain('Routines');
+    expect(name()).not.toContain('Super threads');
+  } finally {
+    adoptSuperOn(false);
+  }
+});
+
 test.skipIf(!hasDom)('the panel: Top and Bottom in the sidebar\'s order, a switch per item that hides, a lock on Inbox and Settings', async () => {
   draw();
   await act(async () => openSidebarCustomizer(null));
@@ -464,18 +481,18 @@ function headingNamed(name: string): HTMLButtonElement {
 test.skipIf(!hasDom)('with the coordinator switch on, Folders and Projects are two names, and each heading folds its own section only', async () => {
   setCoordinatorsForTest(true, []);
   draw({ projects: PROJECTS as never });
-  const open = () => ['Folders', 'Projects'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
+  const open = () => ['Folders', 'Coordinators'].map((name) => headingNamed(name).getAttribute('aria-expanded'));
   const bodyOf = (name: string) => document.getElementById(headingNamed(name).getAttribute('aria-controls')!)!;
   expect(open()).toEqual(['true', 'true']);
   expect(bodyOf('Folders').textContent).toContain('alpha');
-  expect(bodyOf('Projects').textContent).toContain('New project');
+  expect(bodyOf('Coordinators').textContent).toContain('New coordinator');
   await click(headingNamed('Folders'));
   expect(open()).toEqual(['false', 'true']);
   expect(bodyOf('Folders').textContent).not.toContain('alpha');
   await click(headingNamed('Folders'));
-  await click(headingNamed('Projects'));
+  await click(headingNamed('Coordinators'));
   expect(open()).toEqual(['true', 'false']);
-  expect(bodyOf('Projects').textContent).not.toContain('New project');
+  expect(bodyOf('Coordinators').textContent).not.toContain('New coordinator');
   // What hides the section calls it what its heading does.
   await act(async () => openSidebarCustomizer(null));
   expect(panel()!.querySelector('[data-sbc-fixed="projects"]')!.textContent).toBe('Folders');

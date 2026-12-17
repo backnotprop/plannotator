@@ -2,18 +2,28 @@ import type { InboxAttachmentState, InboxMessageWire, InboxThread, InboxUpload }
 import { isQuestionAnswerEmpty, type QuestionAnswer } from '@plannotator/core/question-block';
 import type { SendDrawn } from '../data/actions/sendDraw';
 import { sentAnswersOf } from '../sentReply';
+import { latestBy } from '../replyRecipients';
 import { wordsMessage } from '../sendTargets';
 import { whenTime } from '../format';
 import { newUuid } from '../uuid';
 
+/** A reply drawn before the Inbox gave it its id: its `id` is this window's own, for its row and its answers only. */
+export const isPendingReply = (message: Pick<InboxMessageWire, 'id'>): boolean => message.id.startsWith('send-');
+
 /** The same reply body, answer groups and tiles as a read, without changing the thread used for routing or drafts. */
 export function pendingReply(thread: InboxThread, words: string, picks: ReadonlyMap<string, QuestionAnswer | null>,
-  uploads: readonly InboxUpload[], nameOf: (m: InboxMessageWire) => string, quote: InboxMessageWire['quote'], noteOpen: (at: string) => boolean = () => false): Omit<SendDrawn, 'ended'> {
+  uploads: readonly InboxUpload[], nameOf: (m: InboxMessageWire) => string, quote: InboxMessageWire['quote'], noteOpen: (at: string) => boolean = () => false,
+  recipient?: { session: string; host?: string }): Omit<SendDrawn, 'ended'> {
   const key = newUuid();
   const id = 'send-' + key;
+  // Match the chip at the press. A participant who hasn't written yet has
+  // no message to answer, so the preview needs an explicit addressee.
+  const target = recipient && latestBy(thread, recipient.session);
   const message: InboxMessageWire = {
     id, idempotency_key: key, thread_id: thread.thread_id, project_id: thread.project.id,
-    reply_to: wordsMessage(thread).id, author: { kind: 'person' }, body: words, created_at: new Date().toISOString(),
+    reply_to: (target ?? wordsMessage(thread)).id,
+    ...(!target && recipient?.host ? { to: { host: recipient.host, session: recipient.session } } : {}),
+    author: { kind: 'person' }, body: words, created_at: new Date().toISOString(),
     subject: null, resolved_at: null, quote,
     attachments: uploads.map(u => ({
       ...u, id: u.upload_id, path: u.name, named_path: null, sent_sha256: u.sha256,

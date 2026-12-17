@@ -70,6 +70,7 @@ export const landingTop = (message: HTMLElement, phone = false): number => (phon
 const PLACE_CANDIDATES = [
   '[data-fold-head]',
   '[data-open-head]',
+  '.ib-co-person > summary',
   '[data-message-article] :is(p, li, h1, h2, h3, h4, h5, h6, pre, blockquote, table, img, [data-attachment-id])',
 ].join(', ');
 

@@ -192,7 +192,8 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-hide]')!.click());
   expect(toolbarState()).toBe('tucked');
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-handle]')!.click());
-  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!.click());
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-more]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[data-view-side]')!.click());
   await until(() => !inFullScreen(), 'beside the thread');
 
   // Full screen again: the toolbar starts showing.
@@ -201,7 +202,8 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   expect(toolbarState()).toBe('pinned');
 
   // Side by side again, closed and opened again: the page opens side by side (the remembered pick), and Full screen starts showing.
-  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-exit="exit"]')!.click());
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-more]')!.click());
+  await act(async () => document.querySelector<HTMLElement>('[data-view-side]')!.click());
   await close();
   await until(() => view() === null, 'the file closed');
   await openTile('page.html');
@@ -214,7 +216,7 @@ test.skipIf(!hasDom)('an HTML file opens full screen with the toolbar showing, e
   expect(chromeCookie()).toBe(before);
 });
 
-test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes it to the one mode; a step keeps full screen and closes the comments panel; closing the file from full screen closes it too', async () => {
+test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes it to the one mode; the comments choice survives stepping and reopening the file in this window', async () => {
   const el = await renderThread();
   await openTile('plan.md');
   expect(inFullScreen()).toBe(false);
@@ -225,13 +227,13 @@ test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes
 
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-comments]')!.click());
   expect(view()!.classList.contains('ib-drawer')).toBe(true);
-  // A step to the HTML file keeps full screen; the panel was about the file left, so it closes (the thread's order: page.html is before plan.md).
+  // A step to the previous file keeps full screen and the open comments panel.
   await act(async () => {
     view()!.dispatchEvent(new KeyboardEvent('keydown', { key: '[', bubbles: true, cancelable: true }));
   });
   await until(() => view()?.getAttribute('data-attachment-pane') === world.openIn.ids['page.html'], 'the step');
   expect(inFullScreen()).toBe(true);
-  expect(view()!.classList.contains('ib-drawer')).toBe(false);
+  expect(view()!.classList.contains('ib-drawer')).toBe(true);
 
   // × goes back beside the thread (full screen came from there); close the file there.
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-close]')!.click());
@@ -241,9 +243,10 @@ test.skipIf(!hasDom)('a markdown file opens beside the thread; Full screen takes
   // Full screen is now the remembered view: the page opens full screen from the thread alone, where × closes the file.
   await openTile('page.html');
   await until(inFullScreen, 'full screen');
-  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-comments]')!.click());
   expect(view()!.classList.contains('ib-drawer')).toBe(true);
-  // The file closed straight from full screen, with the panel open: opened again, the panel starts closed.
+  // Choosing to close the panel also carries through a close and reopen.
+  await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-comments]')!.click());
+  expect(view()!.classList.contains('ib-drawer')).toBe(false);
   await act(async () => el.querySelector<HTMLButtonElement>('[data-full-view-close]')!.click());
   await until(() => view() === null, 'the file closed from full screen');
   await openTile('page.html');

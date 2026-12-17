@@ -8,6 +8,7 @@
 
 import { INBOX_PRIORITY_GROUP, inboxGroupWaitsOnPerson, inboxRowInPriority, type InboxListGroupId, type InboxListRow, type InboxListSection } from '@plannotator/core/inbox-types';
 import { INBOX_SNOOZED_BAND } from '@plannotator/core/inbox-snooze';
+import { INBOX_SHIPPING_BAND } from '@plannotator/core/inbox-ship-it';
 import { INBOX_DONE_BAND, inboxDoneOrder, inboxRowInDone } from '@plannotator/core/inbox-types';
 
 /**
@@ -37,9 +38,9 @@ function groupOf(row: InboxListRow): InboxListGroupId {
   return inboxRowInPriority(row) ? INBOX_PRIORITY_GROUP.id : row.section;
 }
 
-/** A folded band under the groups (Snoozed, Done): Simple list and Agents draw it as the groups do, and it holds nothing the person reads in place. */
-export function foldedBand(id: string): id is typeof INBOX_SNOOZED_BAND.id | typeof INBOX_DONE_BAND.id {
-  return id === INBOX_SNOOZED_BAND.id || id === INBOX_DONE_BAND.id;
+/** A folded band under the groups (Snoozed, Simple list's Shipping, Done): Simple list and Agents draw it as the groups do, and it holds nothing the person reads in place. */
+export function foldedBand(id: string): id is typeof INBOX_SNOOZED_BAND.id | typeof INBOX_SHIPPING_BAND.id | typeof INBOX_DONE_BAND.id {
+  return id === INBOX_SNOOZED_BAND.id || id === INBOX_SHIPPING_BAND.id || id === INBOX_DONE_BAND.id;
 }
 
 /** A group's own order: the Snoozed band by return time, the Done band by when each ended, every other newest first. */
@@ -239,6 +240,24 @@ export function refreshHeldRows(shown: readonly InboxListSection[], latest: read
     return { ...section, threads };
   });
   return changed ? sections : (shown as InboxListSection[]);
+}
+
+/** A draft never adds or removes a thread. Refresh its held copy in place without
+ * regrouping the list or releasing another thread's activity behind Show. */
+export function refreshHeldDraft(shown: InboxListSection[] | null, latest: { sections: InboxListSection[]; snoozed?: InboxListRow[] }, draft: InboxListRow, open: OpenThread | null): InboxListSection[] | null {
+  if (!shown || !hasRows(shown)) return listGroups(latest);
+  const matches = (r: InboxListRow) => r.thread_id === draft.thread_id;
+  for (const section of shown) {
+    const index = section.threads.findIndex(matches);
+    if (index < 0) continue;
+    const row = section.threads[index]!;
+    const next = latest.sections.find((s) => s.id === draft.section)?.threads.find(matches) ?? latest.snoozed?.find(matches);
+    if (!next || next === row || (!isOpenRow(next, open) && hasNewAgentActivity(row, next))) return shown;
+    const threads = section.threads.slice();
+    threads[index] = next;
+    return shown.map((s) => s === section ? { ...s, threads } : s);
+  }
+  return shown;
 }
 
 /**

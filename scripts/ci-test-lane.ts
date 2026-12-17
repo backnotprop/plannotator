@@ -36,18 +36,19 @@ export const repoRoot = resolve(import.meta.dir, '..');
  * scripts/install.test.ts runs the real installers (PowerShell included) and
  * takes about 4.5 min alone: dealt into a unit shard it pushed the slowest
  * shard past the lane's time limit whenever a new test file moved it there.
+ * packages/server/inbox-coordinator-linked.test.ts (about 4.3 min) did the same on 2026-12-17.
  */
 export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
-  'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts'],
-  'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts'],
+  'heavy-mod': ['apps/hook/hooks/mod/inbox.test.ts', 'packages/server/inbox-take-back-released.test.ts', 'packages/server/inbox-live-review-released.test.ts', 'packages/server/inbox-coordinator-linked.test.ts'],
+  'heavy-agents': ['apps/opencode-plugin/inbox-v2-wake.test.ts', 'apps/pi-extension/inbox.test.ts', 'scripts/install.test.ts', 'packages/server/inbox-launch-boat-scale.test.ts'],
 };
 /**
  * Bun's --shard deals files out one by one, not by time, so the lanes differ
  * by about a quarter. At 3 the sweep (about 45 min of tests on 2026-11-30)
- * gave lanes of 12-20 min and one hit the job's 20 min limit; 5 keeps the
- * slowest near 11 min.
+ * gave lanes of 12-20 min and one hit the job's 20 min limit; at 5 the
+ * lanes took 10-18 min on 2026-12-17 and two of them hit the lane's 18 min stop.
  */
-export const UNIT_SHARDS = 5;
+export const UNIT_SHARDS = 6;
 /**
  * At 4 a full DOM run (about 49 min of tests on 2026-12-10) put the two slowest
  * Inbox files (about 2.3 min each) in one lane whenever two new files moved
@@ -228,7 +229,7 @@ function affectedRuns(lane: string, { files, shards }: { files: string[]; shards
   if (heavy) return heavy.filter((file) => files.includes(file)).map((file) => ({ args: ['test', `./${file}`], env: {} }));
   const m = /^(unit|dom)-(\d+)$/.exec(lane);
   const k = m ? Number(m[2]) : 0;
-  // A light run may plan more unit lanes than the full sweep has (lightPlan: up to LIGHT_DIRECT_LANES for the tests that import a changed file).
+  // A light run may plan more lanes than the full sweep has (lightPlan: up to LIGHT_DIRECT_LANES unit lanes for the tests that import a changed file, and DOM lanes for the Inbox window tests).
   if (!m || k < 1 || k > Math.max(m[1] === 'unit' ? UNIT_SHARDS : DOM_SHARDS, shards)) throw new Error(`unknown lane "${lane}"; lanes: ${laneNames().join(', ')}`);
   const own = m[1] === 'unit' ? files.filter((f) => !heavyFiles().includes(f)) : files;
   if (k > shards || own.length === 0) return [];

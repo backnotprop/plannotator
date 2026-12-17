@@ -179,6 +179,18 @@ export interface ReplyBoxRecipients {
   section?: HTMLElement | null;
   /** The list picks several by tapping rows (`RecipientPicks`), with more than one to pick (`maxRecipients` over 1). Absent: the list as it was. */
   many?: RecipientPicks;
+  /** "Hand off" on a live row: the thread goes to that agent with the next Send. Absent: no hand-off from the list. */
+  handOff?: RecipientHandOff;
+}
+
+/** Handing the whole thread to one live agent from the "to" list: the next Send hands it over, with words or none. */
+export interface RecipientHandOff {
+  /** Whether the row offers "Hand off" (a live, woken agent that does not own the thread, here or on a linked computer). */
+  can: (row: RecipientRow) => boolean;
+  /** "Hand off" pressed on a row. */
+  on: (row: RecipientRow) => void;
+  /** The session the next Send hands the thread to, or null. The chip then leads with "hand off to". */
+  to: string | null;
 }
 
 /**
@@ -240,6 +252,8 @@ export interface RecipientControlProps {
   max?: number;
   /** Rows ticked in and out with the list open (`RecipientPicks`). Absent: the list as it was. */
   many?: RecipientPicks;
+  /** "Hand off" on a live row: the thread goes to that agent with the next Send. Absent: no hand-off from the list. */
+  handOff?: RecipientHandOff;
 }
 
 // ── Skills, voice, mentions ───────────────────────────────────────────────────────────────────────────────────────
@@ -296,7 +310,7 @@ export interface FieldVoiceParts {
 
 /** The voice entry's parts: the row's microphone and status line, and the field's. */
 export interface ReplyVoiceParts extends FieldVoiceParts {
-  MicButton(props: { voice: FieldVoiceHandle; phone: boolean }): ReactNode;
+  MicButton(props: { voice: FieldVoiceHandle; phone: boolean; separateFinish?: boolean }): ReactNode;
   StatusLine(props: { voice: FieldVoiceHandle; phone: boolean }): ReactNode;
 }
 
@@ -453,6 +467,8 @@ export interface FieldThreadPickerHost {
   replyThread: string | undefined;
   /** The field's thread-mentions part's answer: a pick goes in through it (the part's own, so it knows its shape). */
   threadMentions: FieldThreadMentions;
+  /** Enter sends in this field (`enterPicks`): once a letter is typed, a row is active. */
+  firstActive?: boolean;
 }
 
 /** The thread picker's state for the field: its list (null: closed) and the keys and caret reads it takes. */
@@ -494,7 +510,7 @@ export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsS
   field?: FieldParts<Scope>;
   FileTiles?(props: { files: readonly ComposeFile[]; onRemove: (key: string) => void; onPutBack?: (key: string) => void }): ReactNode;
   /** The row's +: Attach a file, and Canvas when `onCanvas` is given. */
-  PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null }): ReactNode;
+  PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null; onSkills?: () => void }): ReactNode;
   Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void }): ReactNode;
   Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void }): ReactNode;
   QuoteLine?(props: { message: InboxMessageWire; words?: string; phone: boolean; onRemove: () => void }): ReactNode;
@@ -675,6 +691,8 @@ export interface ReplyBoxText {
  * plus `parts`, `words` and `textSize`. `Scope` ties `mentions` to `parts.field` (`ReplyDraftScope` of the engine).
  */
 export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsScope> {
+  /** Compact, expanding chat layout. An ordinary thread keeps its reply row. */
+  variant?: { kind: 'chat'; action: ReactNode; tools: ReactNode };
   phone: boolean;
   /** The thread the reply answers: its mentions (a dragged row, a pasted link) are taken by its field. */
   threadId: string;
@@ -723,6 +741,8 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   tags: FieldTags | undefined;
   onChange: (text: string) => void;
   onFieldKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
+  /** The field's `enterPicks`: a plain Enter sends here, so a list open on a name being typed has a row active. */
+  enterPicks?: boolean;
   // Files.
   files: readonly ComposeFile[];
   onRemoveFile: (key: string) => void;
@@ -759,6 +779,11 @@ export interface ReplyBoxProps<Scope extends ReplyMentionsScope = ReplyMentionsS
   errorLine: ReactNode;
   /** The host's own in the row, after the middle cell (ReplyRow.tsx `aside`). Absent: nothing. */
   aside?: ReactNode;
+  /**
+   * Off the screen while its Send is on its way: the box stays in the page, hidden, so its field keeps what only it
+   * knows (the agents its `@` tags name, undo, the caret) for a Send that does not go.
+   */
+  away?: boolean;
   // New in ui.
   /** What the box draws from the host. Absent: none of them (ui's own marks). */
   parts?: ReplyBoxParts<Scope>;
@@ -827,6 +852,16 @@ export interface ReplyBoxWords {
   recipientTagAnother: string;
   /** The heading over the list's part of agents not in the thread yet (rows with `adds`) and its start row. */
   recipientAddHead: string;
+  /** The chip's lead while the reply hands the thread over ("hand off to"), in `recipientTo`'s place. */
+  recipientHandTo: string;
+  /** A phone's control while the reply hands the thread over, before the agent's mark and name ("Hand off to"). */
+  recipientHandOffTo: string;
+  /** A live row's word, on hover and focus: hand the thread to that agent. */
+  recipientHandOff: string;
+  /** The same in a row's ⋯ menu (a phone's sheet, which has no hover). */
+  recipientHandOffThread: string;
+  /** The one quiet line the ended rows fold behind ("12 ended"). */
+  recipientEndedFold: (count: number) => string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
   recipientOptions: (name: string) => string;
   recipientRename: string;

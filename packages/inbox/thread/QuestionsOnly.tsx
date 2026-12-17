@@ -14,10 +14,10 @@ import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useCallback, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
 import type { InboxMessageWire, InboxQuestion } from '@plannotator/core/inbox-types';
-import { formatCount, fullTime, whenTime } from '../format';
+import { formatCount, whenTime } from '../format';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
-import { HeadMark } from '../parts/MessageHead';
+import { QuestionGroupHead } from './QuestionGroupHead';
 import type { JumpTarget } from '../components/ReplacedQuestion';
 import { placeOf, type OpenActionItem, type OpenQuestion, type OpenQuestionPlace } from '../openQuestions';
 import type { ThreadSpeaker } from './speaker';
@@ -216,28 +216,10 @@ function Group({ group, props }: { group: QuestionsOnlyGroup; props: QuestionsOn
   const actionRecords = [...(message.questions ?? []), ...(message.actions ?? [])].filter((a, i, all) => group.actions.includes(a.key) && all.findIndex((b) => b.key === a.key) === i);
   return (
     <article className="ib-qo-group" data-qo-message={message.id} aria-label={`${speaker.shown}, ${whenTime(message.created_at)}`}>
-      <div className="ib-qo-head">
-        <HeadMark message={message} />
-        <b className="ib-qo-nm" dir="auto" data-qo-name="">
-          {speaker.shown}
-        </b>
-        <Tip content={fullTime(message.created_at)}>
-          <span className="ib-qo-tm">{whenTime(message.created_at)}</span>
-        </Tip>
-        <button
-          type="button"
-          className="ib-qo-jump"
-          onClick={() => {
-            props.state.set(false);
-            props.jump(first);
-          }}
-          aria-label="Show in thread"
-          data-qo-jump=""
-        >
-          <span className="ib-qo-jump-w">Show in thread</span>
-          <Icon name="arrowUpRight" size={13} />
-        </button>
-      </div>
+      <QuestionGroupHead message={message} shown={speaker.shown} onJump={() => {
+        props.state.set(false);
+        props.jump(first);
+      }} />
       <div className="ib-qo-cards">
         {whole ??
           group.questions.map((key) => {
@@ -265,10 +247,10 @@ function Group({ group, props }: { group: QuestionsOnlyGroup; props: QuestionsOn
 /** The view, in the messages' place: what waits on the person, then the rest behind one fold. */
 export function QuestionsOnlyView(props: QuestionsOnlyViewProps) {
   const { state, messages, open, live } = props;
-  const [doneOpen, setDoneOpen] = useState(false);
+  const [doneOpen, setDoneOpen] = useState(false), drawn = useRef(new Set<string>());
   const openKey = `${open.questions.map((q) => q.id).join(',')}|${open.actions.map((a) => a.id).join(',')}`;
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  const model = useMemo(() => questionsOnlyModel(messages, open, live), [messages, openKey]), { extra } = state, doneCount = model.doneCount + (extra?.done ?? 0);
+  const model = useMemo(() => questionsOnlyModel(messages, open, live, drawn.current), [messages, openKey]), { extra } = state, doneCount = model.doneCount + (extra?.done ?? 0);
   const plan = usePlanWaiting(messages, false); // a plan waiting for Start: its row, and Open lands on the card (plan/PlanWaiting.tsx)
   return (
     <div className="ib-pbody ib-qo" ref={state.viewRef as RefObject<HTMLDivElement>} role="region" aria-label="Only the questions" data-questions-only="">

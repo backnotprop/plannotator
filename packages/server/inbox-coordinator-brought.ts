@@ -11,10 +11,10 @@
  * message of every thread held, and a thread no coordinator holds costs one lookup.
  */
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { isInboxNote, type InboxLine } from "@plannotator/core/inbox-types";
+import { isInboxNote, type InboxLine, type InboxMessage, type InboxThread } from "@plannotator/core/inbox-types";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { passedUpNow, questionParts } from "@plannotator/shared/inbox/coordinator-pass-up";
-import type { InboxCoordinator, InboxCoordinatorPassedUp } from "@plannotator/shared/inbox/coordinator-types";
+import type { InboxCoordinator, InboxCoordinatorPassedUp, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 
 export const PERMISSIONS_KEPT = 20;
@@ -32,6 +32,8 @@ export interface CoordinatorBrought {
 export interface CoordinatorBroughtOptions {
   on: () => boolean;
   store: Pick<InboxStore, "message" | "questionsOf" | "threadSubject" | "thread" | "threadMessageIds" | "subscribe">;
+  /** A thread on a linked computer as it was last read (inbox-coordinator-linked.ts); its Inbox says when that moves. */
+  linked?: (threadId: string) => InboxThread | null;
   /** How long lines gather before the windows are told. */
   settleMs?: number;
 }
@@ -54,40 +56,60 @@ export function createCoordinatorBrought(options: CoordinatorBroughtOptions): Co
     return ids;
   };
 
-  const nameOf = (threadId: string) => {
+  type Source = Pick<InboxStore, "message" | "questionsOf" | "threadSubject" | "thread">;
+  /** A linked thread's reading, as the store would say it. */
+  const sourceOf = (thread: InboxThread): Source => ({
+    message: (id) => (thread.messages.find((m) => m.id === id) as InboxMessage | undefined) ?? null,
+    questionsOf: (id) => thread.messages.find((m) => m.id === id)?.questions ?? [],
+    threadSubject: () => thread.subject,
+    thread: () => thread,
+  });
+  const nameOf = (threadId: string, store: Source) => {
     const name = store.message(threadId)?.thread_name ?? store.threadSubject(threadId);
     return name ? { thread_name: name } : {};
   };
-  const questionNow = (item: Brought, threadId: string): Brought => {
+  const questionNow = (item: Brought, threadId: string, store: Source): Brought => {
     const parts = questionParts(item.id);
     const message = parts ? store.message(parts.message) : null;
     // Its own message alone: a thread's every message is never read for one question.
     const here = message && message.thread_id === threadId && !message.taken_back_at ? { messages: [{ ...message, questions: store.questionsOf(message.id) }] } : null;
     const { state, ...rest } = passedUpNow(item, here);
     const q = here?.messages[0]!.questions.find((x) => x.key === parts!.key);
-    return { ...item, now: { state, ...("answered_by" in rest ? { answered_by: rest.answered_by } : {}), ...nameOf(threadId), ...(q ? { revision: q.revision } : {}), ...(q?.state === "picked" && q.answer ? { picked: { answer: q.answer, number: q.position + 1 } } : {}) } };
+    return { ...item, now: { state, ...("answered_by" in rest ? { answered_by: rest.answered_by } : {}), ...nameOf(threadId, store), ...(q ? { revision: q.revision } : {}), ...(q?.state === "picked" && q.answer ? { picked: { answer: q.answer, number: q.position + 1 } } : {}) } };
   };
-  const itemNow = (item: Brought, threadId: string): Brought => {
-    if (item.kind === "question") return questionNow(item, threadId);
+  const itemNow = (item: Brought, threadId: string, store: Source): Brought => {
+    if (item.kind === "question") return questionNow(item, threadId, store);
     const { state, ...rest } = passedUpNow(item, store.thread(threadId));
-    return { ...item, now: { state, ...("answered_by" in rest ? { answered_by: rest.answered_by } : {}), ...nameOf(threadId) } };
+    return { ...item, now: { state, ...("answered_by" in rest ? { answered_by: rest.answered_by } : {}), ...nameOf(threadId, store) } };
   };
 
+  const brought = (threadId: string, raw: readonly Brought[], prompts: readonly string[], store: Source) => {
+    const permissions = prompts.flatMap((id): Brought[] => {
+      const message = store.message(id);
+      const q = message ? store.questionsOf(id)[0] : undefined;
+      if (!message || !q) return [];
+      const item = questionNow({ id: `${id}/${q.key}`, kind: "question", prompt: q.prompt, at: message.created_at, permission: true }, threadId, store);
+      // One answered in Terminal, or that no hook waits on any more, has nothing to show here.
+      return item.now!.state === "waiting" || item.now!.state === "answered" ? [item] : [];
+    });
+    return { items: raw.map((item) => itemNow(item, threadId, store)), permissions };
+  };
   const read = (threadId: string, raw: readonly Brought[]) => {
     const of = JSON.stringify(raw);
     const have = kept.get(threadId);
     if (have?.of === of) return have;
-    const permissions = promptsOf(threadId).flatMap((id): Brought[] => {
-      const message = store.message(id);
-      const q = message ? store.questionsOf(id)[0] : undefined;
-      if (!message || !q) return [];
-      const item = questionNow({ id: `${id}/${q.key}`, kind: "question", prompt: q.prompt, at: message.created_at, permission: true }, threadId);
-      // One answered in Terminal, or that no hook waits on any more, has nothing to show here.
-      return item.now!.state === "waiting" || item.now!.state === "answered" ? [item] : [];
-    });
-    const next = { of, raw, items: raw.map((item) => itemNow(item, threadId)), permissions };
+    const next = { of, raw, ...brought(threadId, raw, promptsOf(threadId), store) };
     kept.set(threadId, next);
     return next;
+  };
+  /** One on a linked computer: from its last reading; not read yet, its items as they are (a window reads the thread itself). */
+  const readEntry = (entry: InboxCoordinatorThread): { items: Brought[]; permissions: Brought[] } => {
+    const raw = entry.passed_up ?? [];
+    if (!entry.machine) return read(entry.thread_id, raw);
+    const thread = options.linked?.(entry.thread_id) ?? null;
+    if (!thread) return { items: raw, permissions: [] };
+    const prompts = thread.messages.filter((m) => m.author.kind === "agent" && isInboxPermissionSession(m.author.session)).map((m) => m.id);
+    return brought(entry.thread_id, raw, prompts, sourceOf(thread));
   };
 
   /** Where in the chat a prompt stands: under the last message there when it came. */
@@ -103,7 +125,7 @@ export function createCoordinatorBrought(options: CoordinatorBroughtOptions): Co
   const withNow = (coordinator: InboxCoordinator): InboxCoordinator => {
     if (coordinator.ended_at) return coordinator;
     const live = coordinator.managed.filter(isLiveEntry);
-    const asked = live.flatMap((entry) => read(entry.thread_id, entry.passed_up ?? []).permissions);
+    const asked = live.flatMap((entry) => readEntry(entry).permissions);
     const keep = new Set(
       asked
         .filter((p) => p.now!.state === "answered")
@@ -114,7 +136,7 @@ export function createCoordinatorBrought(options: CoordinatorBroughtOptions): Co
     const managed = coordinator.managed.map((entry) => {
       const held = isLiveEntry(entry);
       if (!held && !entry.passed_up?.length) return entry;
-      const { items, permissions } = read(entry.thread_id, entry.passed_up ?? []);
+      const { items, permissions } = readEntry(entry);
       const shown = held ? permissions.filter((p) => p.now!.state === "waiting" || keep.has(p.id)).map((p) => ({ ...p, from_message_id: chatMessageAt(coordinator.thread_id, p.at) })) : [];
       return items.length + shown.length > 0 ? { ...entry, passed_up: [...items, ...shown] } : entry;
     });

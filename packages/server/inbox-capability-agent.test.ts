@@ -44,6 +44,20 @@ function world() {
 
 const SHELL_NOW = "Agents get the routine action in their next session (a session's tools are listed once, at its start); from a shell it works now: `plannotator routine --help`.";
 
+test("agents in the cloud are named while they are on, with what is linked; off, nothing says they exist", async () => {
+  const w = world();
+  const list = async (cloud: ("boat" | "conductor")[] | null) => {
+    w.context.cloud = () => cloud;
+    const { content, structuredContent } = await w.call({});
+    return { text: content[0]!.text, cloud: structuredContent!.cloud_agents };
+  };
+  expect(await list(["boat"])).toMatchObject({ text: expect.stringContaining("boat linked"), cloud: { on: true, linked: ["boat"] } });
+  expect((await list([])).text).toContain("Settings → Cloud agents");
+  const off = await list(null);
+  expect(off.text).not.toMatch(/boat|cloud/i);
+  expect(off.cloud).toBeUndefined();
+});
+
 describe("Swarm in plannotator inbox capability", () => {
   // Swarm ships hidden (INBOX_SWARM_AGENT_SWITCH_SHOWN): an agent never learns of it here, off or on.
   for (const on of [false, true]) {

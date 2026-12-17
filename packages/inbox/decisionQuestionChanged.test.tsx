@@ -225,9 +225,7 @@ const option = (label: string) => [...(card()?.querySelectorAll<HTMLElement>('[d
 const redLine = () => dialog()?.querySelector('.ib-dm-error')?.textContent?.trim() ?? null;
 const send = () => dialog()!.querySelector<HTMLButtonElement>('[data-decision-send]')!;
 const tryAgain = () => [...document.querySelectorAll<HTMLButtonElement>('[data-decision-chip] button')].find((b) => b.textContent?.trim() === 'Try again') ?? null;
-/** Each chip's send state, in strip order ("sending" while a reply of its agent is on its way). */
-const chipSends = () => [...(dialog()?.querySelectorAll('[data-decision-chip]') ?? [])].map((c) => c.getAttribute('data-send'));
-/** What the dialog last told a screen reader ("Sent … your answers." once a reply went). */
+const sending = () => send().getAttribute('aria-busy') === 'true';
 const told = () => dialog()?.querySelector('[data-decision-live]')?.textContent?.trim() ?? '';
 
 async function wait(ms: number): Promise<void> {
@@ -255,6 +253,41 @@ async function render(questions: InboxQuestion[]): Promise<void> {
   });
   await until(() => prompt() === PLAIN && option('Yes, tonight') !== null, 'the first card');
 }
+
+test.skipIf(!hasDom)('Decide hides an old linked excerpt and sends only the permission the person presses', async () => {
+  const body = ['```', 'echo inside-the-script', 'git push origin main', '```', '', 'Purpose: Publish the build', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+  const author = { ...AUTHOR_B, host: 'codex', session: 'perm:ses_b' };
+  other = asked(body, M2);
+  rememberMachine([T, M, M2, 'prj_1'], LAPTOP);
+  const thread = model(truth);
+  Object.assign(thread.thread.messages[1]!, { author, body });
+  const permission = decisionsOf(other, M2, author, '2026-11-28T06:01:00.000Z')[0]!;
+  permission.machine = LAPTOP;
+  permission.message.excerpt = 'raw excerpt from a linked computer';
+  client = createInboxQueryClient();
+  putThread(client, T, thread);
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  act(() => {
+    root = createRoot(host!);
+    root.render(<QueryClientProvider client={client!}><DecisionMode open globalQueue decisions={[permission, ...decisionsOf(truth, M, AUTHOR, '2026-11-28T06:00:00.000Z')]} rows={new Map()} phone={false} refresh={refresh} subscribeQuestions={subscribe} onTuck={() => {}} onClose={() => {}} /></QueryClientProvider>);
+  });
+  await until(() => !!card()?.querySelector('[data-perm-armed]'), 'the permission prompt');
+  expect(card()!.textContent).toContain('Publish the build');
+  expect(card()!.textContent).toMatch(/push/i);
+  expect(card()!.textContent).not.toContain('git push origin main');
+  expect(card()!.textContent).not.toContain('raw excerpt from a linked computer');
+  expect(card()!.textContent).toContain('inside-the-script');
+  act(() => card()!.querySelector<HTMLButtonElement>('[data-perm-command]')!.click());
+  expect(card()!.textContent).toContain('git push origin main');
+  expect(send()).toBeNull();
+  expect(picks).toBe(0);
+  act(() => card()!.querySelector<HTMLButtonElement>('[data-perm="once"]')!.click());
+  await until(() => replies.length === 1 && prompt() === PLAIN, 'the next question');
+  expect(other[0]!.answer?.selected).toEqual(['Allow once']);
+  expect(replies[0]).toMatchObject({ message: M2, questions: [{ key: permission.question.key, revision: 2 }] });
+  expect(picks).toBe(1);
+});
 
 /** A click on a choice, as a pointer makes it (the queue moves on to the next card). */
 function pick(label: string): void {
@@ -284,7 +317,7 @@ async function heldSendRefused(pickAnswer: unknown): Promise<void> {
   const pickHeld = heldEntry('pick-1', `messages/${M}/picks`);
   const replyHeld = heldEntry(replies[0]!.key, `messages/${M}/reply`);
   act(() => setOutbox!(new Map([[pickHeld.key, pickHeld], [replyHeld.key, replyHeld]])));
-  await until(() => dialog()?.querySelector('[data-decision-chip]')?.getAttribute('data-send') !== 'sending', 'the chip waiting for Laptop');
+  await until(() => !sending(), 'the chip waiting for Laptop');
   // Laptop is back, and refuses both.
   away = false;
   act(() => setOutbox!(new Map([[pickHeld.key, refusedEntry(pickHeld, pickAnswer)], [replyHeld.key, refusedEntry(replyHeld, pickAnswer)]])));
@@ -314,7 +347,7 @@ test.skipIf(!hasDom)('Try again after it sends nothing and shows that question w
   act(() => tryAgain()!.click());
   await until(() => prompt() === PLAIN && option('No, wait for Monday')?.checked === true, "the question again, with Laptop's answer");
   expect(option('Yes, tonight')!.checked).toBe(false);
-  expect(chipSends()).not.toContain('sending');
+  expect(sending()).toBe(false);
   expect(replies.length).toBe(1);
   expect(picks).toBe(1);
   expect(redLine()).toBeNull();
@@ -326,7 +359,7 @@ test.skipIf(!hasDom)('Send after it, instead of Try again, also sends nothing of
   await until(() => !send().disabled, 'Send');
   act(() => send().click());
   await until(() => prompt() === PLAIN && option('No, wait for Monday')?.checked === true, "the question again, with Laptop's answer");
-  expect(chipSends()).not.toContain('sending');
+  expect(sending()).toBe(false);
   expect(replies.length).toBe(1);
   expect(redLine()).toBeNull();
 });
@@ -363,7 +396,7 @@ test.skipIf(!hasDom)('a held pick Laptop refused before any Send: Send shows tha
   await until(() => !send().disabled, 'Send');
   act(() => send().click());
   await until(() => prompt() === PLAIN && option('No, wait for Monday')?.checked === true, "the question again, with Laptop's answer");
-  expect(chipSends()).not.toContain('sending');
+  expect(sending()).toBe(false);
   expect(replies.length).toBe(0);
 });
 
@@ -396,7 +429,7 @@ test.skipIf(!hasDom)('both questions of one message changed: each Send shows the
   await until(() => replies.length === 1, 'the held reply');
   const held = [heldEntry('pick-1', `messages/${M}/picks`), heldEntry('pick-2', `messages/${M}/picks`), heldEntry(replies[0]!.key, `messages/${M}/reply`)];
   act(() => setOutbox!(new Map(held.map((e) => [e.key, e]))));
-  await until(() => chipSends()[0] !== 'sending', 'the chip waiting for Laptop');
+  await until(() => !sending(), 'the chip waiting for Laptop');
   away = false;
   const refusals = [conflict(2), { ...conflict(2), key: truth[1]!.key }, conflict(2)];
   act(() => setOutbox!(new Map(held.map((e, i) => [e.key, refusedEntry(e, refusals[i])]))));
@@ -405,13 +438,13 @@ test.skipIf(!hasDom)('both questions of one message changed: each Send shows the
   await until(() => !send().disabled, 'Send');
   act(() => send().click());
   await until(() => prompt() === PLAIN && option('No, wait for Monday')?.checked === true, "the first question, with Laptop's answer");
-  expect(chipSends()).not.toContain('sending');
+  expect(sending()).toBe(false);
   expect(replies.length).toBe(1);
 
   await until(() => !send().disabled, 'Send');
   act(() => send().click());
   await until(() => prompt() === CHANGE && option('Yes, keep it there')?.checked === true, "the second question, with Laptop's answer");
-  expect(chipSends()).not.toContain('sending');
+  expect(sending()).toBe(false);
   expect(replies.length).toBe(1);
 
   await until(() => !send().disabled, 'Send');
@@ -451,6 +484,6 @@ test.skipIf(!hasDom)("a local thread: another window's pick lands between Send's
   expect(redLine()).toBe(LINE);
   act(() => tryAgain()!.click());
   await until(() => prompt() === PLAIN && option('No, wait for Monday')?.checked === true, "the question again, with the other window's answer");
-  expect(chipSends()).not.toContain('sending');
+  expect(sending()).toBe(false);
   expect(replies.length).toBe(1);
 });

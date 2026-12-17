@@ -92,8 +92,8 @@ const figure = (page: Page) => page.locator('[data-accounts-figure]');
 
 /** A Codex signed in to ChatGPT, as the Inbox answers for one. */
 const withCodex = (page: Page) =>
-  page.route('**/api/inbox/codex/account', (route) =>
-    route.fulfill({ json: { account: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Pro', limits: [{ used_percent: 21, window_mins: 300, resets_at: '2099-11-05T12:00:00Z' }, { used_percent: 40, window_mins: 10080, resets_at: '2099-11-05T12:00:00Z' }] } } }),
+  page.route('**/api/inbox/accounts/codex', (route) =>
+    route.fulfill({ json: { state: 'accounts', accounts: [{ number: 1, name: 'Main', account: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Pro', limits: [{ used_percent: 21, window_mins: 300, resets_at: '2099-11-05T12:00:00Z' }, { used_percent: 40, window_mins: 10080, resets_at: '2099-11-05T12:00:00Z' }] } }] } }),
   );
 
 async function go(page: Page, hash: string) {
@@ -137,10 +137,10 @@ test('at its defaults nothing runs Claude Code, and no screen says a word of it;
   await expect(claudeGroup(page)).toHaveCount(0);
   await shot(page, 'phone-usage-page');
 
-  await page.unroute('**/api/inbox/codex/account');
+  await page.unroute('**/api/inbox/accounts/codex');
   await page.setViewportSize({ width: 1440, height: 900 });
   await go(page, '#accounts');
-  await expect(page.locator('.ib-ov-empty')).toHaveText('No Codex or OpenCode account found on this computer.');
+  await expect(page.locator('.ib-ov-empty')).toHaveText('No Codex, Antigravity or OpenCode account found on this computer.');
   await shot(page, 'usage-page-nothing');
   expect(errors).toEqual([]);
   expect(fakeClaudeCalls(desk.bin)).toEqual([]);
@@ -153,7 +153,7 @@ test('a linked machine with the switch on shows its own accounts here, and this 
   await withCodex(page);
   await go(page, '#accounts');
   await expect(claudeGroup(page).locator('[data-ov-row]')).toHaveCount(1, { timeout: 20_000 });
-  await expect(claudeGroup(page)).toContainText('on Mini');
+  await expect(claudeGroup(page).locator('.ib-u-id')).toContainText('Mini');
   await shot(page, 'usage-page-linked');
   await go(page, '#settings/accounts');
   await expect(page.locator('[data-accounts-machine]')).toHaveCount(1);
@@ -174,7 +174,7 @@ test('turned on in Settings, the figure comes at once; turned off, it goes at on
   const several = page.locator('[data-settings-accounts-switch]').getByRole('switch', { name: 'Several accounts' });
   await several.click();
   // Settings keeps the sidebar, and its copy that slides in, out of sight but there.
-  await expect(figure(page).first()).toHaveText('95%');
+  await expect(figure(page).first()).toHaveText('95% used');
   await page.locator('[data-settings-accounts-switch]').scrollIntoViewIfNeeded();
   await shot(page, 'switch-on');
   await several.click();

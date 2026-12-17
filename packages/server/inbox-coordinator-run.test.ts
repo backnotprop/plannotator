@@ -20,7 +20,8 @@ import * as modContract from "../../apps/hook/hooks/mod/inbox-contract";
 import { codexWakeText } from "./inbox-codex-wake";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { createCoordinatorAgentRoute, INBOX_COORDINATOR_AGENT_ROUTE } from "./inbox-coordinator-agent";
-import { createCoordinatorRun, COORDINATOR_RUN_LIMITS } from "./inbox-coordinator-run";
+import { oneAgentEach } from "../../tests/helpers/thread-agents";
+import { createCoordinatorRun, COORDINATOR_RUN_LIMITS, type CoordinatorRunDeps } from "./inbox-coordinator-run";
 import { createInboxCoordinators } from "./inbox-coordinators";
 
 const dirs: string[] = [];
@@ -34,7 +35,10 @@ const root = (id: string, extra: Partial<InboxMessage> = {}) => ({ id, thread_id
 // The launch engine's `startsIn`: the real pair rule, with Codex the one kind without a Rex tab command (as its host).
 const startsIn = (place: InboxStartInPlace, agent: string) => startInTakes(place, { agent, rexCommand: agent === "codex" ? undefined : ["run"] });
 
-function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; offered?: (agent: string) => boolean; projectRootOf?: (folder: string) => Promise<string | null> } = {}) {
+const SELF = "ibx_01JZSTVD10000000000000000A";
+const LINKED = "ibx_01JZSTVD10000000000000000B";
+
+function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: string, folder: string) => boolean; offered?: (agent: string) => boolean; projectRootOf?: (folder: string) => Promise<string | null>; fromLinked?: CoordinatorRunDeps["fromLinked"] } = {}) {
   const dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-run-"));
   dirs.push(dir);
   const state: { on: boolean; now: number; n: number; gate: Promise<void> | null; fail: boolean } = { on: opts.on ?? true, now: T0, n: 0, gate: null, fail: false };
@@ -65,9 +69,13 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     coordinators,
     root: (id) => roots[id] ?? null,
     threadOwner: (id) => owners[id] ?? null,
+    agents: oneAgentEach((id) => owners[id] ?? null),
+    handedOn: () => false,
     projects: () => [{ id: "prj_l", name: "ledger", root: "/work/ledger" }, { id: "prj_h", name: "harbor", root: "/work/harbor" }],
     trusts: opts.trusts ?? (() => !opts.untrusted),
+    selfId: () => SELF,
     ...(opts.offered ? { offered: opts.offered } : {}),
+    ...(opts.fromLinked ? { fromLinked: opts.fromLinked } : {}),
     ...(opts.projectRootOf ? { projectRootOf: opts.projectRootOf } : {}),
     startsIn,
     home: "/home/charlie",
@@ -107,6 +115,7 @@ function setup(opts: { on?: boolean; untrusted?: boolean; trusts?: (agent: strin
     steps: () => null,
     projects: () => [],
     readBody: async (req) => (await req.json()) as Record<string, unknown>,
+    selfId: () => SELF,
     ...(opts.offered ? { offered: opts.offered } : {}),
     run,
     now: () => state.now,
@@ -183,8 +192,8 @@ describe("start", () => {
     expect(ok.status).toBe(200);
     expect(on.started[0]!.body.to).toEqual({ launch: { agent: "antigravity", project_id: "prj_l" } });
     expect(on.started[0]!.note).toEqual({ coordinator: on.me().id, name: "Release week", host: "claude-code", kind: "start" });
-    // Each offered-only kind (COORDINATOR_WHEN_OFFERED) is asked once, Muse Code's too.
-    expect(asked).toEqual(["antigravity", "muse"]);
+    // Each offered-only kind (COORDINATOR_WHEN_OFFERED) is asked once, Muse Code's and Conductor's too.
+    expect(asked).toEqual(["antigravity", "muse", "conductor"]);
     expect((await on.start({ agent: "grok" })).json.error).toBe("agent: one of claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
     on.owners.msg_chat!.host = "t3";
     expect((await on.start({ agent: undefined })).json.error).toBe("agent: which agent to start: claude-code, codex, opencode, pi, oh-my-pi, mistral-vibe, antigravity.");
@@ -229,6 +238,31 @@ describe("start", () => {
       expect(started.status).toBe(expected ? 200 : 422);
       expect(w.started.map((s) => (s.body.to as { launch: { agent: string } }).launch.agent)).toEqual(expected ? [expected] : []);
     }
+  });
+
+  test("welcome limits workers by computer and person agrees with the default start", async () => {
+    const w = setup();
+    const workers = [{ machine: LINKED, agent: "codex" }, { machine: SELF, agent: "pi" }];
+    w.coordinators.setSettings(w.me().id, { starts_with: "codex", workers });
+    expect((await w.call({ verb: "person" })).json.json.settings).toMatchObject({ workers, starts_with_now: "pi" });
+    expect((await w.start()).json.code).toBe("agent_unavailable");
+    expect((await w.start({ agent: undefined })).json.json.agent).toBe("pi");
+    w.coordinators.setSettings(w.me().id, { workers: [] });
+    expect((await w.call({ verb: "person" })).json.json.settings.starts_with_now).toBeNull();
+    expect((await w.start({ agent: undefined })).json.code).toBe("agent_unavailable");
+    expect(w.started).toHaveLength(1);
+  });
+
+  test("welcome cloud choices control Conductor independently and prevent explicit and automatic boat starts", async () => {
+    const w = setup({ offered: (agent) => agent === "conductor" });
+    w.coordinators.setSettings(w.me().id, { workers: [], cloud: { providers: ["conductor"], rule: "" } });
+    expect((await w.start({ agent: "conductor" })).status).toBe(200);
+    w.coordinators.setSettings(w.me().id, { workers: [{ machine: SELF, agent: "codex" }], cloud: { providers: [], rule: "" } });
+    expect((await w.start({ agent: "conductor" })).json.code).toBe("agent_unavailable");
+    expect((await w.start({ in: "boat" })).json.code).toBe("agent_unavailable");
+    expect((await w.start()).status).toBe(200);
+    expect(w.started[1]!.body.to).toMatchObject({ launch: { agent: "codex", start_in: "inbox" } });
+    expect(w.started).toHaveLength(2);
   });
 
   test("refused, with nothing started: an agent it cannot start, no or two places, a project not here, a folder its agent does not trust", async () => {
@@ -499,7 +533,7 @@ describe("tell", () => {
     expect(w.told[0]).toEqual({ thread: "msg_new1", input: { body: "Stop retrying.", to: { host: "codex", session: "ses_new1" }, coordinator_note: { coordinator: w.me().id, name: "Release week", host: "claude-code", kind: "tell" } } });
     // Once one per thread a minute (429 rate_limited): the second, in the same instant, is told too.
     const again = await w.call({ verb: "tell", thread: "msg_new1", text: "And another." });
-    expect(again.json.json).toEqual({ thread: "msg_new1", delivered: "queued", message: expect.any(String) });
+    expect(again.json.json).toEqual({ thread: "msg_new1", to: { name: "codex", session: "ses_new1" }, delivered: "queued", message: expect.any(String) });
     expect(w.told[1]).toMatchObject({ thread: "msg_new1", input: { body: "And another." } });
     expect(w.me().activity?.filter((a) => a.kind === "told" && a.thread_id === "msg_new1")).toHaveLength(2);
     expect((await w.call({ verb: "tell", thread: "msg_new1", text: "x".repeat(9000) })).status).toBe(200);
@@ -748,6 +782,15 @@ describe("no caps; races", () => {
 });
 
 describe("trust is asked of the folder the launch gets", () => {
+  test("for a linked computer's coordinator, an agent with no trust list of its own starts only in a project this Inbox has, its worktrees included", async () => {
+    const fromLinked = { keepsTrust: (agent: string) => agent === "claude-code", mayTell: () => true };
+    const w = setup({ trusts: () => true, fromLinked, projectRootOf: async (folder) => (folder === "/work/ledger-fix" ? "/work/ledger" : folder) });
+    const start = (agent: string, folder: string) => w.start({ agent, project: undefined, folder });
+    expect((await start("codex", "/home/charlie/taxes")).json.code).toBe("folder_untrusted");
+    expect(w.started.length).toBe(0);
+    for (const [agent, folder] of [["codex", "/work/ledger-fix"], ["claude-code", "/home/charlie/taxes"]] as const) expect((await start(agent, folder)).status).toBe(200);
+  });
+
   test("a link to a folder its agent does not trust is refused; a trusted link launches its real folder", async () => {
     const base = mkdtempSync(join(tmpdir(), "plannotator-coordinator-link-"));
     dirs.push(base);

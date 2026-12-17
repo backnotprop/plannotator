@@ -1,6 +1,7 @@
 /** A 👍 Looks good's line under its message. */
 import { useState } from 'react';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
+import { shipItOn } from '@plannotator/core/inbox-ship-it';
 import { fullTime, whenTime } from '../format';
 import type { RecipientConnection } from '../deliveryLine';
 import { useMinuteClock } from '../components/Undelivered';
@@ -15,7 +16,10 @@ export function AckPill({
   wakes = false,
   connection,
   messageId,
+  shipIt,
 }: {
+  /** The thread's root `ship_it`: while it ships, a Ship it reaction reads "Shipping". */
+  shipIt?: InboxMessageWire['ship_it'];
   ack: NonNullable<InboxMessageWire['ack']>;
   /** The message it marks: where a reaction's emoji lands (ReactionTray.tsx `flyReaction`). */
   messageId?: string;
@@ -26,7 +30,7 @@ export function AckPill({
 }) {
   // The wait on a busy session is written in whole minutes: its own clock, while the 👍 waits.
   const now = useMinuteClock(!ack.delivered_at && !!ack.note_id);
-  const line = ackPillLine(ack, agent, wakes, whenTime, connection, now);
+  const line = ackPillLine(ack, agent, wakes, whenTime, connection, now, shipItOn(shipIt));
   // The emoji picked in the 👍's tray (approval "inbox-reaction-tray"): its name, or the emoji alone.
   const reaction = ack.reaction ?? null;
   // Only the line a reaction was just sent to fades in; an old one is simply there when the thread opens.

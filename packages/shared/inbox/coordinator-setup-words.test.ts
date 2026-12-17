@@ -39,3 +39,32 @@ test("no instructions: the scope alone", () => {
 test("a changed or cleared instructions note wakes it with the Inbox's plain notice, not the one about threads", () => {
   for (const text of ["Be brief.", null]) expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, coordinatorInstructionsNote(text), "Codex")!.notice).toBe(INBOX_MOVED_WAKE_INSTRUCTION);
 });
+
+test("each worker is named with its computer, and the rule applies only to selected providers", () => {
+  const workers = Array.from({ length: 12 }, (_, i) => ({ agent: "Codex", computer: `Studio ${i}` }));
+  const setup = { workers, instructions: "Reply in German.", projects: null };
+  const off = coordinatorSetupLines(setup);
+  expect(off).toContain("Codex on Studio 11");
+  expect(off).not.toMatch(/cloud|boat|Conductor/i);
+  const linked = coordinatorSetupLines({ ...setup, cloud: { providers: ["boat"], rule: "Only long tests." } });
+  expect(linked).toContain("boat");
+  expect(linked).not.toContain("Conductor");
+  expect(linked).toContain("Only long tests.");
+  expect(linked.match(/Reply in German/g)).toHaveLength(1);
+  const declined = coordinatorSetupLines({ ...setup, projects: ["One", "Two"], workers: [], cloud: { providers: [], rule: "Only long tests." } });
+  expect(declined).not.toMatch(/Only long tests|start an agent|Codex/i);
+  expect(declined).not.toBe(coordinatorSetupLines({ ...setup, workers: "all" }));
+});
+
+// The owner, 2026-12-17: "it's up to users to decide and dictate when and how coordinators should ever use boat or any
+// cloud agent". The welcome coordinator gets every linked account with no rule, on every wake.
+test("a linked or ticked cloud account is never told to be used: only the person's own rule or setup says when", () => {
+  const welcome = coordinatorSetupLines({ projects: null, instructions: null, workers: "all", cloud: { providers: ["boat", "conductor"], rule: "" } });
+  expect(welcome).toContain("boat and Conductor are linked; use them only when the person has said when and how.");
+  expect(welcome).not.toMatch(/Use boat|for cloud work/);
+  const ruled = coordinatorSetupLines({ projects: null, instructions: null, workers: "all", cloud: { providers: ["boat"], rule: "Only long test runs go to boat." } });
+  expect(ruled).toContain("boat is linked. The person's rule for it: Only long test runs go to boat.");
+  // No worker on their computers and Conductor ticked: the setup itself says where workers go.
+  const onlyConductor = coordinatorSetupLines({ projects: null, instructions: null, workers: [], cloud: { providers: ["conductor"], rule: "" } });
+  expect(onlyConductor).toContain("so workers start in Conductor.");
+});

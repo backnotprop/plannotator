@@ -7,7 +7,8 @@
  * that decide it. Everything here is plain functions, so the rules are tested without a window.
  */
 import { useSyncExternalStore } from 'react';
-import type { InboxReplyDraft, InboxReplyDraftRow } from '@plannotator/core/inbox-types';
+import type { InboxMessageWire, InboxReplyDraft, InboxReplyDraftRow } from '@plannotator/core/inbox-types';
+import { replyWords } from '@plannotator/core/inbox-folding';
 
 const SET_KEY = 'plannotator-reply-floaters';
 
@@ -148,11 +149,13 @@ export function onReplyBoxSetAside(listener: (threadId: string) => void): () => 
 }
 
 /** App's event stream says a reply draft (or a record) changed; open draft windows read again. */
-const eventListeners = new Set<(kind: 'draft' | 'record', threadId: string | null) => void>();
-export function emitFloaterEvent(kind: 'draft' | 'record', threadId: string | null): void {
-  for (const listener of eventListeners) listener(kind, threadId);
+type FloaterEvent = 'draft' | 'record' | 'reconnect';
+type FloaterListener = (kind: FloaterEvent, threadId: string | null, revision?: string) => void;
+const eventListeners = new Set<FloaterListener>();
+export function emitFloaterEvent(kind: FloaterEvent, threadId: string | null, revision?: string): void {
+  for (const listener of eventListeners) listener(kind, threadId, revision);
 }
-export function onFloaterEvent(listener: (kind: 'draft' | 'record', threadId: string | null) => void): () => void {
+export function onFloaterEvent(listener: FloaterListener): () => void {
   eventListeners.add(listener);
   return () => {
     eventListeners.delete(listener);
@@ -169,6 +172,11 @@ export function peekText(body: string): string {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/** The peek of the thread's latest message: a person's reply in their words (`replyWords`), never the Inbox's sentence for the agent. */
+export function messagePeekText(message: Pick<InboxMessageWire, 'author' | 'body'>): string {
+  return peekText(message.author.kind === 'person' ? replyWords(message.body) : message.body);
 }
 
 /** What a draft is called: the thread's name when it has one, else its subject. */

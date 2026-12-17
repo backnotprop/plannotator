@@ -22,12 +22,13 @@ export function clockTime(iso: string | null | undefined): string | null {
  * The connection line: its words and its one action (`check`: read the connection again; `sign_in`: open the sign-in,
  * which the line turns into `check` where no terminal can open in front of the person), or none.
  */
-export function githubSays(gh: InboxSuperGitHubStatus): { words: string; action: 'check' | 'sign_in' | null } {
+export function githubSays(gh: InboxSuperGitHubStatus, computer: string | null = null): { words: string; action: 'check' | 'sign_in' | null } {
   switch (gh.state) {
     case 'ok':
       return { words: gh.via === 'gh' ? W.ghViaCli : gh.via === 'env' ? W.ghViaEnv : W.ghSignedIn, action: null };
     case 'gh_missing':
-      return { words: W.ghMissing, action: 'check' };
+      // `computer`: the linked computer the connection is (null: this one).
+      return { words: computer ? W.ghMissingOn(computer) : W.ghMissing, action: 'check' };
     case 'signed_out':
       return { words: W.ghSignedOut, action: gh.via === 'env' ? 'check' : 'sign_in' };
     case 'token_rejected':
@@ -46,7 +47,7 @@ export function githubSays(gh: InboxSuperGitHubStatus): { words: string; action:
  * GitHub asked to wait. Null: the last check did not fail. `app`: the app's name for a super thread that watches one
  * (its codes are Composio's): its words name that app, never GitHub.
  */
-export function lastCheckSays(code: string | null | undefined, gh: InboxSuperGitHubStatus | null, app?: string | null): { words: string; action: 'settings' | 'retry' | null } | null {
+export function lastCheckSays(code: string | null | undefined, gh: InboxSuperGitHubStatus | null, app?: string | null, computer: string | null = null): { words: string; action: 'settings' | 'retry' | null } | null {
   if (!code) return null;
   if (app) {
     if (code === 'connection_expired') return { words: W.lastExpired(app), action: 'settings' };
@@ -55,7 +56,7 @@ export function lastCheckSays(code: string | null | undefined, gh: InboxSuperGit
   }
   switch (code) {
     case 'gh_missing':
-      return { words: W.lastMissing, action: 'settings' };
+      return { words: computer ? W.ghMissingOn(computer) : W.lastMissing, action: 'settings' };
     case 'signed_out':
     // GitHub's 403 for a token without the notifications scope: signing in again fixes it (the settings' Sign in).
     case 'forbidden':

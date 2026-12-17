@@ -3,7 +3,7 @@
  * object in the thread (approval "inbox-permission-prompt", .product/approved/):
  * a header naming the runtime and its live status with Stop (it replaces the
  * run line while the session waits), the action, the exact request, and the
- * answers in its own footer. Answered, it shrinks in place to one framed line.
+ * answers in its own footer. Answered, it shrinks in place to one quiet line that says what happened.
  *
  * Every answer is the question's own choice label, picked and sent as a reply
  * (the Inbox reads it by exact label and hands the hook only the choice; the
@@ -14,40 +14,43 @@
  * security dialog's delay), so a stray or second Enter never allows a prompt
  * the person has not seen.
  *
- * The record states the person's click ("You chose Allow once"), never what
- * the agent did with it: the run line says that. Approve in Terminal answers
- * with no decision, so the host's own dialog comes up, and opens Terminal
- * attached on a computer: a quiet link under the answers on every card that
- * offers it, and with Deny the only answers where the host takes no allow
- * from here (no Allow once), with the host's note.
+ * Display labels are separate from the exact choices. A handoff ends the
+ * hook with no decision. Only the agent can accept the next confirmation.
  */
 
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import {
   INBOX_PERMISSION_ALLOW_ONCE,
   INBOX_PERMISSION_AUTO,
   INBOX_PERMISSION_DENY,
   INBOX_PERMISSION_FULL,
+  INBOX_PERMISSION_SESSION_PREFIX,
   INBOX_PERMISSION_TERMINAL,
   inboxPermissionCodeSpans,
+  inboxPermissionHandoffWords,
+  inboxPermissionCommandSummary,
   readInboxPermissionBody,
   type InboxPermissionBody,
 } from '@plannotator/core/inbox-permission';
 import { inboxAgentName, inboxRunInRex, type InboxMessageWire, type InboxQuestion, type InboxRun } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import { InboxHeldError, inboxApi } from '../api';
+import { useAgentPlace } from '../agents/placeMark';
 import { AuthorMark, Icon } from '../icons';
+import { showInRex, useRexShowNote } from '../data/actions/rexShow';
+import { whenTime } from '../format';
 import { newUuid } from '../uuid';
 import { useMinuteClock } from './Undelivered';
 import { useHeldWrite } from './heldWrite';
+import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { holdsImeEscape, isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 
 /** How long the answers ignore activation after the card appears or takes focus (not from a pointer). */
 export const ARM_MS = 600;
 
 type Outcome = 'once' | 'session' | 'auto' | 'full' | 'deny' | 'terminal' | 'withdrawn' | 'closed';
-/** The thread's ways to the session in a terminal: Open in Terminal on a computer, Copy everywhere. */
-export type PermissionTerminal = { open: (() => void) | null; copyAttach: (() => void) | null };
+/** Where the session runs. `opens`: the Inbox there can bring its window to the front; otherwise Copy is the way in. */
+export type PermissionTerminal = { launch: string; rex: boolean; opens: boolean; copyAttach: (() => void) | null };
 type Kind = 'bash' | 'file' | 'fetch' | 'search' | 'other';
 
 /** A label with its inline code as code, read exactly as Markdown reads it (``echo `id` `` stays "echo `id`"). */
@@ -147,8 +150,54 @@ function Link({ text }: { text: string }) {
   );
 }
 
+/** Only the request unfolds. Reading or copying never touches the answer. */
+function Command({ read, expanded, projectFolder }: { projectFolder?: string; read: InboxPermissionBody; expanded: boolean }) {
+  const [open, setOpen] = useState(expanded);
+  const [copied, setCopied] = useState<boolean | null>(null);
+  useEffect(() => {
+    if (copied === null) return;
+    const timer = setTimeout(() => setCopied(null), 2000);
+    return () => clearTimeout(timer);
+  }, [copied]);
+  const { start, hidden, purpose, effects, uncertainty } = inboxPermissionCommandSummary(read);
+  const command = read.detail?.text ?? '';
+  return (
+    <>
+      {!expanded && (
+        <button type="button" className="pc-command" data-perm-command="" aria-expanded={open} onClick={() => setOpen(!open)}>
+          <span className="pc-command-text">
+            <span className="pc-command-line">
+              <code className="pc-title" dir="ltr">{start}</code>
+              {!open && hidden && <span className="pc-more-lines">{hidden}</span>}
+              {read.folder !== projectFolder && <span className="pc-where">{read.folder ? <>in <code>{read.folder}</code></> : 'Folder unknown'}</span>}
+            </span>
+            <span className="pc-unknown">
+              {effects.length > 0 && <span className="pc-effects" data-perm-unsandboxed={read.unsandboxed || undefined}>{effects.join(' · ')}</span>}
+              {effects.length > 0 && uncertainty && ' · '}{uncertainty}
+            </span>
+            {purpose && <span className="pc-agent-words">Agent says “<bdi>{purpose}</bdi>”</span>}
+          </span>
+          <Icon name={open ? 'chevD' : 'chevR'} size={15} />
+        </button>
+      )}
+      {open && (
+        <div className="pc-file pc-script">
+          <div className="pc-file-head">
+            <span className="pc-path">{read.folder || 'Command'}</span>
+            <button type="button" className="pc-copy" aria-label="Copy command" onClick={async () => setCopied(await copyTextToClipboard(command))}>
+              <Icon name={copied ? 'check' : 'copy'} size={14} />
+              <span aria-live="polite">{copied === null ? 'Copy' : copied ? 'Copied' : 'Copy failed'}</span>
+            </button>
+          </div>
+          <pre className="pc-code" data-perm-detail="" tabIndex={0}><code>{command}</code></pre>
+        </div>
+      )}
+    </>
+  );
+}
+
 /** The exact request: a command with its purpose and folder, a file's content or change, a link and what Claude looks for, and anything else in the input. */
-function RequestBody({ read, kind, phone }: { read: InboxPermissionBody; kind: Kind; phone: boolean }) {
+function RequestBody({ read, kind, phone, projectFolder, expanded = false }: { projectFolder?: string; read: InboxPermissionBody; kind: Kind; phone: boolean; expanded?: boolean }) {
   const [all, setAll] = useState(false);
   const { detail, preview, purpose, folder, leftover, unsandboxed, linksTo } = read;
   // The path is a symbolic link: the write goes where it points.
@@ -210,6 +259,7 @@ function RequestBody({ read, kind, phone }: { read: InboxPermissionBody; kind: K
     );
   }
   if (!detail) return rest || null;
+  if (kind === 'bash') return <><Command read={read} projectFolder={projectFolder} expanded={expanded} />{rest}</>;
   if (kind === 'fetch' && detail.on === 'line') {
     return (
       <>
@@ -234,16 +284,6 @@ function RequestBody({ read, kind, phone }: { read: InboxPermissionBody; kind: K
         <code>{detail.on === 'line' && kind === 'file' ? rel(detail.text, folder) : detail.text}</code>
       </pre>
       {link}
-      {kind === 'bash' && (
-        <p className="pc-why">
-          {purpose && <span>{purpose.replace(/\.$/, '')}. </span>}
-          {folder && (
-            <span>
-              Runs in <span className="pc-path">{folder}</span>
-            </span>
-          )}
-        </p>
-      )}
       {rest}
     </>
   );
@@ -285,51 +325,60 @@ function Reason({ who, busy, onDeny, onCancel }: { who: string; busy: boolean; o
 }
 
 /** The answered (or withdrawn) prompt: one framed line in the same place; open it to see the request again. */
-function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal }: { message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {
+/** The asking agent's icon. A prompt is signed with an id of its own (`inboxPermissionSession`): where the agent runs is found by the session in it. */
+function AskerMark({ author }: { author: InboxMessageWire['author'] }) {
+  const session = author.kind === 'agent' ? author.session : null;
+  return <AuthorMark author={author} noStatus place={useAgentPlace(session?.startsWith(INBOX_PERMISSION_SESSION_PREFIX) ? session.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : session)} />;
+}
+
+function Record({ message, q, outcome, read, title, time, kind, followUp, run, terminal, openFailed }: { openFailed: boolean; message: InboxMessageWire; q: InboxQuestion; outcome: Outcome; read: InboxPermissionBody; title: string; time: string; kind: Kind; followUp: string | null; run: InboxRun | null; terminal: PermissionTerminal | null }) {
   const [open, setOpen] = useState(false);
   const labels = q.choices.map((c) => c.label);
-  // The person's click, as a fact (never a promise about the agent): the run line says what it did.
-  const verb: ReactNode =
-    outcome === 'once' ? 'You chose Allow once'
-    : outcome === 'session' ? <>You chose <Ticks text={sessionLabelOf(labels) ?? ''} /></>
-    : outcome === 'auto' ? 'You chose Allow and switch to Auto mode'
-    : outcome === 'full' ? 'You chose Allow and switch to Full permissions'
-    : outcome === 'deny' ? 'You chose Deny'
-    : outcome === 'terminal' ? 'You chose Approve in Terminal'
+  const who = q.picked_by?.name || 'You';
+  const rex = terminal?.rex || inboxRunInRex(run);
+  const session = message.author.kind === 'agent' ? message.author.session?.slice(INBOX_PERMISSION_SESSION_PREFIX.length) : null;
+  const showError = useRexShowNote(session ?? '');
+  const verb =
+    outcome === 'once' ? `${who} approved`
+    : outcome === 'session' ? `${who} approved for this session`
+    : outcome === 'auto' ? `${who} approved and switched to Auto mode`
+    : outcome === 'full' ? `${who} approved and switched to Full permissions`
+    : outcome === 'deny' ? `${who} denied`
+    : outcome === 'terminal' ? inboxPermissionHandoffWords(who, rex)
     : outcome === 'closed' ? 'Not answered'
     : (followUp ?? 'No longer waiting').replace(/\.$/, '');
-  // After Approve in Terminal: the host's line, and on a phone (no Open in Terminal) Copy attach command until the
-  // run line, which carries the same command, shows the session on its dialog. One set of Terminal actions at a time.
-  const copyHere = outcome === 'terminal' && !terminal?.open && terminal?.copyAttach && run?.state !== 'waiting_terminal' ? terminal.copyAttach : null;
+  const notOpened = outcome === 'terminal' && openFailed;
+  // The checklist's marks for a finished item, in place of the agent's: a tick, a cross for a no, a dashed ring for none.
+  const mark = outcome === 'deny' ? 'x' : outcome === 'closed' || (outcome === 'withdrawn' && !followUp) ? null : 'check';
   const reason = outcome === 'deny' ? (q.answer?.other?.trim() || q.answer?.note?.trim() || null) : null;
-  const allowed = outcome === 'once' || outcome === 'session' || outcome === 'auto' || outcome === 'full';
+  const command = kind === 'bash' ? inboxPermissionCommandSummary(read) : null;
   return (
     <section className="pc-card pc-rec" data-perm-record={outcome} aria-label={`${agentNameOf(message.author)}: ${title}`}>
       <button type="button" className="pc-rec-line" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
-        <AuthorMark author={message.author} />
-        <span className="pc-rec-icon" data-kind={allowed ? 'allow' : 'other'}>
-          <Icon name={allowed ? 'check' : outcome === 'deny' ? 'x' : 'minus'} size={14} />
-        </span>
+        <span className="pc-rec-mark" data-mark={mark ?? 'none'} aria-hidden="true">{mark && <Icon name={mark} size={10} />}</span>
         <span className="pc-rec-verb">{verb}</span>{' '}
-        <span className="pc-rec-what">{whatOf(read, title)}</span>
+        <span className="pc-rec-what">{command ? <code dir="ltr">{command.start}</code> : whatOf(read, title)}</span>
+        {command?.hidden && <span className="pc-more-lines">{command.hidden}</span>}
         <span className="pc-sp" />
-        <span className="pc-time">{time}</span>
+        <span className="pc-time">{q.picked_at && q.state === 'sent' ? whenTime(q.picked_at) : time}</span>
+        <Icon name={open ? 'chevD' : 'chevR'} size={14} />
       </button>
-      {reason && <p className="pc-rec-reason">You said: “{reason}”</p>}
-      {outcome === 'terminal' && (read.handoff || copyHere) && (
-        <p className="pc-rec-reason pc-term" data-perm-handoff="">
-          {read.handoff && <span>{read.handoff}</span>}
-          {copyHere && (
-            <button type="button" className="pc-link" onClick={copyHere} data-perm-attach="">
-              Copy attach command
-            </button>
-          )}
+      {outcome === 'terminal' && rex && showError && <p className="pc-rec-reason" role="status">{showError} Check the Claude Code tab in Rex.</p>}
+      {notOpened && (
+        <p className="pc-rec-reason pc-term">
+          <span role="status">Terminal did not open.</span>
+          {terminal?.copyAttach && run?.state !== 'waiting_terminal' && <button type="button" className="pc-link" onClick={terminal.copyAttach} data-perm-attach="">Copy attach command</button>}
         </p>
       )}
       {open && (
         <div className="pc-body">
-          <p className="pc-title">{title}</p>
-          <RequestBody read={read} kind={kind} phone={false} />
+          <p className="pc-title">{agentNameOf(message.author)} asked</p>
+          {reason && <p className="pc-title">You said: “{reason}”</p>}
+          {outcome === 'session' && <p className="pc-title"><Ticks text={sessionLabelOf(labels) ?? ''} /></p>}
+          {outcome === 'terminal' && <p className="pc-title" data-perm-handoff="">Confirmation was left to Claude Code{rex ? ' in Rex' : ' in Terminal'}.</p>}
+          {command?.purpose && <p className="pc-agent-words">Agent says “<bdi>{command.purpose}</bdi>”</p>}
+          <p className="pc-title">{command?.effectLine ?? title}</p>
+          <RequestBody read={read} kind={kind} phone={false} expanded />
         </div>
       )}
     </section>
@@ -338,6 +387,7 @@ function Record({ message, q, outcome, read, title, time, kind, followUp, run, t
 
 export function PermissionCard({
   message,
+  projectFolder,
   time,
   run,
   phone,
@@ -350,6 +400,7 @@ export function PermissionCard({
   onChanged,
 }: {
   message: InboxMessageWire;
+  projectFolder?: string;
   time: string;
   /** The launched thread's run line: the header's status and Stop while the session waits on this prompt. */
   run: InboxRun | null;
@@ -360,7 +411,7 @@ export function PermissionCard({
   arrived: boolean;
   /** The follow-up that withdrew it ("Answered in Terminal."), or null. */
   followUp: string | null;
-  /** Open in Terminal, as the run line has it (Approve in Terminal opens it), and ⋯'s Copy attach command; null outside a launch. */
+  /** Where the host takes its own decision. A linked terminal may only have an attach command. */
   terminal: PermissionTerminal | null;
   /** The session already switched to Full permissions from an earlier prompt: no confirm again. */
   fullUsed: boolean;
@@ -376,7 +427,7 @@ export function PermissionCard({
   const labels = q?.choices.map((c) => c.label) ?? [];
   const session = sessionLabelOf(labels);
   const fullOn = labels.includes(INBOX_PERMISSION_FULL);
-  // The host can take it in its own dialog (Approve in Terminal); with no Allow once, that and Deny are all.
+  // The wire label stays as saved on the prompt, including older prompts.
   const toTerminal = labels.includes(INBOX_PERMISSION_TERMINAL);
   const terminalOnly = toTerminal && !labels.includes(INBOX_PERMISSION_ALLOW_ONCE);
   const waiting = q?.state === 'open' || q?.state === 'picked';
@@ -387,6 +438,7 @@ export function PermissionCard({
   const [stopError, setStopError] = useState<string | null>(null);
   const [mode, setMode] = useState<'answers' | 'reason' | 'confirmFull'>('answers');
   const [stopping, setStopping] = useState(false);
+  const [openFailed, setOpenFailed] = useState(false);
   const onceRef = useRef<HTMLButtonElement>(null);
   const live = waiting && run?.state === 'waiting_answer';
   const now = useMinuteClock(waiting);
@@ -433,7 +485,19 @@ export function PermissionCard({
 
   if (!q) return null;
   const outcome = outcomeOf(q, labels);
-  if (outcome) return <Record message={message} q={q} outcome={outcome} read={read} title={title} time={time} kind={kind} followUp={followUp} run={run} terminal={terminal} />;
+  // A window opens for the press itself. An answer that was held and arrives later opens nothing.
+  const rex = terminal?.rex || inboxRunInRex(run);
+  const place = rex ? 'Rex' : 'Terminal';
+  const on = machine ? ` on ${machine.name}` : '';
+  const handoffLabel = terminal?.opens ? `Continue in ${place}${on}` : `Answer in Claude Code${on}`;
+  const showDialog = () => {
+    if (!terminal?.opens) return;
+    if (rex) {
+      const session = message.author.kind === 'agent' && message.author.session?.slice(INBOX_PERMISSION_SESSION_PREFIX.length);
+      if (session) showInRex(session, undefined, machine?.id ?? null, true);
+    } else void inboxApi.launchOpen(terminal.launch, machine?.id ?? null).then(() => onChanged(), () => setOpenFailed(true));
+  };
+  if (outcome) return <Record message={message} q={q} outcome={outcome} read={read} title={title} time={time} kind={kind} followUp={followUp} run={run} terminal={terminal} openFailed={openFailed} />;
 
   /** One answer: the question's own label (or a Deny with words), picked and sent. Unsent-only: a stale window never reopens it. */
   const answer = async (label: string | null, reason?: string, confirmFull = false): Promise<boolean> => {
@@ -444,8 +508,10 @@ export function PermissionCard({
     setStopError(null);
     const picked: QuestionAnswer = { v: 1, key: q.key, kind: 'single', prompt: q.prompt, selected: label ? [label] : [], ...(reason ? { other: reason } : {}) };
     const revisionIn = (saved: unknown) => ((saved as { questions?: InboxQuestion[] } | null)?.questions ?? []).find((x) => x.key === q.key)?.revision ?? q.revision;
-    const reply = async (revision: number) => {
-      await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
+    const reply = async (revision: number, late = false) => {
+      const result = await inboxApi.reply(message.id, { idempotency_key: newUuid(), words: '', questions: [{ key: q.key, revision }] });
+      if (result.held) throw new InboxHeldError(result.held, null);
+      if (label === INBOX_PERMISSION_TERMINAL && !late) showDialog();
       await onChanged();
     };
     // Held for the linked computer: the card stays busy, a status, and goes on once that computer took it (the pick:
@@ -464,7 +530,7 @@ export function PermissionCard({
       }
       return true;
     } catch (cause) {
-      failed(cause, (answer) => void reply(revisionIn(answer)).catch((late: unknown) => failed(late, replied)));
+      failed(cause, (answer) => void reply(revisionIn(answer), true).catch((late: unknown) => failed(late, replied)));
       return false;
     }
   };
@@ -477,8 +543,12 @@ export function PermissionCard({
     if (e.repeat && (e.key === 'Enter' || e.key === ' ')) e.preventDefault();
   };
   const full = () => (fullUsed ? void answer(INBOX_PERMISSION_FULL) : setMode('confirmFull'));
-  /** No decision from here: the host's own dialog comes up; on a computer, Terminal opens attached to it. */
-  const handOff = act(() => void answer(INBOX_PERMISSION_TERMINAL).then((sent) => sent && terminal?.open?.()));
+  // Said beside the button, so nobody waits for a window that will not come.
+  const noWindow = terminal && !terminal.opens ? (rex ? `The Inbox can't open Rex${on}. Go to its tab to answer.` : `The Inbox can't open Terminal${on}.${terminal.copyAttach ? ' Run its attach command to answer.' : ''}`) : null;
+  const copyAttach = !terminal?.opens && terminal?.copyAttach && (
+    <button type="button" className="pc-link" onClick={terminal.copyAttach} data-perm="copy-attach">Copy attach command</button>
+  );
+  const handOff = act(() => void answer(INBOX_PERMISSION_TERMINAL));
 
   return (
     <section
@@ -497,7 +567,7 @@ export function PermissionCard({
       onKeyDownCapture={noRepeat}
     >
       <header className="pc-head" data-run={live ? 'waiting_answer' : undefined}>
-        <AuthorMark author={message.author} />
+        <AskerMark author={message.author} />
         <span className="pc-app">{agentNameOf(message.author)}</span>{' '}
         <span className="pc-sub">
           {phone ? 'waiting' : terminalOnly ? 'is waiting on a safety check' : 'is waiting for your permission'}
@@ -531,10 +601,8 @@ export function PermissionCard({
         )}
       </header>
       <div className="pc-body" data-question-key={q.key}>
-        <p className="pc-title">
-          <Ticks text={title} />
-        </p>
-        <RequestBody read={read} kind={kind} phone={phone} />
+        {kind !== 'bash' && <p className="pc-title"><Ticks text={title} /></p>}
+        <RequestBody read={read} kind={kind} phone={phone} projectFolder={projectFolder} />
       </div>
       <footer className="pc-foot">
         {mode === 'reason' ? (
@@ -556,42 +624,27 @@ export function PermissionCard({
           </div>
         ) : terminalOnly ? (
           <>
-            {/* Another machine's agent: only its own dialog, on that machine's screen, can approve. No Terminal from here. */}
-            {machine && (
-              <p className="pc-modes" data-perm-elsewhere="">
-                Only {agentNameOf(message.author)} can approve this, on {machine.name}'s screen. Deny it here, or approve it at {machine.name}.
-              </p>
-            )}
             <div className="pc-row">
+              <button type="button" className="ib-btn ib-pri" disabled={busy} onClick={handOff} data-perm="terminal">
+                {handoffLabel}
+              </button>
               <button type="button" className="ib-btn" disabled={busy} onClick={act(() => void answer(INBOX_PERMISSION_DENY))} data-perm="deny">
                 Deny
               </button>
               <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={act(() => setMode('reason'))} data-perm="reason">
                 Deny with a reason
               </button>
-              {!machine ? (
-                <button type="button" className="ib-btn" disabled={busy} onClick={handOff} data-perm="terminal">
-                  Approve in Terminal
-                </button>
-              ) : (
-                terminal?.copyAttach && (
-                  <button type="button" className="ib-btn ib-ghost" disabled={busy} onClick={terminal.copyAttach} data-perm="copy-attach">
-                    Copy attach command
-                  </button>
-                )
-              )}
             </div>
-            {read.note && (
-              <p className="pc-modes" data-perm-note="">
-                {read.note}
-              </p>
-            )}
+            <p className="pc-modes" data-perm-note="">
+              <span>Confirm in Claude Code{phone && !machine ? ' on your computer' : ''}. This check may time out in 2 minutes.{noWindow && ` ${noWindow}`}</span>
+              {copyAttach}
+            </p>
           </>
         ) : (
           <>
             <div className="pc-row">
               <button ref={onceRef} type="button" className="ib-btn ib-pri" disabled={busy} onClick={act(() => void answer(INBOX_PERMISSION_ALLOW_ONCE))} data-perm="once">
-                Allow once
+                Approve
               </button>
               {session && (
                 <button type="button" className="ib-btn pc-session" disabled={busy} onClick={act(() => void answer(session))} data-perm="session">
@@ -621,11 +674,13 @@ export function PermissionCard({
                 )}
               </p>
             )}
-            {toTerminal && !machine && (
+            {toTerminal && (
               <p className="pc-modes">
                 <button type="button" className="pc-link pc-quiet" disabled={busy} onClick={handOff} data-perm="terminal">
-                  Approve in Terminal
+                  {handoffLabel}
                 </button>
+                {noWindow && <span>{noWindow}</span>}
+                {copyAttach}
               </p>
             )}
           </>

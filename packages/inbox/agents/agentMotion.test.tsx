@@ -249,6 +249,28 @@ test.skipIf(!hasDom)('every mark has a life of its own: an idle agent gestures b
   }
 });
 
+test.skipIf(!hasDom)('endless agent and crew tracks move or fade the art without changing paint or layout properties', async () => {
+  motion.agentMotionOptions.fidgets = false;
+  const { AGENT_RIGS } = await import('./rigs');
+  const rigs = Object.keys(AGENT_RIGS) as AgentRigKind[];
+  const marks = handSidebar([...rigs, null]).flatMap(loops);
+  const { TotRig } = await import('../coordinator/TotRig');
+  host = document.createElement('div');
+  host.dataset.size = '30';
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root!.render(<><TotRig tot="classic-totman" signal="working" /><TotRig tot="artist" signal="ask" /></>));
+  const crew = loops(host);
+  expect(marks.length).toBeGreaterThan(0);
+  expect(crew.length).toBeGreaterThan(0);
+  const allowed = new Set(['transform', 'translate', 'rotate', 'scale', 'opacity', 'offset', 'easing', 'composite']);
+  for (const track of [...marks, ...crew]) {
+    expect(track.frames.length).toBeGreaterThan(0);
+    const keys = new Set(track.frames.flatMap(frame => Object.keys(frame)));
+    expect([...keys].filter(key => !allowed.has(key))).toEqual([]);
+  }
+});
+
 test.skipIf(!hasDom)('Pi keeps its rocking body and three moving blocks without animating opacity or changing transform lists mid-loop', () => {
   motion.agentMotionOptions.fidgets = false;
   const [pi] = handSidebar(['pi']) as [HTMLElement];
@@ -495,4 +517,28 @@ test.skipIf(!hasDom)('a Glass face keeps its rounded tile while it moves: every 
   }
   // It still dips and hops (a uniform scale), so the guard is not passing on a face that never scales.
   expect(squashes).toBeGreaterThan(0);
+});
+
+test.skipIf(!hasDom)('every crew portrait shares the visibility gate without installing agent pointer tracking', async () => {
+  const { TotRig } = await import('../coordinator/TotRig');
+  const { COORDINATOR_TOTS } = await import('../../shared/inbox/coordinator-tot');
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  const show = (signal: 'idle' | 'working') => act(() => {
+    root!.render(<>{COORDINATOR_TOTS.map(tot => <TotRig key={tot} tot={tot} signal={signal} />)}</>);
+  });
+  show('idle');
+  expect([...host.children].filter(el => running(el).length)).toHaveLength(COORDINATOR_TOTS.length);
+  expect(loops(host)).toHaveLength(0);
+  await until(() => running(host!).length === 0, 'the crew to settle');
+  expect(motion.agentPointerActivity()).toEqual({ listening: false, frame: false });
+  motion.coverAgentMarks(host, true);
+  expect(running(host)).toEqual([]);
+  show('working');
+  expect(running(host)).toEqual([]);
+  motion.coverAgentMarks(host, false);
+  expect([...host.children].filter(el => loops(el).length)).toHaveLength(COORDINATOR_TOTS.length);
+  act(() => root!.render(null));
+  expect(made.filter(a => a.playState === 'running' || a.playState === 'paused')).toHaveLength(0);
 });

@@ -9,6 +9,8 @@
  *  - Cancel, and Esc while running: nothing posted, the box stays open. Esc at rest still closes the box.
  *  - Failures: a 403 and a challenge page post once and stop; Retry is a press, and resends the same clip; a network
  *    failure keeps the clip; an expired login says so; not signed in dims the mic with a line and a link.
+ *  - Long dictation on a linked thread in both directions, with a fast stand-in for the worklet: only the window's
+ *    Inbox receives audio. Pause, continuous speech and a failed part lead to one ordered insertion on manual Retry.
  *  - Phones only uses the touch query: no mic on a narrow desktop window, a mic on a touch screen.
  *  - A hold ends where the pointer comes up, on the button or off it, with one transcription. Cancel stays on screen,
  *    and a touch the system takes away ends the take with nothing sent.
@@ -23,6 +25,8 @@
  *  - The announcement: once, on a computer with a ChatGPT login only, its Phones only option saved by Turn on voice. It
  *    waits for its moment (approval "inbox-one-time-dialogs"): a reply of 40 or more words just sent.
  *  - A file or the artifacts opening over the box closes the microphone.
+ *  - The own server (`engine: "server"`, `inboxVoice.serverUrl`): Settings and the mic's errors name that server (host
+ *    and port, and "on this computer" for a loopback address) where they named OpenAI; the OpenAI key never goes there.
  *  - A take full screen's card is transcribing outlives the card: Write the reply (with a comment being written too),
  *    the Comment tab and browser Back; its words reach the thread it was said in, never the thread now open. A
  *    microphone still listening closes all the same.
@@ -49,6 +53,8 @@ interface World {
   root: string;
   dataDir: string;
   url: string;
+  /** The fake upstream's port: the own server's address points at it. */
+  upstream: number;
   threads: string[];
   filed: { thread: string; attachment: string | null };
   filedToo: { thread: string; attachment: string | null };
@@ -108,8 +114,6 @@ async function startWorld(options: { version?: string; config?: Record<string, u
       inboxAgentNotes: { offered: true },
       inboxSound: { dialogShownFor: '0.29.0' },
       inboxListIntro: { shownAt: '2026-10-01T10:00:00.000Z', version: 2 },
-      // The tab icon dialog (an update-day dialog): settled by a favicon already chosen.
-      favicon: 'glass',
       // The "themes" dialog (after the tab icon dialog, ahead of the offers): settled, as for someone on another theme.
       inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' },
       // "Which view do you prefer?" (five threads, armed ahead of voice on a release build): settled.
@@ -119,7 +123,12 @@ async function startWorld(options: { version?: string; config?: Record<string, u
   );
   const child: ChildProcessWithoutNullStreams = spawn('bun', [join(repo, 'tests/e2e/voice-inbox.ts'), root, JSON.stringify({ html, version: options.version, codex: options.codex })], {
     cwd: repo,
-    env: { PATH: process.env.PATH ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp', HOME: join(root, 'home'), PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_PHONES: '0' },
+    env: {
+      PATH: process.env.PATH ?? '', TMPDIR: process.env.TMPDIR ?? '/tmp', HOME: join(root, 'home'),
+      PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9', PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER,
+      PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_INBOX_PHONES: '0',
+      PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_TEST_SAME_COMPUTER: '1', PLANNOTATOR_MACHINE_NAME: `Voice ${worlds.length}`,
+    },
   });
   let stderr = '';
   child.stderr.on('data', (chunk) => (stderr += String(chunk)));
@@ -127,7 +136,7 @@ async function startWorld(options: { version?: string; config?: Record<string, u
     createInterface({ input: child.stdout }).once('line', done);
     child.once('exit', () => fail(new Error(`voice-inbox.ts exited: ${stderr}`)));
   });
-  const started = JSON.parse(first) as { url: string; threads: string[]; filed: World['filed']; filedToo: World['filedToo'] };
+  const started = JSON.parse(first) as { url: string; upstream: number; threads: string[]; filed: World['filed']; filedToo: World['filedToo'] };
   const read = (name: string) => {
     const path = join(root, name);
     return existsSync(path) ? readFileSync(path, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : [];
@@ -173,13 +182,19 @@ async function open(browser: Browser, w: World, options: { phone?: boolean; gran
   return { context, page: await context.newPage() };
 }
 
-async function turnOn(w: World, change: Record<string, unknown> = {}) {
+async function setupPost(w: World, route: string, body: Record<string, unknown>) {
   const settings = (await (await fetch(new URL('/api/inbox/settings', w.url))).json()) as { serverSession: string };
-  const answer = await fetch(new URL('/api/inbox/settings', w.url), {
+  const answer = await fetch(new URL(`/api/inbox/${route}`, w.url), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', Origin: new URL(w.url).origin },
-    body: JSON.stringify({ serverSession: settings.serverSession, voice: { on: true, ...change } }),
+    body: JSON.stringify({ serverSession: settings.serverSession, ...body }),
   });
+  expect(answer.ok, route).toBe(true);
+  return answer;
+}
+
+async function turnOn(w: World, change: Record<string, unknown> = {}) {
+  const answer = await setupPost(w, 'settings', { voice: { on: true, ...change } });
   expect(answer.status).toBe(200);
 }
 
@@ -382,6 +397,174 @@ test('a tap: runs with no finger on it, Cancel is there, a second tap stops it',
   await page.waitForTimeout(1500);
   await mic(pane(page)).click();
   await expect(box).toHaveValue('Start: Second take.');
+  await context.close();
+});
+
+/** Same Float32Array / flush protocol as the worklet served by the pre-chunking Inbox. Deliver 2:08
+ * without waiting for it. The meter still uses Chromium's fake capture device. */
+function longTake() {
+  class FastTap extends GainNode {
+    readonly port: MessagePort;
+    constructor(context: AudioContext) {
+      super(context, { gain: 0 });
+      const { port1, port2 } = new MessageChannel();
+      this.port = port1;
+      port2.onmessage = () => port2.postMessage('flushed');
+      const tone = Float32Array.from({ length: context.sampleRate }, (_, i) => 0.25 * Math.sin((2 * Math.PI * 200 * i) / context.sampleRate));
+      const silence = new Float32Array(context.sampleRate);
+      // Two cuts in pauses (one longer than the old quiet stop), then a forced cut in uninterrupted speech.
+      for (const seconds of [31, -18, 16, -1, 62]) {
+        for (let i = 0; i < Math.abs(seconds); i++) port2.postMessage(seconds > 0 ? tone : silence);
+      }
+    }
+  }
+  Object.defineProperty(window, 'AudioWorkletNode', { configurable: true, value: FastTap });
+}
+
+test('long dictation in both directions on linked Inboxes: only unfinished parts go on Retry', async () => {
+  const codex = await startWorld();
+  const api = await startWorld({ config: { inboxVoice: { on: true, engine: 'api' } } });
+  await turnOn(codex);
+  await setupPost(api, 'voice/key', { key: 'sk-test-voice-fixture' });
+  const { code } = (await (await setupPost(api, 'machines/offer', {})).json()) as { code: string };
+  const paired = await setupPost(codex, 'machines/link', { code, address: `127.0.0.1:${new URL(api.url).port}` });
+  expect(await paired.json()).toMatchObject({ machine: { both_ways: true } });
+
+  for (const [here, there] of [[codex, api], [api, codex]] as const) {
+    const phone = here === api;
+    const { context, page } = await open(speech, here, { phone });
+    await page.addInitScript(longTake);
+    const remoteCalls = there.upstreamCalls().length;
+    const box = await openReply(page, here, there.threads[0]!);
+    await box.fill('Before.');
+    here.send({ upstream: [
+      { text: 'Yes.' }, { status: 503 }, { text: 'Yes. After the pause.' },
+      { text: 'Please keep the totals on this page' }, { text: 'the totals on this page and the next.' },
+    ] });
+    await mic(pane(page)).click();
+    await expect.poll(() => here.upstreamCalls().length).toBe(2);
+    // Advance only the recording's elapsed clock. Network deadlines and the fake upstream stay on real time.
+    await page.evaluate(() => {
+      const now = performance.now.bind(performance);
+      performance.now = () => now() + 128_000;
+    });
+    await expect(pane(page).locator('.ib-dttime')).toContainText(/^2:/);
+    await expect(pane(page).locator('.ib-vprogress')).toContainText('0:31');
+    await expect(mic(pane(page))).toHaveAttribute('aria-label', 'Stop dictating');
+    await expect(sendButton(page)).toBeDisabled();
+    await expect(box).toHaveValue('Before.');
+    await shot(page, phone ? 'long-dictation-phone' : 'long-dictation');
+    await mic(pane(page)).click();
+    const retry = note(pane(page), 'offline').locator('[data-voice-retry]');
+    await expect(retry).toBeVisible();
+    expect(here.upstreamCalls()).toHaveLength(2);
+    await retry.click();
+    await expect(box).toHaveValue('Before. Yes. Yes. After the pause. Please keep the totals on this page and the next.');
+    const calls = here.upstreamCalls();
+    expect(calls).toHaveLength(5);
+    expect(calls[1]!.bytes).toBe(calls[2]!.bytes);
+    expect(calls[1]!.bytes).not.toBe(calls[0]!.bytes);
+    for (const call of calls) {
+      expect(call).toMatchObject({ path: here === codex ? '/backend-api/transcribe' : '/v1/audio/transcriptions', rate: 24_000, riff: 'RIFF' });
+      expect(call.bytes).toBeLessThan(6 * 1024 * 1024);
+    }
+    // No missing audio, and just one 3 s overlap. Count the failed request only on its successful retry.
+    const samples = calls.filter((_, index) => index !== 1).reduce((sum, call) => sum + (call.bytes - 44) / 2, 0);
+    expect(samples).toBe((128 + 3) * 24_000);
+    expect(there.upstreamCalls()).toHaveLength(remoteCalls);
+    await context.close();
+  }
+});
+
+/** Read counts only. No audio, keys or transcript text in test output. */
+function pendingVoice(page: Page) {
+  return page.evaluate(() => new Promise<{ takes: number; audio: number; completed: number; tail: number }>((resolve, reject) => {
+    const open = indexedDB.open('plannotator-inbox-voice');
+    open.onerror = () => reject(open.error);
+    open.onsuccess = () => {
+      const db = open.result;
+      const tx = db.transaction(['takes', 'parts', 'tail']);
+      const takes = tx.objectStore('takes').count();
+      const parts = tx.objectStore('parts').getAll();
+      const tail = tx.objectStore('tail').count();
+      tx.oncomplete = () => {
+        db.close();
+        resolve({
+          takes: takes.result,
+          audio: parts.result.filter(p => p.clip).length,
+          completed: parts.result.filter(p => p.text).length,
+          tail: tail.result,
+        });
+      };
+    };
+  }));
+}
+
+test('unfinished dictation after a reload: the original thread waits for Retry and only posts missing audio', async () => {
+  const w = await startWorld();
+  await turnOn(w, { engine: 'api' });
+  await setupPost(w, 'voice/key', { key: 'sk-test-recovery' });
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(longTake);
+  await openReply(page, w, w.threads[0]!);
+  w.send({ upstream: [
+    { text: 'One.' }, { status: 503 }, { text: 'Two.' }, { text: 'Three two one' }, { text: 'Three two one four.' },
+  ] });
+  await mic(pane(page)).click();
+  await expect.poll(() => w.upstreamCalls().length).toBe(2);
+  await expect.poll(() => pendingVoice(page)).toMatchObject({ takes: 1, audio: 2, completed: 1 });
+  await expect.poll(async () => (await pendingVoice(page)).tail).toBeGreaterThan(1);
+  await page.reload();
+  const box = await openReply(page, w, w.threads[0]!);
+  const retry = pane(page).locator('[data-voice-retry]');
+  await expect(retry).toBeVisible();
+  await shot(page, 'unfinished-dictation');
+  expect(w.upstreamCalls()).toHaveLength(2);
+  await retry.click();
+  await expect(box).toHaveValue('One. Two. Three two one four.');
+  expect(w.upstreamCalls()).toHaveLength(5);
+  await expect.poll(() => pendingVoice(page)).toEqual({ takes: 0, audio: 0, completed: 0, tail: 0 });
+  await context.close();
+});
+
+test('unfinished dictation is cleared by Cancel, Discard and turning voice off', async () => {
+  const w = await startWorld();
+  await turnOn(w);
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(longTake);
+  await openReply(page, w, w.threads[0]!);
+  w.send({ upstream: [{ status: 503 }] });
+  for (const action of ['cancel', 'discard', 'off']) {
+    await mic(pane(page)).click();
+    await expect.poll(async () => (await pendingVoice(page)).audio).toBe(3);
+    if (action === 'cancel') await page.keyboard.press('Escape');
+    else {
+      await mic(pane(page)).click();
+      const discard = pane(page).locator('[data-voice-discard]');
+      await expect(discard).toBeVisible();
+      if (action === 'discard') await discard.click();
+      else {
+        await page.goto(w.url + '#settings/voice');
+        await page.locator('[data-settings-voice]').getByRole('switch', { name: 'Voice' }).click();
+      }
+    }
+    await expect.poll(() => pendingVoice(page)).toEqual({ takes: 0, audio: 0, completed: 0, tail: 0 });
+  }
+  await context.close();
+});
+
+test('unfinished dictation still works if this browser refuses storage', async () => {
+  const w = await startWorld();
+  await turnOn(w);
+  const { context, page } = await open(speech, w);
+  await page.addInitScript(() => {
+    IDBFactory.prototype.open = () => { throw new DOMException('Disabled', 'SecurityError'); };
+  });
+  const box = await openReply(page, w, w.threads[0]!);
+  await mic(pane(page)).click();
+  await expect(pane(page).locator('.ib-vnote')).toContainText('tab');
+  await mic(pane(page)).click();
+  await expect(box).toHaveValue('Rename the build step.');
   await context.close();
 });
 
@@ -728,7 +911,7 @@ test('the network: the clip is kept, Discard drops it; an expired login says wha
   await hold(page, 900);
   await page.mouse.up();
   const offline = note(pane(page), 'offline');
-  await expect(offline).toContainText('Your clip is kept until you close this box.');
+  await expect(offline.locator('[data-voice-retry]')).toBeVisible();
   await offline.locator('[data-voice-discard]').click();
   await expect(note(pane(page), 'offline')).toHaveCount(0);
 
@@ -1983,7 +2166,7 @@ test.describe('the announcement', () => {
     await shot(page, 'dialog-phones-only');
     await dialog(page).locator('[data-voice-intro-on]').click();
     await expect(dialog(page)).toHaveCount(0);
-    await expect.poll(() => saved(w).inboxVoice).toEqual({ on: true, phonesOnly: true });
+    await expect.poll(() => saved(w).inboxVoice).toEqual({ on: true, phonesOnly: true, engine: 'codex' });
     expect(await page.evaluate(() => (window as unknown as { micAsked: number }).micAsked)).toBe(0);
     await page.reload();
     await page.waitForTimeout(SETTLE);
@@ -2063,4 +2246,96 @@ test.describe('the announcement', () => {
     expect(saved(queued).inboxVoiceIntro?.shownAt).toBeUndefined();
     await second.context.close();
   });
+});
+
+test('the own server: a key typed under an address not saved yet saves both, in one press', async () => {
+  const w = await startWorld({ config: { inboxVoice: { on: true, engine: 'server' } } });
+  const context = await speech.newContext({ viewport: { width: 1900, height: 1000 } });
+  const page = await context.newPage();
+  await page.goto(`${w.url}#settings/voice`);
+  const transcription = page.locator('section[aria-labelledby="ib-g-voice-engine"]');
+  await expect(transcription).toBeVisible();
+  await page.locator('#ib-vaddr').fill(`http://127.0.0.1:${w.upstream}`);
+  await page.locator('#ib-vkey').fill('own-made-up-key-5e6f');
+  await page.locator('[data-voice-key="empty"] button[type="submit"]').click();
+  await expect(transcription).toContainText('Key saved, ending in 5e6f');
+  await expect(transcription).toContainText(`Your recordings go to 127.0.0.1:${w.upstream} on this computer.`);
+  expect(JSON.parse(readFileSync(join(w.dataDir, 'config.json'), 'utf8')).inboxVoice.serverUrl).toBe(`http://127.0.0.1:${w.upstream}`);
+  await context.close();
+});
+
+test('the own server: Settings and the mic error name that server, an invalid address says voice is off; the OpenAI key picked names OpenAI', async () => {
+  const w = await startWorld({ config: { inboxVoice: { on: true, engine: 'api' } } });
+  await setupPost(w, 'voice/key', { key: 'sk-test-made-up-9a1b' });
+  const context = await speech.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+  await context.grantPermissions(['microphone'], { origin: new URL(w.url).origin });
+  await context.addInitScript(() => {
+    document.cookie = 'plannotator-inbox-sidebar-open=false; path=/';
+    try { localStorage.setItem('plannotator-inbox-sidebar-open', 'false'); } catch {}
+  });
+  const page = await context.newPage();
+  const config = () => JSON.parse(readFileSync(join(w.dataDir, 'config.json'), 'utf8'));
+  const setUrl = (serverUrl: string) => writeFileSync(join(w.dataDir, 'config.json'), JSON.stringify({ ...config(), inboxVoice: { on: true, engine: 'server', serverUrl } }));
+  const transcription = page.locator('section[aria-labelledby="ib-g-voice-engine"]');
+  const pictures = async (name: string, clip: { x: number; y: number; width: number; height: number }) => {
+    mkdirSync(shotsDir, { recursive: true });
+    await page.waitForTimeout(250);
+    await page.screenshot({ path: join(shotsDir, `${name}-window.png`) });
+    await page.screenshot({ path: join(shotsDir, `${name}.png`), clip });
+  };
+  const settingsShot = async (name: string, words: string[]) => {
+    await page.goto(`${w.url}#settings/voice`);
+    await page.reload();
+    await expect(transcription).toBeVisible();
+    for (const said of words) await expect(transcription).toContainText(said);
+    const box = (await transcription.boundingBox())!;
+    await pictures(name, { x: box.x - 12, y: box.y - 12, width: box.width + 24, height: box.height + 24 });
+  };
+  const micNote = async (name: string, trouble: string, said: string) => {
+    const box = await openReply(page, w, w.threads[6]!);
+    await box.fill('');
+    await hold(page, 900);
+    await page.mouse.up();
+    const shown = note(pane(page), trouble);
+    await expect(shown).toContainText(said);
+    const a = (await shown.boundingBox())!;
+    const b = (await pane(page).locator('.ib-rbox').boundingBox())!;
+    const top = Math.min(a.y, b.y) - 12, bottom = Math.max(a.y + a.height, b.y + b.height) + 12;
+    const left = Math.min(a.x, b.x) - 12, right = Math.max(a.x + a.width, b.x + b.width) + 12;
+    await pictures(name, { x: left, y: top, width: right - left, height: bottom - top });
+  };
+
+  await settingsShot('voice-address-settings-none', ['Your audio goes to OpenAI’s public speech-to-text API under your own key. OpenAI bills your API account for each minute of audio.', 'OpenAI API key', 'Key saved, ending in 9a1b']);
+  w.send({ upstream: [{ status: 401 }] });
+  await micNote('voice-address-mic-none', 'keyrefused', 'OpenAI refused this API key.');
+
+  setUrl('https://speech.example.com/v1');
+  await settingsShot('voice-address-settings-host', ['Your recordings go to speech.example.com.', 'Codex login', 'OpenAI API key', 'Own server', 'Address', 'Key']);
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('OpenAI');
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('bills');
+
+  setUrl(`http://127.0.0.1:${w.upstream}/v1`);
+  await settingsShot('voice-address-settings-local', [`Your recordings go to 127.0.0.1:${w.upstream} on this computer.`, 'Own server']);
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('OpenAI');
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('bills');
+  // The key saved above is OpenAI's: none goes here, so a 401 asks for one.
+  w.send({ upstream: [{ status: 401 }] });
+  await micNote('voice-address-mic-local', 'notready', `127.0.0.1:${w.upstream} on this computer asks for an API key.`);
+  expect(w.upstreamCalls().at(-1)).toMatchObject({ path: '/v1/audio/transcriptions' });
+
+  // A server that's down: named, never OpenAI. The clip above is let go first: its not-ready note dims the mic.
+  await note(pane(page), 'notready').getByRole('button', { name: 'Discard' }).click();
+  setUrl('http://127.0.0.1:9/v1');
+  await page.reload();
+  await micNote('voice-address-mic-down', 'offline', 'Could not reach 127.0.0.1:9 on this computer. Retry to finish this recording.');
+
+  // An address voice can't use: Settings says so where the server is named, and a press sends nothing anywhere.
+  setUrl('https://speech.example.com/v1?key=made-up');
+  const invalid = 'Your server’s address isn’t valid, so voice is off until it’s fixed.';
+  await settingsShot('voice-address-settings-invalid', [invalid]);
+  await expect(transcription.locator('[data-voice-route]')).not.toContainText('OpenAI');
+  const posted = w.upstreamCalls().length;
+  await micNote('voice-address-mic-invalid', 'notready', invalid);
+  expect(w.upstreamCalls()).toHaveLength(posted);
+  await context.close();
 });

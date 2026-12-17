@@ -7,7 +7,7 @@ import { describe, expect, test } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { EXPECTED_SKIPS, HEAVY_GATE, PICK_JOB, RUN_PAGES, gateReads, gateRun, gateVerdict, type Job, type Run } from './ci-heavy';
+import { EXPECTED_SKIPS, FLAKY_STEP, HEAVY_GATE, OLD_BLAME_JOB, PICK_JOB, RUN_PAGES, gateReads, gateRun, gateVerdict, type Job, type Run } from './ci-heavy';
 import { RANGE_COMMITS, importer, isTestOnlyPath, pickSuites, rerunVerdict, runtimeTestImports, suitesOf, type Reads, type Referrer } from './release-gate-rerun';
 
 const REPO = 'acme/plannotator';
@@ -149,6 +149,15 @@ describe('the release gate: a test-only fix re-runs the failed lane\'s suite', (
     expect(verdict(base({ jobs: { ...base().jobs, 20: fullJobs({ [UNIT4]: 'timed_out' }) } })).ok, 'a timed-out job on X is a failed job').toBe(true);
     const secondFix = base({ main: [run(25, F), run(20, X), run(10, W, { conclusion: 'success' })], chain: [W, X, F, T], jobs: { ...base().jobs, 25: partialJobs(['test'], { [UNIT4]: 'failure' }) } });
     expect(verdict(secondFix).ok, 'a first fix whose partial run failed in the lane again: a second fix works').toBe(true);
+  });
+
+  test('the e2e blame moved out of the heavy run: a red base from before (its blame job ran there) still qualifies, and runs since need no blame job', () => {
+    const withoutBlame = (jobs: Job[]) => jobs.filter((j) => j.name !== OLD_BLAME_JOB);
+    const oldBase = fullJobs({ [SHARD3]: 'failure' }).map((j) => (j.name === OLD_BLAME_JOB ? job(j.name, 'success') : j));
+    const rerun = withoutBlame(partialJobs(['inbox-e2e']));
+    expect(verdict(base({ jobs: { ...base().jobs, 20: oldBase, 30: rerun } }))).toMatchObject({ ok: true, lane: SHARD3 });
+    expect(verdict(base({ jobs: { ...base().jobs, 20: withoutBlame(fullJobs({ [SHARD3]: 'failure' })), 30: rerun } }))).toMatchObject({ ok: true, lane: SHARD3 });
+    expect(refused(base({ jobs: { ...base().jobs, 20: oldBase.map((j) => (j.name === OLD_BLAME_JOB ? job(j.name, 'failure') : j)), 30: rerun } })), 'an old blame job that failed is still a second failed job').toContain('more than one lane');
   });
 
   test('refuses when anything since the red run is not a test file', () => {
@@ -377,6 +386,30 @@ describe('every heavy run from X to T counts: any commit, branch or tag, full or
     }
     expect(cells).toBe(144);
     expect(wrong).toEqual([]);
+  });
+});
+
+describe('a browser test flaky twice in a row (scripts/e2e-flaky.ts) turns only the summary job red', () => {
+  /** The summary job with its flaky step as given. */
+  const withFlaky = (jobs: Job[], conclusion: string | null, summary?: string) =>
+    jobs.map((j) => (j.name === HEAVY_GATE || j.name === PARTIAL_GATE ? { ...j, conclusion: summary ?? j.conclusion, steps: [{ name: FLAKY_STEP, conclusion }] } : j));
+
+  test('a run green but for its flaky step is no green run, and no base for the test-only rule', () => {
+    const flakyOnly = withFlaky(fullJobs(), 'failure', 'failure');
+    expect(gateRun([run(31, T, { conclusion: 'failure' })], T, () => flakyOnly, undefined), 'the first rule').toBeNull();
+    expect(gateRun([run(31, T, { conclusion: 'success' })], T, () => withFlaky(fullJobs(), 'success'), undefined)?.id, 'flaky once: green').toBe(31);
+    expect(refused(base({ jobs: { ...base().jobs, 20: flakyOnly } }))).toContain(FLAKY_STEP);
+  });
+
+  test('red in one lane and flaky twice: not red in one lane only, so a lane re-run does not clear it', () => {
+    expect(verdict(base({ jobs: { ...base().jobs, 20: withFlaky(fullJobs({ [UNIT4]: 'failure' }), 'success') } })).ok, 'its flaky step passed').toBe(true);
+    expect(refused(base({ jobs: { ...base().jobs, 20: withFlaky(fullJobs({ [UNIT4]: 'failure' }), 'failure') } }))).toContain(FLAKY_STEP);
+    expect(refused(base({ jobs: { ...base().jobs, 20: withFlaky(fullJobs({ [UNIT4]: 'failure' }), 'skipped') } })), 'not known: refused').toContain(FLAKY_STEP);
+  });
+
+  test('a re-run of the lane on T that is red only for twice-flaky is no proof, and one between X and T refuses', () => {
+    expect(refused(base({ jobs: { ...base().jobs, 30: withFlaky(partialJobs(['test']), 'failure', 'failure') } }))).toContain('red with no failed job of its own');
+    expect(refused(between([run(25, Y)], { 25: withFlaky(partialJobs(['test']), 'failure', 'failure') }))).toContain('red with no failed job of its own');
   });
 });
 

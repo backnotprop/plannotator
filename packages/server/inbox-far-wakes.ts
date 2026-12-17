@@ -77,8 +77,8 @@ export function farWakeCommand(raw: unknown, ids: { reply_id: string; thread_id:
   const tagged = c.tagged as { owner?: unknown } | undefined;
   if (tagged && named(tagged.owner)) out.tagged = { owner: named(tagged.owner)! };
   if (flag(c.added)) out.added = true;
-  const handoff = c.handoff as { from?: unknown } | undefined;
-  if (handoff && named(handoff.from)) out.handoff = { from: named(handoff.from)! };
+  const handoff = c.handoff as { from?: unknown; no_note?: unknown } | undefined;
+  if (handoff && named(handoff.from)) out.handoff = { from: named(handoff.from)!, ...(flag(handoff.no_note) ? { no_note: true as const } : {}) };
   const away = c.handed_away as { to?: unknown } | undefined;
   if (away && named(away.to)) out.handed_away = { to: named(away.to)! };
   if (Array.isArray(c.also_tagged)) {

@@ -313,7 +313,7 @@ function main() {
         // A prompt the session plays lists what it waits for, as Claude Code does ("permission prompt").
         return a.status === "waiting" && a.waitingFor ? { ...out, waitingFor: a.waitingFor } : out;
       });
-    process.stdout.write(`${JSON.stringify(list)}\n`);
+    setTimeout(() => process.stdout.write(`${JSON.stringify(list)}\n`), cfg.agentsDelayMs || 0);
     return;
   }
   const agent = ref ? findAgent(ref) : null;
@@ -546,7 +546,8 @@ async function session(sessionId) {
     const entry = (record) => fs.appendFileSync(transcript, `${JSON.stringify({ sessionId, cwd: agent.cwd, timestamp: new Date().toISOString(), uuid: crypto.randomUUID(), ...record })}\n`);
     if (apiError || fs.existsSync(transcript)) {
       fs.mkdirSync(path.dirname(transcript), { recursive: true });
-      entry({ type: "user", message: { role: "user", content: command.body } });
+      // The actual mod submits inboxWakeText, whose first line identifies the turn.
+      entry({ type: "user", message: { role: "user", content: "Plannotator Inbox: " + (command.subject || "Message") + " (" + command.id + ")\n" + command.body } });
     }
     if (apiError) {
       entry({ type: "assistant", isApiErrorMessage: true, error: apiError.error, message: { model: "<synthetic>", role: "assistant", stop_reason: "stop_sequence", content: [{ type: "text", text: apiError.text }] } });
@@ -561,7 +562,7 @@ async function session(sessionId) {
     // `body`: the whole answer, in words (a screenshot's realistic reply); otherwise the line tests read.
     const body = config().body || `${config().answer || "Done"}: ${first} (${env.PLANNOTATOR_LAUNCH || "no launch"})${tools}`;
     if (fs.existsSync(transcript)) entry({ type: "assistant", message: { role: "assistant", stop_reason: "end_turn", content: [{ type: "text", text: body }] } });
-    await fetch(`${base}/mcp`, {
+    if (!config().silent) await fetch(`${base}/mcp`, {
       method: "POST",
       headers: { "content-type": "application/json", accept: "application/json, text/event-stream" },
       body: JSON.stringify({
@@ -584,7 +585,8 @@ async function session(sessionId) {
   let queue = Promise.resolve();
   while (!stopped) {
     const response = await post("/api/inbox/bridge/poll", { waitMs: 1000, project_path: agent.cwd, started_at: startedAt, busy, idle_since: idleSince }).catch(() => null);
-    if (!response) {
+    // Refused (401): an Inbox that started again on the same port has a new token, read from its registry as the mod does.
+    if (!response || response.status === 401) {
       // The test's scratch folder is gone: nothing can stop this session any more, so it ends itself.
       if (!fs.existsSync(STATE)) process.exit(0);
       reconnect();

@@ -169,6 +169,8 @@ async function compose(request: ComposeRequest, options: { drafts?: boolean; api
           }),
           startThread: async (input) => {
             starts.push(input.to);
+            welcomeInputs.push(input.coordinator?.welcome);
+            sentWords.push(input.body);
             return { thread_id: 'thr_1', launch: { id: 'lch_1', state: 'starting' } } as unknown as { thread_id: string };
           },
           drafts: options.drafts ?? false,
@@ -180,8 +182,11 @@ async function compose(request: ComposeRequest, options: { drafts?: boolean; api
   await until(() => inDialog('[data-compose-to]:not([data-loading])') !== null, 'To');
 }
 
+const welcomeInputs: unknown[] = [];
+const sentWords: string[] = [];
+
 function typeWords() {
-  const area = inDialog<HTMLTextAreaElement>('textarea')!;
+  const area = inDialog<HTMLTextAreaElement>('[data-compose-text] textarea')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Look after the harbor release.');
     area.dispatchEvent(new Event('input', { bubbles: true }));
@@ -195,14 +200,14 @@ test.skipIf(!hasDom)('switch off: no New coordinator anywhere in the sidebar', a
   setCoordinatorsForTest(false, []);
   const side = await sidebar();
   expect(side.querySelector('[data-coordinator-new]')).toBeNull();
-  expect(side.textContent).not.toContain('New project');
+  expect(side.textContent).not.toContain('New coordinator');
 });
 
 test.skipIf(!hasDom)('switch on, no coordinator: New coordinator in its section opens New message set up to start one', async () => {
   setCoordinatorsForTest(true, []);
   const side = await sidebar();
   const entry = side.querySelector<HTMLButtonElement>('[data-coordinator-new]');
-  expect(entry?.textContent).toBe('New project');
+  expect(entry?.textContent).toBe('New coordinator');
   expect(entry?.closest('[data-coordinator-group]')).not.toBeNull();
   expect(side.querySelectorAll('[data-coordinator-new]')).toHaveLength(1);
   const asked: ComposerPrefill[] = [];
@@ -233,7 +238,7 @@ test.skipIf(!hasDom)('one or more coordinators: the same heading starts another 
   await until(() => side.querySelector('[data-coordinator-nav]') !== null, 'its entry');
   const heading = side.querySelector<HTMLButtonElement>('[data-sidebar-section="coordinators"]')!;
   const plus = side.querySelector<HTMLButtonElement>('[data-coordinator-new="group"]')!;
-  expect(plus.getAttribute('aria-label')).toBe('New project');
+  expect(plus.getAttribute('aria-label')).toBe('New coordinator');
   opensNewCoordinator(plus);
   act(() => heading.click());
   expect(heading.getAttribute('aria-expanded')).toBe('false');
@@ -253,7 +258,7 @@ test.skipIf(!hasDom)('the composer in coordinator mode: the Coordinator chip pre
   await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
   expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('true');
   expect(inDialog('[data-compose-board]')).toBeNull();
-  expect(inDialog('h2')?.textContent).toBe('New project');
+  expect(inDialog('h2')?.textContent).toBe('New coordinator');
 });
 
 test.skipIf(!hasDom)("Send: the thread starts, is made a coordinator through the menu's own call, and its chat opens", async () => {
@@ -453,7 +458,7 @@ test.skipIf(!hasDom)('a kept New coordinator draft reopened with the switch on: 
   await compose({ body: '', draft: KEPT_DRAFT });
   await until(() => inDialog('[data-compose-coordinator]') !== null, 'the chip');
   expect(inDialog('[data-compose-coordinator]')?.getAttribute('aria-pressed')).toBe('true');
-  expect(inDialog('h2')?.textContent).toBe('New project');
+  expect(inDialog('h2')?.textContent).toBe('New coordinator');
   act(() => inDialog('[data-compose-send]')!.click());
   await until(() => makes.length === 1, 'the make');
   expect(starts.length).toBe(1);
@@ -467,7 +472,7 @@ test.skipIf(!hasDom)('the same draft with the switch off: a plain draft that sen
   expect(inDialog('[data-compose-coordinator]')).toBeNull();
   expect(inDialog('h2')?.textContent).toBe('Draft');
   // A change saved while the switch is off keeps the chip for when it is on again.
-  const area = inDialog<HTMLTextAreaElement>('textarea')!;
+  const area = inDialog<HTMLTextAreaElement>('[data-compose-text] textarea')!;
   act(() => {
     Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(area, 'Look after the harbor release today.');
     area.dispatchEvent(new Event('input', { bubbles: true }));
@@ -602,4 +607,35 @@ test.skipIf(!hasDom)('the chip turned off: an ordinary New message, nothing made
   await until(() => starts.length === 1, 'the send');
   await act(() => new Promise((r) => setTimeout(r, 30)));
   expect(makes).toEqual([]);
+});
+
+test.skipIf(!hasDom)('New coordinator asks for nothing but a goal, and an empty Send starts one', async () => {
+  setCoordinatorsForTest(true, []);
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'));
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  expect(document.querySelectorAll('dialog[data-compose] textarea')).toHaveLength(1);
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => starts.length === 1, 'the start');
+  expect(sentWords.at(-1)).toBe('');
+});
+
+test.skipIf(!hasDom)('with the chip off, an empty New message still sends nothing', async () => {
+  setCoordinatorsForTest(true, []);
+  await compose(composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code'));
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  act(() => inDialog('[data-compose-coordinator]')!.click());
+  act(() => inDialog('[data-compose-send]')!.click());
+  await act(() => new Promise((r) => setTimeout(r, 30)));
+  expect(starts).toEqual([]);
+});
+
+test.skipIf(!hasDom)('a draft of an earlier version sends the choices it kept', async () => {
+  setCoordinatorsForTest(true, []);
+  const request = composeRequestOf(NEW_COORDINATOR_PREFILL, 'claude-code');
+  const at = new Date().toISOString();
+  await compose({ ...request, draft: { v: 1, id: 'drf_old', created_at: at, updated_at: at, body: 'Look after it.', to: null, project: null, files: [], status: 'none', coordinator: true, coordinator_welcome: { folded: true, instructions: 'Use German in chat.' } } as unknown as NonNullable<ComposeRequest['draft']> });
+  await until(() => inDialog('input[data-compose-start-name]') !== null, 'a new session in To');
+  act(() => inDialog('[data-compose-send]')!.click());
+  await until(() => starts.length === 1, 'the send');
+  expect(welcomeInputs.at(-1)).toEqual({ instructions: 'Use German in chat.' });
 });

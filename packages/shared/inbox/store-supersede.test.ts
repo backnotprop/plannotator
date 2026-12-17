@@ -132,6 +132,21 @@ describe("superseding a question", () => {
     expect(store.message(sent.message.id)!.supersedes).toBeUndefined();
   });
 
+  test("a Replaces: line to a picked question: a plain id is refused and nothing is sent; the id at its revision replaces it", () => {
+    const { store, first, q1 } = setup();
+    store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Retry with the same idempotency key") }]);
+    const before = store.thread(first.thread_id)!.messages.length;
+    const error = refusal(() => store.sendMessage({ project_id: first.project_id, author: AGENT, body: queueBlock(`${first.id}/${q1.key}`), reply_to: first.id }));
+    expect(error.message).toContain(`Replaces: ${first.id}/${q1.key}: the person has picked "Retry with the same idempotency key"`);
+    expect(store.thread(first.thread_id)!.messages.length).toBe(before);
+    const sent = store.sendMessage({ project_id: first.project_id, author: AGENT, body: queueBlock(`${first.id}/${q1.key}@1`), reply_to: first.id });
+    const fresh = sent.message.questions![0]!;
+    // The id at its revision is read as the Replaces line, never as the new question's prompt.
+    expect(fresh.prompt).toBe("How many times should the jobs queue retry a Stripe 409?");
+    expect(store.questionsOf(first.id)[0]!.superseded_by).toEqual({ message_id: sent.message.id, key: fresh.key });
+    expect(store.questionsOf(first.id)[0]!.answer?.selected).toEqual(["Retry with the same idempotency key"]);
+  });
+
   test("with several new questions, the argument's ids read 'No longer applies' unless a block names them with Replaces:", () => {
     const { store, first, q1, q2 } = setup();
     const body = [queueBlock(`${first.id}/${q1.key}`), "", ":::question", "Keep the flag name?", "", "- [ ] Yes", "- [ ] No", ":::"].join("\n");
@@ -337,17 +352,19 @@ describe("refusals that stay", () => {
 });
 
 describe("picks and Send on a superseded question", () => {
-  test("a pick saved before stays visible and is never sent; picking or sending it is refused with question_superseded", () => {
+  test("a pick saved before stays visible and is never sent; picking it is refused with question_superseded, a Send leaves it out", () => {
     const { store, first, q1, q2 } = setup();
     store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Fail the job and send it to the dead-letter queue") }]);
-    store.sendMessage({ project_id: first.project_id, author: AGENT, body: queueBlock(), reply_to: first.id, supersedes: [`${first.id}/${q1.key}`] });
+    // Replaced on purpose: a picked question is replaced only by a ref naming the revision its pick is at.
+    store.sendMessage({ project_id: first.project_id, author: AGENT, body: queueBlock(), reply_to: first.id, supersedes: [`${first.id}/${q1.key}@1`] });
     const old = store.questionsOf(first.id)[0]!;
     expect(old.state).toBe("superseded");
     expect(old.answer?.selected).toEqual(["Fail the job and send it to the dead-letter queue"]);
     const pick = () => store.savePicks(first.id, [{ key: q1.key, revision: old.revision, answer: answerFor(q1, "Retry with the same idempotency key") }]);
     expect(pick).toThrow(expect.objectContaining({ code: "question_superseded" }));
     const send = () => store.sendReply(first.id, { idempotency_key: "s1", questions: [{ key: q1.key, revision: old.revision }] });
-    expect(send).toThrow(expect.objectContaining({ code: "question_superseded" }));
+    // The owner, 2026-12-17: a stale answer never blocks a Send. Alone, it leaves nothing to send, named.
+    expect(send).toThrow(expect.objectContaining({ code: "nothing_to_send", details: { dropped: [{ message_id: first.id, key: q1.key, reason: "superseded" }] } }));
     // The other question still goes, and the reply never lists the superseded one, answered or unanswered.
     store.savePicks(first.id, [{ key: q2.key, revision: 0, answer: answerFor(q2, "Yes") }]);
     const reply = store.sendReply(first.id, { idempotency_key: "s2", questions: [{ key: q2.key, revision: 1 }] });
@@ -386,8 +403,8 @@ describe("the list and the subject", () => {
     ]);
     store.markSeen(first.thread_id);
     expect(store.listRow(first.thread_id)!.answered_not_sent).toBe(true);
-    // The agent withdraws the whole message: both picks are dropped, so nothing waits for Send.
-    store.sendMessage({ project_id: first.project_id, author: AGENT, body: "Not that one.", reply_to: first.id, supersedes: [first.id] });
+    // The agent withdraws both on purpose (each at the revision its pick is at): both picks are dropped, so nothing waits for Send.
+    store.sendMessage({ project_id: first.project_id, author: AGENT, body: "Not that one.", reply_to: first.id, supersedes: [`${first.id}/${q1.key}@1`, `${first.id}/${q2.key}@1`] });
     const row = store.listRow(first.thread_id)!;
     expect(row.answered_not_sent).toBe(false);
     expect(row.questions.picked).toBe(0);
@@ -441,5 +458,102 @@ describe("the window's thread (windowThread)", () => {
       expect("seq" in message).toBe(false);
       expect("sent_annotations" in message).toBe(false);
     }
+  });
+});
+
+describe("`<key>@<revision>`: replaced only while the person has not touched it (ops' trial, 2026-12-16)", () => {
+  // The picture hint names a question this way: an agent that checked too early must not throw away a pick made since.
+  const resend = (world: ReturnType<typeof setup>, ref: string) =>
+    world.store.sendMessage({ project_id: world.first.project_id, author: AGENT, body: queueBlock(), reply_to: world.first.id, supersedes: [ref] });
+
+  test("still as sent: replaced, as a plain ref would be", () => {
+    const world = setup();
+    const sent = resend(world, `${world.first.id}/${world.q1.key}@0`);
+    expect(world.store.supersededBy(sent.message.id)).toEqual([`${world.first.id}/${world.q1.key}`]);
+    expect(world.store.questionsOf(world.first.id)[0]!.state).toBe("superseded");
+  });
+
+  test("picked since: refused, nothing sent, the pick kept, and the refusal says to reply instead", () => {
+    const world = setup();
+    const { store, first, q1 } = world;
+    store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Retry with the same idempotency key") }]);
+    const cursor = store.cursor();
+    const error = refusal(() => resend(world, `${first.id}/${q1.key}@0`));
+    expect(error.code).toBe("invalid_supersedes");
+    expect(error.message).toContain("the person has picked an answer to it since you asked");
+    expect(error.message).toContain(`reply_to ${first.id}, without supersedes`);
+    expect(store.cursor()).toBe(cursor);
+    expect(store.thread(first.thread_id)!.messages.length).toBe(1);
+    const kept = store.questionsOf(first.id)[0]!;
+    expect(kept.state).toBe("picked");
+    expect(kept.answer?.selected).toEqual(["Retry with the same idempotency key"]);
+    // The same send as a reply goes through and leaves the pick alone.
+    store.sendMessage({ project_id: first.project_id, author: AGENT, body: "The pictures: ![Red pill](/shots/red.png)", reply_to: first.id });
+    expect(store.questionsOf(first.id)[0]!.state).toBe("picked");
+  });
+
+  test("answered since: refused too, never a second open copy beside the answer", () => {
+    const world = setup();
+    const { store, first, q2 } = world;
+    store.savePicks(first.id, [{ key: q2.key, revision: 0, answer: answerFor(q2, "Yes") }]);
+    store.sendReply(first.id, { idempotency_key: "s1", questions: [{ key: q2.key, revision: 1 }] });
+    const error = refusal(() => resend(world, `${first.id}/${q2.key}@0`));
+    expect(error.message).toContain("the person has answered it since you asked");
+    expect(store.thread(first.thread_id)!.messages.filter((m) => m.author.kind === "agent").length).toBe(1);
+  });
+
+  test("a plain ref never drops a pick: refused, the pick stays, and the refusal gives the ref that replaces it on purpose (the coordinator, 2026-12-16)", () => {
+    const world = setup();
+    const { store, first, q1 } = world;
+    store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Retry with the same idempotency key") }]);
+    const before = store.thread(first.thread_id)!.messages.length;
+    const error = refusal(() => resend(world, `${first.id}/${q1.key}`));
+    expect(error.message).toContain(`the person has picked "Retry with the same idempotency key" on ${first.id}/${q1.key} and it may still be sent, so it was not replaced`);
+    expect(error.message).toContain(`reply_to ${first.id}, without supersedes`);
+    expect(error.message).toContain(`supersedes ["${first.id}/${q1.key}@1"]`);
+    expect(store.thread(first.thread_id)!.messages.length).toBe(before);
+    expect(store.questionsOf(first.id)[0]!.state).toBe("picked");
+    // The whole message named without a key is refused the same way: it holds the pick.
+    expect(refusal(() => resend(world, first.id)).message).toContain("may still be sent");
+    // The ref the refusal gave replaces it, and the Replaced card keeps the pick.
+    resend(world, `${first.id}/${q1.key}@1`);
+    const replaced = store.questionsOf(first.id)[0]!;
+    expect(replaced.state).toBe("superseded");
+    expect(replaced.answer?.selected).toEqual(["Retry with the same idempotency key"]);
+  });
+
+  test("a plain ref to a question nobody touched replaces it as before", () => {
+    const world = setup();
+    resend(world, `${world.first.id}/${world.q1.key}`);
+    expect(world.store.questionsOf(world.first.id)[0]!.state).toBe("superseded");
+  });
+
+  test("a pick that lands between the agent's read and its resend: the plain resend is refused, the pick stays", () => {
+    const world = setup();
+    const { store, first, q1 } = world;
+    expect(store.questionsOf(first.id)[0]!.state).toBe("open"); // what the agent read
+    store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Fail the job and send it to the dead-letter queue") }]);
+    expect(refusal(() => resend(world, `${first.id}/${q1.key}`)).message).toContain("may still be sent");
+    expect(store.questionsOf(first.id)[0]!.answer?.selected).toEqual(["Fail the job and send it to the dead-letter queue"]);
+  });
+
+  test("only on one question: a message-wide ref takes no revision", () => {
+    const world = setup();
+    expect(refusal(() => resend(world, `${world.first.id}@0`)).message).toContain("is not an id");
+  });
+});
+
+describe("`@<revision>`: the refusal claims only what the record shows", () => {
+  test("a pick taken back leaves it open at a newer revision: refused, as changed, never as picked", () => {
+    const world = setup();
+    const { store, first, q1 } = world;
+    store.savePicks(first.id, [{ key: q1.key, revision: 0, answer: answerFor(q1, "Retry with the same idempotency key") }]);
+    store.savePicks(first.id, [{ key: q1.key, revision: 1, answer: null }]);
+    expect(store.questionsOf(first.id)[0]!.state).toBe("open");
+    const error = refusal(() =>
+      store.sendMessage({ project_id: first.project_id, author: AGENT, body: queueBlock(), reply_to: first.id, supersedes: [`${first.id}/${q1.key}@0`] }),
+    );
+    expect(error.message).toContain(": it has changed since you asked");
+    expect(error.message).not.toContain("picked");
   });
 });

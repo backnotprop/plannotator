@@ -459,12 +459,9 @@ export function ImageAttachmentView({
           }}
         />
       </div>
-      <Tip content="Draw on the image (pen, arrow, circle)">
+      <Tip content={`${markup || kept ? 'Redraw' : 'Mark up'}: draw on the image (pen, arrow, circle)`}>
         <button type="button" className="ib-btn ib-cbtn" onClick={() => setAnnotating(true)} disabled={failed} data-markup-open="" aria-label={markup || kept ? 'Redraw' : 'Mark up'}>
           <Icon name="pen" size={15} />
-          <span className="ib-cbtn-l" aria-hidden="true">
-            {markup || kept ? 'Redraw' : 'Mark up'}
-          </span>
         </button>
       </Tip>
       {commentFiles.clip}
@@ -626,7 +623,7 @@ export function ImageAttachmentView({
             if (!hasDrawings || !acceptable.current) return;
             acceptable.current = false;
             try {
-              const keptFile = await source.keepMarkup(blob);
+              const keptFile = await source.keepMarkup(blob, attachment);
               await addDrawing({ path: keptFile.path, name: `${stem(attachment.name)}, marked up` });
             } catch (cause) {
               onError(cause instanceof InboxApiError ? cause.message : 'The drawing was not kept.');

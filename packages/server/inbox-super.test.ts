@@ -487,13 +487,11 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     setEnv("PLANNOTATOR_INBOX_TAILSCALE", undefined);
     setEnv("PLANNOTATOR_RELAY_URL", "http://127.0.0.1:9");
     const fake = fakeLaunchHost();
-    const login = { add: async () => "added" as const, remove: async () => {} };
     const server = await startInboxServer({
       dataDir,
       binaryPath: null,
       phones: false,
       launchHosts: () => [fake.host],
-      scheduledLogin: login,
       superGithubToken: opts.githubToken ?? (async () => ({ token: "gho_fake_test_token", via: "gh" })),
       superGithubFetch: githubFetch,
       superPaceMs: 0,
@@ -984,10 +982,10 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     expect(pr100Row).toBeDefined();
     expect(pr100Row!.thread_id).not.toBe(digestRow.thread_id);
 
-    // 6. Deleting the Super Thread purges its ledger directory completely.
+    // 6. Deleting the Super Thread keeps its ledger for the window's Undo (inbox-super-restore.test.ts: a prune takes it later).
     const ledgerDir = join(dataDir, "inbox", "super", row.id);
     expect(existsSync(ledgerDir)).toBe(true);
     engineRestarted.remove(row.id);
-    expect(existsSync(ledgerDir)).toBe(false);
+    expect(existsSync(ledgerDir)).toBe(true);
   });
 });

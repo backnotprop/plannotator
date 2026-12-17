@@ -10,8 +10,10 @@ import { join } from 'node:path'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { startInboxServer, type InboxServer } from '../../../../packages/server/inbox'
 import { INBOX_WAKES_META_KEY } from '../../../../packages/shared/inbox/connection'
+import { InboxLink, inboxRegistryPathOf } from './inbox'
 import { INBOX_BRIDGE_POLL_PATH } from './inbox-contract'
 import { ClaudeSession } from './testing/claude-session'
+import { fakeHost } from './testing/fake-host'
 
 const SESSION = 'session-commands'
 const COMMANDS = [
@@ -258,4 +260,74 @@ describe('a slash command sent from the Inbox', () => {
     const wake = await wakeOf(session, id)
     expect(wake).toContain('\n\n/grill-me now\n\n')
   }, 40_000)
+})
+
+describe('next to replies for a subagent', () => {
+  const said = (id: string, body: string, more: Record<string, unknown> = {}) => ({ type: 'reply', id, thread_id: 'msg_t1', reply_to: 'msg_q1', subject: 'Release', body, words_length: body.length, url: 'http://127.0.0.1:4100/', ...more })
+  const FOR_ONE = { subagent: { id: 'a1', name: 'Job 1' } }
+
+  /** A memory host: the long poll lists `first`, every later look `then`, less what was delivered. */
+  async function linkWorld(first: { id: string }[], then: { id: string }[], takes: boolean) {
+    const host = fakeHost()
+    host.files.set(inboxRegistryPathOf('/data'), JSON.stringify({ v: 1, pid: 1, port: 4100, token: 't'.repeat(40), serverSession: 'srv', url: 'http://127.0.0.1:4100' }))
+    const ran: unknown[] = []
+    const told: string[] = []
+    Object.assign(host, {
+      listCommands: async () => COMMANDS,
+      runCommand: async (command: string, args: string) => void ran.push({ command, args }),
+      tellSubagent: async (_id: string, text: string) => {
+        if (!takes) throw new Error('gone')
+        told.push(text)
+      },
+    })
+    const delivered = new Set<string>()
+    let polls = 0
+    host.onFetch = (url, body) => {
+      const record = body as Record<string, any>
+      if (url.endsWith(INBOX_BRIDGE_POLL_PATH)) return { status: 200, ok: true, text: JSON.stringify({ commands: (polls++ === 0 ? first : then).filter((one) => !delivered.has(one.id)) }) }
+      if (record?.type === 'delivered') delivered.add(record.id)
+      return { status: 200, ok: true, text: JSON.stringify({ serverSession: 'srv' }) }
+    }
+    const link = new InboxLink({ host, dataDir: '/data', sessionId: 'sess-1', tools: [], isBusy: () => false, instanceId: 'me' })
+    link.start()
+    const ticks = async (count: number) => {
+      for (let n = 0; n < count; n += 1) {
+        host.clock += 1_000
+        await host.tick()
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      }
+    }
+    await ticks(12)
+    const submits = host.submits.map(String)
+    submits.forEach((text, n) => {
+      link.onMainTurnStart(`turn-${n}`, text)
+      link.onMainTurnComplete(`turn-${n}`)
+    })
+    await ticks(1)
+    return { submits, told, ran }
+  }
+
+  // Catches: the session running a command the person wrote to one of its subagents.
+  test('a command for a subagent that could not be handed to it is passed on as words, never run by the session', async () => {
+    const reply = said('msg_r1', '/grill-me now', FOR_ONE)
+    const { submits, ran } = await linkWorld([reply], [reply], false)
+    expect(submits).toHaveLength(1)
+    expect(submits[0]).toContain('[This is for your subagent "Job 1" (agent a1)')
+    expect(submits[0]).toContain('\n\n/grill-me now\n\n')
+    expect(ran).toEqual([])
+  })
+
+  // Catches: a group that swallows the subagent's reply, or the command, that came in while it was put together.
+  test('a group leaves out the reply for a subagent and stops before the command', async () => {
+    const plain = said('msg_r1', 'Use Parquet.')
+    const { submits, told, ran } = await linkWorld([plain], [plain, said('msg_r2', 'Use Fastnet.', FOR_ONE), said('msg_r3', 'Keep a CSV too.'), said('msg_r4', '/grill-me the plan')], true)
+    expect(submits).toHaveLength(2)
+    expect(submits[0]).toContain('(msg_r1)')
+    expect(submits[0]).toContain('(msg_r3)')
+    expect(submits[0]).not.toContain('Use Fastnet.')
+    expect(submits[0]).not.toContain('(msg_r4)')
+    expect(submits[1]).toContain('(msg_r4)')
+    expect(told).toEqual([expect.stringContaining('Use Fastnet.')])
+    expect(ran).toEqual([{ command: 'mattpocock-skills:grill-me', args: 'the plan' }])
+  })
 })

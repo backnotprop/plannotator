@@ -8,6 +8,7 @@
  */
 import { INBOX_SIDEBAR_ITEMS, type InboxSidebarItem } from '@plannotator/core/inbox-sidebar';
 import type { IconName } from './icons';
+import { superOnNow } from './super/superOn';
 
 export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tags'>, IconName> = {
   logo: 'photo',
@@ -28,6 +29,9 @@ export const SIDEBAR_ITEM_ICON: Record<Exclude<InboxSidebarItem, 'agents' | 'tag
   help: 'question',
   theme: 'moon',
 };
+
+/** An item's icon in Customize sidebar: the Routines slot is Super threads' while they are on (Sidebar.tsx; its name: useSidebarItemLabel). */
+export const sidebarItemIcon = (item: Exclude<InboxSidebarItem, 'agents' | 'tags'>): IconName => (item === 'scheduled' && superOnNow() ? 'superThreads' : SIDEBAR_ITEM_ICON[item]);
 
 export interface SidebarFeatures {
   board: boolean;

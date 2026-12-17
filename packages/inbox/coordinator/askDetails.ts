@@ -7,6 +7,7 @@
  */
 import { useCallback, useEffect, useSyncExternalStore, type RefObject } from 'react';
 import type { InboxCoordinatorAsk, InboxCoordinatorAskDetails, InboxCoordinatorAskDetailsWire } from '../../shared/inbox/coordinator-types';
+import { goalNoteWords } from '../../shared/inbox/coordinator-goal-links';
 import { get } from '../api';
 import { inboxUrl } from '../inboxUrl';
 
@@ -91,10 +92,18 @@ function watch(el: Element, seen: () => void): () => void {
   };
 }
 
-/** The ask's details as last read (null: none, or not read yet), and `read`, to ask for them now when they are not here. */
+/** A goal's whole note, for its page: asked for as the page opens and again once it changed. */
+export function useGoalNote(coordinator: string, { key, details_at }: InboxCoordinatorAsk): InboxCoordinatorAskDetails | null {
+  const note = useSyncExternalStore(subscribe, () => kept.get(nameOf(coordinator, key)) ?? null, () => null);
+  useEffect(() => { if (details_at) want(coordinator, key, details_at); }, [coordinator, key, details_at]);
+  return details_at ? note : null;
+}
+
+/** The ask's details as last read (null: none, or not read yet), without its messages' ids, and `read`, to ask for them now when they are not here. */
 export function useAskDetails(coordinator: string, ask: InboxCoordinatorAsk, row: RefObject<HTMLElement | null>): { text: string | null; read: () => void } {
   const { key, details_at } = ask;
-  const text = useSyncExternalStore(subscribe, () => kept.get(nameOf(coordinator, key))?.text ?? null, () => null);
+  const whole = useSyncExternalStore(subscribe, () => kept.get(nameOf(coordinator, key))?.text ?? null, () => null);
+  const text = whole && goalNoteWords(whole);
   const read = useCallback(() => {
     if (details_at) want(coordinator, key, details_at);
   }, [coordinator, key, details_at]);

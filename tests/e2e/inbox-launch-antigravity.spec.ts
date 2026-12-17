@@ -154,15 +154,19 @@ test('Antigravity: offered only with agy there; a Send starts agy acp with the I
     await expect(row).toHaveAttribute('aria-label', /^New Antigravity session in harbor/);
 
     const threadId = await send('Please APPROVE the touch.');
-    expect(agy.starts()[0]!.argv).toEqual(['acp']);
     const made = await waitFor('session/new', () => agy.rpc('session/new')[0]);
+    expect(agy.starts()[0]!.argv).toEqual(['acp']);
     const server = made.params.mcpServers[0] as { name: string; args: string[]; env: { name: string; value: string }[] };
     expect(server.name).toBe('plannotator-inbox');
     expect(server.args.slice(-2)).toEqual(['inbox', 'mcp']);
     expect(server.env.find((e) => e.name === 'PLANNOTATOR_ANTIGRAVITY_SESSION')?.value).toMatch(/^[0-9a-f-]{36}$/);
 
     await expect(card(page)).toBeVisible({ timeout: 20_000 });
+    await expect(card(page).locator('.pc-agent-words')).toContainText('Create the approval marker');
+    await expect(card(page).locator('[data-perm-detail]')).toHaveCount(0);
+    await card(page).locator('[data-perm-command]').click();
     await expect(card(page).locator('[data-perm-detail]')).toHaveText('touch approved.txt');
+    expect(agy.answers().some((c) => c.method === 'session/request_permission')).toBe(false);
     await expect(card(page).locator('[data-perm="session"]')).toHaveCount(0);
     await expect(card(page)).toHaveAttribute('data-perm-armed', '', { timeout: 30_000 });
     await card(page).locator('[data-perm="once"]').click();
@@ -222,7 +226,7 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     const band = pane(page).locator('.ib-delivered[data-undelivered]');
 
     await reply('Skip the changelog.');
-    // The run line above it already says Antigravity is working.
+    // The strip already shows the work in progress.
     await expect(band).toContainText('Undelivered · goes in by itself');
     await expect(band.getByRole('button', { name: 'Send now' })).toBeVisible();
     expect(went('Skip the changelog.')).toBe(false);
@@ -231,7 +235,7 @@ test('Send now and Send all reach an Antigravity that is working, and a reply le
     await waitFor('it went in', () => went('Skip the changelog.'));
     await expect.poll(() => deliveryOf('Skip the changelog.')).toMatchObject({ state: 'delivered', host: 'antigravity' });
     await expect(band).toHaveCount(0);
-    await expect(pane(page)).toContainText('Antigravity is working');
+    await expect(pane(page).locator('[data-work-strip] .ib-work-current')).toBeVisible();
     await page.screenshot({ path: join(proof, '2-went-in.png') });
 
     // Still the same work: the next two wait, and go in together.

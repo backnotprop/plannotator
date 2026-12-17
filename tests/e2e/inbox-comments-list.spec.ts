@@ -26,6 +26,7 @@
 
 import { expect, test, type Browser, type Locator, type Page } from './inbox-test';
 import { cardChip, countLink, fileHighlight, fileUrl, highlight, layout, onScreen, openThread, pane, pointerOffTheEdge, quietThread, rowOf, rowShown, seededThread, startWorld, stopWorld, theList, threadUrl, type ListThread, type ListWorld } from './inbox-comments-list-world';
+import { replaceOnPurpose } from './inbox-replace-on-purpose';
 
 let world: ListWorld;
 
@@ -36,8 +37,6 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await stopWorld(world);
 });
-
-type Asked = { messages: { questions?: { key: string }[] }[] };
 
 const closeButton = (list: Locator) => list.getByRole('button', { name: 'Close the list' });
 const editBox = (page: Page) => page.getByRole('textbox', { name: 'Edit the comment' });
@@ -366,9 +365,9 @@ test('the stale guard takes the foot: the list goes with it, a highlight opens n
   await openThread(page, world, t);
   await pane(page).getByRole('radio', { name: /^Yes/ }).first().click({ force: true });
   await expect(pane(page).locator('[data-foot-status]')).toContainText('1 pick');
-  const model = (await (await fetch(new URL(`/api/inbox/threads/${t.thread}`, world.url))).json()) as { thread?: Asked; messages?: Asked['messages'] };
-  const key = (model.thread?.messages ?? model.messages)![0]!.questions![0]!.key;
-  await world.agent.send({ project_path: world.project, reply_to: t.message, body: 'A new question.\n\n:::question\nShip it on Monday?\n\n- [ ] Yes\n- [ ] No\n:::', supersedes: [`${t.message}/${key}`] });
+  // Replaced on purpose: the question carries the pick, so the agent names the revision the pick is at.
+  const supersedes = await replaceOnPurpose(world.url, t.thread, t.message);
+  await world.agent.send({ project_path: world.project, reply_to: t.message, body: 'A new question.\n\n:::question\nShip it on Monday?\n\n- [ ] Yes\n- [ ] No\n:::', supersedes });
   await expect(pane(page).locator('[data-question-part="prompt"]', { hasText: 'Ship it on Monday?' })).toBeVisible();
 
   // The list is open when the guard rises (Send by keyboard, so no press outside closes it first).
@@ -478,12 +477,21 @@ test('an HTML page\'s pin leaves with its comment: after Send, after Remove in t
 
   const sent = await seededThread(world);
   const pin = await pinOnPage(page, sent);
+  const comments = panel.locator('[data-annotations-sheet]');
+  await expect(comments).toHaveAccessibleName('Comments, 1');
+  await expect(comments).toHaveText('1');
   await footSend(page).click();
   await expect(pane(page).locator('[data-foot-status]')).toHaveCount(0);
   // What was sent stays as an earlier comment, read only; its pin does not.
+  await expect(comments).toHaveAccessibleName('Comments, 1 earlier');
+  await expect(comments).toHaveText('1');
+  await expect(comments).toHaveAttribute('aria-expanded', 'false');
+  await comments.click();
   await expect(panel.locator('[data-earlier-row]')).toBeVisible();
   await expect(panel.locator('.ib-apanel [data-annotation-id]')).toHaveCount(0);
   await expect(pin).toHaveCount(0);
+
+  await comments.click();
 
   const listed = await seededThread(world);
   await pinOnPage(page, listed);
@@ -494,7 +502,8 @@ test('an HTML page\'s pin leaves with its comment: after Send, after Remove in t
 
   const paneOwn = await seededThread(world);
   await pinOnPage(page, paneOwn);
-  const entry = panel.locator('[data-annotation-id]').first();
+  await comments.click();
+  const entry = panel.locator('[data-annotation-id]').filter({ hasText: 'Say how many are waiting.' });
   await entry.hover();
   await entry.getByRole('button').last().click();
   await expect(pin).toHaveCount(0);
@@ -507,12 +516,29 @@ test('a highlight leaves the open file with its comment after Send', async ({ br
   await page.goto(fileUrl(world, t, t.plan, 'side'));
   await expect(fileHighlight(page)).toBeVisible();
   await pointerOffTheEdge(page);
+  await page.locator('[data-attachment-pane] [data-annotations-sheet]').click();
   await pane(page).locator('.ib-footrow').getByRole('button', { name: 'Send' }).click();
   await expect(pane(page).locator('[data-foot-status]')).toHaveCount(0);
   const filePane = page.locator('[data-attachment-pane]');
   await expect(filePane.locator('[data-earlier-row]')).toBeVisible();
   await expect(filePane.locator('.ib-apanel [data-annotation-id]')).toHaveCount(0);
   await expect(fileHighlight(page)).toHaveCount(0);
+  await page.context().close();
+});
+
+test('pressing a file highlight reveals its card again after closing Comments', async ({ browser }) => {
+  const page = await desk(browser);
+  const t = await seededThread(world);
+  await page.goto(fileUrl(world, t, t.plan, 'side'));
+  const card = page.locator(`.ib-apanel [data-annotation-id="${t.onPlan}"]`);
+  await expect(fileHighlight(page)).toBeVisible();
+  await expect(card).toBeHidden();
+  await fileHighlight(page).click();
+  await expect(card).toBeInViewport();
+  await page.locator('[data-attachment-pane] [data-annotations-sheet]').click();
+  await expect(card).toBeHidden();
+  await fileHighlight(page).click();
+  await expect(card).toBeInViewport();
   await page.context().close();
 });
 

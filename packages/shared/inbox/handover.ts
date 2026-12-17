@@ -24,10 +24,13 @@ export interface InboxHandover {
   giveBack(messageId: string, session: string): void;
   holder(message: InboxMessage): InboxHolder | null;
   handedTo(session: string): string[];
+  /** Changes to the list's handed state that write no store record. Short Ask holds do not count. */
+  handedVersion(): number;
 }
 
 export function createInboxHandover(store: InboxHandoverStore, now: () => number): InboxHandover {
   const hands = new Map<string, Hand[]>();
+  let version = 0;
   const sessions = new Map<string, Set<string>>();
 
   const record = (id: string, hand: Hand) => {
@@ -54,12 +57,14 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
   const hand = (item: InboxMessage, session: string, way: string) => {
     const fresh = store.message(item.id);
     if (!fresh || fresh.taken_back_at) return false;
+    if (!hands.get(item.id)?.some((h) => h.session === session && h.until === null)) version++;
     record(item.id, { session, way, until: null, batch: null });
     return true;
   };
 
   return {
     hand,
+    handedVersion: () => version,
     asked(items, session) {
       const open = items.filter((item) => !item.taken_back_at && !taken(item.id, session));
       const batch = new Set(open.map((item) => item.id));
@@ -67,7 +72,11 @@ export function createInboxHandover(store: InboxHandoverStore, now: () => number
       for (const item of open) record(item.id, { session, way: "ask", until, batch });
     },
     giveBack(messageId, session) {
-      const left = (hands.get(messageId) ?? []).filter((h) => h.session !== session || h.until !== null);
+      const before = hands.get(messageId);
+      if (!before) return;
+      const left = before.filter((h) => h.session !== session || h.until !== null);
+      if (left.length === before.length) return;
+      version++;
       if (left.length > 0) hands.set(messageId, left);
       else hands.delete(messageId);
     },

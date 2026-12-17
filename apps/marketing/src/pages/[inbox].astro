@@ -5,7 +5,6 @@ import Footer from '../components/Footer.astro';
 import InboxShot from '../components/inbox/InboxShot.astro';
 import InboxPhone from '../components/inbox/InboxPhone.astro';
 import { INBOX_LAUNCHED, INBOX_POST_ID } from '../lib/inbox-launch';
-import { videoUrl } from '../lib/media';
 import installPromptSource from '../lib/inbox-prompt.md?raw';
 import { buildInboxPrompt } from '../lib/llms';
 
@@ -253,28 +252,30 @@ const steps = [
           </section>
         </div>
 
-        <!-- The Inbox film: voice-led, so it never autoplays. Until it plays the
-             frame shows the poster and one play button over it; the script then
-             hands over to the native controls (sound, seeking, full screen).
-             Without the script the native controls are there from the start. -->
+        <!-- The Inbox film, on YouTube: voice-led, so it never autoplays. Until it
+             plays the frame shows our own copy of its cover and one play button;
+             nothing is loaded from YouTube before the press. Without the script
+             the press opens the film on YouTube. -->
         <figure class="ib-film" data-film>
-          <video
+          <img
             class="ib-film-video"
-            controls
-            playsinline
-            preload="metadata"
-            poster="/assets/inbox-film-poster.jpg"
-            width="1920"
-            height="1080"
-            aria-label="The Plannotator Inbox film"
+            src="/assets/inbox-video-cover.jpg"
+            width="1280"
+            height="720"
+            alt="Many agents. One inbox."
+          />
+          <a
+            class="ib-film-play"
+            href="https://www.youtube.com/watch?v=vmxdFcejAwA"
+            target="_blank"
+            rel="noopener"
+            aria-label="Play the Inbox film"
+            data-film-play="vmxdFcejAwA"
           >
-            <source src={videoUrl('inbox-film.mp4')} type="video/mp4" />
-          </video>
-          <button type="button" class="ib-film-play" aria-label="Play the Inbox film" data-film-play hidden>
             <span class="ib-film-play-dot" aria-hidden="true">
               <svg viewBox="0 0 24 24" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
             </span>
-          </button>
+          </a>
         </figure>
 
         <InboxShot
@@ -637,22 +638,24 @@ const steps = [
           });
         });
 
-        // The film: the poster and one play button until it plays, then the
-        // native controls.
+        // The film: the cover and one play button until the press, then
+        // YouTube's player in the same frame.
         const film = document.querySelector('[data-film]');
-        const filmVideo = film?.querySelector('video');
         const filmPlay = film?.querySelector('[data-film-play]');
-        if (filmVideo && filmPlay) {
-          filmVideo.controls = false;
-          filmPlay.hidden = false;
-          filmPlay.addEventListener('click', () => {
-            filmVideo.play().catch(() => {});
-          });
-          filmVideo.addEventListener('play', () => {
-            filmPlay.hidden = true;
-            filmVideo.controls = true;
-          });
-        }
+        filmPlay?.addEventListener('click', (e) => {
+          if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
+          e.preventDefault();
+          const player = document.createElement('iframe');
+          player.src = `https://www.youtube-nocookie.com/embed/${filmPlay.getAttribute('data-film-play')}?autoplay=1&rel=0&playsinline=1`;
+          player.title = 'The Plannotator Inbox film';
+          player.allow = 'autoplay; encrypted-media; fullscreen; picture-in-picture';
+          player.allowFullscreen = true;
+          player.referrerPolicy = 'strict-origin-when-cross-origin';
+          player.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;border:0';
+          filmPlay.remove();
+          film.append(player);
+          player.focus();
+        });
 
         // Lightbox: the 2x render of the mode on screen.
         const lb = document.querySelector('[data-lightbox-modal]');
@@ -1075,8 +1078,6 @@ const steps = [
     background: none;
     cursor: pointer;
   }
-
-  .ib-film-play[hidden] { display: none; }
 
   .ib-film-play-dot {
     width: 76px;
