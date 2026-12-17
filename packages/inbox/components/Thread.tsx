@@ -42,14 +42,17 @@ import { ThreadMeta } from '../parts/ThreadMeta';
 import { replyViewingOf } from '../replyViewing';
 import { AttachmentTiles, changedCount } from './AttachmentTiles';
 import { InlineDiagrams } from './InlineDiagrams';
-import { AttachmentPane, type AttachmentPaneHandle } from './AttachmentPane';
+import type { AttachmentPaneHandle } from './AttachmentPane';
+import { AttachmentPanePart } from './AttachmentPaneLazy';
+import { PanePart, usePartReady } from '../lazyParts';
 import type { PageStart } from './htmlPageFrame';
 import type { OpenInSurface } from './OpenIn';
-import { ReferencedFilePane } from './ReferencedFilePane';
+import { ReferencedFilePane } from './referencedFilePaneLazy';
 import { stepsOf } from '../stepping';
 import { chooseOption } from '../thread/pictureChoices';
 import { choiceLetters, optionOf, optionSetAddress, optionSetOf, parseOptionSetId, openChoiceSetOf } from '../optionSets';
-import { PrototypeWindow, openingOption, type PrototypeOption } from './PrototypeWindow';
+import { PrototypeWindow } from './prototypeWindowLazy';
+import { openingOption, type PrototypeOption } from './prototypeOptions';
 import { prototypeNames, questionPrototypePages } from '../prototypes';
 import { artifactKey, artifactOfFile, latestDiagramFor, newestViewableFile, openArtifactKey, threadArtifacts, threadLinkAttachments } from '../artifacts';
 import { ArtifactsView, HtmlArtifactOpen } from './ArtifactsView';
@@ -4097,7 +4100,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
 
   const openAttachment = file ? allFiles.find((a) => a.id === file.id) ?? null : null;
   const latestDiagram = openAttachment?.kind === 'plannotator-diagram' ? latestDiagramFor(artifactList, openAttachment) : null;
-  const filePending = file !== null && files === null && !filesFailed && fileNamedIn(thread.messages, file.id), fileOpen = openAttachment !== null || (namedFile !== null && file === null) || filePending;
+  // The pane's own chunk not in yet (a press quicker than its warming): the pane a file shows while it loads.
+  const paneReady = usePartReady(AttachmentPanePart, openAttachment !== null);
+  const filePending = file !== null && ((files === null && !filesFailed && fileNamedIn(thread.messages, file.id)) || (openAttachment !== null && !paneReady)), fileOpen = openAttachment !== null || (namedFile !== null && file === null) || filePending;
   const swarmUi = useSuperLine(useThreadSwarm({ thread, title: barName || heading, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), onToast, changed: onChanged }), thread);
   const browser = useThreadBrowser({ threadId: thread.thread_id, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, records, onSaved: saveRecord, onRemove: removeComment, onSend: () => void send() }); const sidePane = useThreadSidePane({ disabled: coordinatorChat || coordinatorWorker, threadId: thread.thread_id, messages: thread.messages, open: { questions: openQ.questions, actions: openActions }, checklist: { shown: threadSteps?.on ?? false, lists: stepLists }, phone, fileOpen, closeFile: () => (file ? onOpenFile(null) : onOpenNamedFile?.(null)), covered: covered || artifactsOn, other: swarmUi, jumpTo, host: sectionRef, body: bodyRef });
   // The questions inside the open Markdown file (issue #2828): its cards answer like the body's, through the same
@@ -5258,9 +5263,10 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       </div>
     </section>
     {protoWindow}{swarmUi.pane}{sidePane.pane}{browser.pane}{inFileHost(fileHost, openAttachment?.kind === 'html' && !shownFull, <>{filePending && <FilePanePending focus={file.focus} full={shownFull} phone={phone} locked={phone || fileStacked} exitCloses={fullScreenExit(fullFromSide, phone || fileStacked) === 'close'} messages={thread.messages} fileId={file.id} agent={asker} projectName={thread.project.name} pin={{ threadId: thread.thread_id, key: openArtifactKey(artifactList, file.id) }} openIn={openIn} composer={composer} readOnlyOf={fileReadOnly} set={file.set ?? null} onClose={() => onOpenFile(null, { closes: true })} onExitFull={() => setFull(false, 'exit')} onSide={() => pickView(full ? 'side' : currentView)} onFull={() => pickView('full')} />}
-    {openAttachment && (
+    {openAttachment && paneReady && (
       <ThreadSkillFilter.Provider value={skillFilter}>
-      <AttachmentPane
+      <PanePart onFailed={AttachmentPanePart.retry}>
+      <AttachmentPanePart.Part
         ref={paneRef}
         pageStart={pageStart}
         attachment={openAttachment}
@@ -5326,6 +5332,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         }}
         composer={composer}
       />
+      </PanePart>
       </ThreadSkillFilter.Provider>
     )}
     {!openAttachment && file === null && namedFile && (

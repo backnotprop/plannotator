@@ -7,7 +7,7 @@
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import { useIsMobile } from '@plannotator/ui/hooks/useIsMobile';
-import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
+import { ImageLightbox } from './viewerParts';
 import { cloudMediaNotSent, inboxMessageImageUrl } from './images';
 import { inboxUrl, machineOf } from './inboxUrl';
 import { choiceName } from './optionSets';

@@ -120,8 +120,8 @@ import { useAttachmentView } from '../thread/useAttachmentView';
 import { recordKey, type FileMemory } from './fileMemory';
 export { unsavedComposer, unsavedComposers };
 
-/** Below this a 300px comments column would leave the file less than 480px. */
-export const FOLD_PANEL_BELOW = 780;
+import { FOLD_PANEL_BELOW } from './attachmentPaneSize';
+export { FOLD_PANEL_BELOW };
 
 /** How long the note says why a link in an attached page opened nothing. */
 export const LINK_NOTE_MS = 5000;
