@@ -327,7 +327,7 @@ export function boatFleet(
       return one;
     },
     working(id) {
-      if (busy.has(id)) return;
+      // Sent again when it already works: a time boat refused, or an idle one sent since, would let it sleep under work.
       busy.add(id);
       live(id, WORKING_S);
       renew ??= setInterval(() => busy.forEach((b) => live(b, WORKING_S)), options.renewMs ?? (WORKING_S * 1000) / 2);

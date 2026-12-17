@@ -9,6 +9,8 @@ import { agentName } from '../../format';
 import { CLOUD_MEDIA_NOT_SENT, cloudMediaNotSent, isCloudMediaSender, inboxMessageImageBase, inlineImageRefFromSrc, syncMessageImages, toggleMessageImage, MESSAGE_IMAGE_WIDTH, drawnImageUrl } from '../../images';
 import type { RefObject } from 'react';
 import type { MessageBodyProps } from './types';
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
+import { cardPictures, choicePictures, type LightboxPictures } from '../../choicePictures';
 import { inboxEmbedUrl } from '../../data/actions/embed';
 import { htmlBlockPlace, postArtifactAction } from '../../data/actions/artifactAction';
 import { pageFilesOf } from '../../data/actions/pageFiles';
@@ -206,16 +208,23 @@ export function useBodyImages({
   const onImageRef = useRef(onImage);
   onImageRef.current = onImage;
   const onImageClick = useCallback((src: string, alt: string) => (onImageRef.current ? onImageRef.current(src, alt) : void openImage(src, alt)), [openImage]);
+  const [zoomed, setZoomed] = useState<LightboxPictures | null>(null);
   const openSetRef = useRef(onOpenOptionSet);
   openSetRef.current = onOpenOptionSet;
-  /** A picture choice's zoom: its question's choices in the viewer, on this choice; a picture not captured yet (or a host's own `onImage`) opens as before. */
+  const messageRef = useRef(message);
+  messageRef.current = message;
+  /** A picture choice's zoom: the lightbox over its question's choices, on this one (a host's own `onImage` opens it its way). */
   const onZoomChoice = useCallback(
-    (key: string, index: number, src: string, alt: string) => {
-      const image = onImageRef.current ? null : imageOf(src);
-      if (image && openSetRef.current) openSetRef.current(key, image, index);
+    (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
+      if (onImageRef.current) return onImageClick(src, alt);
+      if (openSetRef.current) return openSetRef.current(key, index, card);
+      if (card) return setZoomed(cardPictures(card));
+      const question = messageRef.current.questions?.find((q) => q.key === key);
+      const set = question && choicePictures(messageRef.current, question.choices, index);
+      if (set) setZoomed(set);
       else onImageClick(src, alt);
     },
-    [imageOf, onImageClick],
+    [onImageClick],
   );
   useEffect(() => {
     for (const img of bodyRef.current?.querySelectorAll<HTMLImageElement>('img') ?? []) markButton(img);
@@ -254,5 +263,5 @@ export function useBodyImages({
       body.removeEventListener('error', onError, true);
     };
   }, [openImage]);
-  return { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, onImageClick, onZoomChoice, pictureSizeOf, refOf };
+  return { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf };
 }

@@ -114,6 +114,8 @@ export interface ImageZoomStageHandle {
   zoomTo(box: NaturalBox, animate?: boolean): void;
   /** The part of the image on screen now, in its own pixels; null before it loads. */
   visibleBox(): NaturalBox | null;
+  /** Take the view of another stage of the same size (two pictures side by side that move as one). Reports no mode of its own. */
+  follow(view: ZoomViewport, animate?: boolean): void;
 }
 
 /** One arrow key's travel, as a browser scrolls a page by a line. */
@@ -653,6 +655,12 @@ export const ImageZoomStage = forwardRef<ImageZoomStageHandle, {
         measure();
         if (!ready() || !viewRef.current) return null;
         return visibleNaturalBox(viewRef.current, dimsRef.current!, boxRef.current!);
+      },
+      follow(view: ZoomViewport, animate = false) {
+        measure();
+        if (!ready() || (viewRef.current && sameViewport(viewRef.current, view))) return;
+        apply(view, animate);
+        reportedRef.current = modeRef.current = atFit(view, fitNow()) ? 'fit' : 'zoom';
       },
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
