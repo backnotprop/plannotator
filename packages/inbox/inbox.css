@@ -7858,10 +7858,12 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-prose { flex: none; }
 /* What sizes itself late gets its height before it arrives, so the choices under the explanation never move: a
    diagram or page in a box of its own, a picture with no recorded size and a film in theirs. */
-.ib-dm-draw { position: relative; height: 300px; overflow: auto; }
+/* Isolated: nothing the drawing stacks can lie over the "Show all" beside its box. */
+.ib-dm-drawwrap { position: relative; }
+.ib-dm-draw { isolation: isolate; height: 300px; overflow: auto; }
 .pn-inbox .ib-dm-draw [data-diagram-inline] { height: 260px !important; }
 /* A tall diagram: its own size, the top showing, "Show all" over the box's foot; open, the box takes it whole. */
-.ib-dm-draw[data-tall] { overflow: hidden; }
+.ib-dm-draw[data-tall] { overflow: clip; }
 .pn-inbox .ib-dm-draw[data-tall] [data-diagram-inline] { height: var(--ib-draw-h) !important; }
 .pn-inbox .ib-dm-draw-more { position: absolute; inset-inline: 0; bottom: 0; z-index: 11; padding-top: 28px; background: linear-gradient(transparent, var(--card) 60%); }
 .ib-dm-prose[data-open] .ib-dm-draw[data-tall] { height: auto; }

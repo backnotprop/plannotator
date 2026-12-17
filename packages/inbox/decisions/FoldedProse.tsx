@@ -49,8 +49,10 @@ export function DrawBox({ children }: { children: ReactNode }) {
   }, []);
   const tall = height > CANVAS_PX + 40;
   return (
-    <div ref={box} className="ib-dm-draw" data-tall={tall ? '' : undefined} style={tall ? ({ '--ib-draw-h': height + 'px' } as CSSProperties) : undefined}>
-      {children}
+    <div className="ib-dm-drawwrap">
+      <div ref={box} className="ib-dm-draw" data-tall={tall ? '' : undefined} style={tall ? ({ '--ib-draw-h': height + 'px' } as CSSProperties) : undefined}>
+        {children}
+      </div>
       {tall && (
         <button type="button" className="ib-dm-prose-more ib-dm-draw-more" aria-expanded={false} onClick={openProse}>
           <span>Show all</span>
