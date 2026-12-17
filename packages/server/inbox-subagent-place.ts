@@ -97,7 +97,8 @@ export function createSubagentPlace(deps: SubagentPlaceDeps) {
     },
 
     /** First heard of. `named`: the message or thread ids its prompt named (a newer plugin). */
-    started(session: string, one: SubagentPlaced, named: readonly string[], held: Iterable<SubagentPlaced>): void {
+    started(session: string, one: SubagentPlaced, named: readonly string[], all: Iterable<SubagentPlaced>): void {
+      const held = [...all];
       const open = deps.open(session);
       const there = [...new Set(named.map((id) => deps.threadOfId(id)).filter((thread): thread is string => !!thread && open.includes(thread)))];
       if (there.length === 1) return void placeAt(one, there[0]!, true);
@@ -110,8 +111,9 @@ export function createSubagentPlace(deps: SubagentPlaceDeps) {
     },
 
     /** The session wrote in a thread; `by`: the subagent that wrote it, when one did. True when a place changed. */
-    wrote(session: string, thread: string, by: SubagentPlaced | null, held: Iterable<SubagentPlaced>): boolean {
+    wrote(session: string, thread: string, by: SubagentPlaced | null, all: Iterable<SubagentPlaced>): boolean {
       if (by) return by.sure ? false : placeAt(by, thread, true);
+      const held = [...all];
       const turn = turnOf(session, held);
       if (!turn) return false;
       if (!turn.wrote.includes(thread)) turn.wrote.push(thread);
