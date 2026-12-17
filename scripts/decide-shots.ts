@@ -94,22 +94,10 @@ async function main() {
   const prefs = () => fetch(`http://127.0.0.1:${port}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
   await prefs();
 
-  const wantSidebar = new Map<Page, boolean>();
-  /** The sidebar closed as the person keeps it: the window's own key, once it is drawn. */
-  const fold = async (p: Page) => {
-    if (wantSidebar.get(p)) return;
-    const nav = p.locator('[data-inbox-nav]');
-    if (await nav.isVisible().catch(() => false)) {
-      await p.keyboard.press('Control+b');
-      await p.waitForTimeout(600);
-      if (await nav.isVisible().catch(() => false)) console.log('SIDEBAR STILL OPEN');
-    }
-  };
   const open = async (width: number, height: number, sidebar: boolean, phone = false) => {
     const context = await browser.newContext({ viewport: { width, height }, deviceScaleFactor: phone ? 3 : 1, colorScheme: 'dark', isMobile: phone, hasTouch: phone });
     await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: sidebar ? 'true' : 'false', url }]);
     const p = await context.newPage();
-    wantSidebar.set(p, sidebar || phone);
     p.on('pageerror', (e) => console.log('pageerror', e.message));
     p.on('console', (m) => { if (m.type() === 'error') console.log('console', m.text()); });
     return p;
@@ -121,7 +109,7 @@ async function main() {
   const shot = async (name: string, p: Page, ready: () => Promise<unknown>) => {
     try {
       await ready();
-      await fold(p);
+      if (!name.startsWith('phone-swipe')) await p.mouse.move((p.viewportSize()?.width ?? 800) / 2, 700);
       await settle(p);
     } catch (error) {
       console.log('NOT READY', name, String(error).slice(0, 300));
