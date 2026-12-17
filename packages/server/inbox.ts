@@ -8705,13 +8705,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * keep no author of their own (rename, archive, read and delete record theirs where they are written).
    */
   const COMMAND_LOGGED = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/(pin|priority|tags|snooze|mark-unread|remove-agent|remove-agent\/undo)$/;
-  /** The routes `plannotator inbox` commands write (here, or through the forward to a linked computer) that a bare call reaches. */
-  const AGENT_UNLESS_PRESSED = /^\/api\/inbox\/(?:m\/[^/]+\/)?(?:agent-faces|projects\/[^/]+\/(?:picture|tags)|initiatives(?:\/[^/]+)?|messages\/[^/]+\/to|combine(?:\/cmb_[^/]+\/(?:cancel|undo))?|tidy|artifact-pins|settings\/storage\/old-archived\/delete|cards\/crd_[^/]+|cloud-moves\/[^/]+\/(?:move|move-cancel|bring-back))$/;
-  /** The other changes a command makes that keep no author of their own: an agent's name or face, a project's icon or tags, a tag's rename, delete or restore, a message sent on, an agent's Delete. */
-  const COMMAND_LOGGED_MORE = /^\/api\/inbox\/(?:(agent-faces|artifact-pins|open-in\/file\/attach|combine|tidy|settings\/storage\/old-archived\/delete)|(?:projects|initiatives|messages|launch|scheduled|cloud-moves|cloud-agents)\/([A-Za-z0-9_.-]+)(?:\/(picture|tags|to|delete|stop|restore|move|move-cancel|bring-back|test))?)$/;
+  /** The routes `plannotator inbox` commands write (here, or through the forward to a linked computer) that a bare call reaches, after `/api/inbox/` (not a route pattern of its own). */
+  const AGENT_UNLESS_PRESSED = /^(?:m\/[^/]+\/)?(?:agent-faces|projects\/[^/]+\/(?:picture|tags)|initiatives(?:\/[^/]+)?|messages\/[^/]+\/to|combine(?:\/cmb_[^/]+\/(?:cancel|undo))?|tidy|artifact-pins|settings\/storage\/old-archived\/delete|cards\/crd_[^/]+|cloud-moves\/[^/]+\/(?:move|move-cancel|bring-back))$/;
+  /** (Matched after `/api/inbox/`.) The other changes a command makes that keep no author of their own: an agent's name or face, a project's icon or tags, a tag's rename, delete or restore, a message sent on, an agent's Delete. */
+  const COMMAND_LOGGED_MORE = /^(?:(agent-faces|artifact-pins|open-in\/file\/attach|combine|tidy|settings\/storage\/old-archived\/delete)|(?:projects|initiatives|messages|launch|scheduled|cloud-moves|cloud-agents)\/([A-Za-z0-9_.-]+)(?:\/(picture|tags|to|delete|stop|restore|move|move-cancel|bring-back|test))?)$/;
   const logCommandWrite = (req: Request, body: Record<string, unknown>) => {
     const path = new URL(req.url).pathname;
-    const more = req.method === "POST" && body.by ? COMMAND_LOGGED_MORE.exec(path) : null;
+    const more = req.method === "POST" && body.by && path.startsWith("/api/inbox/") ? COMMAND_LOGGED_MORE.exec(path.slice("/api/inbox/".length)) : null;
     const moreBy = more ? lineByOf(req, body) : undefined;
     if (more && moreBy) process.stderr.write(`Inbox: ${path.slice("/api/inbox/".length)} by ${JSON.stringify(moreBy)}\n`);
     const match = req.method === "POST" ? COMMAND_LOGGED.exec(path) : null;
@@ -8732,7 +8732,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const body = value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
       // A bare call to a route a command uses, that is not a window's press (no `by`, no page): an agent's, never the
       // person's. It is named as "An agent" (inbox-command-by.ts), as a command's `by` is.
-      if (req.method === "POST" && body.by === undefined && !fromDeviceDoor.has(req) && AGENT_UNLESS_PRESSED.test(new URL(req.url).pathname) && !isWindowRequest(req, body, serverSession)) body.by = {};
+      if (req.method === "POST" && body.by === undefined && !fromDeviceDoor.has(req) && AGENT_UNLESS_PRESSED.test(new URL(req.url).pathname.replace(/^\/api\/inbox\//, "")) && !isWindowRequest(req, body, serverSession)) body.by = {};
       logCommandWrite(req, body);
       return body;
     } catch {
