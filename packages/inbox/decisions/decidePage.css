@@ -75,3 +75,7 @@
 .pn-inbox[data-decide-thread] .question-block [data-question-tiles] { --ib-qpic-max: clamp(150px, 26vh, 300px) !important; }
 .pn-inbox[data-decide-thread] .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: clamp(120px, 20vh, 220px) !important; }
 .pn-inbox[data-decide-thread] .question-block .qc-pic > img { max-height: clamp(150px, 26vh, 300px); }
+/* In the thread, the choices' pictures share what the window leaves under the words. */
+.pn-inbox[data-decide-thread] .question-block [data-question-tiles][data-question-tiles-count="2"] { --ib-qpic-max: clamp(150px, (100vh - 520px) / 2, 300px) !important; }
+.pn-inbox[data-decide-thread] .question-block [data-question-tiles][data-question-tiles-count="3"] { --ib-qpic-max: clamp(110px, (100vh - 520px) / 3, 300px) !important; }
+.pn-inbox[data-decide-thread] .question-block [data-question-tiles]:is([data-question-tiles-count="4"], [data-question-tiles-count="5"], [data-question-tiles-count="6"]) { --ib-qpic-max: clamp(90px, (100vh - 520px) / 4, 300px) !important; }
