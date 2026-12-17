@@ -121,8 +121,30 @@ export async function coldCoordinator(page: Page, chat: string, message: string)
     await route.continue();
   });
   const article = page.locator(`[data-message-article="${message}"]`);
+  const logs: string[] = [];
+  const t0 = Date.now();
+  page.on('console', (m) => { if (m.text().startsWith('PROBE')) logs.push(`${Date.now() - t0} ${m.text()}`); });
+  await page.addInitScript((msg) => {
+    const start = performance.now();
+    let last = '';
+    const desc = (el: Element | null) => el ? `${el.tagName}${el.id ? '#' + el.id : ''}${(el as HTMLElement).dataset?.messageArticle ? '[art ' + (el as HTMLElement).dataset.messageArticle + ']' : ''}.${(el.className || '').toString().slice(0, 40)}` : 'null';
+    const sample = () => {
+      const q = (s: string) => document.querySelector(s) ? 1 : 0;
+      const art = document.querySelector(`[data-message-article="${msg}"]`);
+      const pane = document.querySelector('section.ib-pane[data-thread-id]');
+      const state = `hashMsg=${location.hash.includes('msg=') ? 1 : 0} wait=${q('[data-thread-wait]')} opening=${q('[data-co-opening]')} chat=${q('[data-co-chat]')} head=${q('.ib-co-head')} pane=${pane ? 1 : 0} art=${art ? 1 : 0} paneKey=${pane ? (pane as HTMLElement).dataset.threadId : ''} active=${desc(document.activeElement)}`;
+      if (state !== last) { console.log(`PROBE t=${Math.round(performance.now() - start)} ${state}`); last = state; }
+      if (performance.now() - start < 14000) requestAnimationFrame(sample);
+    };
+    requestAnimationFrame(sample);
+    document.addEventListener('focusin', (e) => console.log(`PROBE focusin t=${Math.round(performance.now() - start)} ${desc(e.target as Element)}`), true);
+    const mo = new MutationObserver(() => {});
+    void mo;
+  }, message);
   try {
     await page.goto(target.href);
+    await page.waitForTimeout(13_000);
+    console.log(`PROBE-DUMP\n${logs.join('\n')}`);
     await expect(article).toBeFocused({ timeout: 30_000 });
   } finally {
     release();

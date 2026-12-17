@@ -2266,6 +2266,7 @@ function Inbox() {
 
   /** The thread landed on the message `msg=` named: drop it from the hash, so a reload does not jump again. */
   const landed = () => {
+    console.log(`PROBE landed() msg=${routeRef.current.msg}`);
     searchLanding.current = null;
     decideLanding.current = null;
     if (routeRef.current.msg) writeRoute({ ...routeRef.current, msg: null }, { replace: true });

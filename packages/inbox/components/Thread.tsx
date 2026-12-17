@@ -917,6 +917,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   onLandedRef.current = onLanded;
   useEffect(() => {
     const target = landingRef.current;
+    console.log(`PROBE landing-effect thread=${thread.thread_id} target=${target?.messageId ?? 'none'} landedOn=${landedOn.current} msgs=${thread.messages.length} qOn=${questionsOnly.on}`);
     if (!target) {
       // Landed (msg= dropped): the same result opened again lands again.
       landedOn.current = null;
@@ -933,6 +934,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const land = () => {
       const body = bodyRef.current;
       const article = articleOf(target.messageId);
+      console.log(`PROBE land body=${!!body} article=${!!article} connected=${article?.isConnected}`);
       if (!body || !article) {
         onLandedRef.current?.();
         return;
