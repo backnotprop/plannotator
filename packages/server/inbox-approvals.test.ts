@@ -117,6 +117,13 @@ test("taking approved lines out is named; moving them, or replacing them on thei
   const moved = commit("split the file");
   expect(checkChange(repo, approved, moved, [yes], map).takenBack).toEqual([]);
 
+  // A line that only gained words is not taken back, but is shown: what it gained may hide it.
+  git("reset", "-q", "--hard", approved);
+  write(box, [...old, ...added.map((line) => line.replace("= ", "= wide && "))]);
+  const grown = checkChange(repo, approved, commit("only when wide"), [yes], map);
+  expect(grown.takenBack).toEqual([]);
+  expect(grown.addedTo.map((a) => a.was)).toEqual(added);
+
   git("reset", "-q", "--hard", approved);
   write(box, old);
   write("packages/inbox/other/New.tsx", ["export const nothing = 1;"]);
