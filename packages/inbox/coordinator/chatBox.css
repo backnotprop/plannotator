@@ -65,8 +65,13 @@
 /* What goes with the reply: one short row each over the field, the check in place of its heading (still read out). */
 .ib-chat-context .ib-ranswers { display: flex; flex: 1 1 100%; align-items: flex-start; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .ib-chat-context .ib-ranswers-h { flex: none; height: 26px; margin: 0; font-size: 0; }
-.ib-chat-context .ib-ranswers-l { flex: 1 1 auto; min-width: 0; max-height: 90px; }
+/* Four rows of 26 px stand whole; past them the half row says the list scrolls. */
+.ib-chat-context .ib-ranswers-l { flex: 1 1 auto; min-width: 0; max-height: 117px; }
 .ib-chat-context :is(.ib-ranswer-p, .ib-ranswer-a) { unicode-bidi: plaintext; }
+/* On a phone a row is 44 px, so two and a half. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .ib-chat-context .ib-ranswers-l { max-height: 110px; }
+}
 .ib-rmid.ib-chat-voice { flex: none; margin: 4px 10px 0; }
 .ib-chat-voice:not(:has(.ib-vline)) { display: none; }
 
