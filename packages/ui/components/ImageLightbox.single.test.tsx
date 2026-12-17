@@ -138,6 +138,7 @@ describe.if(hasDom)('ImageLightbox: one picture on a computer, its Close button'
         expect(button.hasAttribute('title')).toBe(false);
         expect(dialog.firstElementChild).toBe(button);
         expect(dialog.querySelector('button, [tabindex="0"]')).toBe(button);
+        expect(dialog.querySelectorAll('button')).toHaveLength(1);
         // The caption is the dialog's own last child, outside the stage and the swipe track, as on main.
         expect(dialog.lastElementChild!.outerHTML).toBe(MAIN_CAPTION);
         expect(dialog.querySelector('[data-lightbox-caption]')).toBeNull();
