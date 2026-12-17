@@ -7,7 +7,8 @@
  *  - the session not told while its poll is held, so the line comes 20 s after the thread opened;
  *  - the time of a turn that was under way counted from when the window opened;
  *  - a line that works on after the turn ended with no word of its end, or while the session waits in its terminal;
- *  - another thread of the same session saying that it works;
+ *  - a session that works in a second open thread showing its own steps in either (an orchestrator's log in one of its
+ *    threads), or asked for them; or no longer saying that it waits on the person in its terminal;
  *  - another computer's, or a page's, word starting it.
  *
  * Starts Inboxes: CI runs it.
@@ -32,8 +33,7 @@ interface Machine {
   folder: string;
   server: InboxServer;
   id: string;
-  /** The thread its session wrote in first, and the one it wrote in last. */
-  older: string;
+  /** The thread its session wrote in. */
   thread: string;
 }
 
@@ -54,6 +54,14 @@ const poll = (m: Machine, busy: boolean, waitMs = 0) =>
 const state = (m: Machine, busy: boolean, more: object = {}) =>
   said(m, INBOX_BRIDGE_EVENT_PATH, { type: "state", busy, idle_since: busy ? null : (idleSince = Date.now()), ...more });
 const steps = (m: Machine, ...events: object[]) => said(m, INBOX_BRIDGE_EVENT_PATH, { type: "steps", events });
+/** A thread its session starts. */
+async function newThread(m: Machine, subject: string): Promise<string> {
+  const client = new Client({ name: "outside-steps-test", version: "1.0.0" });
+  await client.connect(new StreamableHTTPClientTransport(new URL(`${at(m)}/mcp`)));
+  const sent = (await client.callTool({ name: "send_message", arguments: { project_path: m.folder, subject, body: "Starting.", agent_session: `sess-${m.name}`, agent_host: "claude-code" } })) as { structuredContent: Json };
+  await client.close();
+  return sent.structuredContent.thread_id as string;
+}
 const read = (file: string, id = file) => ({ kind: "tool", id, name: "Read", input: { file_path: `/w/${file}` } });
 
 /** A window of `here` with its stream, which shows `thread` of `there`. */
@@ -110,16 +118,10 @@ beforeAll(async () => {
     mkdirSync(folder, { recursive: true });
     const server = await startInboxServer({ dataDir: join(root, name, "data"), binaryPath: null, phones: false, windowGraceMs: 200, tailscale });
     undo.push(() => server.stop());
-    const m: Machine = { name, folder, server, id: "", older: "", thread: "" };
+    const m: Machine = { name, folder, server, id: "", thread: "" };
     m.id = (await getJson(m, "/api/inbox/health")).inbox_id as string;
     await poll(m, false);
-    const client = new Client({ name: "outside-steps-test", version: "1.0.0" });
-    await client.connect(new StreamableHTTPClientTransport(new URL(`${at(m)}/mcp`)));
-    for (const key of ["older", "thread"] as const) {
-      const sent = (await client.callTool({ name: "send_message", arguments: { project_path: folder, subject: key, body: "Starting.", agent_session: `sess-${name}`, agent_host: "claude-code" } })) as { structuredContent: Json };
-      m[key] = sent.structuredContent.thread_id as string;
-    }
-    await client.close();
+    m.thread = await newThread(m, "Harbor berths");
     machines.push(m);
   }
   [studio, laptop] = machines as [Machine, Machine];
@@ -212,45 +214,25 @@ test("while it waits on the person in its terminal the line is told what for", a
   }
 }, 120_000);
 
-test("another thread of the session does not say it works, and a page or an agent cannot ask for it", async () => {
+test("a session that works in a second open thread shows its steps in neither and is not asked for them; its wait on the person still shows", async () => {
+  const second = new Map<Machine, string>();
+  for (const m of [studio, laptop]) second.set(m, await newThread(m, "Fern API docs"));
   for (const [here, there] of all()) {
     const window = openWindow(here, there);
-    await window.show(there.older);
+    await window.show(there.thread, second.get(there)!);
     await state(there, true);
-    await poll(there, true);
-    await steps(there, read("b.ts"));
-    expect(await window.turn(there.older)).toBeNull();
+    await waitFor("not asked", async () => !(INBOX_STEPS_WANTED_FIELD in (await poll(there, true))));
+    await steps(there, { kind: "turn_start" }, read("d.ts"));
+    const works = async (thread: string) => ((turn) => !!turn && turn.ended_at === undefined)(await window.turn(thread));
+    expect([await works(there.thread), await works(second.get(there)!)]).toEqual([false, false]);
+
+    await state(there, true, { blocked: { kind: "permission" } });
+    const waiting = await waitFor("its wait", async () => ((turn) => turn?.waiting === "permission" && turn)(await window.turn(there.thread)));
+    expect(waiting.steps).toEqual([]);
+    await state(there, true);
+    await waitFor("no line once it no longer waits", async () => (await window.turn(there.thread))?.ended_at !== undefined);
     await state(there, false);
     window.close();
   }
   expect((await fetch(`${at(studio)}/api/inbox/launch/steps-watch?launches=${studio.thread}&at=${Date.now()}`)).status).toBe(404);
-}, 120_000);
-
-test("a reply in the session's older thread has the line there for that turn; one typed in its terminal has it where it wrote last", async () => {
-  for (const [here, there] of all()) {
-    const window = openWindow(here, there);
-    await window.show(there.older, there.thread);
-    await waitFor("asked", async () => (await poll(there, false))[INBOX_STEPS_WANTED_FIELD] === true);
-    const works = async (thread: string) => ((turn) => !!turn && turn.ended_at === undefined)(await window.turn(thread));
-    const turn = async (thread: string, other: string, id: string) => {
-      await Bun.sleep(5);
-      await steps(there, { kind: "turn_start" }, read("c.ts", id));
-      expect([await works(thread), await works(other)]).toEqual([true, false]);
-      await state(there, true);
-      expect([await works(thread), await works(other)]).toEqual([true, false]);
-      await steps(there, { kind: "turn_end" });
-      await state(there, false);
-    };
-
-    const path = here === there ? "" : `m/${there.id}/`;
-    const sent = await post(here, `/api/inbox/${path}messages/${there.older}/reply`, { words: "Go on with this one.", seen_through_seq: 1_000_000, serverSession: here.server.serverSession, idempotency_key: `go-${here.name}-${there.name}` }, { Origin: at(here), "Sec-Fetch-Site": "same-origin" });
-    expect(sent.status).toBeLessThan(300);
-    let item = "";
-    await waitFor("the reply on the session's poll", async () => !!(item = ((await poll(there, false)).commands as Json[])[0]?.id ?? ""));
-    await Bun.sleep(5);
-    await said(there, INBOX_BRIDGE_EVENT_PATH, { type: "delivered", id: item });
-    await turn(there.older, there.thread, `${here.name}-1`);
-    await turn(there.thread, there.older, `${here.name}-2`);
-    window.close();
-  }
 }, 120_000);

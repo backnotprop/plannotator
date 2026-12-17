@@ -4205,6 +4205,11 @@ ${result.text}`);
       return Object.keys(facts).length > 0 ? facts : null;
     },
 
+    /** The thread of that launch (`claudeLaunchOf`), or null. */
+    claudeLaunchThread(session: string): string | null {
+      for (const root of roots()) if (!root.launch!.deleted_at && root.launch!.agent === "claude-code" && inboxLaunchedSession(root) === session) return root.thread_id;
+      return null;
+    },
     claudeLaunchOf(session: string): string | null {
       for (const root of roots()) {
         const launch = root.launch!;

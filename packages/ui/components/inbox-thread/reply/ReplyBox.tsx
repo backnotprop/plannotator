@@ -113,6 +113,14 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
       </button>
     </Tip>
   );
+  // The answers and action items this reply carries. A chat draws them over its field, so they never share its room.
+  const carried =
+    (draftAnswers.length > 0 && Answers) || (draftActions.length > 0 && Actions) ? (
+      <>
+        {draftAnswers.length > 0 && Answers && <Answers answers={draftAnswers} onJump={onJump} compact={chat && phone} />}
+        {draftActions.length > 0 && Actions && <Actions actions={draftActions} onJump={onJump} compact={chat && phone} />}
+      </>
+    ) : null;
   // The field, the scroller and the controls stay mounted as the message grows.
   const editor = (
     <div className="ib-rscroll" data-reply-scroll="" ref={scrollRef}>
@@ -154,8 +162,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
           />
         </div>
       )}
-      {draftAnswers.length > 0 && Answers && <Answers answers={draftAnswers} onJump={onJump} />}
-      {draftActions.length > 0 && Actions && <Actions actions={draftActions} onJump={onJump} />}
+      {!chat && carried}
     </div>
   );
   const send = routeChoiceOpen ? null : (
@@ -230,10 +237,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         {chat ? (
           <ChatRow
             phone={phone}
-            text={sendingWords ? null : replyText}
             action={routeChoiceOpen ? null : variant.action}
-            placeholder={placeholder}
-            extra={(!sending && files.length > 0) || draftAnswers.length > 0 || draftActions.length > 0}
             tools={variant.tools}
             editor={editor}
             clip={clip}
@@ -243,6 +247,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
             pill={recipientPill}
             summary={replySummaryShown ? summary : null}
             hint={skills?.noneHint ? w.noSkills : null}
+            carried={carried}
           />
         ) : (
           <ReplyRow

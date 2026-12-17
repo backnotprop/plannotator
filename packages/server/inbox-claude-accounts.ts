@@ -1,5 +1,5 @@
 /**
- * Add and Remove for the folder-per-account Accounts page (`experimental.accounts`, docs/agent-guides/inbox-accounts.md).
+ * Add and Remove for the folder-per-account Accounts page (docs/agent-guides/inbox-accounts.md).
  *
  * Add starts Claude Code's own sign-in, `claude auth login --claudeai`, in a brand-new folder under
  * `<data dir>/accounts/claude/`, never one that holds a login (a second sign-in there would revoke the first). Claude
@@ -59,7 +59,7 @@ export function handsBackHere(link: string): boolean {
 }
 
 export interface ClaudeAccountsOptions {
-  /** Clear leftovers as the Inbox starts (default). Not while `experimental.accounts` is off: each Add clears them too. */
+  /** Clear leftovers as the Inbox starts (default); each Add clears them too. */
   sweepAtStart?: boolean;
   environment: AgentEnvironment;
   dataDir: string;
