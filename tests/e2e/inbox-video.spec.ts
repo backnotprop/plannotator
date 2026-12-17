@@ -10,7 +10,7 @@
  * pane's native `<video>` from the `video` route by HTTP Range (a 206 is
  * seen); typing pauses it and pins the moment; Comment keeps the paused
  * frame (a real JPEG in the Inbox's markups) and lists the comment with its
- * time; a dot on the rail and the panel's time pill seek back to it; Send
+ * time; C and a drag draw a line on the frame, shown again at its moment; a dot on the rail and the panel's time pill seek back to it; Send
  * carries "At 0:02 (…)" and the frame's path, read back by read_thread;
  * and the pane on a phone (the comments under the rail, the row in full screen's composer).
  *
@@ -224,29 +224,36 @@ test('a dot on the rail and the panel time pill seek back to the comment', async
   await shot('5-seeked-to-the-comment');
 });
 
-test('Mark up draws on the paused frame; the marked-up copy rides the comment, listed by time', async () => {
+test('C starts comment mode; a drag draws on the frame; the mark shows at its moment and rides the comment', async () => {
   const page = world.page;
   const pane = page.locator(`[data-attachment-pane="${world.filmId}"]`);
   await seekTo(page, 3.4);
-  await pane.locator('[data-video-composer] [data-markup-open]').click();
-  const stage = page.locator('[data-pn-image-annotator-stage] canvas').first();
-  await expect(stage).toBeVisible();
-  const box = (await stage.boundingBox())!;
-  await page.locator('[data-pn-image-annotator-toolbar] button[title="Circle (3)"]').click();
-  await page.mouse.move(box.x + box.width * 0.35, box.y + box.height * 0.4);
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+  await page.keyboard.press('c');
+  const surface = pane.locator('[data-video-mark-surface]');
+  await expect(surface).toBeVisible();
+  // The key was the film's: no New message opened.
+  await expect(page.getByRole('dialog')).toHaveCount(0);
+  const box = (await pane.locator('video[data-video-player]').boundingBox())!;
+  await page.mouse.move(box.x + box.width * 0.3, box.y + box.height * 0.3);
   await page.mouse.down();
-  await page.mouse.move(box.x + box.width * 0.65, box.y + box.height * 0.6, { steps: 8 });
+  await page.mouse.move(box.x + box.width * 0.5, box.y + box.height * 0.6, { steps: 8 });
+  await page.mouse.move(box.x + box.width * 0.7, box.y + box.height * 0.3, { steps: 8 });
   await page.mouse.up();
-  await shot('6-mark-up-the-frame');
-  // Enter adds the marked-up frame to the reply at once, at the pinned moment; the words after it are its note.
-  await page.keyboard.press('Enter');
-  await expect(pane.locator('[data-video-composer] [data-markup-kept] img')).toBeVisible();
+  await expect(pane.locator('[data-video-mark-draft] [data-video-mark-line]')).toBeAttached();
   await expect(pane.locator('[data-video-composer] [data-video-time]')).toHaveText('0:03');
-  await expect(pane.locator('.ib-apanel [data-video-card-time]')).toHaveText(['0:02', '0:03']);
-  await pane.getByRole('textbox', { name: 'A note with your drawing at 0:03' }).fill('The counter jumps here; hold the colour change.');
+  await shot('6-drawn-on-the-frame');
+  await pane.getByRole('textbox', { name: 'Comment on launch-cut-v3.webm at 0:03' }).fill('The counter jumps here; hold the colour change.');
   await pane.locator('[data-video-comment-save]').click();
+  await expect(surface).toHaveCount(0);
   await expect(pane.locator('.ib-apanel [data-video-card-time]')).toHaveText(['0:02', '0:03']);
   await expect(pane.locator('[data-video-dot]')).toHaveCount(2);
+  // Away from its moment the mark is hidden; a press on its dot brings the film there and shows it.
+  const mark = pane.locator('[data-video-mark]');
+  await seekTo(page, 0.3);
+  await expect(mark).not.toHaveAttribute('data-on', '');
+  await pane.locator('[data-video-dot]').nth(1).click();
+  await expect(mark).toHaveAttribute('data-on', '');
   await shot('7-two-comments-by-time');
 });
 
@@ -265,11 +272,11 @@ test('Send carries the moment and the frame; the agent reads both', async () => 
   // The agent can Read the frame: a real JPEG in the Inbox's markups.
   expect(frame![1]!.startsWith(join(world.dataDir, 'inbox', 'markups'))).toBe(true);
   expect([...readFileSync(frame![1]!).subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
-  // The second comment, after the first by time, with the marked-up copy (a PNG).
-  expect(body).toMatch(/### 2\. Feedback on: "launch-cut-v3\.webm at 0:03"\nAt 0:03 \(3\.4 s\)\n> The counter jumps here/);
+  // The second comment, after the first by time: where the line is, and the frame with it drawn on.
+  expect(body).toMatch(/### 2\. Feedback on: "launch-cut-v3\.webm at 0:03"\nAt 0:03 \(3\.4 s\), a line drawn 30% to 70% from the left, 30% to 60% from the top\n> The counter jumps here/);
   const marked = /- \[launch-cut-v3 at 0:03, marked up\] `([^`]+)`/.exec(body);
   expect(marked).not.toBeNull();
-  expect(readFileSync(marked![1]!).subarray(1, 4).toString()).toBe('PNG');
+  expect([...readFileSync(marked![1]!).subarray(0, 3)]).toEqual([0xff, 0xd8, 0xff]);
   expect(world.errors).toEqual([]);
 });
 
