@@ -44,6 +44,7 @@ function inbox() {
   mkdirSync(join(home, '.claude'), { recursive: true });
   writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ enabledPlugins: { 'plannotator@plannotator': true } }));
   const fake: FakeClaude = installFakeClaude({ bin, state: join(root, 'fake-claude') });
+  fake.configure({ body: 'On it. The worker keeps a per-event try count; the fifth failure parks the event and I will ping Bob Tully with the queue link.' });
   markTourDecided(dataDir);
   writeFileSync(
     join(dataDir, 'config.json'),
@@ -255,10 +256,8 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   const sent = (await on.later()).find((r) => r.id === record.id)!.sent as { thread_id: string; message_id: string };
   await expect(page.locator(`section.ib-pane[data-thread-id="${sent.thread_id}"]`)).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => on.fake.starts().length, { timeout: 30_000 }).toBe(1);
-  // The agent's first answer, from the session it started.
-  const session = on.fake.agents()[0]!.sessionId;
-  await on.mcp({ project_path: on.folders.harbor, agent_session: session, reply_to: sent.message_id, body: 'On it. The worker keeps a per-event try count; the fifth failure parks the event and I will ping Bob Tully with the queue link.' });
-  await expect(page.locator(`section.ib-pane[data-thread-id="${sent.thread_id}"]`)).toContainText('per-event try count');
+  // Its first answer is the stand-in Claude Code's own turn (its words set at the start).
+  await expect(page.locator(`section.ib-pane[data-thread-id="${sent.thread_id}"]`)).toContainText('per-event try count', { timeout: 30_000 });
   await page.waitForTimeout(1_500);
   await shot(page, 'N-6-sent-agent-answered');
   await expect(laterRow(page)).toHaveCount(0);
@@ -356,8 +355,8 @@ test('film: write a task, schedule it, the row, open it; then it sends and the a
   await page.waitForTimeout(1_200);
   await frame(3);
   await expect.poll(() => on.fake.agents().length, { timeout: 30_000 }).toBeGreaterThan(0);
-  await on.mcp({ project_path: on.folders.harbor, agent_session: on.fake.agents()[0]!.sessionId, reply_to: sent.message_id, body: 'On it. The worker keeps a per-event try count; the fifth failure parks the event and I will ping Bob Tully with the queue link.' });
-  await expect(page.locator(`section.ib-pane[data-thread-id="${sent.thread_id}"]`)).toContainText('per-event try count');
+  // Its first answer is the stand-in Claude Code's own turn (its words set at the start).
+  await expect(page.locator(`section.ib-pane[data-thread-id="${sent.thread_id}"]`)).toContainText('per-event try count', { timeout: 30_000 });
   await page.waitForTimeout(1_500);
   await frame(4);
   await page.waitForTimeout(1_500);
