@@ -59,6 +59,11 @@ export const INBOX_ASK_DETAILS_FILE = "coordinator-ask-details.json";
 export interface InboxCoordinatorStore {
   /** Every coordinator, ended ones too, oldest first. */
   list(): InboxCoordinator[];
+  /**
+   * What `list` answers, the same copies until the next change: for a reader that never changes what it reads and
+   * reads it often (the watch, the linked computers' readings), so every second's read does not copy every record.
+   */
+  listShared(): readonly InboxCoordinator[];
   /** A switch checks the chats after every record. It needs none of their worker history. */
   switchChats(): (Pick<InboxCoordinator, "id" | "thread_id" | "created_at" | "ended_at"> & { switchedId?: string })[];
   /** Chat and unreleased worker ids, including done threads shown in history. */
@@ -481,6 +486,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
     const all = loadDetails();
     const was = all.get(id)?.get(key);
     if ((was?.text ?? null) === text) return false;
+    shared = null;
     const mine = all.get(id) ?? new Map<string, InboxCoordinatorAskDetails>();
     // A window keeps the text it read by this time: a change always moves it, a clock set back included.
     if (text) mine.set(key, { text, at: new Date(Math.max(now.getTime(), was ? Date.parse(was.at) + 1 || 0 : 0)).toISOString(), ...(from.length ? { from } : {}) });
@@ -492,14 +498,18 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
   };
 
   let agentThreads: Set<string> | undefined;
+  /** `listShared`'s copies, dropped by every change (a save, a telling, an ask's details). */
+  let shared: InboxCoordinator[] | null = null;
   let panelThreads: ReturnType<InboxCoordinatorStore["panelThreads"]> | undefined;
   const save = () => {
+    shared = null;
     agentThreads = undefined;
     panelThreads = undefined;
     writeFile(file, { v: 1, coordinators: load() });
     tell();
   };
   const tell = () => {
+    shared = null;
     for (const listener of listeners) {
       try {
         listener();
@@ -555,6 +565,7 @@ export function createInboxCoordinators(dataDir: string): InboxCoordinatorStore 
 
   return {
     list: () => load().map(copy),
+    listShared: () => (shared ??= load().map(copy)),
     switchChats: () => load().map(({ id, thread_id, created_at, ended_at, switched }) => ({ id, thread_id, created_at, ended_at, switchedId: switched?.message_id })),
     agentThreads() {
       return agentThreads ??= new Set(load().flatMap(c => c.ended_at ? [] : [c.thread_id, ...c.managed.filter(m => !m.released_at).map(m => m.thread_id)]));
