@@ -6,7 +6,7 @@ import { useReview } from './useReview';
 import { ReviewPart } from './coordinatorLazy';
 import { isEditableTarget } from '../shortcuts/guards';
 import { AgentFile, FileTools } from './fileTools';
-import { cloneElement, createContext, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { cloneElement, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 import type { InboxThread } from '@plannotator/core/inbox-types';
 import type { InboxCoordinatorOpened } from '../../shared/inbox/coordinator-types';
 import { backTo } from '../history';
@@ -26,16 +26,6 @@ import { draftAnswerWords } from '../components/ReplyAnswers';
 import { WorkerLinks } from './workerLinks';
 import { StatusOnTop } from './statusOnTop';
 import { fileNameIn, tabsByCoordinator, type ChatFile, type CoordinatorFile } from './coordinatorFiles';
-
-/** The heading opens the recap drawn with the notice's existing worker data. */
-export const RecapContext = createContext<{ open: boolean; setOpen: (open: boolean) => void } | null>(null);
-
-export function CoordinatorRecap({ children, owner }: { children: ReactNode; owner?: string }) {
-  const [shown, setShown] = useState<string | null>(null);
-  if (shown && shown !== owner) setShown(null);
-  const value = owner ? { open: shown === owner, setOpen: (open: boolean) => setShown(open ? owner : null) } : null;
-  return <RecapContext.Provider value={value}>{children}</RecapContext.Provider>;
-}
 
 interface ScreenProps {
   thread: InboxThread;
@@ -223,19 +213,17 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     setWideTabs(false);
   }
   // Keep the transcript at the same React position, without the header, notice
-  // (including its native Recap dialog), worker projections or dock off the page.
+  // worker projections or dock off the page.
   if (!coordinator || away) return (
     <PassedUpAnswersProvider value={answers}>
     <AgentFile.Provider value={null}>
     <StatusOnTop.Provider value={null}>
-      <CoordinatorRecap>
         <PaneScopeContext.Provider value={scope}>
           <WorkerLinks.Provider value={null}><FileTools.Provider value={undefined}><ChatSources.Provider value={null}><ReviewCaptions.Provider value={null}>
             {away ? cloneElement(pane, { coordinatorChat: true, tagSeam }) : pane}
           </ReviewCaptions.Provider></ChatSources.Provider></FileTools.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
-      </CoordinatorRecap>
       {null}
     </StatusOnTop.Provider>
     </AgentFile.Provider>
@@ -335,7 +323,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
     <PassedUpAnswersProvider value={answers}>
     <AgentFile.Provider value={agentFile}>
     <StatusOnTop.Provider value={onTop}>
-      <CoordinatorRecap owner={coordinator.id}>
         {/* The file lives in the dock but keeps its owning thread’s keys, even when the chat is covered. */}
         <PaneScopeContext.Provider value={workerFocus || (covered && !fileNow && !refNow) ? { ...scope, active: false } : scope}>
           <WorkerLinks.Provider value={openWorker}>
@@ -362,7 +349,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
             </FileTools.Provider>
           </WorkerLinks.Provider>
         </PaneScopeContext.Provider>
-      </CoordinatorRecap>
       {review.enabled && host && <CoordinatorBoundary retry={ReviewPart.retry}>
         <ReviewPart.Part key={coordinator.id} coordinator={coordinator} thread={thread} review={review} host={host}
           open={next => {

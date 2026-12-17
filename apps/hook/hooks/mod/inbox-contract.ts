@@ -754,16 +754,32 @@ export const INBOX_DETAILS_RULE =
 export const INBOX_SCENARIO_TABLE_RULE =
   'When the best choice depends on the situation, add a table after `Why:`: a row per situation the person would recognise (not per cost), a column per choice headed with its label word for word, each cell `<verdict> — <detail>`. Leave out a row where every choice does the same; skip the table when one choice wins in every case.'
 
+/**
+ * A question about a screen shows it (the person, 2026-12-16: "I can't answer a question without the context"): first on
+ * every copy of send_message's body, before its first example. QUESTION_AUTHORING_GUIDE (core, which cannot import this
+ * file) holds the same words; tests/inbox-guidance-parity.test.ts keeps the two equal.
+ */
+export const INBOX_SCREEN_RULE =
+  "Asking about a screen? Put its pictures inside `:::question`: each look to pick is a picture choice, `- [ ] A · Label — ![Label](path) what changes`, with today's screen at most once, as its own choice when keeping it is an option, else as `Shows: ![Today](path)`. Only one small change asked yes or no uses `Where:` in words with `Before: ![Old](path)` and `After: ![New](path)` per changed place, never above several choices."
+
+/**
+ * The same rule in one line, for the session reminder and the note in an agent's instructions file.
+ */
+export const INBOX_SCREEN_REMINDER_RULE =
+  'About a screen? Put its pictures in the block: one per choice and Today at most once; Where/Before/After only for one small yes-or-no change.'
+
 export const INBOX_PICTURES_RULE =
   'Pictures go in the body where you write about them, `![alt](/abs/path.png)`, never only in `attachments`; do not also attach one the body shows. Sound and video files written the same way play in place. When the person picks between looks (designs, variants, today\'s screen against a redesign), write about the options inside the question, not above it: each option is a picture choice, `- [ ] A · Label — ![alt](path) what it means`, its own picture inside it and what you would say about it as its description; a choice with nothing to show (both, none yet) stays plain text. Above the question, one or two sentences at most; the label comes back. A mock that ends on a screen the product already has shows a real screenshot of that screen.'
 
 /**
  * A question that proposes a change (approval "before-after", the Versions card; words approved by the owner,
- * 2026-11-18): `Where:`, `Before:` and `After:`, per place and per choice. On every copy of send_message's body,
+ * 2026-11-18): `Where:`, `Before:` and `After:`, per place and per choice. Narrowed 2026-12-16 (the coordinator, for
+ * the person, who called a Where/Before/After stack above three text choices "extremely confusing"): one change asked
+ * yes or no, or a version of words, code or a setting per choice; looks are picture choices (INBOX_SCREEN_RULE). On every copy of send_message's body,
  * after the pictures rule.
  */
 export const INBOX_CHANGE_RULE =
-  'A question that proposes a change (a screen, words their users read, code, a setting) shows it: `Where: <what it is and where the person sees it>`, then `Before:` and `After:`, each the whole sentence, paragraph or screenshot it sits in (the card marks the change; `Before: none` when nothing is there). Several places: repeat the three lines per place. A choice that is its own version or change gets its own `After:` (and `Before:`) under it. A new feature or a prototype skips these (send pictures), and so does a choice the person never sees, such as a library. More forms (several places, pictures, a version per choice): `plannotator inbox --help before-after`.'
+  'A question that proposes one change, asked yes or no (words their users read, code, a setting, a small change on a screen), shows it: `Where: <what it is and where the person sees it>`, then `Before:` and `After:`, each the whole sentence, paragraph or screenshot it sits in (the card marks the change; `Before: none` when nothing is there). Several places: repeat the three lines per place. A choice that is its own version of words, code or a setting gets its own `After:` (and `Before:`) under it; looks to pick between are picture choices instead, never a `Before:`/`After:` stack above the choices. A new feature or a prototype skips these (send pictures), and so does a choice the person never sees, such as a library. More forms (several places, pictures, a version per choice): `plannotator inbox --help before-after`.'
 
 /**
  * When an agent sends a plan (a `:::plan` block, the Inbox's plan card; words approved by the owner, 2026-12-10):
@@ -940,6 +956,8 @@ export function inboxWritingStyleOfConfigText(text: string | null | undefined): 
 export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Record<string, string>>>> = {
   send_message: {
     body: [
+      INBOX_SCREEN_RULE,
+      '',
       'The message, markdown. Ask what only the person can decide as a question block, which renders as an answerable card:',
       '',
       ':::question',
@@ -980,7 +998,7 @@ export const INBOX_AGENT_FIELD_DESCRIPTIONS: Readonly<Record<string, Readonly<Re
     ].join('\n'),
     reply_to: `A message id: post this as a reply in that message's thread. ${INBOX_REPLY_TO_CHECK}`,
     thread: `A short thread name, one line: the same name in this project is the same open thread, across sessions. With no thread and no reply_to, the message starts a new thread; to add to a thread, reply_to its latest message or use the same thread name. Ignored with reply_to, except when you are asked to name a thread the person started: then it names that thread, once. ${INBOX_THREAD_NEW_ISSUE_RULE}`,
-    supersedes: `Your own questions in this thread that are still open (read_thread state open or picked) and no longer apply: a newer message replaces them. "<message id>/<key>" for one, "<message id>" for all of that message's, as a list of strings, e.g. ["msg_…/q-…"]; send with reply_to into their thread. With one question in this message it replaces them, otherwise they read "No longer applies". ${INBOX_MOVED_TO_RULE}`,
+    supersedes: `Your own questions in this thread that are still open (read_thread state open or picked) and no longer apply: a newer message replaces them. "<message id>/<key>" for one, "<message id>" for all of that message's, as a list of strings, e.g. ["msg_…/q-…"]; send with reply_to into their thread. With one question in this message it replaces them, otherwise they read "No longer applies". One the person has picked on is not replaced by a plain id, so their pick is never lost: the send is refused, so reply instead, or, only when your work changed the question, use the \`<message id>/<key>@<n>\` the refusal gives. ${INBOX_MOVED_TO_RULE}`,
     done: 'Your own open action items (`:::action`) in this thread that you saw done yourself, e.g. the deploy you watch is Ready: "<message id>/<key>" (key a-…); send with reply_to into their thread. The card says you saw it done; nothing is sent to the person.',
     attachments: `Files to show the person beside the message, absolute or relative to project_path: a plan, an HTML mock, code, a video, any file. ${INBOX_ATTACHMENTS_PICTURES_LINE} Link one from the body (\`[the mock](mock.html)\`) to open it beside the thread; ${INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE} Their comments on the files come back in the reply. Folders and .env files are refused.`,
   },
@@ -1012,14 +1030,14 @@ export const INBOX_AGENT_FIELDS_PER_ACTION: readonly string[] = ['name', 'subjec
  * the send, before anything about the chat, so it reads as about the Inbox.
  */
 export const INBOX_REMINDER_TEXT =
-  `Plannotator Inbox is on: when you finish long work, or need a decision that is truly the person's, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision that is truly the person's, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_SCREEN_REMINDER_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply comes back here. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The same line for a host without the wake (OpenCode 1): the reply does not
  * come back by itself there, so it says to read the thread.
  */
 export const INBOX_REMINDER_TEXT_NO_WAKE =
-  `Plannotator Inbox is on: when you finish long work, or need a decision that is truly the person's, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
+  `Plannotator Inbox is on: when you finish long work, or need a decision that is truly the person's, send it with plannotator_inbox send_message (each decision as a \`:::question\` block) and keep going. ${INBOX_DECIDE_RULE} ${INBOX_FOLLOW_THROUGH_RULE} ${INBOX_SCREEN_REMINDER_RULE} ${INBOX_THREAD_RULE} ${INBOX_PREFERENCES_RULE} Their reply does not come back here by itself: do what the send result says. A decision in the Inbox stays there: when the person writes here, say what waits and link its thread, but never also ask it in the chat with a blocking question tool (AskUserQuestion or similar). Run \`plannotator inbox --help\` for how it works.`
 
 /**
  * The reminder naming the tool as the host registered it. Claude Code defers
@@ -1133,13 +1151,59 @@ export function inboxWakeWordsUnframed(words: string): string {
 
 export const INBOX_RULES_MARGIN = 100
 
+/**
+ * A rule that starts so is for coordinators only: the words are its stored kind, so it is kept and shown as the person
+ * has it. Every list of rules a session starts with leaves it out (inboxReminderRulesText): nothing there knows whether
+ * the session coordinates. Only the Inbox, by its own record, hands it to a session that does (server inbox-rules-told.ts).
+ */
+export const INBOX_COORDINATOR_RULE_PREFIX = 'Only for coordinators:'
+
+const COORDINATOR_RULE = /^(\s*(?:[>"'“”„‘’«»`]\s*|(?:[-*+]|\d+[.)])\s+)*)[*_]{0,3}["'“”„‘’«»`]?only\s+for\s+coordinators?["'“”„‘’«»`*_]{0,4}\s*:[*_]{0,3}\s*/i
+
+/** Whether a rule is for coordinators only: it starts so, in any case or spacing, after a list, quote or quotation mark or not. One that only names coordinators is for everyone. */
+export function inboxRuleForCoordinators(rule: string): boolean {
+  return COORDINATOR_RULE.test(rule)
+}
+
+/** A one-line rule saved for `kind`: started so, or no more. */
+export function inboxRuleAsKind(rule: string, kind: 'everyone' | 'coordinators'): string {
+  if (kind === 'everyone') return rule.replace(COORDINATOR_RULE, '$1')
+  return rule === '' || inboxRuleForCoordinators(rule) ? rule : `${INBOX_COORDINATOR_RULE_PREFIX} ${rule}`
+}
+
+/**
+ * The rules of one kind in a list: a rule is a line at the margin with the indented lines under it, and goes with the
+ * blank lines after it. The other kind's are left out; what stays is as written. Null when none is left.
+ */
+export function inboxRulesOfKind(rules: string | null, kind: 'everyone' | 'coordinators'): string | null {
+  if (rules === null) return null
+  let taken = kind === 'everyone'
+  const kept = rules.split('\n').filter((line) => {
+    if (/^\S/.test(line) || inboxRuleForCoordinators(line)) taken = inboxRuleForCoordinators(line) === (kind === 'coordinators')
+    return taken
+  })
+  const text = kept.join('\n').trim()
+  return text === '' ? null : text
+}
+
+/** The rules every session of `host` has: its own list's, else the shared ones, without those only for coordinators. */
 export function inboxReminderRulesText(config: unknown, host: string): string | null {
+  const { own, shared } = inboxRulesSet(config, host)
+  return inboxRulesOfKind(own, 'everyone') ?? inboxRulesOfKind(shared, 'everyone')
+}
+
+/** The rules only for coordinators, in the list a session of `host` reads. Never for a session that does not coordinate. */
+export function inboxCoordinatorRulesText(config: unknown, host: string): string | null {
+  const { own, shared } = inboxRulesSet(config, host)
+  return inboxRulesOfKind(own ?? shared, 'coordinators')
+}
+
+function inboxRulesSet(config: unknown, host: string): { own: string | null; shared: string | null } {
   const record = (value: unknown): Record<string, unknown> | null =>
     value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : null
   const usable = (value: unknown): string | null => (typeof value === 'string' && value.trim() !== '' ? value.trim() : null)
   const inbox = record(record(record(config)?.prompts)?.inbox)
-  if (!inbox) return null
-  return usable(record(record(inbox.runtimes)?.[host])?.rules) ?? usable(inbox.rules)
+  return { own: usable(record(record(inbox?.runtimes)?.[host])?.rules), shared: usable(inbox?.rules) }
 }
 
 export function inboxRulesRoom(reminder: string): number {
@@ -1841,9 +1905,11 @@ export interface InboxReplyCommand {
    * On a reply that hands the thread to this session ("Hand off instead"):
    * the former owner's agent, named from its host. The wake takes
    * INBOX_HANDOFF_INSTRUCTION and `inboxHandoffLine`. An older connection
-   * words it as a reply to it, which is true. Absent otherwise.
+   * words it as a reply to it, which is true. Absent otherwise. `no_note`: the
+   * person wrote nothing (decided by the Inbox on what they sent, before its own
+   * lines join the body): INBOX_HANDOFF_NO_NOTE_INSTRUCTION instead.
    */
-  handoff?: { from: string }
+  handoff?: { from: string; no_note?: true }
   /**
    * The former owner's notice on a hand-off: the new owner's agent, named
    * from its host. The body is `inboxHandedAwayLine` (so an older connection
@@ -2012,6 +2078,10 @@ export function inboxAddedLine(owner: string, id: string): string {
  */
 export const INBOX_HANDOFF_INSTRUCTION =
   "The person handed you this Plannotator Inbox thread: it is yours now, and their later replies in it come to you. Their reply follows as they wrote it."
+
+/** INBOX_HANDOFF_INSTRUCTION when the hand-off carries none of the person's words (picked from the "to" list, nothing typed). */
+export const INBOX_HANDOFF_NO_NOTE_INSTRUCTION =
+  "The person handed you this Plannotator Inbox thread: it is yours now, and their later replies in it come to you. They handed it over without a note, so read the thread and carry on from where it stands."
 
 /** The line under INBOX_HANDOFF_INSTRUCTION: who had it, read it first, answer in it. */
 export function inboxHandoffLine(from: string, id: string): string {
@@ -2333,6 +2403,11 @@ export const INBOX_EFFORT_POLL_FIELD = 'effort'
 export const INBOX_EFFORT_LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'] as const
 
 export const INBOX_CONTEXT_POLL_FIELD = 'context'
+/**
+ * When the session's context last started fresh (its process started, a compaction installed, a resume): an ISO time
+ * that changes only then. A coordinator is given its rules again once it changes (inbox-rules-told.ts).
+ */
+export const INBOX_CONTEXT_SINCE_POLL_FIELD = 'context_since'
 /** How full the session's plan is, as Claude Code's status line has it: `[{ window, used_percent, resets_at }]`. An older Inbox ignores it. */
 export const INBOX_PLAN_LIMITS_POLL_FIELD = 'plan_limits'
 
@@ -2965,7 +3040,7 @@ export function inboxWakeText(
     tagged?: { owner?: unknown } | null
     also_tagged?: unknown
     added?: unknown
-    handoff?: { from?: unknown } | null
+    handoff?: { from?: unknown; no_note?: unknown } | null
     handed_away?: { to?: unknown } | null
     reask?: boolean
     reask_items?: unknown
@@ -3026,6 +3101,11 @@ export function inboxWakeText(
   // Handed this thread: it is this session's now; read it first.
   if (command.handoff && typeof command.handoff === 'object') {
     const from = wakeName(command.handoff.from) || 'another agent'
+    // None of the person's words: the no-note sentence, then the Inbox's own lines (still open, side thread, where
+    // they sent it from), which are never a note.
+    if (command.handoff.no_note === true) {
+      return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_NO_NOTE_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}${body.trim() ? `\n\n${body.trim()}` : ''}${closing}`
+    }
     return `Plannotator Inbox: ${subject} (${command.id})\n${INBOX_HANDOFF_INSTRUCTION}\n${inboxHandoffLine(from, command.id)}${facts}\n\n${body}${closing}`
   }
   // Tagged into a thread another session owns: what it is, then read the thread first.

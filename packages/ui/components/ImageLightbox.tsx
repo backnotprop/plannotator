@@ -176,7 +176,9 @@ export const ImageLightbox: React.FC<{
    * image is `src`. Additive: absent, the first image that is `src` opens.
    */
   at?: number;
-}> = ({ src, alt, onClose, images, regions, swipe, at }) => {
+  /** The place in the set ("1 of 2") stands only under the image, with its name. Additive: absent, in the header too. */
+  countUnder?: boolean;
+}> = ({ src, alt, onClose, images, regions, swipe, at, countUnder }) => {
   const overlayRef = useRef<HTMLDivElement>(null);
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
@@ -210,7 +212,7 @@ export const ImageLightbox: React.FC<{
   // --- Region comments (#2100) -------------------------------------------
   const phone = useIsMobile();
   const regionsOn = !!regions && !!current.writtenSrc && !!current.blockId;
-  const framed = stepping || regionsOn;
+  const framed = stepping || regionsOn || !!current.stage;
   const canDraw = regionsOn && regions!.canCreate;
   const [tool, setTool] = useState<'move' | 'region'>('move');
   const [draft, setDraft] = useState<NaturalBox | null>(null);
@@ -533,6 +535,18 @@ export const ImageLightbox: React.FC<{
       // the drawer's cards take Enter / Space. Escape climbs the ladder below.
       const inOwnUi = target?.closest('[data-region-strip], [data-region-drawer]');
       if (inOwnUi && (isTextField(target) || (e.key !== 'Escape' && !(e.key === 'Enter' && (e.metaKey || e.ctrlKey))))) return;
+      // An image's own menu, and the slider over two compared pictures, take their keys.
+      const menu = overlayRef.current?.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]');
+      if (menu && e.key !== 'Escape') return;
+      if (menu) {
+        // Escape closes the menu, wherever focus is, and nothing else.
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        menu.click();
+        menu.focus({ preventScroll: true });
+        return;
+      }
+      if (target?.closest('[role="slider"], input[type="range"]') && /^(Arrow|Page|Home$|End$)/.test(e.key)) return;
       e.stopImmediatePropagation();
       if (e.key === 'Escape' || (e.key === 'Enter' && (e.metaKey || e.ctrlKey))) {
         e.preventDefault();
@@ -701,6 +715,8 @@ export const ImageLightbox: React.FC<{
   const first = index === 0;
   const last = index === total - 1;
   const circle = CIRCLE;
+  /** A pair on a phone takes the arrows' room: the pill under it steps too. */
+  const wide = phone && !!current.stage;
   const drawing = canDraw && tool === 'region';
   const pendingNumber = here.length + 1;
   const strip = regionsOn ? (
@@ -808,9 +824,9 @@ export const ImageLightbox: React.FC<{
       // the drawer) still never reach the page behind.
       onKeyDown={(e) => e.stopPropagation()}
     >
-      <div className="flex h-14 flex-none items-center gap-3 px-5">
-        {stepping ? (
-          <span className="text-[15px] font-semibold tabular-nums" data-lightbox-count="">
+      <div className={`flex h-14 flex-none items-center ${wide ? 'gap-2 px-3' : 'gap-3 px-5'}`}>
+        {stepping && countUnder ? null : stepping ? (
+          <span className="whitespace-nowrap text-[15px] font-semibold tabular-nums" data-lightbox-count="">
             {index + 1} of {total}
           </span>
         ) : (
@@ -824,7 +840,8 @@ export const ImageLightbox: React.FC<{
           </span>
         )}
         <span className="flex-1" />
-        {scale !== null && (
+        {current.tools}
+        {scale !== null && !wide && (
           <span className="text-[13px] tabular-nums text-muted-foreground" data-lightbox-zoom="">
             <span className="sr-only">Zoom </span>
             {Math.round(scale * 100)}%
@@ -839,7 +856,7 @@ export const ImageLightbox: React.FC<{
         >
           {zoomMode === 'fit' ? 'Actual size' : 'Fit'}
         </button>
-        <button type="button" className="flex h-9 w-9 items-center justify-center rounded-md border border-border bg-card hover:bg-muted" onClick={onClose} aria-label="Close" data-lightbox-close="">
+        <button type="button" className="flex h-9 w-9 flex-none items-center justify-center rounded-md border border-border bg-card hover:bg-muted" onClick={onClose} aria-label="Close" data-lightbox-close="">
           <svg {...ICON}>
             <path d="M6 18 18 6M6 6l12 12" />
           </svg>
@@ -848,7 +865,7 @@ export const ImageLightbox: React.FC<{
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-1 flex-col">
           <div className="relative flex min-h-0 flex-1 items-center gap-3 px-4">
-            {stepping && (
+            {stepping && !wide && (
               <button type="button" className={circle} onClick={() => step(-1)} aria-label="Previous image" aria-disabled={first || undefined} data-lightbox-prev="">
                 <svg {...ICON}>
                   <path d="m15.75 19.5-7.5-7.5 7.5-7.5" />
@@ -856,7 +873,7 @@ export const ImageLightbox: React.FC<{
               </button>
             )}
             <div ref={swipeAreaRef} className="relative min-h-0 min-w-0 flex-1 self-stretch" data-lightbox-swipe={swipe ? '' : undefined}>
-              {tracked(
+              {tracked(current.stage ? <div key={index} className="absolute inset-0">{current.stage({ stageRef, mode: zoomMode, onModeChange: setZoomMode, onScaleChange: setScale, onImageLoad: setDims, wheelHint })}</div> :
                 <ImageZoomStage
                   ref={stageRef}
                   key={`${index}:${current.src}`}
@@ -908,7 +925,7 @@ export const ImageLightbox: React.FC<{
                 </div>
               )}
             </div>
-            {stepping && (
+            {stepping && !wide && (
               <button type="button" className={circle} onClick={() => step(1)} aria-label="Next image" aria-disabled={last || undefined} data-lightbox-next="">
                 <svg {...ICON}>
                   <path d="m8.25 4.5 7.5 7.5-7.5 7.5" />
@@ -937,7 +954,7 @@ export const ImageLightbox: React.FC<{
                     data-peek-opener=""
                     data-lightbox-pill=""
                   >
-                    <span className="tabular-nums text-muted-foreground">
+                    <span className="flex-none whitespace-nowrap tabular-nums text-muted-foreground">
                       {index + 1} of {total}
                     </span>
                     <span className="text-muted-foreground" aria-hidden="true">

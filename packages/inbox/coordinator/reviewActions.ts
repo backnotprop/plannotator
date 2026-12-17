@@ -5,7 +5,6 @@ import type { InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { inboxApi, post } from '../api';
 import { inboxUrl, messageUrl } from '../inboxUrl';
 import { attachmentFeedback, imageCommentAnnotation } from '../attachments';
-import { releaseWords } from './GoalRelease';
 import { shortTime } from '../format';
 import { pullStateWord } from '../threadPulls/model';
 import type { ReviewDraft, ReviewLook } from './ReviewItem';
@@ -30,7 +29,7 @@ export function present(item: InboxLookItem, files: InboxAttachmentState[], rele
   const pull = item.pulls[0];
   const ships = held(item);
   const status = ships ? 'Ships when you say so.'
-    : release ? releaseWords(release, undefined) : pull ? pullStateWord(pull.state) : item.state === 'picked' ? 'As you picked' : item.state === 'waiting' ? '' : 'Finished';
+    : release ? (release === 'next' ? 'In the next release' : `Released in ${release}`) : pull ? pullStateWord(pull.state) : item.state === 'picked' ? 'As you picked' : item.state === 'waiting' ? '' : 'Finished';
   return {
     id: item.id, title: item.title, words: item.asked?.text ?? '', time: item.asked && shortTime(item.asked.at) || undefined,
     summary: item.line ?? '', status, why: item.list?.why, agent: item.agent.name ?? undefined,

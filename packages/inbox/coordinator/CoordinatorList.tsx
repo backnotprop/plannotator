@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { InboxCoordinator, InboxCoordinatorAsk } from '../../shared/inbox/coordinator-types';
+import { statusLineOf } from '../../shared/inbox/coordinator';
 import { agentAppWords, AgentPlaceName, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 import type { MachinePlace } from './machinePlaces';
 import { Icon } from '../icons';
@@ -50,7 +51,7 @@ function useWaitingLine(row: CoordinatorLine['row']): string | null {
 
 const Row = memo(function Row({ line, parts, onOpen, history, peekOpen, onPeek, asks, place }: { line: CoordinatorLine; parts?: NameParts; onOpen: (thread: string) => void; asks: readonly string[]; place: RowPlace } & PeekProps) {
   const marks = useCoordinatorMarks(line.id);
-  const status = line.entry.status_line?.text ?? null;
+  const status = statusLineOf(line.entry)?.text ?? null;
   const agent = line.thread.agent;
   const count = line.place.steps ? `${line.place.steps.done}/${line.place.steps.total}` : '';
   const progress = useRowSteps(line.id, count, peekOpen);
@@ -215,12 +216,10 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
     openSubagent?.(id);
   }, [openSubagent]);
   const kindOf = useCallback((line: Worker) => (line.id === peek ? 'open' : 'one'), [peek]);
-  const [search, setSearch] = useState('');
   const [highlight, setHighlight] = useState(false);
   const subs = subagents?.lines;
   useEffect(() => {
     if (!showWorkers) return;
-    setSearch('');
     setHighlight(true);
     const frame = requestAnimationFrame(() => {
       const scroll = root.current?.querySelector('.ib-co-scroll');
@@ -232,13 +231,10 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
   const groups = useMemo(() => {
     const here = (all: readonly CoordinatorLine[]) => (selectedPlace ? all.filter((line) => selectedPlace.threads.has(line.id)) : all);
     if (subs?.length) {
-      const term = search.trim().toLocaleLowerCase();
-      const all: Worker[] = [...here(lines.lines), ...subs];
-      return panelGroups<Worker>(term ? all.filter(line => ('sub' in line ?
-        [line.sub.name, line.of, line.sub.type] : [titleOf(line.row)]).some(word => word?.toLocaleLowerCase().includes(term))) : all);
+      return panelGroups<Worker>([...here(lines.lines), ...subs]);
     }
     return selectedPlace ? lines.groups.flatMap(({ group, lines }) => (here(lines).length ? [{ group, lines: here(lines) }] : [])) : lines.groups;
-  }, [lines, subs, selectedPlace, search]);
+  }, [lines, subs, selectedPlace]);
   const names = useMemo(() => similarNames(lines.lines.map(({ id, row }) =>
     ({ id, name: titleOf(row), project: row.project?.name }))), [lines.lines]);
   const asks = coordinator.asks ?? NO_ASKS;
@@ -257,19 +253,14 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
         <h2>Threads</h2>
         <span className="ib-co-n">{lines.lines.length + (subs?.length ?? 0)}</span>
       </div>
-      {!!subs?.length && (subs.length + lines.lines.length > 5 || search) && (
-        <input type="search" className="ib-sub-search" placeholder="Find a worker" aria-label="Find a worker" value={search}
-          onChange={e => setSearch(e.target.value)} />
-      )}
       <div className="ib-co-scroll"><div className="ib-co-rows">
-        {search && !groups.length && <p className="ib-co-empty">No matching workers</p>}
         {/* Holding none: one quiet line, as a Board lane with no cards says so (`ib-lane-empty`). */}
         {heldEntries(coordinator).length === 0 && !subs?.length && (
           <p className="ib-co-empty" data-co-empty="">
             Threads this coordinator starts or takes on show here.
           </p>
         )}
-        {review && !search && !selectedPlace && (review.groups.waiting.length + review.groups.fresh.length > 0) &&
+        {review && !selectedPlace && (review.groups.waiting.length + review.groups.fresh.length > 0) &&
           <section className="ib-co-group" aria-label="Review" data-co-group-of="review">
             <h3 className="ib-co-gh"><button type="button" className="ib-co-fold" onClick={() => review.show(true, 'wall')}>
               Review <span className="ib-co-n">{review.groups.waiting.length + review.groups.fresh.length}</span>
@@ -280,7 +271,7 @@ export function CoordinatorList({ review, showWorkers, selectedPlace, coordinato
               </button></li>)}</ul>
           </section>}
         {groups.map(({ group, lines: inGroup }) => (
-          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={!!search || (highlight && !!subs?.some(s => s.place.group === 'done'))}>
+          <WorkerGroup key={group} group={group} lines={inGroup} point={coordinator.pointed} revealDone={highlight && !!subs?.some(s => s.place.group === 'done')}>
             <VisibleRows items={inGroup} idOf={idOf} kindOf={kindOf} keep={[peek, coordinator.pointed?.thread_id]}>
               {(line, place) => 'sub' in line
                 ? <SubagentRow sign line={line} held={peek === line.id ? subagents!.held : null} place={place} onPeek={onPeekSubagent} onJump={onJumpToMessage ?? NO_JUMP} />
