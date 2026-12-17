@@ -9,7 +9,7 @@
 import { inboxRuleForCoordinators } from "@plannotator/shared/inbox/connection";
 import type { InboxRuleSavedBy } from "@plannotator/core/inbox-types";
 import { ruleUnits } from "@plannotator/server/inbox-rules-shared";
-import { type Command, type Ctx, type Kind, type Parsed, refuse, shellWord } from "./commands";
+import { type Command, type Ctx, type Kind, type Parsed, Refused, refuse, shellWord } from "./commands";
 
 /** A rule as every command prints it (`--json`). */
 export interface RuleShape {
@@ -62,12 +62,25 @@ const lineOf = (r: RuleShape) => {
   return `${String(r.n).padStart(2)}. ${first.length > 110 ? `${first.slice(0, 109)}…` : first}${r.applies === "everyone" ? "" : `  [${r.applies}]`}${r.saved_by ? `  saved by ${r.saved_by}` : ""}`;
 };
 
+/** add_rule's refusal of a rule only for coordinators, said as what it is: only a coordinator changes one. */
+async function changeOf(ctx: Ctx<never>, old: RuleShape, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+  try {
+    return await ctx.tool("add_rule", { ...args, replaces: old.text, ...hostOf(ctx) });
+  } catch (error) {
+    if (error instanceof Refused && old.applies === "coordinators") refuse("coordinators_only", `Rule ${old.n} is only for coordinators: only a coordinator changes or removes it, as add_rule allows. Nothing changed.`, "rule");
+    throw error;
+  }
+}
+
 /** A change needs the caller's session, as `add_rule` does: refused here with the command's words. */
 function mustHaveSession(ctx: Ctx<never>, verb: string): void {
   if (typeof ctx.by?.session !== "string") refuse("session_unknown", `rules ${verb} runs as your session, as add_rule does: your shell names none. Add --session <host>:<id>. Nothing changed.`);
 }
 
 const line = (ctx: Ctx<never>, words: string) => `${ctx.self} inbox rules ${words}`;
+
+/** The caller's host, as add_rule records who saved a rule (the tool's connection fills it; a shell's call does not). */
+const hostOf = (ctx: Ctx<never>) => (typeof ctx.by?.host === "string" ? { agent_host: ctx.by.host } : {});
 
 export const RULE_COMMANDS: readonly Command<never>[] = [
   {
@@ -101,7 +114,7 @@ export const RULE_COMMANDS: readonly Command<never>[] = [
     run: async (a, ctx) => {
       mustHaveSession(ctx, "add");
       const asked = a.flags.get("--for");
-      const result = await ctx.tool("add_rule", { rule: a.words.join(" "), ...(typeof asked === "string" ? { for: asked } : {}) });
+      const result = await ctx.tool("add_rule", { rule: a.words.join(" "), ...(typeof asked === "string" ? { for: asked } : {}), ...hostOf(ctx) });
       const saved = typeof result.rule === "string" ? result.rule : a.words.join(" ");
       return { text: `Added to the person's rules: ${saved}\nBefore: no such rule.\n`, json: { rule: saved, before: null }, undo: line(ctx, `remove ${shellWord(saved)}`) };
     },
@@ -119,7 +132,7 @@ export const RULE_COMMANDS: readonly Command<never>[] = [
     run: async (a, ctx) => {
       mustHaveSession(ctx, "change");
       const old = ruleNamed(await rulesOf(ctx), a.words[0]!, ctx.self);
-      const result = await ctx.tool("add_rule", { rule: a.words.slice(1).join(" "), replaces: old.text });
+      const result = await changeOf(ctx, old, { rule: a.words.slice(1).join(" ") });
       const saved = typeof result.rule === "string" ? result.rule : a.words.slice(1).join(" ");
       return { text: `Changed the person's rule ${old.n}.\nBefore: ${old.text}\nNow: ${saved}\n`, json: { rule: saved, before: old.text }, undo: line(ctx, `change ${shellWord(saved)} ${shellWord(old.text)}`) };
     },
@@ -137,7 +150,7 @@ export const RULE_COMMANDS: readonly Command<never>[] = [
     run: async (a, ctx) => {
       mustHaveSession(ctx, "remove");
       const old = ruleNamed(await rulesOf(ctx), a.words.join(" "), ctx.self);
-      await ctx.tool("add_rule", { rule: "", replaces: old.text });
+      await changeOf(ctx, old, { rule: "" });
       return { text: `Took out the person's rule ${old.n}.\nBefore: ${old.text}\n`, json: { rule: null, before: old.text }, undo: line(ctx, `add ${shellWord(old.text)}${old.applies === "coordinators" ? " --for coordinators" : ""}`) };
     },
   },

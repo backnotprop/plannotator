@@ -120,6 +120,7 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
         [["add", "Run the tests first."], { terminal: true } as By, "session_unknown"],
         [["add", "Only for coordinators: Check in hourly."], AGENT, null],
         [["add", "Check in hourly.", "--for", "coordinators"], AGENT, null],
+        [["add", "Run the tests first."], { host: "claude-routine", session: "ses-cloud", name: "Cloud" } as By, null],
         [["add", "Run the tests first.", "--computer", "Mini"], AGENT, "computer_not_found"],
       ] as const;
       for (const [argv, by, code] of refusals) {
