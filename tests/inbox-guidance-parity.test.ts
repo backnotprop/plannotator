@@ -308,7 +308,7 @@ describe("Inbox guidance parity across harnesses", () => {
     };
     for (const [surface, { body, attachments }] of Object.entries(fields)) {
       // The body says it in short (2026-12-17); the whole rule is in --help and its questions topic.
-      expect([surface, body.includes(INBOX_PICTURES_RULE) || body.includes("A picture goes where you write about it, not only in `attachments`.")]).toEqual([surface, true]);
+      expect([surface, body.includes(INBOX_PICTURES_RULE) || body.includes("Pictures go in the block, not only in `attachments`.")]).toEqual([surface, true]);
       expect([surface, attachments.includes(INBOX_ATTACHMENTS_PICTURES_LINE)]).toEqual([surface, true]);
       expect([surface, attachments.includes(INBOX_ATTACHMENTS_PROTOTYPE_CLAUSE)]).toEqual([surface, true]);
     }
