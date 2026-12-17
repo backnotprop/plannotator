@@ -69,7 +69,7 @@ export interface VideoAttachmentViewHandle {
 }
 
 /** The height of the browser's own controls at the foot of a film: left to them in comment mode. */
-const CONTROLS_HEIGHT = 56;
+const CONTROLS_HEIGHT = 72;
 
 const initialOf = (name: string) => (name.trim().at(0) ?? '?').toLocaleUpperCase();
 
@@ -508,7 +508,8 @@ export const VideoAttachmentView = forwardRef<VideoAttachmentViewHandle, {
             // there), so the film pauses and comment mode starts as the field takes focus, not at the first keystroke.
             if (phone && fullComposer && pinned === null) {
               void pin();
-              if (markable) setCommenting('asked');
+              // As typing: cleared words let go of the moment again (this composer has no Cancel).
+              if (markable) setCommenting('typed');
             }
           }}
           onKeyDown={(event) => {
