@@ -108,7 +108,7 @@ export interface DecisionCardProps {
   /** A picture opens in the dialog's viewer. */
   onImage: (pictures: LightboxPicture[], index: number) => void;
   /** A picture choice's zoom: the viewer over the question's choices, on the choice zoomed. */
-  onOptionSet: (key: string, choice: number) => void;
+  onOptionSet: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /** "Try prototype": the question's pages open in the prototype window, over the dialog. */
   onTryPrototype: (key: string) => void;
   /** Escape walked out of a field the card opened: report it so the dialog does not close too. */

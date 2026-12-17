@@ -511,6 +511,36 @@ describe("keep what the person sees true", () => {
     expect((await call({ verb: "quiet", thread }))?.json.code).toBe("thread_not_managed");
   });
 
+  test("correct: a thread read merged stands under Working with the coordinator's why, until its agent does something new; never over what needs the person", async () => {
+    const { call, state, coordinators, id } = setup();
+    const thread = "msg_fern";
+    state.rows.msg_fern = { last_agent_at: at(5), pulls: { count: 1, headline: { key: "gh:o/r#5", state: "merged" }, items: [{ key: "gh:o/r#5", state: "merged", added_at: at(5), read_at: at(3), checks: null, review: null }] } } as unknown as Partial<InboxListRow>;
+    const show = async () => (await call({ verb: "show", thread }))!.json;
+    expect((await show()).json.state).toBe("merged");
+    // Refused, with why: the wrong reading for this state; a question waiting on the person; flags that do not go together.
+    expect((await call({ verb: "correct", thread, as: "waiting" }))!.json).toMatchObject({ code: "correction_refused" });
+    expect((await call({ verb: "correct", thread: "msg_led", as: "working" }))!.json.error).toMatch(/needs the person/);
+    expect((await call({ verb: "correct", thread, as: "done" }))!.status).toBe(422);
+    expect((await call({ verb: "correct", thread, clear: true, why: "x" }))!.status).toBe(422);
+    expect((await call({ verb: "correct", thread: "msg_other", as: "working" }))!.json.code).toBe("thread_not_managed");
+
+    const res = await call({ verb: "correct", thread, as: "working", why: "Phase 2 of 3 is left." });
+    expect(res!.json.json).toMatchObject({ thread, corrected: { as: "working", why: "Phase 2 of 3 is left." }, state: "working" });
+    expect((await show()).json).toMatchObject({ state: "working", corrected: { as: "working", why: "Phase 2 of 3 is left." } });
+    expect((await show()).text).toContain("working (corrected by you: Phase 2 of 3 is left.)");
+    expect((await call({ verb: "list" }))!.json.text).toContain("working (corrected by you: Phase 2 of 3 is left.)");
+    expect((await call({ verb: "list", state: "merged" }))!.json.json.threads).toEqual([]);
+
+    // Its agent writes again: the Inbox's reading is back, and the correction says nothing more.
+    state.rows.msg_fern = { ...state.rows.msg_fern, last_agent_at: new Date(T0 + 60_000).toISOString() };
+    state.now = T0 + 2 * 60_000;
+    expect((await show()).json.state).toBe("merged");
+    expect((await show()).json.corrected).toBeUndefined();
+
+    expect((await call({ verb: "correct", thread, clear: true }))!.json.json).toMatchObject({ thread, corrected: null, state: "merged" });
+    expect(coordinators.get(id)!.managed.find((m) => m.thread_id === thread)!.corrected).toBeUndefined();
+  });
+
   test("point: a thread on its own live list; any number a minute", async () => {
     const { call, coordinators, id } = setup();
     expect((await call({ verb: "point", thread: "msg_fern" }))?.json.json).toMatchObject({ thread: "msg_fern", pointed: true });

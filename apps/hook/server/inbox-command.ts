@@ -975,10 +975,10 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   }
   const fetchRoute = pairedRoute ? { fetchRoute: pairedRoute } : {};
 
-  if (args[0] === "projects" || args[0] === "threads" || args[0] === "questions" || args[0] === "plans") {
+  if (args[0] === "projects" || args[0] === "threads" || args[0] === "questions" || args[0] === "plans" || args[0] === "agents" || args[0] === "subagents") {
     // Who made a change (inbox-cli/caller.ts): an agent by its session or its shell's mark, the person at a terminal,
     // else "from the command line". Through the door, the pairing's agent, named by the Inbox.
-    const caller = (session: string | null) => (pairedRoute ? { ok: true as const, by: null } : commandCallerOf(session, process.env, process.stdin.isTTY === true));
+    const caller = (session: string | null) => (pairedRoute ? { ok: true as const, by: null } : commandCallerOf(session, process.env));
     process.exit(await runInboxTableCommand(args[0], args.slice(1), { json: assets.json === true, self: shellLine(selfCommand()), caller, ensureRunning: () => ensureInboxRunning(dataDir), ...fetchRoute }));
   }
 

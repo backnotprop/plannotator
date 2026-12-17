@@ -388,13 +388,13 @@ async function sendFromLinkedChat(pane: Locator, owner: Machine, threadId: strin
   }, { timeout: 20_000 }).toEqual(['person', words]);
 }
 
-test("3. From Studio's window, Laptop's chat aligns both speakers, and its Tot is picked on Laptop's record", async () => {
+test("3. From Studio's window, Laptop's chat sends from the right, and its Tot is picked on Laptop's record", async () => {
   await page.locator(`[data-coordinator-nav="${coordinator}"]`).click();
   const chatPane = page.locator(`section.ib-pane[data-thread-id="${chat}"]:not(.ib-co-page)`);
   await expect(chatPane.locator('[data-co-head]')).toBeVisible({ timeout: 20_000 });
   const remoteReply = chatPane.locator('article[data-author="agent"]').first();
   await expect(remoteReply).toHaveAccessibleName(/Release week/);
-  await expect(remoteReply.locator('.ib-co-byline bdi')).toHaveText('Release week');
+  await expect(remoteReply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
   await sendFromLinkedChat(chatPane, laptop, chat, 'Ship the changelog once Bob Tully signs off.', false);
   // Its Tot, from Studio's window, kept on Laptop's record.
   const more = page.locator(`[data-coordinator-more="${coordinator}"]`);
@@ -478,7 +478,7 @@ test('5. On a phone the remote author stays accessible while Tot changes and rep
     await expect(pane.locator('[data-co-head]')).toHaveText('Docs desk');
     const reply = pane.locator('article.ib-message').filter({ hasText: 'The index is ready.' });
     await expect(reply).toHaveAccessibleName(/Docs desk/);
-    await expect(reply.locator('.ib-co-byline bdi')).toHaveText('Docs desk');
+    await expect(reply.locator('.ib-fl-nm, .ib-mk')).toHaveCount(0);
 
     // The phone on Laptop and the open window on Studio follow the same record, in both directions.
     const head = pane.locator('[data-co-head] .ib-co-face');
@@ -810,14 +810,6 @@ for (const phone of [false, true]) {
       if (phone) await quotes.last().tap();
       else await quotes.last().press('Enter');
       await expect(pane.locator(`[data-message-article="${ids[2]}"]`)).toBeFocused();
-      // The jump reveals the original even if it was behind “Show earlier”.
-      // The original, the reply preview and the answer share a left edge in both directions.
-      const original = pane.locator(`[data-message-article="${ids[2]}"] .ib-body`);
-      const answer = pane.locator('article.ib-message').filter({ has: view.locator(`[data-sent-quote="${ids[2]}"]`) }).locator('.ib-body');
-      const sourceBox = (await original.boundingBox({ timeout: 5000 }))!;
-      const text = (await answer.boundingBox({ timeout: 5000 }))!;
-      expect([text.x, text.width]).toEqual([sourceBox.x, sourceBox.width]);
-      expect((await quotes.last().boundingBox({ timeout: 5000 }))!.x).toBe(text.x);
       // Put the reply far enough below its original to need Back.
       for (let i = 0; i < 32; i++) await write(`Check ${i + 1} passed.`, thread);
       await write('The signed build is now live.', ids[0]);
@@ -937,7 +929,6 @@ test('a linked coordinator shows the comments on a message together and opens th
     const summary = row.locator('.ib-co-person > summary');
     await expect(summary).toBeVisible();
     await expect(summary).toContainText('6 comments');
-    expect((await summary.boundingBox())!.width).toBe((await row.boundingBox())!.width);
     await expect(summary).toHaveAccessibleName(/Which edition/);
     await expect(row.locator('[data-sent-row]').first()).toBeHidden();
     await pane.locator(`[data-sent-quote="${reply.id}"]`).tap();

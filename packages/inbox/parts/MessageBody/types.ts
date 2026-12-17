@@ -1,4 +1,5 @@
 /** What one message's body draws from: its message, its answers and cards, its comments, and the host's handlers. */
+import type { QuestionPictureSet } from '@plannotator/ui/components/blocks/QuestionChange';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
 import type { InboxMessageWire, InboxProjectRepo, InboxQuestion } from '@plannotator/core/inbox-types';
@@ -65,7 +66,7 @@ export interface MessageBodyProps {
    * question's pictures itself (decision mode: inside its modal dialog). Absent: the body draws it over the page
    * (choicePictures.tsx). With `onImage` (the tour's own viewer) neither: it opens like any image of the body.
    */
-  onOpenOptionSet?: (key: string, choice: number) => void;
+  onOpenOptionSet?: (key: string, choice: number, card?: QuestionPictureSet) => void;
   /**
    * An image the body shows whose file the store has not captured yet (no `inline_images` record) was opened: the
    * host shows it (decision mode: its own viewer, inside its modal dialog, so the picture is never behind it).

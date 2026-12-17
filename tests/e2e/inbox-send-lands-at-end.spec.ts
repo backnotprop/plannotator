@@ -231,7 +231,7 @@ const short = (frames: Frame[]) => frames.filter((f) => f.gap > NEAR).map((f) =>
 // Navigation can still be laying out the editor. Require the one-line field
 // before typing, then check the same height from the first frame of Send.
 async function restingChat(pane: Locator, phone: boolean) {
-  const height = phone ? 56 : 54;
+  const height = phone ? 54 : 52;
   await expect(pane).toHaveAttribute('data-co-chat', '');
   await expect(pane.locator('.ib-rbox textarea')).toHaveValue('');
   await expect(pane.locator('.ib-rbox')).toHaveCSS('height', `${height}px`);
@@ -510,8 +510,7 @@ for (const { what, of, at } of CASES) {
       expect(changes.at(-1)?.pending).toBe(false);
       const { width, height, background } = changes[0]!;
       expect(height).toBeGreaterThan(0);
-      // A coordinator's chat draws the words on its plain background, from the first frame (no bubble).
-      if (at === 'chat') expect(background).toBe('rgba(0, 0, 0, 0)');
+      if (at === 'chat') expect(background).not.toBe('rgba(0, 0, 0, 0)');
       let settled: number | undefined;
       let prior = Infinity;
       const moves: string[] = [];
