@@ -6,7 +6,7 @@
  * and the guide naming a command the parser does not take. Every process gets a
  * temp HOME and data dir; only Inboxes these tests started are stopped.
  */
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -111,6 +111,9 @@ async function seeded() {
   const site = await say(box, box.site, { subject: "Landing copy", thread: "landing", body: "The marlin copy." });
   return { box, docs: docs.project.id as string, site: site.project.id as string, docsThread: docs.thread_id as string, siteThread: site.thread_id as string };
 }
+
+// Each test runs the command several times, a process each: on a busy runner that alone passes Bun's 5 s.
+setDefaultTimeout(30_000);
 
 describe("plannotator inbox projects", () => {
   test("lists each project with its folder and thread count, starting a stopped Inbox without a browser", async () => {
