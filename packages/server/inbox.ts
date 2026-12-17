@@ -397,6 +397,7 @@ import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
 import { createRunStepFeeds } from "./inbox-run-steps-feed";
 import { createOutsideSteps, type OutsideSteps } from "./inbox-outside-steps";
+import { createSharedSessions } from "./inbox-shared-session";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import { inboxRexHeadless, inboxRexSockets } from "./inbox-rex-where";
@@ -1725,6 +1726,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const runSteps = createRunSteps();
   /** Which of this Inbox's launches each linked machine's windows show (`launch/steps-watch`, inbox-machine-run-steps.ts). */
   const stepWatches = createStepWatches();
+  /** Whether a session works in other open threads too: its thread shows no working line (inbox-shared-session.ts). */
+  const sharedSessions = createSharedSessions({ wrote: (session) => store.listRows({ session }), asked: (session) => store.addressedThreadsOf(session), ownChat: (thread) => coordinators.chat(thread) !== null, now: () => live.clock() });
+  const quietIn = (session: string, thread: string): boolean => sharedSessions.elsewhere([session, ...live.continuesOf(session)], thread);
   /** The steps of the Claude Code sessions this Inbox did not start, while a window shows their thread (inbox-outside-steps.ts). */
   const outsideSteps: OutsideSteps = createOutsideSteps({
     steps: runSteps,
@@ -1748,6 +1752,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       if (of) return of === thread;
       return store.lastThreadOf(session) === thread || live.continuesOf(session).some((one) => store.lastThreadOf(one) === thread) || coordinators.list().some((c) => !c.ended_at && c.thread_id === thread);
     },
+    quiet: quietIn,
     now: () => live.clock(),
   });
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
@@ -6110,7 +6115,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const reloadOffer = () => live.reloadAnswerFor(session, body);
       // Its steps: always from a session the Inbox started, from any other only while a window shows its thread.
       const stepsClaude = sendsClaudeSteps(bridgeHost(body));
-      const stepsLaunched = bridgeHost(body) === "claude-code" && launch.claudeLaunchOf(session) !== null;
+      const stepsLaunched = bridgeHost(body) === "claude-code" && ((thread) => thread !== null && !quietIn(session, thread))(launch.claudeLaunchThread(session));
       const stepsDue = stepsClaude && !stepsLaunched && outsideSteps.due(session, body.started_at ?? null);
       const stepsWanted = () => (stepsLaunched || (stepsClaude && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
       if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
@@ -9198,6 +9203,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // An own start's thread (inbox-own-start.ts) has its line from there: no launch record of the engine's.
     const run = ownStarts.runOf(thread.thread_id) ?? (await launch.runOf(thread.thread_id, true));
     if (run?.state === "waiting_limit") run.waiting_agents = launch.limitCount(run.agent);
+    // Its session works in other open threads too: no working line here (inbox-shared-session.ts).
+    else if (run?.state === "working" && ((agent) => !!agent && quietIn(live.continuedBy(agent.session) ?? agent.session, thread.thread_id))(threadAgents.now(thread.thread_id))) run.quiet = true;
     const listed = store.listRow(thread.thread_id);
     // Its `tags` too, as the list's rows have them: an archived thread's header line reads them (approval "inbox-thread-tags").
     const tags = listed ? store.allThreadTags().get(thread.thread_id) : undefined;

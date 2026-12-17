@@ -9126,6 +9126,10 @@
           "type": "boolean",
           "const": true
         },
+        "quiet": {
+          "type": "boolean",
+          "const": true
+        },
         "silent_since": {
           "type": "string"
         },

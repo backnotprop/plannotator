@@ -2130,6 +2130,8 @@ export interface InboxRun {
   last_output_at?: string | null;
   /** `working`: known silent: the host tells its output, no call is open, and nothing came for `INBOX_RUN_SILENT_AFTER_MS` or more. Additive. */
   silent?: true;
+  /** `working`, in a session that works in other open threads too: the thread shows no working line, only its checklist. Additive. */
+  quiet?: true;
   /** With `silent`: the moment the quiet began (the later of `last_output_at` and the turn's start), which the line counts N from. Additive. */
   silent_since?: string;
   /** `failed`, in a folder the Send made (Create a folder): that folder as the person knows it (`~/…`); the line says it was made and stays (E8). */
