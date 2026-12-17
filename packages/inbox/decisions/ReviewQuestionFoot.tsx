@@ -47,11 +47,12 @@ export function ReviewQuestionFoot({ question, permission, disabled, staged, cha
         }} />
       <FieldVoice textareaRef={field} onBusyChange={setRecording} />
     </div> : <span className="ib-dm-navsp" />}
+    {nav && recommendation && !changed && <button type="button" className="ib-look-go ib-look-idle" data-decision-send-idle="" disabled title="Pick a choice first">Send</button>}
     <button type="button" className="ib-look-go" data-decision-send="" disabled={disabled || recording || (!changed && !recommendation && !staged && !answer)}
       onClick={() => {
         // Decide reads the current card synchronously when Send starts.
         if (!changed && recommendation) flushSync(() => change(recommendation));
         send();
-      }}>{changed ? 'Review changes' : recommendation ? 'Accept recommended' : nav && !answer && !staged ? 'Pick, then send' : 'Send'}</button></>}
+      }}>{changed ? 'Review changes' : recommendation ? 'Accept recommended' : 'Send'}</button></>}
   </div>;
 }

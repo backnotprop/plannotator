@@ -52,3 +52,6 @@
 .pn-inbox .ib-decide-list .ib-decide-row[data-here] { background: color-mix(in oklab, var(--primary) 22%, transparent); box-shadow: inset 3px 0 0 var(--primary); }
 .pn-inbox .ib-decide-list .ib-decide-row[data-here] b { font-weight: 650; }
 .pn-inbox .ib-decide-list .ib-decide-row > svg { color: var(--primary); stroke-width: 2.4; }
+
+/* Send is always there; it waits, greyed, until a choice is picked. */
+.pn-inbox .ib-look-go.ib-look-idle { background: var(--muted); color: var(--muted-foreground); opacity: .7; }
