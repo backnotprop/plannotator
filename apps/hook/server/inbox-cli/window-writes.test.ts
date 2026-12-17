@@ -61,6 +61,7 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/to": "not yet",
   "POST messages/:id/ack": "not yet",
   "POST messages/:id/look": "not yet",
+  "POST messages/:id/look-seen": "n/a",
   "POST looks": "not yet",
   "POST messages/:id/send-now": "not yet",
   "POST messages/:id/take-back": "not yet",
