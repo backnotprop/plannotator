@@ -73,7 +73,7 @@
 
 /* Its subagents at work, in the agent's place (SubagentLine.tsx): the whole line opens their list. */
 /* In the foot's own words (the checklist's size and weight); its dot and words start where Reply's icon and word do. */
-.pn-inbox .ib-sub-line { flex: 1 1 0; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
+.pn-inbox .ib-sub-line { flex: 1 1 0; min-width: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 450; }
 .ib-sub-line .ib-work-pair { padding-inline-start: 8px; }
 .ib-sub-line .ib-work-dot { margin-inline-end: 10px; }
 .ib-sub-on { flex: none; color: var(--foreground); }

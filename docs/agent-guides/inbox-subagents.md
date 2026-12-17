@@ -22,7 +22,7 @@ The person, 2026-12-17: an orchestrator's subagent shows only in the thread it w
 - **Never** from its name or the words of its task. Until placed it is drawn nowhere. A turn's evidence is kept on the subagent in `subagents.json`, so a restart of the Inbox in the middle decides it at the turn's end.
 - **Telling the agent.** While the switch is on, a Claude Code session's own `send_message` answer ends with `If you start a subagent for this thread, put <thread id> in its prompt.` (`inboxSubagentThreadText`, `inbox-mcp.ts`).
 - **Linked.** A read says `placed: true`; a window shows no subagents of a linked computer whose answer lacks it (an older Inbox, which places by the thread written last).
-- **The line** (`parts/SubagentLine.tsx`): above Reply, in the place of the agent's own line, "A subagent is on this · <its newest action> · <time>" or "3 subagents are on this · …"; the checklist stays beside it. Pressing it opens the list. When the last one ends it goes; the count stays. A coordinator's own chat keeps its line below.
+- **The line** (`parts/SubagentLine.tsx`): above Reply, in the place of the agent's own line, "A subagent is on this · <its newest action> · <time>" or "3 subagents are on this · …", a line of its own whose dot and words start where Reply's icon and word do; the checklist stays beside Reply, and nothing in the foot moves when the line comes, changes or goes (`tests/e2e/inbox-subagent-line-foot.spec.ts`). Pressing it opens the list. When the last one ends it goes; the count stays. A coordinator's own chat keeps its line below.
 
 ### Following the work
 
