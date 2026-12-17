@@ -21,6 +21,7 @@ import { ReplyTextField } from '../field/ReplyTextField';
 import { ReplyBoxRecipientControl } from './recipients/ReplyBoxRecipients';
 import { focusReplyFromBox, REPLY_FILES_SUMMARY_FROM } from './replyBoxFocus';
 import { caretToEndOnFirstFocus } from './replyCaret';
+import { ChatRow } from './ChatRow';
 import { ReplyRow } from './ReplyRow';
 import type { ReplyBoxParts, ReplyBoxProps, ReplyBoxWords, ReplyMentionsScope } from './types';
 import { REPLY_BOX_WORDS } from './words';
@@ -34,6 +35,7 @@ function boxWords(words: Partial<ReplyBoxWords> | undefined): ReplyBoxWords {
 }
 
 export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>({
+  variant,
   phone,
   threadId,
   mentions,
@@ -66,6 +68,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   tags,
   onChange,
   onFieldKeyDown,
+  enterPicks,
   files,
   onRemoveFile,
   onPutBackFile,
@@ -92,6 +95,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   onDiscardDraft,
   errorLine,
   aside,
+  away = false,
   parts = NO_PARTS,
   words,
   textSize,
@@ -101,24 +105,100 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   const recipientPill = recipients ? <ReplyBoxRecipientControl phone={phone} recipients={recipients} parts={parts} words={words} /> : null;
   // A file still uploading holds the Send back, whatever the host's own Send does.
   const pressSend = () => (files.some((file) => file.state === 'uploading') ? onSendWhileUploading() : onSend());
+  const chat = variant?.kind === 'chat';
+  const close = (
+    <Tip content={w.closeTip}>
+      <button type="button" className="ib-rclose" aria-label={w.closeLabel} data-reply-close="" onClick={() => onClose()}>
+        <Icon name="chevD" size={phone ? 20 : 16} />
+      </button>
+    </Tip>
+  );
+  // The field, the scroller and the controls stay mounted as the message grows.
+  const editor = (
+    <div className="ib-rscroll" data-reply-scroll="" ref={scrollRef}>
+      <ReplyTextField<Scope>
+        replyText={replyText}
+        mentionThread={threadId}
+        mentionScope={mentions}
+        sendingWords={sendingWords}
+        textareaRef={textRef}
+        voice={voice?.handle}
+        voiceParts={voice?.parts}
+        voiceNoteGlide
+        ariaLabel={w.replyTo(replyToNames)}
+        ariaDescribedBy={[askerNoteId, conflict !== null ? conflict.id : null].filter(Boolean).join(' ') || undefined}
+        placeholder={placeholder}
+        rows={chat ? 1 : 2}
+        lead={phone || chat ? undefined : recipientPill}
+        destination={w.destination}
+        skills={!!skills}
+        skillFilter={skills?.filter}
+        commands={skills?.commands}
+        tags={tags}
+        parts={parts.field}
+        words={words}
+        onChange={(text) => onChange(text)}
+        onKeyDown={onFieldKeyDown}
+        enterPicks={enterPicks}
+      />
+      {files.length > 0 && FileTiles && (
+        <div className="ib-rfiles" data-reply-files="">
+          <FileTiles
+            files={files}
+            onRemove={(key) => {
+              onRemoveFile(key);
+              // The × goes with its tile: focus stays in the reply.
+              textRef.current?.focus();
+            }}
+            onPutBack={(key) => onPutBackFile(key, textRef.current)}
+          />
+        </div>
+      )}
+      {draftAnswers.length > 0 && Answers && <Answers answers={draftAnswers} onJump={onJump} />}
+      {draftActions.length > 0 && Actions && <Actions actions={draftActions} onJump={onJump} />}
+    </div>
+  );
+  const send = routeChoiceOpen ? null : (
+    <button type="button" className="ib-btn ib-pri ib-rsend" ref={sendRef} data-reply-send="" onClick={pressSend} disabled={sending || !!voice?.handle.busy || !!voice?.handle.others.busy} aria-keyshortcuts={sendAria}>
+      {/* While it sends the spinner takes the word's place and Send keeps its width, so nothing beside it moves. */}
+      {sending && <span className="ib-spin" aria-hidden="true" />}
+      {/* A phone: the round arrow; the word stays as the button's name. */}
+      {phone && <Icon name="arrowUp" size={20} className="ib-rsend-i" />}
+      <span className="ib-rsend-w">{w.send}</span>
+    </button>
+  );
+  const clip = onAttachFiles && PlusMenu ? (
+    <PlusMenu iconSize={phone || chat ? 20 : 16} phone={phone} onCanvas={onCanvas} onFiles={onAttachFiles} onSkills={chat ? skills?.onOpen : undefined} />
+  ) : null;
+  const mic = voice ? <voice.parts.MicButton voice={voice.handle} phone={phone} separateFinish={chat} /> : null;
+  const status = voice ? <voice.parts.StatusLine voice={voice.handle} phone={phone} /> : null;
+  const fileCount = files.length >= REPLY_FILES_SUMMARY_FROM ? (
+    <button type="button" className="ib-rchip ib-rfilesn" data-reply-files-count="" aria-label={w.filesCountLabel(files.length)} onClick={onShowFiles}>
+      <Icon name="clip" size={13} />
+      {w.filesCount(files.length)}
+    </button>
+  ) : null;
+  const summary = Summary ? <Summary skip={replySkip} dropped={dropped} comments={comments ? { ...comments, list: comments.list?.card ? null : comments.list } : null} /> : null;
   return (
     <>
       {/* Above the box (approval "inbox-reply-recipient"): after a conflict its line and choice, and on a phone the
           Draft line (below). On a computer nothing else. */}
-      {offerShown && DraftOffer && <DraftOffer onRestore={onRestoreDraft} />}
-      {conflict !== null && DraftHead && <DraftHead conflict={conflict} />}
-      {TakeBackNote && <TakeBackNote state={takeBack} />}
-      {changedNotice}
+      {!away && offerShown && DraftOffer && <DraftOffer onRestore={onRestoreDraft} />}
+      {!away && conflict !== null && DraftHead && <DraftHead conflict={conflict} />}
+      {!away && TakeBackNote && <TakeBackNote state={takeBack} />}
+      {!away && changedNotice}
       {/* On a phone "Draft  Saved 4:51 PM  Discard" sits above the box, at the right, once something is saved.
           While the live-session choice stands in for the box's Send it goes, as a computer's bin does, so
           Discard cannot close the box under the choice. */}
-      {phone && !routeChoiceOpen && (
-        <div className="ib-draft-above" data-draft-above="" ref={draftAboveRef}>
+      {phone && !chat && !routeChoiceOpen && (
+        <div className="ib-draft-above" data-draft-above="" hidden={away} ref={draftAboveRef}>
           {draftStamp}
         </div>
       )}
       <div
         className="ib-rbox"
+        data-variant={variant?.kind}
+        hidden={away}
         data-drop-over={dropOver ? '' : undefined}
         {...dropHandlers}
         // A press beside the text (the row of chips under it) puts the caret in the reply.
@@ -128,135 +208,90 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         // A paste that carries files (a screenshot, a copied image) attaches them; text pastes as text.
         onPaste={onPaste}
       >
-        {/* The one visible way to close for a pointer or a phone (Esc does the same): it keeps the words and files as
-            the draft, as Cancel did; an empty box leaves none. */}
-        <Tip content={w.closeTip}>
-          <button type="button" className="ib-rclose" aria-label={w.closeLabel} data-reply-close="" onClick={() => onClose()}>
-            <Icon name="chevD" size={phone ? 20 : 16} />
-          </button>
-        </Tip>
+        {!chat && close}
         {/* The message the words answer (approval "inbox-reply-quote"): one quiet line over them, × drops it. */}
         {quote && quotedMessage && QuoteLine && <QuoteLine message={quotedMessage} words={quote.words} phone={phone} onRemove={onRemoveQuote} />}
         {/* The words, files, answers and actions scroll in one region capped near half the window (decision D1), so
             the row with Send under it is always in view however much the reply holds. */}
-        <div className="ib-rscroll" data-reply-scroll="" ref={scrollRef}>
-          <ReplyTextField<Scope>
-            replyText={replyText}
-            mentionThread={threadId}
-            mentionScope={mentions}
-            sendingWords={sendingWords}
-            textareaRef={textRef}
-            voice={voice?.handle}
-            voiceParts={voice?.parts}
-            voiceNoteGlide
-            ariaLabel={w.replyTo(replyToNames)}
-            ariaDescribedBy={[askerNoteId, conflict !== null ? conflict.id : null].filter(Boolean).join(' ') || undefined}
-            placeholder={placeholder}
-            lead={phone ? undefined : recipientPill}
-            destination={w.destination}
-            skills={!!skills}
-            skillFilter={skills?.filter}
-            commands={skills?.commands}
-            tags={tags}
-            parts={parts.field}
-            words={words}
-            onChange={(text) => onChange(text)}
-            onKeyDown={onFieldKeyDown}
-          />
-          {files.length > 0 && FileTiles && (
-            <div className="ib-rfiles" data-reply-files="">
-              <FileTiles
-                files={files}
-                onRemove={(key) => {
-                  onRemoveFile(key);
-                  // The × goes with its tile: focus stays in the reply.
-                  textRef.current?.focus();
-                }}
-                onPutBack={(key) => onPutBackFile(key, textRef.current)}
-              />
-            </div>
-          )}
-          {draftAnswers.length > 0 && Answers && <Answers answers={draftAnswers} onJump={onJump} />}
-          {draftActions.length > 0 && Actions && <Actions actions={draftActions} onJump={onJump} />}
-        </div>
+        {!chat && editor}
         {/* A computer: a draft that did not save says so on its own line over the row, in full (a phone says it in
             the Draft line above the box). */}
-        {!phone && draftNotSaved && (
+        {(!phone || chat) && draftNotSaved && (
           <div className="ib-rnote" data-reply-note="">
             {draftStamp}
           </div>
         )}
         {/* A phone: what goes with the reply, on one quiet line over the row (who gets it is in the row). */}
-        {phone && Summary && (
+        {phone && !chat && Summary && (
           <div className="ib-rline" data-reply-line="" data-empty={replySummaryShown ? undefined : ''}>
             <Summary skip={replySkip} dropped={dropped} comments={comments} />
           </div>
         )}
-        <ReplyRow
-          phone={phone}
-          keepOpen={replySkip.keepOpen}
-          fold={fold}
-          onFold={onFold}
-          fitKey={fitKey}
-          textSize={textSize}
-          send={
-            routeChoiceOpen ? null : (
-              // No tooltip: a button that says Send needs none, and ⌘↵ is named only to assistive technology
-              // (approval "inbox-send-no-shortcut-hint").
-              <button type="button" className="ib-btn ib-pri ib-rsend" ref={sendRef} data-reply-send="" onClick={pressSend} disabled={sending || !!voice?.handle.busy || !!voice?.handle.others.busy} aria-keyshortcuts={sendAria}>
-                {/* While it sends the spinner takes the word's place and Send keeps its width, so nothing beside it moves. */}
-                {sending && <span className="ib-spin" aria-hidden="true" />}
-                {/* A phone: the round arrow; the word stays as the button's name. */}
-                {phone && <Icon name="arrowUp" size={20} className="ib-rsend-i" />}
-                <span className="ib-rsend-w">{w.send}</span>
-              </button>
-            )
-          }
-          clip={onAttachFiles && PlusMenu ? <PlusMenu iconSize={phone ? 20 : 16} phone={phone} onCanvas={onCanvas} onFiles={onAttachFiles} /> : null}
-          skills={
-            skills ? (
-              <Tip content={w.skillsTip}>
-                <button type="button" className="ib-ricon" aria-label={w.skillsLabel} data-reply-skills="" onClick={skills.onOpen}>
-                  <Icon name="cube" size={phone ? 20 : 16} />
-                </button>
-              </Tip>
-            ) : null
-          }
-          mic={voice ? <voice.parts.MicButton voice={voice.handle} phone={phone} /> : null}
-          status={voice ? <voice.parts.StatusLine voice={voice.handle} phone={phone} /> : null}
-          files={
-            files.length >= REPLY_FILES_SUMMARY_FROM ? (
-              <button type="button" className="ib-rchip ib-rfilesn" data-reply-files-count="" aria-label={w.filesCountLabel(files.length)} onClick={onShowFiles}>
-                <Icon name="clip" size={13} />
-                {w.filesCount(files.length)}
-              </button>
-            ) : null
-          }
-          chips={chips}
-          // The comments list the full-screen card draws is not open in the box.
-          summary={Summary ? <Summary skip={replySkip} dropped={dropped} comments={comments ? { ...comments, list: comments.list?.card ? null : comments.list } : null} /> : null}
-          pill={phone ? recipientPill : null}
-          aside={aside}
-          hint={skills?.noneHint ? w.noSkills : null}
-          discard={
-            // While the live-session choice is open it stands in for Send and the bin, as it did for Send's
-            // row, so nothing can close the box under it. After a conflict the bin is "Discard mine": the
-            // other window's draft is never deleted from here.
-            phone || routeChoiceOpen ? null : conflict !== null ? (
-              <Tip content={w.discardMineTip}>
-                <button type="button" className="ib-ricon ib-rdiscard" aria-label={w.discardMineLabel} data-reply-discard="" onClick={conflict.onDiscard}>
-                  <Icon name="trash" size={16} />
-                </button>
-              </Tip>
-            ) : (
-              <Tip content={w.discardTip}>
-                <button type="button" className="ib-ricon ib-rdiscard" aria-label={w.discardLabel} data-reply-discard="" onClick={onDiscardDraft}>
-                  <Icon name="trash" size={16} />
-                </button>
-              </Tip>
-            )
-          }
-        />
+        {chat ? (
+          <ChatRow
+            phone={phone}
+            text={sendingWords ? null : replyText}
+            action={routeChoiceOpen ? null : variant.action}
+            placeholder={placeholder}
+            extra={(!sending && files.length > 0) || draftAnswers.length > 0 || draftActions.length > 0}
+            tools={variant.tools}
+            editor={editor}
+            clip={clip}
+            mic={mic}
+            status={status}
+            files={sending ? null : fileCount}
+            pill={recipientPill}
+            summary={replySummaryShown ? summary : null}
+            hint={skills?.noneHint ? w.noSkills : null}
+          />
+        ) : (
+          <ReplyRow
+            phone={phone}
+            keepOpen={replySkip.keepOpen}
+            fold={fold}
+            onFold={onFold}
+            fitKey={fitKey}
+            textSize={textSize}
+            send={send}
+            clip={clip}
+            skills={
+              skills ? (
+                <Tip content={w.skillsTip}>
+                  <button type="button" className="ib-ricon" aria-label={w.skillsLabel} data-reply-skills="" onClick={skills.onOpen}>
+                    <Icon name="cube" size={phone ? 20 : 16} />
+                  </button>
+                </Tip>
+              ) : null
+            }
+            mic={mic}
+            status={status}
+            files={fileCount}
+            chips={chips}
+            // The comments list the full-screen card draws is not open in the box.
+            summary={summary}
+            pill={phone ? recipientPill : null}
+            aside={aside}
+            hint={skills?.noneHint ? w.noSkills : null}
+            discard={
+              // While the live-session choice is open it stands in for Send and the bin, as it did for Send's
+              // row, so nothing can close the box under it. After a conflict the bin is "Discard mine": the
+              // other window's draft is never deleted from here.
+              phone || routeChoiceOpen ? null : conflict !== null ? (
+                <Tip content={w.discardMineTip}>
+                  <button type="button" className="ib-ricon ib-rdiscard" aria-label={w.discardMineLabel} data-reply-discard="" onClick={conflict.onDiscard}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                </Tip>
+              ) : (
+                <Tip content={w.discardTip}>
+                  <button type="button" className="ib-ricon ib-rdiscard" aria-label={w.discardLabel} data-reply-discard="" onClick={onDiscardDraft}>
+                    <Icon name="trash" size={16} />
+                  </button>
+                </Tip>
+              )
+            }
+          />
+        )}
         {dropOver && (
           <div className="ib-rdrop" aria-hidden="true" data-box-drop="">
             <Icon name="clip" size={18} />
@@ -265,9 +300,9 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         )}
       </div>
       <div className="ib-sr" role="status">
-        {replySkip.keepOpen ? '' : w.skipped(replySkip.count)}
+        {away || replySkip.keepOpen ? '' : w.skipped(replySkip.count)}
       </div>
-      {routeChoiceOpen ? routeChoice : errorLine}
+      {!away && (routeChoiceOpen ? routeChoice : errorLine)}
     </>
   );
 }

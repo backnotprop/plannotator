@@ -984,10 +984,10 @@ describe("Super Threads Step 1 server integration (GitHub · Every event · No A
     expect(pr100Row).toBeDefined();
     expect(pr100Row!.thread_id).not.toBe(digestRow.thread_id);
 
-    // 6. Deleting the Super Thread purges its ledger directory completely.
+    // 6. Deleting the Super Thread keeps its ledger for the window's Undo (inbox-super-restore.test.ts: a prune takes it later).
     const ledgerDir = join(dataDir, "inbox", "super", row.id);
     expect(existsSync(ledgerDir)).toBe(true);
     engineRestarted.remove(row.id);
-    expect(existsSync(ledgerDir)).toBe(false);
+    expect(existsSync(ledgerDir)).toBe(true);
   });
 });

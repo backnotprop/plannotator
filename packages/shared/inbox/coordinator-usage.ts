@@ -3,7 +3,9 @@
  * account's plan usage as the Inbox last read it for the Accounts page. Pure: it is given the readers' kept answers and starts no read. An
  * account's address is never passed on, only its name here.
  */
-import type { InboxAccount, InboxAccountsRead, InboxAgent, InboxCodexAccount, InboxOpenCodeUsage } from "@plannotator/core/inbox-types";
+import type { InboxAccount, InboxAccountsRead, InboxAgent, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage, InboxRunsOn } from "@plannotator/core/inbox-types";
+import { openCodeBudgetName, openCodeBudgetPercent, openCodeBudgetSpend } from "@plannotator/core/inbox-opencode-budget";
+import { piPlansOf } from "@plannotator/core/inbox-pi-plan";
 import { ageWords } from "./coordinator-view";
 
 /**
@@ -22,9 +24,10 @@ export interface CoordinatorUsageReads {
   claude: KeptUsage<InboxAccountsRead> | null;
   codex: KeptUsage<InboxCodexAccount> | null;
   opencode: KeptUsage<InboxOpenCodeUsage> | null;
+  antigravity: KeptUsage<InboxAntigravityUsage> | null;
 }
 
-export type CoordinatorUsageAgent = "claude-code" | "codex" | "opencode";
+export type CoordinatorUsageAgent = "claude-code" | "codex" | "opencode" | "antigravity" | "pi";
 
 export interface CoordinatorUsageLimit {
   /** Null: the limit has reset since the reading, so its figure is no longer true. */
@@ -33,6 +36,10 @@ export interface CoordinatorUsageLimit {
   reset_since_read: boolean;
   /** The plan refuses requests on it now, whatever its figure says (OpenCode Go). */
   refused?: true;
+  /** How many are left, where the plan counts instead of giving a percentage (Antigravity). */
+  left?: number;
+  /** Dollars spent and allowed, for a budget (OpenCode Console). */
+  spend?: string;
 }
 
 export interface CoordinatorUsageAccount {
@@ -48,6 +55,8 @@ export interface CoordinatorUsageAccount {
   other: (CoordinatorUsageLimit & { name: string })[];
   read_at: string | null;
   old: boolean;
+  /** Limit resets banked for the person, and when the first expires. Only the person uses one, in the Inbox window. */
+  resets?: { available: number; use_by: string | null };
   /** Why there are no figures; null when there are. */
   no_figures: string | null;
 }
@@ -106,9 +115,14 @@ export interface CoordinatorUsage {
   accounts: CoordinatorUsageAccount[];
   /** Agent kinds with no reading at all. */
   not_read: CoordinatorUsageAgent[];
+  /** The other kinds a coordinator starts: the Inbox has no reader of their plans, so none will ever show. */
+  no_reader: string[];
 }
 
-const NAMES: Record<CoordinatorUsageAgent, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode" };
+/** Said, so a kind missing from the lines is not taken for one with room. */
+const NO_READER = ["Pi", "Oh My Pi", "Mistral Vibe"];
+
+const NAMES: Record<CoordinatorUsageAgent, string> = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", antigravity: "Antigravity", pi: "Pi" };
 
 const iso = (ms: number) => new Date(ms).toISOString();
 
@@ -134,10 +148,10 @@ function noClaudeFigures(a: InboxAccount): string | null {
   return a.usageStatus === null && a.usageError === null ? "not read yet" : "could not be read";
 }
 
-export function coordinatorUsage(reads: CoordinatorUsageReads, computer: CoordinatorUsage["computer"], cloud: string[], now: number): CoordinatorUsage {
+export function coordinatorUsage(reads: CoordinatorUsageReads, computer: CoordinatorUsage["computer"], cloud: string[], now: number, piRuns: readonly InboxRunsOn[] = []): CoordinatorUsage {
   const accounts: CoordinatorUsageAccount[] = [];
   const not_read: CoordinatorUsageAgent[] = [];
-  const base = (agent: CoordinatorUsageAgent, account: string, at: number | null) => ({
+  const base = (agent: CoordinatorUsageAgent, account: string, at: number | null): CoordinatorUsageAccount => ({
     agent,
     account,
     plan: null as string | null,
@@ -150,7 +164,7 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
     no_figures: null as string | null,
   });
 
-  const { claude, codex, opencode } = reads;
+  const { claude, codex, opencode, antigravity } = reads;
   // `not_installed` here is the reader's own tool missing, not Claude Code: nothing was read.
   if (!claude || claude.read.state === "not_installed" || claude.read.state === "off") not_read.push("claude-code");
   else if (claude.read.state === "failed") accounts.push({ ...base("claude-code", "Main", claude.at), no_figures: "could not be read" });
@@ -175,6 +189,7 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
     else if (codex.read.kind === "api_key") row.no_figures = "API key, no plan limits";
     else {
       row.plan = codex.read.plan;
+      if (codex.read.resets) row.resets = codex.read.resets;
       // A window with no length: the first is the 5-hour one, the second the week's, as the page reads them.
       (codex.read.limits ?? []).forEach((l, i) => {
         const mins = l.window_mins ?? (i === 0 ? 300 : 10_080);
@@ -194,8 +209,8 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
   else if (opencode.read.state === "unknown") accounts.push({ ...base("opencode", "Main", opencode.at), no_figures: "could not be read" });
   else if (opencode.read.state === "signed_in") {
     const row = base("opencode", "Main", Date.parse(opencode.read.read_at));
-    if (!opencode.read.go) row.no_figures = "OpenCode Console, no Go plan";
-    else {
+    if (!opencode.read.go && opencode.read.budgets.length === 0) row.no_figures = "pay as you go, no limit set";
+    if (opencode.read.go) {
       row.plan = "Go";
       for (const l of opencode.read.limits) {
         const at = limit(l.used_percent, l.resets_at, now);
@@ -205,9 +220,35 @@ export function coordinatorUsage(reads: CoordinatorUsageReads, computer: Coordin
         else row.other.push({ name: "month", ...read });
       }
     }
+    for (const b of opencode.read.budgets) {
+      const read = limit(openCodeBudgetPercent(b), b.resets_at, now);
+      row.other.push({ name: openCodeBudgetName(b), ...read, spend: openCodeBudgetSpend(b), ...(b.spent >= b.limit && !read.reset_since_read ? { refused: true as const } : {}) });
+    }
     accounts.push(row);
   }
-  return { computer, cloud, accounts, not_read };
+  if (!antigravity) not_read.push("antigravity");
+  else if (antigravity.read.state === "unknown") accounts.push({ ...base("antigravity", "Main", antigravity.at), no_figures: "could not be read" });
+  else if (antigravity.read.state === "old") accounts.push({ ...base("antigravity", "Main", null), no_figures: "update Antigravity to see its limits" });
+  // It may still run on an API key, billed per use. The page shows nothing for it; here, silence could read as room.
+  else if (antigravity.read.state === "signed_out") accounts.push({ ...base("antigravity", "Main", antigravity.at), no_figures: "not signed in with Google, no plan limits" });
+  else if (antigravity.read.state === "read") {
+    if (antigravity.read.groups.length === 0) accounts.push({ ...base("antigravity", "Main", antigravity.at), no_figures: "this plan reports no limits" });
+    // One sign-in: each row is a group of models with limits of its own.
+    for (const group of antigravity.read.groups) {
+      const row = base("antigravity", group.name, antigravity.at);
+      for (const l of group.limits) {
+        const read: CoordinatorUsageLimit = l.used_percent === null ? { used_percent: null, resets_at: l.resets_at, reset_since_read: false, left: l.left ?? 0 } : limit(l.used_percent, l.resets_at, now);
+        if (l.window === "5h") row.five_hour = read;
+        else if (l.window === "week") row.week = read;
+        else row.other.push({ name: l.name ?? "other limit", ...read });
+      }
+      accounts.push(row);
+    }
+  }
+  // Pi has no plan of its own: whose limit its sessions here use up, with no figure, so nothing is counted twice.
+  const pi = piPlansOf(piRuns);
+  for (const plan of pi) accounts.push({ ...base("pi", plan.name, null), no_figures: plan.text.charAt(0).toLowerCase() + plan.text.slice(1) });
+  return { computer, cloud, accounts, not_read, no_reader: NO_READER.filter((name) => name !== NAMES.pi || pi.length === 0) };
 }
 
 function computerText({ memory_free_percent: free, memory_pressure: pressure, swap_used_gb: swap, processor, agents }: NonNullable<CoordinatorUsage["computer"]>): string {
@@ -221,17 +262,20 @@ function computerText({ memory_free_percent: free, memory_pressure: pressure, sw
 export function coordinatorUsageText(usage: CoordinatorUsage, now: number): string {
   const words = (name: string, l: CoordinatorUsageLimit | null) => {
     if (!l) return `${name} not reported`;
+    if (l.left !== undefined) return `${name} ${l.left} left`;
     if (l.used_percent === null) return `${name} reset since this reading`;
-    return `${name} ${l.used_percent}% used${l.refused ? ", at its limit now" : ""}${l.resets_at ? `, resets in ${ageWords(Date.parse(l.resets_at) - now)} (${l.resets_at.slice(0, 16)}Z)` : ""}`;
+    return `${name} ${l.used_percent}% used${l.spend ? ` (${l.spend})` : ""}${l.refused ? ", at its limit now" : ""}${l.resets_at ? `, resets in ${ageWords(Date.parse(l.resets_at) - now)} (${l.resets_at.slice(0, 16)}Z)` : ""}`;
   };
   const lines = usage.accounts.map((a) => {
-    const several = usage.accounts.filter((b) => b.agent === a.agent).length > 1;
+    const several = usage.accounts.some((b) => b.agent === a.agent && !b.in_use);
     const head = `${NAMES[a.agent]} · ${a.account}${a.plan ? ` (${a.plan})` : ""}${several && a.in_use ? " [new agents use this one]" : ""}`;
-    const figures = a.no_figures ? [a.no_figures] : [words("5 hours", a.five_hour), words("week", a.week), ...a.other.map((l) => words(l.name, l))];
+    const figures = a.no_figures ? [a.no_figures] : [...(a.five_hour || a.week || a.other.length === 0 ? [words("5 hours", a.five_hour), words("week", a.week)] : []), ...a.other.map((l) => words(l.name, l))];
     const read = a.read_at ? `read ${ageWords(now - Date.parse(a.read_at))} ago${a.old ? " (old: it may have changed)" : ""}` : null;
-    return [head, ...figures, read].filter(Boolean).join(" · ");
+    const banked = a.resets ? `${a.resets.available} limit ${a.resets.available === 1 ? "reset" : "resets"} banked${a.resets.use_by ? `, first expires ${a.resets.use_by.slice(0, 10)}` : ""} (only the person can use one, on the Usage page or in the stopped thread)` : null;
+    return [head, ...figures, banked, read].filter(Boolean).join(" · ");
   });
   lines.unshift(...(usage.computer ? [computerText(usage.computer)] : []), ...usage.cloud);
   if (usage.not_read.length > 0) lines.push(`Plan usage not read: ${usage.not_read.map((agent) => NAMES[agent]).join(", ")}.`);
-  return lines.join("\n") || "No usage to show.";
+  lines.push(`No plan figures for ${usage.no_reader.join(", ")}: the Inbox can't read them.`);
+  return lines.join("\n");
 }

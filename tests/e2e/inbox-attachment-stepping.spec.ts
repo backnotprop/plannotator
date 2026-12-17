@@ -25,6 +25,7 @@
  * PNGs, light and dark, land in PLANNOTATOR_E2E_SHOTS_DIR (default .local/proof/attachment-stepping).
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { expect, test, type Browser, type BrowserContext, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -217,8 +218,8 @@ test('beside the thread: "1 of 5 · SCOPE.md" in the bar, the name gone from the
   await expect(pane()).toBeVisible();
   await expect(pane()).not.toHaveClass(/ib-full/);
   await expectAt(1, 'SCOPE.md');
-  await expect(page.locator('[data-step-name]')).toHaveText('SCOPE.md');
-  await expect(pane().locator('[data-header-name]')).toHaveCount(0);
+  await expect(page.locator('[data-step-name], [data-view-foot]')).toHaveCount(0);
+  await expect(pane().locator('[data-header-name]')).toHaveText('SCOPE.md');
   await expect(pane()).toHaveAttribute('aria-label', 'SCOPE.md, file 1 of 5');
   await expect(page.locator('[data-step-prev]')).toHaveAttribute('aria-disabled', 'true');
   await expect(page.getByRole('navigation', { name: 'Files in this thread' })).toBeVisible();
@@ -227,13 +228,13 @@ test('beside the thread: "1 of 5 · SCOPE.md" in the bar, the name gone from the
   // It keeps its words: the highlight and aria-current alone say which file is open.
   await expect(tile.locator('.ib-open')).toHaveText('Open');
   await expect(tile).toHaveAttribute('aria-label', 'Open SCOPE.md');
-  // The bar is a row of the pane under the file, never over it.
+  // The bar is a row of the pane above the file, never over it.
   const geometry = await page.evaluate(() => {
     const body = document.querySelector('[data-attachment-pane] .ib-vbody')!.getBoundingClientRect();
-    const bar = document.querySelector('[data-view-foot]')!.getBoundingClientRect();
-    return { bodyBottom: body.bottom, barTop: bar.top };
+    const bar = document.querySelector('[data-attachment-pane] .ib-vhead')!.getBoundingClientRect();
+    return { bodyTop: body.top, barBottom: bar.bottom };
   });
-  expect(geometry.barTop).toBeGreaterThanOrEqual(geometry.bodyBottom - 0.5);
+  expect(geometry.barBottom).toBeLessThanOrEqual(geometry.bodyTop + 0.5);
   await shot('01-side-markdown');
 });
 
@@ -252,7 +253,7 @@ test('] and › step in thread order, keep the frame, and replace the route; ins
   await expect(htmlFrame().locator('#pay')).toHaveText('Pay now');
   await shot('02-full-html');
   // Beside the thread for the rest: a step keeps that frame too.
-  await page.getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(pane()).not.toHaveClass(/ib-full/);
 
   // The page's text field keeps [ and ], armed or not.
@@ -310,7 +311,7 @@ test('] and › step in thread order, keep the frame, and replace the route; ins
   await shot('03-end');
 });
 
-test('the peek opens upward, a picture list grouped by message, and jumps; focus returns to the pill', async () => {
+test('the peek opens below the header, a picture list grouped by message, and jumps; focus returns to the pill', async () => {
   const page = world.page;
   await label().click();
   const peek = page.getByRole('grid', { name: 'Files in this thread' });
@@ -320,10 +321,10 @@ test('the peek opens upward, a picture list grouped by message, and jumps; focus
   await expect(peek.locator('[aria-selected="true"]')).toContainText('refund-policy.pdf');
   const placement = await page.evaluate(() => {
     const menu = document.querySelector('[data-step-list]')!.getBoundingClientRect();
-    const bar = document.querySelector('[data-view-foot]')!.getBoundingClientRect();
-    return { menuBottom: menu.bottom, barTop: bar.top };
+    const bar = document.querySelector('[data-attachment-pane] .ib-vhead')!.getBoundingClientRect();
+    return { menuTop: menu.top, barBottom: bar.bottom };
   });
-  expect(placement.menuBottom).toBeLessThanOrEqual(placement.barTop);
+  expect(placement.menuTop).toBeGreaterThanOrEqual(placement.barBottom);
   await shot('04-list-open');
   await peek.getByRole('gridcell', { name: /SCOPE\.md/ }).click();
   await expectAt(1, 'SCOPE.md');

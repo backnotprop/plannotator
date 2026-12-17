@@ -12,9 +12,11 @@ const MIN = 60_000;
 const inMinutes = (n: number) => new Date(NOW + n * MIN).toISOString();
 const win = (pct: number, resets: number) => ({ pct, resetsAt: inMinutes(resets), countdown: null, clock: null });
 const account = (over: Partial<InboxAccount>): InboxAccount => ({ number: 1, alias: "Main", email: null, organizationName: null, isOrganization: false, active: true, usageStatus: "ok", usageError: null, usageRetryAt: null, usage: null, usageAgeSeconds: 240, ...over });
-const none: CoordinatorUsageReads = { claude: null, codex: null, opencode: null };
+const none: CoordinatorUsageReads = { claude: null, codex: null, opencode: null, antigravity: null };
 const claude = (...accounts: InboxAccount[]): CoordinatorUsageReads => ({ ...none, claude: { at: NOW, read: { state: "accounts", accounts } } });
 const read = (reads: CoordinatorUsageReads) => coordinatorUsage(reads, null, [], NOW);
+/** Always the last line: the kinds a coordinator starts whose plans the Inbox has no reader for. */
+const NO_READER = "No plan figures for Pi, Oh My Pi, Mistral Vibe: the Inbox can't read them.";
 const text = (reads: CoordinatorUsageReads) => coordinatorUsageText(read(reads), NOW);
 
 describe("coordinator usage", () => {
@@ -22,12 +24,25 @@ describe("coordinator usage", () => {
     const reads: CoordinatorUsageReads = {
       claude: { at: NOW, read: { state: "accounts", accounts: [account({ plan: "max", usage: { fiveHour: win(90.4, 70), sevenDay: win(62, 3 * 24 * 60), scoped: [{ name: "Opus", ...win(30, 600) }] } })] } },
       codex: { at: NOW - 4 * MIN, read: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", limits: [{ used_percent: 7, window_mins: 300, resets_at: inMinutes(200) }, { used_percent: 11, window_mins: 10_080, resets_at: null }] } },
-      opencode: { at: NOW, read: { state: "signed_in", go: true, read_at: inMinutes(-1), limits: [{ window: "5h", used_percent: 40, limited: true, resets_at: inMinutes(30) }, { window: "month", used_percent: 5, limited: false, resets_at: null }] } },
+      opencode: { at: NOW, read: { state: "signed_in", go: true, budgets: [{ shared: true, covers: null, per_model: false, limit: 50, spent: 32, resets_at: null }], read_at: inMinutes(-1), limits: [{ window: "5h", used_percent: 40, limited: true, resets_at: inMinutes(30) }, { window: "month", used_percent: 5, limited: false, resets_at: null }] } },
+      antigravity: {
+        at: NOW,
+        read: {
+          state: "read",
+          groups: [
+            { name: "Gemini models", limits: [{ window: "5h", name: null, used_percent: 20, left: null, resets_at: inMinutes(60) }, { window: "week", name: null, used_percent: 80, left: null, resets_at: null }] },
+            { name: "Claude and GPT models", limits: [{ window: "week", name: null, used_percent: null, left: 12, resets_at: null }] },
+          ],
+        },
+      },
     };
     expect(text(reads).split("\n")).toEqual([
       "Claude Code · Main (max) · 5 hours 90% used, resets in 1 h (2026-12-14T13:10Z) · week 62% used, resets in 3 d (2026-12-17T12:00Z) · Opus week 30% used, resets in 10 h (2026-12-14T22:00Z) · read 4 min ago",
       "Codex · Main (ChatGPT Pro) · 5 hours 7% used, resets in 3 h (2026-12-14T15:20Z) · week 11% used · read 4 min ago",
-      "OpenCode · Main (Go) · 5 hours 40% used, at its limit now, resets in 30 min (2026-12-14T12:30Z) · week not reported · month 5% used · read 1 min ago",
+      "OpenCode · Main (Go) · 5 hours 40% used, at its limit now, resets in 30 min (2026-12-14T12:30Z) · week not reported · month 5% used · Workspace budget 64% used ($32 of $50) · read 1 min ago",
+      "Antigravity · Gemini models · 5 hours 20% used, resets in 1 h (2026-12-14T13:00Z) · week 80% used · read 1 min ago",
+      "Antigravity · Claude and GPT models · 5 hours not reported · week 12 left · read 1 min ago",
+      NO_READER,
     ]);
     expect(read(reads).accounts[0]).toMatchObject({ agent: "claude-code", five_hour: { used_percent: 90, resets_at: inMinutes(70), reset_since_read: false }, read_at: inMinutes(-4), old: false, in_use: true });
   });
@@ -40,13 +55,41 @@ describe("coordinator usage", () => {
   });
 
   test("not read is said, never a figure", () => {
-    expect(read(none)).toEqual({ computer: null, cloud: [], accounts: [], not_read: ["claude-code", "codex", "opencode"] });
-    expect(text(none)).toBe("Plan usage not read: Claude Code, Codex, OpenCode.");
+    expect(read(none)).toEqual({ computer: null, cloud: [], accounts: [], not_read: ["claude-code", "codex", "opencode", "antigravity"], no_reader: ["Pi", "Oh My Pi", "Mistral Vibe"] });
+    expect(text(none)).toBe(`Plan usage not read: Claude Code, Codex, OpenCode, Antigravity.\n${NO_READER}`);
     // The reader's own tool missing: nothing is known of Claude Code.
     expect(read({ ...none, claude: { at: NOW, read: { state: "not_installed" } } }).not_read).toContain("claude-code");
     const failed = read({ ...none, claude: { at: NOW, read: { state: "failed", reason: "timed_out" } }, codex: { at: NOW, read: { state: "unknown" } } });
     expect(failed.accounts.map((a) => [a.agent, a.five_hour, a.no_figures])).toEqual([["claude-code", null, "could not be read"], ["codex", null, "could not be read"]]);
     expect(read({ ...none, codex: { at: NOW, read: { state: "signed_in", kind: "api_key", plan: null, limits: null } } }).accounts[0]!.no_figures).toBe("API key, no plan limits");
+  });
+
+  test("Antigravity with no figures says why, so its silence is not taken for room; not installed, it is left out", () => {
+    const said = (state: "signed_out" | "old" | "unknown" | "missing") => read({ ...none, antigravity: { at: NOW, read: { state } } }).accounts.map((a) => a.no_figures);
+    expect([said("signed_out"), said("old"), said("unknown"), said("missing")]).toEqual([["not signed in with Google, no plan limits"], ["update Antigravity to see its limits"], ["could not be read"], []]);
+    expect(read({ ...none, antigravity: { at: NOW, read: { state: "read", groups: [] } } }).accounts.map((a) => a.no_figures)).toEqual(["this plan reports no limits"]);
+  });
+
+  test("OpenCode without Go: its budgets alone, or that no limit is set; a spent budget is at its limit", () => {
+    const console = (budgets: object[]) => text({ ...none, opencode: { at: NOW, read: { state: "signed_in", go: false, limits: [], budgets: budgets as never, read_at: inMinutes(0) } } }).split("\n")[0];
+    expect(console([])).toBe("OpenCode · Main · pay as you go, no limit set · read 1 min ago");
+    expect(console([{ shared: false, covers: "Anthropic", per_model: false, limit: 20, spent: 20, resets_at: inMinutes(60) }])).toBe("OpenCode · Main · Your budget for Anthropic 100% used ($20 of $20), at its limit now, resets in 1 h (2026-12-14T13:00Z) · read 1 min ago");
+  });
+
+  test("Codex's banked resets are said, with who uses one; none banked says nothing", () => {
+    const said = (resets?: { available: number; use_by: string | null }) => coordinatorUsageText(coordinatorUsage({ ...none, codex: { at: NOW, read: { state: "signed_in", kind: "chatgpt", plan: null, limits: [{ used_percent: 97, window_mins: 300, resets_at: null }], ...(resets ? { resets } : {}) } } }, null, [], NOW), NOW);
+    expect(said({ available: 2, use_by: "2027-01-04T10:00:00.000Z" })).toContain("2 limit resets banked, first expires 2027-01-04 (only the person can use one");
+    expect(said()).not.toContain("banked");
+  });
+
+  test("Pi says whose limit its sessions use up, never a figure; with none running it stays among the kinds with no figures", () => {
+    const usage = coordinatorUsage(none, null, [], NOW, [{ provider: "openai-codex", name: "ChatGPT Codex", signed_in: true }, { provider: "groq", name: "Groq", signed_in: false }]);
+    expect(coordinatorUsageText(usage, NOW).split("\n")).toEqual([
+      "Pi · Codex · counts toward your Codex limits",
+      "Pi · Groq API key · billed per use",
+      "Plan usage not read: Claude Code, Codex, OpenCode, Antigravity.",
+      "No plan figures for Oh My Pi, Mistral Vibe: the Inbox can't read them.",
+    ]);
   });
 
   test("this computer first; what could not be read is said, never 0", () => {

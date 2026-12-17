@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { ChatFrameLauncher, ChatWindowStore, useChatFrameFocusReturn } from '@plannotator/ui/components/chat';
-import type { InboxAskChat, InboxAskConversationWire, InboxAskModel } from '../api';
+import { InboxApiError, type InboxAskChat, type InboxAskConversationWire, type InboxAskModel } from '../api';
+import { linkedMachineFacts, machineOf, onLinkedMachines } from '../inboxUrl';
 import { useOpenInCodeRegion } from '../components/OpenIn';
 import { AskChat } from './AskChat';
 import { onAskChange } from './askEvents';
@@ -12,6 +13,7 @@ import { sideQuote } from './askWords';
 import { sideButtonFor, sideOffWords, type SideButton } from './sideButton';
 import { SideChatCorner, takeSideFlight, type SideFlight } from './SideChatCorner';
 import { useSideDebug, type SideDebugFrom } from './useSideDebug';
+export { useAskThread } from './askMachine';
 
 interface ChatState {
   hasChat: boolean;
@@ -128,6 +130,10 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
   };
 
   const [read, keepRead, setRead] = useKeptState<{ threadId: string; model: InboxAskModel } | null>(null);
+  /** A linked computer's thread whose computer could not be reached on the last read: Side says so, in its words. */
+  const [away, keepAway] = useKeptState<{ threadId: string; words: string } | null>(null);
+  // That computer asleep or back: its thread's chat is read again (askMachine.ts).
+  const ownerState = useSyncExternalStore(onLinkedMachines, () => linkedMachineFacts(machineOf(askFor) ?? '')?.state ?? null, () => null);
   const [picked, setPicked] = useState<InboxAskChat | null>(null);
   const [focusRequest, setFocusRequest] = useState(0);
   /** SideChatCorner draws the circle (not hidden for want of a pane to cut, or for something else's corner). */
@@ -155,20 +161,26 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
       (model) => {
         // The same answer keeps the held one: a `deliveries` frame (about once a second while agents work) reads
         // every thread's Ask, and a new object each time drew the whole window again for nothing.
-        if (seq === readSeq.current) keepRead({ threadId: reading, model });
+        if (seq !== readSeq.current) return;
+        keepRead({ threadId: reading, model });
+        keepAway(null);
       },
-      () => {
-        // Nothing to show for this thread; the next event reads again.
+      (cause) => {
+        // Nothing to show for this thread; the next event reads again. A linked computer away says so on Side.
+        if (seq === readSeq.current && cause instanceof InboxApiError && cause.code === 'machine_offline') keepAway({ threadId: reading, words: cause.message });
       },
     );
   }, []);
 
   useEffect(() => {
     reload();
+    // A linked computer's chat is read on its own `ask` event and when that computer's state moves, never on this
+    // Inbox's every-second `deliveries` (null): each would be a read over the network.
+    const far = machineOf(askFor) !== null;
     return onAskChange((changed) => {
-      if (changed === null || changed === askFor) reload();
+      if (changed === askFor || (changed === null && !far)) reload();
     });
-  }, [askFor, reload]);
+  }, [askFor, reload, ownerState]);
 
   const adopt = useCallback(
     (conversation: InboxAskConversationWire) => {
@@ -270,13 +282,14 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
   const showCircle = sideCircle(corner, phone) && !closed;
   corner.circle = showCircle && drawn;
 
-  const canAsk = model?.can_ask === true;
+  const awayWords = away?.threadId === askFor ? away.words : null;
+  const canAsk = model?.can_ask === true && !awayWords;
   const side = useCallback((selected: string, source?: string) => askWith(sideQuote(selected), source), [askWith]);
   const sideWords = useCallback((words: string, taken?: () => void) => askWith(words, undefined, taken, true), [askWith]);
 
   const sideHost = model?.agent?.host ?? null;
   // The owner can't be asked now, and the Inbox says why: Side stays in the bar, disabled, its tooltip the reason.
-  const sideOff = !canAsk && !phone ? sideOffWords(model?.ask_reason, sideHost) : null;
+  const sideOff = !canAsk && !phone ? (awayWords ?? sideOffWords(model?.ask_reason, sideHost)) : null;
   const debug = useSideDebug({ from: debugFrom, threadId: askFor, host: sideHost, reason: model?.ask_reason, askPossible: model?.ask_possible, words: sideOff, subject: model?.subject ?? null, openThread });
   const sideButton = useMemo(() => ({ ...sideButtonFor(sideHost, model?.agent?.session), thread: askFor, ...(sideOff ? { off: sideOff, ...(debug.shown ? { offShown: debug.shown } : {}), ...(debug.action ? { offAction: debug.action } : {}) } : {}) }), [sideHost, sideOff, debug, askFor, model?.agent?.session]);
 

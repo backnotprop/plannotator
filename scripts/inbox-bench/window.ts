@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { setTimeout as sleep } from "node:timers/promises";
 import { launchRawChromium } from "../../tests/e2e/raw-cdp.ts";
 
-const { size, origin, chat, probe, probeSession, sessions } = JSON.parse(readFileSync(0, "utf8"));
+const { size, navigationOnly, origin, chat, probe, probeSession, sessions } = JSON.parse(readFileSync(0, "utf8"));
 const phone = size === "phone";
 const page = await launchRawChromium(phone ? { width: 390, height: 844 } : { width: 1440, height: 900 });
 const metrics: Record<string, number> = {};
@@ -13,9 +13,9 @@ const field = pane + " .ib-rbox textarea";
 const nav = "[data-coordinator-nav]";
 const worker = "[data-co-row] .ib-co-steps";
 
-async function shown(selector: string, condition = "true") {
+async function shown(selector: string, condition = "true", countRows = false) {
   // Stop on the frame after the requested content is in view, with one opportunity to paint.
-  await page.evaluate(`new Promise((resolve,reject) => {
+  return page.evaluate<number>(`new Promise((resolve,reject) => {
     const start = performance.now();
     function check() {
       const visible = [...document.querySelectorAll(${JSON.stringify(selector)})].some(el => {
@@ -24,7 +24,9 @@ async function shown(selector: string, condition = "true") {
           el.checkVisibility({opacityProperty:true, visibilityProperty:true}) && (${condition});
       });
       if (visible) {
-        requestAnimationFrame(() => resolve(true));
+        // Capture this frame. The worker list can mount before the next animation callback.
+        const rows = ${countRows} ? document.querySelectorAll('[data-co-row]').length : 0;
+        requestAnimationFrame(() => resolve(rows));
       } else if (performance.now() - start > 15000) reject(Error("Not visible: " + ${JSON.stringify(selector)}));
       else requestAnimationFrame(check);
     }
@@ -112,21 +114,44 @@ async function benchmark() {
     await shown(row, '!location.hash.includes("thread=") && !document.querySelector(' + JSON.stringify(pane) + ')');
   });
   await sleep(500);
+  if (chat) await coordinator();
+  else {
+    if (await page.evaluate("!!document.querySelector('[data-coordinator-nav]')")) throw Error("Unexpected coordinator");
+    metrics.ordinaryRows = await page.evaluate("document.querySelectorAll('.ib-lbody [data-thread-id]').length");
+  }
+  if (navigationOnly) return;
+  await sleep(1000);
+  const before = await page.heapAfterGc();
+  metrics.heapMiB = Math.round(before.jsHeapUsed / 1048576);
+  metrics.nodes = before.nodes;
+  console.log("INTERACTIONS", size, JSON.stringify(metrics));
+  const busy = await tasks();
+  const start = performance.now();
+  await sleep(60_000);
+  metrics.idleElapsedMs = Math.round(performance.now() - start);
+  metrics.idleBusyMs = Math.round(await tasks() - busy);
+  metrics.idleHeapMiB = Math.round((await page.heapAfterGc()).jsHeapUsed / 1048576);
+}
+
+async function coordinator() {
   if (phone) {
     await click('[data-sidebar="trigger"]');
     await shown(nav);
     await sleep(400);
   }
+  const startCoordinator = performance.now();
   await measure("coordinatorMs", async () => {
     await click(nav);
-    await shown('section[data-thread-id="' + chat + '"] .ib-body[data-message-id]',
-      'el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))');
+    metrics.rowsAtChat = await shown('section[data-thread-id="' + chat + '"] .ib-body[data-message-id]',
+      'el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))', true);
   });
   if (phone) {
     await shown("[data-co-phone-toggle]", 'el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2))');
     await click("[data-co-phone-toggle]");
   }
-  await shown(worker, 'el.textContent === "0/2"');
+  metrics.rowsAtWorker = await shown(worker, 'el.textContent === "0/2"', true);
+  metrics.chatAndRowMs = Math.round(performance.now() - startCoordinator);
+  if (navigationOnly) return;
   await sleep(800);
   const id = await page.evaluate('document.querySelector("[data-co-row]").dataset.coRow');
   const target = '[data-co-row="' + id + '"] .ib-co-steps';
@@ -141,21 +166,10 @@ async function benchmark() {
     console.log("PANEL TIMEOUT", await page.evaluate(`document.querySelector(${JSON.stringify(target)})?.textContent`));
     metrics.panelTimeout = 1;
   }
-  await sleep(1000);
-  const before = await page.heapAfterGc();
-  metrics.heapMiB = Math.round(before.jsHeapUsed / 1048576);
-  metrics.nodes = before.nodes;
-  console.log("INTERACTIONS", size, JSON.stringify(metrics));
-  const busy = await tasks();
-  const start = performance.now();
-  await sleep(60_000);
-  metrics.idleElapsedMs = Math.round(performance.now() - start);
-  metrics.idleBusyMs = Math.round(await tasks() - busy);
-  metrics.idleHeapMiB = Math.round((await page.heapAfterGc()).jsHeapUsed / 1048576);
-  console.log("RESULT", size, JSON.stringify(metrics));
 }
 try {
   await benchmark();
+  console.log("RESULT", size, JSON.stringify(metrics));
 } catch (error) {
   console.error(await page.evaluate(`[location.hash, document.body.innerText.slice(0,700), document.body.innerText.slice(-500),
     [...document.querySelectorAll('section.ib-pane, .ib-rbox, [data-co-row], [data-coordinator-nav], .ib-lbody [data-thread-id]')].slice(0,6).map(el=>el.outerHTML.slice(0,220))]`));

@@ -13,19 +13,24 @@ import type { FieldVoiceParts } from '@plannotator/ui/components/inbox-thread/re
 import { Icon } from '../icons';
 import { isTouchScreen } from '../phone';
 import { textareaField } from '../voiceField';
-import { useVoiceBlock, useVoiceSettings, useVoiceShown, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
-import { voiceLine } from '../voiceLine';
+import { useVoiceBlock, useVoiceSettings, useVoiceShown, voiceNoServer, voiceService, voiceWhere, type VoiceBlock, type VoiceHandle } from '../voice';
+import { voiceLine, voiceWarning } from '../voiceLine';
 import { placeMarker, samePlace, type MarkerPlace, type MarkerRoom } from '../voiceMarker';
 import { watchVoiceMisses } from '../voiceMiss';
 import { voicePressProps } from '../voicePress';
-import { VOICE_BARS, type VoiceSession, type VoiceTrouble, type VoiceView } from '../voiceSession';
+import { VOICE_BARS, type VoiceMeter, type VoiceSession, type VoiceTrouble, type VoiceView } from '../voiceSession';
 
-/** The last bars of the level, written straight to the DOM on every tick. */
+/** The last bars of the level. Only paint when a new bar has arrived, about every third tick. */
 function Bars({ session, count }: { session: VoiceSession; count: number }) {
   const box = useRef<HTMLSpanElement>(null);
   useEffect(() => {
+    let last: VoiceMeter['bars'][number] | undefined;
     const draw = () => {
-      const shown = session.meter().bars.slice(VOICE_BARS - count);
+      const { bars } = session.meter();
+      const newest = bars.at(-1);
+      if (document.hidden || newest === last) return;
+      last = newest;
+      const shown = bars.slice(VOICE_BARS - count);
       const spans = box.current?.children;
       if (!spans) return;
       shown.forEach((bar, index) => {
@@ -47,7 +52,7 @@ function Bars({ session, count }: { session: VoiceSession; count: number }) {
   );
 }
 
-/** The status: re-renders when its words change, which is once a second at most. */
+/** Re-render only when the clock, the transcribed portion or the status changes. */
 function VoiceStatus({ voice, phone }: { voice: VoiceHandle; phone: boolean }) {
   const { session, view } = voice;
   const line = () => voiceLine(view, session.meter(), phone);
@@ -63,12 +68,29 @@ function VoiceStatus({ voice, phone }: { voice: VoiceHandle; phone: boolean }) {
       </button>
       <span className="ib-vsp" />
       {now.bars && <Bars session={session} count={phone ? 10 : VOICE_BARS} />}
-      {now.time && <span className="ib-dttime">{now.time}</span>}
+      {now.time && (
+        <span className="ib-dttime">
+          {now.time}
+          {now.transcribed && (
+            <span className="ib-vprogress" role="timer" aria-label={`${now.transcribed} transcribed`}>
+              {now.transcribed} done
+            </span>
+          )}
+        </span>
+      )}
+      {view.mode === 'tap' && <span className="ib-sr" role="status">{now.state === 'still-on' ? now.word : ''}</span>}
     </span>
   );
 }
 
-function MicButton({ voice, phone, block }: { voice: VoiceHandle; phone: boolean; block: VoiceBlock | null }) {
+interface MicProps {
+  voice: VoiceHandle;
+  phone: boolean;
+  /** A coordinator's chat has a separate finish button beside the mic. */
+  separateFinish?: boolean;
+}
+
+function MicButton({ voice, phone, block, separateFinish }: MicProps & { block: VoiceBlock | null }) {
   const { session, view } = voice;
   const live = view.phase === 'opening' || view.phase === 'listening';
   const tapped = view.phase === 'listening' && view.mode === 'tap';
@@ -82,7 +104,7 @@ function MicButton({ voice, phone, block }: { voice: VoiceHandle; phone: boolean
   // Opening shows from the press itself: lit, with the spinner, so a tap never looks like it did nothing. Its words
   // follow on the status line a moment later (VOICE_OPENING_SLOW_MS).
   const opening = view.phase === 'opening';
-  const label = block ? 'Dictate: not available here' : view.phase === 'sending' ? 'Transcribing' : opening ? 'Opening the microphone' : tapped ? 'Stop dictating' : live ? 'Dictating' : 'Dictate: hold to talk, or tap';
+  const label = block ? 'Dictate: not available here' : view.phase === 'sending' ? 'Transcribing' : opening ? 'Opening the microphone' : tapped ? (separateFinish ? 'Dictating' : 'Stop dictating') : live ? 'Dictating' : 'Dictate: hold to talk, or tap';
   return (
     <button
       ref={button}
@@ -94,7 +116,7 @@ function MicButton({ voice, phone, block }: { voice: VoiceHandle; phone: boolean
       data-voice-mic=""
       {...(block ? {} : voicePressProps(session))}
     >
-      {view.phase === 'sending' || opening ? <span className="ib-spin" /> : tapped ? <Icon name="stop" size={iconSize} /> : <Icon name="mic" size={iconSize} />}
+      {view.phase === 'sending' || opening ? <span className="ib-spin" /> : tapped && !separateFinish ? <Icon name="stop" size={iconSize} /> : <Icon name="mic" size={iconSize} />}
     </button>
   );
 }
@@ -120,13 +142,13 @@ export function VoiceFoot({ voice, phone, children }: { voice: VoiceHandle; phon
  * The mic alone, for a host that keeps the status in a place of its own in its row (`VoiceStatusLine`): the reply box,
  * where the mic never moves while a take runs (approval "inbox-reply-box", T6).
  */
-export function VoiceMicButton({ voice, phone }: { voice: VoiceHandle; phone: boolean }) {
+export function VoiceMicButton({ voice, phone, separateFinish }: MicProps) {
   const shown = useVoiceShown();
   const block = useVoiceBlock(shown);
   if (!shown) return null;
   return (
     <>
-      <MicButton voice={voice} phone={phone} block={block} />
+      <MicButton voice={voice} phone={phone} block={block} separateFinish={separateFinish} />
       <span className="ib-sr" role="status">
         {voice.view.said}
       </span>
@@ -158,15 +180,15 @@ interface Note {
   settings?: boolean;
 }
 
-function troubleNote(trouble: VoiceTrouble, api: boolean, where: string): Note {
-  const service = api ? 'OpenAI' : 'ChatGPT';
+function troubleNote(trouble: VoiceTrouble, api: boolean, where: string, apiService: string, noServer: boolean): Note {
+  const service = api ? (apiService ?? 'OpenAI') : 'ChatGPT';
   switch (trouble) {
     case 'notheard':
       return { tone: 'quiet', text: 'Nothing heard, so nothing was sent.' };
     case 'nothing':
       return { tone: 'quiet', text: 'Nothing heard in that clip.' };
     case 'badclip':
-      return { tone: 'error', text: 'That clip didn’t reach the Inbox whole, so nothing was sent. Try again.' };
+      return { tone: 'error', text: 'The Inbox couldn’t read this part of the recording.' };
     case 'blocked':
       return { tone: 'error', text: 'The browser blocked the microphone. Allow it in this site’s settings, then press the mic again.' };
     case 'micfailed':
@@ -182,31 +204,33 @@ function troubleNote(trouble: VoiceTrouble, api: boolean, where: string): Note {
       };
     case 'refused':
       return api
-        ? { tone: 'error', text: 'OpenAI turned this clip down.' }
+        ? { tone: 'error', text: service === 'OpenAI' ? 'OpenAI turned this clip down.' : `${service} didn’t send back a transcript.` }
         : { tone: 'error', text: 'ChatGPT turned this clip down. This route isn’t an official API, so it can be blocked or changed without notice.' };
     case 'keyrefused':
-      return { tone: 'error', text: 'OpenAI refused this API key.', settings: true };
+      return { tone: 'error', text: `${service} refused this API key.`, settings: true };
     case 'offline':
-      return { tone: 'error', text: `Could not reach ${service}. Your clip is kept until you close this box.` };
+      return { tone: 'error', text: `Could not reach ${service}. Retry to finish this recording.` };
     case 'inboxgone':
-      return { tone: 'error', text: 'Could not reach the Inbox. Your clip is kept until you close this box.' };
+      return { tone: 'error', text: 'Could not reach the Inbox. Retry to finish this recording.' };
     case 'codexfailed':
-      return { tone: 'error', text: `Codex didn’t answer on ${where}. Your clip is kept until you close this box.` };
+      return { tone: 'error', text: `Codex didn’t answer on ${where}. Retry to finish this recording.` };
     case 'notready':
-      return { tone: 'quiet', text: notReadyText(api, where), settings: true };
+      return { tone: 'quiet', text: notReadyText(api, where, apiService, noServer), settings: true };
     case 'voiceoff':
       return { tone: 'quiet', text: `Voice is off on ${where}.`, settings: true };
     case 'failed':
-      return { tone: 'error', text: 'Couldn’t transcribe this clip. Your clip is kept until you close this box.' };
+      return { tone: 'error', text: 'Couldn’t transcribe this clip. Retry to finish this recording.' };
   }
 }
 
-const notReadyText = (api: boolean, where: string) => (api ? `Voice needs an OpenAI API key on ${where}.` : `Voice needs Codex signed in with ChatGPT on ${where}.`);
+/** `apiService`: OpenAI, the own server's name, or what to say while it has no usable address. */
+const notReadyText = (api: boolean, where: string, apiService: string, noServer: boolean) =>
+  api ? (noServer ? apiService : apiService === 'OpenAI' ? `Voice needs an OpenAI API key on ${where}.` : `${apiService} asks for an API key.`) : `Voice needs Codex signed in with ChatGPT on ${where}.`;
 
-function blockNote(block: VoiceBlock, api: boolean, where: string): Note {
+function blockNote(block: VoiceBlock, api: boolean, where: string, apiService: string, noServer: boolean): Note {
   return block === 'nomic'
     ? { tone: 'quiet', text: 'This page can’t use the microphone. Browsers allow it only over https or on the computer itself.' }
-    : { tone: 'quiet', text: notReadyText(api, where), settings: true };
+    : { tone: 'quiet', text: notReadyText(api, where, apiService, noServer), settings: true };
 }
 
 type ShownNote = { note: Note; kept: boolean; settings: boolean };
@@ -221,9 +245,13 @@ export function VoiceNote({ voice, glide = false }: { voice: VoiceHandle; glide?
   const shown = useVoiceShown();
   const block = useVoiceBlock(shown);
   const { session, view } = voice;
-  const api = (view.engine ?? settings?.engine) === 'api';
+  const api = (view.engine ?? settings?.engine ?? 'codex') !== 'codex';
   const where = voiceWhere(settings);
-  const note = !shown ? null : view.trouble ? troubleNote(view.trouble, api, where) : block ? blockNote(block, api, where) : null;
+  const named = voiceService(settings);
+  const service = named ?? voiceNoServer(settings);
+  const warning = useSyncExternalStore(session.subscribeMeter, () => voiceWarning(view, session.meter()));
+  const problem: Note | null = view.recovered ? { tone: 'quiet', text: 'Unfinished dictation in this browser.' } : view.trouble ? troubleNote(view.trouble, api, where, service, named === null) : block ? blockNote(block, api, where, service, named === null) : null;
+  const note: Note | null = !shown ? null : warning ? { tone: 'error', text: <>{problem?.text} {warning}</>, settings: problem?.settings } : problem;
   const [leaving, setLeaving] = useState<ShownNote | null>(null);
   const last = useRef<ShownNote | null>(null);
   useEffect(() => {
@@ -236,7 +264,7 @@ export function VoiceNote({ voice, glide = false }: { voice: VoiceHandle; glide?
     setLeaving(last.current);
     last.current = null;
     // The note's identity is what it is about (a re-render draws a new element for the same words).
-  }, [note ? (view.trouble ?? block ?? '') : null, view.kept, glide]);
+  }, [note ? (view.trouble ?? block ?? '') : null, warning, view.kept, glide]);
   useEffect(() => {
     if (!leaving) return;
     const timer = setTimeout(() => setLeaving(null), window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 0 : 170);
@@ -296,7 +324,7 @@ function VoiceCaret({ session }: { session: VoiceSession }) {
   useEffect(() => {
     if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return;
     return session.subscribeMeter(() => {
-      if (caret.current) caret.current.style.transform = `scaleY(${(0.18 + session.meter().level * 0.82).toFixed(3)})`;
+      if (!document.hidden && caret.current) caret.current.style.transform = `scaleY(${(0.18 + session.meter().level * 0.82).toFixed(3)})`;
     });
   }, [session]);
   return <span className="ib-vcaret" ref={caret} />;

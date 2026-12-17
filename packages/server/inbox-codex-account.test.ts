@@ -17,7 +17,7 @@ afterEach(() => {
   for (const undo of cleanup.splice(0).reverse()) undo();
 });
 
-function setup(state: FakeCodexLaunchState, withCodex = true, ready?: () => Promise<{ ok: true } | { ok: false; code?: string }>, limitsMs?: number) {
+function setup(state: FakeCodexLaunchState, withCodex = true, ready?: () => Promise<{ ok: true } | { ok: false; code?: string }>, limitsMs?: number, resetWaitMs?: number) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-codex-account-")));
   cleanup.push(() => rmSync(root, { recursive: true, force: true }));
   const home = join(root, "home");
@@ -28,16 +28,19 @@ function setup(state: FakeCodexLaunchState, withCodex = true, ready?: () => Prom
   const bin = withCodex ? fake.bin : join(root, "empty");
   mkdirSync(bin, { recursive: true });
   const clock = { now: 1_000_000 };
-  const reader = createInboxCodexAccount({
+  const open = () => createInboxCodexAccount({
     environment: () => createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: `${bin}:/usr/bin:/bin` } }),
     dataDir: data,
     extraClis: [],
     ...(ready ? { ready } : {}),
     ...(limitsMs ? { limitsMs } : {}),
+    ...(resetWaitMs ? { resetWaitMs } : {}),
+    resetReadGapMs: 10,
     now: () => clock.now,
   });
+  const reader = open();
   cleanup.push(() => reader.stop());
-  return { fake, reader, clock };
+  return { fake, reader, clock, open };
 }
 
 describe("Codex's account, read from Codex", () => {
@@ -123,5 +126,82 @@ describe("Codex's account, read from Codex", () => {
       limits: [{ used_percent: 12, window_mins: 300, resets_at: null }],
       plan: "go",
     });
+  });
+});
+
+describe("a banked limit reset, used by the person's press", () => {
+  const JAN = Date.parse("2099-01-04T10:00:00Z") / 1000;
+  const consumes = (fake: ReturnType<typeof setup>["fake"]) => fake.rpc("account/rateLimitResetCredit/consume").map((call) => call.params);
+
+  test("a read says how many are left and the first use-by date, and never uses one; a press uses that one and reads the limits again", async () => {
+    const { reader, fake } = setup({ login: "chatgpt", resets: [null, JAN + 86_400, JAN] });
+    const read = await reader.read();
+    expect(read).toMatchObject({ resets: { available: 3, use_by: "2099-01-04T10:00:00.000Z" } });
+    expect(JSON.stringify(read)).not.toContain("credit-");
+    expect(JSON.stringify(read)).not.toContain("kept out");
+    expect(consumes(fake)).toEqual([]);
+    const used = await reader.useReset(3);
+    expect(used).toMatchObject({ outcome: "reset", account: { limits: [{ used_percent: 0 }, { used_percent: 0 }], resets: { available: 2 } } });
+    expect(consumes(fake)).toEqual([{ idempotencyKey: expect.any(String), creditId: "credit-3" }]);
+    // The next read in its 30 s is what the reset left, not the figures before it.
+    expect(await reader.read()).toEqual(used.account!);
+  });
+
+  test("a double press, and a second window's press on the old count, use one", async () => {
+    const { reader, fake } = setup({ login: "chatgpt", resets: [JAN, JAN], consumeMs: 200 });
+    const [first, second] = await Promise.all([reader.useReset(2), reader.useReset(2)]);
+    expect([first.outcome, second.outcome]).toEqual(["reset", "reset"]);
+    expect((await reader.useReset(2)).outcome).toBe("changed");
+    expect(consumes(fake)).toHaveLength(1);
+  });
+
+  test("a lost answer: the next press, also after a restart of the Inbox, asks for the same one and uses no second", async () => {
+    const { reader, fake, open } = setup({ login: "chatgpt", resets: [JAN, JAN], consume: "lost" });
+    expect(await reader.useReset(2)).toEqual({ outcome: "not_sure", account: null });
+    fake.set({ login: "chatgpt", resets: [JAN, JAN] });
+    const again = open();
+    cleanup.push(() => again.stop());
+    expect(await again.useReset(1)).toMatchObject({ outcome: "already_used", account: { resets: { available: 1 } } });
+    expect(consumes(fake)).toHaveLength(1);
+  });
+
+  test("a press that never reached Codex's service is tried again with the same key, and uses one", async () => {
+    const { reader, fake } = setup({ login: "chatgpt", resets: [JAN, JAN], consume: "fail" });
+    expect((await reader.useReset(2)).outcome).toBe("not_sure");
+    fake.set({ login: "chatgpt", resets: [JAN, JAN] });
+    expect((await reader.useReset(2)).outcome).toBe("reset");
+    const [one, two] = consumes(fake);
+    expect(two).toEqual(one!);
+  });
+
+  test("a slow Codex: the person hears it is not sure, and the next press joins the same one", async () => {
+    const { reader, fake } = setup({ login: "chatgpt", resets: [JAN, JAN], consumeMs: 1_500 }, true, undefined, undefined, 1_000);
+    expect((await reader.useReset(2)).outcome).toBe("not_sure");
+    let last = await reader.useReset(2);
+    for (let i = 0; i < 5 && last.outcome === "not_sure"; i++) last = await reader.useReset(2);
+    expect(last.outcome).toBe("reset");
+    expect(consumes(fake)).toHaveLength(1);
+  }, 20_000);
+
+  test("nothing is asked for when one would be wasted, none is left, or the count moved", async () => {
+    const limits = (primary: number, secondary: number) => ({ limitId: "codex", primary: { usedPercent: primary, windowDurationMins: 300, resetsAt: 1900000000 }, secondary: { usedPercent: secondary, windowDurationMins: 10080, resetsAt: 1900500000 } });
+    const low = setup({ login: "chatgpt", resets: [JAN], rateLimits: limits(3, 9) });
+    expect(await low.reader.useReset(1)).toMatchObject({ outcome: "nothing_to_reset", account: { resets: { available: 1 } } });
+    const none = setup({ login: "chatgpt", resets: [], rateLimits: limits(100, 40) });
+    expect((await none.reader.useReset(1)).outcome).toBe("none_left");
+    const moved = setup({ login: "chatgpt", resets: [JAN], rateLimits: limits(100, 40) });
+    expect(await moved.reader.useReset(2)).toMatchObject({ outcome: "changed", account: { resets: { available: 1 } } });
+    for (const { fake } of [low, none, moved]) expect(consumes(fake)).toEqual([]);
+  });
+
+  test("Codex's own refusals, and a Codex too old to know the request: none used, and the next press is a new one", async () => {
+    for (const [consume, outcome] of [["nothingToReset", "nothing_to_reset"], ["noCredit", "changed"], ["old", "old"]] as const) {
+      const { reader, fake } = setup({ login: "chatgpt", resets: [JAN], consume });
+      expect((await reader.useReset(1)).outcome).toBe(outcome);
+      fake.set({ login: "chatgpt", resets: [JAN] });
+      expect((await reader.useReset(1)).outcome).toBe("reset");
+      const [one, two] = consumes(fake);
+      expect(two!.idempotencyKey).not.toBe(one!.idempotencyKey);
+    }
   });
 });

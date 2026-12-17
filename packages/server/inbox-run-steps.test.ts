@@ -202,3 +202,71 @@ test("the words' detail: the last whole sentence, else their start", () => {
   expect(wordsDetail("no stop yet")).toBe("no stop yet");
   expect(wordsDetail("  ")).toBe("");
 });
+
+test("a live line keeps the last complete sentence through punctuation runs, paths and partial words", () => {
+  expect(wordsDetail("First.\nNext?!  still typing")).toBe("Next?!");
+  expect(wordsDetail("Open app.ts... Then")).toBe("ts...");
+  expect(wordsDetail("What?!Yes! and")).toBe("Yes!");
+  expect(wordsDetail("...")).toBe("...");
+  expect(wordsDetail("Ready. " + "字".repeat(3900))).toBe("Ready.");
+});
+
+test("eight streaming writers without sentence breaks stay within the server CPU budget", () => {
+  // Eight writers at 20 deltas/s have 312 µs each at 3 CPU seconds/minute, before other work.
+  // Sample one second in process CPU time so a busy host waiting for a turn doesn't cost the test.
+  const steps = createRunSteps();
+  const launches = Array.from({ length: 8 }, (_, i) => String(i));
+  for (const id of launches) {
+    steps.turnStart(id);
+    steps.words(id, "Writing", "word ".repeat(800));
+  }
+  const start = process.cpuUsage();
+  for (let i = 0; i < 20; i++) {
+    for (const id of launches) {
+      steps.words(id, "Writing", "more ");
+      steps.read(id); // exercise the formatter even if every delta is read immediately
+    }
+  }
+  const { user, system } = process.cpuUsage(start);
+  for (const id of launches) {
+    expect(steps.read(id)?.steps[0]?.detail).toStartWith("word ");
+    steps.forget(id);
+  }
+  expect(user + system).toBeLessThan(50_000);
+});
+
+test("an unseen update stays readable before the next frame, across a blank update and after the turn ends", () => {
+  const steps = createRunSteps({ frameMs: 10_000 });
+  steps.turnStart("L");
+  steps.words("L", "Thinking", "First.");
+  const first = steps.read("L")!;
+  steps.words("L", "Thinking", " Second. Still");
+  steps.words("L", "Thinking", "  \n", true);
+  steps.words("L", "Writing", "Answer");
+  steps.words("L", "Writing", " complete.");
+  steps.turnEnd("L");
+  expect(first.steps[0]!.detail).toBe("First.");
+  expect(steps.read("L")!.steps.map((step) => step.detail)).toEqual(["Second.", "Answer complete."]);
+});
+
+test("a linked watch can move between launches without losing the unwatched words", () => {
+  const steps = createRunSteps({ frameMs: 0 });
+  const heard: string[] = [];
+  let watching = "A";
+  const leave = steps.subscribe((frame) => {
+    for (const step of frame.steps) heard.push(step.detail!);
+  }, (id) => id === watching);
+  steps.turnStart("A");
+  steps.turnStart("B");
+  steps.words("A", "Thinking", "A here.");
+  steps.words("B", "Writing", "B here.");
+  watching = "B";
+  expect(steps.read("B")!.steps[0]!.detail).toBe("B here.");
+  steps.words("B", "Writing", " B again.");
+  steps.words("A", "Thinking", " A again.");
+  leave();
+  steps.words("B", "Writing", " Last.");
+  expect(heard).toEqual(["A here.", "B again."]);
+  expect(steps.read("A")!.steps[0]!.detail).toBe("A again.");
+  expect(steps.read("B")!.steps[0]!.detail).toBe("Last.");
+});

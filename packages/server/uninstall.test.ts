@@ -285,7 +285,10 @@ async function startFakeT3Worker(dataDir: string) {
       if (path === "/stop") { setTimeout(() => process.exit(0), 20); return Response.json({ stopped: true }); }
       return new Response("no", { status: 404 });
     } });
-    await Bun.write(${JSON.stringify(join(directory, "daemon.json"))}, JSON.stringify({ endpoint: "http://127.0.0.1:3773/mcp", thread: "thread-a", pid: process.pid, port: server.port, token }));
+    // Written whole, then renamed into place: the wait below ends when the file exists, which must mean it can be read.
+    const record = ${JSON.stringify(join(directory, "daemon.json"))};
+    await Bun.write(record + ".tmp", JSON.stringify({ endpoint: "http://127.0.0.1:3773/mcp", thread: "thread-a", pid: process.pid, port: server.port, token }));
+    require("node:fs").renameSync(record + ".tmp", record);
   `;
   const child = Bun.spawn([process.execPath, "-e", script], { stdout: "ignore", stderr: "ignore" });
   const deadline = Date.now() + 10_000;

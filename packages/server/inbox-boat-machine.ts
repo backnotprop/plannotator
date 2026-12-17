@@ -31,13 +31,29 @@ export class BoatError extends Error {
   }
 }
 
+/** The line to boat failed: no answer came, or not all of it. The same again may well go through. */
+export class BoatLineError extends Error {}
+const onLine = <T>(asked: Promise<T>): Promise<T> => asked.catch((error) => Promise.reject(error instanceof BoatLineError ? error : new BoatLineError(error instanceof Error ? error.message : String(error), { cause: error })));
+
+/** A script ran on the machine and failed there: no dropped line, so the same again fails again. */
+export class BoatScriptError extends Error {}
+/** A file's signed address said no. Each try asks for a new one, so all but a busy or broken server is a no that lasts. */
+const refused = (what: "upload" | "download", status: number) => new (status >= 500 || status === 408 || status === 429 ? BoatLineError : BoatScriptError)(`boat: ${what} failed (HTTP ${status}).`);
+
 export async function boatCall(f: BoatFetch, key: string, method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
-  const res = await f(`${API}${path}`, {
+  const res = await onLine(f(`${API}${path}`, {
     method,
     headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json", "User-Agent": "plannotator-inbox", ...headers },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const json = await res.json().catch(() => null);
+  }));
+  const text = await onLine(res.text());
+  let json: any = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    // A yes that can't be read was cut on its way; a no has its status.
+    if (res.ok) throw new BoatLineError("boat: its answer came only in part.");
+  }
   if (!res.ok) {
     const after = Number(res.headers.get("retry-after"));
     throw new BoatError(`boat: ${json?.message ?? json?.error?.message ?? `HTTP ${res.status}`}`, res.status, json?.code ?? json?.error?.code ?? null, after > 0 ? after * 1000 : null);
@@ -80,20 +96,25 @@ export function boatMachine(id: string, key: string, f: BoatFetch = fetch): Boat
     id,
     async put(path, body) {
       const { url } = await call(f, key, "POST", `/sandboxes/${id}/files/upload-url`, { path });
-      const res = await f(url, { method: "PUT", body: body as BodyInit });
-      if (!res.ok) throw new Error(`boat: upload failed (HTTP ${res.status}).`);
+      const res = await onLine(f(url, { method: "PUT", body: body as BodyInit }));
+      if (!res.ok) throw refused("upload", res.status);
     },
     async get(path) {
       const { url } = await call(f, key, "POST", `/sandboxes/${id}/files/download-url`, { path });
-      const res = await f(url, { method: "GET" });
-      if (!res.ok) throw new Error(`boat: download failed (HTTP ${res.status}).`);
-      return new Uint8Array(await res.arrayBuffer());
+      const res = await onLine(f(url, { method: "GET" }));
+      if (!res.ok) throw refused("download", res.status);
+      try {
+        return new Uint8Array(await res.arrayBuffer());
+      } catch (error) {
+        throw new BoatLineError(String(error), { cause: error });
+      }
     },
     async run(script, timeoutSeconds = 300) {
       const done = await call(f, key, "POST", `/sandboxes/${id}/commands`, { command: "bash -s", stdin: script, timeoutSeconds });
+      if (!done) throw new BoatLineError("boat: its answer came only in part.");
       if (done.exitCode !== 0 || done.timedOut) {
         const last = String(done.stderr ?? "").trim().split("\n").pop() || (done.timedOut ? "it took too long" : `exit ${done.exitCode}`);
-        throw new Error(`boat: ${last}`);
+        throw new BoatScriptError(`boat: ${last}`);
       }
       return String(done.stdout ?? "");
     },

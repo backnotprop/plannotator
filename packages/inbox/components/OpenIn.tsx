@@ -1,5 +1,5 @@
 import { inboxUrl } from '../inboxUrl';
-import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
+import { createContext, Fragment, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent as ReactMouseEvent, type ReactElement, type ReactNode, type Ref } from 'react';
 import { readInboxAttachmentKind, type InboxAttachmentState } from '@plannotator/core/inbox-types';
 import { ContextMenu } from '@base-ui/react/context-menu';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
@@ -9,6 +9,7 @@ import { CodeSpanContext } from '@plannotator/ui/components/LocalLinkContext';
 import { Tooltip } from '@plannotator/ui/components/Tooltip';
 import { ArtifactPinMenuItem } from './ArtifactPinButton';
 import { artifactPinnable } from '../artifactPins';
+import { VersionItems, type FileVersions } from './FileVersions';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuGroup, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '@plannotator/ui/components/ui/dropdown-menu';
 import { useHoverPreview } from '@plannotator/ui/hooks/useHoverPreview';
 import { useOpenInApps, useRememberedOpenInApp } from '@plannotator/ui/hooks/useOpenInApps';
@@ -16,6 +17,7 @@ import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { InboxApiError, inboxApi } from '../api';
 import type { OpenInFileCode, OpenInFileScope } from '../openInWire';
 import { Icon } from '../icons';
+import { forgeName } from '../pulls/labels';
 import { newTabMenu, newTabUrl, onAnotherMachine, openInMenu, openInMenuFor, remembersOpenInItem, type OpenInItem, type OpenInMenu } from '../openIn';
 import { readableVersion } from '../attachments';
 import { onLinkedMachine, readsServedFor, useLinkedReadsRev } from '../linkedReads';
@@ -29,11 +31,8 @@ import { useMessageArm } from '../messageArming';
 import { ReuseMenuItem, useReuse } from '../reuse';
 
 /**
- * "Open in" for an attachment (design record "inbox-open-in", approved
- * 2026-10-14; the look is mock-v2): a compact split button in the pane's
- * header (the app's icon and "Open", and a caret for the list), a ⋯ menu on
- * each tile with the same list, and over the tailnet or on a phone a single
- * "Open in new tab" icon for HTML and images. No keyboard shortcut.
+ * The file viewer and tiles offer Open in through More. Referenced code
+ * still uses the split button in its own preview.
  *
  * Where the window is: `apps` on this computer, `tab` through the tailnet
  * or on a phone (launching an app is loopback-only on the server too).
@@ -101,7 +100,7 @@ function useOpenIn(attachment: InboxAttachmentState, version: 'current' | 'sent'
         ? openInMenu(attachment, answer.apps, answer.platform ?? 'linux', remembered, version)
         : null;
   const actions = useOpenInActions(attachment.path, (id) => inboxApi.openIn(attachment.id, id), remember);
-  return { here, answer, menu, ...actions };
+  return { menu, ...actions };
 }
 
 function ItemIcon({ item, kind }: { item: OpenInItem; kind: unknown }) {
@@ -161,55 +160,6 @@ function Status({ status }: { status: { text: string; error: boolean } | null })
       {status?.text ?? ''}
     </span>
   );
-}
-
-/**
- * The pane header's control. On this computer: the split button (or, while
- * the apps are unknown to this server, the new-tab icon). Over the tailnet:
- * what a file on another machine shows, a new tab for HTML and images and
- * Copy path (no server call: the path is the record's). On a phone: the
- * new-tab icon (its Copy path is in full screen's ⋯ and the tile's menu).
- */
-export function OpenInControl({
-  attachment,
-  version,
-  surface,
-  label,
-  big = false,
-}: {
-  attachment: InboxAttachmentState;
-  version: 'current' | 'sent';
-  surface: OpenInSurface;
-  /** Show "Open" beside the icon (a pane wide enough for it). */
-  label: boolean;
-  /** A phone's 44 px icon. */
-  big?: boolean;
-}) {
-  if (surface === 'tab' && big) return <NewTabButton attachment={attachment} version={version} big={big} />;
-  return <OpenInSplit attachment={attachment} version={version} label={label} tab={surface === 'tab'} />;
-}
-
-function NewTabButton({ attachment, version, big }: { attachment: InboxAttachmentState; version: 'current' | 'sent'; big: boolean }) {
-  const href = newTabUrl(attachment, version);
-  if (!href) return null;
-  return (
-    <Tip content="Open in new tab">
-      <a className="ib-iconbtn" href={href} target="_blank" rel="noopener noreferrer" aria-label="Open in new tab" data-open-in-tab="">
-        <Icon name="external" size={big ? 18 : 16} />
-      </a>
-    </Tip>
-  );
-}
-
-function OpenInSplit({ attachment, version, label, tab }: { attachment: InboxAttachmentState; version: 'current' | 'sent'; label: boolean; tab: boolean }) {
-  const { here, answer, menu, busy, status, launch, copyPath } = useOpenIn(attachment, version, true, tab);
-  // A file on another machine (or over the tailnet) with nothing but Copy path: a plain button, not a one-item list.
-  if (!here && menu && menu.items.length === 0) return <CopyPathButton id={attachment.id} status={status} copyPath={copyPath} />;
-  if (!here && menu) return <SplitButton id={attachment.id} kind={attachment.kind} missingWord="" menu={menu} label={label} busy={busy} status={status} launch={launch} copyPath={copyPath} />;
-  if (!answer) return null;
-  // A server without the local app list (an older Inbox): a new tab is all there is.
-  if (!menu) return <NewTabButton attachment={attachment} version={version} big={false} />;
-  return <SplitButton id={attachment.id} kind={attachment.kind} missingWord={missingLabel(attachment)} menu={menu} label={label} busy={busy} status={status} launch={launch} copyPath={copyPath} />;
 }
 
 /** Copy path alone (a file on another machine that has no new tab): one action, one button. */
@@ -523,7 +473,7 @@ function useCodeHover({ scope, path, line, lineEnd }: CodeHoverWords, raised = f
             <>
               {preview.pull && (
                 <a className="ib-code-hover-forge" href={withLines(preview.pull, line, lineEnd)} target="_blank" rel="noopener noreferrer" data-code-hover-forge="">
-                  Open on {preview.pull.platform === 'gitlab' ? 'GitLab' : 'GitHub'}
+                  Open on {forgeName(preview.pull)}
                 </a>
               )}
               <OpenInFile
@@ -822,6 +772,35 @@ const TILE_CONTEXT_POPUP =
 const TILE_CONTROL = '[data-attachment-id], [data-artifact-tile], [data-gallery-image]';
 const NO_SLOT = { order: [], fallback: () => null };
 
+type GridMenu = { target: string | null; popup: ReturnType<typeof useContextMenuTrigger>['popup'] };
+export const GridMenuContext = createContext<GridMenu | null>(null);
+
+/** One right-click target for the grid. Keep the last target through closing for final focus. */
+export function MiniMenus({ children, enabled }: { children: ReactElement; enabled: boolean }) {
+  const root = useRef<HTMLDivElement>(null);
+  const [target, setTarget] = useState<string | null>(null);
+  const button = (id: string) => root.current?.querySelector<HTMLElement>(`[data-grid-file="${CSS.escape(id)}"][data-artifact-tile]`) ?? null;
+  const context = useContextMenuTrigger({
+    itemOf: node => node instanceof Element && root.current?.contains(node) ? node.closest<HTMLElement>('[data-grid-file]') : null,
+    idOf: node => node.dataset.gridFile!,
+    buttonFor: button,
+    has: id => !!button(id),
+    slotOf: () => NO_SLOT,
+    stateOf: () => '',
+    disabled: !enabled,
+    onTarget: id => { if (id) setTarget(id); },
+  });
+  // The grid uses its existing keys. Only the platform's contextmenu opens this menu.
+  const { onKeyDown: _key, ...trigger } = context.trigger;
+  return (
+    <GridMenuContext.Provider value={{ target, popup: context.popup }}>
+      <ContextMenu.Root {...context.root}>
+        <ContextMenu.Trigger ref={root} render={children} {...trigger} />
+      </ContextMenu.Root>
+    </GridMenuContext.Provider>
+  );
+}
+
 /**
  * A file's menu on a tile and on an Artifacts card (the owner, 2026-11-08: "a
  * simpler, faster way to download attachments ... the context menu should
@@ -854,6 +833,8 @@ export function TileMenu({
   attachment,
   surface,
   fileTile = false,
+  deferMenu = false,
+  grid,
   onOpenAs,
   pin: pinOf,
   render,
@@ -862,6 +843,10 @@ export function TileMenu({
   surface?: OpenInSurface;
   /** A message's file tile (AttachmentTiles): the ⋯ on every surface, Add to your reply and Download first. */
   fileTile?: boolean;
+  /** A grid may display dozens of these at once. Keep the plain trigger until first use. */
+  deferMenu?: boolean;
+  /** Mini uses a single context trigger for all the visible files. */
+  grid?: { popup: GridMenu['popup'] | null };
   onOpenAs?: (view: 'full' | 'side') => void;
   /** The file's pin (its thread and artifact key); absent (the tour): none. */
   pin?: { threadId: string; key: string };
@@ -878,6 +863,7 @@ export function TileMenu({
   const { menu, status, launch, copyPath, flash } = useOpenIn(attachment, version, apps || (surface === 'tab' && source.writes), surface === 'tab');
   const arm = useMessageArm();
   const [open, setOpen] = useState(false);
+  const [used, setUsed] = useState(false);
   // A source that writes nothing (the tour): no Download, as the viewer's.
   const download = source.writes ? source.downloadUrl(attachment, version) : null;
   // Nothing leaves the window in the tour: no Copy image either.
@@ -934,7 +920,13 @@ export function TileMenu({
         // Explicit, as the armed trigger's: Safari's Tab skips a button without one (by default).
         tabIndex={0}
         data-open-in-more={attachment.id}
+        onKeyDown={deferMenu ? event => {
+          if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
+          event.preventDefault();
+          event.currentTarget.click();
+        } : undefined}
         onClick={() => {
+          setUsed(true);
           openMenu(true);
           arm.arm();
         }}
@@ -942,7 +934,7 @@ export function TileMenu({
         <Icon name="dots" size={16} />
       </button>
     ) : null;
-  const more = !arm.armed
+  const more = !arm.armed || (deferMenu && !used)
     ? plain
     : dots && !empty ? (
       <DropdownMenu open={open} onOpenChange={openMenu}>
@@ -956,27 +948,32 @@ export function TileMenu({
         </DropdownMenuContent>
       </DropdownMenu>
     ) : null;
+  const popup = (
+    <ContextMenu.Portal>
+      <ContextMenu.Positioner className="isolate z-50 outline-none">
+        <ContextMenu.Popup className={TILE_CONTEXT_POPUP} aria-label={attachment.name} data-open-in-menu={attachment.id} data-tile-context="" {...(grid?.popup ?? context.popup)}>
+          {items}
+        </ContextMenu.Popup>
+      </ContextMenu.Positioner>
+    </ContextMenu.Portal>
+  );
+  if (grid) return <>{render(more, <Status status={status} />)}{grid.popup && popup}</>;
   return (
     <ContextMenu.Root {...context.root}>
       <ContextMenu.Trigger ref={trigger} render={render(more, <Status status={status} />)} {...triggerProps} />
-      <ContextMenu.Portal>
-        <ContextMenu.Positioner className="isolate z-50 outline-none">
-          <ContextMenu.Popup className={TILE_CONTEXT_POPUP} aria-label={attachment.name} data-open-in-menu={attachment.id} data-tile-context="" {...context.popup}>
-            {items}
-          </ContextMenu.Popup>
-        </ContextMenu.Positioner>
-      </ContextMenu.Portal>
+      {popup}
     </ContextMenu.Root>
   );
 }
 
-/** The other version of the file, offered in full screen's ⋯ (the changed chip offers it too). */
-export interface FullScreenVersionAction {
-  label: string;
-  onSelect: () => void;
-}
-
 interface FullScreenMoreProps {
+  triggerRef?: Ref<HTMLButtonElement>;
+  from?: string;
+  files?: { index: number; total: number; open: () => void } | null;
+  keepSide?: () => void;
+  onSide?: () => void;
+  onHide?: () => void;
+  annotate?: { armed: boolean; toggle: () => void } | null;
   attachment: InboxAttachmentState;
   version: 'current' | 'sent';
   /** Where the window is (as the header's control); absent: no Open in. */
@@ -984,21 +981,12 @@ interface FullScreenMoreProps {
   phone: boolean;
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  versionAction: FullScreenVersionAction | null;
-  /**
-   * Pin / Unpin as the menu's first item (a phone's HTML page: its toolbar has no room for the pin button). Absent
-   * or null: the toolbar draws the pin, or there is none (the tour).
-   */
+  versionAction: FileVersions | null;
   pin?: { threadId: string; key: string; name: string } | null;
-  /** Add to your reply as a menu item, after Pin (a phone's file waiting for approval: Approve took its bar's room). */
   reuse?: boolean;
 }
 
-/**
- * Full screen's ⋯ (approval "inbox-one-fullscreen"): with no header left,
- * Open in, Download and the other version live here. On this computer the
- * Open in list is the header's; through the tailnet or on a phone, a new tab.
- */
+/** Shared file actions in a tab, beside a thread and in full screen. */
 export function FullScreenMore(props: FullScreenMoreProps) {
   if (props.surface === 'apps') return <FullScreenMoreApps {...props} />;
   return props.surface === 'tab' ? <FullScreenMoreTab {...props} /> : <FullScreenMoreMenu {...props} openIn={null} />;
@@ -1050,11 +1038,29 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
   return (
     <DropdownMenu open={props.open} onOpenChange={props.onOpenChange}>
       <DropdownMenuTrigger
-        render={<button type="button" className={`ib-fvb ib-fvmore${props.open ? ' ib-open' : ''}`} aria-label={`More: ${named}`} data-full-view-more="" />}
+        render={<button ref={props.triggerRef} type="button" className={`ib-fvb ib-fvmore${props.open ? ' ib-open' : ''}`} aria-label={`More: ${named}`} data-full-view-more="" />}
       >
         <Icon name="dots" size={props.phone ? 20 : 17} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" side={props.phone ? 'top' : 'bottom'} sideOffset={8} className="min-w-[14rem]" data-full-view-menu={attachment.id}>
+        {props.from && <div className="px-2 py-1 text-xs text-muted-foreground max-w-[17rem] break-words" data-header-from="">{props.from}</div>}
+        {props.annotate && (
+          <DropdownMenuItem className="text-xs" onClick={props.annotate.toggle} data-full-view-pen="">
+            <Icon name="pen" size={16} className="ib-appi ib-glyph" />{props.annotate.armed ? 'Stop annotating' : 'Annotate'}
+          </DropdownMenuItem>
+        )}
+        {props.files && (
+          <DropdownMenuItem className="text-xs" onClick={props.files.open} data-file-list="">
+            <Icon name="stack" size={16} className="ib-appi ib-glyph" /><span className="flex-1">Files in this thread</span>
+            <span className="text-muted-foreground">{props.files.index + 1} of {props.files.total}</span>
+          </DropdownMenuItem>
+        )}
+        {props.versionAction && (
+          <>
+            <DropdownMenuSeparator />
+            <VersionItems versions={props.versionAction} />
+          </>
+        )}
         {props.pin && <ArtifactPinMenuItem threadId={props.pin.threadId} artifactKey={props.pin.key} name={props.pin.name} />}
         {props.reuse && <ReuseMenuItem file={attachment} version={version} />}
         {props.openIn}
@@ -1082,14 +1088,16 @@ function FullScreenMoreMenu(props: FullScreenMoreProps & { openIn: React.ReactNo
             <span className="flex-1">Open in, Download: not in the tour</span>
           </DropdownMenuItem>
         )}
-        {props.versionAction && (
-          <>
-            <DropdownMenuSeparator />
-            <DropdownMenuItem className="text-xs" onClick={props.versionAction.onSelect} data-full-view-version="">
-              <Icon name="clock" size={15} className="ib-appi ib-glyph" />
-              <span className="flex-1">{props.versionAction.label}</span>
-            </DropdownMenuItem>
-          </>
+        {(props.keepSide || props.onSide || props.onHide) && <DropdownMenuSeparator />}
+        {(props.keepSide || props.onSide) && (
+          <DropdownMenuItem className="text-xs" onClick={props.onSide ?? props.keepSide} data-view-side="">
+            <Icon name="sideBySide" size={16} className="ib-appi ib-glyph" />{props.onSide ? 'Side by side' : 'Always open side by side'}
+          </DropdownMenuItem>
+        )}
+        {props.onHide && (
+          <DropdownMenuItem className="text-xs" onClick={props.onHide}>
+            <Icon name="eyeOff" size={16} className="ib-appi ib-glyph" />Hide tools
+          </DropdownMenuItem>
         )}
       </DropdownMenuContent>
     </DropdownMenu>

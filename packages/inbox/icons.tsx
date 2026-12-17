@@ -21,7 +21,6 @@ import { ProjectFaceMark, shownAgentFace, useShownAgentFace } from './agents/pro
 import { agentFaceOf, agentTakesTiles } from './agents/agentFaces';
 import { useListAgentFaces } from './agents/listFaces';
 import { useGivenRowMarks } from './letterMarks';
-import { usePictureWorld } from './pictureWorld';
 import { useAgentFaceSources } from './agents/faceArtLoad';
 import { isOwnFace, type AgentFace, type OurFace, type OwnFace } from './agents/faceChoices';
 import { ownIconSrc } from './agents/ownIcons';
@@ -42,13 +41,12 @@ export function HostMark(asked: HostMarkProps) {
   const given = useGivenRowMarks();
   const faces = useListAgentFaces();
   const omp = useListOhMyPi();
-  const world = usePictureWorld();
   if (!places || !marks || !given || faces === null || !omp) return <OwnHostMark {...asked} />;
   // A `pi` session that runs in Oh My Pi draws Oh My Pi's mark (agents/ohMyPiMark.ts).
   const props = { ...asked, host: listedMarkHost(omp, asked.host, asked.agent) };
   // `useShownAgentFace`, read as the icon draws: the list draws its icons again when any face changes.
   const { agent } = props;
-  const kept = world ? ((agent ? world.faces.get(agent) : undefined) ?? 'agent') : agentFaceOf(agent);
+  const kept = agentFaceOf(agent);
   const face = agent ? shownAgentFace(kept, given.projectIcons && agentTakesTiles(agent)) : kept;
   return <ListedHostMark {...props} place={asked.place ?? (agent ? places.get(agent) : undefined)} rex={asked.noStatus ? null : listedRexMark(marks, agent)} face={face} />;
 }
@@ -210,10 +208,10 @@ export function ScriptMark({ big }: { big?: boolean }) {
 }
 
 /** An author's mark: an agent's is its session's face when it has one; a script's post's is the terminal. */
-export function AuthorMark({ author, big, noStatus, tip }: { author: InboxAuthor | null | undefined; big?: boolean; noStatus?: boolean; tip?: boolean }) {
+export function AuthorMark({ author, big, noStatus, tip, place }: { author: InboxAuthor | null | undefined; big?: boolean; noStatus?: boolean; tip?: boolean; place?: AgentPlace }) {
   const agent = author?.kind === 'agent' ? author : null;
   // An Oh My Pi session's messages are a `pi` author named "Oh My Pi": its own mark, after the session has gone too.
-  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} noStatus={noStatus} tip={tip} />;
+  return <HostMark host={inboxMarkHost(agent?.host ?? null, undefined, agent?.name)} big={big} agent={agent?.session ?? null} script={isScriptAuthor(agent)} noStatus={noStatus} tip={tip} place={place} />;
 }
 
 /**

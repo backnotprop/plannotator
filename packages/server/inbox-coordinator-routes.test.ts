@@ -26,12 +26,13 @@ afterEach(() => {
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
 
-type Root = CoordinatorChatRoot & { thread_name?: string | null };
+type Root = CoordinatorChatRoot & { thread_name?: string | null; to?: { session: string } };
 const ROOTS: Record<string, Root> = {
   msg_chat: { id: "msg_chat", thread_id: "msg_chat", started_by_person: true, launch: { id: "lch_1" }, thread_name: "Release week" },
   msg_chat2: { id: "msg_chat2", thread_id: "msg_chat2", started_by_person: true, launch: { id: "lch_2" } },
   msg_agent: { id: "msg_agent", thread_id: "msg_agent" },
   msg_typed: { id: "msg_typed", thread_id: "msg_typed", started_by_person: true },
+  msg_addressed: { id: "msg_addressed", thread_id: "msg_addressed", to: { session: "ses_running" } },
   msg_dry: { id: "msg_dry", thread_id: "msg_dry" },
   msg_routine: { id: "msg_routine", thread_id: "msg_routine", scheduled_run: { run: 1 } },
   msg_ghost: { id: "msg_ghost", thread_id: "msg_ghost", ghost_of: "msg_agent" },
@@ -69,6 +70,7 @@ function setup(start: { on?: boolean } = {}) {
   // What each Save that changed the instructions told the chat's agent.
   const saves: (string | null)[] = [];
   const projects: unknown[] = [];
+  const setups: InboxCoordinator[] = [];
   const notes: CoordinatorMadeStore = {
     threadOwner: (threadId) => ({ host: "codex", session: `ses_${threadId}` }),
     tellAsCoordinator: (threadId, input) => {
@@ -99,6 +101,7 @@ function setup(start: { on?: boolean } = {}) {
       if (state.failNote) throw new Error("disk full");
       saves.push(c.instructions?.text ?? null);
     },
+    onSetup: (c) => setups.push(c),
     onProjects: async (c) => {
       await state.slowProjects;
       projects.push(c.settings);
@@ -132,7 +135,7 @@ function setup(start: { on?: boolean } = {}) {
     if (res) expect(res.headers.get("cache-control")).toBe("no-store");
     return res ? { status: res.status, json: (await res.json()) as Record<string, any> } : null;
   };
-  return { dir, state, coordinators, call, tells, saves, projects, far, farDetails, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
+  return { dir, state, coordinators, route, setups, call, tells, saves, projects, far, farDetails, file: join(dir, "inbox", INBOX_COORDINATORS_FILE) };
 }
 
 const END = "/api/inbox/coordinators/coo_01KBZ0000000000000000000AB/end";
@@ -171,7 +174,9 @@ describe("a linked computer's window (mark `coordinators`)", () => {
     expect(coordinators.get(live.id)?.instructions?.text).toBe("Propose first.");
     // Its Tot, picked in the linked computer's window, is kept here, on the coordinator's own computer.
     expect((await call(at(live.id, "tot"), { ...window, body: { tot: "artist" } }))?.json.coordinator.tot).toBe("artist");
-    expect((await call("/api/inbox/coordinators", { window: false, machine: { window: false } }))?.json.coordinators[0].tot).toBe("artist");
+    // A newer linked window can offer a Tot this owner does not have. The saved choice survives the refusal.
+    expect(await call(at(live.id, "tot"), { ...window, body: { tot: "future-tot" } })).toMatchObject({ status: 422, json: { field: "tot" } });
+    expect((await call("/api/inbox/coordinators", bare))?.json.coordinators[0].tot).toBe("artist");
     expect((await call(at(live.id, "tot"), { ...bare, body: { tot: "detective" } }))?.json.code).toBe("window_only");
     expect((await call(at(live.id, "instructions"), { ...bare, body: { instructions: "Mine" } }))?.json.code).toBe("window_only");
     expect((await call("/api/inbox/coordinators", { ...window, body: { thread_id: "msg_chat2" } }))?.status).toBe(404);
@@ -617,5 +622,83 @@ describe("a coordinator whose own session is not running (coordinator-wake.ts)",
     state.on = false;
     expect(await call(path, { body: {} })).toEqual({ status: 404, json: { error: "Not found", code: "not_found" } });
     expect(state.restarts).toEqual([]);
+  });
+});
+
+describe("welcome answers share the coordinator's setup", () => {
+  const worker = { machine: "ibx_01KBZ0000000000000000000AB", agent: "codex" };
+  const cloud = { providers: ["boat", "conductor"], rule: "Only for long tests." };
+
+  test("first Send to an addressed session exposes one complete record to the first wake", () => {
+    const { route, coordinators, tells, dir } = setup();
+    const seen: InboxCoordinator[] = [];
+    coordinators.subscribe(() => seen.push(...coordinators.list()));
+    const welcome = { workers: [worker], instructions: "  Reply in German.  ", cloud };
+    const made = route.make({ thread_id: "msg_addressed", looks_after: "ticked", welcome }, ["prj_a"]);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).toMatchObject({ welcome: "done", instructions: { text: "Reply in German." }, settings: { workers: [worker], cloud, looks_after: ["prj_a"] } });
+    expect(createInboxCoordinators(dir).get(made.id)).toEqual(seen[0]);
+    expect(tells).toHaveLength(1);
+  });
+
+  test("a welcome cannot claim another coordinator's session, even before its owner reaches the store", () => {
+    const { route, coordinators } = setup();
+    route.make({ thread_id: "msg_typed" });
+    expect(() => route.make({ thread_id: "msg_addressed", welcome: {} })).toThrow();
+    expect(coordinators.list()).toHaveLength(1);
+    const other = setup().route;
+    other.make({ thread_id: "msg_addressed", welcome: {} });
+    expect(() => other.make({ thread_id: "msg_typed", welcome: {} })).toThrow();
+  });
+
+  test("folding a promotion on its first goal adds no extra setup note", async () => {
+    const { route, call, setups, tells, coordinators } = setup();
+    const c = route.make({ thread_id: "msg_chat" });
+    expect((await call(`/api/inbox/coordinators/${c.id}/settings`, { body: { settings: {}, welcome: "done" } }))?.status).toBe(200);
+    expect(coordinators.get(c.id)?.welcome).toBe("done");
+    expect(setups).toHaveLength(0);
+    expect(tells).toHaveLength(1);
+  });
+
+  test("a promoted chat waits for the card, an older one does not, and a linked window can change both", async () => {
+    const { call, coordinators, dir, setups, saves } = setup();
+    const old = coordinators.make({ thread_id: "msg_chat2", name: null });
+    const made = (await call("/api/inbox/coordinators", { body: { thread_id: "msg_chat" } }))!.json.coordinator;
+    expect(createInboxCoordinators(dir).get(old.id)?.welcome).toBeUndefined();
+    expect(made.welcome).toBe("pending");
+    const window = { window: false, machine: { window: true } };
+    const save = (id: string, body: Record<string, unknown>) => call(`/api/inbox/coordinators/${id}/settings`, { ...window, body });
+    const body = { settings: { workers: [], cloud }, welcome: "done", instructions: "Check first." };
+    const writes: InboxCoordinator[] = [];
+    coordinators.subscribe(() => writes.push(coordinators.get(made.id)!));
+    expect((await save(made.id, body))?.status).toBe(200);
+    expect(writes).toHaveLength(1);
+    expect(writes[0]).toMatchObject({ welcome: "done", settings: body.settings, instructions: { text: body.instructions } });
+    expect(setups).toEqual(writes);
+    expect(saves).toEqual([]);
+    await save(made.id, body);
+    expect(setups).toHaveLength(1);
+    await save(made.id, { settings: { starts_with: "pi" } });
+    expect(createInboxCoordinators(dir).get(made.id)?.settings?.workers).toEqual([]);
+    await save(made.id, { settings: { workers: null, cloud: null }, instructions: null });
+    const cleared = createInboxCoordinators(dir).get(made.id)!;
+    expect(cleared.settings?.workers).toBeUndefined();
+    expect(cleared.settings?.cloud).toBeUndefined();
+    expect(cleared.instructions).toBeUndefined();
+    expect(cleared.settings?.starts_with).toBe("pi");
+    expect((await save(old.id, body))?.json.coordinator.welcome).toBe("done");
+  });
+
+  test("invalid answers neither create a partial setup nor fold a promotion", async () => {
+    const { route, call, setups, coordinators } = setup();
+    expect(() => route.make({ thread_id: "msg_chat", welcome: { workers: [worker], instructions: 3 } })).toThrow();
+    expect(coordinators.list()).toHaveLength(0);
+    const c = route.make({ thread_id: "msg_chat" });
+    for (const rejected of [{ instructions: "x".repeat(4001) }, { welcome: "pending" }, { settings: { cloud: { providers: ["bogus"], rule: "" } } }]) {
+      const body = { settings: { workers: [worker] }, instructions: "German", welcome: "done", ...rejected };
+      expect((await call(`/api/inbox/coordinators/${c.id}/settings`, { body }))?.status).toBe(422);
+    }
+    expect(coordinators.get(c.id)).toEqual(c);
+    expect(setups).toHaveLength(0);
   });
 });

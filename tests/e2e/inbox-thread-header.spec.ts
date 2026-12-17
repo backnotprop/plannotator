@@ -37,6 +37,7 @@
  * .local/proof/thread-header/.
  */
 
+import { chooseSideBySide } from './file-toolbar';
 import { devices, expect, test, type Browser, type BrowserContext, type Locator, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
@@ -204,8 +205,10 @@ test('desktop beside the list: the subject leads, ⋯ More (Mark read and Snooze
   await page.mouse.move(0, 0);
   await subject.evaluate((el) => (el.style.maxWidth = ''));
   await expect(words).not.toHaveAttribute('aria-expanded');
-  const [headBox, subjectBox, artifactsBox] = await Promise.all([pane.locator('.ib-phead').boundingBox(), subject.boundingBox(), pane.locator('[data-artifacts-button]').boundingBox()]);
-  expect(subjectBox!.x - headBox!.x).toBeLessThan(24);
+  const [headBox, subjectBox, artifactsBox, faceBox] = await Promise.all([pane.locator('.ib-phead').boundingBox(), subject.boundingBox(), pane.locator('[data-artifacts-button]').boundingBox(), pane.locator('.ib-phead > [data-title-face]').boundingBox()]);
+  // The agent's face leads, the subject right after it (thread/TitleFace.tsx).
+  expect(faceBox!.x - headBox!.x).toBeLessThan(24);
+  expect(subjectBox!.x - (faceBox!.x + faceBox!.width)).toBeLessThanOrEqual(8);
   expect(subjectBox!.x + subjectBox!.width).toBeLessThanOrEqual(artifactsBox!.x + 0.5);
   // No full-screen button: the list column's edge hides the list (click it, drag to resize).
   await expect(pane.locator('[data-full-in]')).toHaveCount(0);
@@ -561,7 +564,7 @@ test('a file beside the thread: ‹ Inbox, then Mark read and Snooze; ⋯ More e
   await view.getByRole('button', { name: 'Full screen' }).click();
   await expect(view).toHaveClass(/ib-full/);
   await shot(page, '4-file-full-screen');
-  await view.getByRole('button', { name: 'Side by side' }).click();
+  await chooseSideBySide(page);
   await expect(view).not.toHaveClass(/ib-full/);
   expect(await headerOrder(pane)).toEqual(['back', 'pane', 'questions', 'artifacts', 'expand', 'more']);
 });

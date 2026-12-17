@@ -56,7 +56,7 @@ export interface ThreadPaneProps {
   onOpenGuide: (messageId: string, at?: { path: string; line: number; side?: 'old' }) => void;
   lookSeq?: number | null;
   snoozeBack?: string | null;
-  agentContext?: { rows: readonly InboxListRow[]; machines: MachinesModel } | null;
+  agentContext?: { source?: object | null; rows: readonly InboxListRow[]; machines: MachinesModel } | null;
   agentFilter?: string | null;
   onAgentFilter?: (agentId: string | null) => void;
   seenThrough?: number | null;
@@ -93,6 +93,11 @@ export interface ThreadPaneProps {
   onOpenCanvas?: (() => void) | null;
   sketchHeader?: ReactNode;
   coordinatorChat?: boolean;
+  showSubagents?: () => void;
+  /** A coordinator chat renders its file inside the active tab. null while the dock loads. */
+  fileHost?: HTMLElement | null;
+  /** Give a visible coordinator strip the first paint before changing the file route. */
+  filePress?: (name: string, open: () => void) => void;
   /** More cards for "Only the questions" (thread/questionsOnlyModel.ts `QuestionsExtra`): a coordinator's passed-up items. */
   questionsExtra?: QuestionsExtra | null;
   coordinatorWorker?: boolean;
@@ -115,7 +120,8 @@ export interface ThreadPaneProps {
   backLabel?: string;
   fileBackLabel?: string;
   cardChip?: ReactNode;
-  threadSteps?: { on: boolean; subscribe: StepsSubscribe; boardCard?: { title: string; onOpen: () => void } | null } | null;
+  /** `boardCard`: the card of the session that keeps a checklist (steps/model.ts `threadBoardCard`), or null. */
+  threadSteps?: { on: boolean; subscribe: StepsSubscribe; boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null } | null;
   codeReview?: boolean;
   pullReview?: ThreadPullReview;
   phone?: boolean;

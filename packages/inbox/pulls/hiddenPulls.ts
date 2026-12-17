@@ -11,7 +11,8 @@
  * PR back. One toast with Undo, as the board's Close.
  */
 import { useSyncExternalStore } from 'react';
-import { inboxPullLabel, inboxPullRepoOfKey, type InboxPull, type InboxPullHidden, type InboxPullsAnswer, type InboxRepoHidden, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
+import { FORGE_SPECS } from '@plannotator/core/forge-refs';
+import { inboxPullLabel, inboxPullRefOfKey, inboxPullRepoOfKey, type InboxPull, type InboxPullHidden, type InboxPullsAnswer, type InboxRepoHidden, type InboxReviewsAnswer } from '@plannotator/core/inbox-types';
 import { formatCount, plural } from '@plannotator/core/inbox-format';
 import { pullInProject } from './model';
 import { post } from '../api';
@@ -325,7 +326,7 @@ export function hidToast(pulls: readonly Pick<InboxPull, 'number' | 'platform'>[
 
 /** The Inbox list's Hide item: "Hide pull request", "Hide merge request" (GitLab), "Hide 3 pull requests". */
 export function hideKeysWords(keys: readonly string[]): string {
-  const noun = keys.length > 0 && keys.every((key) => key.endsWith(':pull')) ? 'merge request' : 'pull request';
+  const noun = keys.length > 0 && keys.every((key) => platformOfKey(key) === 'gitlab') ? 'merge request' : 'pull request';
   return keys.length === 1 ? `Hide ${noun}` : `Hide ${formatCount(keys.length)} ${noun}s`;
 }
 
@@ -334,10 +335,13 @@ export function shownToast(labels: readonly string[]): string {
   return labels.length === 1 ? `Showing ${labels[0]} again` : `Showing ${formatCount(labels.length)} again`;
 }
 
+/** A PR key's forge: GitLab's and Bitbucket's keys end `:pull` (told apart by host), GitHub's don't. */
+const platformOfKey = (key: string): InboxPull['platform'] => inboxPullRefOfKey(key)?.platform ?? (key.endsWith(':pull') ? 'gitlab' : 'github');
+
 /** The PR's label from its key (`host/owner/repo#12`, a GitLab merge request's `…#12:pull`): "#12" or "!12". */
 export function hiddenLabel(hidden: Pick<InboxPullHidden, 'key'>): string {
   const match = /#(\d+)(:pull)?$/.exec(hidden.key);
-  return match ? `${match[2] ? '!' : '#'}${match[1]}` : hidden.key;
+  return match ? `${FORGE_SPECS[platformOfKey(hidden.key)].pullMark}${match[1]}` : hidden.key;
 }
 
 /** Its repository from its key: `owner/repo` (without github.com), else `host/owner/repo`. */
@@ -380,7 +384,7 @@ export async function hideWithUndo(pulls: readonly InboxPull[], toast: Toast | u
     {
       icon: 'check',
       lead: hidLead(hidToast(pulls), threads, pulls.length),
-      detail: `Still open on ${new Set(pulls.map((pull) => pull.platform)).size === 1 ? forgeName(pulls[0]!) : 'GitHub and GitLab'}`,
+      detail: `Still open on ${stillOpenOn(keys)}`,
       onUndo: () => void showWithToast(keys, labels, toast),
       noKey: true,
     },
@@ -389,10 +393,10 @@ export async function hideWithUndo(pulls: readonly InboxPull[], toast: Toast | u
   return true;
 }
 
-/** Where a hidden PR is still open, from its keys: "GitHub", "GitLab" or both. */
-function stillOpenOn(keys: readonly string[]): string {
-  const gitlab = keys.filter((key) => key.endsWith(':pull')).length;
-  return gitlab === 0 ? 'GitHub' : gitlab === keys.length ? 'GitLab' : 'GitHub and GitLab';
+/** Where a hidden PR is still open, from its keys: "GitHub", "GitLab", "Bitbucket", or "GitHub and GitLab". */
+export function stillOpenOn(keys: readonly string[]): string {
+  const platforms = new Set(keys.map(platformOfKey));
+  return (['github', 'gitlab', 'bitbucket'] as const).filter((platform) => platforms.has(platform)).map((platform) => forgeName({ platform })).join(' and ');
 }
 
 /**

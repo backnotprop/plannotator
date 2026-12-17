@@ -9,15 +9,23 @@ import type { InboxCoordinator, InboxCoordinatorPassedUp } from '../../shared/in
 import { passedUpNow, type PassedUpState } from '../../shared/inbox/coordinator-pass-up';
 import type { HeldThread } from '../data/apply/record';
 import { useInboxQueryClient } from '../data/client';
+import { selfMachineId } from '../inboxUrl';
 import { inboxKeys } from '../data/keys';
 import { putThread, readThread, threadReadsOut } from '../data/queries/thread';
 
-export type PassedUpItem = InboxCoordinatorPassedUp & { thread_id: string; from: string | null; /** The linked computer the coordinator and its threads live on; null: this one. */ machine: string | null };
+export type PassedUpItem = InboxCoordinatorPassedUp & { thread_id: string; from: string | null; /** The linked computer its thread lives on; null: this one. */ machine: string | null };
 
+/** A held thread lives on its coordinator's computer, or on the one it was started on. */
+const threadMachine = (coordinator: InboxCoordinator, entry: InboxCoordinator['managed'][number]): string | null => {
+  const machine = entry.machine ?? coordinator.machine ?? null;
+  return machine === selfMachineId() ? null : machine;
+};
+
+/** The items with a card of their own: not one the coordinator asks in its own words (`as`), whose card is that question. */
 export function passedUpOf(coordinator: InboxCoordinator): PassedUpItem[] {
   return coordinator.managed
     .filter((m) => !m.released_at)
-    .flatMap((m) => (m.passed_up ?? []).map((p) => ({ ...p, thread_id: m.thread_id, from: p.from_message_id ?? m.from_message_id, machine: coordinator.machine ?? null })));
+    .flatMap((m) => (m.passed_up ?? []).filter((p) => !p.as).map((p) => ({ ...p, thread_id: m.thread_id, from: p.from_message_id ?? m.from_message_id, machine: threadMachine(coordinator, m) })));
 }
 
 /** Whether it still waits for an answer: one picked is in the person's draft, out of the count as the chat's own picked question is. */

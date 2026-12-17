@@ -28,6 +28,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Client, StreamableHTTPClientTransport } from "@modelcontextprotocol/client";
+import { INBOX_BRIDGE_EVENT_PATH } from "@plannotator/shared/inbox/connection";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { waitFor } from "../../tests/helpers/inbox-world";
 import { startInboxServer, type InboxServer } from "./inbox";
@@ -123,6 +124,13 @@ describe("decision mode on a linked computer's thread", () => {
   /** A question as its own Inbox serves its thread. */
   const question = async (server: InboxServer, threadId: string, messageId: string, key: string) =>
     ((await get(server.port, `/api/inbox/threads/${threadId}`)).thread.messages as Json[]).find((m) => m.id === messageId)!.questions.find((q: Json) => q.key === key) as Json;
+  /** Decide's queue index (summary=1, built bare) lists the full queue's cards in its order; how many. */
+  const indexMatchesQueue = async (port: number) => {
+    const queue = (await get(port, "/api/inbox/decisions?machines=1&queue=1")).decisions as Json[];
+    const index = (await get(port, "/api/inbox/decisions?machines=1&queue=1&summary=1")).decisions as Json[];
+    expect(index).toEqual(queue.map((d) => ({ id: d.id, thread: { id: d.thread.id } })));
+    return index.length;
+  };
   const answer = (key: string, prompt: string, selected: string) => ({ v: 1, key, kind: "single", prompt, selected: [selected] });
 
   test("each computer's merged read lists the other's decisions; picks, un-picks, reasons and Send land there, held while it is away and delivered once", async () => {
@@ -184,6 +192,12 @@ describe("decision mode on a linked computer's thread", () => {
       laptop.stop();
       await waitFor("Laptop offline on Studio", async () => ((await get(studio.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === laptopId)?.state === "offline", 30_000);
       expect((await merged(studio.port)).filter((d) => d.machine === laptopId).map((d) => d.key)).toEqual([q1!.key, q2!.key]);
+      // The window's read of the thread it draws (counts=1&thread=) says the same while Laptop sleeps: its cards as Laptop
+      // last gave them, and its count.
+      const asked = async () => get(studio.port, `/api/inbox/decisions?machines=1&counts=1&thread=${onLaptop.thread_id}`);
+      const away = await asked();
+      expect((away.decisions as Json[]).map((d) => [d.machine, d.question.key])).toEqual([[laptopId, q1!.key], [laptopId, q2!.key]]);
+      expect(away.counts).toEqual({ [onLaptop.thread_id]: 2, [onStudio.thread_id]: 2 });
       const heldPick = await pick(q2!.key, q2!.revision + 2, answer(q2!.key, "Keep the result count next to the search box?", "No"));
       expect(heldPick.status).toBe(202);
       // Two reason saves while Laptop is away: each saved here at once, the last standing, and nothing held for Laptop.
@@ -219,11 +233,57 @@ describe("decision mode on a linked computer's thread", () => {
       expect(studio.store.threadMessageIds(onStudio.thread_id).map((id) => studio.store.message(id)!).filter((m) => m.author.kind === "person")).toEqual([]);
       // Once answered there, Laptop's decisions leave Studio's merged read.
       await waitFor("answered on Laptop", async () => (await merged(studio.port)).filter((d) => d.machine === laptopId).length === 0, 15_000);
+      // Woken and answered: the asked read has no card and no count for that thread any more.
+      const back = await asked();
+      expect(back.decisions).toEqual([]);
+      expect(back.counts).toEqual({ [onStudio.thread_id]: 2 });
     } finally {
       studio.stop();
       laptop.stop();
     }
   }, 180_000);
+
+  test("a window's read of the threads it draws (only theirs, every thread's count) and Decide's queue index, on both computers, either way", async () => {
+    const studio = await start(dataDir("studio-counts"));
+    const laptop = await start(dataDir("laptop-counts"));
+    try {
+      const offered = (await (await fetch(`${at(laptop.port)}/api/inbox/machines/offer`, { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).json()) as Json;
+      expect((await fetch(`${at(studio.port)}/api/inbox/machines/link`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ link: offered.link, address: at(laptop.port), back: at(studio.port) }) })).status).toBe(201);
+      const onLaptop = await ask(laptop, "ses_laptop_counts");
+      const onStudio = await ask(studio, "ses_studio_counts");
+      const another = await ask(studio, "ses_studio_counts_2");
+      await waitFor("both ways", async () => (await merged(studio.port)).length === 6 && (await merged(laptop.port)).length === 6, 15_000);
+      const perThread = (decisions: Json[]) => decisions.reduce<Record<string, number>>((n, d) => ({ ...n, [d.thread.id]: (n[d.thread.id] ?? 0) + 1 }), {});
+      for (const [port, mine, theirs] of [[studio.port, onStudio, onLaptop], [laptop.port, onLaptop, onStudio]] as const) {
+        const whole = (await get(port, "/api/inbox/decisions?machines=1")).decisions as Json[];
+        // One own thread and one of the other computer's: their cards as the whole read has them, nothing else.
+        const read = await get(port, `/api/inbox/decisions?machines=1&counts=1&thread=${mine.thread_id}&thread=${theirs.thread_id}`);
+        const keep = new Set([mine.thread_id, theirs.thread_id]);
+        expect((read.decisions as Json[]).map((d) => [d.id, d.machine ?? null])).toEqual(whole.filter((d) => keep.has(d.thread.id)).map((d) => [d.id, d.machine ?? null]));
+        // Every thread's count, the other computer's included, is the whole read's.
+        expect(read.counts).toEqual(perThread(whole));
+        expect(Object.keys(read.counts).sort()).toEqual([onLaptop.thread_id, onStudio.thread_id, another.thread_id].sort());
+        // Asked for nothing: counts only.
+        expect(((await get(port, "/api/inbox/decisions?machines=1&counts=1")).decisions as Json[]).length).toBe(0);
+        // Decide's queue index (summary=1, built bare): the queue's cards in its order, the other computer's included.
+        expect(await indexMatchesQueue(port)).toBe(6);
+      }
+      // After an answer sent on Laptop, and a thread deleted on Studio: each index still the queue's, on both computers,
+      // the answered question gone from both once the other computer has heard.
+      const [first] = laptop.store.questionsOf(onLaptop.message_id);
+      laptop.store.savePicks(onLaptop.message_id, [{ key: first!.key, revision: first!.revision, answer: answer(first!.key, first!.prompt, first!.choices[0]!.label) }]);
+      laptop.store.sendReply(onLaptop.message_id, { idempotency_key: "index-answer", questions: [{ key: first!.key, revision: first!.revision + 1 }] });
+      studio.store.deleteThread(another.thread_id);
+      for (const port of [studio.port, laptop.port]) {
+        await waitFor("both changes heard", async () => (await merged(port)).length === 3, 15_000);
+        expect(await indexMatchesQueue(port)).toBe(3);
+        expect((await get(port, "/api/inbox/decisions?machines=1&queue=1&summary=1")).decisions.some((d: Json) => d.id === `${onLaptop.message_id}/${first!.key}`)).toBe(false);
+      }
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  });
 
   test("Skip on a card of the other computer's thread closes it there with no reply, the other card stays open, and Undo opens it again", async () => {
     const dataStudio = dataDir("studio-skip");
@@ -401,10 +461,64 @@ describe("coordinators on a linked computer", () => {
     const agent = (body: Json) => fetch(`${at(server.port)}/api/inbox/coordinator`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ by: { host: "claude-code", session: `launch:${launch}` }, ...body }) });
     expect((await agent({ verb: "adopt", thread: worker.thread_id })).status).toBe(200);
     /** The worker's checklist of three, `done` of them done. */
-    const steps = (done: number) =>
-      server.store.setThreadSteps({ thread_id: worker.thread_id, agent: { kind: "agent", host: "claude-code", session: `ses_worker_${name}`, name: "Claude Code" }, steps: ["Find the rounding", "Fix it", "Test it"].map((step, i) => ({ step, status: i < done ? "done" : "todo" })) });
+    const steps = (done: number, waiting = false) =>
+      server.store.setThreadSteps({
+        thread_id: worker.thread_id,
+        agent: { kind: "agent", host: "claude-code", session: `ses_worker_${name}`, name: "Claude Code" },
+        steps: ["Find the rounding", "Fix it", "Test it"].map((step, i) => ({ step, status: i < done ? "done" : waiting && i === done ? "waiting" : "todo" })),
+      });
     return { id, chat: chat.thread_id, worker: worker.thread_id, agent, steps };
   };
+
+  test("a linked chat keeps the delivered turn, the agent's reply target and the person's selected quote in both directions", async () => {
+    const studio = await start(dataDir("studio-chat"), true);
+    const laptop = await start(dataDir("laptop-chat"), true);
+    try {
+      const offer = await press(laptop, "/api/inbox/machines/offer");
+      const linked = await press(studio, "/api/inbox/machines/link", { link: ((await offer.json()) as Json).link, address: at(laptop.port), back: at(studio.port) });
+      expect(linked.status).toBe(201);
+
+      const check = async (owner: InboxServer, reader: InboxServer, name: string) => {
+        const { chat, id } = await coordinatorOn(owner, name);
+        const remote = async () => (await listed(reader.port))?.find((c) => c.id === id)?.machine;
+        const machine = await waitFor("the other window lists the chat", remote, 15_000);
+        const path = `/api/inbox/m/${machine}`;
+        const root = owner.store.message(chat)!;
+        const author = { kind: "agent" as const, host: "claude-code", session: root.to!.session, name: null };
+        const tell = (reply_to: string, body: string) => owner.store.sendMessage({ project_id: root.project_id, author, reply_to, body, wakes: true }).message;
+        const first = tell(chat, "The preview is ready.");
+        const read = async () => (await (await fetch(`${at(reader.port)}${path}/threads/${chat}`, { headers: own(reader.port) })).json()) as Json;
+        const send = async (target: string, words: string, quote?: { of: string; words: string }) => {
+          const sent = await press(reader, `${path}/messages/${target}/reply`, { seen_through_seq: (await read()).cursor, words, quote });
+          expect(sent.status).toBe(200);
+          return ((await sent.json()) as Json).reply as { id: string };
+        };
+        const one = await send(first.id, "Check the phone.");
+        const two = await send(first.id, "And dark mode.");
+        for (const m of [one, two]) {
+          const delivered = await fetch(`${at(owner.port)}${INBOX_BRIDGE_EVENT_PATH}`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json", Authorization: `Bearer ${owner.token}` },
+            body: JSON.stringify({ type: "delivered", id: m.id, host: author.host, session: author.session, together: 2 }),
+          });
+          expect(delivered.status).toBe(200);
+        }
+        const answer = tell(two.id, "Both look good.");
+        const quoted = await send(answer.id, "Please share it.", { of: first.id, words: "preview" });
+
+        const messages = (await read()).thread.messages as Json[];
+        const byId = (id: string) => messages.find((m) => m.id === id);
+        for (const m of [one, two]) expect(byId(m.id)?.delivery).toMatchObject({ session: author.session, together: 2 });
+        expect(byId(answer.id)?.reply_to).toBe(two.id);
+        expect(byId(quoted.id)).toMatchObject({ reply_to: answer.id, own_words: "Please share it.", quote: { of: first.id, words: "preview" } });
+      };
+      await check(laptop, studio, "laptop-chat");
+      await check(studio, laptop, "studio-chat");
+    } finally {
+      studio.stop();
+      laptop.stop();
+    }
+  }, 60_000);
 
   test("each window lists the other's coordinator with its computer, hears its changes, and its presses land there; off there, it is gone", async () => {
     const dataStudio = dataDir("studio");
@@ -441,19 +555,19 @@ describe("coordinators on a linked computer", () => {
         [onStudio.id, studioId, onStudio.chat, [onStudio.worker]],
       ]);
 
-      // Each worker's step count (the Threads panel's "1/3") reaches the other computer's window too, and follows a change
+      // Each worker's step count and whether it needs the person reach the other window and follow a change
       // there, with Grid off on both. (The switch turned on while the other is quiet: inbox-coordinator-steps-redial.test.ts.)
-      const count = async (server: InboxServer, thread: string) => {
+      const progress = async (server: InboxServer, thread: string) => {
         const list = (await (await fetch(`${at(server.port)}/api/inbox/threads?archived=exclude&snoozed=exclude&machines=1&grid=1`, { headers: own(server.port) })).json()) as Json;
         const row = (list.sections as Json[]).flatMap((section) => section.threads as Json[]).find((r) => r.thread_id === thread);
-        return row?.steps_progress ? `${row.steps_progress.done}/${row.steps_progress.total}` : null;
+        return row?.steps_progress ? `${row.steps_progress.done}/${row.steps_progress.total}${row.steps_waiting ? " waiting" : ""}` : null;
       };
-      onLaptop.steps(1);
-      onStudio.steps(2);
-      await waitFor("Laptop's worker's steps on Studio", async () => (await count(studio, onLaptop.worker)) === "1/3", 15_000);
-      await waitFor("Studio's worker's steps on Laptop", async () => (await count(laptop, onStudio.worker)) === "2/3", 15_000);
+      onLaptop.steps(1, true);
+      onStudio.steps(2, true);
+      await waitFor("Laptop's worker's steps on Studio", async () => (await progress(studio, onLaptop.worker)) === "1/3 waiting", 15_000);
+      await waitFor("Studio's worker's steps on Laptop", async () => (await progress(laptop, onStudio.worker)) === "2/3 waiting", 15_000);
       onLaptop.steps(2);
-      await waitFor("a step done on Laptop, on Studio", async () => (await count(studio, onLaptop.worker)) === "2/3", 15_000);
+      await waitFor("a step done on Laptop, on Studio", async () => (await progress(studio, onLaptop.worker)) === "2/3", 15_000);
 
       // A change on Laptop (its coordinator's summary) reaches Studio's window: its stream says so and the read has it.
       const heard = stream.names.filter((name) => name === "coordinators").length;

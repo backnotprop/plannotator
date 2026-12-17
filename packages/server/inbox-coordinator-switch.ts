@@ -23,7 +23,7 @@ import { coordinatorSwitchBody } from "@plannotator/shared/inbox/coordinator-swi
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { coordinatorNoteName } from "./inbox-coordinator-run";
-import type { InboxCoordinatorStore } from "./inbox-coordinators";
+import { pendingCoordinatorLaunch, type InboxCoordinatorStore } from "./inbox-coordinators";
 import type { InboxLaunch } from "./inbox-launch";
 
 type Owner = { host: string | null; session: string };
@@ -69,8 +69,8 @@ export function createCoordinatorSwitch(deps: CoordinatorSwitchDeps) {
 
   /** The switch its new agent has not taken yet, as the window shows it; null when there is none (its launch deleted too). */
   const waitingOf = (c: InboxCoordinator): { note: InboxMessage; launch: InboxLaunchRecord; run: InboxRun | null } | null => {
-    const note = store.coordinatorSwitchWaiting(c.thread_id);
-    return note?.launch && !note.launch.deleted_at ? { note, launch: note.launch, run: deps.launch.runOfMessage(note.id) } : null;
+    const pending = pendingCoordinatorLaunch(store, c.thread_id);
+    return pending ? { ...pending, run: deps.launch.runOfMessage(pending.note.id) } : null;
   };
 
   const cancelNote = (note: InboxMessage) => {
