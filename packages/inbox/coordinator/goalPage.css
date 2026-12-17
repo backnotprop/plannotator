@@ -10,7 +10,8 @@
 .pn-inbox .ib-goal-asked { display: block; width: 100%; text-align: start; font: inherit; white-space: normal; color: var(--muted-foreground); }
 /* A whole message can be long, and the press shows all of it in the chat. */
 .ib-goal-asked p { display: -webkit-box; -webkit-line-clamp: 7; -webkit-box-orient: vertical; overflow: hidden; }
-.ib-goal-page small svg, .ib-goal-release svg { display: inline; vertical-align: -2px; }
+.ib-goal-page small svg, .ib-goal-release svg, .ib-goal-answer svg { display: inline; vertical-align: -2px; }
+.pn-inbox button.ib-goal-answer { display: flex; align-items: center; gap: 4px; margin-top: 10px; color: var(--primary); font: inherit; font-size: var(--ib-fs-14, 14px); }
 .pn-inbox a.ib-goal-release { display: inline-flex; align-items: center; gap: 4px; margin-top: 10px; color: var(--primary); font-size: var(--ib-fs-14, 14px); text-decoration: none; }
 .ib-goal-who { display: flex; align-items: center; gap: 8px; margin-top: 10px; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); }
 .ib-goal-talk h3 { margin-bottom: 4px; }
@@ -41,6 +42,7 @@
   .pn-inbox .ib-goal-talk button:hover { color: var(--foreground); text-decoration: underline; text-underline-offset: 3px; }
   .pn-inbox button.ib-goal-asked:hover :is(small, p) { color: var(--foreground); }
   .pn-inbox a.ib-goal-release:hover { text-decoration: underline; text-underline-offset: 3px; }
+  .pn-inbox button.ib-goal-answer:hover { text-decoration: underline; text-underline-offset: 3px; }
 }
 @container goal (max-width: 620px) {
   .ib-goal-page { height: auto; gap: 18px; padding: 14px 16px 0; }
@@ -54,7 +56,7 @@
   /* A finger's height, without moving the lines apart. */
   .pn-inbox .ib-goal-talk button { padding-block: 11px; margin-block: -11px; font-size: var(--ib-fs-14, 14px); }
   .ib-goal .ib-goal-switch .ib-co-btn { min-height: 42px; }
-  .pn-inbox .ib-goal-asked, .pn-inbox a.ib-goal-release { min-height: 44px; }
+  .pn-inbox .ib-goal-asked, .pn-inbox a.ib-goal-release, .pn-inbox button.ib-goal-answer { min-height: 44px; }
   .pn-inbox a.ib-goal-release { margin-top: 0; }
   .pn-inbox .ib-goal-link { min-height: 46px; align-items: flex-start; padding-block: 11px; }
   .ib-goal-link > :is(svg, .ib-goal-mark), .ib-goal-link > .pn-space-mark > svg { margin-top: 3px; }

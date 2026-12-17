@@ -74,6 +74,16 @@
 .ib-co-askrow:is([data-kind="doing"], [data-kind="todo"]) > .pn-space-icon { color: var(--primary); }
 .ib-co-askrow[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
 .ib-co-askrow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+/* A row's "Asked ↗" and "Answer ↗" (RowGo.tsx): over its end while the row or a link is pointed at or holds the
+   keyboard's focus; the name is cut before them, so nothing lies on it. */
+.ib-co-asks li { position: relative; }
+.ib-co-asks .ib-co-gos { top: 5px; }
+.ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-gos { opacity: 1; pointer-events: auto; }
+.ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
+@media (hover: hover) and (pointer: fine) and (min-width: 768px) {
+  .ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-askrow { padding-inline-end: 72px; }
+  .ib-co-asks li:is(:hover, :has(:focus-visible)):has(.ib-co-go + .ib-co-go) > .ib-co-askrow { padding-inline-end: 142px; }
+}
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-askrow { min-height: 44px; }
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
