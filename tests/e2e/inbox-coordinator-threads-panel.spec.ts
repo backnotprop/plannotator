@@ -14,7 +14,7 @@
  *
  *  5. The thread header's counts (open questions, Artifacts) stay inside their button at two and three digits, pressed or not.
  *
- *  7. A waiting action item's words in an opened row open Decide on that item alone, and after Send the list is back.
+ *  7. A waiting action item's words in an opened row open Decide on that item alone, and Done sends it and brings the list back.
  *
  *  6. A phone's coordinator header is one row of 44 px icon buttons (Threads, the open questions, More; no Recap) from 360 px.
  *
@@ -810,7 +810,7 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
 });
 
 for (const kind of ['desktop', 'linked', 'phone'] as const) {
-  test(`${kind}: a waiting action item's words open Decide on it, and Send brings the list back`, async ({ browser }) => {
+  test(`${kind}: a waiting action item's words open Decide on it, and Done sends it and brings the list back`, async ({ browser }) => {
     const words = `Sit at the ${kind} browser with your spare login`;
     const { thread_id: worker } = await say(`ses-laptop-account-${kind}`, {
       subject: `Second account ${kind}`,
@@ -837,8 +837,8 @@ for (const kind of ['desktop', 'linked', 'phone'] as const) {
       await expect(mode.locator('[data-decision-prompt]')).toContainText(words);
       await expect(mode).not.toContainText('Another one that stays');
       await shot(page, `${kind}-action-decide`);
+      // The only decision of the sitting: Done sends it.
       await mode.locator('[data-decision-done]').click();
-      await mode.locator('[data-decision-send]').click();
       await expect(mode).toHaveCount(0, { timeout: 30_000 });
       const actions = async () => (await read<{ thread: { messages: { questions?: { kind: string; state: string }[] }[] } }>(laptop, `/api/inbox/threads/${worker}`)).thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind === 'action').map((q) => q.state);
       await expect.poll(actions, { timeout: 30_000 }).toEqual(['sent', 'open']);
