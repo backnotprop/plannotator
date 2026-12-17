@@ -1049,6 +1049,8 @@ function Inbox() {
       .catch(() => {});
   }, [noteLineAgain]);
 
+  /** The words a failed settings read put on Settings: the next read that succeeds takes them away, never a failed save's. */
+  const settingsReadError = useRef<string | null>(null);
   const refreshSettings = useCallback(async () => {
     void readAgentFaces();
     try {
@@ -1070,8 +1072,13 @@ function Inbox() {
       noteLineAgain(next.reveal);
       setSettings((current) => settingsTaken(current, next));
       setSettingsReadFailed(false);
+      const failedWith = settingsReadError.current;
+      settingsReadError.current = null;
+      if (failedWith !== null) setSettingsError((shown) => (shown === failedWith ? null : shown));
     } catch (cause) {
-      setSettingsError(cause instanceof Error ? cause.message : String(cause));
+      const message = cause instanceof Error ? cause.message : String(cause);
+      settingsReadError.current = message;
+      setSettingsError(message);
       setSettingsReadFailed(true);
     }
   }, []);
