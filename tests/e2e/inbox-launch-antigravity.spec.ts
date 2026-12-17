@@ -154,15 +154,19 @@ test('Antigravity: offered only with agy there; a Send starts agy acp with the I
     await expect(row).toHaveAttribute('aria-label', /^New Antigravity session in harbor/);
 
     const threadId = await send('Please APPROVE the touch.');
-    expect(agy.starts()[0]!.argv).toEqual(['acp']);
     const made = await waitFor('session/new', () => agy.rpc('session/new')[0]);
+    expect(agy.starts()[0]!.argv).toEqual(['acp']);
     const server = made.params.mcpServers[0] as { name: string; args: string[]; env: { name: string; value: string }[] };
     expect(server.name).toBe('plannotator-inbox');
     expect(server.args.slice(-2)).toEqual(['inbox', 'mcp']);
     expect(server.env.find((e) => e.name === 'PLANNOTATOR_ANTIGRAVITY_SESSION')?.value).toMatch(/^[0-9a-f-]{36}$/);
 
     await expect(card(page)).toBeVisible({ timeout: 20_000 });
+    await expect(card(page).locator('.pc-agent-words')).toContainText('Create the approval marker');
+    await expect(card(page).locator('[data-perm-detail]')).toHaveCount(0);
+    await card(page).locator('[data-perm-command]').click();
     await expect(card(page).locator('[data-perm-detail]')).toHaveText('touch approved.txt');
+    expect(agy.answers().some((c) => c.method === 'session/request_permission')).toBe(false);
     await expect(card(page).locator('[data-perm="session"]')).toHaveCount(0);
     await expect(card(page)).toHaveAttribute('data-perm-armed', '', { timeout: 30_000 });
     await card(page).locator('[data-perm="once"]').click();

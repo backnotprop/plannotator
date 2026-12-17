@@ -5157,6 +5157,9 @@
             }
           ]
         },
+        "latest_command": {
+          "type": "number"
+        },
         "section": {
           "$ref": "#/$defs/InboxSectionId"
         },
@@ -10293,6 +10296,9 @@
             "repo_known": {
               "type": "boolean",
               "const": true
+            },
+            "root_shown": {
+              "type": "string"
             }
           },
           "required": [
