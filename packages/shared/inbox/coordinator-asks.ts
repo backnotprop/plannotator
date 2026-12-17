@@ -123,7 +123,8 @@ export interface CoordinatorAnsweredBy {
  * items' report (`withoutInboxActionsSection`) and the answers.
  */
 export function isCoordinatorPersonWords(message: Parameters<typeof isInboxPersonSend>[0] & { id: string }, answered: readonly CoordinatorAnsweredBy[]): boolean {
-  if (!isInboxPersonSend(message)) return false;
+  // Its first words when another agent made it for the person: that agent's.
+  if (!isInboxPersonSend(message) || message.coordinator_note?.kind === "made") return false;
   for (const question of answered) {
     if (question.answered_in_reply?.reply_id === message.id) return false;
     if (question.sent_reply_id !== message.id) continue;

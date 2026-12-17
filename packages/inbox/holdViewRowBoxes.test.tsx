@@ -12,6 +12,7 @@
  *
  * DOM-gated: runs under DOM_TESTS=1 (happy-dom), from tests/dom-test-list.txt.
  */
+import { listFilled } from './listFilled.fixtures';
 import { afterEach, expect, test } from 'bun:test';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -120,19 +121,21 @@ function layOut(body: HTMLElement) {
   return { seen, scrollTop: () => top };
 }
 
-function render(here: NewsLine | null) {
+async function render(here: NewsLine | null) {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   act(() => draw(here));
+  // The person scrolled down: by then the list drew every row (a computer's list draws its rest in the next tasks).
+  await listFilled(host);
   const body = host.querySelector<HTMLElement>('.ib-lbody')!;
   // Every row is drawn, each in its own box: the stand-in's model holds.
   expect(body.querySelectorAll('.ib-rw [data-thread-id]').length).toBe(ROWS);
   return { body, ...layOut(body) };
 }
 
-test.skipIf(!hasDom)('the bar arriving while the list is scrolled down keeps the rows in place and lays out no row out of view', () => {
-  const list = render(null);
+test.skipIf(!hasDom)('the bar arriving while the list is scrolled down keeps the rows in place and lays out no row out of view', async () => {
+  const list = await render(null);
   list.body.scrollTop = 5_000;
   act(() => draw(REPLY));
   expect(list.scrollTop()).toBe(5_000 + BAR_H);
@@ -142,8 +145,8 @@ test.skipIf(!hasDom)('the bar arriving while the list is scrolled down keeps the
   expect(list.seen.forced).toBe(0);
 });
 
-test.skipIf(!hasDom)('Show while the list is scrolled down keeps the rows in place and lays out no row out of view', () => {
-  const list = render(REPLY);
+test.skipIf(!hasDom)('Show while the list is scrolled down keeps the rows in place and lays out no row out of view', async () => {
+  const list = await render(REPLY);
   list.body.scrollTop = 5_000;
   act(() => draw(REPLY, () => draw(null)));
   act(() => host!.querySelector<HTMLElement>('[data-inbox-notice]')!.click());
