@@ -4,8 +4,9 @@
  * imports did not arrive: asking for the same chunk again fails with no request. What regresses: the Markdown, code or
  * video view stays on "Couldn't load this view · Reload" after the line is back (QA 0.29.43, round 2).
  *
- * The line is cut the moment the file pane's own chunk has arrived, so the files it imports do not. Made-up files.
- * Build the binary first (see inbox.spec.ts). VIEW_DROP_RUNS repeats each case.
+ * The line is cut on the first other script asked for once the file pane's own chunk is asked for: a chunk the pane
+ * imports, cut off mid-load (aborted as a lost connection), and the line stays down 3.5 s. Made-up files. Build the
+ * binary first (see inbox.spec.ts). VIEW_DROP_RUNS repeats each case; every case runs, whatever the one before did.
  */
 
 import { devices, expect, test, type Page } from './inbox-test';
@@ -30,7 +31,6 @@ let url = '';
 let threadId = '';
 let claude: SimAgent;
 
-test.describe.configure({ mode: 'serial' });
 
 test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
@@ -60,19 +60,27 @@ test.afterAll(async () => {
 for (const view of CASES) {
   for (let run = 1; run <= RUNS; run++) {
     test(`${view.name} cut off on its first load comes back by itself (${run})`, async ({ browser }) => {
+      test.setTimeout(90_000);
       const context = await browser.newContext({ ...devices['iPhone 13'] });
       const page = await context.newPage();
       try {
-        // The pane's own chunk arrives; the line drops before the files it imports.
+        // Once the pane's own chunk is asked for, the next script asked for (a chunk it imports) is cut off mid-load.
+        let asked = false;
         let cut = false;
-        await page.route(/\/assets\/AttachmentPane-[^/]+\.js$/, async (route) => {
-          const response = await route.fetch();
-          if (!cut) {
-            cut = true;
+        let down = false;
+        await page.route(/\/assets\/[^/?#]+\.js(?:[?#].*)?$/, async (route) => {
+          if (down) return route.abort('internetdisconnected');
+          if (/\/AttachmentPane-[^/]+\.js/.test(route.request().url())) asked = true;
+          else if (asked && !cut) {
+            cut = down = true;
             await context.setOffline(true);
-            setTimeout(() => void context.setOffline(false).catch(() => {}), 3_500);
+            setTimeout(() => {
+              down = false;
+              void context.setOffline(false).catch(() => {});
+            }, 3_500);
+            return route.abort('internetdisconnected');
           }
-          await route.fulfill({ response }).catch(() => {});
+          return route.continue();
         });
         await page.goto(`${url}/#thread=${threadId}`);
         const tile = page.locator(`[data-attachment-name="${view.name}"]`).first();
@@ -85,8 +93,7 @@ for (const view of CASES) {
         await expect(view.drawn(page)).toBeVisible({ timeout: 30_000 });
         await expect(page.locator('[data-lazy-load-failed]')).toHaveCount(0);
       } finally {
-        await page.unrouteAll({ behavior: 'ignoreErrors' });
-        await context.close();
+        await context.close().catch(() => {});
       }
     });
   }
