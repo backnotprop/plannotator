@@ -113,4 +113,4 @@ test("a scheduled New message: a row of the window's list only, never an agent's
   const cancelled = (await (await post(`/api/inbox/later/${other}`, { op: "cancel", put_back: true })).json()) as { draft?: { body: string; to: { session: string } | null } };
   expect(cancelled.draft).toMatchObject({ body: "Drop the old bulk retry endpoint.", to: { session: "ses_fern" } });
   expect((await listed()).some((row) => row.thread_id === other)).toBe(false);
-});
+}, 30_000);

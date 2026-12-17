@@ -33,22 +33,15 @@ import { withCoordinator } from '../coordinator/CoordinatorScreen';
 import { markedCoordinatorChat, useCoordinatorChatReady } from '../coordinator/chatReady';
 import type { ThreadSlotProps } from './slotHost';
 import { useThreadSpace } from '../spaces/ThreadSpaceLink';
-import { projectPlusOn } from '../compose/model';
-import { LaterThread } from '../compose/LaterThread';
-import { isInboxLaterId } from '@plannotator/core/inbox-later';
+import { projectPlusOn } from '../compose/model'; import { LaterSlot } from '../compose/LaterThread'; import { isInboxLaterId } from '@plannotator/core/inbox-later';
 export type { ThreadSlotProps } from './slotHost';
 
 /**
  * One thread pane: the "opening…" place until the thread's read lands, then the thread. Its keys, its seen-on-sight
  * and its place on screen are its own, keyed by `paneId`; what it reads from the window it reads by thread id.
  */
-export function ThreadSlot(props: ThreadSlotProps) {
-  // A scheduled New message (Send later): its own quiet page until its time, then the thread it became.
-  if (!isInboxLaterId(props.threadId)) return <ThreadSlotOf {...props} />;
-  const { host } = props;
-  const onClose = host.fromCard ? host.backToCard : () => host.close({ ...host.route, thread: null, file: null });
-  return <LaterThread id={props.threadId} phone={host.phone} backLabel={host.listTitle} onClose={onClose} onSent={(thread) => host.go({ ...host.route, thread, file: null })} />;
-}
+// A scheduled New message (Send later): its own quiet page until its time, then the thread it became.
+export const ThreadSlot = (props: ThreadSlotProps) => (isInboxLaterId(props.threadId) ? <LaterSlot threadId={props.threadId} host={props.host} /> : <ThreadSlotOf {...props} />);
 
 function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: given, host }: ThreadSlotProps) {
   const { route, routeRef, phone, stack, full, fromCard, fileOpen, settings, machines, go, leave, close, listTitle } = host;
@@ -65,9 +58,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   const awayWait = !!load && !(thread && thread.thread_id === threadId) && (((!!away || !!load.waiting) && load.state === 'failed') || load.state === 'refused');
   const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId, markedCoordinatorChat(thread, threadId, settings));
   const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending && coordinatorReady;
-  useEffect(() => {
-    if (ready) shown.current = threadId;
-  });
+  useEffect(() => void (ready && (shown.current = threadId)));
   // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
   useSkillScope(active ? threadId : null);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
@@ -83,9 +74,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   };
   const pageRef = useRef(onPage);
   useEffect(() => {
-    if (pageRef.current === onPage) return;
-    pageRef.current = onPage;
-    reportScreen();
+    if (pageRef.current !== onPage) (pageRef.current = onPage), reportScreen();
   });
   const onClose = fromCard ? host.backToCard : () => close({ ...route, thread: null, file: null });
   const side = threadId === route.thread && !machineOf(threadId) && !phone ? host.ask.side : undefined;

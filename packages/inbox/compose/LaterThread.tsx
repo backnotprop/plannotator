@@ -9,6 +9,13 @@ import { useLaterRecord } from '../data/later';
 import { inboxUrl, machineOf } from '../inboxUrl';
 import { Icon } from '../icons';
 import { LaterLine } from './LaterLines';
+import type { ThreadSlotHost } from '../thread/slotHost';
+
+/** The pane's slot for a scheduled New message's id (thread/ThreadSlot.tsx): closes as a thread does, follows it once sent. */
+export function LaterSlot({ threadId, host }: { threadId: string; host: ThreadSlotHost }) {
+  const onClose = host.fromCard ? host.backToCard : () => host.close({ ...host.route, thread: null, file: null });
+  return <LaterThread id={threadId} phone={host.phone} backLabel={host.listTitle} onClose={onClose} onSent={(thread) => host.go({ ...host.route, thread, file: null })} />;
+}
 
 export function LaterThread({ id, phone, backLabel, onClose, onSent }: { id: string; phone: boolean; backLabel: string; onClose: () => void; onSent: (threadId: string) => void }) {
   const record = useLaterRecord(id);
