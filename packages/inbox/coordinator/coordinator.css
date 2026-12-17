@@ -193,7 +193,12 @@
 
 /* No second frame around the worker's own card. */
 .ib-co-pu { min-width: 0; margin: 8px 0 4px; }
-.ib-co-pu-why { margin: 0 0 8px 2px; font-size: var(--ib-fs-14, 14px); overflow-wrap: anywhere; }
+/* The coordinator's reason, its own message: its name and time, then its words, then the agent's message it passed up. */
+.ib-co-pu-said { margin: 0 0 14px; }
+.ib-co-pu-by { display: flex; align-items: baseline; gap: 8px; margin: 0 0 4px 2px; }
+.ib-co-pu-by-n { font-weight: 600; font-size: var(--ib-fs-13-5, 13.5px); }
+.ib-co-pu-by-t { color: var(--muted-foreground); font-size: var(--ib-fs-12-5, 12.5px); font-variant-numeric: tabular-nums; }
+.ib-co-pu-why { margin: 0 0 0 2px; font-size: var(--ib-fs-14, 14px); overflow-wrap: anywhere; }
 .ib-co-pu-card { min-width: 0; max-width: 640px; }
 /* The thread's head over a card drawn alone; in the chat its card keeps both edges on the chat's column. */
 .pn-inbox .ib-co-pu.ib-qo-group { margin-top: 10px; padding-top: 0; border-top: 0; }

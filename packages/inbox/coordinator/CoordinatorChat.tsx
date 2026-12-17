@@ -19,6 +19,7 @@ import { lineTip } from './CoordinatorList';
 import type { CoordinatorLine, CoordinatorLines } from './useCoordinatorLines';
 import { PassedUpView, byItemMessage } from './PassedUp';
 import { passedUpOf } from './passedUpItems';
+import { coordinatorName } from './coordinatorStore';
 import { WaitingCard, type Decide } from './WaitingCard';
 
 type Open = (thread: string) => void;
@@ -115,7 +116,7 @@ export function CoordinatorUnder({ coordinator, lines, messageIds, onOpen, decid
   for (const line of lines.lines) if (line.entry.from_message_id && messageIds.has(line.entry.from_message_id)) at(line.entry.from_message_id).lines.push(line);
   const loosePassed = passed.filter((p) => !(p.from && messageIds.has(p.from)));
   for (const item of passed) if (item.from && messageIds.has(item.from)) at(item.from).passed.push(item);
-  const passedView = ({ item, siblings }: { item: (typeof passed)[number]; siblings: (typeof passed)[number][] }) => <PassedUpView key={`${item.thread_id}:${item.id}`} item={item} siblings={siblings} line={lines.byId.get(item.thread_id) ?? null} onOpen={onOpen} decide={decide} />;
+  const passedView = ({ item, siblings }: { item: (typeof passed)[number]; siblings: (typeof passed)[number][] }) => <PassedUpView key={`${item.thread_id}:${item.id}`} item={item} siblings={siblings} line={lines.byId.get(item.thread_id) ?? null} onOpen={onOpen} decide={decide} by={coordinatorName(coordinator, null) || 'Coordinator'} />;
   return (
     <>
       {loosePassed.length > 0 && <div className="ib-co-loose">{byItemMessage(loosePassed).map(passedView)}</div>}
