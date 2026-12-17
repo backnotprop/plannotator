@@ -4779,7 +4779,7 @@ const App: React.FC = () => {
   // approved; comments were warned about first (the row's confirm) and the
   // draft goes, as with Close.
   // Another tab may have decided first: the screen says what really happened.
-  // A failure shows Approve's toast (this row is in Approve's menu), with Retry.
+  // A failure shows the send-failure toast, titled for the hand-over, with Retry.
   const handleDecideInHost = useCallback(async (): Promise<void> => {
     setIsExiting(true);
     sendStarted();
@@ -4810,7 +4810,7 @@ const App: React.FC = () => {
       setSubmitted('exited');
     } catch (error) {
       setIsExiting(false);
-      showSendFailureToast({ what: 'approval', error, onRetry: () => { void handleDecideInHost(); } });
+      showSendFailureToast({ what: 'hand-over', error, onRetry: () => { void handleDecideInHost(); } });
     } finally {
       sendSettled();
     }

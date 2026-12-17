@@ -582,7 +582,7 @@ describe.if(hasDom)("plan review: a decision that does not reach Plannotator", (
     Array.from(document.querySelectorAll<HTMLElement>("[data-sonner-toast]"))
       // A dismissed toast stays in the DOM while it animates out.
       .filter((el) => el.getAttribute("data-removed") !== "true")
-      .find((el) => el.querySelector("[data-title]")?.textContent?.endsWith(" not sent"));
+      .find((el) => /( not sent|^Not handed to .+)$/.test(el.querySelector("[data-title]")?.textContent ?? ""));
   const toastButton = (label: string) =>
     Array.from(failureToast()?.querySelectorAll<HTMLButtonElement>("button") ?? []).find((b) => b.textContent === label);
   const completionState = () => document.querySelector("[data-completion-state]")?.getAttribute("data-completion-state") ?? null;
@@ -647,14 +647,15 @@ describe.if(hasDom)("plan review: a decision that does not reach Plannotator", (
     expect(Boolean(toastButton("Retry"))).toBe(true);
   });
 
-  test("Decide in Claude Code instead with the server gone shows Approve's message; Retry after Approve won in another tab shows Approved", async () => {
+  test("Decide in Claude Code instead with the server gone: its own message, never an approval's; Retry after Approve won in another tab shows Approved", async () => {
     nextHostDialogReply = "network";
     await mount(planPayload({ hostDialogApproval: true }));
     await openMenu();
     await act(async () => menuItem("Decide in Claude Code")!.click());
     await waitFor(failureToast, "the failure message");
     expect(completionState()).toBeNull();
-    expect(failureToast()!.textContent).toContain("Approval not sent");
+    expect(failureToast()!.textContent).toContain("Not handed to Claude Code");
+    expect(failureToast()!.textContent).not.toMatch(/approv/i);
 
     nextHostDialogReply = "approved";
     await act(async () => toastButton("Retry")!.click());
