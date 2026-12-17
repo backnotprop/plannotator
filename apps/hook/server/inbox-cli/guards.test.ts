@@ -70,7 +70,7 @@ describe("the routes' own limits for agents", () => {
     expect(pressed.status).toBe(200);
   }, 30_000);
 
-  test("a bare call is an agent's; an initiative by command is that agent's; cloud agents off refuse pairing", async () => {
+  test("a bare call is an agent's; an initiative by command is that agent's; pairing works with cloud agents off", async () => {
     const server = await start("board", {}, false, true);
     const base = `http://127.0.0.1:${server.port}`;
     const bare = (await (await fetch(`${base}/api/inbox/initiatives`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Bare" }) })).json()) as { initiative: { created_by: { kind: string } } };
@@ -83,6 +83,7 @@ describe("the routes' own limits for agents", () => {
     expect([code, err.join("")]).toEqual([0, ""]);
     expect(JSON.parse(out.join("")).initiative.created_by).toMatchObject({ kind: "agent", host: "codex" });
     const paired = await fetch(`${base}/api/inbox/cloud-agents`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, name: "x", preset: "other" }) });
-    expect(paired.status).toBe(404);
+    // `cloud-agents` is boat and Conductor only: agents a person paired before 0.29.38 keep working with it off.
+    expect(paired.status).toBe(200);
   }, 30_000);
 });

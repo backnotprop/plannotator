@@ -27,8 +27,14 @@ export const shownThreadFiles = (threadId: string): AttachmentsModel | null => p
 /** Read them again wherever they show: a Send took its comments. */
 export const rereadThreadFiles = async (threadId: string): Promise<void> => void (await Promise.all(placesOf(threadId).map((place) => place.load())));
 
+/** The window's held copy of a thread's files, for a pane that opens it again, or one that waited for them (coordinator/chatReady.ts). */
+const held = new Map<string, AttachmentsModel>();
+export const heldThreadFiles = (threadId: string): AttachmentsModel | undefined => held.get(threadId);
+/** One read of a thread's files into the held copy. */
+export const readThreadFiles = (threadId: string): Promise<AttachmentsModel> => inboxApi.attachments(threadId).then((next) => (held.set(threadId, next), next));
+
 export function useThreadAttachments(threadId: string, revision: unknown, again: number, signal: Signal | null = null) {
-  const [model, setModel] = useState<AttachmentsModel | null>(null);
+  const [model, setModel] = useState<AttachmentsModel | null>(() => held.get(threadId) ?? null);
   /** The last read failed (the model stays as it was): a file still waiting on the read stops waiting (Thread.tsx). */
   const [failed, setFailed] = useState(false);
   // Only the latest read draws. An older one answering late is stale: for the thread the pane showed before (a quick A, B, A
@@ -40,7 +46,7 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     const n = ++asked.current;
     const before = changes.current;
     try {
-      const next = await inboxApi.attachments(threadId);
+      const next = await readThreadFiles(threadId);
       if (n !== asked.current) return;
       if (before !== changes.current) return load();
       setModel((current) => (current === null ? next : current.serverSession === next.serverSession ? replaceEqualDeep(current, next) : current));
@@ -51,7 +57,7 @@ export function useThreadAttachments(threadId: string, revision: unknown, again:
     }
   }, [threadId]);
   useEffect(() => {
-    setModel(null);
+    setModel(held.get(threadId) ?? null);
     setFailed(false);
   }, [threadId]);
   useEffect(() => {

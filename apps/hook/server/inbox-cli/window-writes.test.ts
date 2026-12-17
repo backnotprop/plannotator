@@ -137,6 +137,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST accounts-claude-add": "person",
   "POST accounts-claude-code": "person",
   "POST accounts-claude-remove": "person",
+  "POST accounts-codex-add": "person",
+  "POST accounts-codex-remove": "person",
   "POST accounts-codex-reset": "person",
   "POST update": "not yet",
 };

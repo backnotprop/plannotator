@@ -122,6 +122,7 @@ packages/inbox/latePictures.test.tsx
 packages/inbox/refusedImages.test.tsx
 packages/inbox/codeAttachment.test.tsx
 packages/inbox/copyFile.test.tsx
+packages/inbox/coordinatorChatReady.test.tsx
 packages/inbox/attachmentRefCards.test.tsx
 packages/inbox/coordinator/coordinatorDockEdge.test.tsx
 packages/inbox/coordinator/coordinatorLinked.test.tsx

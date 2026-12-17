@@ -2,33 +2,30 @@
 import { useEffect, useState } from 'react';
 import { QUESTION_FIELD } from '@plannotator/ui/components/blocks/QuestionBlock';
 import type { InboxCloudLinked, InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
-import { get } from '../api';
 import { CloudAccountMark } from '../cloud/accountMarks';
 import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
-import { hasMachineMark, inboxUrl, linkedMachineFacts } from '../inboxUrl';
+import { linkedMachineFacts } from '../inboxUrl';
 import { WelcomeTick, type ChoiceProps } from './WelcomeTick';
+import { cloudLinkedUrl, cloudReachable, heldCloudLinked, readCloudLinked } from './cloudLinked';
 
 const PLACE = { boat: 'boat', conductor: 'Conductor' } as const;
 
 export function CloudChoices({ value, onChange, machine = null, setup }: ChoiceProps) {
-  const on = useCloudAgentsOn();
-  const reachable = on && (!machine || hasMachineMark(machine, 'cloud-linked'));
-  const url = inboxUrl('/cloud-accounts/linked', undefined, machine);
-  const [view, setView] = useState<{ url: string; linked: InboxCloudLinked['linked'] } | null>(null);
+  const reachable = cloudReachable(useCloudAgentsOn(), machine);
+  const url = cloudLinkedUrl(machine);
+  const [view, setView] = useState<{ url: string; linked: InboxCloudLinked['linked'] | null } | null>(() => (heldCloudLinked(url) !== undefined ? { url, linked: heldCloudLinked(url)! } : null));
   useEffect(() => {
     if (!reachable) return;
     let live = true;
-    get<InboxCloudLinked>(url).then(
-      ({ linked }) => live && setView({ url, linked }),
-      () => live && setView(null),
-    );
+    void readCloudLinked(url).then((linked) => live && setView({ url, linked }));
     return () => {
       live = false;
     };
   }, [url, reachable]);
 
   if (!reachable || !view || view.url !== url || !view.linked) return null;
-  if (!view.linked.length) {
+  const accounts = view.linked;
+  if (!accounts.length) {
     if (setup) return null;
     return (
       <p className="ib-wc-hint">
@@ -42,7 +39,7 @@ export function CloudChoices({ value, onChange, machine = null, setup }: ChoiceP
     );
   }
 
-  const linked = view.linked.map((one) => one.provider);
+  const linked = accounts.map((one) => one.provider);
   const { providers, rule } = value.cloud ?? { providers: linked, rule: '' };
   const update = (next: InboxCloudProvider[], text: string) => onChange({ ...value, cloud: { providers: next, rule: text } });
   const choice = (provider: InboxCloudProvider) => {
@@ -77,7 +74,7 @@ export function CloudChoices({ value, onChange, machine = null, setup }: ChoiceP
       <h3 id="ib-co-where-h">Where it starts agents</h3>
       <p className="ib-co-hint">It considers your computer’s load, account limits and usage, and follows your rules.</p>
       {(['boat', 'conductor'] as const).map((provider) => {
-        const account = view.linked.find((l) => l.provider === provider);
+        const account = accounts.find((l) => l.provider === provider);
         return (
           <div className="ib-co-set" key={provider} data-co-where-account={provider}>
             {choice(provider)}
