@@ -9,3 +9,4 @@ bunx playwright install chromium >/dev/null 2>&1 || true
 (cd apps/inbox && node --max-old-space-size=4096 node_modules/vite/bin/vite.js build -c vite.try.config.ts) 2>&1 | grep -E "SIZES|built in|kB|rror" | tail -20
 ls -l .local/try-build/
 bun run scripts/try-page.ts
+python3 scripts/try-page-escape.py .local/try-shots/decide-try.html .local/try-shots/decide-try.html

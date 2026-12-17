@@ -19,6 +19,31 @@
     return recorded[method + ' ' + at.pathname + at.search] || recorded[method + ' ' + at.pathname];
   };
   const answered = new Set();
+  // Picks, as a server would keep them: the thread it serves shows them, so Send has something to send.
+  const picks = new Map();
+  const json = (b) => JSON.parse(new TextDecoder().decode(bytes(b)));
+  const ok = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
+  const asked = (messageId, key) => {
+    for (const [name, hit] of Object.entries(recorded)) {
+      if (!/^GET \/api\/inbox\/threads\/[^/?]+(\?|$)/.test(name) || hit.status !== 200) continue;
+      const q = json(hit.body).thread?.messages?.find((m) => m.id === messageId)?.questions?.find((x) => x.key === key);
+      if (q) return q;
+    }
+  };
+  const pick = (messageId, body) => {
+    const questions = JSON.parse(body).questions.map(({ key, revision, answer }) => {
+      const q = { ...(picks.get(messageId + '/' + key) ?? asked(messageId, key)), message_id: messageId };
+      Object.assign(q, { state: answer ? 'picked' : 'open', answer, revision: revision + 1, picked_at: answer ? new Date().toISOString() : null, picked_by: answer ? { id: 'person', name: null } : null });
+      picks.set(messageId + '/' + key, q);
+      return q;
+    });
+    return ok({ message_id: messageId, questions, reply: null });
+  };
+  const withPicks = (body) => {
+    const model = json(body);
+    for (const m of model.thread.messages) m.questions = m.questions?.map((q) => picks.get(m.id + '/' + q.key) ?? q);
+    return ok(model);
+  };
   const real = window.fetch.bind(window);
   window.fetch = async (input, init) => {
     const url = typeof input === 'string' ? input : input.url ?? String(input);
@@ -27,7 +52,10 @@
     const method = (init?.method ?? input.method ?? 'GET').toUpperCase();
     const sent = method === 'POST' && path.match(/\/messages\/([^/]+)\/reply$/);
     if (sent) answered.add(sent[1]);
+    const picked = method === 'POST' && path.match(/\/messages\/([^/]+)\/picks$/);
+    if (picked) return pick(picked[1], init.body);
     const hit = find(method, url);
+    if (hit && method === 'GET' && hit.status === 200 && picks.size && /^\/api\/inbox\/threads\/[^/]+$/.test(path)) return withPicks(hit.body);
     // An answered card leaves the list, as it would with a server behind the page.
     if (hit && method === 'GET' && path.endsWith('/decisions') && answered.size) {
       const model = JSON.parse(new TextDecoder().decode(bytes(hit.body)));
