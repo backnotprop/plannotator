@@ -1,10 +1,3 @@
-.ib-flip { display: inline-flex; flex: none; padding: 3px; background: var(--muted); border-radius: 10px; font-size: var(--ib-fs-13-5, 13.5px); }
-.ib-flip button { font-weight: 550; color: var(--muted-foreground); border-radius: 7px; min-height: 30px; padding: 0 12px; }
-.ib-flip button[aria-pressed=true] { color: var(--foreground); background: var(--card); box-shadow: 0 1px 3px #0002; }
-.ib-flip span { color: var(--primary); margin-left: 4px; font-variant-numeric: tabular-nums; }
-.ib-flip span[data-quiet] { color: var(--muted-foreground); }
-.ib-phead:has(.ib-flip) .ib-co-head, .ib-review-window .ib-co-head { flex: 0 1 auto; }
-.ib-phead > .ib-flip { margin-right: auto; }
 .ib-review-window { min-width: 0; min-height: 0; display: flex; flex: 1; flex-direction: column; overflow: hidden; background: var(--ib-ground, var(--background)); }
 .ib-review-window[hidden] { display: none; }
 .ib-review-window > header { display: flex; align-items: center; gap: 12px; padding: env(safe-area-inset-top) 14px 0; min-height: calc(52px + env(safe-area-inset-top)); border-bottom: 1px solid var(--ib-hair); background: var(--card); }
@@ -14,12 +7,8 @@
 .ib-review-done { margin: auto; font-weight: 600; font-size: var(--ib-fs-20, 20px); }
 @media(max-width: 760px) {
   .ib-review-window > header { gap: 4px; padding-inline: 6px; }
-  :is(.ib-review-window, .ib-phead:has(.ib-flip)) .ib-co-head-name { display: none; }
-  .ib-flip button { padding: 0 8px; min-height: 36px; }
   .ib-review-window { padding-bottom: env(safe-area-inset-bottom); }
 }
-/* Five icon buttons and a two-digit count still fit beside it. */
-@media(max-width: 380px) { .ib-flip button { padding: 0 6px; } }
 .ib-review-window > dialog.ib-dm[open] {
   position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none;
   container: look / inline-size;
