@@ -8,7 +8,7 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { execLoginCommand, inboxLoginItemEnv, inboxLoginItemPath, removeInboxLoginItem, type LoginRunner } from "./inbox-scheduled-login";
@@ -64,6 +64,25 @@ test("macOS: our plist naming this data dir is removed by a start, only the file
   // Only plutil reads: a launchctl unload or bootout would end the Inbox the login started.
   expect(w.ran.filter((command) => !command.startsWith("/usr/bin/plutil "))).toEqual([]);
   expect(await removeInboxLoginItem({ platform: "darwin", home: w.home, run: w.run, dataDir: w.dataDir })).toBe("none");
+});
+
+test.skipIf(process.platform === "win32")("a symbolic link or a FIFO at the login item's path is left, unread, though a link's target reads as ours", async () => {
+  for (const platform of ["darwin", "linux"] as const) {
+    const w = world();
+    const file = inboxLoginItemPath(platform, w.home)!;
+    mkdirSync(dirname(file), { recursive: true });
+    const target = join(w.home, "dotfiles-item");
+    writeFileSync(target, platform === "darwin" ? PLIST : "[Unit]\nDescription=Plannotator Inbox\n");
+    symlinkSync(target, file);
+    expect(await removeInboxLoginItem({ platform, home: w.home, run: w.run, dataDir: w.dataDir }), platform).toBe("left");
+    expect(lstatSync(file).isSymbolicLink(), platform).toBe(true);
+    expect(w.ran, platform).toEqual([]);
+    // Reading a FIFO would never return: the Inbox would not start.
+    rmSync(file);
+    execFileSync("mkfifo", [file]);
+    expect(await removeInboxLoginItem({ platform, home: w.home, run: w.run, dataDir: w.dataDir }), `${platform} FIFO`).toBe("left");
+    expect(lstatSync(file).isFIFO(), platform).toBe(true);
+  }
 });
 
 test("macOS: our plist naming no data dir, or one that no longer exists, is removed by a start", async () => {

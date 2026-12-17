@@ -8,12 +8,13 @@
  * there is nothing more to do) and by `plannotator uninstall` (with none). Only ours, exactly: on macOS
  * `~/Library/LaunchAgents/ai.plannotator.inbox.plist` whose `Label` is `ai.plannotator.inbox` (plutil; a file plutil
  * cannot read is left); on Linux the systemd user unit `~/.config/systemd/user/plannotator-inbox.service` whose
- * `Description` is `Plannotator Inbox`, disabled, then removed. A start removes only the one naming its data dir, none,
+ * `Description` is `Plannotator Inbox`, disabled, then removed. Older versions wrote a regular file: a symbolic link, a
+ * FIFO (a read of one would hold the start) or anything else there is someone else's and is left. A start removes only the one naming its data dir, none,
  * or one that no longer exists: another data dir's is left to that data dir's Inbox. Only the file: an unload or a stop
  * would end the Inbox the login started. A failure is a log line, never shown. Tests pass their own `home` and `run`.
  */
 import { execFile } from "node:child_process";
-import { readFileSync, rmSync, existsSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmSync } from "node:fs";
 import { join, resolve } from "node:path";
 
 export const INBOX_LOGIN_LABEL = "ai.plannotator.inbox";
@@ -68,7 +69,9 @@ const unitDataDir = (text: string): string | undefined =>
  */
 export async function removeInboxLoginItem(o: { platform: NodeJS.Platform; home: string; run: LoginRunner; dataDir?: string }): Promise<"removed" | "none" | "left"> {
   const path = inboxLoginItemPath(o.platform, o.home);
-  if (!path || !existsSync(path)) return "none";
+  const found = path ? lstatSync(path, { throwIfNoEntry: false }) : undefined;
+  if (!path || !found) return "none";
+  if (!found.isFile()) return "left";
   const mine = (named: string | undefined) => o.dataDir === undefined || !named || resolve(named) === resolve(o.dataDir) || !existsSync(named);
   if (o.platform === "darwin") {
     const label = await o.run(["/usr/bin/plutil", "-extract", "Label", "raw", "-o", "-", path]).catch(() => ({ code: 1, stdout: "" }));
