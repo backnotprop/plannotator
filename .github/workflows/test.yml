@@ -81,7 +81,7 @@ permissions:
 # repo variable CI_AFFECTED=off makes every PR and every push run everything.
 #
 # The other heavy suites (Windows, the Inbox window e2e, Inbox Pi / Claude
-# Code / relay / login session, DAST) run only in heavy.yml. The Release dry
+# Code / login session, DAST) run only in heavy.yml. The Release dry
 # run still runs on a PR when its own paths change (release.yml).
 #
 # A draft PR runs no checks (2026-12-16: agents open drafts, push many times

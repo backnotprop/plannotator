@@ -9,12 +9,7 @@ export function goalHistory(messages: readonly InboxMessageWire[], source: strin
   for (const message of messages) {
     const parent = message.author.kind === 'person' ? message.quote?.of : message.reply_to;
     if (isInboxNote(message) || (message.goal_key && message.goal_key !== key)) continue;
-    if (!related.has(message.id) && !(parent && related.has(parent))) {
-      // A goal may start in the answer itself. Keep just the cards sent there.
-      const questions = message.questions?.filter(q => q.sent_reply_id === source || q.answered_in_reply?.reply_id === source);
-      if (questions?.length) history.push({ ...message, body: '', questions, attachments: [], inline_images: [] });
-      continue;
-    }
+    if (!related.has(message.id) && !(parent && related.has(parent))) continue;
     related.add(message.id);
     for (const question of message.questions ?? []) {
       if (question.answered_in_reply) related.add(question.answered_in_reply.reply_id);

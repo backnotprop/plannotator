@@ -24,6 +24,7 @@ import { rowLabel, scheduledLook, scheduledOf, ScheduledTile, SuperCount, superL
 import { HeldNoticeLine, HeldNoticeSaid, HoldViewOnBar, noticeLines, type ListNotice } from './HeldNoticeLine';
 import { listBarShows } from '../listNewState';
 import { useReturnHold, useShowHold } from '../holdView';
+import { useStraightInShow } from '../data/actions/straightIn';
 import { ThreadRowMenu, bandMenuId, useRowDragA11y } from './RowMenu';
 import type { RowMenuAction } from '../rowMenu';
 import { WIDE_ROW_WAIT_WORDS, WaitWords, rowHasBadge } from './RowBadge';
@@ -61,7 +62,7 @@ import { QuietBand } from '../super/QuietBand';
 import { bandMenuOf, listMarkAllRows } from '../markAllRead';
 import { AgentsList } from '../agentsView/AgentsList';
 import { LineRow } from '../agentsView/LineRow';
-import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
+import { useListPreview, rowAgent, slotSession, cardOf, SnoozedUntil, RowTime, ListRows, BadgeWords, subjectOf, sentWordsOf, titleOf, RowTitle, countWords, CountWords, ArchivedSaid, EndedMark, LineCount, openCountsKey, OpenCounts, ClipText, RowWithAction } from './rowParts';
 import { ArchivedGroup } from './ArchivedGroup';
 import type { ArchivedGroupHost } from '../data/actions/archivedGroup';
 import { ListContext } from '../parts/ListContext';
@@ -290,15 +291,14 @@ function Preview({ row, off = false }: { row: InboxListRow; off?: boolean }) {
 
 const guideWord = (row: InboxListRow) => (row.guide_walkthrough ? 'Walkthrough' : 'Guided review');
 
-/** The record's 1.1: a thread that carries a guided review says so after its subject. */
+/** The record's 1.1: a thread that carries a guided review says so after its subject, by its icon (the owner, 2026-12-16: no words); the words are its name and tooltip. */
 function GuideMark({ row }: { row: InboxListRow }) {
   if (!row.guide || row.section === 'sent') return null;
   const word = guideWord(row);
   return (
-    <RowTip content={word} when={guideLabelHidden}>
+    <RowTip content={word}>
       <span className="ib-att" data-guide-mark="" role="img" aria-label={word}>
         <Icon name="book" size={13} />
-        <span className="ib-att-l">{word}</span>
       </span>
     </RowTip>
   );
@@ -401,11 +401,11 @@ function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColum
       <span className="ib-subj">
         <TitleCell row={row} pill={pill} noPreview={noPreview} />
       </span>
-      {/* The words (a draft, Undelivered, Read …) follow the title cell, a tag's name first. */}
+      {/* The words (a draft, Undelivered, Working …) follow the title cell, a tag's name first. */}
       <span className="ib-cw">
         {tagName}
         <EndedMark row={row} />
-        {row.snoozed ? <SnoozedUntil row={row} /> : <CountWords row={row} wide={full} tip={!full} status={statusMark} />}
+        {row.snoozed ? <SnoozedUntil row={row} /> : <CountWords row={row} wide={full} tip={!full} />}
         {/* The thread's PRs (approval "inbox-pr-binding"): the state of the one in play, the count over its corner. */}
         <RowEnd row={row} noPulls={noPulls} />
       </span>
@@ -419,6 +419,7 @@ function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColum
         <RowTime row={row} relative={relative} />
       </span>
       {pinned && <PinnedWords />}
+      <ArchivedSaid row={row} />
     </button>
     <BadgeWords row={row} id={wordsId} />
     </>
@@ -536,6 +537,7 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
         </div>
       )}
       {pinned && <PinnedWords />}
+      <ArchivedSaid row={row} />
     </button>
     <BadgeWords row={row} id={wordsId} />
     </>
@@ -561,7 +563,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
   // With the time under the preview the pin goes with the row's end, on the time's line.
   // First line "Thread name" with Preview off: two lines, line 3's book, pin, badge and count at line 2's end.
   const twoLines = titleFirst && noPreview && !compact && !timeBelow;
-  const pinOnLine1 = !timeBelow && !twoLines && pinned && !preview && !guide && !rowHasBadge(row) && !row.snoozed && countWords(row, 0, statusMark) === null && row.questions.open < 1 && !(statusMark && rowStatus(row));
+  const pinOnLine1 = !timeBelow && !twoLines && pinned && !preview && !guide && !rowHasBadge(row) && !row.snoozed && countWords(row, 0) === null && row.questions.open < 1 && !(statusMark && rowStatus(row));
   const time = (
     <span className="ib-t">
       <RowTime row={row} relative={relative} />
@@ -659,6 +661,7 @@ function PhoneRow({ row, project, away, filtered, lit, menu, pinned, keys, pill,
         </span>
       )}
       {pinned && <PinnedWords />}
+      <ArchivedSaid row={row} />
     </button>
     <BadgeWords row={row} id={wordsId} />
     </>
@@ -861,10 +864,10 @@ export function InboxList(props: InboxListProps) {
   const heldBar = listBarShows(props.notice?.count ?? 0);
   const bar = noticeLines(props.notice, heldBar, props.onShowAll !== undefined);
   const holdShow = useShowHold(bodyRef); // Show never moves the reader (holdView.ts).
+  useStraightInShow(bodyRef, props.sections, asList || asAgents ? null : groups, () => asAgents && setShows((n) => n + 1)); // So does a straight-in arrival.
   const showNew = () => {
     holdShow();
-    // The groups the rows land in open with the press (the owner, 2026-11-08), in the same render as the
-    // rows: closed, they would come in out of sight and Show would seem to do nothing.
+    // The groups the rows land in open with the press (the owner, 2026-11-08), in the same render as the rows: closed, they would come in out of sight and Show would seem to do nothing.
     const lands = props.notice?.lands;
     if (lands && !asList && !asAgents) groups.open(lands); else if (asAgents) setShows((n) => n + 1);
     props.onShowNew();
@@ -880,8 +883,7 @@ export function InboxList(props: InboxListProps) {
   };
   const sectionOf = (threadId: string) => sections.find((section) => section.threads.some((r) => r.thread_id === threadId))?.id ?? (props.archived?.rowOf(threadId) ? 'archived' : null);
   const onRowAction = props.onRowAction;
-  // H on a row the keyboard is on (approval "inbox-keyboard-keys-2026-11-07", item 3): its menu opens at the Snooze
-  // times, as Shift+F10 then Snooze would; nothing is snoozed until a time is picked. The open thread's own H is Thread.tsx's.
+  // H on a row the keyboard is on (approval "inbox-keyboard-keys-2026-11-07", item 3): its menu opens at the Snooze times, as Shift+F10 then Snooze would; nothing is snoozed until a time is picked. The open thread's own H is Thread.tsx's.
   const [snoozeRequest, setSnoozeRequest] = useState<{ id: string; n: number } | null>(null);
   useShortcutScope({
     scope: inboxThreadShortcuts,
@@ -1096,7 +1098,7 @@ export function InboxList(props: InboxListProps) {
           {props.ask}
           <ListContext {...props} />
           <HoldViewOnBar body={bodyRef} lines={bar.lines}>
-            <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} />
+            <HeldNoticeLine here={bar.here} elsewhere={bar.elsewhere} onShow={() => showNew()} onShowAll={props.onShowAll} tip={props.notice?.tip} />
           </HoldViewOnBar>
           {/* A folded band alone is an empty list with a band under it: nothing else says the list is clear (Agents draws Done's rows under their agents). */}
           {/* So is a list whose rows are all drawn archived (an archive made here takes its rows away at once). */}
@@ -1181,8 +1183,3 @@ export const ListRow = memo(
   sameListRow,
 );
 
-/** The guided review mark drops its label to its icon when the row is short of room: only then does it need a tooltip. */
-function guideLabelHidden(trigger: Element): boolean {
-  const label = trigger.querySelector<HTMLElement>('.ib-att-l');
-  return !label || label.offsetWidth === 0 || getComputedStyle(label).display === 'none';
-}
