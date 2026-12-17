@@ -24,6 +24,8 @@ interface Kept {
   machine?: { id: string; state: MachineState; since: string; /** When it falls asleep unless something is asked of it. */ sleeps_at?: string | null };
   conversation?: NonNullable<InboxCloudFacts["conversation"]>;
   work?: { commits: number; last_at: string };
+  /** Of the machine it has. */
+  cost?: { id: string } & NonNullable<InboxCloudFacts["cost"]>;
 }
 
 export interface CloudFacts {
@@ -77,9 +79,12 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
     }
   };
 
-  const machine = (id: string, state: MachineState, said: { since?: string | null; sleeps_at?: string | null } = {}) => {
+  /** When the newest answer about each machine was asked for: one asked for before that, and answered later, is old. */
+  const newest = new Map<string, number>();
+  const machine = (id: string, state: MachineState, asked: number, said: { since?: string | null; sleeps_at?: string | null } = {}) => {
     const launch = launchOn.get(id);
-    if (!launch) return;
+    if (!launch || asked < (newest.get(id) ?? 0)) return;
+    newest.set(id, asked);
     const kept = keptOf(launch);
     const had = kept.machine?.id === id ? kept.machine : null;
     // It slept by the clock until now: this is a new spell awake, and that time is over.
@@ -90,33 +95,38 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
     if (!same || had.sleeps_at !== sleeps_at) save(launch);
   };
   /** One machine as boat describes it (`GET /sandboxes/<id>`, and each of a list). */
-  const described = (one: { id?: unknown; state?: unknown; stoppedAt?: unknown; archiveAfter?: unknown } | null | undefined) => {
+  const described = (one: { id?: unknown; state?: unknown; stoppedAt?: unknown; archiveAfter?: unknown; cost?: { dollars?: unknown; since?: unknown } } | null | undefined, asked: number) => {
     const state = STATES[String(one?.state)];
     if (typeof one?.id !== "string" || !state) return;
+    const launch = launchOn.get(one.id);
+    const since = time(one.cost?.since);
+    // No write of its own, as it changes with every look: it goes along with the next one.
+    if (launch && since && typeof one.cost?.dollars === "number") keptOf(launch).cost = { id: one.id, dollars: one.cost.dollars, since, at: iso(now()) };
     const ends = time(one.archiveAfter);
-    machine(one.id, state, { ...(state === "asleep" ? { since: time(one.stoppedAt) } : {}), ...(ends ? { sleeps_at: ends } : {}) });
+    machine(one.id, state, asked, { ...(state === "asleep" ? { since: time(one.stoppedAt) } : {}), ...(ends ? { sleeps_at: ends } : {}) });
   };
 
   return {
     placed(launchId, id) {
       // A late answer about a machine it had before says nothing of it.
-      for (const [other, launch] of launchOn) if (launch === launchId && other !== id) launchOn.delete(other);
+      for (const [other, launch] of launchOn) if (launch === launchId && other !== id) (launchOn.delete(other), newest.delete(other));
       launchOn.set(id, launchId);
     },
     heard: (fetch) => async (url, init) => {
       const path = /\/api\/v1\/sandboxes(?:\/(\w+))?(\?.*)?$/.exec(url);
+      const asked = now();
       const res = await fetch(url, init);
       if (!path || !["GET", "PATCH"].includes(init.method ?? "GET")) return res;
       try {
         const id = path[1];
         if (init.method === "PATCH") {
           const ttl = (JSON.parse(String(init.body)) as { ttlSeconds?: unknown }).ttlSeconds;
-          if (id && res.ok && typeof ttl === "number") machine(id, "awake", { sleeps_at: iso(now() + ttl * 1000) });
-        } else if (id && res.status === 404) machine(id, "gone");
+          if (id && res.ok && typeof ttl === "number") machine(id, "awake", asked, { sleeps_at: iso(now() + ttl * 1000) });
+        } else if (id && res.status === 404) machine(id, "gone", asked);
         else if (res.ok) {
           const said = (await res.clone().json()) as { sandbox?: object; sandboxes?: object[] };
-          if (id) described({ id, ...said.sandbox });
-          else for (const one of said.sandboxes ?? []) described(one);
+          if (id) described({ id, ...said.sandbox }, asked);
+          else for (const one of said.sandboxes ?? []) described(one, asked);
         }
       } catch {
         // Not read: the answer is its caller's either way.
@@ -138,12 +148,13 @@ export function createCloudFacts(options: { launchDir: (id: string) => string; n
       save(launchId);
     },
     of(launchId) {
-      const { machine: m, conversation, work } = keptOf(launchId);
+      const { machine: m, conversation, work, cost } = keptOf(launchId);
       const asleep = m?.state === "awake" && !!m.sleeps_at && Date.parse(m.sleeps_at) <= now();
       const facts: InboxCloudFacts = {
         ...(m ? { machine: asleep ? { state: "asleep" as const, since: m.sleeps_at!, reckoned: true as const } : { state: m.state, since: m.since } } : {}),
         ...(conversation ? { conversation } : {}),
         ...(work ? { work } : {}),
+        ...(cost && cost.id === m?.id ? { cost: { dollars: cost.dollars, since: cost.since, at: cost.at } } : {}),
       };
       return Object.keys(facts).length > 0 ? facts : null;
     },

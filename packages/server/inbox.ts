@@ -379,6 +379,7 @@ import { createInboxLiveReview } from "./inbox-live-review";
 import { powerUpRoute } from "./inbox-power-up";
 import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_RESET_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
+import type { LaunchBoat } from "./inbox-launch-boat";
 import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { boatFiles } from "./inbox-launch-boat-files";
 import { createLaunchBoatTools } from "./inbox-launch-boat-tools";
@@ -7004,6 +7005,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // What passes by of an agent in the cloud, kept for who looks it up (inbox-cloud-facts.ts).
   const cloudFacts = createCloudFacts({ launchDir: (id) => join(store.dir, "launch", id) });
   const boatLanding = createBoatLanding({ folders: join(store.dir, "boat-folders"), came: cloudFacts.came, say: sayOnBoat, log: (line) => process.stderr.write(`${line}\n`) });
+  let cloudBoat: LaunchBoat | null = null;
   const launchBoat = linkedLaunchBoat({
     dataDir,
     // A turn an earlier Inbox left running is taken up as the launches are made, before the accounts are.
@@ -7108,7 +7110,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     // The permission hook runs this Plannotator.
     selfCommand,
     // Agents on boat: the one LaunchBoat, on the account Settings → Cloud agents links (made when first needed).
-    boat: launchBoat.boat,
+    boat: (dir) => (cloudBoat = launchBoat.boat(dir)),
     facts: cloudFacts,
     boatLinked: () => cloudAccounts.isLinked("boat"),
     boatOn: cloudAgentsOn,
@@ -7928,8 +7930,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     delivery: (threadId) => store.listRow(threadId)?.delivery ?? null,
     now: () => Date.now(),
   };
+  /** Someone looks at these threads: boat is asked how the machines are when one of them runs there, and waited for a moment. */
+  const cloudLook = async (threadIds: readonly string[]): Promise<void> => {
+    const ids = new Set(threadIds);
+    const there = store.launchedRoots().filter((m) => ids.has(m.thread_id) && m.launch?.boat && !m.launch.deleted_at);
+    if (there.length === 0) return;
+    // Known as theirs, also right after a start of the Inbox.
+    for (const m of there) cloudBoat?.machineOf(m.launch!.id);
+    await Promise.race([launchBoat.look(), Bun.sleep(2_000)]);
+  };
   const coordinatorSteps = createCoordinatorSteps(store, agentStepsOn);
   coordinatorDoor = createLinkedCoordinatorDoor({
+    cloudLook,
     checklists: coordinatorSteps,
     threadOfMessage: coordinatorAnswerDeps.threadOfMessage,
     answer: (held, host) => createCoordinatorAnswer({ ...coordinatorAnswerDeps, coordinators: held, threadOwner: (threadId) => (threadId ? store.threadOwner(threadId) : host ? { host, session: "" } : null) }),
@@ -8089,7 +8101,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       others: (threadId, me) => (linkedThreads.get(threadId) ? [] : threadAgents.others(threadId, me)),
     },
     // A command reads its threads on linked computers as they are now, when those answer.
-    linked: (coordinatorId) => linkedThreads.refresh(coordinatorId),
+    linked: (coordinatorId, look) => linkedThreads.refresh(coordinatorId, look),
     place: async (threadId, owner) => {
       const there = linkedThreads.get(threadId);
       if (there) {
@@ -8113,6 +8125,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     offered: (agent) => launch.offers(agent),
     // The Accounts page's readers: what they last heard, after a new read of any that is 15 minutes old.
     refreshUsage: () => refreshUsage(),
+    cloudLook,
+    cloudOf: (session) => launch.cloudOf(session),
     usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last(), antigravity: antigravityUsage.last() }),
     computerLoad: readComputerLoad,
     runsIn: () => runsInNow(),

@@ -5030,6 +5030,8 @@ export interface InboxComposeProject {
 export interface InboxCloudFacts {
   /** Its machine. `reckoned`: asleep by the clock, as the time it stays up was over; boat doesn't say when it happens. */
   machine?: { state: "awake" | "asleep" | "waking" | "gone"; since: string; reckoned?: true };
+  /** What its machine has cost since `since` (boat: this calendar month, UTC), as of `at`. Known once someone looked. */
+  cost?: { dollars: number; since: string; at: string };
   /** How much its conversation holds, and how much it can (null: not said), as of `at`. */
   conversation?: { tokens: number; window: number | null; at: string };
   /** Its commits that came into the person's folder. */

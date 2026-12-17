@@ -25,14 +25,14 @@ import { permissionThreadForReader } from "@plannotator/shared/inbox/permission-
 import { COORDINATOR_MANAGE_VERBS, isCoordinatorManageVerb, type CoordinatorManage, type CoordinatorManageVerb } from "./inbox-coordinator-manage";
 import { lookUnchosen, type InboxLookItem } from "@plannotator/core/inbox-looks";
 import { isInboxPermissionSession } from "@plannotator/core/inbox-permission";
-import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxRunsInWords, isInboxActionReport, isInboxNote, isInboxSessionId, isT3ThreadId, type InboxAgent, type InboxCloudFacts, type InboxListRow, type InboxSteps, type InboxThread } from "@plannotator/core/inbox-types";
 import { basename, isAbsolute } from "node:path";
 import type { InboxCoordinatorSwitching, InboxCoordinator, InboxCoordinatorAsk, InboxCoordinatorOpenedWhat, InboxCoordinatorSettings, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { ASK_KEY_ERROR, ASK_STATES, ASK_USAGE, goalOf, isAskKey, isAskState, isAskThreads } from "@plannotator/shared/inbox/coordinator-asks";
 import { coordinatorGoalFlags, coordinatorGoalLine, GOAL_SETTLE_WORDS, type GoalFlag, type GoalThreadFact } from "@plannotator/shared/inbox/coordinator-goal-flags";
 import { coordinatorHolding, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, COORDINATOR_CAPS, COORDINATOR_PASS_STALE_MS, coordinatorLinked, linkedProjectName, passOf, passRunning } from "@plannotator/shared/inbox/coordinator-fields";
-import { cloudFactsLines } from "@plannotator/shared/inbox/cloud-facts";
+import { cloudFactsLines, cloudFactsRow, inboxCloudFactsChecked } from "@plannotator/shared/inbox/cloud-facts";
 import { agentOf, ageWords, chatPersonOf, COORDINATOR_LIST_STATES, COORDINATOR_STATES, doingOf, personOf, questionId, showOf, stuckReadingOf, threadName, threadOf, workStateOf, type CoordinatorAgentPlace, type CoordinatorThreadIn } from "@plannotator/shared/inbox/coordinator-view";
 import { correctedWords, COORDINATOR_CORRECTIONS, type CoordinatorCorrectionAs } from "@plannotator/shared/inbox/coordinator-correct";
 import { itemNumber } from "@plannotator/shared/inbox/coordinator-items";
@@ -78,8 +78,8 @@ export interface CoordinatorAgentDeps {
   threadAgent?: (threadId: string) => { host: string | null; session: string } | null;
   /** The names a thread shows its agents under: its own, and the others `tell --to` takes. Absent: not said. */
   agentNames?: Pick<InboxThreadAgents, "nameOf" | "others">;
-  /** Read again the threads a coordinator holds on linked computers (inbox-coordinator-linked.ts); one that is away keeps its last reading. */
-  linked?: (coordinatorId: string) => Promise<void>;
+  /** Read again the threads a coordinator holds on linked computers (inbox-coordinator-linked.ts); one that is away keeps its last reading. `look`: they look at their cloud machines too. */
+  linked?: (coordinatorId: string, look: boolean) => Promise<void>;
   /** The linked computer a held thread is on, and whether it is away now: then what is shown is how it last was. */
   computerOf?: (entry: InboxCoordinatorThread) => { name: string; away: boolean } | null;
   /** A thread on this computer with its messages' seq (`store.windowThread`), or null. */
@@ -127,6 +127,10 @@ export interface CoordinatorAgentDeps {
   answers?: (ask: CoordinatorAnswerAsk, c: InboxCoordinator) => Promise<{ text: string; json: Record<string, unknown> }>;
   /** Reads usage again where the last reading is 15 minutes old (inbox-usage-refresh.ts), before `usage` below. It never rejects. */
   refreshUsage?: () => Promise<void>;
+  /** As `LinkedDoorDeps.cloudLook`, for this computer's threads. */
+  cloudLook?: (threadIds: readonly string[]) => Promise<void>;
+  /** What is known of a session in the cloud (`InboxCloudFacts`); null: nothing. */
+  cloudOf?: (session: string) => InboxCloudFacts | null;
   /** The usage readers' kept answers (the Accounts page's reads). It starts no read. Absent: none was read. */
   usage?: () => CoordinatorUsageReads;
   /** Its own inbox (inbox-coordinator-inbox.ts). Absent: `inbox` is refused and no id of an item is taken. */
@@ -578,6 +582,8 @@ function reviewLines(item: InboxLookItem, releases: readonly (string | null)[] |
 /** The commands that say how its threads are now, and how long they wait for a linked computer to say it. */
 const LINKED_READS: ReadonlySet<string> = new Set(["list", "show", "person", "agent", "pass-up", "take-back", "answer", "plan"]);
 const LINKED_READ_WAIT_MS = 4_000;
+/** The commands that say how an agent's cloud machine is. */
+const CLOUD_LOOKS: ReadonlySet<string> = new Set(["list", "show", "agent"]);
 /** How long `coordinators` waits for a linked computer's own counts: past it, what its record last said. */
 const FAR_OVERVIEW_WAIT_MS = 6_000;
 /** How the commands' own words name one of them. */
@@ -815,12 +821,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
         .filter(({ one }) => inListState(one, ask.state, t))
         .map(({ entry, one }) => {
           const line = threadOf(one, t);
-          return { ...line, name: recordName(c, line), ...placeOf(entry), passed_up: passedUpOf(one) };
+          const place = placeOf(entry);
+          const cloud = place.computer ? inboxCloudFactsChecked(one.agent?.cloud) : one.owner ? (deps.cloudOf?.(one.owner.session) ?? null) : null;
+          return { ...line, name: recordName(c, line), ...place, ...(cloud ? { cloud } : {}), passed_up: passedUpOf(one) };
         })
         .filter((line) => (!ask.project || line.project === ask.project) && holdsWords(ask.text, line.name, line.line?.text, line.questions[0]?.prompt));
       const json = { coordinator: { id: c.id, name: nameOf(c) }, open: live.length, done: entries.length - live.length, person_last_here: chatPersonOf(chat).last_here, threads: lines };
       const prWords = (p: (typeof lines)[number]["prs"][number]) => `${p.ref} ${p.state}${p.checks ? `, checks ${p.checks}` : ""}`;
-      const rowText = (l: (typeof lines)[number]) => [l.id, stateWords(l), l.quiet && l.state !== "quiet" && "[quiet]", l.name, l.agent.host, l.computer && `on ${l.computer}${l.away ? " (away now; this is how it last was)" : ""}`, l.steps && `steps ${l.steps.done}/${l.steps.total}`, l.prs[0] && prWords(l.prs[0]), l.questions[0] && `asks: ${l.questions[0].prompt} (${l.questions[0].age})`, l.line && `line: ${l.line.text}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
+      const rowText = (l: (typeof lines)[number]) => [l.id, stateWords(l), l.quiet && l.state !== "quiet" && "[quiet]", l.name, l.agent.host, l.computer && `on ${l.computer}${l.away ? " (away now; this is how it last was)" : ""}`, l.cloud && cloudFactsRow(l.cloud), l.steps && `steps ${l.steps.done}/${l.steps.total}`, l.prs[0] && prWords(l.prs[0]), l.questions[0] && `asks: ${l.questions[0].prompt} (${l.questions[0].age})`, l.line && `line: ${l.line.text}`, passedUpCount(l.passed_up)].filter(Boolean).join(" · ");
       const filtered = ask.project !== undefined || ask.text !== undefined;
       if (!lines.length && ask.after === undefined) return { text: filtered ? "No thread you coordinate matches." : ask.state ? `No thread you coordinate is ${ask.state}.` : "You coordinate no open threads.", json };
       const states: readonly string[] = COORDINATOR_STATES;
@@ -1065,14 +1073,14 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   });
   const follow = deps.items && deps.where && coordinatorFollow({ items: deps.items, where: deps.where, now });
 
-  /** Reads its threads on linked computers again, for at most `LINKED_READ_WAIT_MS`. */
-  const freshen = async (c: InboxCoordinator) => {
-    if (deps.linked && c.managed.some((m) => m.machine && isLiveEntry(m))) await Promise.race([deps.linked(c.id), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
+  /** Reads its threads on linked computers again, for at most `LINKED_READ_WAIT_MS`. `thread`: the one it looks at, which it may only follow. */
+  const freshen = async (c: InboxCoordinator, look = false, thread?: string) => {
+    if (deps.linked && (c.managed.some((m) => m.machine && isLiveEntry(m)) || (thread && deps.items?.prefs(c.id).followed.some((f) => f.thread === thread && f.machine)))) await Promise.race([deps.linked(c.id, look), new Promise((done) => setTimeout(done, LINKED_READ_WAIT_MS))]);
   };
 
   const overviews = async (ask: Ask): Promise<CoordinatorOverview[]> => {
     const own = deps.coordinators.list().filter((c) => ask.all || isLiveCoordinator(c));
-    await Promise.all(own.map(freshen));
+    await Promise.all(own.map((c) => freshen(c)));
     const t = now();
     const list = deps.list();
     return own.map((c) => overview(c, list, ask.state, t).overview);
@@ -1320,7 +1328,8 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
       deps.followed?.(c.id);
       return said;
     }
-    if (LINKED_READS.has(ask.verb)) await freshen(c);
+    if (CLOUD_LOOKS.has(ask.verb)) await deps.cloudLook?.(ask.thread ? [ask.thread] : c.managed.flatMap((m) => (!m.machine && isLiveEntry(m) ? [m.thread_id] : [])));
+    if (LINKED_READS.has(ask.verb)) await freshen(c, CLOUD_LOOKS.has(ask.verb), ask.thread);
     const result = isCoordinatorRunVerb(ask.verb)
       ? await deps.run!({ ...ask, verb: ask.verb }, c, ask.session)
       : isCoordinatorRemindVerb(ask.verb)

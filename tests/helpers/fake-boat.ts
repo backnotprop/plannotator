@@ -199,7 +199,7 @@ export async function fakeBoat(options: { answer?: (command: string) => string; 
     if (path.startsWith("/sandboxes?")) {
       const query = new URLSearchParams(path.split("?")[1]);
       const [label, value] = (query.get("label") ?? "").split("=") as [string, string | undefined];
-      const all = [...machines].flatMap(([id, m]) => (!label || m.labels[label] === value ? [{ id, state: m.state }] : []));
+      const all = [...machines].flatMap(([id, m]) => (!label || m.labels[label] === value ? [{ id, state: m.state, ...(query.get("include")?.split(",").includes("cost") ? { cost: { since: "2026-12-01T00:00:00.000Z", seconds: 42_000, dollars: 0.42 } } : {}) }] : []));
       const at = Number(query.get("cursor") ?? 0);
       return Response.json({ sandboxes: all.slice(at, at + 200), pageInfo: { hasMore: at + 200 < all.length, nextCursor: String(at + 200) } });
     }

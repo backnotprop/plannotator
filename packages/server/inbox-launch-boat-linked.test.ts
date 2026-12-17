@@ -8,7 +8,7 @@
  *  - a deleted agent's machine stays known while another account is linked, and goes with a new key of its own;
  *  - after the person links another key, a new start goes to the new account and a running one stays on its own.
  */
-import { afterEach, expect, test, setDefaultTimeout } from "bun:test";
+import { afterEach, expect, test, setDefaultTimeout, setSystemTime } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,6 +135,26 @@ test("a start boat holds back reads as starting past the minute to connect, and 
   expect(t.boat.machines.size).toBe(1);
   expect(typeof t.linked.seating(first.launch!.id)).toBe("number");
 }, 30_000);
+
+test("boat never answers a look: that look ends by itself, and the next one asks again", async () => {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "boat-look-")));
+  cleanup.push(() => rmSync(root, { recursive: true, force: true }));
+  let [asked, silent] = [0, true];
+  const fetch = (_: string, init: RequestInit) => {
+    asked++;
+    if (!silent) return Promise.resolve(Response.json({ sandboxes: [] }));
+    return new Promise<Response>((_yes, no) => init.signal?.addEventListener("abort", () => no(init.signal!.reason)));
+  };
+  const linked = linkedLaunchBoat({ dataDir: root, keyOf: async () => FAKE_BOAT_KEY, fetch, lookWaitMs: 50 });
+  cleanup.push(() => linked.close(), () => void setSystemTime());
+  await linked.look();
+  await linked.look();
+  expect(asked).toBe(1);
+  silent = false;
+  setSystemTime(new Date(Date.now() + 31_000));
+  await linked.look();
+  expect(asked).toBe(2);
+}, 5_000);
 
 test("no boat account linked: the start fails in words that say how to link it", async () => {
   const t = await setup({ key: () => null });
