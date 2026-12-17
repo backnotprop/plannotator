@@ -40,9 +40,9 @@ test('a part whose file is gone with the entry reloads the window onto the new b
 });
 
 test('a dropped line (the entry still there), another error, or words that could not be saved: no reload', async () => {
-  const online = world(false);
-  await reloadOntoNewBuild(missing, online.deps);
-  expect(online.reloads.length).toBe(0);
+  const lineDropped = world(false);
+  await reloadOntoNewBuild(missing, lineDropped.deps);
+  expect(lineDropped.reloads.length).toBe(0);
   const other = world(true);
   await reloadOntoNewBuild(new Error('Cannot read properties of null'), other.deps);
   expect(other.reloads.length).toBe(0);

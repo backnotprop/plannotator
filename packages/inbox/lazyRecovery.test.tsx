@@ -155,15 +155,15 @@ test.skipIf(!hasDom)('a palette whose chunk cannot arrive closes the search stat
 });
 
 test.skipIf(!hasDom)('a part pressed while the line was down draws in place of its notice at the next press once the line is back', async () => {
-  let online = false;
+  let lineUp = false;
   const Late = pressPart(async () => {
-    if (!online) throw new TypeError('Failed to fetch dynamically imported module: http://localhost/assets/late.js');
+    if (!lineUp) throw new TypeError('Failed to fetch dynamically imported module: http://localhost/assets/late.js');
     return { default: () => <p data-late-part="">drawn</p> };
   });
   mount(<Late />);
   await settle();
   expect(host!.querySelector('[data-lazy-load-failed]')).not.toBeNull();
-  online = true;
+  lineUp = true;
   await act(async () => {
     window.dispatchEvent(new Event('pointerdown'));
   });
