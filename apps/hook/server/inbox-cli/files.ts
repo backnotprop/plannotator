@@ -48,6 +48,9 @@ function shapeOf(file: InboxAttachmentState, shown: FileShape["shown"]): FileSha
   };
 }
 
+/** A file as the commands print it, from the Inbox's own state of it (never its path). */
+export const fileShapeOf = (file: InboxAttachmentState, shown: FileShape["shown"]): FileShape => shapeOf(file, shown);
+
 /** The thread's files, read from the route the window's Files panel reads; the person's unsent comments are dropped unread. */
 async function filesOf(ref: ThreadRef, ctx: Ctx<ThreadRef>): Promise<FileShape[]> {
   const answer = await ctx.read(`${baseOf(ref.computer)}/threads/${encodeURIComponent(ref.row.thread_id)}/attachments`);

@@ -41,6 +41,7 @@
  * and never start a real app.
  */
 
+import { commandByOf } from "./inbox-command-by";
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import { INBOX_OPEN_IN_DEFAULT_APP, inboxOpenInAllows, inboxOpenInPolicy } from "@plannotator/core/inbox-types";
 import { getOpenInApp, type OpenInApp, type OpenInPlatform } from "@plannotator/core/open-in-apps";
@@ -625,8 +626,9 @@ export function createInboxOpenInRoute(context: InboxOpenInRouteContext) {
    */
   const attachRoute = async (req: Request): Promise<Response> => {
     if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-    if (notFromWindow(req)) return json(INBOX_MACHINE_FILE_WINDOW_ONLY_BODY, 403);
     const body = await readBody(req);
+    // From another computer: a press in a window there, or a command there that names who ran it (that Inbox's forward, `commandSendsNow`).
+    if (notFromWindow(req) && !commandByOf(body)) return json(INBOX_MACHINE_FILE_WINDOW_ONLY_BODY, 403);
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     const scope = scopeOf(body);
     if (typeof scope.thread !== "string" || typeof scope.message !== "string") throw new InboxError("validation_error", "thread and message: the message that names the file.", { field: "message" });

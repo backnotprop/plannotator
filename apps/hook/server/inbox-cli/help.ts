@@ -111,12 +111,13 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     here: true,
   },
   files: {
-    intro: "A thread's files, as its Files panel shows them, on this computer and on linked ones: list them, print a text one, or save copies.",
+    intro: "A thread's files, as its Files panel shows them, on this computer and on linked ones: list them, print a text one, save copies, or attach a file an agent's message names.",
     naming: [
       "<thread> is named as in threads. <file> is its id (att_…) as list prints it, or its exact name; a name two files share is refused with each id.",
       "Only the thread's own files are reached. The person's comments and drafts not sent yet are theirs: no command reads them.",
       "No command says where a file is on disk (on a linked computer it is not on this one at all): files save puts a copy where you want it.",
     ],
+    undo: "attach has no undo: the file stays one of that message's attachments, as when the person comments on it in the window.",
     shape: "list answers { thread, files: [file, …] }; a file is { id, name, kind, size, message, sent_at, shown, changed, missing, approval }.\n  read answers { thread, file, text }; save answers { thread, saved: [{ …file, saved_as }] }",
   },
   machines: {
@@ -141,6 +142,21 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     naming: ["<thread> is named as in threads; <message id> starts each line of threads show <thread> --all; --to <session> is one of agents list --thread <thread>."],
     shape: "move answers { message: { id, to, was } }",
     undo: "move prints the command that sends it back, where it waited on a session.",
+  },
+  artifacts: {
+    intro: "The Artifacts wall: every thread's files, pages and guides, on this computer and on linked ones, and their pins.",
+    naming: ["<artifact key> is its key as list prints it. A pin on a linked computer that is asleep waits and goes when it is back.", "Where an artifact is on disk is not shown: plannotator inbox files save <thread> --to <folder> makes a copy."],
+    shape: "list answers { artifacts: [artifact, …], total, next }; an artifact is { key, name, type, thread: { id, name }, project, message, at, archived, pinned, computer }",
+  },
+  storage: {
+    intro: "What the Inbox holds on this computer's disk, as Settings → Storage shows it (each computer has its own).",
+    naming: ["No place on disk is printed. To free room: plannotator inbox threads delete-archived <30|90|365> (it says first what it would delete)."],
+    shape: "show answers { bytes, projects: [{ id, name, bytes, threads, largest: [{ id, name, bytes }] }] }",
+  },
+  decided: {
+    intro: "What agents settled without asking the person (each Decided: line of theirs), on this computer and on linked ones, newest first.",
+    naming: ["Read only. A line is the agent's; the person may still ask about it in its thread."],
+    shape: "list answers { decided: [{ id, text, at, agent, thread, project, rule, computer }], more, not_answered }",
   },
   phones: {
     intro: "The phones paired with the Inbox on this computer and on each linked one (an experimental switch: list says where it is off).",

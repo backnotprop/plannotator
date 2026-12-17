@@ -41,8 +41,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST ships/stop": "not yet",
   "POST ships/newer": "not yet",
   "POST pulls/looked": "n/a",
-  "POST open-in/file/attach": "not yet",
-  "POST artifact-pins": "not yet",
   "POST threads/:id/canvas": "not yet",
   "POST threads/:id/canvas/undo": "not yet",
   "POST threads/:id/canvas/files": "not yet",
