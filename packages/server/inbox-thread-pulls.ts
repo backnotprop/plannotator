@@ -641,6 +641,8 @@ export function createThreadPullsRoute(options: {
   sessionMismatch: (body: Record<string, unknown>) => Response | null;
   /** For a short `group/project!45` (`parseProjectPullRefs`). Absent: gitlab.com. */
   projectHost?: ProjectHostOf;
+  /** Whether a write is a window's press (this one, a linked computer's, the phone's); absent, every write is. */
+  fromWindow?: (req: Request, body: Record<string, unknown>) => boolean;
   now?: () => number;
 }) {
   const { store, states, json } = options;
@@ -662,8 +664,9 @@ export function createThreadPullsRoute(options: {
         const all = Array.isArray(body.remove) && body.remove.length === 1 && body.remove[0] === "all";
         const remove = all || body.remove === undefined ? { refs: [] } : await parseProjectPullRefs(body.remove, "remove", message.project_id, options.projectHost, (key) => store.threadPulls(threadId).some((pull) => pull.pull === key));
         if ("error" in remove) throw new InboxError("validation_error", remove.error, { field: remove.field });
-        // A command's change (`plannotator inbox pulls add|remove`, its `by`) is that agent's, never the person's.
-        const command = commandByOf(body);
+        // A command's change (`plannotator inbox pulls add|remove`, its `by`) is that agent's, never the person's; so is
+        // one that names no one and is not a window's press.
+        const command = commandByOf(body) ?? (options.fromWindow && !options.fromWindow(req, body) ? {} : null);
         const sender = command ? commandSenderOf(command) : null;
         const by: InboxThreadPullActor = sender ? { kind: "agent", session: sender.session ?? "command", host: sender.host, name: sender.name } : { kind: "person" };
         const change = store.changeThreadPulls({ thread_id: threadId, add: add.refs, remove: all ? "all" : remove.refs, by });

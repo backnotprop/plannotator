@@ -74,7 +74,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
       "add and remove record you as who added or removed the PR, never the person. Approve, merge and close are the person's.",
     ],
     shape:
-      "list answers { thread, pulls: [pull, …], removed }; a pull is { ref, url, title, state, checks, review, problem, added_by, added_at }.\n  overview answers { pulls: [{ ref, url, title, author, state, view, docket, checks, review, updated_at, computer }, …], total, next }",
+      "list answers { thread, pulls: [pull, …], removed }; a pull is { ref, url, title, state, checks, review, problem, added_by, added_at }\n  (state unknown: not read from the forge yet).\n  overview answers { pulls: [{ ref, url, title, author, state, view, docket, checks, review, updated_at, computer }, …], total, next }",
     undo: "add and remove print the command that undoes them.",
   },
   cards: {
@@ -98,8 +98,9 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     naming: [
       "<key> is one of settings list's keys. who says who may change it: agent (you), person (only the person, in the window),",
       "  capability (plannotator inbox capability, when the person asks) or rows (plannotator inbox rows).",
-      "Permissions, what is sent or shared, keys and accounts, linked computers and phones, the person's words to agents and",
-      "  every hidden or experimental switch are the person's: set refuses them (person_only) and says where they are.",
+      "Permissions, what reaches the person or what they see of agents, what is sent or shared, keys and accounts, linked",
+      "  computers and phones, the person's words to agents and every hidden or experimental switch are the person's: set",
+      "  refuses them (person_only) and says where they are.",
       "source is where the value comes from: environment, Claude Code's settings, config file, or default.",
     ],
     shape: "list answers { settings: [setting, …] }; show answers { setting }. A setting is { key, where, means, value, source, who, values }.\n  set answers { ok, setting, value, before, undo, by }",

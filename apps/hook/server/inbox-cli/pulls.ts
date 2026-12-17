@@ -49,7 +49,9 @@ function pullShape(p: InboxThreadPullWire): PullShape {
 function lineOf(p: PullShape): string {
   const marks = [p.checks ? `checks ${p.checks}` : "", p.review ? p.review.replace("_", " ") : "", p.problem ? `not read: ${p.problem}` : "", `added by ${p.added_by}`].filter(Boolean);
   const title = p.title && p.title.length > 60 ? `${p.title.slice(0, 59)}…` : (p.title ?? "");
-  return `${p.ref}  ${title}  ${p.state}  ${marks.join(", ")}`.replace(/ {3,}/g, "  ").slice(0, 159);
+  // `unknown`: the Inbox has not read it from the forge yet; the card fills it in once it does.
+  const state = p.state === "unknown" && !p.problem ? "not read yet" : p.state;
+  return `${p.ref}  ${title}  ${state}  ${marks.join(", ")}`.replace(/ {3,}/g, "  ").slice(0, 159);
 }
 
 async function pullsOf(ref: ThreadRef, ctx: Ctx<ThreadRef>): Promise<InboxThreadPullsAnswer> {

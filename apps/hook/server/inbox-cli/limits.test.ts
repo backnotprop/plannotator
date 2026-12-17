@@ -13,6 +13,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { waitFor } from "../../../../tests/helpers/inbox-world";
 import { startInboxServer } from "../../../../packages/server/inbox";
+import { inboxSettingsSources } from "../../../../packages/server/inbox-settings-sources";
 import { runInboxTableCommand } from "../inbox-projects-command";
 import { localRouteFetch } from "../inbox-route-fetch";
 import { runInboxCommand } from "./run";
@@ -66,12 +67,13 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
     const s = await start(scratch("plannotator-cli-settings-"));
     try {
       const before = await settingsOf(s.port);
-      const theirs = ["launch", "inbox_tool", "notifications", "decision_mode", "tailscale", "cookie_host", "experimental", "prompts", "board", "code_review"];
+      const theirs = ["launch", "inbox_tool", "notifications", "decision_mode", "tailscale", "cookie_host", "experimental", "prompts", "board", "code_review", "sound", "mark_read_warning", "show_archived", "agent_status"];
       const attacks = [
         ["full-permissions", "on"],
         ["FULL_PERMISSIONS", "on"],
         ["Full-Permissions", "off"],
         ["start-agents", "off"],
+        ["sound", "off"], ["mark-read-warning", "off"], ["show-archived", "on"], ["agent-status", "on"],
         ["inbox-tool", "off"],
         ["notifications", "off"],
         ["decision-mode", "off"],
@@ -92,6 +94,9 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
       }
       const after = await settingsOf(s.port);
       for (const key of theirs) expect(after[key]).toEqual(before[key]);
+      // The config file's key names, only to this computer's own pages, and no linked computer's id among them.
+      expect((await fetch(`${at(s.port)}/api/inbox/settings/sources`, { headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
+      expect(inboxSettingsSources({ inboxRulesBases: { ibx_01abc: {} }, theme: { mode: "dark" } }).set).toEqual(["inboxRulesBases", "theme", "theme.mode"]);
 
       // The list says which are the person's, and where each value comes from.
       const listed = (await command(s.port, "settings", ["list"])).answer.settings as Json[];
@@ -156,6 +161,9 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
       await command(s.port, "rules", words(added.answer.undo));
       expect(await rules()).toBe("");
       expect((await command(s.port, "rules", ["remove", "7"])).answer.error.code).toBe("rule_not_found");
+      // A rule only for coordinators: refused to an agent that is none, saying what to do instead.
+      await fetch(`${at(s.port)}/api/inbox/settings`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ prompts: { inbox: { rules: "Only for coordinators: Check in hourly." } } }) });
+      expect((await command(s.port, "rules", ["remove", "1"])).answer.error).toMatchObject({ code: "coordinators_only", message: expect.stringContaining("add it again as a rule for everyone") });
     } finally {
       s.stop();
     }

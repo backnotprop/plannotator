@@ -1,8 +1,8 @@
 /**
  * `plannotator inbox settings …`: the window's Settings, one key at a time. `list` says what each means, its value,
  * where that comes from and who may change it; `set` changes one a person's look-and-feel setting through the window's
- * own route (`POST /api/inbox/settings`), and refuses every setting that is the person's alone: permissions, what is
- * sent or shared, keys and accounts, linked computers and phones, the person's words to agents, and hidden or
+ * own route (`POST /api/inbox/settings`), and refuses every setting that is the person's alone: permissions, what
+ * reaches them or what they see of agents, what is sent or shared, keys and accounts, linked computers and phones, the person's words to agents, and hidden or
  * experimental switches (the list is in the design: docs of the command tree). Capabilities keep `inbox capability`,
  * the rows' look keeps `inbox rows`. Settings are each computer's own, as the window's are: no computer is named.
  */
@@ -61,14 +61,15 @@ export const SETTINGS: readonly Setting[] = [
   { key: "text-size", where: "Settings → Appearance → Text size", means: "The window's text size, in px.", who: "agent", read: (s) => s.text_size ?? 14, config: "inboxTextSize", fallback: "14", values: "12, 13, 14, 15", body: (v) => (["12", "13", "14", "15"].includes(v) ? { text_size: Number(v) } : "12, 13, 14 or 15") },
   { key: "font", where: "Settings → Appearance → Theme", means: "The window's font; default is the theme's.", who: "agent", read: (s) => (typeof s.font === "string" && s.font ? s.font : "default"), config: "inboxFont", fallback: "default", values: "a font's name, or default", body: (v) => ({ font: v === "default" ? "" : v }) },
   { key: "favicon", where: "Settings → Appearance → Favicon", means: "The icon of the window's tab, shared with plan and code review.", who: "agent", read: (s) => s.favicon ?? "glass", config: "favicon", fallback: "glass", values: "glass, yellow, totman", body: (v) => (["glass", "yellow", "totman"].includes(v) ? { favicon: v } : "glass, yellow or totman") },
-  { key: "sound", where: "Settings → General → Play a sound", means: "Whether the Inbox plays its sound for agent messages.", who: "agent", read: (s) => onOff(at(s, "sound.enabled")), config: "inboxSound.enabled", fallback: "on", values: "on, off", body: (v) => (v === "on" || v === "off" ? { sound: { enabled: v === "on" } } : "on or off") },
   { key: "diff-style", where: "Settings → Reviews", means: "Diffs side by side (split) or in one column (unified), shared with code review.", who: "agent", read: (s) => s.diff_style ?? "split", config: "diffOptions.diffStyle", fallback: "split", values: "split, unified", body: (v) => (v === "split" || v === "unified" ? { diff_style: v } : "split or unified") },
   agentSwitch("thread-panes", "split_view", "inboxSplitView", "off", "Settings → Appearance → Threads side by side", "Threads open in panes beside the list."),
   agentSwitch("message-rail", "thread_ticks", "inboxThreadTicks", "off", "Settings → General", "The rail of ticks beside a thread's messages."),
   agentSwitch("straight-in", "straight_in", "inboxStraightIn", "off", "Settings → General", "New messages join the list at once, not behind a New messages bar."),
-  agentSwitch("mark-read-warning", "mark_read_warning", "inboxMarkReadWarning", "on", "Settings → General → Warn before Mark read sets questions aside", "A warning before a Mark read that sets questions aside."),
-  agentSwitch("show-archived", "show_archived", "inboxShowArchived", "off", "The list's menu → Show archived", "Archived threads show in the list (the same on every linked computer)."),
-  agentSwitch("agent-status", "agent_status", "inboxAgentStatus", "off", "Settings → Appearance → Agent status", "What each agent is doing shows beside its name."),
+  // What reaches the person, or what they see of agents and their threads: theirs, so no agent can quiet or hide it.
+  person("sound", "Settings → General → Play a sound", "Whether the Inbox plays its sound for agent messages.", (s) => onOff(at(s, "sound.enabled")), "inboxSound.enabled"),
+  person("mark-read-warning", "Settings → General → Warn before Mark read sets questions aside", "A warning before a Mark read that sets questions aside.", (s) => onOff(at(s, "mark_read_warning.on")), "inboxMarkReadWarning"),
+  person("show-archived", "The list's menu → Show archived", "Archived threads show in the list (the same on every linked computer).", (s) => onOff(at(s, "show_archived.on")), "inboxShowArchived"),
+  person("agent-status", "Settings → Appearance → Agent status", "What each agent is doing shows beside its name.", (s) => onOff(at(s, "agent_status.on")), "inboxAgentStatus"),
   person("full-permissions", "Settings → Agents → Start new sessions with full permissions", "What an agent started from the Inbox may do without asking.", (s) => onOff(at(s, "launch.full_permissions")), "inboxLaunch.fullPermissions", (s) => at(s, "launch.follows") === "claude"),
   person("start-agents", "Settings → Agents → Start agents from New message", "Whether New message can start an agent at all.", (s) => onOff(at(s, "launch.enabled")), "inboxLaunch.enabled"),
   person("inbox-tool", "Settings → Agents", "Which agents get the Inbox tool.", (s) => s.inbox_tool ?? null, "inboxTool"),

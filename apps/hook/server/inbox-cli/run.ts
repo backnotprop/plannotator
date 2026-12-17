@@ -217,8 +217,9 @@ function tooOldFor(command: { noun: string; verb: string }, computer: Computer, 
     const where = computer.self ? "this computer" : (computer.name ?? "that computer");
     return { code: "update_needed", message: `Plannotator on ${where} is too old to take an agent's ${command.verb} from a command: it would read as the person's own. Nothing was sent. Update Plannotator on ${where}, then run it again.` };
   }
-  // A thread's PR change: an Inbox without `pulls-by` would store it as the person's own.
-  if (command.noun === "pulls" && computer.marks && !computer.marks.includes("pulls-by")) {
+  // A thread's PR change: an Inbox without `pulls-by` would store it as the person's own. A linked computer that does
+  // not say its marks counts as older.
+  if (command.noun === "pulls" && (computer.marks ? !computer.marks.includes("pulls-by") : !computer.self)) {
     const where = computer.self ? "this computer" : (computer.name ?? "that computer");
     return { code: "update_needed", message: `Plannotator on ${where} is too old to take a thread's PR change from a command: it would show as the person's own. Nothing changed. Update Plannotator on ${where}, then run it again.` };
   }

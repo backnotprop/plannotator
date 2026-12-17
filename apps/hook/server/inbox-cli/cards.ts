@@ -25,7 +25,7 @@ export interface CardShape {
 async function cardsOf(ctx: Ctx<Ref>): Promise<CardShape[]> {
   const settings = await ctx.read("/api/inbox/settings?store=0");
   if (settings.status === 200 && (settings.body?.board as { on?: boolean } | undefined)?.on !== true) {
-    refuse("board_off", "The Board is off: the person turns it on in Settings → Capabilities. Nothing was read.");
+    refuse("board_off", `The Board is off, so nothing was read. Turn it on ('${ctx.self} inbox capability board on') only when the person asked for that, not to answer what is on it: tell them it is off; they turn it on in Settings → Capabilities.`);
   }
   const answer = await ctx.read("/api/inbox/cards?machines=1");
   if (answer.status !== 200 || !Array.isArray(answer.body?.cards)) refuse("inbox_unavailable", "Plannotator Inbox did not list its cards.");

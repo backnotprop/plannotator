@@ -62,12 +62,12 @@ const lineOf = (r: RuleShape) => {
   return `${String(r.n).padStart(2)}. ${first.length > 110 ? `${first.slice(0, 109)}…` : first}${r.applies === "everyone" ? "" : `  [${r.applies}]`}${r.saved_by ? `  saved by ${r.saved_by}` : ""}`;
 };
 
-/** add_rule's refusal of a rule only for coordinators, said as what it is: only a coordinator changes one. */
+/** add_rule's refusal of a rule only for coordinators, said as what it is and what to do instead. */
 async function changeOf(ctx: Ctx<never>, old: RuleShape, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   try {
     return await ctx.tool("add_rule", { ...args, replaces: old.text, ...hostOf(ctx) });
   } catch (error) {
-    if (error instanceof Refused && old.applies === "coordinators") refuse("coordinators_only", `Rule ${old.n} is only for coordinators: only a coordinator changes or removes it, as add_rule allows. Nothing changed.`, "rule");
+    if (error instanceof Refused && old.applies === "coordinators") refuse("coordinators_only", `Rule ${old.n} is only for coordinators: only a coordinator or the person can change or take it out. To have it apply to everyone, add it again as a rule for everyone: '${ctx.self} inbox rules add "<rule>"'. Nothing changed.`, "rule");
     throw error;
   }
 }

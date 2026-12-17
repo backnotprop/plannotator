@@ -8,7 +8,7 @@ import { runInboxCommand } from "./run";
 const HERE = "ibx_here";
 const FAR = "ibx_far1";
 
-function world(options: { farMarks: string[]; board: boolean }) {
+function world(options: { farMarks?: string[]; board: boolean }) {
   const sent: { path: string; post: boolean }[] = [];
   const route = async (path: string, init?: { method?: string; body?: string }) => {
     sent.push({ path, post: !!init?.body });
@@ -34,6 +34,7 @@ describe("pulls and cards by command", () => {
     expect(refused.code).toBe(1);
     expect(refused.stderr).toStartWith("update_needed: Plannotator on Mini is too old");
     expect(w.sent.filter((s) => s.post)).toEqual([]);
+    expect((await world({ board: true }).run("pulls", ["add", "msg_far1", "acme/api#4"])).stderr).toStartWith("update_needed: Plannotator on Mini is too old");
     // With the mark, it goes there, through the forward.
     const ok = world({ farMarks: ["command-by", "agent-command", "pulls-by"], board: true });
     expect((await ok.run("pulls", ["add", "msg_far1", "acme/api#4"])).code).toBe(0);
