@@ -34,7 +34,7 @@ export function readScreensMap(cwd: string): ScreensMap | null {
 }
 
 export function git(cwd: string, ...args: string[]): string {
-  const run = spawnSync("git", ["-c", "core.quotepath=off", ...args], { cwd, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  const run = spawnSync("git", ["-c", "core.quotepath=off", ...args], { cwd, env: process.env, windowsHide: true, encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
   if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${(run.stderr || "failed").trim()}`);
   return run.stdout;
 }
@@ -152,6 +152,26 @@ export interface ApprovalCheck {
   /** Touched screens with no yes among the approvals this change builds. */
   uncovered: string[];
   takenBack: TakenBack[];
+  addedTo: AddedTo[];
+}
+
+/** An approved line that only gained words. Not a take-back, but what it gained can hide it. */
+export interface AddedTo {
+  approval: InboxApproval;
+  file: string;
+  was: string;
+  now: string;
+}
+
+const words = (text: string): string[] => text.match(/[\w-]+|[^\s\w-]/g) ?? [];
+/** `now` still has every word of `was`, in order. A short or much longer line proves nothing. */
+function grewFrom(was: string, now: string): boolean {
+  const old = words(was);
+  const next = words(now);
+  if (old.length < 6 || next.length > old.length * 2) return false;
+  let at = 0;
+  for (const word of next) if (word === old[at]) at++;
+  return at === old.length;
 }
 
 /** Who last wrote each line of a file at a commit. */
@@ -171,9 +191,9 @@ function blamed(cwd: string, commit: string, file: string): Map<number, { commit
  * Lines an approved change added that a later one removed, and that are not back at `head`. Walked one change at a
  * time along `from..head`: a screen approved and taken out again between two releases shows in neither end.
  */
-function takenBack(cwd: string, from: string, head: string, built: readonly Built[], map: ScreensMap): TakenBack[] {
+function takenBack(cwd: string, from: string, head: string, built: readonly Built[], map: ScreensMap): { takenBack: TakenBack[]; addedTo: AddedTo[] } {
   const known = built.filter((b) => b.commits.size);
-  if (!known.length) return [];
+  if (!known.length) return { takenBack: [], addedTo: [] };
   const drawn = (f: string) => !isTest(f) && (matches(f, map.watched) || matches(f, map.shared));
   // Only a file an approved change touched can lose approved lines: blame nothing else.
   const touched = known.map((b) => ({ ...b, files: new Set([...b.commits].flatMap((c) => lines(tried(cwd, "diff-tree", "-r", "--no-commit-id", "--name-only", "--no-renames", c)))) }));
@@ -192,7 +212,14 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
   /** Braces, blank lines and comments say nothing about what a screen shows. */
   const says = (text: string) => !/^(\/\/|\/\*|\*|\{\/\*)/.test(text) && text.replace(/[^A-Za-z0-9]/g, "").length > 3;
 
+  const newLines = new Map<string, string[]>();
+  const grownInto = (file: string, was: string) => {
+    let now = newLines.get(file);
+    if (!now) newLines.set(file, (now = removedLines(cwd, from, head, file).added));
+    return now.find((line) => grewFrom(was, line));
+  };
   const found = new Map<string, { approval: InboxApproval; files: Map<string, Set<string>> }>();
+  const grown = new Map<string, AddedTo>();
   for (const step of lines(git(cwd, "rev-list", "--first-parent", "--reverse", `${from}..${head}`))) {
     const files = lines(tried(cwd, "diff", "--name-only", "--no-renames", `${step}^1`, step)).filter((f) => drawn(f) && touched.some((b) => b.files.has(f)));
     if (!files.length) continue;
@@ -208,6 +235,11 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
           const was = owner.get(n);
           if (!was || !commits.has(was.commit) || !says(was.text)) continue;
           if (moved.has(was.text) || added.has(was.text) || headLines(file).has(was.text)) continue;
+          const now = grownInto(file, was.text);
+          if (now) {
+            grown.set(`${approval.id}\n${file}\n${was.text}`, { approval, file, was: was.text.slice(0, 120), now: now.slice(0, 160) });
+            continue;
+          }
           const entry = found.get(approval.id) ?? { approval, files: new Map<string, Set<string>>() };
           entry.files.set(file, (entry.files.get(file) ?? new Set()).add(was.text));
           found.set(approval.id, entry);
@@ -215,9 +247,10 @@ function takenBack(cwd: string, from: string, head: string, built: readonly Buil
       }
     }
   }
-  return [...found.values()]
+  const gone = [...found.values()]
     .map(({ approval, files }) => ({ approval, files: [...files].map(([file, gone]) => ({ file, lines: gone.size, gone: [...gone].slice(0, 3).map((l) => l.slice(0, 120)) })) }))
     .filter((t) => t.files.reduce((n, f) => n + f.lines, 0) >= TAKEN_LINES);
+  return { takenBack: gone, addedTo: [...grown.values()] };
 }
 
 export function checkChange(cwd: string, base: string, head: string, approvals: readonly InboxApproval[], map: ScreensMap): ApprovalCheck {
@@ -237,7 +270,7 @@ export function checkChange(cwd: string, base: string, head: string, approvals: 
     unknown,
     named: named.map((b) => b.approval).sort((a, b) => b.at.localeCompare(a.at)),
     uncovered: screens.filter((s) => !covered.has(s)),
-    takenBack: taken,
+    ...taken,
   };
 }
 
