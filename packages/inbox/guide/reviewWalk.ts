@@ -81,6 +81,32 @@ export function fileStep(step: FileStep, origin: number, count: number): number 
   return origin < 0 ? null : Math.max(origin - 1, 0);
 }
 
+/** A folded chapter's card in a guided review (GuideSectionCard): its files are not in the page until it unfolds. */
+export const FOLDED_CHAPTER = '[data-guide-section-folded]';
+
+/**
+ * J with no open file after the one being read (`anchor`), or K with none before it: the folded chapter that way with
+ * files to show, by its index, the nearest first; null with none. With no file being read (`anchor` null: every file
+ * folded away, or the view above the first) it is found by the view: J the first below the view's top, K the last
+ * above it. A chapter folded with no file in it is passed over: unfolding it gives J nowhere to land.
+ */
+export function foldedChapterTarget(root: ParentNode, anchor: Element | null, direction: 'next' | 'prev', view: Span): number | null {
+  const cards = [...root.querySelectorAll<HTMLElement>(FOLDED_CHAPTER)].filter(
+    (card) => !card.closest('[hidden]') && Number(card.dataset.guideSectionFolded) > 0,
+  );
+  const that = cards.filter((card) => {
+    if (anchor) {
+      const where = anchor.compareDocumentPosition(card);
+      return direction === 'next' ? !!(where & Node.DOCUMENT_POSITION_FOLLOWING) : !!(where & Node.DOCUMENT_POSITION_PRECEDING);
+    }
+    const rect = card.getBoundingClientRect();
+    return direction === 'next' ? rect.top >= view.top : rect.bottom <= view.top + AT_TOP;
+  });
+  const card = direction === 'next' ? that[0] : that[that.length - 1];
+  const index = card ? Number(card.dataset.guideSection) : NaN;
+  return Number.isInteger(index) ? index : null;
+}
+
 /**
  * Z: the collapsed file to open again, as the review app picks it (AllFilesCodeView): the nearest at or above the
  * file being read, else the first. Null with none collapsed.

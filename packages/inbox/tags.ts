@@ -356,6 +356,27 @@ export function tagDeliveryLine(
   });
 }
 
+/** A reply's line per tagged session, under its owner's: `named`, what the thread calls that session; `otherwise`, its tag's own name. */
+export function replyTagLines(
+  last: InboxMessageWire,
+  tags: readonly InboxTag[],
+  named: (tag: InboxTag) => string | null | undefined,
+  otherwise: (tag: InboxTag) => string,
+  connections: Readonly<Record<string, RecipientConnection | null>>,
+  time: (iso: string) => string,
+): { tag: InboxTag; name: string; line: DeliveryLine }[] {
+  return tags.map((tag) => {
+    const name = (tag.handed_away ? null : named(tag)) ?? otherwise(tag);
+    const line = tagDeliveryLine(tag, name, connections[tag.session], time, last.id);
+    // The former owner of a handed-off thread was told to stop (approval "inbox-tag-handoff").
+    if (tag.handed_away && tag.delivery) return { tag, name, line: { ...line, text: `${name} was told to stop, ${time(tag.delivery.at)}` } };
+    if (tag.handed_away && !last.handoff?.settled_at) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop once the Undo window ends.` } };
+    // Settled, not taken yet: the notice goes in when its turn ends. No Send now: the notice never interrupts a turn.
+    if (tag.handed_away) return { tag, name, line: { state: 'queued' as const, text: `${name} is told to stop when its turn ends.` } };
+    return { tag, name, line };
+  });
+}
+
 /** The tags of the person's message the window reads (a wire message may carry them). */
 export function messageTags(message: InboxMessageWire): InboxTag[] {
   return message.author.kind === 'person' && Array.isArray(message.tags) ? message.tags : [];

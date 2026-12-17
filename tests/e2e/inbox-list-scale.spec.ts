@@ -16,12 +16,12 @@
  *  - Shift and a click across about 600 rows does not pick exactly those threads;
  *  - opening a thread 1,000 rows down does not keep focus on its row, or going back does not hand focus back to it;
  *  - beside an open thread a row in view is still in the wide shape, or after Back one is still in the three-line one;
+ *  - the row opened 1,000 rows down does not stay where it was in the list as the rows take three lines, or Back
+ *    does not bring it back to that place (holdView.ts `useBesideHold`);
  *  - the "N new" pill does not count the new rows Show brought in below the view.
  *
  * What today's list does NOT do, recorded as annotations and left unasserted on purpose, because each is likely a
- * bug a later change is expected to fix (so no test may require it): the scrollTop is kept on open while the rows
- * above grow to three lines, so the opened row leaves the view (also in a short list, for a row in the lower half
- * of the screen); Back brings the list back short of where it was (from a few hundred rows up); End with a thread
+ * bug a later change is expected to fix (so no test may require it): End with a thread
  * open stops at the last row laid out near the view (listKeys.ts `listStops` keeps rows with client rects, and rows
  * made again off screen under `content-visibility: auto` have none yet); and J with a thread open moves focus down
  * the rows without scrolling the list.
@@ -180,6 +180,11 @@ function view(): Promise<{ scrollTop: number; first: string | null }> {
   });
 }
 
+/** Where the row's box (its `.ib-rw`) is from the top of the list's scroll box, in px. */
+function offsetIn(target: Locator): Promise<number> {
+  return target.evaluate((el) => (el.closest('.ib-rw') ?? el).getBoundingClientRect().top - el.closest('.ib-lbody')!.getBoundingClientRect().top);
+}
+
 /** Whether some of the row's box shows in the list's scroll box. */
 function inView(target: Locator): Promise<boolean> {
   return target.evaluate((el) => {
@@ -311,18 +316,20 @@ test('a ⌘ or Ctrl click, then a Shift click 599 rows further, picks exactly th
 });
 
 /**
- * Where the list was, around an open and a Back, by place: the list's scrollTop, the first row in view and
- * whether the opened row is in view. Recorded with the baseline, never asserted: today's values are likely bugs.
+ * Where the list was, around an open and a Back, by place: the list's scrollTop, the first row in view, whether the
+ * opened row is in view and where it is in the list's box. Recorded with the baseline; the row's place is asserted.
  */
-const scrollFacts: Record<string, { scrollTop: number; firstPlace: number; openedInView: boolean }> = {};
+const scrollFacts: Record<string, { scrollTop: number; firstPlace: number; openedInView: boolean; offset: number }> = {};
 
 test('opening a thread 1,000 rows down draws the rows in view in the three-line shape with focus on its row; Back gives focus back to its row and the wide rows', async () => {
   const fact = async (name: string) => {
     const now = await view();
-    scrollFacts[name] = { scrollTop: Math.round(now.scrollTop), firstPlace: world.order.indexOf(now.first ?? ''), openedInView: await inView(row(1000)) };
+    const offset = Math.round(await offsetIn(row(1000)));
+    scrollFacts[name] = { scrollTop: Math.round(now.scrollTop), firstPlace: world.order.indexOf(now.first ?? ''), openedInView: await inView(row(1000)), offset };
+    return offset;
   };
   await middle(1000);
-  await fact('before');
+  const before = await fact('before');
   expect(await shapesInView()).toMatchObject({ narrow: 0 });
 
   await row(1000).click();
@@ -330,19 +337,19 @@ test('opening a thread 1,000 rows down draws the rows in view in the three-line 
   await expect(row(1000)).toBeFocused();
   await expect.poll(shapesInView).toMatchObject({ wide: 0 });
   expect((await shapesInView()).narrow).toBeGreaterThan(0);
-  // Today the scrollTop is kept (no code moves the list on open) while the rows above grow to three lines under
-  // it, so the first row in view is far above row 1,000 (about row 608 locally) and the opened, focused row is far
-  // below the view. Likely a bug a later change fixes (the opened row should stay in view): recorded only.
-  await fact('opened');
+  // The rows above take three lines under a kept scrollTop; the opened row stays where it was (it used to slide
+  // about 400 rows away, out of view).
+  await expect(row(1000)).toBeInViewport();
+  expect(Math.abs((await fact('opened')) - before), JSON.stringify(scrollFacts)).toBeLessThanOrEqual(8);
 
   await page.keyboard.press('Escape');
   await expect(pane()).toHaveCount(0);
   await expect(row(1000)).toBeFocused();
   await expect.poll(shapesInView).toMatchObject({ narrow: 0 });
   expect((await shapesInView()).wide).toBeGreaterThan(0);
-  // Today Back does not restore the place: locally the scrollTop came back about 580 px short, the first row in
-  // view 11 rows above where it was, and row 1,000 (focused) just below the view. Likely a bug: recorded only.
-  await fact('back');
+  // Back brings the row back to the same place (it used to land about 580 px short, the row below the view).
+  await expect(row(1000)).toBeInViewport();
+  expect(Math.abs((await fact('back')) - before), JSON.stringify(scrollFacts)).toBeLessThanOrEqual(8);
   console.log(`list-scale scroll ${JSON.stringify(scrollFacts)}`);
   test.info().annotations.push({ type: 'list-scale-scroll', description: JSON.stringify(scrollFacts) });
 });

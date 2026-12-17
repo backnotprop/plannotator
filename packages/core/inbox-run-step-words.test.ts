@@ -32,6 +32,7 @@ test("a tool it does not know keeps its own name; an MCP tool without its server
 
 test("a subagent says what it was asked; the web, by host or query", () => {
   expect(inboxToolStepWords({ name: "Task", input: { description: "Map the launchers" } })).toEqual({ label: "Started a subagent", detail: "Map the launchers" });
+  expect(label({ name: "SubagentHandback", input: { result: "Both launchers" } })).toBe("Reported back");
   expect(label({ name: "WebFetch", input: { url: "https://bun.sh/docs/test" } })).toBe("Read bun.sh");
   expect(label({ name: "WebSearch", input: { query: "acp tool_call" } })).toBe("Searched the web for “acp tool_call”");
 });

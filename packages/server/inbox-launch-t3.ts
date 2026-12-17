@@ -192,9 +192,10 @@ export function t3MadeOf(attempt: T3StartAttempt | null, title: string, listed: 
 type Written = Pick<InboxMessage, "author" | "created_at" | "to" | "tags">;
 
 /**
- * The agent a T3 start of this launch put in its thread, known by what it wrote in this Inbox thread. T3 gives its
- * thread's id (`T3CODE_THREAD_ID`) only to the Claude it runs, which writes as that thread (host "t3"); Codex,
- * OpenCode and Pi write under their own session ids, and nothing T3 says (`thread show`/`list`) names those. The thread
+ * The agent a T3 start of this launch put in its thread, known by what it wrote in this Inbox thread. Of the agents T3
+ * gives its thread's id (`T3CODE_THREAD_ID`), only Claude writes as that thread (host "t3"): Codex writes as its Codex
+ * thread while this machine has the `t3` a launch needs (the shim's `t3Here`), and OpenCode and Pi write under their own
+ * session ids through their Inbox clients; nothing T3 says (`thread show`/`list`) names those. The thread
  * id is told only to the agent of that thread, in the first turn the start put in. So: the first agent message here
  * since the start, from a session of the launch's own agent (`agent`) or, for a Claude Code launch only, a T3 thread
  * (`own`, the thread the launch is on, once known), whose first words in this Inbox are in this thread
@@ -647,12 +648,15 @@ export function createT3LaunchHost(ctx: LaunchHostContext, options: { startTimeo
     // T3 keeps the thread: there is nothing to list, stop or start again from here.
     sessions: async () => null,
     /**
-     * Its Claude's Plannotator mod, where it polls as the thread, says when a turn runs. Otherwise the thread is
-     * T3's, alive as long as T3 keeps it, and never started again by a reply (the T3 wake sends it in). Whether its
-     * agent ever reached the Inbox is the engine's (`connectWaitMs`).
+     * Its Claude's Plannotator mod, where it polls as the thread, says when a turn runs; otherwise T3's own state does
+     * (inbox-t3-turns.ts, the launch's T3 thread). The thread is T3's, alive as long as T3 keeps it, and never started
+     * again by a reply (the T3 wake sends it in). Whether its agent ever reached the Inbox is the engine's (`connectWaitMs`).
      */
-    live(session: string): LaunchLive | null {
-      return ctx.bridge.runStateOf(session) ?? { busy: null, busySince: null, polls: 0 };
+    live(session: string, launch?: InboxLaunchRecord): LaunchLive | null {
+      const said = ctx.bridge.runStateOf(session) ?? { busy: null, busySince: null, polls: 0 };
+      if (said.busy !== null) return said;
+      const thread = launch?.session_ref ?? (isT3ThreadId(session) ? session : null);
+      return { ...said, busy: thread ? (ctx.t3BusyOf?.(thread) ?? null) : null };
     },
     resume: async (): Promise<LaunchHostResult & { failure: null }> => ({ ...nothing("T3 Code keeps its threads: a reply goes in through the T3 wake"), failure: null }),
     stop: async (): Promise<LaunchHostResult> => nothing("T3 Code has no command to stop a thread from outside: it runs in T3 Code"),

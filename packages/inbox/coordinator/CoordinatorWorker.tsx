@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
+import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
 import { inboxQuestionWaitsOnPerson } from '@plannotator/core/inbox-questions';
 import type { InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { CircleCheck16, Pierre } from '@plannotator/ui/components/space/pierre';
@@ -14,6 +15,7 @@ import { threadStepsRead } from '../linkedReads';
 import { threadOutbox } from '../machines';
 import type { ThreadSlotHost } from '../thread/slotHost';
 import { OpenThread } from './CoordinatorPeek';
+import { reasonOf } from './rowReason';
 import { StatusOnTop } from './statusOnTop';
 import type { WorkerTarget } from './CoordinatorScreen';
 import type { CoordinatorLine } from './useCoordinatorLines';
@@ -66,25 +68,31 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
   const watch = visible && line.place.group === 'needs_you' ? decide?.watch : undefined;
   useEffect(() => watch?.(line.id), [watch, line.id]);
   // Only what still waits on the person (the person's pick, 2026-12-14): no answered, replaced or closed questions.
-  const questions = held?.thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind !== 'action' && pending(q)) ?? [];
-  const cards = questions.map((q) => {
+  const cards = held?.thread.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.kind !== 'action' && pending(q)).map((q) => {
     const id = q.message_id + '/' + q.key;
     const canDecide = watch && decide?.available(line.id, id) && decide.open;
-    return { id, q, canDecide };
-  });
+    const command = m.author.kind === 'agent' && isInboxPermissionSession(m.author.session) ? inboxPermissionCommandLine(m.body, q.prompt) : null;
+    return { id, q, canDecide, command };
+  })) ?? [];
+  // The words over the row's details, when they are a waiting action item's: pressed, they open Decide on that one.
+  const reason = reasonOf(line);
+  const action = reason && watch && decide
+    ? held?.thread.messages.flatMap((m) => m.actions ?? []).find((q) => q.prompt === reason && pending(q) && decide.available(line.id, q.message_id + '/' + q.key))
+    : undefined;
   const first = cards.find((card) => card.canDecide) ?? cards[0];
-  const thread = <OpenThread key="open" onOpen={() => open({ id: line.id })} />;
+  const thread = <OpenThread key="open" line={line} onOpen={() => open({ id: line.id })} />;
   // The two reads land separately. Keep each prompt and the one thread action keyed across both.
   const history: ReactNode[] = [];
   if (!first) history.push(<div key="thread" className="ib-co-actions">{thread}</div>);
   for (const card of cards) {
-    const { id, q, canDecide } = card;
+    const { id, q, canDecide, command } = card;
     const paired = card === first;
     const showAction = canDecide || (paired && watch);
     history.push(
-      <button key={id} type="button" className="ib-co-question" data-repeats-reason={q.prompt === line.place.why || undefined}
-        onClick={() => open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
-        <span dir="auto">{q.prompt}</span>
+      <button key={id} type="button" className="ib-co-question" data-repeats-reason={(command ?? q.prompt) === line.place.why || undefined}
+        aria-haspopup={canDecide ? 'dialog' : undefined}
+        onClick={(event) => canDecide ? canDecide(line.id, id, event.currentTarget) : open({ id: line.id, messageId: q.message_id, questionKey: q.key })}>
+        <span dir="auto">{command ? <code className="ib-mono">{command}</code> : q.prompt}</span>
         {(!showAction || q.state === 'picked') && <span data-pending="" dir="auto">{answerOf(q)}</span>}
       </button>
     );
@@ -103,6 +111,10 @@ export function WorkerHistory({ line, open, visible, decide }: { line: Coordinat
   }
   return (
     <>
+      {action && decide && (
+        <button type="button" className="ib-co-reason" dir="auto" aria-haspopup="dialog" data-co-decide-action={action.message_id + '/' + action.key}
+          onClick={(event) => decide.open(line.id, action.message_id + '/' + action.key, event.currentTarget)}>{reason}</button>
+      )}
       {notice}
       {history}
     </>
@@ -195,6 +207,7 @@ export function CoordinatorWorker({ host, line, phone, target, active, visible, 
           draftSignal={host.draftSignals.of(id)} filesSignal={host.filesSignals.of(id)}
           landing={landing} onLanded={() => setLanded(target)}
           file={file} onOpenFile={(next) => openFile(next, next ? fileNameIn(thread, next.id) : undefined)}
+          onArtifacts={() => host.go({ ...route, artifacts: true })}
           onOpenNamedFile={(ref) => { if (ref) host.go({ ...route, ref }); }}
           onOpenGuide={(guide, guideAt) => host.go({ ...route, guide, guideAt })}
           remote={host.settings ? host.settings.via === 'tailnet' : null}

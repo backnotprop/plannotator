@@ -166,11 +166,11 @@ test.skipIf(!hasDom)('every open agent message has a face, an earlier one too; t
   expect(face(M3)!.tabIndex).toBe(-1);
 });
 
-test.skipIf(!hasDom)('an open message of the person keeps the face’s place empty in its head, so the heads’ times line up', async () => {
+test.skipIf(!hasDom)('an open message of the person has no face and no gap for one in its head', async () => {
   await render(sample([message(M6, { kind: 'person' }, 'Ship it.', 5)]));
   await until(() => !!article(M6).querySelector('[data-open-head]'), 'the person’s open head');
   expect(face(M6)).toBeNull();
-  expect(article(M6).querySelector(`[data-react-face-slot="${M6}"]`)).not.toBeNull();
+  expect(article(M6).querySelector('[data-react-face-slot]')).toBeNull();
 });
 
 test.skipIf(!hasDom)('the pointer on an earlier message’s face opens it into the emoji; 🎉 reacts on that message', async () => {

@@ -220,24 +220,9 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   expect(linked.status, linked.err).toBe(0);
   expect(linked.out).toContain('both ways');
   for (const m of [studio, laptop]) await fetch(`${base(m)}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
-  const onLaptopAgent = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code', cwd: laptop.root });
-  const onStudioAgent = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
-  agents.push(onLaptopAgent, onStudioAgent);
-  const asked = await onLaptopAgent.send({ project_path: scratchProject(join(laptop.root, 'src'), 'harbor'), subject: 'Harbor search index rollout', body: LAPTOP_BODY }, { wakes: true });
-  laptopThread = asked.thread_id as string;
-  laptopMessage = asked.message_id as string;
-  const own = await onStudioAgent.send({ project_path: scratchProject(join(studio.root, 'src'), 'fern-api'), subject: 'Partner API rate limits', body: STUDIO_BODY }, { wakes: true });
-  studioThread = own.thread_id as string;
   context = await browser.newContext({ viewport: { width: 1440, height: 900 }, colorScheme: 'light' });
   page = await context.newPage();
   page.on('pageerror', (error) => errors.push(error.message));
-  // Each computer's merged read lists the other's decisions (both ways), named by computer.
-  await expect
-    .poll(async () => {
-      const [s, l] = await Promise.all([read<{ decisions: { machine?: string }[] }>(studio, '/api/inbox/decisions?machines=1'), read<{ decisions: { machine?: string }[] }>(laptop, '/api/inbox/decisions?machines=1')]);
-      return [s.decisions.filter((d) => d.machine === laptop.id).length, l.decisions.filter((d) => d.machine === studio.id).length];
-    }, { timeout: 30_000 })
-    .toEqual([3, 2]);
 });
 
 test.afterAll(async () => {
@@ -249,7 +234,82 @@ test.afterAll(async () => {
   }
 });
 
+/** Enter Decide through a fresh thread on the other computer. */
+async function openLinkedThread(from: Machine, owner: Machine, body: string) {
+  const agent = await SimAgent.connect({ binary, env: owner.env, name: 'Claude Code', host: 'claude-code', cwd: owner.root });
+  agents.push(agent);
+  const { thread_id } = await agent.send({ project_path: scratchProject(join(owner.root, 'src'), 'dock'), body });
+  // Wait for the new thread to reach this window before opening its questions.
+  await page.goto(from.url);
+  await expect(page.locator(`.ib-lbody [data-thread-id="${thread_id}"]`)).toBeVisible({ timeout: 20_000 });
+  const open = async () => {
+    await (await decideEntry(page, from.url, thread_id)).click();
+    await expect(dialog()).toBeVisible();
+  };
+  await open();
+  const states = async () => {
+    const { thread } = await read<{ thread: { messages: { questions?: WireQuestion[] }[] } }>(owner, `/api/inbox/threads/${thread_id}`);
+    return thread.messages.flatMap(m => m.questions ?? []).map(q => q.state);
+  };
+  return { open, states };
+}
+
+for (const fromStudio of [true, false]) {
+  const way = fromStudio ? 'Studio to Laptop' : 'Laptop to Studio';
+  test(`Thread Decide, ${way}: Done stays sendable through a refresh until its reply lands`, async () => {
+    const [from, owner] = fromStudio ? [studio, laptop] : [laptop, studio];
+    const { open, states } = await openLinkedThread(from, owner, [':::question', PLAIN, '', '- [ ] Yes', '- [ ] No', ':::', '', ':::action', ACTION, 'Stopped: rollout', ':::'].join('\n'));
+    await card().locator('[data-decision-done]').click();
+    await expect.poll(states).toEqual(['open', 'picked']);
+    // A new read must still include the staged action, even after reopening Decide.
+    await page.reload();
+    await open();
+    await expect(dialog().locator('[data-decision-send]')).toBeEnabled();
+    await dialog().locator('[data-decision-send]').click();
+    await expect.poll(states).toEqual(['open', 'sent']);
+    await option('Yes').click();
+    await dialog().locator('[data-decision-send]').click();
+    await expect.poll(states).toEqual(['sent', 'sent']);
+    await expect(dialog()).toHaveCount(0);
+  });
+
+  test(`Thread Decide, ${way}: a delivered held reply does not block closing on the last Send`, async () => {
+    const [from, owner] = fromStudio ? [studio, laptop] : [laptop, studio];
+    const { states } = await openLinkedThread(from, owner, STUDIO_BODY);
+    await expect(option('Yes')).toBeVisible();
+    await stopScratchInbox(owner.dataDir);
+    await expect.poll(() => stateOf(from, owner), { timeout: 30_000 }).toBe('offline');
+    await option('Yes').click();
+    const status = dialog().locator('[data-decision-held]');
+    await expect(status).toContainText(owner.name, { timeout: 15_000 });
+    await dialog().locator('[data-decision-send]').click();
+    await expect(dialog().locator('[data-decision-chip-state]')).toContainText('Will send', { timeout: 15_000 });
+    await start(owner);
+    await expect.poll(states, { timeout: 45_000 }).toEqual(['sent', 'open']);
+    await expect(status).toHaveCount(0, { timeout: 30_000 });
+    await option('No').click();
+    await dialog().locator('[data-decision-send]').click();
+    await expect.poll(states).toEqual(['sent', 'sent']);
+    await expect(dialog()).toHaveCount(0);
+  });
+}
+
 test("1. Laptop's thread in Studio's window shows Decide these N, and Studio's thread in Laptop's window does too", async () => {
+  const onLaptopAgent = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code', cwd: laptop.root });
+  const onStudioAgent = await SimAgent.connect({ binary, env: studio.env, name: 'Claude Code', host: 'claude-code', cwd: studio.root });
+  agents.push(onLaptopAgent, onStudioAgent);
+  const asked = await onLaptopAgent.send({ project_path: scratchProject(join(laptop.root, 'src'), 'harbor'), subject: 'Harbor search index rollout', body: LAPTOP_BODY }, { wakes: true });
+  laptopThread = asked.thread_id as string;
+  laptopMessage = asked.message_id as string;
+  const own = await onStudioAgent.send({ project_path: scratchProject(join(studio.root, 'src'), 'fern-api'), subject: 'Partner API rate limits', body: STUDIO_BODY }, { wakes: true });
+  studioThread = own.thread_id as string;
+  // Each computer's merged read lists the other's decisions (both ways), named by computer.
+  await expect
+    .poll(async () => {
+      const [s, l] = await Promise.all([read<{ decisions: { machine?: string }[] }>(studio, '/api/inbox/decisions?machines=1'), read<{ decisions: { machine?: string }[] }>(laptop, '/api/inbox/decisions?machines=1')]);
+      return [s.decisions.filter((d) => d.machine === laptop.id).length, l.decisions.filter((d) => d.machine === studio.id).length];
+    }, { timeout: 30_000 })
+    .toEqual([3, 2]);
   await page.goto(studio.url);
   await expect(page.locator(`.ib-lbody [data-thread-id="${laptopThread}"]`)).toBeVisible({ timeout: 20_000 });
   const decide = await decideEntry(page, studio.url, laptopThread);
@@ -366,4 +426,103 @@ test("5. Decision mode is one switch for both: off in Studio's Settings is off i
   await shot('07-studio-settings-decision-mode-on-from-laptop');
   await there.close();
   expect(errors).toEqual([]);
+});
+test("6. Send from Laptop advances through Studio's thread and closes on its last answer", async () => {
+  await (await decideEntry(page, laptop.url, studioThread)).click();
+  await option('Yes').first().click();
+  await dialog().locator('[data-decision-send]').click();
+  await expect.poll(async () => {
+    const model = await read<{ thread: { messages: { questions?: WireQuestion[] }[] } }>(studio, `/api/inbox/threads/${studioThread}`);
+    return model.thread.messages.flatMap(m => m.questions ?? []).map(q => q.state);
+  }).toEqual(['sent', 'open']);
+  await expect(card()).toContainText('Tell partners a day ahead?');
+  await option('No').click();
+  await dialog().locator('[data-decision-send]').click();
+  await expect(dialog()).toHaveCount(0);
+  await expect(page).toHaveURL(new RegExp(studioThread));
+});
+
+// A thread's only decision sends itself (the person, 2026-12-16). Filmed: a wide window with the sidebar closed, on
+// this computer's thread and on a linked one, then the phone.
+for (const [name, fromLaptop, phone] of [['computer', false, false], ['linked', true, false], ['phone', false, true]] as const) {
+  test(`7. A thread's only decision sends its pick and closes (${name})`, async ({ browser }) => {
+    const agent = await SimAgent.connect({ binary, env: laptop.env, name: 'Claude Code', host: 'claude-code', cwd: laptop.root });
+    agents.push(agent);
+    const asks = (subject: string) => agent.send({ project_path: scratchProject(join(laptop.root, 'src'), 'harbor'), subject, body: [':::question', PLAIN, '', '- [ ] Yes, tonight — the index is warm and traffic is low', '- [ ] No, wait for Monday — Bob Tully is on call then', '', 'Recommended: Yes, tonight', ':::'].join('\n') });
+    const window = fromLaptop ? studio : laptop;
+    const size = phone ? { width: 390, height: 844 } : { width: 1900, height: 1000 };
+    const own = await browser.newContext({ viewport: size, colorScheme: 'dark', recordVideo: { dir: join(shots, `film-${name}`), size }, ...(phone ? { hasTouch: true, isMobile: true } : {}) });
+    await own.addCookies([{ url: window.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+    const on = await own.newPage();
+    on.on('pageerror', (error) => errors.push(error.message));
+    const mode = on.locator('[data-decision-mode]');
+    const choice = (label: string) => mode.locator('[data-question-option]', { hasText: label });
+    const press = (label: string) => (phone ? choice(label).tap() : choice(label).click());
+    const state = async (thread: string) => (await read<{ thread: { messages: { questions?: WireQuestion[] }[] } }>(laptop, `/api/inbox/threads/${thread}`)).thread.messages[0]!.questions![0]!.state;
+    const decide = async (thread: string) => {
+      const button = await decideEntry(on, window.url.split('#')[0]!, thread);
+      await on.waitForTimeout(700);
+      await button.click();
+      await expect(choice('Yes, tonight')).toBeVisible();
+      await on.waitForTimeout(900);
+    };
+    try {
+      const one = (await asks(`Harbor search index, ${name}`)).thread_id;
+      await on.goto(window.url);
+      // A pointer at the left edge slides the closed sidebar out.
+      if (!phone) await on.mouse.move(950, 500, { steps: 4 });
+      await expect(on.locator(`.ib-lbody [data-thread-id="${one}"]`)).toBeVisible({ timeout: 20_000 });
+      await decide(one);
+      await on.screenshot({ path: join(shots, `one-1-card-${name}.png`) });
+      await press('Yes, tonight');
+      await expect(mode.locator('[data-decision-end]')).toBeVisible();
+      await expect.poll(() => state(one)).toBe('sent');
+      await on.waitForTimeout(500);
+      await on.screenshot({ path: join(shots, `one-2-sent-${name}.png`) });
+      await expect(mode).toHaveCount(0);
+      const takeBack = on.locator('.ib-toast').getByRole('button', { name: 'Take back' });
+      await expect(takeBack).toBeVisible();
+      await on.waitForTimeout(400);
+      await on.screenshot({ path: join(shots, `one-3-back-${name}.png`) });
+      await takeBack.click();
+      await expect.poll(() => state(one)).toBe('picked');
+      await expect(choice('Yes, tonight')).toBeVisible();
+      // With a note open the pick waits for Send.
+      await mode.getByRole('button', { name: 'Add note' }).click();
+      await press('No, wait');
+      await mode.getByPlaceholder('Context for the agent…').fill('Bob Tully should watch the first hour.');
+      await on.waitForTimeout(900);
+      await expect(mode.locator('[data-decision-end]')).toHaveCount(0);
+      expect(await state(one)).toBe('picked');
+      await on.screenshot({ path: join(shots, `one-4-note-${name}.png`) });
+      await mode.locator('[data-decision-send]').click();
+      await expect(mode).toHaveCount(0);
+      await expect.poll(() => state(one)).toBe('sent');
+      await on.waitForTimeout(1200);
+    } finally {
+      await own.close();
+    }
+    expect(errors).toEqual([]);
+  });
+}
+
+test('8. Two decisions: the end screen says the answers are not sent yet, and its check comes once they are', async () => {
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await context.addCookies([{ url: laptop.url.split('#')[0]!, name: 'plannotator-inbox-sidebar-open', value: 'false' }]);
+  const { states } = await openLinkedThread(laptop, laptop, STUDIO_BODY);
+  await option('Yes').first().click();
+  await expect(card()).toContainText('Tell partners a day ahead?');
+  await option('No').click();
+  await expect(dialog().locator('[data-decision-end]')).toBeVisible();
+  expect(await states()).toEqual(['picked', 'picked']);
+  await expect(dialog().locator('[data-decision-end-check]')).toHaveCount(0);
+  await shot('two-ready-to-send');
+  await page.setViewportSize({ width: 390, height: 844 });
+  await shot('two-ready-to-send-phone');
+  await page.setViewportSize({ width: 1900, height: 1000 });
+  await dialog().locator('[data-decision-send]').click();
+  await expect(dialog().locator('[data-decision-end-check]')).toBeVisible();
+  expect(await states()).toEqual(['sent', 'sent']);
+  await page.screenshot({ path: join(shots, 'two-sent.png') });
+  await expect(dialog()).toHaveCount(0);
 });

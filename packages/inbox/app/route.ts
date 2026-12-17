@@ -129,7 +129,7 @@ export interface Route {
   /** The Artifacts view on its links (`#thread=…&artifacts&links`). Means nothing without `artifacts`. */
   links?: boolean;
   /**
-   * A message to land on (`#thread=…&msg=msg_…`, a search result): the thread
+   * A message to land on (`#thread=…&msg=msg_…`, or `#msg=msg_…` to look up the thread). The thread
    * opens there, the message unfolded, centred, focused and ringed. Dropped
    * from the hash once landed, so a reload does not jump again.
    */
@@ -138,6 +138,7 @@ export interface Route {
   section?: SettingsSection | null;
   /** `#settings/devices/pair`: Pair a phone is open. */
   pair?: boolean;
+  agentDecisions?: boolean;
   /** `#settings/experimental` (an old link): Capabilities, landing on its Experimental group. Never written to the address. */
   experimental?: boolean;
 }
@@ -182,7 +183,7 @@ function withoutLinkTails(params: URLSearchParams): URLSearchParams {
 export function routeOf(fullHash: string): Route {
   const hash = withoutClickSignal(fullHash).replace(/^#/, '');
   const settingsAt = parseSettingsHash(hash);
-  if (settingsAt) return { page: 'settings', project: null, thread: null, section: settingsAt.section, pair: settingsAt.pair, experimental: settingsAt.experimental };
+  if (settingsAt) return { page: 'settings', project: null, thread: null, ...settingsAt };
   const params = withoutLinkTails(new URLSearchParams(hash));
   if (params.has('whats-new')) return { page: 'whats-new', project: null, thread: null, version: params.get('whats-new') };
   if (params.has('tour')) return { page: 'tour', project: null, thread: null, step: tourStepOf(params.get('tour')) };
@@ -258,7 +259,7 @@ export function routeOf(fullHash: string): Route {
     file: fileId ? { id: fileId, version: params.get('v') === 'sent' ? 'sent' : 'current', focus: params.get('at'), linked: params.get('linked'), view: parseFileView(params.get('view')), set: params.get('set') } : null,
     guide: thread ? params.get('guide') : null,
     guideAt: thread && params.get('guide') ? reviewAtOf(params) : null,
-    msg: thread ? params.get('msg') : null,
+    msg: params.get('msg') || null,
     artifacts: thread ? params.has('artifacts') : false,
     links: thread ? params.has('artifacts') && params.has('links') : false,
     card: thread ? params.get('card') : null,

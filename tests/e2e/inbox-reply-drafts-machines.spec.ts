@@ -10,6 +10,13 @@
  *  4. The Send that carries it clears it on MacBook.
  *  5. MacBook asleep: the words typed are held here (nothing waiting, no notice) and land on MacBook when it is back.
  *
+ *  6. Two windows with conflicting edits retain both through a reload.
+ *  7. A phone reloads mid-word and continues on desktop, in both directions.
+ *  8. A browser offline retries when the connection returns.
+ *  9. With PLANNOTATOR_E2E_OLDER_BINARY pointing to a release before linked reply drafts (e.g. 0.29.1),
+ *     words survive a reload and land there once the peer upgrades. Name the executable plannotator so
+ *     stopScratchInbox can verify it before switching to the new binary.
+ *
  * PNGs land in .local/proof/reply-drafts-machines/ (or PLANNOTATOR_E2E_PROOF_DIR). Build the binary first (see
  * inbox.spec.ts).
  */
@@ -29,6 +36,7 @@ const CLOSED = 'http://127.0.0.1:9';
 const WORDS = 'Retry it once, then page me if the second try fails.';
 
 interface Machine {
+  binary: string;
   name: string;
   dataDir: string;
   root: string;
@@ -44,7 +52,7 @@ let page: Page;
 const errors: string[] = [];
 const agents: SimAgent[] = [];
 
-function machine(name: string): Machine {
+function machine(name: string, executable = binary): Machine {
   const root = inboxScratch(`plannotator-reply-drafts-machines-${name.toLowerCase()}-`);
   const bin = join(root, 'bin');
   mkdirSync(bin, { recursive: true });
@@ -53,6 +61,7 @@ function machine(name: string): Machine {
   const dataDir = join(root, 'data');
   return {
     name,
+    binary: executable,
     root,
     dataDir,
     id: '',
@@ -79,7 +88,7 @@ function machine(name: string): Machine {
 }
 
 const cli = (m: Machine, ...args: string[]) => {
-  const run = spawnSync(binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
+  const run = spawnSync(m.binary, ['inbox', ...args], { env: m.env, cwd: m.root, encoding: 'utf8', timeout: 60_000 });
   return { status: run.status ?? -1, out: run.stdout ?? '', err: run.stderr ?? '' };
 };
 const base = (m: Machine) => `http://127.0.0.1:${(JSON.parse(readFileSync(join(m.dataDir, 'inbox', 'inbox.json'), 'utf8')) as { port: number }).port}`;
@@ -101,7 +110,7 @@ function link(from: Machine, to: Machine): void {
 }
 
 async function asked(m: Machine, subject: string): Promise<string> {
-  const agent = await SimAgent.connect({ binary, env: m.env, name: 'Claude Code', host: 'claude-code', cwd: m.root });
+  const agent = await SimAgent.connect({ binary: m.binary, env: m.env, name: 'Claude Code', host: 'claude-code', cwd: m.root });
   agents.push(agent);
   const sent = await agent.send({ project_path: scratchProject(join(m.root, 'code'), 'billing-svc'), subject, body: `${subject} Tell me how to handle a failed refund webhook.` });
   return sent.thread_id as string;
@@ -233,4 +242,142 @@ test('5. MacBook asleep: the words are held here, nothing waits or warns, and th
   expect((await read<{ notices: unknown[] }>(studio, '/api/inbox/outbox')).notices).toEqual([]);
   // The page lost MacBook's stream while it slept: only those errors are expected.
   expect(errors.filter((e) => !/net::ERR_|Failed to fetch|cannot be reached/.test(e))).toEqual([]);
+});
+
+// A newly arrived row may be waiting behind Show in an existing window.
+async function visit(p: Page, viewer: Machine, id: string) {
+  await expect.poll(async () => JSON.stringify(await read(viewer, '/api/inbox/threads?machines=1')).includes(id), { timeout: 15_000 }).toBe(true);
+  await p.goto(`${viewer.url}#thread=${id}`);
+  await expect(p.locator(`section.ib-pane[data-thread-id="${id}"] .ib-pfoot`)).toBeVisible();
+}
+
+test('two windows editing one reply keep both versions through a conflict, leaving and reloading', async () => {
+  test.setTimeout(60_000);
+  const id = await asked(studio, 'Concurrent refund edits.');
+  const first = 'Refund the original purchase.';
+  const second = 'Refund the shipping charge too.';
+  const other = await context.newPage();
+  const release = Promise.withResolvers<void>();
+  try {
+    for (const p of [page, other]) {
+      await visit(p, studio, id);
+      await pane(p).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+    }
+    // Hold the second writer after it chose its base. The first save and its stream
+    // notification now race an unanswered save in the other window.
+    await other.route(`**/threads/${id}/draft`, async (route) => {
+      if (route.request().method() === 'POST') {
+        await release.promise;
+      }
+      await route.continue();
+    });
+    const posted = other.waitForRequest((request) => request.method() === 'POST' && request.url().endsWith(`/threads/${id}/draft`), { timeout: 15_000 });
+    await box(other).fill(second);
+    await posted;
+    await box(page).fill(first);
+    await expect.poll(() => onDisk(studio, id)).toBe(first);
+    release.resolve();
+    await expect(other.locator('[data-draft-conflict]')).toBeVisible();
+    await expect(box(other)).toHaveValue(second);
+    await expect(box(page)).toHaveValue(first);
+    await pane(other).getByRole('button', { name: 'Close the thread' }).click();
+    await expect(pane(other)).toHaveCount(0);
+    await visit(other, studio, id);
+    await expect(box(other)).toHaveValue(second);
+    other.on('dialog', (dialog) => dialog.accept());
+    await other.reload();
+    await expect(box(other)).toHaveValue(second);
+    await other.locator('[data-draft-keep-mine]').click();
+    await expect.poll(() => onDisk(studio, id)).toBe(second);
+    // A box the person wrote in is never silently replaced.
+    await expect(page.locator('[data-draft-restore]')).toBeVisible();
+    await expect(box(page)).toHaveValue(first);
+    await page.locator('[data-draft-restore]').click();
+    await expect(box(page)).toHaveValue(second);
+  } finally {
+    release.resolve();
+    await other.close();
+  }
+});
+
+test('phone to desktop in both directions, with a reload in the middle of a word', async ({ browser }: { browser: Browser }) => {
+  test.setTimeout(90_000);
+  const mobile = await browser.newContext({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  try {
+    for (const [viewer, owner] of [[studio, macbook], [macbook, studio]] as const) {
+      const id = await asked(owner, 'A partial refund on ' + owner.name);
+      const phone = await mobile.newPage();
+      phone.on('dialog', (dialog) => dialog.accept());
+      await visit(phone, viewer, id);
+      await pane(phone).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).tap();
+      const partial = 'Please reimbur';
+      await box(phone).fill(partial);
+      await phone.reload();
+      await expect(box(phone)).toHaveValue(partial);
+      // Resume the word at its end. Replacing the whole field would miss a lost or duplicated prefix.
+      await box(phone).tap();
+      await box(phone).press('End');
+      await box(phone).pressSequentially('se the fee.');
+      expect(await box(phone).inputValue()).toBe('Please reimburse the fee.');
+      await phone.goto(viewer.url);
+      await expect.poll(() => onDisk(owner, id), { timeout: 15_000 }).toBe(partial + 'se the fee.');
+      await phone.close();
+      await visit(page, owner, id);
+      await expect(box(page)).toHaveValue(partial + 'se the fee.');
+      await box(page).press('End');
+      await box(page).press('Backspace');
+      await box(page).pressSequentially(' today.');
+      expect(await box(page).inputValue()).toBe('Please reimburse the fee today.');
+      await expect.poll(() => onDisk(owner, id)).toBe('Please reimburse the fee today.');
+      await visit(page, viewer, id);
+      await expect(box(page)).toHaveValue('Please reimburse the fee today.');
+      expect(onDisk(viewer, id)).toBeNull();
+    }
+  } finally {
+    await mobile.close();
+  }
+});
+
+test('a browser that goes offline keeps unsaved words until it reconnects', async () => {
+  const id = await asked(studio, 'Refund while offline.');
+  const words = 'Keep this offline edit — including café.';
+  await visit(page, studio, id);
+  await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  await expect(box(page)).toBeVisible();
+  await context.setOffline(true);
+  try {
+    await box(page).fill(words);
+    await expect(page.locator('[data-draft-failed]')).toBeVisible({ timeout: 15_000 });
+    expect(onDisk(studio, id)).toBeNull();
+    await expect(box(page)).toHaveValue(words);
+  } finally {
+    await context.setOffline(false);
+  }
+  await expect.poll(() => onDisk(studio, id), { timeout: 20_000 }).toBe(words);
+  await page.reload();
+  await expect(box(page)).toHaveValue(words);
+});
+
+test('a peer without linked drafts gets the words only after it upgrades', async () => {
+  const older = process.env.PLANNOTATOR_E2E_OLDER_BINARY;
+  test.skip(!older, 'Set PLANNOTATOR_E2E_OLDER_BINARY to a release before linked reply drafts.');
+  test.setTimeout(120_000);
+  const mini = machine('Mini', resolve(older!));
+  await start(mini);
+  link(studio, mini);
+  const id = await asked(mini, 'Upgrade before sending.');
+  const words = 'Keep this across the update.';
+  await visit(page, studio, id);
+  await pane(page).locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  await box(page).fill(words);
+  page.on('dialog', (dialog) => dialog.accept());
+  await page.reload();
+  await expect(box(page)).toHaveValue(words);
+  expect(onDisk(studio, id)).toBeNull();
+  expect(onDisk(mini, id)).toBeNull();
+  await stopScratchInbox(mini.dataDir);
+  mini.binary = binary;
+  await start(mini);
+  await expect.poll(() => onDisk(mini, id), { timeout: 60_000 }).toBe(words);
+  await expect(box(page)).toHaveValue(words);
 });

@@ -134,7 +134,7 @@ async function newWorld(browser: Browser, options: { updatedFrom?: string } = {}
     writeFileSync(join(dataDir, 'update-state.json'), JSON.stringify({ inboxVersion: options.updatedFrom }));
     // Due on a used Inbox, and its check would run the `codex` on this PATH. Rows ("Choose how your list looks") is
     // ahead of the sound in the line since 2026-11-10: settled here, so the sound is what this world has next.
-    writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxVoiceIntro: { shownAt: '2026-10-01T10:00:00.000Z' }, inboxListIntro: { shownAt: '2026-10-01T10:00:00.000Z', version: 2 }, favicon: 'glass', inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' } }));
+    writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ ...E2E_LAUNCH_OFF, inboxVoiceIntro: { shownAt: '2026-10-01T10:00:00.000Z' }, inboxListIntro: { shownAt: '2026-10-01T10:00:00.000Z', version: 2 }, inboxThemeChooser: { notNeededAt: '2026-10-01T10:00:00.000Z' } }));
   }
   const env = {
     PATH: `${trapDir}:${process.env.PATH ?? ''}`,
@@ -422,11 +422,13 @@ test('Settings: the row, Play always plays, "questions and new threads" rings a 
 
   await awayAgain(page);
   const off = await rings(page);
+  const notices = await page.evaluate(() => window.__notified.length);
   const sent = await fresh.agents[2]!.send({ project_path: fresh.project, body: question('Archive last year’s invoices?') });
   await expect.poll(async () => (await page.request.get(`${fresh.url}api/inbox/threads/${sent.thread_id}`)).status()).toBe(200);
   await quietFor(page);
   expect(await rings(page)).toBe(off);
-  await expect.poll(() => page.evaluate(() => window.__notified.at(-1)?.title)).toContain('Codex');
+  await expect.poll(() => page.evaluate(() => window.__notified.length)).toBe(notices + 1);
+  expect(await page.evaluate(() => window.__notified.at(-1)?.title)).toMatch(/^\d+ waiting/);
   expect(await page.evaluate(() => window.__notified.at(-1)?.silent)).toBe(false);
 });
 

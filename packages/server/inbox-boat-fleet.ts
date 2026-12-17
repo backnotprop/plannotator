@@ -4,8 +4,8 @@
  *
  * - boat sleeps a machine by itself. A working one has `WORKING_S` to go, renewed by one timer for all of them, so none
  *   runs on when this computer is off; when its agent's turn ends it has `IDLE_S`. A sleeping one keeps its disk.
- * - Starts go a few at a time, in order. When boat says wait (its starts a minute, its machines at once) they all wait
- *   as long as it asks, and then go on.
+ * - Starts all go at once, in order; none waits behind another's. When boat says wait (its starts a minute, its machines
+ *   at once) they all wait as long as it asks, and then go on.
  * - Every machine that is starting is watched in one read, and nothing is read while none is.
  *
  * No machine is left that the Inbox doesn't know of: each costs the person money. A create is in the journal before it
@@ -21,8 +21,15 @@ import { BoatError, boatCall, type BoatFetch } from "./inbox-boat-machine";
 
 const WORKING_S = 2 * 60 * 60;
 const IDLE_S = 10 * 60;
-const STARTS_AT_ONCE = 8;
 const STARTING_MAX_MS = 5 * 60_000;
+/**
+ * A woken machine takes commands before boat has filled its home again (`hydrated`): then boat puts the filled one in
+ * its place, and what started before keeps the old one (2026-12-17: three agents restarted at a wake wrote their Inbox
+ * calls where the Inbox no longer read, and hung). How long a wake waits for it at most before it goes on all the same.
+ */
+const HYDRATING_MAX_MS = 3 * 60_000;
+/** boat may say `hydrated` of the sleep before for a moment after a resume: its time tells (`hydratedAt`), this long. */
+const HYDRATED_STALE_MS = 15_000;
 /** A create without an answer has made its machine by now, or never will (boat lets its key go after 2 minutes). */
 const UNANSWERED_MAX_MS = 10 * 60_000;
 const RETRY_MS = [1_000, 2_000, 5_000, 15_000, 60_000];
@@ -62,45 +69,75 @@ export function boatFleet(
   const gone = (error: unknown) => error instanceof BoatError && error.status === 404;
   let closed = false;
 
-  // Starts: in order, a few at once, all held while boat asks to wait.
-  const queue: (() => Promise<void>)[] = [];
-  let starting = 0;
+  // Starts: all at once, none behind a number picked here. Once boat refuses one (429), all wait as long as it asks, and
+  // until nothing waits, as many go at once as boat took in the window it refused: its own limit, learned, so a wait
+  // costs a few refused calls and not one per start held. In order; one tried again goes first.
   let notBefore = 0;
+  const queue: (() => void)[] = [];
+  let out = 0;
+  let room = Number.POSITIVE_INFINITY;
+  let took = 0;
   const pump = () => {
-    while (starting < STARTS_AT_ONCE && queue.length > 0) {
-      const next = queue.shift()!;
-      starting++;
-      void next().finally(() => (starting--, pump()));
+    while (queue.length > 0 && out < room) {
+      out++;
+      queue.shift()!();
+    }
+    if (queue.length === 0 && out === 0) room = Number.POSITIVE_INFINITY;
+  };
+  const slot = (first: boolean) => new Promise<void>((go) => (first ? queue.unshift(go) : queue.push(go), pump()));
+  const inTurn = async <T>(start: () => Promise<T>): Promise<T> => {
+    for (let failures = 0, again = false; ; again = true) {
+      await slot(again);
+      try {
+        while (notBefore > now()) await wait(notBefore - now());
+        const done = await start();
+        took++;
+        // Each one boat takes makes room for one more: a window it refused whole, or after a few, is no limit for good.
+        room++;
+        return done;
+      } catch (error) {
+        if (error instanceof BoatError && error.status === 429) {
+          // The first refusal of a window learns how many boat took in it.
+          if (notBefore <= now()) (room = Math.max(1, took)), (took = 0);
+          notBefore = Math.max(notBefore, now() + (error.retryAfterMs ?? 5_000));
+        }
+        // `idempotency_in_progress`: the first send of this create is still making the machine.
+        else if ((!(error instanceof BoatError) || error.status >= 500 || error.code === "idempotency_in_progress") && ++failures < 4) await wait(failures * 1_000);
+        else throw error;
+      } finally {
+        out--;
+        pump();
+      }
     }
   };
-  const inTurn = <T>(start: () => Promise<T>): Promise<T> =>
-    new Promise((resolve, reject) => {
-      queue.push(async () => {
-        for (let failures = 0; ; ) {
-          while (notBefore > now()) await wait(notBefore - now());
-          try {
-            return resolve(await start());
-          } catch (error) {
-            if (error instanceof BoatError && error.status === 429) notBefore = Math.max(notBefore, now() + (error.retryAfterMs ?? 5_000));
-            // `idempotency_in_progress`: the first send of this create is still making the machine.
-            else if ((!(error instanceof BoatError) || error.status >= 500 || error.code === "idempotency_in_progress") && ++failures < 4) await wait(failures * 1_000);
-            else return reject(error);
-          }
-        }
-      });
-      pump();
-    });
 
   // The journal, and the one loop that settles what is owed.
   const owed = new Set<Owed>(readJournal(options.journal));
-  const save = () => options.journal && writeAgentFileAtomic(options.journal, JSON.stringify([...owed]), 0o600);
-  const owe = (entry: Omit<Owed, "at">): Owed => {
+  /**
+   * Every change in one tick is one write: a thousand starts at once write the journal once, not a thousand times as
+   * it grows. Resolves once what was owed until then is on disk.
+   */
+  let saving: Promise<void> | null = null;
+  const save = (): Promise<void> =>
+    (saving ??= Promise.resolve().then(() => {
+      saving = null;
+      if (options.journal) writeAgentFileAtomic(options.journal, JSON.stringify([...owed]), 0o600);
+    }));
+  /** In the journal before its call is sent; `held`: its caller's to settle (in `inHand`) from the start. */
+  const owe = async (entry: Omit<Owed, "at">, held = false): Promise<Owed> => {
     const o = { ...entry, at: now() };
     owed.add(o);
-    save();
+    if (held) inHand.add(o);
+    try {
+      await save();
+    } catch (error) {
+      owed.delete(o);
+      inHand.delete(o);
+      throw error;
+    }
     return o;
   };
-  const paid = (o: Owed) => void (owed.delete(o) && save());
+  const paid = (o: Owed) => void (owed.delete(o) && save().catch(() => {}));
   const destroy = (id: string) =>
     call("DELETE", `/sandboxes/${id}`, undefined, { "X-Ascii-Confirm-Delete": id }).catch((error) => {
       if (!gone(error)) throw error;
@@ -193,8 +230,7 @@ export function boatFleet(
 
   const make = async (name: string, known?: (id: string) => void): Promise<string> => {
     const start = randomUUID();
-    const o = owe({ start });
-    inHand.add(o);
+    const o = await owe({ start }, true);
     let id: string;
     try {
       // The same key on a retry: a create whose answer was lost is found again, never made and paid for twice.
@@ -219,12 +255,35 @@ export function boatFleet(
     return id;
   };
 
+  /**
+   * Until boat has filled its home again (`HYDRATING_MAX_MS` at most). `since`: when this Inbox woke it; a `hydratedAt`
+   * from before then is the sleep before's, for `HYDRATED_STALE_MS`. A boat that says nothing of it is not waited for.
+   */
+  const hydrated = async (id: string, since: number | null): Promise<void> => {
+    for (const start = now(); now() - start < HYDRATING_MAX_MS; await wait(1_000)) {
+      let read: { hydrated?: unknown; hydratedAt?: unknown } | undefined;
+      try {
+        read = (await call("GET", `/sandboxes/${id}`)).sandbox;
+      } catch (error) {
+        if (gone(error)) return;
+        continue;
+      }
+      if (read?.hydrated === false) continue;
+      const at = typeof read?.hydratedAt === "string" ? Date.parse(read.hydratedAt) : Number.NaN;
+      // A minute's room for the two clocks: the sleep before's was ten minutes before it slept at least (`IDLE_S`).
+      if (since === null || read?.hydrated !== true || !(at < since - 60_000) || now() - start > HYDRATED_STALE_MS) return;
+    }
+  };
+
   const wake = async (id: string, name: string, known?: (id: string) => void): Promise<string> => {
     let state = "";
+    let filled: unknown;
     // One that is falling asleep wakes only once it is.
     for (const since = now(); ; await wait(1_000)) {
       try {
-        state = (await call("GET", `/sandboxes/${id}`)).sandbox?.state ?? "";
+        const read = (await call("GET", `/sandboxes/${id}`)).sandbox;
+        state = read?.state ?? "";
+        filled = read?.hydrated;
       } catch (error) {
         if (gone(error)) return make(name, known);
         throw error;
@@ -232,12 +291,14 @@ export function boatFleet(
       if (state !== "archiving") break;
       if (now() - since > STARTING_MAX_MS) throw new Error("boat: the machine took too long to sleep.");
     }
-    if (UP.has(state)) return id;
+    // Woken by another just now, its home still being filled.
+    if (UP.has(state)) return filled === false ? (await hydrated(id, null), id) : id;
     if (state === "error" || state === "cancelled") {
       const fresh = await make(name, known);
       await remove(id);
       return fresh;
     }
+    const woke = now();
     if (state === "archived") {
       await inTurn(() => call("POST", `/sandboxes/${id}/resume`, {})).catch((error) => {
         // It is waking already (an answer lost on the way, or someone on boat's site).
@@ -245,6 +306,9 @@ export function boatFleet(
       });
     }
     await ready(id);
+    await hydrated(id, woke);
+    // Its agent was in the middle of a turn.
+    if (busy.has(id)) live(id, WORKING_S);
     return id;
   };
   /** One wake per machine: everyone who asks meanwhile gets the same one. */
@@ -255,7 +319,7 @@ export function boatFleet(
     wanted.delete(id);
     waiting.get(id)?.reject(new Error("boat: the machine was deleted."));
     waiting.delete(id);
-    if (!(await settle(owe({ id })))) void settleAll();
+    if (!(await settle(await owe({ id })))) void settleAll();
   };
 
   const busy = new Set<string>();
@@ -297,7 +361,7 @@ export function boatFleet(
       return one;
     },
     working(id) {
-      if (busy.has(id)) return;
+      // Sent again when it already works: a time boat refused, or an idle one sent since, would let it sleep under work.
       busy.add(id);
       live(id, WORKING_S);
       renew ??= setInterval(() => busy.forEach((b) => live(b, WORKING_S)), options.renewMs ?? (WORKING_S * 1000) / 2);

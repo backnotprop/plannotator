@@ -21,7 +21,10 @@
  */
 
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
-import { useEffect, useId, useMemo, useRef, useState, type MouseEvent } from 'react';
+import { useContext, useEffect, useId, useMemo, useRef, useState, type MouseEvent, type ReactNode } from 'react';
+import { QuestionOtherToolsContext } from '@plannotator/ui/components/QuestionOtherTools';
+import { CodeBlockFrameContext } from '@plannotator/ui/components/blocks/CodeBlockFrame';
+import { ActionCommandRun, actionRunLineCommand, useActionCommandFrame } from '../parts/RunBlocks/ActionCommandRun';
 import { inboxActionInDraft, inboxActionPersonMark, type InboxActionOutcome, type InboxAuthor, type InboxQuestion } from '@plannotator/core/inbox-types';
 import { copyTextToClipboard } from '@plannotator/ui/utils/clipboard';
 import { CROSS_REPO_REF_PATTERN } from '@plannotator/core/forge-refs';
@@ -262,6 +265,8 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState<'ok' | 'failed' | null>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const FieldTools = useContext(QuestionOtherToolsContext);
+  const [dictating, setDictating] = useState(false);
   const cantRef = useRef<HTMLButtonElement>(null);
   /** The note was put away by Escape or Cancel: focus goes back to "Can't do it…", the button that opened it, never the page. */
   const refocusCant = useRef(false);
@@ -276,6 +281,11 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
   const taskId = useId();
   const chipId = useId();
   const { onLinePress, onLineClick } = useLineToggle(onToggle);
+  // Commands the person runs from here: each in the why, and the one `Run:` line (parts/RunBlocks/ActionCommandRun.tsx).
+  // Run only while the item is open and its message is not read-only (an archived thread): else copy-only.
+  const runnable = live && !readOnly;
+  const commandFrame = useActionCommandFrame(action, agent, runnable);
+  const runLine = useMemo(() => actionRunLineCommand(action, facts.run), [action.key, action.context, facts.run]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (composing) areaRef.current?.focus();
     else if (refocusCant.current) {
@@ -458,7 +468,12 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
         />
       )}
       <div className="ib-chk-panel" id={panelId} hidden={!open} data-action-panel="">
-        {action.context && <ContextMarkdown className="ib-body ib-chk-why" data-action-why="" markdown={action.context} messageId={action.message_id} refRepo={refRepo} refUserLink={refUserLink} />}
+        {action.context && (
+          // A command in the why gets Run beside its Copy (parts/RunBlocks/ActionCommandRun.tsx).
+          <CodeBlockFrameContext.Provider value={commandFrame}>
+            <ContextMarkdown className="ib-body ib-chk-why" data-action-why="" markdown={action.context} messageId={action.message_id} refRepo={refRepo} refUserLink={refUserLink} />
+          </CodeBlockFrameContext.Provider>
+        )}
         {live && action.stopped !== null && (
           <p className="ib-chk-holds" data-action-stopped="">
             <b>Stopped</b>
@@ -482,26 +497,31 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
             <Icon name="external" />
           </a>
         )}
-        {live && facts.run && (
-          <div className="ib-chk-run" data-action-run="">
-            <div className="ib-chk-run-top">
-              <span className="ib-chk-run-l">Command</span>
-              <button type="button" className="ib-btn ib-sm" data-action-copy="" onClick={() => void copy()}>
-                <Icon name={copied === 'ok' ? 'check' : 'copy'} />
-                {copied === 'ok' ? 'Copied' : copied === 'failed' ? "Couldn't copy" : 'Copy'}
-              </button>
-              <span className="ib-chk-sr" role="status" data-action-copy-status="">
-                {copied === 'ok' ? 'Command copied.' : copied === 'failed' ? "Couldn't copy the command." : ''}
-              </span>
+        {live && facts.run && (() => {
+          const box = (tools: ReactNode) => (
+            <div className="ib-chk-run" data-action-run="">
+              <div className="ib-chk-run-top">
+                <span className="ib-chk-run-l">Command</span>
+                {tools}
+                <button type="button" className="ib-btn ib-sm" data-action-copy="" onClick={() => void copy()}>
+                  <Icon name={copied === 'ok' ? 'check' : 'copy'} />
+                  {copied === 'ok' ? 'Copied' : copied === 'failed' ? "Couldn't copy" : 'Copy'}
+                </button>
+                <span className="ib-chk-sr" role="status" data-action-copy-status="">
+                  {copied === 'ok' ? 'Command copied.' : copied === 'failed' ? "Couldn't copy the command." : ''}
+                </span>
+              </div>
+              <code className="ib-chk-cmd" data-action-cmd="">
+                <span className="ib-chk-ps" aria-hidden="true">
+                  ${' '}
+                </span>
+                {facts.run}
+              </code>
             </div>
-            <code className="ib-chk-cmd" data-action-cmd="">
-              <span className="ib-chk-ps" aria-hidden="true">
-                ${' '}
-              </span>
-              {facts.run}
-            </code>
-          </div>
-        )}
+          );
+          // Its one `Run:` command gets Run beside Copy too.
+          return runLine ? <ActionCommandRun messageId={action.message_id} command={runLine} prompt={action.prompt} agent={agent} open={runnable} renderBlock={box} /> : box(null);
+        })()}
         {settled && (
           <p className="ib-chk-settled" data-action-settled="">
             {settled}
@@ -510,32 +530,35 @@ function ActionRow({ action, state, agent, refRepo, refUserLink, readOnly, open,
         {live && !readOnly && (composing ? (
           <div className="ib-chk-compose">
             <label htmlFor={noteId}>{`Why can't you? ${agent} gets this word for word.`}</label>
-            <textarea
-              id={noteId}
-              ref={areaRef}
-              className="ib-chk-note"
-              value={text}
-              rows={2}
-              onChange={(event) => setText(event.target.value)}
-              onKeyDown={(event) => {
-                if (holdsImeEscape(event)) return;
-                if (event.key === 'Escape') {
-                  event.preventDefault();
-                  event.stopPropagation();
-                  closeNote();
-                } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-                  // The reason counts only once "Can't do it" is pressed: a thread-wide Send from here would go with the
-                  // pick and leave the reason behind. The key stands down (the default is taken, so the thread's Send passes).
-                  event.preventDefault();
-                }
-              }}
-            />
+            <div className="ib-field-box">
+              <textarea
+                id={noteId}
+                ref={areaRef}
+                className="ib-chk-note"
+                value={text}
+                rows={2}
+                onChange={(event) => setText(event.target.value)}
+                onKeyDown={(event) => {
+                  if (holdsImeEscape(event)) return;
+                  if (event.key === 'Escape') {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    closeNote();
+                  } else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
+                    // The reason counts only once "Can't do it" is pressed: a thread-wide Send from here would go with the
+                    // pick and leave the reason behind. The key stands down (the default is taken, so the thread's Send passes).
+                    event.preventDefault();
+                  }
+                }}
+              />
+              {FieldTools && <FieldTools textareaRef={areaRef} onBusyChange={setDictating} />}
+            </div>
             <div className="ib-chk-acts">
               <button
                 type="button"
                 className="ib-btn ib-sm ib-pri"
                 data-action-cant-send=""
-                disabled={busy || text.trim() === ''}
+                disabled={busy || dictating || text.trim() === ''}
                 onClick={() => void mark({ outcome: 'cant', note: text.trim() }, 'panel')}
               >
                 Can't do it
@@ -597,6 +620,7 @@ function DraftNote({
   /** The words as typed, for a flush (before a Send, or as the row goes away) that runs outside a render. */
   const typed = useRef(text);
   const areaRef = useRef<HTMLTextAreaElement>(null);
+  const FieldTools = useContext(QuestionOtherToolsContext);
   const noteId = useId();
   const cant = mark.outcome === 'cant';
   /** What saving `value` sends, now counted as saved; undefined when there is nothing to save. */
@@ -653,31 +677,34 @@ function DraftNote({
       <label className="ib-chk-sr" htmlFor={noteId}>
         {cant ? `Why you can't, for ${agent}` : `A note for ${agent}`}
       </label>
-      <textarea
-        id={noteId}
-        ref={areaRef}
-        className="ib-chk-dnote"
-        data-action-draft-note=""
-        rows={1}
-        value={text}
-        readOnly={readOnly}
-        placeholder={`Add a note for ${agent}`}
-        onChange={(event) => {
-          const value = event.target.value;
-          typed.current = value;
-          setText(value);
-          if (timer.current !== null) window.clearTimeout(timer.current);
-          timer.current = window.setTimeout(() => save(value), 600);
-        }}
-        onBlur={() => {
-          save(text);
-          // An emptied reason is not saved: the field shows again the one that goes.
-          if (cant && text.trim() === '') {
-            typed.current = saved.current;
-            setText(saved.current);
-          }
-        }}
-      />
+      <div className="ib-field-box">
+        <textarea
+          id={noteId}
+          ref={areaRef}
+          className="ib-chk-dnote"
+          data-action-draft-note=""
+          rows={1}
+          value={text}
+          readOnly={readOnly}
+          placeholder={`Add a note for ${agent}`}
+          onChange={(event) => {
+            const value = event.target.value;
+            typed.current = value;
+            setText(value);
+            if (timer.current !== null) window.clearTimeout(timer.current);
+            timer.current = window.setTimeout(() => save(value), 600);
+          }}
+          onBlur={() => {
+            save(text);
+            // An emptied reason is not saved: the field shows again the one that goes.
+            if (cant && text.trim() === '') {
+              typed.current = saved.current;
+              setText(saved.current);
+            }
+          }}
+        />
+        {FieldTools && !readOnly && <FieldTools textareaRef={areaRef} />}
+      </div>
       <p className="ib-chk-dline" data-action-draft-line="">
         {seen ? (cant ? 'Your reason' : 'Your note') : cant ? "Can't do it" : 'Done'}
         {seen ? '' : ` ${clockTime(mark.at)}`} · in your draft

@@ -78,13 +78,13 @@ import { INBOX_BOARD_REQUEST_CLOSE, INBOX_BOARD_REQUEST_OPEN, INBOX_DECISION_ASK
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import { ASSISTANT_RELAY_FENCE_END_ROOM, closeAssistantRelayFence, hasAssistantRelayFence } from "@plannotator/core/inbox-cloud";
 import { agentHomeAllowed, codexHome, type AgentEnvironment } from "./inbox-agents";
+import { codexAppClis } from "@plannotator/shared/codex-cli";
 import type { LaunchDelivery } from "./inbox-launch-host";
 import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route, tryThroughT3 } from "./inbox-t3-local";
+import { ghostTagUnsettled } from "./inbox-wake-claims";
+import { createWakeRetryClock } from "./inbox-wake-retry-clock";
+import { syncSection } from "./inbox-perf";
 
-/** The ChatGPT desktop app's own Codex CLI (macOS), used when no `codex` is on PATH. */
-export const INBOX_CODEX_DESKTOP_CLI = "/Applications/ChatGPT.app/Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex";
-/** The Codex app's own Codex CLI (macOS). */
-export const INBOX_CODEX_APP_CLI = "/Applications/Codex.app/Contents/Resources/codex-cli/bin/codex";
 
 /** One `codex queue` may take this long. */
 export const INBOX_CODEX_QUEUE_TIMEOUT_MS = 30_000;
@@ -117,7 +117,7 @@ export interface InboxCodexCli {
 export interface InboxCodexWake {
   /** The Codex CLI this Inbox would queue with (null: none that queues). Probed once a few minutes. */
   cli(): Promise<InboxCodexCli | null>;
-  /** The last probe's answer, without waiting (null before the first one finished). */
+  /** The last probe's answer, without waiting (null before the first one finished); a stale one is probed again in the background. */
   knownCli(): InboxCodexCli | null;
   /**
    * Whether a message from this host and session, sent by a tool call with
@@ -162,17 +162,10 @@ export interface InboxCodexWake {
  * `codex` on PATH is the one the person uses: when there is one, an app's own CLI is never tried instead.
  */
 export function codexCliCandidates(environment: AgentEnvironment, extraClis?: readonly string[]): string[] {
-  const apps =
-    extraClis ??
-    (environment.platform === "darwin"
-      ? [
-          ...(process.env.PLANNOTATOR_TEST_SANDBOX ? [] : [INBOX_CODEX_DESKTOP_CLI, INBOX_CODEX_APP_CLI]),
-          join(environment.homeDir, "Applications", "ChatGPT.app", "Contents", "Resources", "codex-cli", "CodexCLI.app", "Contents", "MacOS", "codex"),
-          join(environment.homeDir, "Applications", "Codex.app", "Contents", "Resources", "codex-cli", "bin", "codex"),
-        ]
-      : []);
+  const apps = extraClis ?? codexAppClis(environment.platform, environment.homeDir);
+  // `which("codex")` falls back to an app's own CLI (packages/shared/codex-cli.ts): that one is no PATH `codex`, so every app's is tried.
   const onPath = environment.which("codex");
-  const first = onPath && isAbsolute(onPath) ? [onPath] : [];
+  const first = onPath && isAbsolute(onPath) && !codexAppClis(environment.platform, environment.homeDir).includes(onPath) ? [onPath] : [];
   return [...new Set((first.length > 0 ? first : apps).filter((path) => isAbsolute(path) && existsSync(path)))];
 }
 
@@ -542,15 +535,16 @@ export function createInboxCodexWake(options: {
   const failuresSaid = new Set<string>();
   let retryTimer: ReturnType<typeof setTimeout> | null = null;
   /** A sweep when the earliest retry comes due (never a timer that runs while nothing waits). */
+  const retryClock = createWakeRetryClock(now);
   const scheduleRetry = () => {
     if (retryTimer) clearTimeout(retryTimer);
     retryTimer = null;
-    if (retryAt.size === 0 || stopping.signal.aborted) return;
-    const next = Math.min(...[...retryAt.values()].map((retry) => retry.at));
+    const delay = stopping.signal.aborted ? null : retryClock([...retryAt.values()].map((retry) => [retry, retry.at] as const));
+    if (delay === null) return;
     retryTimer = setTimeout(() => {
       retryTimer = null;
       void sweep();
-    }, Math.max(0, next - now()) + 10);
+    }, delay);
     (retryTimer as { unref?: () => void }).unref?.();
   };
 
@@ -794,6 +788,8 @@ export function createInboxCodexWake(options: {
 
   let sweeping: Promise<void> | null = null;
   let again = false;
+  /** The launched sessions being handed their items now; true: one more look when that is done. */
+  const chains = new Map<string, boolean>();
   const sweepOnce = async (): Promise<void> => {
     const sessions = knownSessions();
     if (sessions.size === 0 && claimed.size === 0) return;
@@ -816,15 +812,21 @@ export function createInboxCodexWake(options: {
         work.push({ item, session });
       }
     }
-    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight is kept.
+    // A claim whose item no longer waits (delivered, read, deleted) is done with; one in flight or transiently hidden is kept.
     for (const key of [...claimed]) {
       if (pendingKeys.has(key) || inFlight.has(key)) continue;
       const dot = key.indexOf(".");
-      dropClaim(key.slice(0, dot), key.slice(dot + 1));
+      const itemId = key.slice(0, dot);
+      const session = key.slice(dot + 1);
+      if (ghostTagUnsettled(store, itemId, session)) continue;
+      dropClaim(itemId, session);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
     for (const key of [...t3Saved]) if (!pendingKeys.has(key)) t3Saved.delete(key);
-    for (const key of t3Claims.keys()) if (!pendingKeys.has(key)) t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+    for (const key of t3Claims.keys()) {
+      if (pendingKeys.has(key) || ghostTagUnsettled(store, itemOfKey(key), sessionOfKey(key))) continue;
+      t3Claims.drop(itemOfKey(key), sessionOfKey(key));
+    }
     // A thread T3 Code runs goes into its T3 thread: T3 runs a turn it did not start out of sight.
     const t3Owned = new Set<string>();
     for (const session of new Set([...work.map((one) => one.session), ...queued.keys()])) {
@@ -846,9 +848,33 @@ export function createInboxCodexWake(options: {
       const found = await cli();
       const sendable = found ? work : options.deliver ? work.filter((one) => options.launched?.(one.session) === true) : [];
       if (sendable.length > 0) {
+        // A launched session's host may take long over a turn (its code goes to boat first, or its machine wakes): each has
+        // a chain of its own, in order, and no session waits for another's. The rest go through one CLI, one by one.
+        const own = new Map<string, InboxMessage[]>();
+        for (const { item, session } of sendable) {
+          if (options.deliver && options.launched?.(session) === true) own.set(session, [...(own.get(session) ?? []), item]);
+        }
+        for (const [session, items] of own) {
+          if (chains.has(session)) {
+            chains.set(session, true);
+            continue;
+          }
+          chains.set(session, false);
+          void (async () => {
+            for (const item of items) if (!stopping.signal.aborted) await queueOne(found?.path ?? null, item, session);
+          })()
+            .catch((error: unknown) => log(`the Codex wake could not hand ${session} its turn: ${error instanceof Error ? error.message : String(error)}`))
+            .finally(() => {
+              // Something came for it meanwhile: looked at now that its turn to be handed it has come.
+              const more = chains.get(session);
+              chains.delete(session);
+              scheduleRetry();
+              if (more) void sweep();
+            });
+        }
         for (const { item, session } of sendable) {
           if (stopping.signal.aborted) return;
-          await queueOne(found?.path ?? null, item, session);
+          if (!own.has(session)) await queueOne(found?.path ?? null, item, session);
         }
       }
     }
@@ -894,11 +920,12 @@ export function createInboxCodexWake(options: {
     sweepQueued = true;
     setTimeout(() => {
       sweepQueued = false;
-      void sweep();
+      syncSection("timer:codex-wake", () => void sweep());
     }, 0);
   });
-  // The first look: items left from before a restart. The CLI is probed only when something waits.
-  void sweep();
+  // The first look: items left from before a restart. The CLI is probed only when something waits. After the caller has
+  // its wake: the look's first part runs at once and reaches its callbacks, which may name the wake (the Inbox's do).
+  const firstLook = setTimeout(() => void sweep(), 0);
 
   const noteToolCall = (session: string, turnStartedAt: number | null) => {
     if (!isCodexThreadId(session)) return;
@@ -921,9 +948,16 @@ export function createInboxCodexWake(options: {
 
   return {
     cli,
-    knownCli: () => cliAnswer?.cli ?? null,
+    // A read past the answer's few minutes looks again in the background (one probe for every reader), so a CLI
+    // removed since stops listing its threads by the next read after that look.
+    knownCli: () => {
+      if (cliAnswer) void cli();
+      return cliAnswer?.cli ?? null;
+    },
     wakes: async (host, session, meta) => {
       if (host !== INBOX_CODEX_HOST || !isCodexThreadId(session)) return false;
+      // One this Inbox launched is handed its items by its host, on this computer or on boat: no Codex CLI here is needed.
+      if (options.deliver && options.launched?.(session) === true) return true;
       // A thread T3 Code runs wakes through its T3 thread, never `codex queue`.
       const throughT3 = async () => options.t3?.installed() === true && (await options.t3.threadOfCodexThread(session)) !== null;
       if (codexCallWakes(meta, session)) return (await ownedByT3(session)) ? throughT3() : (await cli()) !== null;
@@ -942,6 +976,7 @@ export function createInboxCodexWake(options: {
     sweep,
     stop: () => {
       stopping.abort();
+      clearTimeout(firstLook);
       if (retryTimer) clearTimeout(retryTimer);
       unsubscribe();
     },

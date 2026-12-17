@@ -16,7 +16,6 @@ import { inboxAgentsTogether } from '@plannotator/core/inbox-list-delta';
 import { agentListFilter, type AgentListFilter } from './agents/model';
 import { givenName, useAgentNames, type AgentNames } from './agents/agentNames';
 import type { MachinesModel } from './machines';
-import { usePictureWorld } from './pictureWorld';
 
 const STATES = new Set<InboxAgent['state']>(['waiting', 'working', 'idle', 'ended']);
 
@@ -24,6 +23,12 @@ const STATES = new Set<InboxAgent['state']>(['waiting', 'working', 'idle', 'ende
 let current: readonly InboxAgentsGroup[] | null = null;
 let currentJson = 'null';
 const listeners = new Set<() => void>();
+/**
+ * An agents change heard while nothing drew them (`inboxAgentsWatched` with `moved`): the read it did not make, made
+ * once something draws them again (`subscribeInboxAgents`). Any list read since brings them, and clears it.
+ */
+let owed: (() => void) | null = null;
+
 
 const isAgent = (value: unknown): value is InboxAgent => {
   const agent = value as Partial<InboxAgent> | null;
@@ -70,7 +75,10 @@ export function setInboxAgents(next: unknown): void {
 }
 
 /** A list read's agents, with the ones it keeps apart (`agents_more`, `boats`, `places`) put back in their groups. */
-export const setInboxAgentsRead = (read: Parameters<typeof inboxAgentsTogether>[0]): void => setInboxAgents(inboxAgentsTogether(read));
+export const setInboxAgentsRead = (read: Parameters<typeof inboxAgentsTogether>[0]): void => {
+  owed = null;
+  setInboxAgents(inboxAgentsTogether(read));
+};
 
 const reads = new Set<() => void>();
 /** Hear every list read, one that changes nothing included (agents/agentStatus.ts: a landed press yields to the list). */
@@ -92,6 +100,12 @@ export function onInboxAgentsSet(listener: () => void): () => void {
 /** Hear each change (the hook's subscription; while one is held, `inboxAgentsWatched`). */
 export function subscribeInboxAgents(listener: () => void): () => void {
   listeners.add(listener);
+  // The first thing to draw them since an agents change was heard unread: the list is read once now.
+  if (owed && listeners.size === 1) {
+    const read = owed;
+    owed = null;
+    read();
+  }
   return () => listeners.delete(listener);
 }
 
@@ -165,18 +179,15 @@ export function withPastCap(groups: readonly InboxAgentsGroup[] | null): readonl
  * `pastCap`: a coordinator's screen, which finds its chat's agent and its threads' past the list's cap too.
  */
 export function useInboxAgents(pastCap = false): readonly InboxAgentsGroup[] | null {
-  // In a picture (pictureWorld.ts): its own agents, the person's never read.
-  const world = usePictureWorld();
-  const [groups, setGroups] = useState(() => (world ? null : snapshot()));
+  const [groups, setGroups] = useState(snapshot);
   useEffect(() => {
-    if (world) return;
     const read = () => setGroups(snapshot());
     // A read that landed between the first draw and this subscription.
     read();
     return subscribeInboxAgents(read);
-  }, [world]);
+  }, []);
   const names = useAgentNames();
-  return world ? world.agents : withGivenNames(pastCap ? withPastCap(groups) : groups, names);
+  return withGivenNames(pastCap ? withPastCap(groups) : groups, names);
 }
 
 /**
@@ -226,9 +237,14 @@ export function useAgentListFilter(id: string | null, machines: MachinesModel, r
   return kept.current.filter;
 }
 
-/** Something draws the agents: `event: deliveries` with `agents` reads the list again. */
-export function inboxAgentsWatched(): boolean {
-  return listeners.size > 0;
+/**
+ * Something draws the agents: `event: deliveries` with `agents` reads the list again. `moved` (the frame says the
+ * agents moved) while nothing draws them: `read` is kept for when something does, so the sidebar is never left stale.
+ */
+export function inboxAgentsWatched(moved = false, read?: () => void): boolean {
+  const watched = listeners.size > 0;
+  if (moved && !watched && read) owed = read;
+  return watched;
 }
 
 /** The agents now, outside React (tests, a handler). */

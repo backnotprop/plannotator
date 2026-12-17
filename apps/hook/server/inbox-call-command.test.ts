@@ -136,8 +136,9 @@ const tool = async (client: Client, name: string, args: Record<string, unknown>)
   return result.structuredContent;
 };
 const base = (server: InboxServer) => `http://127.0.0.1:${server.port}`;
+// The person's press in the window: its Origin and the page's session (a bare call is an agent's).
 const post = (server: InboxServer, path: string, body: Record<string, unknown>) =>
-  fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
+  fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Origin: base(server) }, body: JSON.stringify({ serverSession: server.serverSession, ...body }) });
 const bridge = (server: InboxServer, path: string, body: unknown) =>
   fetch(`${base(server)}${path}`, { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${server.token}` }, body: JSON.stringify(body) });
 const threadOf = async (server: InboxServer, id: string) => ((await (await fetch(`${base(server)}/api/inbox/threads/${id}`)).json()) as { thread: InboxThread }).thread;

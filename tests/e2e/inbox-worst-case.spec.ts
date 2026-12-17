@@ -414,7 +414,7 @@ async function openFile(page: Page, thread: string, name: string): Promise<void>
 
 // 930: near the narrowest window with a file beside its thread (a 440 px thread, a 480 px file and the panes' 4 px left gutter: 924; the panes sit flush).
 for (const width of [930, 1024,1180, 1280]) {
-  test(`${width}: a file beside the thread keeps a readable column; the comments fold into a button below 1280 (rows 45 to 47, 50)`, async ({ browser }) => {
+  test(`${width}: a file beside the thread keeps a readable column; comments overlay the file only below 780 px of pane width (rows 45 to 47, 50)`, async ({ browser }) => {
     const { context, page } = await open(browser, { name: String(width), width, height: 800 });
     try {
       // A YAML file (drawn as code, row 44) beside the thread.
@@ -449,8 +449,11 @@ for (const width of [930, 1024,1180, 1280]) {
         // The file stays open: Escape went to the sheet only.
         await expect(view).toBeVisible();
       } else {
-        await expect(view.locator('[data-annotations-sheet]')).toHaveCount(0);
+        await expect(view.locator('.ib-apanel')).toBeHidden();
+        await view.locator('[data-annotations-sheet]').click();
         await expect(view.locator('.ib-apanel')).toBeVisible();
+        expect((await view.locator('.ib-docarea').boundingBox())!.width).toBeCloseTo(pane.width - 300, 0);
+        await view.locator('[data-annotations-sheet]').click();
       }
       expect(doc.width, 'the file keeps a readable column').toBeGreaterThanOrEqual(480);
       await shot(page, `fold-${width}-yaml`);
@@ -540,13 +543,22 @@ test('a guided review at 1024 and 900 keeps its diffs readable, with its comment
   }
 });
 
-test('a panorama keeps a readable height, a 1×1 image stays one pixel, a minified file wraps (rows 51, 52, 59)', async ({ browser }) => {
+test('a panorama shows whole, a 1×1 image stays one pixel, a minified file wraps (rows 51, 52, 59)', async ({ browser }) => {
   const { context, page } = await open(browser, WIDTHS[0]!, `thread=${world.seed.threads.kinds}`);
   try {
     await page.waitForSelector('section.ib-pane [data-image-gallery]');
     await page.waitForTimeout(800);
     const frame = page.locator(`section.ib-pane [data-gallery-image] .ib-gal-frame.ib-wide`).first();
-    expect((await frame.boundingBox())!.height, 'a panorama is not a sliver').toBeGreaterThanOrEqual(120);
+    // Whole, across the message: no crop, no fade, its own proportions (or the least a press needs).
+    const pano = await frame.evaluate((el) => {
+      const img = el.querySelector('img')!;
+      const box = el.getBoundingClientRect();
+      return { fit: getComputedStyle(img).objectFit, fade: getComputedStyle(el, '::after').content, width: box.width, height: box.height, ratio: img.naturalWidth / img.naturalHeight, room: el.closest('[data-image-gallery]')!.clientWidth };
+    });
+    expect(pano.fit).toBe('scale-down');
+    expect(pano.fade).toBe('none');
+    expect(pano.width).toBeGreaterThan(pano.room - 2);
+    expect(Math.abs(pano.height - Math.max(32, pano.width / pano.ratio))).toBeLessThan(2);
     const dot = await page.locator(`section.ib-pane [data-gallery-image][data-attachment-name="${world.seed.kinds.dot}"] img`).first().evaluate((img: HTMLImageElement) => {
       const r = img.getBoundingClientRect();
       // object-fit: scale-down draws the image at its own size inside the box.

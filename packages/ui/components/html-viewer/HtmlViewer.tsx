@@ -1,9 +1,12 @@
+import { isGuestFrame, listenBridgeMessages, loadGuestBridge } from "./guestFrame";
 import {
   parseHtmlDisplayedContextAttributes,
   type HtmlDisplayedContext,
   type HtmlDisplayedContextAttribute,
 } from "@plannotator/core/html-anchor";
 import { SERVED_FRAME_GONE } from "@plannotator/core/html-embed";
+import type { ArtifactAction, ArtifactActionResult } from "@plannotator/core/artifact-action";
+import type { ArtifactActionHandler, PageFiles } from "./artifactPort";
 import {
   forwardRef,
   useCallback,
@@ -14,6 +17,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { useVimDocumentFocus } from "../../hooks/useVimDocumentFocus";
@@ -236,7 +240,7 @@ const REOPEN_ANSWER_MS = 3000;
 
 export interface HtmlViewerProps {
   /** Restrict srcdoc resources to inline code/styles and data images/fonts.
-   * Requires the inline bridge and sandbox="allow-scripts"; conflicts throw.
+   * Requires the inline bridge and sandbox="allow-scripts" (or "allow-scripts allow-forms"); conflicts throw.
    * Changing this option reloads the frame. Navigation is not blocked. */
   resourcePolicy?: HtmlResourcePolicy;
   rawHtml: string;
@@ -250,6 +254,9 @@ export interface HtmlViewerProps {
    * the host's window).
    */
   liveSandbox?: string;
+  /** `src` loads in Plannotator Desktop's browser panel, an Electron `<webview>` (guestFrame.ts), with no proxy.
+   *  The bridge goes into each page only while Annotate is on; `liveSession.origin` is `GUEST_BRIDGE_ORIGIN`. */
+  webview?: boolean;
   /** Live proxied-app mode: render `src` (no sandbox, no srcdoc) instead of
    *  rawHtml. The caller must also set `fullViewport` and `liveSession`. */
   src?: string;
@@ -279,6 +286,15 @@ export interface HtmlViewerProps {
    *  nothing in srcdoc mode, which has no URL to carry a query. Hosts that
    *  read only `href` are unchanged. */
   onOpenLink?: (href: string, frame?: HtmlViewerFrame) => void;
+  /**
+   * Opt-in: a person's action in the page (`data-pn-action`, a `<form data-pn-action>`, or `plannotator.send()` in
+   * the page's own handler; @plannotator/core/artifact-action), taken on the link guard's port of this load only, and
+   * never while Annotate is on (there a press pins). What it answers goes back to the page (nothing: it landed).
+   * Absent: the guard has no actions and the page is as before.
+   */
+  onArtifactAction?: ArtifactActionHandler;
+  /** With `onArtifactAction`: the pictures of the page's message, which it draws by name (artifactPort.ts). */
+  pageFiles?: PageFiles;
   /**
    * Opt-in: the page's own navigation works as in a tab, for a person's
    * click (never in Annotate, where a press pins and a link follows as
@@ -563,6 +579,8 @@ export interface HtmlViewerProps {
    * the host's policy. Ignored in live (`src`) mode. Absent → srcdoc, unchanged.
    */
   frameUrl?: (document: string) => Promise<string | null>;
+  /** While a host-served viewer is hidden, release its browsing context but keep the prepared document URL. */
+  parkFrame?: boolean;
   /**
    * Opt-in: the page sits in the host's own text, as tall as the host says,
    * with none of the viewer's own chrome around it (the Plannotator Inbox: a
@@ -787,11 +805,14 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       resourcePolicy,
       displayedContextAttributes,
       liveSandbox,
+      webview,
       src,
       liveSession,
       currentPageUrl,
       onPageChange,
       onOpenLink,
+      onArtifactAction,
+      pageFiles,
       initialFragment,
       annotations,
       onAddAnnotation,
@@ -845,6 +866,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       sandbox,
       allowCommentImages = true,
       frameUrl,
+      parkFrame = false,
       pageNavigation = false,
       frameStart,
       inline,
@@ -862,8 +884,10 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         }
       }
       if (hostNavigates) throw new Error("HtmlViewer resourcePolicy is incompatible with hostNavigates");
-      if (sandbox !== undefined && sandbox !== "allow-scripts") {
-        throw new Error('HtmlViewer resourcePolicy requires sandbox="allow-scripts"');
+      // Forms may submit (a page's `<form data-pn-action>`): the self-contained policy's form-action 'none' and the
+      // guard keep a submit from navigating. Never allow-same-origin.
+      if (sandbox !== undefined && sandbox !== "allow-scripts" && sandbox !== "allow-scripts allow-forms") {
+        throw new Error('HtmlViewer resourcePolicy requires sandbox="allow-scripts" or "allow-scripts allow-forms"');
       }
     }
     const iframeRef = useRef<HTMLIFrameElement>(null);
@@ -926,6 +950,50 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The step message is honored only while the host has the surface armed, or in Interact when it opted in.
     const annotateModeActiveRef = useRef(annotateModeActive);
     annotateModeActiveRef.current = annotateModeActive;
+    const loadGuestRef = useRef<(() => void) | null>(null);
+    useEffect(() => {
+      const el = iframeRef.current;
+      if (!webview || !isGuestFrame(el)) return;
+      let loaded = false;
+      const load = () => {
+        const live = liveSessionRef.current;
+        if (loaded || !live || !annotateModeActiveRef.current) return;
+        loaded = true;
+        loadGuestBridge(el, live.token);
+      };
+      const onDomReady = () => {
+        loaded = false;
+        load();
+      };
+      const onNavigate = (event: Event) => {
+        const { url, isMainFrame } = event as Event & { url: string; isMainFrame?: boolean };
+        if (isMainFrame === false || !URL.canParse(url)) return;
+        const at = new URL(url);
+        onPageChangeRef.current?.((at.pathname + at.search).slice(0, 2048));
+      };
+      el.addEventListener("dom-ready", onDomReady);
+      el.addEventListener("did-navigate", onNavigate);
+      el.addEventListener("did-navigate-in-page", onNavigate);
+      loadGuestRef.current = load;
+      return () => {
+        el.removeEventListener("dom-ready", onDomReady);
+        el.removeEventListener("did-navigate", onNavigate);
+        el.removeEventListener("did-navigate-in-page", onNavigate);
+        loadGuestRef.current = null;
+      };
+    }, [webview]);
+    useEffect(() => {
+      if (annotateModeActive) loadGuestRef.current?.();
+    }, [annotateModeActive]);
+    // A webview's page is never told the pointer left it. The pointer over this page's own content is not over the guest.
+    useEffect(() => {
+      if (!webview || !annotateModeActive) return;
+      const onOver = (event: PointerEvent) => {
+        if (event.target !== iframeRef.current) postToBridge({ type: `${PREFIX}pointer-left` });
+      };
+      document.addEventListener("pointerover", onOver, true);
+      return () => document.removeEventListener("pointerover", onOver, true);
+    }, [webview, annotateModeActive]); // eslint-disable-line react-hooks/exhaustive-deps
     const stepInInteractRef = useRef(stepInInteract);
     stepInInteractRef.current = stepInInteract;
     const lastStepAtRef = useRef(0);
@@ -952,6 +1020,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         win.postMessage(msg, "*");
       }
     }, []);
+    const pointerLeft = () => postToBridge({ type: `${PREFIX}pointer-left` });
 
     // In the host's own text (`inline`), never with `fullViewport` or in live mode.
     const inlineMode = !fullViewport && !liveMode && !!inline;
@@ -975,6 +1044,19 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The frame's document and the key of its link guard (linkGuard.ts), new
     // for every document built: the host takes links only on the port the
     // guard offers with this key, once.
+    // A host that takes the page's actions: the guard sends them on the same port (absent: as before).
+    const actionsOn = onArtifactAction !== undefined;
+    const filesOn = actionsOn && pageFiles !== undefined;
+    // The names go in the document, so the guard knows them before the page's first picture is parsed.
+    const fileNames = filesOn ? JSON.stringify(pageFiles.list) : "";
+    const onArtifactActionRef = useRef(onArtifactAction);
+    onArtifactActionRef.current = onArtifactAction;
+    const takeArtifactAction = useCallback((action: ArtifactAction): Promise<ArtifactActionResult> | ArtifactActionResult | void => {
+      const frame = iframeRef.current;
+      // Annotate on: a press pins its element, never acts.
+      if (!frame || annotateModeActiveRef.current) return { ok: false, reason: "annotating" };
+      return onArtifactActionRef.current?.(action, frame);
+    }, []);
     const framedDocument = useMemo(() => {
       if (liveMode) return undefined; // src mode: the proxy injects the bridge
       const linkKey = newLinkKey();
@@ -995,12 +1077,12 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       // Inline path: history and storage are safe before the page's own head
       // scripts run, and the link guard runs before every script (the shim
       // too). The URL path gets both from the bridge asset.
-      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey);
+      const framed = bridgeUrl ? page : injectLinkGuard(injectSandboxShim(page), linkKey, { actions: actionsOn, files: fileNames ? (JSON.parse(fileNames) as PageFiles["list"]) : false });
       // The opt-in policy already covers the server marker's connection restrictions.
       const html = resourcePolicy ? applySelfContainedPolicy(framed)
         : hasNoNetworkMarker(rawHtml) ? injectNoNetworkCsp(framed) : framed;
       return { html, linkKey };
-    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy]);
+    }, [liveMode, rawHtml, hostTheme, diffActive, bridgeUrl, inlineMode, resourcePolicy, actionsOn, fileNames]);
     const srcdoc = framedDocument?.html;
 
     useLayoutEffect(() => {
@@ -1045,7 +1127,9 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The frame's address: the served document, with the query and fragment
     // it starts at (`frameStart`), and a new link key for this load (`__pnk`,
     // which the guard reads and removes before the page's scripts run).
+    const parked = servesFrame && parkFrame;
     const framedSrc = useMemo(() => {
+      if (parked) return undefined;
       const start = servedUrl && frameStart && typeof window !== "undefined" ? servedFrameStartUrl(servedUrl, window.location.href, frameStart) : servedUrl;
       if (start === undefined) return undefined;
       if (start === "about:blank" || typeof window === "undefined") return { src: start, linkKey: null };
@@ -1054,7 +1138,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       const linkKey = newLinkKey();
       const src = withLinkKey(start, linkKey, window.location.href);
       return { src, linkKey: src === start ? null : linkKey };
-    }, [servedUrl, frameStart]);
+    }, [servedUrl, frameStart, parked]);
     const frameSrc = framedSrc?.src;
     // The key the frame's next link offer must carry: the srcdoc's, or the
     // served address's. Armed when it changes, which is every load the host
@@ -1082,7 +1166,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     const bridgeReadyTimeoutMsRef = useRef(bridgeReadyTimeoutMs);
     bridgeReadyTimeoutMsRef.current = bridgeReadyTimeoutMs;
     useEffect(() => {
-      if (!bridgeUrl || srcdoc === undefined) return;
+      if (parked || !bridgeUrl || srcdoc === undefined) return;
       setBridgeError(null);
       setBridgeErrorDismissed(false);
       const url = bridgeUrl;
@@ -1095,7 +1179,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         if (readyTimerRef.current !== null) clearTimeout(readyTimerRef.current);
         readyTimerRef.current = null;
       };
-    }, [bridgeUrl, srcdoc]);
+    }, [bridgeUrl, srcdoc, parked]);
     useEffect(() => {
       setBridgeErrorDismissed(false);
       if (bridgeError) onBridgeUnavailableRef.current?.(bridgeError);
@@ -1275,6 +1359,8 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       live: liveSession,
       onPageChange,
       onLinkClick: onOpenLink ? openLinkWithFrame : undefined,
+      onArtifactAction: actionsOn ? takeArtifactAction : undefined,
+      pageFiles: filesOn ? pageFiles : undefined,
       onBridgePointer: handleBridgePointer,
       onUnanchoredChange: handleBridgeUnanchored,
       maxAdditionalTargets,
@@ -1537,8 +1623,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
           ));
         }
       }
-      window.addEventListener("message", handler);
-      return () => window.removeEventListener("message", handler);
+      return listenBridgeMessages(handler);
     }, [readOnly, vimHudActive, vimModeEnabled, canCaptureDisplayedContext, clearDisplayedContext]);
 
     useEffect(() => {
@@ -2154,7 +2239,16 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 same-origin XHR) and no srcdoc, unless a host passes `liveSandbox`. A host-served frame
                 (`frameUrl`) keeps the srcdoc frame's sandbox. Srcdoc mode is
                 unchanged. */}
-            <iframe
+            {webview && src ? (
+              <webview
+                ref={iframeRef as unknown as Ref<HTMLWebViewElement>}
+                src={src}
+                style={{ width: "100%", height: "100%", border: "none", display: "flex" }}
+                title={title}
+                onFocus={() => setIframeFocused(true)}
+                onBlur={() => setIframeFocused(false)}
+              />
+            ) : !parked && <iframe
               key={resourcePolicy ?? "default"}
               ref={iframeRef}
               allowFullScreen
@@ -2162,7 +2256,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 ? { src, ...(liveSandbox ? { sandbox: liveSandbox } : {}) }
                 : servesFrame
                   ? { src: frameSrc, sandbox: srcdocSandbox(sandbox, hostNavigates) }
-                  : { srcDoc: srcdoc, sandbox: resourcePolicy ? "allow-scripts" : srcdocSandbox(sandbox, hostNavigates) })}
+                  : { srcDoc: srcdoc, sandbox: resourcePolicy ? (sandbox ?? "allow-scripts") : srcdocSandbox(sandbox, hostNavigates) })}
               style={{
                 width: "100%",
                 height: fullViewport ? "100%" : `${inlineFrame ? inlineFrame.height : iframeHeight}px`,
@@ -2174,6 +2268,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 outline: !readOnly && vimModeEnabled ? "none" : undefined,
               }}
               title={title}
+              onMouseLeave={pointerLeft}
               onFocus={() => setIframeFocused(true)}
               onBlur={(event) => {
                 if (
@@ -2184,7 +2279,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 }
                 setIframeFocused(false);
               }}
-            />
+            />}
           </article>
         </div>
 

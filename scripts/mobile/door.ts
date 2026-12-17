@@ -53,20 +53,25 @@ const COLLECTIONS: Record<string, { word: string; param: string }> = {
   coordinators: { word: 'coordinator', param: 'coordinator' },
   // An agent a linked computer's window moves to boat and back (`cloud-moves/:id/move`), by its session.
   'cloud-moves': { word: 'cloudMove', param: 'session' },
+  // Super threads (`super/:id/quiet/:id/bring`), a Composio app's (`toolkits/:id/triggers`, `connect/:id`).
+  super: { word: 'superThread', param: 'superThread' },
+  quiet: { word: 'quietEntry', param: 'entry' },
+  toolkits: { word: 'toolkit', param: 'toolkit' },
+  connect: { word: 'connect', param: 'toolkit' },
 };
 
 /**
  * The GET routes that answer bytes (a picture, a file, a download), and those
- * that honour `Range`. Every other GET answers JSON, but `events`, a stream.
+ * that honour `Range`. Every other route answers JSON, but `events` and Ask AI's `query`, a stream.
  */
 const BYTES = new Set([
   'GET whats-new/image', 'GET projects/:id/picture', 'GET threads/:id/decisions', 'GET attachments/:id/image', 'GET attachments/:id/video',
   'GET attachments/:id/audio', 'GET attachments/:id/download', 'GET attachments/:id/markdown-image', 'GET attachments/:id/linked-page',
   'GET markups/:id', 'GET messages/:id/image', 'GET html-assets/:id/:path', 'GET uploads/:id/image', 'GET open-in/file/raw',
-  'GET messages/:id/guide/review-image', 'GET messages/:id/guide/review-markdown-image',
+  'GET messages/:id/guide/review-image', 'GET messages/:id/guide/review-markdown-image', 'GET super/sources/composio/toolkits/:id/logo',
 ]);
 const RANGE = new Set(['GET attachments/:id/video', 'GET attachments/:id/audio', 'GET attachments/:id/download', 'GET messages/:id/image', 'GET open-in/file/raw']);
-const STREAM = new Set(['GET events']);
+const STREAM = new Set(['GET events', 'POST ask/ai/query']);
 
 export type DoorEntry = {
   /** `GET threads/:id`: what `health.door.routes` lists for it. */
@@ -85,14 +90,15 @@ export type DoorEntry = {
   auth: 'token' | 'none';
   /**
    * `read`: a GET. `hold`: a write that may wait offline and be sent later (a second copy changes nothing).
-   * `now`: a write that is sent now or never. `bytes`: a file's bytes as the body.
+   * `now`: a write that is sent now or never. `bytes`: a file's bytes as the body. `live`: a linked computer's window's
+   * press answered as that window's route answers it, never recorded, so it carries no key (a side chat's).
    */
-  kind: 'read' | 'hold' | 'now' | 'bytes';
+  kind: 'read' | 'hold' | 'now' | 'bytes' | 'live';
   /** The outbox's kind for a write (DOOR_WRITES), null for a read and the door's own routes. */
   write: string | null;
   /** Where the idempotency key goes: the JSON body, the query (a raw body), or nowhere. */
   key: 'body' | 'query' | null;
-  /** What a GET answers. */
+  /** What it answers: Ask AI's query streams its answer, as `events` does. */
   answer: 'json' | 'bytes' | 'stream';
   /** The GET honours `Range` and `If-Range`. */
   range: boolean;
@@ -113,6 +119,9 @@ function writeKind(path: string): string | null {
 
 /** A sample a parameter accepts, from the door's own pattern: asks the door which window route a path reaches. */
 const SAMPLES = ['id_SAMPLE', 'crd_SAMPLE', 'cmb_SAMPLE', 'sch_SAMPLE', 'coo_01KBZ0000000000000000000AB', 'a-0123abcd', 'path/SAMPLE'];
+
+/** A route whose words name another route's call (`messages/:id/actions/:id` is already `postMessageAction`). */
+const CALL_NAMES: Record<string, string> = { 'POST messages/:id/action': 'postMessagePageAction' };
 
 export function doorEntries(): DoorEntry[] {
   const entries = doorRouteTable().map((row): DoorEntry => {
@@ -146,13 +155,13 @@ export function doorEntries(): DoorEntry[] {
       method: row.method,
       path,
       params,
-      call: camel(words),
+      call: CALL_NAMES[row.name] ?? camel(words),
       window,
       grant: row.grant,
       auth: row.name === 'POST pair' ? 'none' : 'token',
-      kind: row.method === 'GET' ? 'read' : row.raw ? 'bytes' : write === 'append' || write === 'set' ? 'hold' : 'now',
+      kind: row.method === 'GET' ? 'read' : row.raw ? 'bytes' : found?.entry.live ? 'live' : write === 'append' || write === 'set' ? 'hold' : 'now',
       write,
-      key: row.method === 'GET' || !write ? null : row.raw ? 'query' : 'body',
+      key: row.method === 'GET' || !write || found?.entry.live ? null : row.raw ? 'query' : 'body',
       answer: STREAM.has(row.name) ? 'stream' : BYTES.has(row.name) ? 'bytes' : 'json',
       range: RANGE.has(row.name),
       relay: row.relay,

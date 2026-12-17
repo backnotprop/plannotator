@@ -7,9 +7,10 @@
  * person writes (instructions, settings) is refused past its cap, so none of their words is lost unseen; what the
  * coordinator writes (status lines, summary, activity) is cut at its cap.
  */
-import type { InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
+import { coordinatorStartAgents } from "./coordinator-agents";
+import type { CoordinatorLinkedProject, CoordinatorWelcome, InboxCoordinator, InboxCoordinatorActivityKind, InboxCoordinatorSettings } from "./coordinator-types";
 
-export { COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, coordinatorStartsWithNow, isCoordinatorStartAgent } from "./coordinator-agents";
+export { COORDINATOR_HELP_AGENTS, COORDINATOR_START_AGENTS, COORDINATOR_WHEN_OFFERED, coordinatorStartAgents, coordinatorStartsWithNow, isCoordinatorStartAgent } from "./coordinator-agents";
 
 export const COORDINATOR_CAPS = {
   /** Characters in a held thread's status line. */
@@ -24,6 +25,8 @@ export const COORDINATOR_CAPS = {
   /** Activity lines kept (the oldest fall off), and characters in one. */
   activity: 100,
   activity_text: 200,
+  /** An answer's line, which ends with why: the reason is never the part cut. */
+  activity_answered: 560,
   /** `looks_after`: project ids, and characters in one. */
   looks_after: 50,
   project: 200,
@@ -59,12 +62,8 @@ export function cleanLine(value: unknown, max: number): string | null {
   return line || null;
 }
 
-/**
- * A summary line without the list marker an agent may write before it (`- `, `* `, `• `, `1. `, `1) `): the window
- * draws each line with its own bullet, so the agent's would show twice. Only a marker followed by a space; the rest
- * is the line's own words ("-5 tests" stays).
- */
-export const withoutListMarker = (line: string): string => line.replace(/^\s*(?:[-*\u2022\u2023\u25E6\u2043]|\d{1,3}[.)])\s+/u, "");
+/** A clear follows the words if the agent changes list markers. A sign without a space ("-5 tests") stays. */
+export const withoutListMarker = (line: string): string => line.replace(/^\s*(?:[-+*\u2022\u2023\u25E6\u2043]|\d{1,3}[.)])\s+/u, "");
 
 /** Lines, cleaned: blank runs fold to one blank line, each line's end space goes, cut at `maxLines` and `max` characters; null when nothing is left. */
 export function cleanLines(value: unknown, max: number, maxLines = Number.POSITIVE_INFINITY): string | null {
@@ -157,7 +156,23 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
   const raw = input as Record<string, unknown>;
   const patch: Partial<InboxCoordinatorSettings> = {};
   for (const key of Object.keys(raw)) {
-    if (!(key in COORDINATOR_DEFAULT_SETTINGS) && !RETIRED_SETTINGS.has(key)) return { field: key, message: `settings: no field ${JSON.stringify(cut(key, 40))}.` };
+    if (!isSettingsKey(key) && !RETIRED_SETTINGS.has(key)) return { field: key, message: `settings: no field ${JSON.stringify(cut(key, 40))}.` };
+  }
+  if ("workers" in raw) {
+    if (raw.workers === null) patch.workers = undefined;
+    else {
+      const workers = workersOf(raw.workers);
+      if (!workers) return { field: "workers", message: "workers: a list of agent and computer pairs." };
+      patch.workers = workers;
+    }
+  }
+  if ("cloud" in raw) {
+    if (raw.cloud === null) patch.cloud = undefined;
+    else {
+      const cloud = cloudOf(raw.cloud);
+      if (!cloud) return { field: "cloud", message: "cloud: choose boat or Conductor and give a rule as text." };
+      patch.cloud = cloud;
+    }
   }
   if ("starts_with" in raw) {
     const agent = raw.starts_with;
@@ -176,8 +191,82 @@ export function settingsPatchOf(input: unknown): Partial<InboxCoordinatorSetting
     if (!ids) return { field: "opens", message: `opens: up to ${COORDINATOR_CAPS.looks_after} project ids.` };
     patch.opens = ids;
   }
+  if ("linked" in raw) {
+    const linked = linkedProjectsOf(raw.linked);
+    if (!linked) return { field: "linked", message: `linked: up to ${COORDINATOR_CAPS.looks_after} linked computers' projects, each { machine, project, name, computer }.` };
+    patch.linked = linked;
+  }
   return patch;
 }
+
+const isSettingsKey = (key: string) => Object.hasOwn(COORDINATOR_DEFAULT_SETTINGS, key) || key === "linked" || key === "workers" || key === "cloud";
+
+const WORKER_AGENTS = new Set(coordinatorStartAgents((agent) => agent !== "conductor"));
+const MACHINE_ID = /^ibx_[0-9A-HJKMNP-TV-Z]{26}$/;
+/** The name of a computer can change. Its Inbox id and the agent kind identify one checkbox. */
+function workersOf(value: unknown): InboxCoordinatorSettings["workers"] | null {
+  if (!Array.isArray(value)) return null;
+  const workers: NonNullable<InboxCoordinatorSettings["workers"]> = [];
+  const seen = new Set<string>();
+  for (const entry of value) {
+    const machine = entry?.machine;
+    const agent = entry?.agent;
+    if (typeof machine !== "string" || !MACHINE_ID.test(machine) || !WORKER_AGENTS.has(agent)) return null;
+    const key = machine + "/" + agent;
+    if (!seen.has(key)) workers.push({ machine, agent });
+    seen.add(key);
+  }
+  return workers;
+}
+
+function cloudOf(value: unknown): InboxCoordinatorSettings["cloud"] | null {
+  if (!value || typeof value !== "object") return null;
+  const { providers, rule } = value as Record<string, unknown>;
+  if (!Array.isArray(providers) || !providers.every((one) => one === "boat" || one === "conductor") || typeof rule !== "string") return null;
+  return { providers: [...new Set(providers)], rule: cleanLine(rule, Number.POSITIVE_INFINITY) ?? "" };
+}
+
+/** For both New coordinator's Send and its kept draft. A welcome can never change project scope. */
+export function coordinatorWelcomeOf(value: unknown): CoordinatorWelcome | CoordinatorFieldRefusal {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return { field: "welcome", message: "welcome: the coordinator's setup choices." };
+  const { instructions, ...choices } = value as Record<string, unknown>;
+  if (Object.keys(choices).some((key) => key !== "workers" && key !== "cloud")) return { field: "welcome", message: "welcome: workers, cloud and instructions only." };
+  const patch = settingsPatchOf(choices);
+  if (isFieldRefusal(patch)) return patch;
+  if (instructions === undefined) return patch;
+  const text = coordinatorInstructionsOf(instructions);
+  return isFieldRefusal(text) ? text : { ...patch, instructions: text };
+}
+
+/** Validate before saving any other part of the same setup. */
+export function coordinatorInstructionsOf(instructions: unknown): string | null | CoordinatorFieldRefusal {
+  if (instructions !== null && typeof instructions !== "string") return { field: "instructions", message: "instructions: text, or null to clear them." };
+  const text = cleanLines(instructions, COORDINATOR_CAPS.instructions + 1);
+  if (text && textLength(text) > COORDINATOR_CAPS.instructions) return { field: "instructions", message: `instructions: up to ${COORDINATOR_CAPS.instructions} characters.` };
+  return text;
+}
+
+/** Linked computers' projects, cleaned, each once; null when one is not one or there are too many. */
+function linkedProjectsOf(value: unknown): CoordinatorLinkedProject[] | null {
+  if (!Array.isArray(value) || value.length > COORDINATOR_CAPS.looks_after) return null;
+  const linked: CoordinatorLinkedProject[] = [];
+  for (const entry of value as (Partial<CoordinatorLinkedProject> | null)[]) {
+    const machine = entry?.machine;
+    const [project] = projectIdsOf([entry?.project]) ?? [];
+    if (typeof machine !== "string" || !MACHINE_ID.test(machine) || !project) return null;
+    const name = cleanLine(entry?.name, COORDINATOR_CAPS.project) ?? project;
+    const computer = cleanLine(entry?.computer, COORDINATOR_CAPS.project) ?? "a linked computer";
+    if (!linked.some((one) => one.machine === machine && one.project === project)) linked.push({ machine, project, name, computer });
+  }
+  return linked;
+}
+
+/** The linked computers' projects that limit it: none while it looks after every project. */
+export const coordinatorLinked = (settings: Pick<InboxCoordinatorSettings, "looks_after" | "linked">): readonly CoordinatorLinkedProject[] =>
+  settings.looks_after === "all" ? [] : (settings.linked ?? []);
+
+/** One of them in words: "ledger on Mac mini". */
+export const linkedProjectName = (one: CoordinatorLinkedProject): string => `${one.name} on ${one.computer}`;
 
 /** Project ids, cleaned, each once; null when one is not an id or there are too many. */
 function projectIdsOf(value: unknown): string[] | null {
@@ -208,7 +297,7 @@ export function settingsOf(value: unknown): InboxCoordinatorSettings {
   const unknown: Record<string, unknown> = {};
   for (const [key, field] of Object.entries(value as Record<string, unknown>)) {
     if (RETIRED_SETTINGS.has(key)) continue;
-    if (!(key in COORDINATOR_DEFAULT_SETTINGS)) unknown[key] = field;
+    if (!isSettingsKey(key)) unknown[key] = field;
     else {
       const patch = settingsPatchOf({ [key]: field });
       if (!isFieldRefusal(patch)) Object.assign(settings, patch);

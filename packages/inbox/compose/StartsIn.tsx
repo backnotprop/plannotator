@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent as Rea
 import type { InboxDraftStartPlace, InboxStartIn, InboxStartPlace } from '@plannotator/core/inbox-types';
 import { OrcaIcon, T3Icon } from '@plannotator/ui/components/icons/AgentIcons';
 import { AppIcon } from '@plannotator/ui/components/icons/AppIcon';
+import { BoatPlaceMark } from '@plannotator/ui/components/inbox-thread/placeMarks';
 import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
 import { Icon } from '../icons';
 import { inboxOwnStartName, isInboxStartInOwn } from '@plannotator/core/inbox-types';
@@ -22,7 +23,7 @@ export interface StartsInPlaces {
 }
 
 /**
- * A runtime's own logo (Orca's, Rex's, T3 Code's); a start command from config.json has a letter tile of its name; the
+ * A runtime's own logo (Orca's, Rex's, T3 Code's, boat's); a start command from config.json has a letter tile of its name; the
  * background has none: its name alone, its slot empty.
  */
 export function StartInLogo({ id }: { id: InboxStartIn }) {
@@ -30,6 +31,8 @@ export function StartInLogo({ id }: { id: InboxStartIn }) {
   if (id === 't3') return <T3Icon className="ib-cp-sinlogo" />;
   if (id === 'orca') return <OrcaIcon className="ib-cp-sinlogo" />;
   if (id === 'rex') return <AppIcon id="rex" className="ib-cp-sinlogo" />;
+  // boat's own mark, as on an agent that runs there.
+  if (id === 'boat') return <span className="ib-cp-sinlogo ib-cp-sinboat"><BoatPlaceMark /></span>;
   return null;
 }
 

@@ -41,7 +41,7 @@ import { dirname, join, relative, resolve } from 'node:path';
 import {
   CORE_GUARDS, GATES, GATE_JOB, HEAVY_FAIL_SAFE, JOB_MAP, KNOWN_TOP, PASSED_MAIN_RUNS, RUN_ALL, SITE_GUARDS, SMOKE_ROOTS, buildGraph, builtPathRefs, ciChanges, decideGates, gatePaths,
   HEAVY_ONLY_GATES, LIGHT_DIRECT_LANES, LIGHT_MAX_LANES, LIGHT_OWN_LANES, UNIT_FILES_PER_LANE, DOM_FILES_PER_LANE, DIRECT_OWN, browserNote, knownKind, lastPassedSha, lightFixed, lightPlan, lightRun, lightSmoke, listsCheckout, ownTests, scannerTests, plan, preloadClosure, pushChanges, pushLight, repoRoot, semgrepPlan, testFiles, websiteOnly,
-  type Change, type Graph, type Node, type PathRead, type RepoApi,
+  WINDOW_FILES_PER_LANE, windowTests, type Change, type Graph, type Node, type PathRead, type RepoApi,
 } from './ci-affected';
 import { DOM_SHARDS, HEAVY_LANES, domList, laneNames, laneRuns } from './ci-test-lane';
 
@@ -54,6 +54,9 @@ const files = readdirSync(WF_DIR).filter((f) => f.endsWith('.yml')).sort();
 const needsOf = (job: Job) => (job.needs === undefined ? [] : [job.needs].flat());
 const tracked = Bun.spawnSync(['git', 'ls-files'], { cwd: repoRoot }).stdout.toString().split('\n').filter(Boolean);
 
+/** The workflows whose jobs a draft PR does not run (test.yml's plan and security.yml's changes job read whether it is one). */
+const DRAFT_GATED = ['test.yml', 'security.yml'];
+
 describe('every job', () => {
   test('every workflow and every job has an entry in JOB_MAP, and no other', () => {
     expect(Object.keys(JOB_MAP).sort()).toEqual(files);
@@ -63,6 +66,8 @@ describe('every job', () => {
   for (const file of files) {
     test(`${file}: each job is decided the way the map says`, () => {
       const wf = workflow(file);
+      // A draft PR runs only the gate job of test.yml and security.yml: every other job there reads its `draft` output first.
+      const draft = DRAFT_GATED.includes(file) ? `needs.${GATE_JOB[file]}.outputs.draft != 'true' && ` : '';
       for (const [id, kind] of Object.entries(JOB_MAP[file]!)) {
         const job = wf.jobs[id]!;
         const cond = job.if ?? '';
@@ -72,23 +77,26 @@ describe('every job', () => {
           expect(needsOf(job), `${id} needs its gate`).toContain(gate);
           // !cancelled(): runs even when the gate failed; "!= 'false'": a missing answer runs it.
           const want = key === 'semgrep'
-            ? `\${{ !cancelled() && needs.${gate}.outputs.semgrep != 'skip' }}`
-            : `\${{ !cancelled() && needs.${gate}.outputs.${key} != 'false' }}`;
+            ? `\${{ !cancelled() && ${draft}needs.${gate}.outputs.semgrep != 'skip' }}`
+            : `\${{ !cancelled() && ${draft}needs.${gate}.outputs.${key} != 'false' }}`;
           expect(cond, id).toBe(want);
           if (key !== 'semgrep') expect(GATES[file]!.map((g) => g.key), id).toContain(key);
         } else if (kind === 'always') {
           expect(cond, id).not.toContain('labels');
           expect(cond, id).toBe('');
+        } else if (kind === 'ready') {
+          expect(needsOf(job), id).toContain(GATE_JOB[file]);
+          expect(cond, id).toBe(`\${{ !cancelled() && ${draft.replace(/ && $/, '')} }}`);
         } else if (kind === 'code') {
-          expect(cond, id).toBe("${{ !cancelled() && needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}");
+          expect(cond, id).toBe(`\${{ !cancelled() && ${draft}needs.plan.outputs.mode != 'docs' && needs.plan.outputs.mode != 'site' }}`);
         } else if (kind === 'heavy') {
           // A heavy run only (heavy.yml's call, or a manual run that is not a preview); never a PR or a push.
           expect(cond, id).toContain("(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed)");
         } else if (kind === 'site') {
           // A plan that said `site` (a failed plan has no mode, and runs Checks and every lane instead), or a heavy run.
-          expect(cond, id).toBe("${{ !cancelled() && (needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}");
+          expect(cond, id).toBe(`\${{ !cancelled() && ${draft}(needs.plan.outputs.mode == 'site' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && !inputs.as_if_changed) }}`);
         } else if (kind === 'lanes') {
-          expect(cond, id).toBe(`\${{ !cancelled() && needs.plan.outputs.${id}_lanes != '[]' }}`);
+          expect(cond, id).toBe(`\${{ !cancelled() && ${draft}needs.plan.outputs.${id}_lanes != '[]' }}`);
         } else if (kind === 'paths') {
           const paths = wf.on.pull_request?.paths ?? [];
           expect(paths, `${file} has a PR path list`).toContain(`.github/workflows/${file}`);
@@ -175,7 +183,7 @@ describe('rules', () => {
   test('every rule glob matches a tracked file', () => {
     const globs = new Set([
       ...RUN_ALL.map((r) => r.glob), ...HEAVY_FAIL_SAFE, ...Object.values(GATES).flat().flatMap(gatePaths),
-      ...['release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'relay.yml'].flatMap((f) => workflow(f).on.pull_request?.paths ?? []),
+      ...['release.yml', 'inbox-pi.yml', 'inbox-claude-code.yml'].flatMap((f) => workflow(f).on.pull_request?.paths ?? []),
     ]);
     const dead = [...globs].filter((g) => !tracked.some((f) => new Bun.Glob(g).match(f)));
     // The picker is in the tree once this lands; until then the guard runs from a branch.
@@ -432,14 +440,14 @@ describe('the phone contract (apps/mobile/contract)', () => {
     }
   });
 
-  test('the contract check runs only in mobile-contract.yml, on ubuntu, for the contract and its scripts', () => {
+  test('the contract check runs only in mobile-contract.yml, on ubuntu, never on a PR', () => {
     const runners = (script: string) => files.flatMap((file) =>
       Object.entries(workflow(file).jobs).flatMap(([id, job]) => ((job.steps ?? []).some((s) => s.run?.includes(script)) ? [`${file} ${id}`] : [])),
     );
     expect(runners('scripts/mobile/check.ts')).toEqual(['mobile-contract.yml contract']);
     const wf = workflow('mobile-contract.yml') as Workflow & { on: Record<string, { paths?: string[]; branches?: string[] } | null> };
     expect(Object.values(wf.jobs).map((j) => j['runs-on'])).toEqual(['ubuntu-24.04']);
-    expect(wf.on.pull_request).toEqual({ branches: ['main'], paths: ['apps/mobile/contract/**', 'packages/core/contract/**', 'scripts/mobile/**', '.github/workflows/mobile-contract.yml'] });
+    expect(wf.on.pull_request).toBeUndefined();
   });
 
   test('an Inbox pull request starts no mobile job', () => {
@@ -982,6 +990,38 @@ describe('the real graph', () => {
       const planned = plan(g, { changes, docsOnly: false });
       expect(lightPlan(planned, fixed, ownTests(g, changes, tests, planned.tests)).unit.files, f).toContain(guard);
     }
+  });
+
+  // #5117 (Skip), #5242 (the first read's address): their PR checks passed and the window tests broke on main.
+  describe('a change to the Inbox window runs the window tests on its PR', () => {
+    const tests = testFiles(g);
+    const fixed = lightFixed(lightSmoke(), scannerTests(g, tests));
+    const light = (changes: Change[], docsOnly = false) => {
+      const planned = plan(g, { changes, docsOnly });
+      return lightPlan(planned, fixed, ownTests(g, changes, tests, planned.tests), windowTests(g, changes, tests));
+    };
+    const missed = ['packages/inbox/skipNote.test.tsx', 'packages/inbox/wordsOnlyTwoAsks.test.tsx', 'packages/inbox/endedSession.test.tsx', 'packages/inbox/replyFootPhone.test.tsx'];
+    for (const f of ['packages/inbox/components/Thread.tsx', 'packages/inbox/api.ts', 'packages/server/inbox.ts', 'packages/ui/components/blocks/QuestionBlock.tsx']) {
+      test(f, () => {
+        const window = windowTests(g, [ch(f)], tests)!;
+        expect(window.tests).toEqual(expect.arrayContaining(missed));
+        const p = light([ch(f)]);
+        expect(p.dom.files).toEqual(expect.arrayContaining(window.tests));
+        expect(p.dom.shards).toBeLessThanOrEqual(LIGHT_DIRECT_LANES);
+        if (p.dom.shards < LIGHT_DIRECT_LANES) expect(Math.ceil(p.dom.files.length / p.dom.shards), 'files per lane').toBeLessThanOrEqual(WINDOW_FILES_PER_LANE);
+        for (const lane of p.dom.lanes) expect(laneRuns(lane, { files: p.dom.files, shards: p.dom.shards }).length, lane).toBeGreaterThan(0);
+      });
+    }
+    test('a docs-only change, a test-only change or the review app alone runs none of them', () => {
+      const window = windowTests(g, [ch('packages/inbox/App.tsx')], tests)!.tests;
+      const cases: [Change[], boolean][] = [[[ch('docs/agent-guides/inbox-window.md')], true], [[ch('packages/inbox/skipNote.test.tsx')], false], [[ch('apps/review/index.tsx')], false]];
+      for (const [changes, docs] of cases) {
+        expect(windowTests(g, changes, tests), changes[0]!.path).toBeNull();
+        const p = light(changes, docs);
+        // The changed test itself and the tree-scanning ones (fixed) run anyway.
+        expect(window.filter((t) => p.dom.files.includes(t) && !fixed.includes(t) && !changes.some((c) => c.path === t)), changes[0]!.path).toEqual([]);
+      }
+    });
   });
 
   test.skipIf(!generated)("a change to vendored source reaches Pi's tests through the generated copy", () => {

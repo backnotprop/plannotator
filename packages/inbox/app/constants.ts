@@ -22,7 +22,7 @@ export const SEEN_RETRIES = 5;
 export const SEEN_RETRY_MS = 1000;
 /** How long a look that landed waits for its record (written before the look answers) to bring the list read. */
 export const LOOK_RECORD_WAIT_MS = 250;
-/** Records this close together share one read, started this long after the last of them. */
+/** How long records gather from the first one, even while more keep arriving. */
 export const RECORD_PAUSE_MS = 80;
 /** The What's new page asks again this often while the server fetches the notes (its request gives up after 10 s). */
 export const WHATS_NEW_RETRIES = 15;

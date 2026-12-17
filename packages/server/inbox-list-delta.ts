@@ -12,9 +12,9 @@
  * version from before the kind was last reset, too many changes, one thread
  * with two different rows) gets the whole list, as before, plus a version.
  *
- * Only a read that asks (`since`, the window) is touched: the phone, a linked
- * machine and an older window ask without it and get the very same answer as
- * before. Memory: one small entry per row per kind, at most `MAX_KINDS` kinds.
+ * Only a read that asks (`since`: the window, a linked machine) is touched: the
+ * phone, an older linked machine and an older window ask without it and get the
+ * very same answer as before. Memory: one small entry per row per kind, at most `MAX_KINDS` kinds.
  *
  * The model's other fields (session labels, tags, agents...) are hashed the
  * same way. A read that also asks `same=1` gets a delta without the fields
@@ -24,6 +24,7 @@
  */
 
 import { randomBytes } from "node:crypto";
+import { perfPhase } from "./inbox-perf";
 import { inboxListDeltaShape, inboxListRowsById, type InboxListDelta, type InboxListDeltaModel } from "@plannotator/core/inbox-list-delta";
 
 /** Kinds of list read remembered at once (the window asks one; the rest is a bound). */
@@ -166,3 +167,33 @@ export function createInboxListVersions(options: { hash?: (text: string) => numb
 }
 
 export type InboxListVersions = ReturnType<typeof createInboxListVersions>;
+
+/**
+ * Windows asking together use one fresh model. Drop the pending entry BEFORE
+ * building it, so even a write during a slow transfer cannot leave the next
+ * request with an old answer. Each distinct base needs its own delta.
+ */
+export function createInboxListBatch() {
+  const pending = new Map<string, Promise<(since: string) => string>>();
+  return async (key: string, since: string, build: () => (since: string) => unknown): Promise<string> => {
+    let batch = pending.get(key);
+    if (!batch) {
+      batch = Bun.sleep(0).then(() => {
+        pending.delete(key);
+        const answer = build();
+        const texts = new Map<string, string>();
+        return (base: string) => {
+          let text = texts.get(base);
+          if (text === undefined) {
+            const model = answer(base);
+            text = perfPhase("json", () => JSON.stringify(model));
+            texts.set(base, text);
+          }
+          return text;
+        };
+      });
+      pending.set(key, batch);
+    }
+    return (await batch)(since);
+  };
+}

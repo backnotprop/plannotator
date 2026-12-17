@@ -34,7 +34,9 @@ export function useFloatingFoot(on: boolean, onRoom?: () => void): RefObject<HTM
     let was = { room: room(), view: body?.clientHeight ?? 0 };
     const measure = () => {
       const end = body?.lastElementChild instanceof HTMLElement ? body.lastElementChild.offsetTop + body.lastElementChild.offsetHeight : 0;
-      const short = body ? end + was.room - body.scrollTop - was.view : 0;
+      // Opening a one-line chat can shrink the foot. The browser may have already
+      // clamped scrollTop at the new end. Don't count that clamp as scrolling up.
+      const short = body ? Math.min(end + was.room - body.scrollTop - was.view, body.scrollHeight - body.clientHeight - body.scrollTop) : 0;
       // Up to the box's bottom edge: what is under it (an error line, the foot's own padding, the phone's home bar)
       // shows no message round it. With no box, up to the lowest part.
       // A foot scrolled inside itself (the keyboard up on a short screen) ends at its own edge, not its parts'.

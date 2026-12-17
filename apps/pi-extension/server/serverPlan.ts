@@ -69,10 +69,9 @@ import {
 } from "./integrations.ts";
 import { buildAdvertisedUrl, isRemoteSession, listenOnPort } from "./network.ts";
 
-import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, permissionModeToSave, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory, resolveSharingEnabled } from "../generated/config.ts";
+import { agentSwitchConfigToSave, agentToolSaveFailed, cookieHostConfigWrite, loadConfig, saveConfig, saveFirstRunSeen, permissionModeToSave, detectGitUser, getServerConfig, parseDisplayOptionsConfig, resolveAIEnabled, resolveFeedbackHistory, resolveSharingEnabled, resolveShareBaseUrl, resolvePasteApiUrl } from "../generated/config.ts";
 import { currentPiHost } from "../pi-host.ts";
 import { appendFeedbackRecord, type FeedbackDecision } from "../generated/feedback-archive.ts";
-import { isFaviconStyle, type FaviconStyle } from "../generated/favicon.ts";
 import { readImprovementHook, getImprovementHookExpectedPath } from "../generated/improvement-hooks.ts";
 import { composeImproveContext } from "../generated/pfm-reminder.ts";
 import { detectProjectName, getRepoInfo } from "./project.ts";
@@ -188,12 +187,9 @@ export async function startPlanReviewServer(options: {
 	// The archive browser is not plan review: it sends nothing, as in the CLI.
 	if (options.mode !== "archive") schedulePiDailyPing("plan");
 	const gitUser = detectGitUser();
-	const sharingEnabled =
-		options.sharingEnabled ?? resolveSharingEnabled(loadConfig());
-	const shareBaseUrl =
-		(options.shareBaseUrl ?? process.env.PLANNOTATOR_SHARE_URL) || undefined;
-	const pasteApiUrl =
-		(options.pasteApiUrl ?? process.env.PLANNOTATOR_PASTE_URL) || undefined;
+	const sharingEnabled = resolveSharingEnabled(loadConfig(), process.env, options.sharingEnabled);
+	const shareBaseUrl = resolveShareBaseUrl(options.shareBaseUrl);
+	const pasteApiUrl = resolvePasteApiUrl(options.pasteApiUrl);
 
 	// --- Archive mode setup ---
 	let archivePlans: ArchivedPlan[] = [];
@@ -286,10 +282,16 @@ export async function startPlanReviewServer(options: {
 	let resolveDecision!: (result: PlanReviewDecision) => void;
 	const decisionListeners = new Set<(result: PlanReviewDecision) => void | Promise<void>>();
 	let decisionSettled = false;
-	// Set the moment a decision passes the revision check, before its awaits
-	// (note integrations): updatePlan then refuses, so the plan a decision
-	// names cannot be swapped while that decision is still being recorded.
-	let decisionClaimed = false;
+	// What settled it, told to a later decision from another tab (`duplicate`), as the Bun server does.
+	let settledAs: "approved" | "denied" | undefined;
+	// Hold the revision while a decision awaits note integrations. Count claims
+	// so one failed save cannot release another request still in progress.
+	let decisionClaims = 0;
+	const planSaveFailed = (res: Parameters<typeof json>[0], error: unknown): void => {
+		decisionClaims -= 1;
+		console.error("[plannotator] Failed to save plan:", error);
+		json(res, { error: "Could not save the plan. Check the plan save directory and retry." }, 500);
+	};
 	// Stale-tab guard (packages/core/server-session.ts): advertised on
 	// /api/plan, echoed by every decision; a different nonce (a tab left open
 	// on a port a new server now owns) is refused with 409 session_mismatch.
@@ -307,6 +309,7 @@ export async function startPlanReviewServer(options: {
 	const publishDecision = (result: PlanReviewDecision): boolean => {
 		if (decisionSettled) return false;
 		decisionSettled = true;
+		settledAs = result.approved ? "approved" : "denied";
 		resolveDecision(result);
 		for (const listener of decisionListeners) {
 			// Each listener runs on a microtask, so a SYNCHRONOUS throw becomes a
@@ -348,7 +351,7 @@ export async function startPlanReviewServer(options: {
 			kind: "plan",
 			documents: [],
 			unsentAnnotations: countPlanUnsent(),
-			decided: decisionSettled || decisionClaimed,
+			decided: decisionSettled || decisionClaims > 0,
 		}),
 	};
 
@@ -504,7 +507,7 @@ export async function startPlanReviewServer(options: {
 				return;
 			}
 			try {
-				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; favicon?: FaviconStyle; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; quickLabels?: unknown[] | null; pfmReminder?: boolean };
+				const body = (await parseBody(req)) as { agentSwitch?: unknown; displayName?: string; diffOptions?: Record<string, unknown>; displayOptions?: unknown; theme?: Record<string, unknown>; autoUpdate?: unknown; updateCheck?: unknown; agentTool?: unknown; conventionalComments?: boolean; conventionalLabels?: unknown[] | null; quickLabels?: unknown[] | null; pfmReminder?: boolean };
 				const toSave: Record<string, unknown> = {};
 				// OpenCode's agent switch (#1390): a known shape or nothing is saved.
 				const agentSwitch = agentSwitchConfigToSave(body);
@@ -519,7 +522,6 @@ export async function startPlanReviewServer(options: {
 					toSave.displayOptions = displayOptions;
 				}
 				if (body.theme !== undefined) toSave.theme = body.theme;
-				if (isFaviconStyle(body.favicon)) toSave.favicon = body.favicon;
 				if (typeof body.autoUpdate === "boolean") toSave.autoUpdate = body.autoUpdate;
 				if (typeof body.updateCheck === "boolean") toSave.updateCheck = body.updateCheck;
 				// The agent tool switch: boolean only; it applies to the next session.
@@ -688,7 +690,7 @@ export async function startPlanReviewServer(options: {
 				return;
 			}
 			if (decisionSettled) {
-				json(res, { ok: true, duplicate: true });
+				json(res, { ok: true, duplicate: true, ...(settledAs ? { decision: settledAs } : {}) });
 				return;
 			}
 			if (closedByHost) {
@@ -705,7 +707,7 @@ export async function startPlanReviewServer(options: {
 				refuseStaleRevision(res);
 				return;
 			}
-			decisionClaimed = true;
+			decisionClaims += 1;
 			try {
 				draftGeneration = readDraftGenerationFromBody(body);
 				if (body.feedback) feedback = body.feedback as string;
@@ -763,15 +765,19 @@ export async function startPlanReviewServer(options: {
 			// Save annotations and final snapshot
 			let savedPath: string | undefined;
 			if (planSaveEnabled) {
-				const annotations = feedback || "";
-				if (annotations) saveAnnotations(slug, annotations, planSaveCustomPath);
-				savedPath = saveFinalSnapshot(
-					slug,
-					"approved",
-					currentPlan,
-					annotations,
-					planSaveCustomPath,
-				);
+				try {
+					const annotations = feedback || "";
+					if (annotations) saveAnnotations(slug, annotations, planSaveCustomPath);
+					savedPath = saveFinalSnapshot(
+						slug,
+						"approved",
+						currentPlan,
+						annotations,
+						planSaveCustomPath,
+					);
+				} catch (error) {
+					return planSaveFailed(res, error);
+				}
 			}
 			// Archive before the draft delete (#678 ordering, generalized).
 			archivePlanDecision(
@@ -802,7 +808,7 @@ export async function startPlanReviewServer(options: {
 				return;
 			}
 			if (decisionSettled) {
-				json(res, { ok: true, duplicate: true });
+				json(res, { ok: true, duplicate: true, ...(settledAs ? { decision: settledAs } : {}) });
 				return;
 			}
 			if (closedByHost) {
@@ -818,7 +824,7 @@ export async function startPlanReviewServer(options: {
 				refuseStaleRevision(res);
 				return;
 			}
-			decisionClaimed = true;
+			decisionClaims += 1;
 			try {
 				draftGeneration = readDraftGenerationFromBody(body);
 				feedback = (body.feedback as string) || feedback;
@@ -833,14 +839,18 @@ export async function startPlanReviewServer(options: {
 			}
 			let savedPath: string | undefined;
 			if (planSaveEnabled) {
-				saveAnnotations(slug, feedback, planSaveCustomPath);
-				savedPath = saveFinalSnapshot(
-					slug,
-					"denied",
-					currentPlan,
-					feedback,
-					planSaveCustomPath,
-				);
+				try {
+					saveAnnotations(slug, feedback, planSaveCustomPath);
+					savedPath = saveFinalSnapshot(
+						slug,
+						"denied",
+						currentPlan,
+						feedback,
+						planSaveCustomPath,
+					);
+				} catch (error) {
+					return planSaveFailed(res, error);
+				}
 			}
 			archivePlanDecision("denied", feedback);
 			deleteDraft(draftKey, draftGeneration);
@@ -848,6 +858,11 @@ export async function startPlanReviewServer(options: {
 			if (reusePort && boundPort) rememberDeniedPlanPort(project, historySlug, boundPort);
 			publishDecision({ approved: false, feedback, savedPath, ...(answersOnly ? { answersOnly: true } : {}) });
 			json(res, { ok: true, savedPath });
+		} else if (url.pathname === "/api/host-dialog" && req.method === "POST") {
+			// "Decide in Claude Code instead" (the Bun plan server's
+			// `hostDialogApproval`): Pi never hosts Claude Code, so it never
+			// advertises the row and answers this as the Bun server does then.
+			handleApiNotFound(res, url.pathname);
 		} else if (url.pathname.startsWith("/api/")) {
 			handleApiNotFound(res, url.pathname);
 		} else {
@@ -873,11 +888,11 @@ export async function startPlanReviewServer(options: {
 		waitForDecision: () => decisionPromise,
 		hostControl,
 		closeKeepingDraft: () => {
-			if (decisionSettled || decisionClaimed) return { closed: false, reason: "decided" };
+			if (decisionSettled || decisionClaims > 0) return { closed: false, reason: "decided" };
 			if (options.mode === "archive") return { closed: false, reason: "not-closable" };
 			closedByHost = true;
 			// updatePlan refuses from here on, as after a decision.
-			decisionClaimed = true;
+			decisionClaims += 1;
 			const unsentAnnotations = countPlanUnsent();
 			externalAnnotations?.broadcast(hostSessionClosedEvent(unsentAnnotations, "session"));
 			return { closed: true, unsentAnnotations };
@@ -889,7 +904,7 @@ export async function startPlanReviewServer(options: {
 			};
 		},
 		updatePlan: (plan) => {
-			if (options.mode === "archive" || decisionSettled || decisionClaimed) return null;
+			if (options.mode === "archive" || decisionSettled || decisionClaims > 0) return null;
 			if (samePlanText(plan, currentPlan)) {
 				return { revision: planRevision, version: versionInfo?.version ?? 0, unchanged: true };
 			}
@@ -897,9 +912,12 @@ export async function startPlanReviewServer(options: {
 			// the revised heading, a new history version, and the previous
 			// version of that slug as the diff base. A revision that keeps its
 			// heading stays on this session's history chain.
-			slug = generateSlug(plan);
-			historySlug = resolveHistorySlug(project, slug, { current: historySlug });
-			historyResult = saveToHistory(project, historySlug, plan);
+			// Keep the current plan's names if writing the new version fails.
+			const nextSlug = generateSlug(plan);
+			const nextHistorySlug = resolveHistorySlug(project, nextSlug, { current: historySlug });
+			historyResult = saveToHistory(project, nextHistorySlug, plan);
+			slug = nextSlug;
+			historySlug = nextHistorySlug;
 			previousPlan = historyResult.version > 1 ? getPlanVersion(project, historySlug, historyResult.version - 1) : null;
 			versionInfo = {
 				version: historyResult.version,

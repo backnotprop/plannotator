@@ -163,7 +163,8 @@ describe.skipIf(!hasDom)('right-to-left text in rendered markdown', () => {
     const normalized = drawn
       .replace(/ dir="(auto|ltr)"/g, '')
       .replace(/ class="([^"]*)"/g, (_, cls: string) => ` class="${cls.split(' ').filter((c) => !added.has(c)).map((c) => asMain[c] ?? c).join(' ')}"`)
-      .replace(/margin-inline-start:/g, 'margin-left:');
+      .replace(/margin-inline-start:/g, 'margin-left:')
+      .replace(/ data-table-line-offset="\d+"/g, ''); // Where a row stands in the source, for feedback; not drawn.
     // The fixture holds main's markup, so a rewrite stores the normalized form.
     if (WRITE) {
       writeFileSync(ENGLISH_FIXTURE, normalized);

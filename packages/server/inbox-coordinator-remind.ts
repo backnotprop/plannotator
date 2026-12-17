@@ -33,6 +33,8 @@ export const COORDINATOR_WAIT_LONGEST_MS = 2 * 60 * 60_000;
 export interface CoordinatorRemindAsk {
   verb: CoordinatorRemindVerb;
   thread?: string;
+  /** With `on`: one reminder, once all of them have come to it. */
+  threads?: string[];
   in?: string;
   at?: string;
   on?: string;
@@ -59,11 +61,11 @@ function eventsOf(on: string): CoordinatorEvent[] {
 }
 
 const whenOf = (r: InboxCoordinatorReminder, now: number) =>
-  r.kind === "at" ? `${coordinatorLocalTime(r.at ?? "")} (in ${ageWords(Date.parse(r.at ?? "") - now)})` : r.kind === "quiet" ? `${r.thread_id} quiet ${coordinatorDurationWords(r.quiet_ms ?? 0)}` : `${r.thread_id} ${r.on}`;
+  r.kind === "at" ? `${coordinatorLocalTime(r.at ?? "")} (in ${ageWords(Date.parse(r.at ?? "") - now)})` : r.kind === "quiet" ? `${r.thread_id} quiet ${coordinatorDurationWords(r.quiet_ms ?? 0)}` : r.threads ? `all of ${r.threads.length} threads ${r.on} (${r.threads.join(", ")})` : `${r.thread_id} ${r.on}`;
 
-export function createCoordinatorRemind(deps: { coordinators: InboxCoordinatorStore; watch: () => CoordinatorWatch | null; now: () => number }) {
+export function createCoordinatorRemind(deps: { coordinators: InboxCoordinatorStore; watch: () => CoordinatorWatch | null; now: () => number; /** It only follows the thread. */ follows?: (c: InboxCoordinator, threadId: string) => boolean }) {
   const ownThread = (c: InboxCoordinator, threadId: string) => {
-    if (!c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
+    if (!deps.follows?.(c, threadId) && !c.managed.some((m) => m.thread_id === threadId && isLiveEntry(m))) throw new InboxError("thread_not_managed", `${threadId} is not on your list of threads. Your threads: plannotator inbox coordinator list.`);
   };
   const duration = (field: string, text: string, least: number) => {
     const ms = coordinatorDuration(text);
@@ -89,7 +91,13 @@ export function createCoordinatorRemind(deps: { coordinators: InboxCoordinatorSt
       const ways = [ask.in, ask.at, ask.on, ask.quiet].filter((x) => x !== undefined).length;
       if (ways !== 1) throw bad("when", "one of --in <dur>, --at <time>, --thread <t> --on <event>, --thread <t> --quiet <dur>.");
       let input: Omit<InboxCoordinatorReminder, "id" | "created_at">;
-      if (ask.in !== undefined || ask.at !== undefined) {
+      if (ask.threads?.length) {
+        if (ask.on === undefined) throw bad("threads", "several threads go with --on <event>.");
+        for (const id of ask.threads) ownThread(c, id);
+        const events = eventsOf(ask.on);
+        if (events.length !== 1) throw bad("on", "one event for a reminder.");
+        input = { kind: "event", thread_id: ask.threads[0]!, threads: ask.threads, on: events[0]!, note: ask.note ?? null };
+      } else if (ask.in !== undefined || ask.at !== undefined) {
         if (ask.thread) throw bad("thread", "--in and --at take no thread.");
         // A date alone is local midnight, as a date and time without a zone is local (Date.parse would read it as UTC).
         const at = ask.in !== undefined ? now + duration("in", ask.in, COORDINATOR_REMIND_SOONEST_MS) : Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(ask.at!.trim()) ? `${ask.at!.trim()}T00:00` : ask.at!);

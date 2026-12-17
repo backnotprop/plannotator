@@ -10,7 +10,8 @@
  * files are spread by their measured time instead (tests/e2e/shard-times.json,
  * seconds per spec from a CI run): longest first, each into the shard with the
  * least time so far. A spec with no time yet counts as the median, so a new
- * spec always runs somewhere. Shard 1 also runs the update specs on the
+ * spec always runs somewhere, and shard 1's log names it in a notice (a
+ * missing time is never a failure). Shard 1 also runs the update specs on the
  * release-numbered binary, so it starts with that time already counted.
  *
  * On a PR the plan job may leave out specs that passed in an earlier run of
@@ -60,11 +61,21 @@ export function specTimes(): Record<string, number> {
   return JSON.parse(readFileSync(join(repoRoot, 'tests/e2e/shard-times.json'), 'utf8')) as Record<string, number>;
 }
 
+/**
+ * The specs with no measured time (each counted as the median). Not a failure: shard 1 names them in a notice, so a
+ * spec merged without a time never turns main red; an entry for a spec that is gone is never read.
+ */
+export function untimedSpecs(files = specFiles(), times = specTimes()): string[] {
+  return files.filter((file) => times[file.split('/').pop()!] === undefined);
+}
+
 /** The spec files of each shard (index 0 is shard 1). */
 export function shards(files = specFiles(), times = specTimes(), n = E2E_SHARDS): string[][] {
-  const known = Object.values(times).sort((a, b) => a - b);
+  const timeOf = (file: string): number | undefined => times[file.split('/').pop()!];
+  // The median of these files' own times: an entry for a spec that is gone is never read.
+  const known = files.map(timeOf).filter((t): t is number => t !== undefined).sort((a, b) => a - b);
   const median = known.length ? known[Math.floor(known.length / 2)] : 1;
-  const weight = (file: string) => times[file.split('/').pop()!] ?? median;
+  const weight = (file: string) => timeOf(file) ?? median;
   const ordered = [...files].sort((a, b) => weight(b) - weight(a) || a.localeCompare(b));
   const load = Array.from({ length: n }, (_, i) => (i === 0 ? SHARD_1_EXTRA_S : 0));
   const out: string[][] = Array.from({ length: n }, () => []);
@@ -87,11 +98,24 @@ export function fileFilter(file: string): string {
   return `${file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`;
 }
 
-/** Runs Playwright on these spec files, with the JSON report the workflow reads. Returns its exit code. Also the PR slice's runner (scripts/e2e-slice.ts). */
-export function runSpecs(files: string[], passWithNoTests: boolean, reportPath?: string): number {
-  const report = resolve(reportPath ?? process.env.E2E_REPORT ?? join(repoRoot, '.local/e2e-report/report.json'));
+/**
+ * How many times the full run's shards and Browser smoke run a failed test again (the owner, 2026-12-15: "Yes, retry
+ * once"). Only they pass it: playwright.config.ts keeps 0, so a local run, the PR slice (which retries a failed spec
+ * file itself) and the hunt's probes (scripts/ci-e2e-main.ts) see the raw result. A test that passes on its retry is
+ * listed as flaky (scripts/e2e-flaky.ts). A serial spec is retried from its first test, in a fresh worker.
+ */
+export const CI_RETRIES = 1;
+
+/** Playwright's arguments for these spec files, with the JSON report the workflow reads. */
+export function playwrightArgs(files: string[], passWithNoTests: boolean, retries: number): string[] {
   const noTests = passWithNoTests ? ['--pass-with-no-tests'] : [];
-  const child = Bun.spawnSync(['bunx', 'playwright', 'test', '-c', E2E_CONFIG, '--reporter=list,json', ...noTests, ...files.map(fileFilter)], {
+  return ['bunx', 'playwright', 'test', '-c', E2E_CONFIG, '--reporter=list,json', `--retries=${retries}`, ...noTests, ...files.map(fileFilter)];
+}
+
+/** Runs Playwright on these spec files, with the JSON report the workflow reads. Returns its exit code. Also the PR slice's runner (scripts/e2e-slice.ts). */
+export function runSpecs(files: string[], passWithNoTests: boolean, reportPath?: string, retries = 0): number {
+  const report = resolve(reportPath ?? process.env.E2E_REPORT ?? join(repoRoot, '.local/e2e-report/report.json'));
+  const child = Bun.spawnSync(playwrightArgs(files, passWithNoTests, retries), {
     cwd: repoRoot,
     env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: report },
     stdio: ['inherit', 'inherit', 'inherit'],
@@ -101,7 +125,7 @@ export function runSpecs(files: string[], passWithNoTests: boolean, reportPath?:
 
 if (import.meta.main && process.argv[2] === 'smoke') {
   console.log(`e2e smoke: ${SMOKE_SPECS.length} specs\n  ${SMOKE_SPECS.join('\n  ')}`);
-  process.exit(runSpecs(SMOKE_SPECS, false));
+  process.exit(runSpecs(SMOKE_SPECS, false, undefined, CI_RETRIES));
 } else if (import.meta.main) {
   const planFile = process.env.E2E_PLAN;
   // A missing plan would mean the 16-shard split on a smaller matrix, which drops specs: fail instead.
@@ -118,8 +142,13 @@ if (import.meta.main && process.argv[2] === 'smoke') {
   }
   const { files } = shardOf(k, plan);
   console.log(`e2e shard ${k}/${count}: ${files.length} specs\n  ${files.join('\n  ')}`);
+  const untimed = k === 1 ? untimedSpecs() : [];
+  if (untimed.length) {
+    const names = untimed.map((f) => f.split('/').pop()).join(', ');
+    console.log(`::notice title=Specs with no measured time::${names}: each counted as the median; add its seconds to tests/e2e/shard-times.json`);
+  }
   // No file filter would run every spec: a shard the plan left empty runs nothing.
   if (files.length === 0) process.exit(0);
   // A planned shard may hold only specs whose every test is quarantined in CI.
-  process.exit(runSpecs(files, Boolean(plan?.specs)));
+  process.exit(runSpecs(files, Boolean(plan?.specs), undefined, CI_RETRIES));
 }

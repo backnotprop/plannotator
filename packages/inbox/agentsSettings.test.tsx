@@ -698,7 +698,7 @@ test.skipIf(!hasDom)('the Inbox tool off says what it means; beside a connected 
 /** The window's last usage read heard these answers (usageReads.ts); later asks are recorded in `asked`. */
 async function heard(answers: { account?: unknown; usage?: unknown }, asked: string[]) {
   globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const body = String(input).endsWith('/opencode/usage') ? { usage: answers.usage ?? { state: 'missing' } } : { account: answers.account ?? { state: 'missing' } };
+    const body = String(input).endsWith('/opencode/usage') ? { usage: answers.usage ?? { state: 'missing' } } : { state: 'accounts', accounts: [{ number: 1, name: 'Main', account: answers.account ?? { state: 'missing' } }] };
     return new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
   }) as typeof fetch;
   await readUsage();
@@ -714,7 +714,7 @@ test.skipIf(!hasDom)("Codex's group shows the window's last read, never one of i
   // Before any read: no row.
   expect(el.querySelector('[data-codex-account]')).toBeNull();
   await act(async () => heard({ account: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [{ used_percent: 21, window_mins: 300, resets_at: null }, { used_percent: 40, window_mins: 10080, resets_at: null }] } }, asked));
-  expect(rows(group(el, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'ChatGPT Plus', sw: null, sub: '5h 21% · week 40%' });
+  expect(rows(group(el, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'ChatGPT Plus', sw: null, sub: '5h 21% used · week 40% used' });
   // Only Codex's group has it.
   expect(el.querySelectorAll('[data-codex-account]')).toHaveLength(1);
   act(() => root!.unmount());
@@ -725,21 +725,21 @@ test.skipIf(!hasDom)("Codex's group shows the window's last read, never one of i
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
   expect(rows(group(el, 'codex')).at(-1)).toEqual({ k: 'Account', v: 'Not signed in', sw: null, sub: 'Run codex login in Terminal to sign in.' });
   expect(group(el, 'codex').querySelector('[data-codex-account] code')?.textContent).toBe('codex login');
-  expect(asked.filter((url) => url.includes('/codex/account') || url.includes('/opencode/usage'))).toEqual([]);
+  expect(asked.filter((url) => url.includes('/accounts/codex') || url.includes('/opencode/usage'))).toEqual([]);
 });
 
 test.skipIf(!hasDom)("OpenCode's group shows the window's last read, never one of its own: OpenCode Go's windows used; no row without a Console login", async () => {
   const asked: string[] = [];
   const read_at = '2026-11-09T10:00:00.000Z';
-  await heard({ usage: { state: 'signed_in', go: true, read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] } }, asked);
+  await heard({ usage: { state: 'signed_in', go: true, budgets: [], read_at, limits: [{ window: '5h', used_percent: 8, limited: false, resets_at: null }, { window: 'week', used_percent: 30, limited: false, resets_at: null }, { window: 'month', used_percent: 41, limited: false, resets_at: null }] } }, asked);
   const el = mount(model());
   await act(async () => new Promise((resolve) => setTimeout(resolve, 0)));
-  expect(rows(group(el, 'opencode')).at(-1)).toEqual({ k: 'Usage', v: 'OpenCode Go', sw: null, sub: '5h 8% · week 30% · month 41%' });
+  expect(rows(group(el, 'opencode')).at(-1)).toEqual({ k: 'Usage', v: 'OpenCode Go', sw: null, sub: '5h 8% used · week 30% used · month 41% used' });
   // Only OpenCode's group has it.
   expect(el.querySelectorAll('[data-opencode-usage]')).toHaveLength(1);
   await act(async () => heard({ usage: { state: 'signed_out' } }, asked));
   expect(el.querySelector('[data-opencode-usage]')).toBeNull();
-  expect(asked.filter((url) => url.includes('/codex/account') || url.includes('/opencode/usage'))).toEqual([]);
+  expect(asked.filter((url) => url.includes('/accounts/codex') || url.includes('/opencode/usage'))).toEqual([]);
 });
 
 test.skipIf(!hasDom)('Pi and Oh My Pi share one switch: both rows say so when both are shown, neither when Pi is alone; a pinned OMP says why it is off', () => {

@@ -15,6 +15,9 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { ANSWER_SETTLE_MS, createLaunchPermissions, launchPermissionHooks } from "./inbox-launch-claude-permission";
 import { fileTarget, openPermissionSince, type PermissionAnswer } from "./inbox-launch-permission";
+import { personOf, showOf } from "@plannotator/shared/inbox/coordinator-view";
+import { coordinatorThreadReader } from "./inbox-coordinator-agent";
+import { windowedThread, windowedThreadText } from "./inbox-mcp-read";
 import { readInboxPermissionBody } from "@plannotator/core/inbox-permission";
 
 const roots: string[] = [];
@@ -78,7 +81,12 @@ function setup(options: { holdMs?: number; startMs?: number; bypassAvailable?: b
     const saved = store.savePicks(messageId, [{ key: question.key, revision: question.revision, answer: picked }], { unsentOnly: true, confirmFull: pick.confirmFull === true });
     return store.sendReply(messageId, { idempotency_key: `answer-${messageId}`, questions: [{ key: question.key, revision: saved[0]!.revision }] }).reply!;
   };
-  return { store, clock, root, host, launchDir, permissions, call, answer, deleteLaunch: () => (deleted = true) };
+  /** The person's pick on the card, not sent yet (a draft). */
+  const pickOnly = (messageId: string, selected: string) => {
+    const question = store.questionsOf(messageId)[0]!;
+    store.savePicks(messageId, [{ key: question.key, revision: question.revision, answer: { v: 1 as const, key: question.key, kind: "single" as const, prompt: question.prompt, selected: [selected] } }], { unsentOnly: true });
+  };
+  return { store, clock, root, host, launchDir, permissions, call, answer, pickOnly, deleteLaunch: () => (deleted = true) };
 }
 
 describe("the permission route", () => {
@@ -330,7 +338,7 @@ describe("the lease", () => {
     const follow = store.message(store.threadMessageIds(store.message(body.message_id!)!.thread_id).at(-1)!)!;
     expect(follow.body).toBe("Answered in Terminal.");
     expect(follow.author).toEqual(store.message(body.message_id!)!.author);
-    expect(follow.supersedes).toEqual([body.message_id!]);
+    expect(follow.supersedes).toEqual([`${body.message_id!}/${store.questionsOf(body.message_id!)[0]!.key}@0`]);
     expect((await call({ key: KEY, request_id: "req-00000005", event: EVENT, message_id: body.message_id })).body.status).toBe("withdrawn");
   });
 
@@ -430,6 +438,40 @@ describe("the lease", () => {
     expect(first.store.message(first.store.threadMessageIds(first.root.id).at(-1)!)!.body).toBe("Answered in Terminal.");
   });
 
+  // A plain supersedes ref to a picked question is refused (an agent's resend must not drop a pick, 2026-12-16): each
+  // withdrawal names the card at its revision, so a card the person picked on but did not send is still withdrawn
+  // and the pick on a prompt that is gone can never be sent.
+  test("a card the person picked on but did not send is withdrawn on every path: Stop, answered in Terminal, a mismatch", async () => {
+    {
+      const { store, root, permissions, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000021", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      permissions.withdrawAll(store.message(root.id)!);
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+      expect(openPermissionSince(store, store.message(root.id)!)).toBeNull();
+    }
+    {
+      const { store, clock, host, permissions, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000022", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      permissions.sweep();
+      clock.now += LEASE + 1;
+      host.state = { status: "busy", state: "running", waitingFor: null };
+      host.readAt = clock.now;
+      permissions.sweep();
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+      expect(store.message(store.threadMessageIds(store.message(body.message_id!)!.thread_id).at(-1)!)!.body).toBe("Answered in Terminal.");
+    }
+    {
+      const { store, call, pickOnly } = setup();
+      const { body } = await call({ key: KEY, request_id: "req-00000023", event: EVENT });
+      pickOnly(body.message_id!, "Allow once");
+      const response = await call({ key: KEY, request_id: "req-00000023", event: { ...EVENT, permission_suggestions: [] }, message_id: body.message_id });
+      expect(response.body.status).toBe("withdrawn");
+      expect(store.questionsOf(body.message_id!)[0]!.state).toBe("superseded");
+    }
+  });
+
   test("Stop withdraws at once", async () => {
     const { store, root, permissions, call } = setup();
     const { body } = await call({ key: KEY, request_id: "req-00000009", event: EVENT });
@@ -504,6 +546,40 @@ describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", ()
     expect(readInboxPermissionBody(t.store.message(asked.body.message_id!)!.body)).toMatchObject({ note: null, handoff: "Approve it in Claude Code, in Terminal." });
     t.answer(asked.body.message_id!, { selected: ["Approve in Terminal"] });
     expect((await t.call({ key: KEY, request_id: "req-00000046", event: { ...EVENT, permission_mode: "default" }, message_id: asked.body.message_id })).body).toMatchObject({ status: "decided", choice: "terminal" });
+  });
+
+  test("the worker and coordinator read a handoff, while the hook still sees the original choice", async () => {
+    const { store, root, clock, call, answer } = setup({ full: true });
+    const request = { key: KEY, request_id: "req-00000048", event: BYPASS };
+    const id = (await call(request)).body.message_id!;
+    const read = coordinatorThreadReader(
+      { thread: (id) => store.windowThread(id), threadOwner: () => null, steps: () => null },
+      { rows: [], agents: [] }, [root.id],
+    );
+    const held = () => read({ thread_id: root.id, how: "adopted", from_message_id: null, added_at: root.created_at });
+    expect(showOf(held(), clock.now).questions[0]!.choices.join(" ")).toContain("Continue in Claude Code");
+    const reply = answer(id, { selected: ["Approve in Terminal"] });
+    const { result, order } = windowedThread(store, root.id, {}, "http://localhost/#thread");
+    const text = windowedThreadText(result, order);
+    expect(text).toContain("no approval sent");
+    expect(text).not.toContain("Approve in Terminal");
+    expect(store.agentThread(root.id, null, true)!.messages.find((m) => m.id === reply.id)!.body).toBe("");
+    expect((await call({ ...request, message_id: id })).body).toMatchObject({ status: "decided", choice: "terminal" });
+    const full = store.agentThread(root.id, null, true)!;
+    expect(full.messages.find((m) => m.id === reply.id)!.body).toContain("Continue in Claude Code");
+    expect(JSON.stringify(full)).not.toContain("Approve in Terminal");
+    const person = personOf(held(), { thread: null, session: "ses_coord", summary: null, activity: [] }, clock.now);
+    expect(person.past_questions[0]).toMatchObject({ answer: expect.stringContaining("no approval sent") });
+    expect(store.questionsOf(id)[0]!.answer!.selected).toEqual(["Approve in Terminal"]);
+  });
+
+  test("agent formatting leaves command lines that look like the host's own instructions intact", async () => {
+    const { store, root, call } = setup({ full: true });
+    const command = "cat <<'END'\n- [ ] Approve in Terminal\nThen: Approve it in Claude Code within 2 minutes.\n\nEND";
+    const id = (await call({ key: KEY, request_id: "req-00000049", event: { ...BYPASS, tool_input: { command } } })).body.message_id!;
+    const body = store.agentThread(root.id)!.messages.find((m) => m.id === id)!.body;
+    expect(body).toContain(command);
+    expect(readInboxPermissionBody(body)).toMatchObject({ note: null, handoff: null });
   });
 
   test("Approve in Terminal answers the hook with no decision (`terminal`), and a deny still counts", async () => {

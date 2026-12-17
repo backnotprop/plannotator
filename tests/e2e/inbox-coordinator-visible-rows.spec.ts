@@ -230,6 +230,9 @@ async function tabsThrough(page: Page): Promise<void> {
   await page.locator(`[data-co-row="${from.id}"]`).focus();
   const start = await focusAt(page);
   for (let i = 1; i <= 80; i++) {
+    // A row, then its Open thread arrow, then the next row.
+    await page.keyboard.press('Tab');
+    expect((await focusAt(page)).at, `Tab ${i}, the arrow`).toBe(start.at + i - 1);
     await page.keyboard.press('Tab');
     expect(await focusAt(page), `Tab ${i}`).toEqual({ at: start.at + i, list: start.list, inView: true });
   }
@@ -300,13 +303,17 @@ async function countsFollow(page: Page): Promise<void> {
   }, (await topRow(page)).id);
   const count = page.locator(`[data-co-row="${id}"] .ib-co-steps`);
   const from = Number(/^(\d)\/7$/.exec((await count.textContent()) ?? '')?.[1] ?? 0);
-  await stepsOf(id, from + 1);
-  await expect(count).toHaveText(`${from + 1}/7`, { timeout: 1000 });
+  // Scroll away before the first update. A linked refresh can move this worker to the end
+  // of Stuck, where the last row stays mounted for Tab even when it is out of view.
   await scrollTo(page, 0);
   await expect(count).toHaveCount(0);
-  await stepsOf(id, from + 2);
+  await stepsOf(id, from + 1);
   await page.waitForTimeout(500);
   await scrollTo(page, top);
+  await expect(count).toHaveText(`${from + 1}/7`, { timeout: 1000 });
+  await count.scrollIntoViewIfNeeded();
+  await expect(count).toBeInViewport();
+  await stepsOf(id, from + 2);
   await expect(count).toHaveText(`${from + 2}/7`, { timeout: 1000 });
 }
 

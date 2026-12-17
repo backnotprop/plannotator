@@ -1,27 +1,22 @@
-/**
- * A coordinator's Tot picker (docs/agent-guides/inbox-coordinator.md, "Its Tot"; the owner, 2026-12-14: "Add a Tot
- * picker to the coordinator, so you choose which crew member it is"). The twelve crew members on a plate over
- * the face it opened on (Base UI's Popover, portaled, so nothing under it moves), each moving as the chat's own Tot does
- * (the agent marks' moving layer, still under reduced motion), the one shown marked with a dot (none while a face picked
- * for its agent shows instead). Choosing the automatic one keeps it too. A choice is drawn at
- * once on every face of the coordinator and saved on its record (`POST …/coordinators/:id/tot`), so every window, phone
- * and linked computer shows it; refused, the one before comes back. A labelled radio group: arrows move (four to a row),
- * Home and End go to the ends, Enter or Space chooses; Escape, a press outside or a choice closes it. No shortcut.
- */
+/** One radio group across two grids. Picking even the automatic Tot keeps it through agent switches. */
 import { Popover } from '@base-ui/react/popover';
-import { useRef, type KeyboardEvent } from 'react';
-import { COORDINATOR_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
+import { useRef, useState, type KeyboardEvent } from 'react';
+import { AGENT_TOTS, ORIGINAL_TOTS, COORDINATOR_TOTS, type CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 import type { InboxCoordinator } from '../../shared/inbox/coordinator-types';
 import { coordinatorWrites } from './coordinatorStore';
-import { MovingTot } from './CoordinatorPresence';
 import { closeTotPicker } from './totPick';
-import { TOT_NAMES } from './totman';
+import { TotRig } from './TotRig';
+import { TOT_ART, TOT_NAMES } from './totman';
 
-const COLUMNS = 4;
+const groups = [
+  { label: 'Agents', tots: AGENT_TOTS },
+  { label: 'Originals', tots: ORIGINAL_TOTS },
+] as const;
 
 /** `shown`: the Tot its face draws now, null while the agent's own face shows. `touch`: a finger's sizes. `finger`: a finger opened it. */
 export function TotPicker({ coordinator, name, anchor, shown, touch, finger }: { coordinator: InboxCoordinator; name: string; anchor: HTMLElement; shown: CoordinatorTot | null; touch: boolean; finger: boolean }) {
   // Where Tab and the first focus land: the one shown, else the first.
+  const [active, setActive] = useState<CoordinatorTot | null>(null);
   const entry = shown ?? COORDINATOR_TOTS[0];
   const items = useRef<(HTMLButtonElement | null)[]>([]);
   const choose = (tot: CoordinatorTot) => {
@@ -33,7 +28,22 @@ export function TotPicker({ coordinator, name, anchor, shown, touch, finger }: {
     const at = items.current.findIndex((el) => el === document.activeElement);
     if (at < 0) return;
     const last = COORDINATOR_TOTS.length - 1;
-    const to = ({ ArrowRight: at + 1, ArrowLeft: at - 1, ArrowDown: at + COLUMNS, ArrowUp: at - COLUMNS, Home: 0, End: last } as Record<string, number>)[event.key];
+    // Each group starts a fresh row. Clamp to the last icon of a short row.
+    const vertical = (step: number) => {
+      const columns = Number(getComputedStyle(event.currentTarget).getPropertyValue('--tot-columns')) || 6;
+      const rows = groups.flatMap(({ tots }) => {
+        const result: CoordinatorTot[][] = [];
+        for (let i = 0; i < tots.length; i += columns) result.push(tots.slice(i, i + columns));
+        return result;
+      });
+      const current = COORDINATOR_TOTS[at]!;
+      const row = rows.findIndex((r) => r.includes(current));
+      const next = rows[row + step];
+      if (!next) return step > 0 ? last : 0;
+      return COORDINATOR_TOTS.indexOf(next[Math.min(rows[row]!.indexOf(current), next.length - 1)]!);
+    };
+    const to = event.key === 'ArrowDown' ? vertical(1) : event.key === 'ArrowUp' ? vertical(-1)
+      : ({ ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: last } as Record<string, number>)[event.key];
     if (to === undefined) return;
     event.preventDefault();
     items.current[Math.min(last, Math.max(0, to))]?.focus();
@@ -65,22 +75,36 @@ export function TotPicker({ coordinator, name, anchor, shown, touch, finger }: {
             onPointerDown={(e) => e.stopPropagation()}
             onKeyDown={(e) => e.stopPropagation()}
           >
-            <div role="radiogroup" aria-label={`Tot for ${name}`} className="ib-totpick-grid" onKeyDown={onKeyDown}>
-              {COORDINATOR_TOTS.map((tot, i) => (
-                <button
-                  key={tot}
-                  ref={(el) => void (items.current[i] = el)}
-                  type="button"
-                  role="radio"
-                  aria-checked={tot === shown}
-                  aria-label={TOT_NAMES[tot]}
-                  tabIndex={tot === entry ? 0 : -1}
-                  className="ib-totpick-one"
-                  data-tot={tot}
-                  onClick={() => choose(tot)}
-                >
-                  <MovingTot tot={tot} seed={`${coordinator.thread_id}:${tot}`} size={touch ? 36 : 30} />
-                </button>
+            <div role="radiogroup" aria-label={`Tot for ${name}`} onKeyDown={onKeyDown}>
+              {groups.map(({ label, tots }) => (
+                <div key={label} role="group" aria-label={label}>
+                  <div className="ib-totpick-label" aria-hidden="true">{label}</div>
+                  <div className="ib-totpick-grid">
+                    {tots.map((tot) => (
+                      <button
+                        key={tot}
+                        ref={(el) => void (items.current[COORDINATOR_TOTS.indexOf(tot)] = el)}
+                        type="button"
+                        role="radio"
+                        aria-checked={tot === shown}
+                        aria-label={TOT_NAMES[tot]}
+                        title={TOT_NAMES[tot]}
+                        tabIndex={tot === entry ? 0 : -1}
+                        className="ib-totpick-one"
+                        data-tot={tot}
+                        onPointerEnter={() => setActive(tot)}
+                        onPointerDown={() => setActive(tot)}
+                        onPointerCancel={() => setActive(null)}
+                        onPointerLeave={() => setActive(null)}
+                        onFocus={e => { if (e.currentTarget.matches(':focus-visible')) setActive(tot); }}
+                        onBlur={() => setActive(current => current === tot ? null : current)}
+                        onClick={() => choose(tot)}
+                      >
+                        {active === tot ? <TotRig tot={tot} preview /> : <img alt="" draggable={false} src={TOT_ART[tot]} />}
+                      </button>
+                    ))}
+                  </div>
+                </div>
               ))}
             </div>
           </Popover.Popup>

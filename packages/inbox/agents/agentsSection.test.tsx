@@ -282,6 +282,24 @@ test.skipIf(!hasDom)("Agents takes Machines' place above Projects: each machine 
   expect(surface()!.querySelector(`[data-machine="${MAC}"]`)!.getAttribute('aria-current')).toBe('page');
 });
 
+test.skipIf(!hasDom)('a shared opening gives way to the differing words on local and linked agent rows', () => {
+  const shared = 'Check keyboard access for ';
+  const local = agent('ses_local', { label: shared + 'settings' });
+  const linked = agent('ses_linked', { label: shared + 'reports' });
+  setInboxAgents([group([local, agent('ses_other', { label: 'Fix login redirect' })], SELF), group([linked], MAC)]);
+  const draw = () => mount(<Sidebar {...sidebarProps({ machines: three() })} />);
+  draw();
+  const name = (id: string) => surface()!.querySelector(`[data-sidebar-agent="${id}"] .ib-name`)!;
+  expect(name('ses_local').textContent).toBe(shared + 'settings');
+  expect(name('ses_linked').textContent).toBe(shared + 'reports');
+  expect(name('ses_other').querySelector('[data-name-detail]')).toBeNull();
+  expect(name('ses_local').querySelector('[data-name-detail]')?.textContent?.trim()).toBe('settings');
+  expect(name('ses_linked').querySelector('[data-name-detail]')?.textContent?.trim()).toBe('reports');
+  // A rename elsewhere removes the collision even though the local agent hasn't changed.
+  act(() => setInboxAgents([group([local], SELF), group([{ ...linked, label: 'Reports' }], MAC)]));
+  expect(name('ses_local').querySelector('[data-name-detail]')).toBeNull();
+});
+
 test.skipIf(!hasDom)('a list whose agent has a name that is not text (another machine, another version) still draws that row, by the next name', () => {
   const bad = { ...agent('ses_bad'), label: 7, title: { x: 1 }, first_thread: { id: 'thr_1', name: null } } as unknown as InboxAgent;
   setInboxAgents([group([bad, agent('ses_ok', { title: 'Ledger sync' })])]);

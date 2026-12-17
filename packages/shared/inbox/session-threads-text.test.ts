@@ -8,7 +8,8 @@
  * on nothing (no threads must print nothing at all).
  */
 import { describe, expect, test } from "bun:test";
-import { INBOX_SESSION_THREADS_MAX, INBOX_SESSION_THREADS_MORE, inboxSessionThreadsText } from "./connection";
+import { inboxSessionThreadsText as modThreadsText } from "../../../apps/hook/hooks/mod/inbox-contract";
+import { INBOX_COORDINATOR_MANAGES, INBOX_SESSION_THREADS_MAX, INBOX_SESSION_THREADS_MORE, inboxSessionThreadsText } from "./connection";
 
 const id = (n: number) => `msg_01M5WQ58NAVGBFZS4QKFBE1T${String(n).padStart(2, "0")}`;
 const row = (n: number, extra: Record<string, unknown> = {}) => ({
@@ -24,6 +25,13 @@ const row = (n: number, extra: Record<string, unknown> = {}) => ({
 const list = (threads: unknown[], total = threads.length) => ({ structuredContent: { threads, total } });
 
 describe("inboxSessionThreadsText", () => {
+  test("a coordinator reads after a compaction that it runs the work, from the plugin's copy too; any other session does not", () => {
+    for (const read of [inboxSessionThreadsText, modThreadsText]) {
+      expect(read(list([row(2), row(1, { you_coordinate: true })]))!.split("\n").at(-1)).toBe(`You are the coordinator in ${id(1)}. ${INBOX_COORDINATOR_MANAGES}`);
+      expect(read(list([row(1), row(2, { you_coordinate: "yes" })]))).not.toContain(INBOX_COORDINATOR_MANAGES);
+    }
+  });
+
   test("no open thread, or not a list: nothing at all", () => {
     expect(inboxSessionThreadsText(list([]))).toBeNull();
     expect(inboxSessionThreadsText({ structuredContent: { thread: { id: id(1) } } })).toBeNull();

@@ -41,6 +41,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { InboxAttachment } from "@plannotator/core/inbox-types";
 import type { InboxLaunch, InboxLaunchTarget } from "./inbox-launch";
 import { inboxScheduledBackToPerson, inboxScheduledCloudName, inboxScheduledContentSha, inboxScheduledFilesRead } from "./inbox-scheduled-approval";
+import { syncSection } from "./inbox-perf";
 
 export const INBOX_SCHEDULED_OFF_TEXT =
   "routines_off: Routines are off on this computer, so nothing was written. The person turns them on in Settings, Capabilities.";
@@ -758,7 +759,7 @@ export function createInboxScheduled(deps: {
       };
       if (wantTimer && !timer) {
         runTick();
-        timer = setInterval(runTick, SCHEDULED_TICK_MS);
+        timer = setInterval(() => syncSection("timer:scheduled", runTick), SCHEDULED_TICK_MS);
         (timer as { unref?: () => void }).unref?.();
       } else if (!wantTimer && timer) {
         clearInterval(timer);

@@ -4,7 +4,7 @@ import { SessionAskActions, type SessionAskAction } from '@plannotator/ui/compon
 import { HostMark } from '../icons';
 import { useAIChat } from '@plannotator/ui/hooks/useAIChat';
 import { SESSION_ASK_ERROR_CODES } from '@plannotator/ui/utils/aiProvider';
-import { isImeCompositionKey } from '@plannotator/ui/utils/commentSubmitKey';
+import { isImeCompositionKey, isSendEnter } from '@plannotator/ui/utils/commentSubmitKey';
 import { generateId } from '@plannotator/ui/utils/generateId';
 import { ReplyRow } from '../components/ReplyRow';
 import { Tip } from '../components/Tip';
@@ -12,6 +12,8 @@ import { inboxApi, type InboxAskChat, type InboxAskConversationWire, type InboxA
 import { isTouchPhone } from '../phone';
 import { errorText } from '../toastError';
 import { AskChatMenu } from './AskChatMenu';
+import { askTransport } from './askMachine';
+import { machineOf } from '../inboxUrl';
 import { askAnswerId, askChatName, askMessages, askShownQuestion, askStopped, askTurnNote, askUnanswered, askUnseen, askUserId } from './askModel';
 import { askSourceFor, readAskSources, readAskWords, saveAskSources, saveAskWords, type AskSource } from './askWords';
 
@@ -57,7 +59,9 @@ export interface AskChatProps {
 const seedsApplied = new Set<number>();
 
 export function AskChat({ threadId, store, model, picked, phone, focusRequest, seed, takeFocus, onPick, onLeave, onConversation, onReload, onReply }: AskChatProps) {
-  const chat = useAIChat({ context: ASK_CONTEXT });
+  // A linked computer's thread asks its own computer (askMachine.ts); the chat mounts again for another thread.
+  const transport = useMemo(() => askTransport(machineOf(threadId)), [threadId]);
+  const chat = useAIChat({ context: ASK_CONTEXT, transport });
   const [words, setWords] = useState(() => readAskWords(threadId));
   /** Where the box's Side quotes came from: they go to the agent with the question, never into the box. */
   const sources = useRef<AskSource[]>(readAskSources(threadId));
@@ -431,7 +435,7 @@ export function AskBox({
               if (enter) event.stopPropagation();
               if (isImeCompositionKey(event) || !enter) return;
               const mod = event.metaKey || event.ctrlKey;
-              if (!mod && (event.shiftKey || !sendOnEnter)) return;
+              if (!mod && !(sendOnEnter && isSendEnter(event))) return;
               event.preventDefault();
               if (!event.shiftKey && !busy) onSend();
             }}

@@ -10,7 +10,6 @@
  */
 
 import { parseFirstRunSeen, parsePermissionMode, type DiffLineBgIntensity, type FirstRunSeen, type PermissionMode, type ReviewDefaults } from '@plannotator/core/config-types';
-import { DEFAULT_FAVICON_STYLE, isFaviconStyle, type FaviconStyle } from '@plannotator/core/favicon-style';
 import {
   agentSwitchConfigValue,
   isAgentSwitchName,
@@ -221,20 +220,6 @@ export const SETTINGS = {
     },
     toServer: (v: ThemePair) => ({ theme: { mode: v.mode, light: v.light, dark: v.dark } }),
   },
-  faviconStyle: {
-    defaultValue: DEFAULT_FAVICON_STYLE as FaviconStyle,
-    fromCookie: () => {
-      const v = storage.getItem('plannotator-favicon');
-      return isFaviconStyle(v) ? v : undefined;
-    },
-    toCookie: (v: FaviconStyle) => storage.setItem('plannotator-favicon', v),
-    serverKey: 'favicon',
-    fromServer: (sc: Record<string, unknown>) => {
-      const v = sc.favicon;
-      return isFaviconStyle(v) ? v : undefined;
-    },
-    toServer: (v: FaviconStyle) => ({ favicon: v }),
-  },
 
   gridEnabled: {
     // Default OFF: plans open in the Clean look (the document edge to edge).
@@ -414,6 +399,22 @@ export const SETTINGS = {
     },
     toCookie: (value: boolean) =>
       storage.setItem('plannotator-document-source-line-numbers', String(value)),
+    serverKey: undefined, fromServer: undefined, toServer: undefined,
+  },
+
+  /**
+   * Settings → Display → Copy shimmer (code review: General; the Inbox:
+   * General → Appearance): the band of light that crosses a selection's
+   * highlight when it is copied (`utils/copyShimmer`). Default ON. Off, the
+   * shimmer has no listener and draws nothing. Only where the host turned the
+   * shimmer on (`configurePlannotatorUI({ copyShimmer })`). Cookie-only, so one
+   * cookie covers plan review, annotate, code review and the Inbox in a
+   * browser, whatever their ports.
+   */
+  copyShimmer: {
+    defaultValue: true as boolean,
+    fromCookie: () => parseBooleanCookie('plannotator-copy-shimmer'),
+    toCookie: (value: boolean) => storage.setItem('plannotator-copy-shimmer', String(value)),
     serverKey: undefined, fromServer: undefined, toServer: undefined,
   },
 

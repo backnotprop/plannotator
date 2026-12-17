@@ -32,13 +32,24 @@ export interface InboxStep {
   at: string;
 }
 
+/**
+ * Whose list it is: the session, or `<session>.<subagent id>` for a subagent's own (inbox-subagents.md), so a subagent's
+ * list never takes its session's place. Null for an author with no session.
+ */
+export function inboxStepsAddress(author: InboxAuthor): string | null {
+  if (author.kind !== "agent" || !author.session?.trim()) return null;
+  const session = author.session.trim();
+  const own = author.subagent ? `.${author.subagent.id}` : "";
+  return own && !session.endsWith(own) ? session + own : session;
+}
+
 /** One agent session's steps in one thread. Its own record: a full snapshot per line, the last one current. */
 export interface InboxSteps {
   /** `stp_…`, made on the session's first list in the thread and kept for its later ones. */
   id: string;
   project_id: string;
   thread_id: string;
-  /** The session that keeps the list (an agent, with its session id). */
+  /** The session that keeps the list (an agent, with its session id); a subagent's own: its address, and who it is. */
   agent: Extract<InboxAuthor, { kind: "agent" }>;
   /** Empty once the agent cleared it. */
   steps: InboxStep[];

@@ -16,6 +16,7 @@ import { Popover } from '@base-ui/react/popover';
 import type { InboxMessageWire, InboxStepsWire } from '@plannotator/core/inbox-types';
 import { agentName } from '../format';
 import { drawStepsFit, fitFootRow, laidOutChildren, markFootClose } from '../footFit';
+import { pageAttentive } from '../idleClock';
 import { pollWhileShown } from '../data/shownPoll';
 import { Icon } from '../icons';
 import { Tip } from '../components/Tip';
@@ -23,19 +24,30 @@ import { presenceClass, stepsButtonList, stepsName, type StepsAnsweredSince } fr
 import { shimmerSpread, stepsEdgeLine, type EdgeMark } from './edgeLine';
 import { StepGlyph } from '@plannotator/ui/components/inbox-thread/StepsMarks';
 import { StepsLists, type StepsFolds } from './StepsList';
+import { ChatSteps } from '../parts/ChatWork';
 import { ListCheckGlyph } from '../threadPane/ListCheckGlyph';
 
 export interface StepsButtonProps {
+  work?: {
+    content: React.ReactNode;
+    description: string;
+    history: React.ReactNode;
+    under?: { list: string; index: number };
+    /** A coordinator's chat: now and before, with the checklist between them. */
+    panel?: (list: React.ReactNode) => React.ReactNode;
+  };
+  /** A coordinator's chat: it opens the plain-words panel (parts/ChatWork.tsx), over the line on a phone too. */
+  chat?: boolean;
   /** The lists with steps, newest first (model.ts `shownStepLists`). Empty: no button. */
   lists: readonly InboxStepsWire[];
   phone: boolean;
   /** Where a list's "Waiting on you ›" goes (its session's open question), or null: the words stay, with no link. */
   onWaiting: (list: InboxStepsWire) => (() => void) | null;
   /**
-   * The Board card that links the thread (approval part 4: "the small Board button in the head opens it"), while the
-   * Board is on and a card links it; null: no icon.
+   * The Board card of a checklist's session (approval part 4: "the small Board button in the head opens it"), for the
+   * first list's head, while the Board is on and such a card links the thread; null: no icon.
    */
-  boardCard?: { title: string; onOpen: () => void } | null;
+  boardCard?: ((session: string | null) => { title: string; onOpen: () => void } | null) | null;
   /**
    * The person answered in the thread since a time (a reply or a 👍; `inboxPersonAnsweredSince` over its messages):
    * a list they answered no longer waits, by the row's rule, so the button and the row agree.
@@ -53,8 +65,37 @@ function lastHeardOf(messages: StepsButtonProps['messages'], session: string | n
   return messages.reduce<string | null>((last, m) => (m.author.kind === 'agent' && m.author.session === session && (!last || m.created_at > last) ? m.created_at : last), null);
 }
 
-export function StepsButton({ lists, phone, onWaiting, boardCard = null, answeredSince, onPane = null, messages }: StepsButtonProps) {
+/** Pause only the live name's paint. A new step still arrives and is announced while the window is away. */
+function watchShimmer(name: HTMLSpanElement | null) {
+  if (!name) return;
+  let visible = true;
+  const pause = () => { name.style.animationPlayState = 'paused'; };
+  const sync = () => {
+    name.style.animationPlayState = visible && pageAttentive() ? '' : 'paused';
+  };
+  const observer = typeof IntersectionObserver === 'undefined' ? null : new IntersectionObserver((entries) => {
+    // The name can wrap onto a clipped second line. Touching the edge counts as
+    // intersecting in Chromium, so observe the transition to positive area too.
+    visible = entries[entries.length - 1]!.intersectionRatio > 0;
+    sync();
+  }, { threshold: Number.EPSILON });
+  observer?.observe(name);
+  window.addEventListener('blur', pause);
+  window.addEventListener('focus', sync);
+  document.addEventListener('visibilitychange', sync);
+  sync();
+  return () => {
+    observer?.disconnect();
+    window.removeEventListener('blur', pause);
+    window.removeEventListener('focus', sync);
+    document.removeEventListener('visibilitychange', sync);
+    name.style.animationPlayState = '';
+  };
+}
+
+export function StepsButton({ work, chat = false, lists, phone, onWaiting, boardCard: cardOf = null, answeredSince, onPane = null, messages }: StepsButtonProps) {
   const [open, setOpen] = useState(false);
+  const panel = useRef<HTMLDivElement>(null);
   // An ended list the person opened stays open when the popover closes and opens again, while the thread is open.
   const [folds, setFolds] = useState<StepsFolds>({});
   const trigger = useRef<HTMLButtonElement>(null);
@@ -71,7 +112,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   const fitRef = useRef<() => void>(() => {});
   fitRef.current = () => {
     const buttons = trigger.current?.closest<HTMLElement>('[data-foot-buttons]');
-    if (!buttons || buttons.querySelector('[data-open-questions]')) return;
+    if (work || !buttons || buttons.querySelector('[data-open-questions]')) return;
     const key = `${buttons.getBoundingClientRect().width}|${laidOutChildren(buttons).map((el) => el.textContent ?? '').join('|')}`;
     if (key === fittedFor.current) return;
     fittedFor.current = key;
@@ -94,13 +135,15 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   }, [!!first]);
   // Read at each render; the minute tick below draws it again while its words follow the clock.
   const line = first ? stepsEdgeLine(first, { answeredSince, lastHeard: lastHeardOf(messages, first.agent.session) }) : null;
-  const ticks = !!line?.ticks;
+  const ticks = !work && !!line?.ticks;
   // The time on the step or "quiet 2 hours" moves with the clock alone, and the minute steps read draws nothing when
   // the lists come back the same: so a tick here, and only here (not the thread). None while the tab is hidden; drawn
   // at once when it is shown again; none at all when the line has no time.
   const [, setTick] = useState(0);
   useEffect(() => (ticks ? pollWhileShown(() => setTick((n) => n + 1), 60_000) : undefined), [ticks]);
   if (!first || !line) return null;
+  // The icon sits in the first list's head, so it opens that list's session's card (#3113).
+  const boardCard = cardOf?.(lists[0]!.agent.session ?? null) ?? null;
   // Another session's list too: "+1" says it is there (the panel shows them all).
   const more = lists.length - 1;
   // Any change of the step after the first render (back to an earlier one too) moves the words once and is said.
@@ -121,21 +164,25 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
   return (
     <Popover.Root
       open={open}
-      modal={phone}
+      modal={phone && !chat}
+      onOpenChangeComplete={(shown) => trigger.current?.toggleAttribute('data-steps-settled', shown)}
       onOpenChange={(next) => {
         if (next) jumped.current = false;
         setOpen(next);
       }}
     >
-      <span className="ib-st-edge" data-steps-line="">
+      <span className={work ? "ib-work-edge" : "ib-st-edge"} data-steps-line="">
         <Popover.Trigger
           ref={trigger}
-          className={`ib-btn ib-st-line ${presenceClass(first.presence)}`}
+          className={work ? "ib-work-button" : `ib-btn ib-st-line ${presenceClass(first.presence)}`}
           data-steps-button=""
           data-steps-state={line.mark}
           data-phone={phone ? '' : undefined}
           aria-label={name}
+          aria-description={work?.description}
+          data-run-steps-reel={work ? '' : undefined}
         >
+          {work ? work.content : <>
           {/* Keyed by the step: a new step draws new words, which rise once (`data-moved`); the first one never moves. */}
           <span className="ib-st-words" key={line.key} data-moved={moved ? '' : undefined} aria-hidden="true">
             <EdgeMarkGlyph mark={line.mark} />
@@ -144,12 +191,13 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
             <span className="ib-st-lead">
               {line.position && !phone && <span className="ib-st-dot ib-st-at">·</span>}
               <span
+                ref={line.live ? watchShimmer : undefined}
                 className="ib-st-name"
                 dir="auto"
-                data-steps-live={line.live ? '' : undefined}
+                data-steps-live={line.live ? line.words : undefined}
                 style={line.live ? ({ '--ib-st-spread': shimmerSpread(line.words) } as CSSProperties) : undefined}
               >
-                {line.words}
+                {line.live ? <span className="ib-st-light">{line.words}</span> : line.words}
               </span>
             </span>
             {line.tail && (
@@ -171,6 +219,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
               <Icon name="chevU" size={13} />
             </span>
           )}
+          </>}
         </Popover.Trigger>
         {/* Says the step when it changes, never the time (the minute tick redraws it in silence). */}
         <span className="ib-sr" role="status" aria-live="polite" data-steps-said="">
@@ -178,12 +227,21 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
         </span>
       </span>
       <Popover.Portal container={portal ?? undefined}>
+        {chat ? (
+          <Popover.Positioner className="ib-cw-pos" side="top" align={work ? 'start' : 'end'} alignOffset={work ? -10 : 0} sideOffset={8} collisionPadding={12}>
+            <Popover.Popup className="ib-cwpop" aria-label={stepsName(agentName(first.agent), first)} data-steps-panel="" ref={panel} initialFocus={panel} finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
+              {(work?.panel ?? ((list) => list))(<ChatSteps lists={lists} onWaiting={waitingFor} answeredSince={answeredSince} />)}
+            </Popover.Popup>
+          </Popover.Positioner>
+        ) : <>
         {phone && <Popover.Backdrop className="ib-oq-scrim" data-steps-scrim="" />}
         <Popover.Positioner className="ib-oq-pos ib-st-pos" side="top" align={phone ? 'start' : 'end'} sideOffset={8} collisionPadding={16} data-phone={phone ? '' : undefined}>
           <Popover.Popup className="ib-stp" aria-label={lists.length > 1 ? 'Checklist' : stepsName(agentName(first.agent), first)} data-steps-panel="" finalFocus={() => (jumped.current ? false : (trigger.current ?? true))}>
             {phone && <div className="ib-st-grab" aria-hidden="true" />}
             <div className="ib-stp-scroll">
+              {work && !work.under && work.history}
               <StepsLists
+                work={work}
                 lists={lists}
                 onWaiting={waitingFor}
                 folds={folds}
@@ -237,6 +295,7 @@ export function StepsButton({ lists, phone, onWaiting, boardCard = null, answere
             </div>
           </Popover.Popup>
         </Popover.Positioner>
+        </>}
       </Popover.Portal>
     </Popover.Root>
   );
