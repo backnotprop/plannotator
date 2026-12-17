@@ -86,6 +86,11 @@ async function main() {
 
   await codex.send({ project_path: projects['fern-api']!, thread: 'Log retention', body: ['The exporter now trims old logs on its own, and the nightly job is running.', '', 'Decided: search logs are kept for 30 days, then deleted. Change `export.retention_days` to keep them longer.'].join('\n') });
   await claude2.send({ project_path: projects['quill-docs']!, thread: 'Docs search ranking', body: 'Decided: the search box keeps the last five searches on this device only; I can remove that in one commit.' });
+  await codex.send({ project_path: projects['fern-api']!, thread: 'Orders database cleanup', body: ['Orders moved to the new table two weeks ago and every read and write goes there now. The old table still holds 4.1 million rows and costs about $60 a month.', '', q([
+    'Delete the old orders table?', '',
+    'You asked me to "finish the orders move". This is its last step. Refunds older than two weeks were checked against the new table and match.', '',
+    '- [ ] Delete it now', '- [ ] Keep it one more month', '', 'Recommended: Keep it one more month', 'Reversible: no — the backup is only kept for 7 days',
+  ])].join('\n') });
   const prefs = () => fetch(`http://127.0.0.1:${port}/api/inbox/settings`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notifications: { dismissed: true } }) });
   await prefs();
 
@@ -138,6 +143,11 @@ async function main() {
   await shot('a-going-finished', desk, () => desk.locator('.ib-decide img').first().waitFor());
   await go(desk, 'decide=c&item=going');
   await shot('c-going', desk, () => desk.locator('.ib-decide-went').waitFor());
+  for (const [name, choice] of [['a-undo-card', 'Delete the old orders table?']] as const) {
+    await go(desk, 'decide=c');
+    await desk.locator('.ib-decide-queue button', { hasText: choice }).click();
+    await shot(name, desk, () => desk.locator('.ib-decide [data-decision-card]', { hasText: choice }).waitFor());
+  }
   await go(desk, 'decide=b');
   await shot('b', desk, () => card(desk).waitFor());
   await go(desk, 'decide=c');

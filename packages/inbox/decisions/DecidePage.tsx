@@ -223,7 +223,7 @@ function WentAhead({ row, fine, openThread }: { row: InboxDecided; fine: () => v
         <span>{relativeTime(row.at, Date.now())}</span>
         <button type="button" className="ib-decide-thread" onClick={() => openThread(row.thread.id, row.message_id)}><span dir="auto">{row.thread.subject || 'Thread'}</span><Icon name="external" size={13} /></button>
       </p>
-      <small>Decided without asking you</small>
+      <small>Going ahead unless you change it</small>
       <h2 dir="auto">{row.text}</h2>
     </article>
     <div className="ib-look-foot">
