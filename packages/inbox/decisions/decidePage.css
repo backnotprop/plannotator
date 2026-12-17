@@ -55,3 +55,10 @@
 
 /* Send is always there; it waits, greyed, until a choice is picked. */
 .pn-inbox .ib-look-go.ib-look-idle { background: var(--muted); color: var(--muted-foreground); opacity: .7; }
+
+/* The card fits the window; pictures give way (see useFit in DecidePage.tsx). */
+.pn-inbox .ib-decide .question-block [data-question-tiles] { --ib-qpic-max: var(--decide-pic, 360px) !important; }
+.pn-inbox .ib-decide .question-block [data-question-look-lead] [data-question-look-preview] { --ib-lead: var(--decide-lead, 240px) !important; }
+.pn-inbox .ib-decide .question-block [data-question-shows] :is(img, video, canvas) { max-height: var(--decide-pic, 360px); width: auto; max-width: 100%; object-fit: contain; }
+.pn-inbox .ib-decide .ib-dm-main { scrollbar-width: none; }
+.pn-inbox .ib-decide .ib-dm-card { animation-duration: 320ms; animation-timing-function: cubic-bezier(.2, .9, .25, 1); }

@@ -13,7 +13,8 @@ import { NO_BROWSER } from '../tests/helpers/no-browser';
 import { writeAgentCliStubs } from '../tests/e2e/agent-cli-stubs';
 
 const binary = resolve('.local/plannotator');
-const out = resolve('.local/grade-shots');
+const [W, H] = (process.env.VIEW ?? '1900x1000').split('x').map(Number) as [number, number];
+const out = resolve(process.env.OUT ?? '.local/grade-shots');
 mkdirSync(out, { recursive: true });
 
 const page = (inner: string, bg = '#f6f3ee') => `<!doctype html><body style="margin:0;background:${bg};font:15px/1.45 -apple-system,Inter,Segoe UI,sans-serif;color:#1d1b18">${inner}</body>`;
@@ -111,7 +112,7 @@ async function main() {
     ...cards.map((c) => ({ id: c.id, row: names[c.id.slice(3, 5)]! })),
     { id: 'cart', row: 'Which empty cart' }, { id: 'orders', row: 'Delete the old orders table' }, { id: 'going', row: 'Search logs are kept' },
   ];
-  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark' });
+  const context = await browser.newContext({ viewport: { width: W, height: H }, colorScheme: 'dark' });
   await context.addCookies([{ name: 'plannotator-inbox-sidebar-open', value: 'false', url }]);
   const p = await context.newPage();
   const errors: string[] = [];
@@ -130,6 +131,9 @@ async function main() {
       await settle();
       await p.mouse.move(2, 500);
       await shot('card');
+      // Does the card fit the window with nothing to scroll? (the page's own rule)
+      const fit = await p.evaluate(() => { const m = document.querySelector<HTMLElement>('.ib-decide .ib-dm-main'); return m ? m.scrollHeight - m.clientHeight : null; });
+      console.log(`FIT ${id} ${W}x${H} ${fit === null ? 'no-card' : fit <= 1 ? 'fits' : 'scrolls by ' + fit}`);
       await p.locator('.ib-decide-where').click({ timeout: 5000 });
       await p.waitForTimeout(800);
       await shot('list');

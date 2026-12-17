@@ -8,4 +8,5 @@ bun build apps/hook/server/index.ts --compile --no-compile-autoload-dotenv --no-
 bunx playwright install chromium >/dev/null 2>&1 || true
 (cd apps/inbox && node --max-old-space-size=4096 node_modules/vite/bin/vite.js build -c vite.try.config.ts) 2>&1 | grep -E "SIZES|built in|kB|rror" | tail -20
 ls -l .local/try-build/
-bun run scripts/decide-grade.ts
+VIEW=1900x1000 OUT=.local/grade-shots bun run scripts/decide-grade.ts
+VIEW=1440x900 OUT=.local/grade-shots-1440 bun run scripts/decide-grade.ts

@@ -65,7 +65,8 @@ export function DrawBox({ children }: { children: ReactNode }) {
 
 export function FoldedProse({ cardHasContext, children }: { cardHasContext: boolean; children: ReactNode }) {
   // Read once, so the box keeps its size while the card is up.
-  const [tall] = useState(() => Math.max(FOLD_PX, Math.min(FOLD_PX_TALL, window.innerHeight - 560)));
+  // The Decide page fits its window: its words fold to a few lines.
+  const [tall] = useState(() => document.querySelector('.ib-decide') ? Math.max(96, Math.min(180, Math.round(window.innerHeight * 0.17))) : Math.max(FOLD_PX, Math.min(FOLD_PX_TALL, window.innerHeight - 560)));
   const fold = cardHasContext ? FOLD_PX_BESIDE_CONTEXT : tall;
   const inner = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);

@@ -4,7 +4,7 @@
  * bottom bar. Today's Review card (DecisionMode embedded) over every thread's open questions, then what agents are
  * going ahead with. The thread in place of the card is the Inbox's own thread (App.tsx, `decide=thread`).
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import { QuestionLooksLead } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { useQuery } from '@tanstack/react-query';
 import { Menu } from '@base-ui/react/menu';
@@ -36,6 +36,41 @@ import { inboxDecidePageShortcuts } from '../shortcuts/decidePage.shortcuts';
 import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget, singleKeysLive } from '../shortcuts/guards';
 
 const noLooks: InboxLookItem[] = [];
+
+/**
+ * The card fits the window: no scrolling, like an app. Pictures take the room the words and choices leave; they start
+ * at half the card's height and shrink in steps until nothing overflows (the pictures' caps read `--decide-pic`).
+ * Long words already fold ("Show all"). Only a card with nothing left to give (tiny window) scrolls.
+ */
+function useFit(box: RefObject<HTMLElement | null>, key: string) {
+  useLayoutEffect(() => {
+    const root = box.current;
+    if (!root) return;
+    let frame = 0;
+    const set = (pic: number) => {
+      root.style.setProperty('--decide-pic', pic + 'px');
+      root.style.setProperty('--decide-lead', Math.round(pic * 0.7) + 'px');
+    };
+    const fit = () => {
+      const main = root.querySelector<HTMLElement>('.ib-dm-main');
+      if (!main) return;
+      let pic = Math.round(Math.min(main.clientHeight * 0.55, 560));
+      set(pic);
+      while (main.scrollHeight > main.clientHeight + 1 && pic > 72) {
+        pic = Math.round(pic * 0.9);
+        set(pic);
+      }
+    };
+    const later = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(fit); };
+    fit();
+    const size = new ResizeObserver(later);
+    size.observe(root);
+    const change = new MutationObserver(later);
+    change.observe(root, { childList: true, subtree: true });
+    root.addEventListener('load', later, true);
+    return () => { cancelAnimationFrame(frame); size.disconnect(); change.disconnect(); root.removeEventListener('load', later, true); };
+  }, [box, key]);
+}
 const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
 /** A title as plain words: the markup an agent wrote around them does not show in a list row. */
 const plain = (s: string) => s.replace(/\*\*|__|`/g, '');
@@ -110,6 +145,9 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
   const where = at < 0 ? lastWhere.current : showWork ? `Going ahead ${at - questions.length + 1} of ${ahead.length}` : `${at + 1} of ${questions.length}`;
   if (at >= 0) lastWhere.current = where;
 
+  const swipe = useRef<HTMLDivElement>(null);
+  useFit(swipe, line?.id ?? item?.id ?? 'card');
+
   useShortcutScope({
     scope: inboxDecidePageShortcuts,
     handlers: {
@@ -144,7 +182,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
       </div>
     </div>
 
-    <div className="ib-decide-swipe">
+    <div className="ib-decide-swipe" ref={swipe}>
       {line ? <WentAhead key={line.id} row={line} nav={nav} fine={() => drop(line.id)} openThread={(id, messageId) => toThread(id, messageId, shownId())} />
         : item ? <><Finished key={item.id} item={item} openThread={(id, messageId) => toThread(id, messageId, shownId())} /><div className="ib-look-foot" data-decision-nav=""><Steps {...nav} /></div></>
         : showWork || (cards && !cards.length) ? <p className="ib-review-done" role="status">That’s everything.</p>
