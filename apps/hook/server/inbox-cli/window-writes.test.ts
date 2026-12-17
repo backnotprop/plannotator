@@ -79,6 +79,8 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST combine/hold": "not yet",
   // Trust folder: the machine's owner only, after its warning (inbox-launch.md, "Trusting a folder").
   "POST launch/:id/trust": "person",
+  // Opens Terminal on that computer at the person's press.
+  "POST launch/:id/open": "person",
   "POST rex/show": "n/a",
   "POST threads/:id/ask": "not yet",
   "POST threads/:id/ask/seen": "n/a",
