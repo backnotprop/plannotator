@@ -273,6 +273,9 @@ test.skipIf(!hasDom)('Skip, then Add note on the same card: no one is woken by t
   note(cards(el())[0]!, 'Ask me next week');
   await until(async () => (await asked()).answer?.note === 'Ask me next week', 'the note saved');
   expect(await asked()).toMatchObject({ state: 'picked', answer: { skipped: true } });
+  // Until its Send it reads as skipped, never as a pick: on its card and in the draft's line.
+  await until(() => /^Skipped .* · in your draft$/.test(el().querySelector('[data-question-host-footer]')?.textContent ?? ''), 'the card says Skipped');
+  await until(() => el().querySelector('[data-draft-words]')?.textContent === '1 skipped', 'the draft says 1 skipped');
   act(() => sendButton(el()).click());
   await until(async () => (await mine()).length === 1, 'the reply');
   expect((await mine())[0]!.body).toContain('Skipped\nNote: Ask me next week');

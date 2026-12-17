@@ -2562,7 +2562,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   // What a Send carries: every picked, unsent answer, per message. A pick on a
   // superseded question is never one of them (its state is "superseded").
   const picked = thread.messages.flatMap((m) => (m.questions ?? []).filter((q) => q.state === 'picked'));
-  const picksCount = picked.length;
+  const picksCount = picked.length, skipsPicked = picked.filter((q) => q.answer?.skipped).length; // a skip waiting for the Send reads as skipped
   // Picks the agent's replacement dropped since the person's last reply: the
   // reply box shows them struck, never in "N picks".
   const lastReplyAt = thread.messages.filter(isPersonReply).at(-1)?.created_at ?? '';
@@ -2613,7 +2613,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   /** What a phone's Edit draft counts (approval "reply-bar-pairs"): the picks, comments and marked action items. */
   const draftCount = picksCount + records.length + draftActions.length;
   /** The same in words: "your reply, 1 pick, 1 comment". */
-  const draftWords = unsentWords({ reply: draftKept, picks: picksCount, comments: records.length, done: draftActions.length - draftCant - draftSkipped, cant: draftCant, skipped: draftSkipped }, false);
+  const draftWords = unsentWords({ reply: draftKept, picks: picksCount - skipsPicked, comments: records.length, done: draftActions.length - draftCant - draftSkipped, cant: draftCant, skipped: draftSkipped + skipsPicked }, false);
 
   const draftAnswers = draftAnswersOf(thread.messages, pending, authors.nameOf);
 
@@ -5224,7 +5224,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               <div className="ib-footstatus" data-foot-status="">
                 <DraftFootNote
                   id={draftNoteId}
-                  unsent={{ reply: draftKept, picks: picksCount, comments: records.length, done: draftActions.length - draftCant - draftSkipped, cant: draftCant, skipped: draftSkipped }}
+                  unsent={{ reply: draftKept, picks: picksCount - skipsPicked, comments: records.length, done: draftActions.length - draftCant - draftSkipped, cant: draftCant, skipped: draftSkipped + skipsPicked }}
                   onComments={() => setCommentsList((open) => (open ? null : { at: null }))}
                   commentsOpen={commentsList !== null && !commentsList.card}
                 />
