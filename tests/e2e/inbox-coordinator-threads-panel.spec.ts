@@ -14,7 +14,9 @@
  *
  *  5. The thread header's counts (open questions, Artifacts) stay inside their button at two and three digits, pressed or not.
  *
- *  6. A phone's coordinator header is one row of 44 px icon buttons (Recap, Threads, the open questions, More) from 360 px.
+ *  7. A waiting action item's words in an opened row open Decide on that item alone, and after Send the list is back.
+ *
+ *  6. A phone's coordinator header is one row of 44 px icon buttons (Threads, the open questions, More; no Recap) from 360 px.
  *
  * On a phone the panel is full width. The tabs and the close button each have a 44 px touch target.
  *
@@ -103,6 +105,9 @@ async function coordinatorSays(body: Record<string, unknown>): Promise<void> {
   expect(res.status, await res.clone().text()).toBe(200);
 }
 
+/** A thread's newest message. */
+const newest = async (thread: string) => (await read<{ thread: { messages: { id: string }[] } }>(laptop, `/api/inbox/threads/${thread}`)).thread.messages.at(-1)!.id;
+
 async function questionsOf(thread: string): Promise<{ id: string; prompt: string }[]> {
   const got = await read<{ thread: { messages: { questions?: { message_id: string; key: string; prompt: string }[] }[] } }>(laptop, `/api/inbox/threads/${thread}`);
   return got.thread.messages.flatMap((m) => m.questions ?? []).map((q) => ({ id: `${q.message_id}/${q.key}`, prompt: q.prompt }));
@@ -115,7 +120,7 @@ const ASKS: [string, string, string][] = [
   ['icon', "Choose the coordinator's icon", 'open'],
   ['tabs', 'Artifacts in tabs in 0.29.32', 'complete'],
 ];
-/** From the person's second, later message: above the first one's among the unfinished, and among the done. */
+/** From the person's second, later message: above the first one's among the in progress, and among the done. */
 const LATER_ASKS: typeof ASKS = [
   ['asks-order', 'Newest asks at the top', 'in-progress'],
   ['chevrons', 'No arrows on the left', 'complete'],
@@ -221,6 +226,7 @@ async function openChat(context: BrowserContext, m: Machine, phone = false): Pro
 
 /** The drop-down's checks, the same in every window. */
 async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
+  await expect(page.locator('[data-co-group-of="needs_you"]').locator(row(page, busy))).toBeVisible();
   await row(page, busy).click();
   const p = peek(page, busy);
   await expect(p.locator('.ib-co-question')).toHaveCount(1, { timeout: 15_000 });
@@ -242,9 +248,10 @@ async function dropDownShowsOnlyWhatIsOpen(page: Page): Promise<void> {
 
 async function asksReadAsRows(page: Page): Promise<void> {
   const asks = page.locator('[data-co-ask]');
-  // Unfinished on top, then done; in each, the later message's requests before the earlier one's.
+  // The person's order (goalOrder.ts): not started, then in progress, then shipped; in each, the later message's requests
+  // before the earlier one's.
   const newest = [...LATER_ASKS, ...ASKS];
-  const listed = [...newest.filter(([, , state]) => state !== 'complete'), ...newest.filter(([, , state]) => state === 'complete')];
+  const listed = (['open', 'in-progress', 'complete'] as const).flatMap((kind) => newest.filter(([, , state]) => state === kind));
   await expect(asks).toHaveCount(listed.length);
   expect(await asks.evaluateAll((all) => all.map((el) => el.getAttribute('data-co-ask')))).toEqual(listed.map(([key]) => key));
   // A one-line worker row's height (Done's rows have no second line).
@@ -343,7 +350,7 @@ async function guidedShot(page: Page, name: string): Promise<void> {
   await page.setViewportSize({ width: 1440, height: 900 });
 }
 
-test('one picture with a menu, Markdown Recap and aligned worker details here, on a linked computer and on a phone', async ({ browser }) => {
+test('one picture with a menu, no Recap, and aligned worker details here, on a linked computer and on a phone', async ({ browser }) => {
   test.skip(before, 'only on the updated window');
   test.setTimeout(180_000);
   const sample = await browser.newPage({ viewport: { width: 520, height: 260 } });
@@ -384,14 +391,8 @@ test('one picture with a menu, Markdown Recap and aligned worker details here, o
       const border = (el: Element) => ({ bottom: el.getBoundingClientRect().bottom, rule: getComputedStyle(el).borderBottom });
       const title = await chatPane.locator('.ib-phead').evaluate(border);
       expect(title.rule).toContain('1px solid');
-      await chatPane.getByRole('button', { name: 'Recap', exact: true }).click();
-      const recap = page.locator('dialog[data-dialog="coordinator-recap"]');
-      await expect(recap).toContainText('Harbor 2.4', { timeout: 30_000 });
-      await capture('recap');
-      await expect(recap.locator('.ib-co-since-t strong')).toContainText('Harbor 2.4');
-      await expect(recap.locator('[data-rich-list-level]')).toHaveCount(2);
-      await expect(recap.locator('.ib-co-since-t code')).toContainText('desktop');
-      await recap.getByRole('button', { name: 'Close recap' }).click();
+      // No Recap (the person, 2026-12-16): a summary the agent still writes shows nowhere.
+      await expect(chatPane.getByRole('button', { name: 'Recap', exact: true })).toHaveCount(0);
       if (phone) await page.locator('[data-co-phone-toggle]').first().click();
       await row(page, desktop).click();
       const details = peek(page, desktop);
@@ -729,7 +730,7 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
         });
         expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
         expect(drawn.name, `${width}: the name has room`).toBeGreaterThanOrEqual(50);
-        for (const want of [/^Back to/, /^Recap$/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
+        for (const want of [/^Back to/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
         for (const [i, b] of drawn.buttons.entries()) {
           expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words, inside: b.inside }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '', inside: true });
           expect(b.right).toBeLessThanOrEqual(drawn.right + 0.5);
@@ -743,9 +744,6 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
       await expect(questions).toHaveAttribute('aria-pressed', 'true');
       await picture(page, 'phone-questions-on', false);
       await questions.click();
-      await bar.getByRole('button', { name: 'Recap' }).click();
-      await expect(page.getByRole('dialog', { name: 'Recap' })).toBeVisible();
-      await page.getByRole('button', { name: 'Close recap' }).click();
       await bar.getByRole('button', { name: /^Threads/ }).click();
       await expect(row(page, busy)).toBeVisible();
     }
@@ -809,3 +807,47 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
     }
   }
 });
+
+for (const kind of ['desktop', 'linked', 'phone'] as const) {
+  test(`${kind}: a waiting action item's words open Decide on it, and Send brings the list back`, async ({ browser }) => {
+    const words = `Sit at the ${kind} browser with your spare login`;
+    const { thread_id: worker } = await say(`ses-laptop-account-${kind}`, {
+      subject: `Second account ${kind}`,
+      body: `One thing only you can do.\n\n:::action\n${words}\n\nThen press Done here.\n:::\n\n:::action\nAnother one that stays, ${kind}\n:::`,
+      steps: [{ step: 'Read the usage page', status: 'done' }, { step: 'Your test with a second account', status: 'waiting' }],
+    });
+    await coordinatorSays({ verb: 'adopt', thread: worker });
+    const phone = kind === 'phone';
+    const context = await browser.newContext({ ...(phone ? devices['Pixel 7'] : { viewport: { width: 1900, height: 1040 } }), reducedMotion: 'reduce' });
+    try {
+      const page = await openChat(context, kind === 'linked' ? studio : laptop, phone);
+      if (phone) await page.locator('[data-co-phone-toggle]').first().click();
+      await expect(row(page, worker)).toBeVisible({ timeout: 30_000 });
+      await expect(row(page, worker).locator('[data-co-mark="action"]')).toBeVisible();
+      await row(page, worker).click();
+      const button = peek(page, worker).getByRole('button', { name: words });
+      await expect(button).toBeVisible({ timeout: 15_000 });
+      // Once, and as easy to tap as the rows around it.
+      await expect(peek(page, worker).getByText(words).filter({ visible: true })).toHaveCount(1);
+      if (phone) expect((await button.boundingBox())!.height).toBeGreaterThanOrEqual(44);
+      await shot(page, `${kind}-action-row`);
+      await button.click();
+      const mode = page.locator('[data-decision-mode]');
+      await expect(mode.locator('[data-decision-prompt]')).toContainText(words);
+      await expect(mode).not.toContainText('Another one that stays');
+      await shot(page, `${kind}-action-decide`);
+      await mode.locator('[data-decision-done]').click();
+      await mode.locator('[data-decision-send]').click();
+      await expect(mode).toHaveCount(0, { timeout: 30_000 });
+      const actions = async () => (await read<{ thread: { messages: { questions?: { kind: string; state: string }[] }[] } }>(laptop, `/api/inbox/threads/${worker}`)).thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind === 'action').map((q) => q.state);
+      await expect.poll(actions, { timeout: 30_000 }).toEqual(['sent', 'open']);
+      // Back in the list, in the coordinator's chat: the row now says the one that is left.
+      await expect(row(page, worker)).toBeVisible();
+      await expect(page).toHaveURL(new RegExp(chat));
+      await expect(peek(page, worker).getByRole('button', { name: `Another one that stays, ${kind}` })).toBeVisible({ timeout: 30_000 });
+    } finally {
+      await context.close();
+    }
+    expect(errors).toEqual([]);
+  });
+}

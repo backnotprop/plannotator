@@ -60,7 +60,20 @@ export interface FakeClaudeStreamConfig {
   answer?: string;
   /** Speak no thinking and no words of its own (only tools and the answer). */
   quiet?: boolean;
+  /**
+   * Each turn leaves a background shell running for `ms` (`background_tasks_changed`, `task_started`), as Claude Code
+   * 2.1.350 says it; at its end the list is empty again and the agent takes a turn of its own (`system`/`init`, words,
+   * `result`), with no line from the host, as Claude Code does.
+   */
+  background?: { ms: number } | null;
+  /** A process started before this moment (ms) holds a sign-in boat revoked: its turns fail as Claude Code's do then. */
+  revokedBefore?: number | null;
+  /** After each turn's `result`, a background agent's line (`parent_tool_use_id` set), as one might stream between turns. */
+  subAgentAfter?: boolean;
 }
+
+/** Claude Code's words for a turn whose sign-in was revoked (seen on boat 2026-12-16). */
+export const FAKE_CLAUDE_REVOKED = "Failed to authenticate: OAuth token revoked. Set CLAUDE_CODE_OAUTH_TOKEN to a new token from `claude setup-token`, or unset it and run `claude auth login`.";
 
 export interface FakeClaudeStreamStart {
   pid: number;
@@ -78,6 +91,8 @@ export interface FakeClaudeStream {
   turns(): { session: string; text: string }[];
   /** Every line the host wrote that was not a turn (control responses, interrupts). */
   inputs(): Record<string, any>[];
+  /** The turns the agent took by itself, at a background job's end (`background`). */
+  ownTurns(): { session: string }[];
   alive(pid: number): boolean;
 }
 
@@ -120,6 +135,35 @@ const took = new Set(fs.readFileSync(path.join(sessions, session), "utf8").split
 const replay = (uuid) => uuid && argv.includes("--replay-user-messages") && process.stdout.write(JSON.stringify({ type: "user", uuid, session_id: session, isReplay: true, parent_tool_use_id: null, message: { role: "user", content: [] } }) + "\n");
 let running = false;
 let initSaid = false;
+const startedAt = Date.now();
+const tick = String.fromCharCode(96);
+const REVOKED = "Failed to authenticate: OAuth token revoked. Set CLAUDE_CODE_OAUTH_TOKEN to a new token from " + tick + "claude setup-token" + tick + ", or unset it and run " + tick + "claude auth login" + tick + ".";
+let jobs = 0;
+/** A background shell of the turn's, and at its end the agent's own turn. */
+function leaveBackground(ms) {
+  const id = "b" + (++jobs);
+  out({ type: "system", subtype: "background_tasks_changed", tasks: [{ task_id: id, task_type: "local_bash", description: "Run the long tests" }] });
+  out({ type: "system", subtype: "task_started", task_id: id, is_backgrounded: true, task_type: "local_bash", description: "Run the long tests" });
+  setTimeout(() => {
+    out({ type: "system", subtype: "task_notification", task_id: id, status: "completed" });
+    out({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+    turns.push({ own: true });
+    void drain();
+  }, ms);
+}
+async function ownTurn() {
+  log("own-turns.jsonl", { session });
+  out({ type: "system", subtype: "init", cwd: process.cwd(), model, permissionMode: mode, tools: ["Bash"], mcp_servers: [] });
+  const revokedBefore = config().revokedBefore;
+  if (revokedBefore && startedAt < revokedBefore) {
+    out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: REVOKED }] }, error: "authentication_failed", parent_tool_use_id: null });
+    return out({ type: "result", subtype: "success", is_error: true, result: REVOKED, num_turns: 1 });
+  }
+  out({ type: "assistant", message: { role: "assistant", model, content: [{ type: "text", text: "The long tests passed." }] }, parent_tool_use_id: null });
+  const until = Date.now() + (config().workMs ?? 800);
+  while (Date.now() < until || config().hold) await sleep(50);
+  out({ type: "result", subtype: "success", is_error: false, result: "The long tests passed.", num_turns: 1 });
+}
 
 const ask = (request) => new Promise((resolve) => {
   const request_id = "req_" + (++ids);
@@ -157,7 +201,9 @@ async function turn({ text, uuid }) {
   const until = Date.now() + (c.workMs ?? 800);
   while (!interrupted && (Date.now() < until || config().hold)) await sleep(50);
   if (interrupted) return out({ type: "result", subtype: "error_during_execution", is_error: true, errors: ["interrupted"], num_turns: 1 });
-  const apiError = c.apiError || null;
+  // Revoked while the turn ran, too.
+  const revokedBefore = config().revokedBefore;
+  const apiError = revokedBefore && startedAt < revokedBefore ? { error: "authentication_failed", text: REVOKED } : c.apiError || null;
   if (apiError) {
     out({ type: "assistant", message: { role: "assistant", model: "<synthetic>", content: [{ type: "text", text: apiError.text }] }, error: apiError.error, parent_tool_use_id: null });
     return out({ type: "result", subtype: "success", is_error: true, result: apiError.text, num_turns: 1 });
@@ -173,13 +219,19 @@ async function turn({ text, uuid }) {
   if (!c.quiet) out({ type: "assistant", message: { role: "assistant", model, content: [{ type: "text", text: body }], usage: { input_tokens: 1000, cache_read_input_tokens: 300000, cache_creation_input_tokens: 38000, output_tokens: 1000 } }, parent_tool_use_id: null });
   // A sub-agent's size is its own.
   if (!c.quiet) out({ type: "assistant", message: { role: "assistant", model: "small", content: [], usage: { input_tokens: 9, output_tokens: 1 } }, parent_tool_use_id: "toolu_sub" });
+  if (c.background) leaveBackground(c.background.ms);
   out({ type: "result", subtype: "success", is_error: false, result: body, num_turns: 1, modelUsage: { small: { contextWindow: 200000 }, [model]: { contextWindow: 1000000 } } });
+  // A background agent's line between turns: not a turn of the agent's own.
+  if (c.subAgentAfter) setTimeout(() => out({ type: "assistant", message: { role: "assistant", model: "small", content: [{ type: "text", text: "Still checking." }] }, parent_tool_use_id: "toolu_bg" }), 100);
 }
 
 async function drain() {
   if (running) return;
   running = true;
-  while (turns.length) await turn(turns.shift());
+  while (turns.length) {
+    const next = turns.shift();
+    await (next.own ? ownTurn() : turn(next));
+  }
   running = false;
 }
 
@@ -245,6 +297,7 @@ export function installFakeClaudeStream(dir: string): FakeClaudeStream {
     starts: () => lines<FakeClaudeStreamStart>("starts.jsonl"),
     turns: () => lines<{ session: string; text: string }>("turns.jsonl"),
     inputs: () => lines<Record<string, any>>("inputs.jsonl"),
+    ownTurns: () => lines<{ session: string }>("own-turns.jsonl"),
     alive(pid) {
       try {
         process.kill(pid, 0); // inbox-guard: own child (the fake claude)
@@ -272,7 +325,7 @@ export async function until<T>(what: string, check: () => T | null | undefined |
 }
 
 /** What both fakes play, in the local fake's terms (its `prompts`, `workMs`, `hold`, `apiError`). */
-export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] };
+export type ClaudeWorldConfig = Pick<FakeClaudeConfig, "workMs" | "hold" | "apiError"> & { prompts?: FakeClaudeStreamPrompt[] } & Pick<FakeClaudeStreamConfig, "background" | "revokedBefore" | "subAgentAfter">;
 
 export interface ClaudeWorldOptions {
   onBoat: boolean;

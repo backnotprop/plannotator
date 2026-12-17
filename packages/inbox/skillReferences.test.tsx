@@ -230,8 +230,9 @@ test.skipIf(!hasDom)('the reply box: the picker, the underline and its line, Esc
 
   // A bare `/` at the start of a word opens the whole catalog, nothing active.
   await type(box, '/');
-  await until(() => menu() !== null, 'the picker');
-  expect(rows()).toEqual(['picture-it', 'canvas', 'diagram', 'bro', 'show-me', 'readback', 'write-better']);
+  // The Inbox's own `/ship` lists at once; the skills once the catalog is read.
+  await until(() => rows().includes('picture-it'), 'the picker');
+  expect(rows()).toEqual(['picture-it', 'canvas', 'diagram', 'bro', 'show-me', 'ship', 'readback', 'write-better']);
   expect(document.querySelector('[data-skill-item-active]')).toBeNull();
   // Not at the start of a word: no menu (`and/or`).
   await type(box, 'and/');

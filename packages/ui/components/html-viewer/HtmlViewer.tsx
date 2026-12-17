@@ -1,3 +1,4 @@
+import { isGuestFrame, listenBridgeMessages, loadGuestBridge } from "./guestFrame";
 import {
   parseHtmlDisplayedContextAttributes,
   type HtmlDisplayedContext,
@@ -16,6 +17,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  type Ref,
 } from "react";
 import { createPortal } from "react-dom";
 import { useVimDocumentFocus } from "../../hooks/useVimDocumentFocus";
@@ -252,6 +254,9 @@ export interface HtmlViewerProps {
    * the host's window).
    */
   liveSandbox?: string;
+  /** `src` loads in Plannotator Desktop's browser panel, an Electron `<webview>` (guestFrame.ts), with no proxy.
+   *  The bridge goes into each page only while Annotate is on; `liveSession.origin` is `GUEST_BRIDGE_ORIGIN`. */
+  webview?: boolean;
   /** Live proxied-app mode: render `src` (no sandbox, no srcdoc) instead of
    *  rawHtml. The caller must also set `fullViewport` and `liveSession`. */
   src?: string;
@@ -798,6 +803,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
       resourcePolicy,
       displayedContextAttributes,
       liveSandbox,
+      webview,
       src,
       liveSession,
       currentPageUrl,
@@ -941,6 +947,50 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
     // The step message is honored only while the host has the surface armed, or in Interact when it opted in.
     const annotateModeActiveRef = useRef(annotateModeActive);
     annotateModeActiveRef.current = annotateModeActive;
+    const loadGuestRef = useRef<(() => void) | null>(null);
+    useEffect(() => {
+      const el = iframeRef.current;
+      if (!webview || !isGuestFrame(el)) return;
+      let loaded = false;
+      const load = () => {
+        const live = liveSessionRef.current;
+        if (loaded || !live || !annotateModeActiveRef.current) return;
+        loaded = true;
+        loadGuestBridge(el, live.token);
+      };
+      const onDomReady = () => {
+        loaded = false;
+        load();
+      };
+      const onNavigate = (event: Event) => {
+        const { url, isMainFrame } = event as Event & { url: string; isMainFrame?: boolean };
+        if (isMainFrame === false || !URL.canParse(url)) return;
+        const at = new URL(url);
+        onPageChangeRef.current?.((at.pathname + at.search).slice(0, 2048));
+      };
+      el.addEventListener("dom-ready", onDomReady);
+      el.addEventListener("did-navigate", onNavigate);
+      el.addEventListener("did-navigate-in-page", onNavigate);
+      loadGuestRef.current = load;
+      return () => {
+        el.removeEventListener("dom-ready", onDomReady);
+        el.removeEventListener("did-navigate", onNavigate);
+        el.removeEventListener("did-navigate-in-page", onNavigate);
+        loadGuestRef.current = null;
+      };
+    }, [webview]);
+    useEffect(() => {
+      if (annotateModeActive) loadGuestRef.current?.();
+    }, [annotateModeActive]);
+    // A webview's page is never told the pointer left it. The pointer over this page's own content is not over the guest.
+    useEffect(() => {
+      if (!webview || !annotateModeActive) return;
+      const onOver = (event: PointerEvent) => {
+        if (event.target !== iframeRef.current) postToBridge({ type: `${PREFIX}pointer-left` });
+      };
+      document.addEventListener("pointerover", onOver, true);
+      return () => document.removeEventListener("pointerover", onOver, true);
+    }, [webview, annotateModeActive]); // eslint-disable-line react-hooks/exhaustive-deps
     const stepInInteractRef = useRef(stepInInteract);
     stepInInteractRef.current = stepInInteract;
     const lastStepAtRef = useRef(0);
@@ -967,6 +1017,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
         win.postMessage(msg, "*");
       }
     }, []);
+    const pointerLeft = () => postToBridge({ type: `${PREFIX}pointer-left` });
 
     // In the host's own text (`inline`), never with `fullViewport` or in live mode.
     const inlineMode = !fullViewport && !liveMode && !!inline;
@@ -1567,8 +1618,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
           ));
         }
       }
-      window.addEventListener("message", handler);
-      return () => window.removeEventListener("message", handler);
+      return listenBridgeMessages(handler);
     }, [readOnly, vimHudActive, vimModeEnabled, canCaptureDisplayedContext, clearDisplayedContext]);
 
     useEffect(() => {
@@ -2184,7 +2234,16 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 same-origin XHR) and no srcdoc, unless a host passes `liveSandbox`. A host-served frame
                 (`frameUrl`) keeps the srcdoc frame's sandbox. Srcdoc mode is
                 unchanged. */}
-            <iframe
+            {webview && src ? (
+              <webview
+                ref={iframeRef as unknown as Ref<HTMLWebViewElement>}
+                src={src}
+                style={{ width: "100%", height: "100%", border: "none", display: "flex" }}
+                title={title}
+                onFocus={() => setIframeFocused(true)}
+                onBlur={() => setIframeFocused(false)}
+              />
+            ) : <iframe
               key={resourcePolicy ?? "default"}
               ref={iframeRef}
               allowFullScreen
@@ -2204,6 +2263,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 outline: !readOnly && vimModeEnabled ? "none" : undefined,
               }}
               title={title}
+              onMouseLeave={pointerLeft}
               onFocus={() => setIframeFocused(true)}
               onBlur={(event) => {
                 if (
@@ -2214,7 +2274,7 @@ export const HtmlViewer = forwardRef<ViewerHandle, HtmlViewerProps>(
                 }
                 setIframeFocused(false);
               }}
-            />
+            />}
           </article>
         </div>
 

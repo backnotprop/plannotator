@@ -92,3 +92,34 @@ test.skipIf(!dom)('a burst holds the readable phrase, then skips straight to the
     runSteps.clear();
   }
 });
+
+test.skipIf(!dom)('a coordinator waiting in its terminal says so in words where the working line goes, never "Working"', async () => {
+  const { useThreadWork } = await import('./ThreadWork');
+  const { rexWaitWords } = await import('../coordinator/rexWait');
+  const host = document.createElement('div');
+  host.className = 'pn-inbox';
+  document.body.appendChild(host);
+  const root = createRoot(host);
+  const run = { state: 'working', agent: 'claude-code', launch_id: 'launch', since: new Date().toISOString() } as InboxRun;
+  function Foot({ waiting, working }: { waiting: string | null; working: boolean }) {
+    const work = useThreadWork({ threadId: 'chat', machine: null, feed: [], hidden: true, inFoot: true, onJump: () => {} });
+    return <>{work.strip({ run: working ? run : null, waiting, session: null, phone: false, lists: [], onWaiting: () => null })}</>;
+  }
+  try {
+    expect([rexWaitWords({ state: 'blocked' }), rexWaitWords({ state: 'blocked', kind: 'permission' }), rexWaitWords({ state: 'working' }), rexWaitWords(null)])
+      .toEqual(['Waiting in Rex', 'Waiting in Rex: a permission prompt', null, null]);
+    // No turn the Inbox knows of (the coordinator at 9:15): the words alone, spoken.
+    act(() => root.render(<Foot waiting="Waiting in Rex: a question" working={false} />));
+    expect(host.querySelector('[data-work-waiting][role="status"]')?.textContent).toBe('Waiting in Rex: a question');
+    // A turn the Inbox thinks runs: its pane waits, so the words take the working line's place.
+    act(() => root.render(<Foot waiting="Waiting in Rex" working />));
+    expect(host.querySelector('[data-work-waiting]')?.textContent).toBe('Waiting in Rex');
+    expect(host.textContent).not.toContain('Working');
+    // Not waiting and no turn: no line at all.
+    act(() => root.render(<Foot waiting={null} working={false} />));
+    expect(host.querySelector('[data-work-strip]')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+    host.remove();
+  }
+});
