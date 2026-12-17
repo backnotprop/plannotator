@@ -862,7 +862,7 @@ export const INBOX_CARD_GUIDE = [
   "",
   "The card is all they see: it is shown alone (Decide, phone, notifications), so all it needs goes inside the block, never \"above\", \"the thread\" or a file name. After the question, plain sentences: how it is today, first; why it comes up now, tied to their request in their words, linked (`[your message](#thread=<id>&msg=<id>)`); what each choice changes for the people who use the product. No ids or code names they never met (PR or decision numbers, branches, internal services). If a choice undoes something they decided, say what. Asking to run something? Show the exact command. Then `Stakes: <what being wrong costs>`, `Holds up: <work that waits while you go on>`, and `Stopped: <why>` only when you cannot go on (never `Stopped: no`). Choices stay in their natural order, each saying what it changes; then `Recommended: <label>` on its own line and `Why: <one line>`. Never add an Other choice.",
   "",
-  "Show the real thing only when words fall short: a page to try is `Prototype: <page>` under its choice (click through it first); looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once; a flow or structure, a `mermaid` diagram; numbers, a short table. A picture goes where you write about it, not only in `attachments`.",
+  "Show the real thing when words fall short: a page to try is `Prototype: <page>` under its choice (click through it first); looks to pick are picture choices, `- [ ] A · Label — ![Label](path) what changes`, today's screen always, once; a live page, an ```html fence; a flow or structure, a `mermaid` diagram; numbers, a short table. Pictures go in the block, not only in `attachments`.",
   "",
   "One question per decision, one card per message where you can: cards sent together get worse answers. `:::question-multi`: several picks; `:::question-text`: free text.",
   "",
@@ -882,12 +882,12 @@ export const INBOX_CARD_GUIDE = [
   "",
   "Not \"Merge #412 as above?\" but \"Pin the total next to Pay on harbor's phone checkout? Today it scrolls away on long orders.\"",
   "",
-  "Every other card line (Shows, Goal, Assumes, Details, Pros/Cons, Where/Before/After, scenario tables, Reversible, Replaces): `plannotator inbox --help questions`.",
+  "Every other card line (Shows, Goal, Assumes, Details, Pros/Cons, Where/Before/After, scenario tables, Reversible, Replaces): `plannotator inbox --help questions` (MCP: `inbox_help`, topic `questions`).",
 ].join('\n')
 
 /** Every block the person acts on besides a question, in short; the syntax is in `plannotator inbox --help`. */
 export const INBOX_BODY_BLOCKS = [
-  "`:::action`: only a true blocker the person must do outside this chat (approve a deploy, sign in): first line the order, then why, each command in its own ``` block; never a decision, work you can do or status. `:::run` and `:::secret`: `plannotator inbox --help`.",
+  "`:::action`: only a true blocker the person must do outside this chat (approve a deploy, sign in): first line the order, then why, each command in its own ``` block; never a decision, work you can do or status.",
   '',
   INBOX_PLAN_GUIDE,
   '',
