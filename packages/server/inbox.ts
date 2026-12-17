@@ -10527,8 +10527,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const cloudView = () => ({ agents: cloudAgents.listed().map(cloudAgents.view) });
         if (path === "/api/inbox/cloud-agents" && req.method === "GET") return json({ ...cloudView(), available: await cloudGate.available(cloudAgents.listed().length) });
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
-        // Pairing, Test, keys and the wake address only while the person has cloud agents on: off, nothing is changed or woken.
-        if (!cloudAgentsOn()) return json({ error: "Cloud agents are off on this computer.", code: "cloud_agents_off" }, 404);
+        // Paired agents (pairing, Test, keys, the wake address) are not behind `cloud-agents`, which is boat and Conductor
+        // alone: they work as in 0.29.37 with that switch off.
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
         try {
