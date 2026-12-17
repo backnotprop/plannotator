@@ -80,7 +80,8 @@ import { RunLine, RunLineAfter } from './RunLine';
 import { ChatAction } from './ChatAction';
 import { RunStopPlace } from './RunStop';
 import { FootDescriptions } from './FootDescriptions';
-import { ReplyContext, replyContexts } from '../coordinator/ReplyContext';
+import { originalOf, ReplyContext, replyContexts } from '../coordinator/ReplyContext';
+import { repliesBelow } from '../repliesTo';
 import { useWorkerLinks } from '../coordinator/workerLinks';
 import { coordinatorChatSpeaker, speaksForCoordinator } from '../coordinator/coordinatorSpeaker';
 import { runLineSpeaks } from './runLineSpeaks';
@@ -209,7 +210,7 @@ import { INBOX_REPLY_SKILL_AUDIENCE, annotationSkillTexts, inboxSkillFilter, inb
 import { fetchSkillCatalog, getCachedSkillCatalog } from '@plannotator/ui/utils/skillCatalog';
 import { type ActionMark } from './ActionChecklist';
 import { Tip } from './Tip';
-import { SentQuoteLine } from './ReplyQuote';
+import { ReplyLinks, SentQuoteLine } from './ReplyQuote';
 import { arrowReply, quoteToSend, selectedWordsIn } from '../replyQuote';
 import { useDiagramQuoteHost } from '../ask/DiagramThreadScope';
 import { useReplyQuote } from '../useReplyQuote';
@@ -877,7 +878,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     element.scrollIntoView?.({ block: landingBlock(body, element), behavior: reduced ? 'auto' : 'smooth' });
     if (!element.hasAttribute('tabindex')) element.setAttribute('tabindex', '-1');
     element.focus({ preventScroll: true });
-    if (target.kind !== 'message') {
+    if (target.kind !== 'message' || target.ring) {
       element.classList.remove('ib-q-target-out');
       element.classList.add('ib-q-target');
       setTimeout(() => {
@@ -3382,6 +3383,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     const drawn = drawnMessages(feed, { launchOn: promptsOn, hidden: hiddenEarlier });
     return replyContexts(feed.filter(m => !m.taken_back_at && drawn(m)), sentAnswersByReply);
   }, [coordinatorChat, feed, promptsOn, hiddenEarlier, sentAnswersByReply]);
+  // The other way round, in every thread: the replies the person's message links down to (repliesTo.ts).
+  const replyLinks = useMemo(() => repliesBelow(feed.filter(drawnMessages(feed, { launchOn: promptsOn, hidden: hiddenEarlier })).filter(m => !m.taken_back_at)), [feed, promptsOn, hiddenEarlier]);
+  const jumpToReply = (messageId: string) => jumpTo({ kind: 'message', messageId, ring: true });
   // A reply the person sent to another session names the session that took it
   // ("Claude Code (another session)" when it is the asker's own host).
   const toName = (message: InboxMessageWire, to: { host: string; session: string }) => // two agents: as the "to" list names it
@@ -4869,6 +4873,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           const revealed = revealedId === message.id;
           const earlier = earlierDelivered(message);
           const originals = contexts?.get(message.id);
+          const below = isAgent ? undefined : replyLinks.get(message.id);
           const contents = (children: React.ReactNode) => coordinatorChat && !isAgent && !message.coordinator_note && !isInboxNote(message)
             ? <PersonMessage message={message} answers={preview?.answers ?? sentAnswersByReply.get(message.id)}
                 comments={preview?.comments ?? sentCommentsByReply.get(message.id)?.groups}
@@ -4981,6 +4986,9 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   />
                 )}
                 </>)}
+                {below && (coordinatorChat
+                  ? <ReplyContext down originals={below.map(m => originalOf(m, sentAnswersByReply))} name={m => speakerOf(m).name} jump={quoted => jumpToReply(quoted.of)} />
+                  : <ReplyLinks replies={below} phone={phone} onJump={jumpToReply} />)}
                 {isAgent && message.combine_left && <CombineLeftNote left={message.combine_left} />}
                 {message.guide &&
                   (codeReview && message.guide.review ? (

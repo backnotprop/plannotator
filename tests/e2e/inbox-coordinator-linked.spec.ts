@@ -821,6 +821,18 @@ for (const phone of [false, true]) {
       await pane.getByRole('button', { name: 'Back to where you were' }).click({ timeout: 8_000 });
       await expect(link).toBeInViewport();
       await expect(link).toBeFocused();
+      // The other way round: the message links down to its replies, the newest on the line.
+      const original = pane.locator(`[data-message-article="${ids[0]}"]`);
+      const down = original.locator('[data-reply-link]');
+      await expect(down).toHaveCount(1);
+      await expect(down).toHaveText(/The signed build is now live\./);
+      await expect(original.getByRole('button', { name: 'Show 1 more reply' })).toBeVisible();
+      await down.scrollIntoViewIfNeeded();
+      if (phone) await down.tap();
+      else await down.press('Enter');
+      await expect(last).toBeFocused();
+      await expect(last).toHaveClass(/ib-q-target/);
+      await expect(last).toBeInViewport();
     } finally {
       await view.close();
       await pressOn(`/api/inbox/coordinators/${made.coordinator.id}/end`, {}, owner);
