@@ -53,7 +53,9 @@ export function ThreadSlot({ paneId, threadId, active, shown: onPage = true, hel
   const owner = threadId ? machines.linked.find((m) => m.id === machineOf(threadId)) : undefined;
   const away = owner ? threadAwayLine(owner) : null;
   const awayWait = !!load && !(thread && thread.thread_id === threadId) && (((!!away || !!load.waiting) && load.state === 'failed') || load.state === 'refused');
-  const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId);
+  // A thread its read marks as a coordinator's chat waits for the coordinators' record, unless the switch is known off here.
+  const coordinatorChat = thread?.thread_id === threadId && thread.coordinator_chat === true && settings?.experimental?.coordinator?.on !== false;
+  const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId, coordinatorChat);
   const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending && coordinatorReady;
   useEffect(() => {
     if (ready) shown.current = threadId;

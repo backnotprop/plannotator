@@ -3310,6 +3310,11 @@ export interface InboxThread {
   pull_keys?: string[];
   /** The window's read only: the thread is in Priority because an agent added it (`InboxPriorityEntry.by`), and when. */
   priority_by?: { at: string; by: InboxLineBy };
+  /**
+   * The window's read only, with the experimental switch `coordinator` on: the thread is a live coordinator's chat, so the
+   * window draws it once the coordinators' record is in (coordinator/chatReady.ts). Absent otherwise and from an older Inbox.
+   */
+  coordinator_chat?: true;
   messages: InboxMessageWire[];
 }
 

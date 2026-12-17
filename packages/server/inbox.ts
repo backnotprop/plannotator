@@ -9180,6 +9180,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // An agent's add to Priority (its command's `by`): the thread says who added it.
       ...((added) => (added?.by && !thread.resolved_at ? { priority_by: { at: added.at, by: added.by } } : {}))(store.priorities().threads.find((e) => e.thread_id === thread.thread_id)),
       ...(codeReviewOn() && pullOwners.started().has(thread.thread_id) ? { review_started: true as const } : {}),
+      // A live coordinator's chat: the window holds its first draw until the coordinators' record is in (chatReady.ts).
+      ...(coordinatorOn() && coordinators.chat(thread.thread_id) ? { coordinator_chat: true as const } : {}),
       ...(launch.opensOf(thread.thread_id, (session) => rexHints([session]).has(session) && rex.offersShow("anywhere")) ? { agent_opens: true as const } : {}),
       // Swarm (additive, only while its switch is on): the summary row, the Ghost button and the status view read it.
       ...(swarmOn() && store.swarmOf(thread.thread_id) ? { swarm: swarmWire(store, thread.thread_id, swarmCtx.live, swarmCtx.far?.nameOf) } : {}),
