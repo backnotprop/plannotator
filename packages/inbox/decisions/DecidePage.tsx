@@ -22,7 +22,7 @@ import { agentNamesNow } from '../agents/agentNames';
 import type { InboxDecided } from '../../shared/inbox/decided';
 import { ContextMarkdown } from '../components/ContextMarkdown';
 import { ReviewItem, type ReviewDraft } from '../coordinator/ReviewItem';
-import { present, feedbackSender, markSeen } from '../coordinator/reviewActions';
+import { present, feedbackSender } from '../coordinator/reviewActions';
 import '../coordinator/reviewWindow.css';
 import '../coordinator/reviewItem.css';
 import './decidePage.css';
@@ -243,11 +243,9 @@ function Finished({ item, openThread }: { item: InboxLookItem; openThread: (thre
       return [...model.attachments, ...(model.inline_images ?? [])];
     },
   });
-  const loaded = useRef(false);
   if (!files.data) return <p role="status">Loading pictures…</p>;
-  loaded.current = true;
   return <ReviewItem key={item.id} item={present(item, files.data, undefined)} draft={draft} step={() => {}}
-    onSeen={() => { void markSeen(item.id); }} change={patch => setDraft(d => ({ ...d, ...patch }))} pending={false}
+    change={patch => setDraft(d => ({ ...d, ...patch }))} pending={false}
     send={() => send(item, draft, files.data!)}
     source={{ id: item.thread.id, messageId: item.id, name: item.thread.thread_name || item.thread.subject || item.title }}
     thread={() => openThread(item.thread.id, item.id)} />;
