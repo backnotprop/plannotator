@@ -35,7 +35,7 @@ export interface OverviewRow {
   stale: boolean;
   /** Agents not ended on it. Every Claude Code session on a machine shares its one login, so they count on the account in use. */
   agents: number;
-  /** An account added in its own folder (experimental.accounts): what Remove takes, here or on a linked machine. */
+  /** An account added in its own folder: what Remove takes, here or on a linked machine. */
   removable?: { id: string; machine: string | null } | null;
   /** A Claude account at or near a limit: where a reset of its is used (components/LimitReset.tsx). */
   claudeReset?: boolean;
@@ -116,6 +116,10 @@ function claudeRow(accounts: InboxAccount[], account: InboxAccount, answeredAt: 
   const removable = account.id ? { id: account.id, machine: machine?.id ?? null } : null;
   const base = { key, name, plan, ...(account.active ? { claudeMain: { machine: machine?.id ?? null } } : {}), note: machine ? `on ${machine.name}` : null, extra: null, readAt, stale: stale(readAt, now), agents, removable };
   if (account.usageStatus === 'api_key') return { ...base, note: [base.note, 'API key, no plan limits'].filter(Boolean).join(' · '), cells: [], problem: null };
+  // A third-party provider: no Claude plan to show.
+  if (account.usageStatus === 'no_plan') return { ...base, note: [base.note, 'No plan limits'].filter(Boolean).join(' · '), cells: [], problem: null };
+  // `claude /login` signs in Main, never an added account's own folder: that one is added again.
+  if (account.id && (account.usageStatus === 'relogin_required' || account.usageStatus === 'no_credentials')) return { ...base, cells: [], problem: { text: 'Login expired. Remove it and add it again.' } };
   if (account.usageStatus === 'relogin_required') return { ...base, cells: [], problem: { text: 'Login expired', command: 'claude /login' } };
   const usage = account.usage;
   if (!usage) return { ...base, readAt: null, stale: false, cells: [], problem: { text: 'No reading yet' } };
@@ -144,8 +148,7 @@ function claudeGroup(self: Timed<AccountsView> | null, machines: MachineAccounts
   let line: string | null = null;
   const view = self?.read ?? null;
   if (view?.state === 'accounts') rows.push(...view.accounts.map((account) => claudeRow(view.accounts, account, self!.at, now, null, running)));
-  // `off` (experimental.accounts): nothing is read, and nothing is said of it.
-  else if (view?.state === 'not_installed') line = 'Claude Code wasn’t found on this computer.';
+  // Not installed says nothing here: with a Claude Code agent known there, the set-up row does (usageSetup.ts).
   else if (view?.state === 'failed' || view?.state === 'unreachable') line = CLAUDE_FAILED;
   for (const machine of machines) {
     if (machine.read?.state !== 'accounts') continue;
@@ -158,7 +161,7 @@ function claudeGroup(self: Timed<AccountsView> | null, machines: MachineAccounts
 
 const CODEX_COLUMNS = ['5 hours', 'Week'];
 
-/** One Codex account: Main (no `id`), or one added in a folder of the Inbox's own (experimental.accounts), which Remove takes. */
+/** One Codex account: Main (no `id`), or one added in a folder of the Inbox's own, which Remove takes. */
 function codexRow({ number, name, id, account: read }: InboxCodexAccountRow, at: number, now: number, machine: LinkedUsage | null, running: RunningAgents): OverviewRow | null {
   // A linked machine's Main with no Codex login has nothing to show here; this computer's says how to sign in.
   if (read.state === 'missing' || (machine && !id && read.state === 'signed_out')) return null;
@@ -206,7 +209,7 @@ export interface LinkedUsage {
   id: string;
   name: string;
   codex?: Timed<InboxCodexAccount> | null;
-  /** Codex accounts added there (experimental.accounts). */
+  /** Codex accounts added there. */
   codexAdded?: Timed<InboxCodexAccountRow[]> | null;
   antigravity: Timed<InboxAntigravityUsage> | null;
   opencode: Timed<InboxOpenCodeUsage> | null;
@@ -300,7 +303,7 @@ export interface OverviewInput {
   machinesAt: number;
   /** Codex's Main on this computer. */
   codex: Timed<InboxCodexAccount> | null;
-  /** Codex accounts added here (experimental.accounts). */
+  /** Codex accounts added here. */
   codexAdded?: Timed<InboxCodexAccountRow[]> | null;
   opencode: Timed<InboxOpenCodeUsage> | null;
   antigravity?: Timed<InboxAntigravityUsage> | null;

@@ -53,7 +53,6 @@ import { CoordinatorSettingsRow } from '../coordinator/CoordinatorSettingsRow';
 import { AssistantSettings } from '../assistant/AssistantSettings';
 import { AssistantSwitchRow } from '../assistant/AssistantSwitchRow';
 import { SuperSwitchRow } from '../super/SuperSwitchRow';
-import { AccountsSwitchRow } from './AccountsSwitchRow';
 import type { ExperimentalSwitch } from '../capabilities';
 import { reviewOnlyOf } from '../reviewOnly';
 import { useFullInboxRow } from './FullInboxRow';
@@ -648,7 +647,6 @@ function CapabilitiesSection({
             <CoordinatorSettingsRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <AssistantSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             <SuperSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
-            <AccountsSwitchRow experimental={experimental} onToggleExperimental={onToggleExperimental} />
             {floatRow && (
               <div className="ib-prow" data-settings-float-drafts="">
                 <span className="ib-txt">
@@ -1151,7 +1149,7 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'accounts':
         body = (
           <>
-            <AccountsSection machine={machines.find((machine) => machine.self)?.name} claude={settings.experimental?.accounts?.on === true} />
+            <AccountsSection machine={machines.find((machine) => machine.self)?.name} />
             {settings.linear_key && <LinearKeySettings initial={settings.linear_key} where={voiceWhere(settings.voice ?? null)} />}
             <PlannotatorAccountSettings />
           </>
@@ -1356,7 +1354,7 @@ export function SettingsPage(props: SettingsPageProps) {
             <h1 ref={heading} tabIndex={-1}>
               {SETTINGS_SECTION_LABEL[section]}
             </h1>
-            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh claude={settings.experimental?.accounts?.on === true} />}
+            {section === 'agents' ? <ConnectAgentPill mcpCommand={settings.mcp_command ?? null} /> : <AccountsRefresh />}
           </div>
         ) : (
           <h1 ref={heading} tabIndex={-1}>

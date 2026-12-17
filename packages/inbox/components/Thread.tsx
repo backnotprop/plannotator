@@ -4388,6 +4388,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       slot={setStopSlot}
       sendRef={sendRef}
       sendAria={sendAria}
+      phone={phone}
       sendWord={planThread.sendWord}
       answers={(nextChat.field ? next.picks.size : draftAnswers.length) + (welcomeWords ? 1 : 0)} hasWords={nextChat.field ? nextChat.typed : hasWords}
       sending={sending && !next.send}
@@ -4397,6 +4398,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     />
   );
   // The same controls beside the field in chats and beside Reply in ordinary threads.
+  const stepsButton = !footWork && !chatSend && !work.active && stepLists.length > 0 ? <StepsButton {...stepsProps} /> : null;
   const footTools = (
     <>
       {ackOffered && !coordinatorChat && !boxAway.away && !waiting && !planWaiting && !draftKept && (
@@ -4408,6 +4410,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           openRequest={trayRequest}
         />
       )}{phone && !coordinatorChat && <ShipItPill thread={thread} />}
+      {/* A coordinator's box: the step first, then the open questions, as drawn ("A · Line above"). */}
+      {coordinatorChat && stepsButton}
       {openQShown && (
         <OpenQuestionsButton
           questions={openQ.questions} actions={openActions} decide={decide}
@@ -4427,7 +4431,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       <PlanWaitingChip messages={thread.messages} closed={resolved && !cameBack} onJump={(messageId) => jumpTo({ kind: 'message', messageId })} />
       {/* The session ended (the note above says so): what the person can do about it; one line on a phone too (thread/phoneFootFit.ts). */}
       {endedActions}
-      {!footWork && !chatSend && !work.active && stepLists.length > 0 && <StepsButton {...stepsProps} />}
+      {!coordinatorChat && stepsButton}
     </>
   );
   /** What the open box shows and does (components/reply/ReplyBox.tsx), read by its controller as the box is drawn. */

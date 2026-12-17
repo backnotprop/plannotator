@@ -2,6 +2,9 @@
  * The `coordinator` window's list (docs/agent-guides/inbox-coordinator.md): each thread a coordinator holds goes in one
  * group, from what the Inbox already knows of it, read the way Grid reads it (`gridPlace`, its thresholds): Grid's
  * "Needs you" takes priority over a merge. A landed PR counts as merged once any checklist is complete.
+ * A checklist step left `waiting` never puts a thread under "Needs you": only what the person can act on does (a
+ * question, an action item, a plan, an unsent pick, a terminal prompt). Its worker's words go to the coordinator,
+ * whose `tell` is not the person's answer, so such a step would stand there with nothing to answer.
  * A thread the coordinator marked done with no merged PR is done, or working while its agent works again.
  * Stuck is only an agent that should be going on and cannot without someone (coordinator-stuck.ts decides it). A PR open for
  * review (not a draft) is in review, however quiet its agent; the rest is working, one that finished its turn and waits too:
@@ -51,8 +54,6 @@ export interface CoordinatorGroupIn {
   release?: string | null;
   /** Its agent was stopped (by the person, the coordinator or an Inbox restart) and has not started again: never drawn as working now. */
   stopped?: boolean;
-  /** The owner still sees a waiting step, with no answer since it was written. */
-  stepsWaiting?: boolean;
   /** It is stuck, and why (coordinator-stuck.ts `coordinatorStuck`). */
   stuck?: { why: string | null } | null;
   /** The coordinator's correction that holds now (coordinator-correct.ts `correctionOf`): waiting is not stuck, working is not merged. */
@@ -74,8 +75,6 @@ export function coordinatorPlaceOf(t: GridThreadIn, now: number, extra: Coordina
   const steps = t.steps && t.steps.total > 0 ? { done: Math.min(t.steps.done, t.steps.total), total: t.steps.total } : null;
   const base = { steps, pr: line.pr, at: line.at };
   if (line.group === "you") return { ...base, group: "needs_you", mark: t.actions > 0 && t.open <= t.actions ? "action" : "question", why: line.ask };
-  // Marked done, only a question or an action item (above) is still the person's: a step left waiting is not.
-  if (extra.stepsWaiting && !extra.done) return { ...base, group: "needs_you", mark: "question", why: "Waiting on you" };
   // A merged phase isn't the end of a checklist. Keep the PR label, but place the
   // remaining work by the agent's activity, including a stopped or stale worker.
   // So is one the coordinator corrected to working: it looked, and the work goes on.
