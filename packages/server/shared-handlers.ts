@@ -27,7 +27,6 @@ import { saveDraft, loadDraft, deleteDraft, getDraftGeneration, missingDraftHead
 import { faviconBody, faviconIcoBody } from "@plannotator/shared/favicon";
 import { getPlannotatorDataDir } from "@plannotator/shared/data-dir";
 import { customThemesAnswer, pageWithCustomThemes } from "@plannotator/shared/theme-files";
-import { getServerConfig } from "./config";
 import { saveToObsidian, saveToBear, saveToOctarine, saveToNotion } from "./integrations";
 import type { ObsidianConfig, BearConfig, OctarineConfig, NotionConfig, IntegrationResult } from "./integrations";
 import { listReferenceSkills, readReferenceSkillContent } from "./review-skill-loader";
@@ -239,24 +238,13 @@ export function handleApiNotFound(path: string): Response {
 }
 
 /**
- * Serve the app favicon. Used by all 3 servers (plus goal-setup).
- *
- * Reads the persisted style (Glass, Face or P; Glass when nothing is
- * stored) so the first painted frame already shows the person's icon. Without
- * this the static route always answered one icon and the preference only
- * landed once React mounted, i.e. a visible flash on every load.
- *
- * Two URLs, each with three possible payloads: `/favicon.ico` (what every
- * entry HTML links, see apps/hook/index.html: Glass's multi-size .ico, so the
- * tab shows its hand-pixelled 16 or 32 frame) and `/favicon.png` (one PNG, for
- * anything that links it and for the Inbox's tab-count badge). The response
- * declares its type and is not cached: a day-long cache would re-paint the old
- * icon after a switch. loadConfig() is a small unmemoized JSON read, once per
- * page load.
+ * Serve the app favicon (core/favicon.ts: Tater sitting, the one icon everybody gets). Used by all 3 servers (plus
+ * goal-setup). `/favicon.ico` (what every entry HTML links, see apps/hook/index.html) answers the multi-size .ico,
+ * `/favicon.png` one PNG (for anything that links it, and the Inbox's tab-count badge). Not cached, so a browser that
+ * still holds an older release's icon picks this one up at the next load.
  */
 export function handleFavicon(pathname = "/favicon.png"): Response {
-  const style = getServerConfig(null).favicon;
-  const { body, contentType } = pathname === "/favicon.ico" ? faviconIcoBody(style) : faviconBody(style);
+  const { body, contentType } = pathname === "/favicon.ico" ? faviconIcoBody() : faviconBody();
   return new Response(body, {
     headers: { "Content-Type": contentType, "Cache-Control": "no-cache" },
   });

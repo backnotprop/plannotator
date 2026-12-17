@@ -252,9 +252,10 @@ export type InboxRex = ReturnType<typeof createInboxRex>;
 
 /**
  * Where the window a Show in Rex click came from is: `here`, this computer's own window; `away`, another computer's
- * (the tailnet, or a linked machine's window through the machine link).
+ * (the tailnet, or a linked machine's window through the machine link). `anywhere`: from another computer's, and with
+ * none of the person's apps attached from elsewhere, the one on this computer (a permission card's Continue in Rex).
  */
-export type InboxRexReach = "here" | "away";
+export type InboxRexReach = "here" | "away" | "anywhere";
 
 /** The first block id in a Rex answer's `block_ids` (the pane a new window starts with), or null. */
 function firstBlock(ids: unknown): string | null {
@@ -513,7 +514,8 @@ export function createInboxRex(options: InboxRexOptions) {
       const here = appHereOf(apps);
       return here ? [here] : [];
     }
-    return apps.filter((app) => !app.local && app.mine);
+    const far = apps.filter((app) => !app.local && app.mine);
+    return far.length === 0 && reach === "anywhere" ? showApps(apps, headless ? "away" : "here") : far;
   };
   /** One name for the apps a Show asks (what a refusal is kept under); null: none. */
   const showKey = (apps: readonly RexApp[]): string | null => (apps.length === 0 ? null : apps.map((app) => app.id).sort().join(","));
@@ -896,7 +898,7 @@ export function createInboxRex(options: InboxRexOptions) {
      * refused a Show in the last minute. `reach`: where the window asking is.
      */
     offersShow(reach: InboxRexReach = "here"): boolean {
-      const key = reach === "here" ? appHere() : seen.away;
+      const key = reach === "here" ? appHere() : seen.away ?? (reach === "anywhere" ? appHere() : null);
       const refusedAt = key === null ? undefined : refusedShow.get(key);
       return key !== null && !(refusedAt !== undefined && now() - refusedAt < showRefused);
     },

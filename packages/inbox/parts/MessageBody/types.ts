@@ -16,6 +16,7 @@ import type { QuestionLooksHostValue } from '@plannotator/ui/components/blocks/Q
 export interface MessageBodyProps {
   /** Draw only this question's card (decision mode, one question at a time); absent: the whole message. */
   onlyQuestion?: string;
+  hideQuestionStatus?: boolean;
   /** The file open beside the thread (its attachment id): a question's thing to look at that is it is marked open. */
   openFile?: string | null;
   /** A host's own way to open a question's things to look at (Decision mode's viewer); absent: the thread's. */
@@ -79,8 +80,8 @@ export interface MessageBodyProps {
   answers: ReadonlyMap<string, QuestionAnswer>;
   onPick: (key: string, answer: QuestionAnswer | null) => void;
   footerFor: (key: string) => string | null;
-  /** Undo on a skipped card's foot: the question opens again. Absent: no Undo (a message that takes no answers). */
-  onReopenSkip?: (key: string) => void;
+  /** A question its Skip closed keeps its card usable until its agent is told (`onPick` opens it again). Absent: it locks. */
+  skipStays?: boolean;
   /** A superseded question's card in place of its answer card (the question's key and number), or undefined to keep it. */
   renderReplacedCard?: (key: string, number: number) => React.ReactNode | undefined;
   /** The "Replaces …" line under a question's prompt, or null. */

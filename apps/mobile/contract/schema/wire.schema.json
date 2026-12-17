@@ -4757,6 +4757,25 @@
           "type": "boolean",
           "const": true
         },
+        "boat_branch": {
+          "type": "string"
+        },
+        "boat_from": {
+          "type": "object",
+          "properties": {
+            "commit": {
+              "type": "string"
+            },
+            "says": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "commit",
+            "says"
+          ],
+          "additionalProperties": true
+        },
         "orca": {
           "$ref": "#/$defs/InboxLaunchOrca"
         }
@@ -5137,6 +5156,9 @@
               "type": "null"
             }
           ]
+        },
+        "latest_command": {
+          "type": "number"
         },
         "section": {
           "$ref": "#/$defs/InboxSectionId"
@@ -5782,6 +5804,19 @@
       "additionalProperties": true,
       "x-source": "packages/core/inbox-looks.ts"
     },
+    "InboxLookSeen": {
+      "type": "object",
+      "properties": {
+        "at": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "at"
+      ],
+      "additionalProperties": true,
+      "x-source": "packages/core/inbox-looks.ts"
+    },
     "InboxLooked": {
       "type": "object",
       "properties": {
@@ -5927,6 +5962,16 @@
             }
           ]
         },
+        "look_seen": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/InboxLookSeen"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "moves": {
           "anyOf": [
             {
@@ -6062,6 +6107,7 @@
               "enum": [
                 "answer",
                 "assistant",
+                "made",
                 "plan",
                 "send",
                 "start",
@@ -10250,6 +10296,9 @@
             "repo_known": {
               "type": "boolean",
               "const": true
+            },
+            "root_shown": {
+              "type": "string"
             }
           },
           "required": [
@@ -10290,6 +10339,10 @@
               "type": "null"
             }
           ]
+        },
+        "agent_opens": {
+          "type": "boolean",
+          "const": true
         },
         "swarm": {
           "$ref": "#/$defs/InboxThreadSwarm"

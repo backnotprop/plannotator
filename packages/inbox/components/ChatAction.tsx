@@ -20,7 +20,7 @@ export function ChatAction({ action, slot, sendRef, sendAria, sending, disabled,
   hasWords: boolean;
 }) {
   const finish = action === 'finish';
-  // The Send on a passed-up card answers just that card. The footer delivers the whole draft.
+  // The chat's own answers. One to a question it passed up goes with that card's Send.
   const bulk = action === 'send' && !sendWord && answers > 0;
   const answerLabel = hasWords ? `Send with ${plural(answers, 'answer')}` : answers === 1 ? 'Send answer' : `Send ${plural(answers, 'answer')}`;
   const label = finish ? 'Stop dictating' : action === 'stop' ? 'Stop' : sendWord ?? (bulk ? answerLabel : 'Send');

@@ -28,8 +28,8 @@ export function passedUpOf(coordinator: InboxCoordinator): PassedUpItem[] {
     .flatMap((m) => (m.passed_up ?? []).filter((p) => !p.as).map((p) => ({ ...p, thread_id: m.thread_id, from: p.from_message_id ?? m.from_message_id, machine: threadMachine(coordinator, m) })));
 }
 
-/** Whether it still waits for an answer: one picked is in the person's draft, out of the count as the chat's own picked question is. */
-export const unanswered = (item: PassedUpItem): boolean => item.now?.state === 'waiting' && !item.now.picked;
+/** Whether it still waits on the person. One picked does until its card's Send: nothing else says in the chat that it has not gone. */
+export const unanswered = (item: PassedUpItem): boolean => item.now?.state === 'waiting';
 
 export const PASSED_UP_READ_MS = 10_000;
 

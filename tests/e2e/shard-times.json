@@ -429,5 +429,6 @@
   "toolstrip-rtl.spec.ts": 9,
   "toolstrip-stacking.spec.ts": 30,
   "vscode-guides-answer.spec.ts": 2,
-  "vscode-guides-sanitize.spec.ts": 10
+  "vscode-guides-sanitize.spec.ts": 10,
+  "inbox-coordinator-first-message.spec.ts": 90
 }

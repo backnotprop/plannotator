@@ -161,6 +161,22 @@ describe("Ship it on a thread", () => {
     expect(w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "Anything else?" }).message.thread_id).not.toBe(w.thread);
   });
 
+  test("after a restart, an archived shipping thread is still its agent's: a message without reply_to lands there, in the older of two", () => {
+    const w = world();
+    w.control.press(w.thread, "press-1");
+    w.deliver(w.all().at(-1)!.id);
+    const newer = w.store.sendMessage({ project_id: w.project.id, author: AGENT, body: "The cache fix is ready.", subject: "Cache fix" }).message.thread_id;
+    w.control.press(newer, "press-2");
+    // Archived newest first: the older thread is still the one a walk of the log meets first.
+    w.store.resolveThread(newer, true, "person");
+    w.store.resolveThread(w.thread, true, "person");
+    w.control.close();
+    const again = InboxStore.open(w.dir, { now: () => new Date(w.now()) });
+    expect(again.sendMessage({ project_id: w.project.id, author: AGENT, body: "CI is green on harbor#15." }).message.thread_id).toBe(w.thread);
+    // Another session's message without reply_to starts its own thread.
+    expect(again.sendMessage({ project_id: w.project.id, author: { ...AGENT, session: "ses_other" }, body: "Hello." }).message.thread_id).not.toBe(w.thread);
+  });
+
   test("archived by hand, it ships on: reminders keep coming, after a restart too; merged marks it shipped", async () => {
     const w = world();
     w.control.press(w.thread, "press-1");

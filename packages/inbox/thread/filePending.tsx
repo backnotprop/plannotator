@@ -1,6 +1,6 @@
 import { createPortal } from 'react-dom';
-import { useFileTools } from '../coordinator/fileTools';
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
+import { BehindChatFile, useFileTools } from '../coordinator/fileTools';
+import { useContext, useLayoutEffect, useMemo, useRef, type CSSProperties, type ReactNode } from 'react';
 import { inboxVideoMeta, type InboxAttachment, type InboxAttachmentState, type InboxInlineImage } from '@plannotator/core/inbox-attachments';
 import type { InboxMessageWire } from '@plannotator/core/inbox-types';
 import { inboxViewKind } from '../attachments';
@@ -16,7 +16,7 @@ import { whenTime } from '../format';
 import { useNarrowerThan } from '../narrower';
 import { optionOf, optionSetOf, parseOptionSetId } from '../optionSets';
 import { markImageComposer } from '../pageMarks';
-import { useShortcutScope } from '../panes/scope';
+import { PaneScopeContext, usePaneScope, useShortcutScope } from '../panes/scope';
 import { PaneCommentsButton } from '../parts/PaneCommentsButton';
 import { inboxFileViewerShortcuts } from '../shortcuts/fileViewer.shortcuts';
 import { inOverlay, isComposingKey, isEditableTarget, keyTarget, modalOpen } from '../shortcuts/guards';
@@ -69,9 +69,27 @@ function controlSelector(el: Element): string | null {
   return data.length > 0 ? tag + data.join('') : null;
 }
 
+/** Keep one HTML viewer when the person selects
+ * Threads or a worker. Active frames park (usePageStack). Give keys to the visible
+ * panel. A close, another file, leaving the chat or a fresh route drops it. */
+function TabViewer({ keep, children }: { keep: boolean; children: ReactNode }) {
+  const behind = useContext(BehindChatFile);
+  const scope = usePaneScope();
+  const inactive = useMemo(() => ({ ...scope, active: false }), [scope]);
+  const last = useRef<ReactNode>(null);
+  useLayoutEffect(() => {
+    if (!behind) last.current = keep ? children : null;
+  }, [behind, keep, children]);
+  return (
+    <PaneScopeContext.Provider value={behind ? inactive : scope}>
+      {behind ? last.current : children}
+    </PaneScopeContext.Provider>
+  );
+}
+
 /** Keep the viewer under the thread’s providers and refs while the tab owns its layout. */
-export function inFileHost(host: HTMLElement | null | undefined, viewer: ReactNode) {
-  return host === undefined ? viewer : host && createPortal(viewer, host);
+export function inFileHost(host: HTMLElement | null | undefined, keep: boolean, viewer: ReactNode) {
+  return host === undefined ? viewer : host && createPortal(<TabViewer keep={keep}>{viewer}</TabViewer>, host);
 }
 
 export interface FilePanePendingProps {

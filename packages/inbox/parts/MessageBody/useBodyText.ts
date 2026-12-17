@@ -2,6 +2,7 @@
 import { useCallback, useMemo, useRef, useSyncExternalStore } from 'react';
 import { inboxAddresses, onInboxAddresses } from '../../links';
 import { inboxNoteBlocks } from '@plannotator/core/inbox-context-notes';
+import { withQuestionAround } from '@plannotator/core/inbox-question-alone';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
 import { withoutInboxActionsSection } from '@plannotator/core/inbox-actions';
 import { withoutInboxReplyQuoteLead } from '@plannotator/core/inbox-reply-quote';
@@ -16,7 +17,10 @@ import { linkHashtags, useLiveInitiatives } from '../../hashtags';
 import type { MessageBodyProps } from './types';
 
 /** The body's text as drawn: the person's own words apart from what a Send added, links, notes and the parsed blocks. */
-export function useBodyText({ message, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes }: Pick<MessageBodyProps, 'message' | 'sentActions' | 'sentAnswers' | 'replyFiles' | 'projectRoot' | 'contextNotes'>) {
+export function useBodyText({ message: stored, onlyQuestion, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes }: Pick<MessageBodyProps, 'message' | 'onlyQuestion' | 'sentActions' | 'sentAnswers' | 'replyFiles' | 'projectRoot' | 'contextNotes'>) {
+  // A question drawn alone brings the message's pictures, films and pages from around it as its own `Shows:` lines
+  // (core inbox-question-alone.ts): the card is often all the person sees.
+  const message = useMemo(() => (onlyQuestion === undefined ? stored : { ...stored, body: withQuestionAround(stored.body, onlyQuestion) }), [stored, onlyQuestion]);
   // A person's message ends with the skills block the window pasted when it
   // was sent: folded behind one quiet line (SkillsLine). An agent's message
   // is shown whole, whatever it says.
