@@ -72,11 +72,17 @@ jobs:
       - name: Install dependencies
         run: bun install --frozen-lockfile
 
-      - name: Pin this commit's guide viewer
-        run: bun run build:viewer-pin
+      - name: Pin a guide viewer guides.show serves
+        run: bash scripts/candidate-viewer-pin.sh "$GITHUB_REPOSITORY"
 
+      # The pages carry the candidate's version (each vite.config.ts reads package.json's), so a window open
+      # during a switch says "Inbox updated to" it and the candidate's own page does not. Never committed.
       - name: Build UI
+        env:
+          TAG: ${{ steps.name.outputs.tag }}
         run: |
+          set -euo pipefail
+          jq --arg v "${TAG#v}" '.version = $v' package.json > package.json.candidate && mv package.json.candidate package.json
           bun run build:review
           bun run build:hook
 
