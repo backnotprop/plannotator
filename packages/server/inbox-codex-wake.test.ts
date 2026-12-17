@@ -1046,7 +1046,8 @@ describe("review: the queued copy is taken out only when the thread had the whol
     await Bun.sleep(300);
     // Only the reply shown whole may be taken out; the clipped one must still reach the thread as its queued turn.
     expect(unqueues(w.fake)).toHaveLength(1);
-  });
+    // Waits out a second removal that must never come (5 s) after the proof's first look (2 s): past bun's 5 s default.
+  }, 15_000);
 
   test("a claim queued without an id (made before the change, or a Codex that words its answer otherwise) still reads queued after a restart", async () => {
     const w = await world();
@@ -1100,6 +1101,20 @@ describe("a queued copy is taken out only once Codex recorded the read that show
     codexRecords(w, "call_b", "aborted");
     await Bun.sleep(2_600);
     // The queued copy starts as the next turn: delivered as before, never taken out.
+    await w.client.callTool({ name: "read_thread", arguments: { agent_session: THREAD, thread_id: sent.thread_id }, _meta: codexMeta(THREAD, Date.now() + 5) });
+    await w.server.codexWake.sweep();
+    await Bun.sleep(300);
+    expect(unqueues(w.fake)).toEqual([]);
+    expect(readdirSync(join(w.dataDir, "inbox", "codex-queue")).filter((name) => name !== "dead")).toEqual([]);
+  }, 15_000);
+
+  test("no rollout of the thread to be found: the copy runs as its turn", async () => {
+    const w = await world();
+    const sent = await codexSends(w.client, w.project, "Which region?");
+    await reply(w.server, sent.message_id, { idempotency_key: "k1", words: "us-east." });
+    await w.server.codexWake.sweep();
+    await readWhole(w, sent.thread_id, "call_m");
+    await Bun.sleep(2_600);
     await w.client.callTool({ name: "read_thread", arguments: { agent_session: THREAD, thread_id: sent.thread_id }, _meta: codexMeta(THREAD, Date.now() + 5) });
     await w.server.codexWake.sweep();
     await Bun.sleep(300);

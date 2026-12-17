@@ -935,9 +935,10 @@ export function createInboxCodexWake(options: {
     const call = codexCallIdOf(meta);
     if (!call || !codexAnswerFits(answer)) return;
     const known = rollouts.get(session);
-    let from = 0;
+    // The answer is not in the rollout yet (it is still being made): only what Codex writes from here on is read. A
+    // rollout not known yet is looked at from near its end (-1, codexRolloutShows), never from its start.
+    let from = -1;
     try {
-      // The answer is not in the rollout yet (it is still being made): only what Codex writes from here on is read.
       if (known) from = statSync(known).size;
       else void rolloutFileOf(session);
     } catch {
@@ -960,6 +961,8 @@ export function createInboxCodexWake(options: {
     const file = await rolloutFileOf(session);
     if (!file || stopping.signal.aborted) return false;
     const seen = await codexRolloutShows(file, read.from, read.call, itemId);
+    // Moved or removed: found again on the next look; until then nothing is taken out.
+    if (seen.gone) rollouts.delete(session);
     read.from = seen.next;
     if (!seen.shown) return false;
     await unqueue(session, queuedId, itemId);

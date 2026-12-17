@@ -18,6 +18,7 @@
  */
 
 import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { AgentEnvironment } from "./inbox-agents";
@@ -43,27 +44,43 @@ export function codexCallIdOf(meta: unknown): string | null {
   return typeof call === "string" && call.trim() !== "" ? call : null;
 }
 
+/** The most one look reads of a rollout: a rollout runs to hundreds of MB, and a look never holds more than this. */
+export const CODEX_ROLLOUT_LOOK_BYTES = 4 * 1024 * 1024;
+/** Where a look starts when the read came before its rollout was known (`from` -1), or the file is now shorter (replaced): this far before its end. */
+export const CODEX_ROLLOUT_TAIL_BYTES = 1024 * 1024;
+
 /**
  * Whether the rollout, from byte `from` on, records `call`'s output carrying `itemId` (an interrupted call's stand-in
- * output does not carry it). `next`: where the next look starts (after the last whole line read).
+ * output does not carry it). One look reads at most CODEX_ROLLOUT_LOOK_BYTES; `next` is where the next one starts
+ * (after the last whole line read; a line not yet ended is read again once it is). A line longer than a look is not a
+ * small answer: it is skipped. `gone`: no such file (any more).
  */
-export async function codexRolloutShows(file: string, from: number, call: string, itemId: string): Promise<{ shown: boolean; next: number }> {
-  let text: string;
+export async function codexRolloutShows(file: string, from: number, call: string, itemId: string): Promise<{ shown: boolean; next: number; gone?: true }> {
+  let size: number;
   try {
-    const bytes = new Uint8Array(await Bun.file(file).slice(from).arrayBuffer());
-    const end = bytes.lastIndexOf(10) + 1;
-    text = new TextDecoder().decode(bytes.subarray(0, end));
+    size = (await stat(file)).size;
   } catch {
-    return { shown: false, next: from };
+    return { shown: false, next: from, gone: true };
   }
-  const next = from + Buffer.byteLength(text);
+  const start = from < 0 || from > size ? Math.max(0, size - CODEX_ROLLOUT_TAIL_BYTES) : from;
+  const end = Math.min(size, start + CODEX_ROLLOUT_LOOK_BYTES);
+  let bytes: Uint8Array;
+  try {
+    bytes = new Uint8Array(await Bun.file(file).slice(start, end).arrayBuffer());
+  } catch {
+    return { shown: false, next: start };
+  }
+  const whole = bytes.lastIndexOf(10) + 1;
+  if (whole === 0) return { shown: false, next: bytes.length === CODEX_ROLLOUT_LOOK_BYTES ? end : start };
+  const text = new TextDecoder().decode(bytes.subarray(0, whole));
+  const next = start + whole;
   for (const line of text.split("\n")) {
     if (!line.includes(call) || !line.includes(itemId)) continue;
     try {
       const payload = (JSON.parse(line) as { payload?: { type?: unknown; call_id?: unknown } }).payload;
       if (payload?.type === "function_call_output" && payload.call_id === call) return { shown: true, next };
     } catch {
-      // Not a record.
+      // Not a record (or a look that began inside a line).
     }
   }
   return { shown: false, next };
