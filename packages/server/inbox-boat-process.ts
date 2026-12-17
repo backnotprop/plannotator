@@ -234,9 +234,32 @@ export function attachBoatProcess(calls: BoatCalls, from: BoatProcessRef, on: Bo
         // No such process or machine (404), or a machine that is not up (409): it runs no more.
         if (status === 404 || status === 409) return finish({ code: null, signal: null, lost: true });
         if (reconnecting) return void (on.idle?.() ? rest() : listen());
-        void wait(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]!).then(listen);
+        // A stream that breaks may be its machine going to sleep, which boat need not say on it. Asleep and idle, it is
+        // heard again once something is asked of it (`rest`); at work, its machine is woken at once, and a process its
+        // sleep took is over then, not after the retries (`up`). Gone, it is over.
+        void wait(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]!)
+          .then(() => (over ? "up" : machineIs()))
+          .then((is) => {
+            if (over) return;
+            if (is === "up") return listen();
+            if (is === "gone") return gone();
+            resting = true;
+            if (!on.idle?.()) void wakeAtWork();
+          });
       },
     });
+  };
+  /** Its machine woken under its work (`up`); a wake that fails is tried again, and one that never comes ends it as lost. */
+  const wakeAtWork = async (): Promise<void> => {
+    for (let tries = 0; !over; tries++) {
+      try {
+        await up();
+        return;
+      } catch (error) {
+        if (tries >= RETRY_MS.length) return gone();
+        await pause(error, tries);
+      }
+    }
   };
   listen();
 

@@ -179,6 +179,18 @@ export interface ReplyBoxRecipients {
   section?: HTMLElement | null;
   /** The list picks several by tapping rows (`RecipientPicks`), with more than one to pick (`maxRecipients` over 1). Absent: the list as it was. */
   many?: RecipientPicks;
+  /** "Hand off" on a live row: the thread goes to that agent with the next Send. Absent: no hand-off from the list. */
+  handOff?: RecipientHandOff;
+}
+
+/** Handing the whole thread to one live agent from the "to" list: the next Send hands it over, with words or none. */
+export interface RecipientHandOff {
+  /** Whether the row offers "Hand off" (a live, woken agent that does not own the thread, here or on a linked computer). */
+  can: (row: RecipientRow) => boolean;
+  /** "Hand off" pressed on a row. */
+  on: (row: RecipientRow) => void;
+  /** The session the next Send hands the thread to, or null. The chip then leads with "hand off to". */
+  to: string | null;
 }
 
 /**
@@ -240,6 +252,8 @@ export interface RecipientControlProps {
   max?: number;
   /** Rows ticked in and out with the list open (`RecipientPicks`). Absent: the list as it was. */
   many?: RecipientPicks;
+  /** "Hand off" on a live row: the thread goes to that agent with the next Send. Absent: no hand-off from the list. */
+  handOff?: RecipientHandOff;
 }
 
 // ── Skills, voice, mentions ───────────────────────────────────────────────────────────────────────────────────────
@@ -838,6 +852,16 @@ export interface ReplyBoxWords {
   recipientTagAnother: string;
   /** The heading over the list's part of agents not in the thread yet (rows with `adds`) and its start row. */
   recipientAddHead: string;
+  /** The chip's lead while the reply hands the thread over ("hand off to"), in `recipientTo`'s place. */
+  recipientHandTo: string;
+  /** A phone's control while the reply hands the thread over, before the agent's mark and name ("Hand off to"). */
+  recipientHandOffTo: string;
+  /** A live row's word, on hover and focus: hand the thread to that agent. */
+  recipientHandOff: string;
+  /** The same in a row's ⋯ menu (a phone's sheet, which has no hover). */
+  recipientHandOffThread: string;
+  /** The one quiet line the ended rows fold behind ("12 ended"). */
+  recipientEndedFold: (count: number) => string;
   /** A row's ⋯ (with `rename`): its accessible name, and its menu's one item. */
   recipientOptions: (name: string) => string;
   recipientRename: string;

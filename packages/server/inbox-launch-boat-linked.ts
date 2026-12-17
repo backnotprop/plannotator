@@ -179,6 +179,9 @@ export function linkedLaunchBoat(options: {
     turn(launchId, working) {
       ownOf(launchId)?.boat.turn(launchId, working);
     },
+    background(launchId, open) {
+      ownOf(launchId)?.boat.background?.(launchId, open);
+    },
     machineOf(launchId) {
       return ownOf(launchId)?.boat.machineOf(launchId) ?? keptMachine(launchId);
     },
