@@ -128,6 +128,11 @@ test("taking approved lines out is named; moving them, or replacing them on thei
   const before = git("rev-parse", `${approved}^1`).trim();
   expect(checkChange(repo, before, removed, [yes], map).takenBack.map((t) => t.approval.id)).toEqual(["msg_1"]);
   expect(check.unknown).toEqual(["packages/inbox/other/New.tsx"]);
+  // Another project's pull request of the same number is not this one.
+  git("remote", "add", "origin", "git@github.com:acme/other.git");
+  expect(checkChange(repo, approved, removed, [yes], map).takenBack).toEqual([]);
+  git("remote", "set-url", "origin", "git@github.com:acme/shop.git");
+  expect(checkChange(repo, approved, removed, [yes], map).takenBack).toHaveLength(1);
   // They asked for the new look: the old yes is replaced, so nothing stops.
   expect(checkChange(repo, approved, removed, [{ ...yes, replaced_by: "msg_2" }], map).takenBack).toEqual([]);
 });

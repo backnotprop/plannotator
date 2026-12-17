@@ -20,6 +20,6 @@ The record of what the person said about things they were shown, so an approved 
 - screens it changes with no yes of its own;
 - what it **takes back**: lines an approved commit added (its named commits, else the merged pull requests of its thread) that a later change removed and that are not back, walked change by change, so a screen approved and taken out again inside one release still shows. Exit 3.
 
-It does not compare pictures. A release check reads `approvals export` (no words, no titles, no names) with `check --from <file>`; a missing or unreadable export never blocks.
+It does not compare pictures. Only pull requests of this repository (its origin) count. A release check reads `approvals export` (no words, titles or names, and nothing of other projects) with `check --from <file>`; a missing or unreadable export never blocks.
 
 `plannotator inbox approvals --help` lists the verbs. Tests: `packages/server/inbox-approvals.test.ts`.

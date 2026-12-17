@@ -85,7 +85,18 @@ function broughtBy(cwd: string, commit: string): string[] {
   return second ? [full, ...lines(tried(cwd, "rev-list", `${full}^1..${second}`))] : [full];
 }
 
-const numberOf = (pull: string) => Number(/[#!](\d+)$|\/pull\/(\d+)/.exec(pull)?.slice(1).find(Boolean) ?? NaN);
+/** This repository as `owner/name`, from its origin; null when it has none. */
+export function repoOf(cwd: string): string | null {
+  return /[:/]([^/:]+\/[^/]+?)(?:\.git)?\/?\s*$/.exec(tried(cwd, "remote", "get-url", "origin") ?? "")?.[1]?.toLowerCase() ?? null;
+}
+
+/** A pull request of another repository says nothing about this one, whatever its number. */
+export const ofRepo = (pull: string, repo: string | null): boolean => {
+  const named = /([\w.-]+\/[\w.-]+?)(?:[#!]|\/pull\/|\/-\/merge_requests\/)\d+\/?$/.exec(pull)?.[1]?.toLowerCase();
+  return !repo || !named || named === repo;
+};
+
+const numberOf = (pull: string) => Number(/(?:[#!]|\/pull\/|\/merge_requests\/)(\d+)\/?$/.exec(pull)?.[1] ?? NaN);
 
 export interface Built {
   approval: InboxApproval;
@@ -97,6 +108,7 @@ export interface Built {
 /** What git knows of each approval: the commits that made it, and the screens they (or the record) name. */
 export function builtApprovals(cwd: string, head: string, approvals: readonly InboxApproval[], map: ScreensMap): Built[] {
   const merged = merges(cwd, head);
+  const repo = repoOf(cwd);
   const files = new Map<string, string[]>();
   const filesOf = (commit: string) => {
     let known = files.get(commit);
@@ -105,7 +117,7 @@ export function builtApprovals(cwd: string, head: string, approvals: readonly In
   };
   return approvals.map((approval) => {
     // Named commits first; a thread's pull requests stand for an entry that names none.
-    const tips = approval.commits.length ? approval.commits : approval.pulls.flatMap((p) => merged.get(numberOf(p)) ?? []);
+    const tips = approval.commits.length ? approval.commits : approval.pulls.flatMap((p) => (ofRepo(p, repo) ? (merged.get(numberOf(p)) ?? []) : []));
     const commits = new Set(tips.flatMap((c) => broughtBy(cwd, c)));
     const derived = approval.screens.length ? approval.screens : screensOf(tips.flatMap((c) => (commits.size ? filesOf(c) : [])), map).screens;
     return { approval, commits, screens: derived };

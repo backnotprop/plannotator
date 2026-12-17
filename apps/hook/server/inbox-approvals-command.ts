@@ -4,7 +4,7 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { approvalProtects, type InboxApproval } from "@plannotator/core/inbox-approvals";
-import { changeEnds, checkChange, readScreensMap, SCREENS_FILE, type ApprovalCheck } from "@plannotator/server/inbox-approvals-check";
+import { changeEnds, checkChange, ofRepo, readScreensMap, repoOf, SCREENS_FILE, type ApprovalCheck } from "@plannotator/server/inbox-approvals-check";
 import type { InboxRouteFetch } from "./inbox-route-fetch";
 
 export const INBOX_APPROVALS_USAGE = `Usage: plannotator inbox approvals <verb>
@@ -21,7 +21,8 @@ they sent back. It fills itself; you add only what the Inbox cannot know.
   add <message id> [--quote "<their words>"] [--screen <name>]…
                                a yes they gave outside a card: their own message, or yours with their words quoted
   out <id> --why "<what broke>"    it was taken out for a fault (tell them at once)   out <id> --back
-  export [--out <file>]        ids, pull requests, commits, picture hashes and verdicts; never words or titles
+  export [--out <file>]        ids, this repository's pull requests and commits, screens, picture hashes and verdicts;
+                               never words, titles or names. Run it in the repository.
 
 Screens are named in ${SCREENS_FILE}. A release check must never block because an export is missing or old.`;
 
@@ -71,18 +72,25 @@ const line = (e: InboxApproval) =>
 
 const missingWords = (read: Read) => read.missing.map((m) => `NOT CHECKED: a linked computer is ${m.why === "away" ? "away" : "on an older Plannotator"} (${m.machine}); what was said there is not in this answer.`);
 
-/** What goes to a public repository's check: nothing the person wrote, and no names. */
-export const exportOf = (read: Read) => ({
+/**
+ * What goes to a public repository's check: nothing the person or an agent wrote, and no names. Only what a check of
+ * this repository can use: its own pull requests, and entries that name a commit, a screen or one of those.
+ */
+export const exportOf = (read: Read, repo: string | null) => ({
   v: 1,
   made_at: new Date().toISOString(),
   complete: read.missing.length === 0,
-  entries: read.entries.map((e) => ({ id: e.id, subject: e.subject, how: e.how, at: e.at, relayed: e.relayed, pulls: e.pulls, commits: e.commits, screens: e.screens, pictures: e.pictures.map((p) => p.sha256), replaced_by: e.replaced_by, out: e.out !== null })),
+  entries: read.entries.flatMap((e) => {
+    const pulls = e.pulls.filter((p) => ofRepo(p, repo));
+    if (!pulls.length && !e.commits.length && !e.screens.length) return [];
+    return [{ id: e.id, how: e.how, at: e.at, relayed: e.relayed, pulls, commits: e.commits, screens: e.screens, pictures: e.pictures.map((p) => p.sha256), replaced_by: e.replaced_by, out: e.out !== null }];
+  }),
 });
 
 function readExport(path: string): Read {
   const raw = JSON.parse(readFileSync(path, "utf8")) as ReturnType<typeof exportOf>;
   const entries = raw.entries.map((e): InboxApproval => ({
-    id: e.id, subject: e.subject, how: e.how, at: e.at, relayed: e.relayed, title: e.id, words: null, pictures: e.pictures.map((sha256) => ({ sha256, label: "" })),
+    id: e.id, subject: e.id, how: e.how, at: e.at, relayed: e.relayed, title: e.id, words: null, pictures: e.pictures.map((sha256) => ({ sha256, label: "" })),
     pulls: e.pulls, commits: e.commits, screens: e.screens, replaces: [], replaced_by: e.replaced_by, out: e.out ? { at: e.at, why: "" } : null,
     thread: { id: "", name: "" }, project: { id: "", name: "" },
   }));
@@ -154,7 +162,7 @@ export async function runInboxApprovalsCommand(argv: readonly string[], deps: Ap
       return 0;
     }
     if (verb === "export") {
-      const text = `${JSON.stringify(exportOf(record))}\n`;
+      const text = `${JSON.stringify(exportOf(record, repoOf(deps.cwd)))}\n`;
       const file = values["--out"]?.[0];
       if (file) writeFileSync(file, text);
       else deps.out(text);
