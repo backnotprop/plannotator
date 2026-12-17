@@ -13,6 +13,7 @@ import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { waitFor } from "../../../../tests/helpers/inbox-world";
 import { startInboxServer } from "../../../../packages/server/inbox";
+import { runInboxTableCommand } from "../inbox-projects-command";
 import { localRouteFetch } from "../inbox-route-fetch";
 import { runInboxCommand } from "./run";
 import { inboxToolCall } from "./tool";
@@ -119,15 +120,20 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
         [["add", "Run the tests first."], { terminal: true } as By, "session_unknown"],
         [["add", "Only for coordinators: Check in hourly."], AGENT, null],
         [["add", "Check in hourly.", "--for", "coordinators"], AGENT, null],
-        [["add", "Run the tests first."], { host: "claude-routine", session: "ses-cloud", name: "Cloud" } as By, null],
         [["add", "Run the tests first.", "--computer", "Mini"], AGENT, "usage"],
       ] as const;
       for (const [argv, by, code] of refusals) {
         const refused = await command(s.port, "rules", [...argv], by);
-        expect(refused.code).not.toBe(0);
+        expect([argv.join(" "), refused.code === 0]).toEqual([argv.join(" "), false]);
         if (code) expect(refused.answer.error.code).toBe(code);
       }
       expect(await rules()).toBe("");
+      // A paired cloud agent: rules and settings are not carried through a pairing at all.
+      for (const noun of ["rules", "settings"]) {
+        const err: string[] = [];
+        const code = await runInboxTableCommand(noun, noun === "rules" ? ["add", "Run the tests first."] : ["set", "theme", "dark"], { json: false, ensureRunning: async () => { throw new Error("no Inbox here"); }, fetchRoute: () => { throw new Error("never asked"); }, err: (t) => void err.push(t), out: () => {} });
+        expect([code, err.join("")]).toEqual([1, `not_paired: plannotator inbox ${noun} runs on the person's own computers, not through a pairing.\n`]);
+      }
 
       const added = await command(s.port, "rules", ["add", "Run the tests first."]);
       expect(added.answer).toMatchObject({ ok: true, rule: "Run the tests first.", before: null });

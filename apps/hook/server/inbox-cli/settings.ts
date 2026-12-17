@@ -7,7 +7,7 @@
  * the rows' look keeps `inbox rows`. Settings are each computer's own, as the window's are: no computer is named.
  */
 
-import { type Command, type Ctx, refuse, shellWord } from "./commands";
+import { type Command, type Ctx, Refused, refuse, shellWord } from "./commands";
 import { noComputer } from "./rules";
 
 type Model = Record<string, unknown>;
@@ -170,7 +170,7 @@ export const SETTING_COMMANDS: readonly Command<never>[] = [
       if (setting.who === "capability") refuse("person_only", `Capabilities are the person's: when they ask, run '${ctx.self} inbox capability <capability> on|off'. Nothing changed.`, "setting");
       if (setting.who === "rows") refuse("other_command", `The rows' look has its own command: '${ctx.self} inbox rows --help'. Nothing changed.`, "setting");
       const body = setting.body!(value);
-      if (typeof body === "string") refuse("usage", `${setting.key} takes ${body}; not ${value}.`, "value");
+      if (typeof body === "string") throw new Refused({ code: "usage", message: `${setting.key} takes ${body}; not ${value}.`, field: "value" }, 2);
       const s = await modelOf(ctx);
       const before = setting.read(s);
       if (String(before) === value) return { text: `${setting.key} is ${value} already: nothing changed.\n`, json: { ok: true, changed: false, setting: setting.key, value, before, undo: null, by: ctx.by } };
