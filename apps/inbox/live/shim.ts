@@ -161,8 +161,10 @@ for (const name of ['pushState', 'replaceState'] as const) {
     try {
       own(data, unused, url);
     } catch {
+      // It has no address to change: keep the state and move only the hash.
+      own(data, unused);
       const hash = String(url ?? '').split('#')[1];
-      if (hash !== undefined) own(data, unused, `#${hash}`);
+      if (hash !== undefined && location.hash !== `#${hash}`) location.hash = hash;
     }
   };
 }

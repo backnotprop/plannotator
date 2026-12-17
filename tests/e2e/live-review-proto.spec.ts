@@ -336,7 +336,13 @@ test('record the box in each state, send the preview, photograph the Review card
   host.on('console', (line) => line.type() === 'error' && problems.push(line.text().slice(0, 300)));
   host.on('pageerror', (error) => problems.push(error.message.slice(0, 300)));
   await host.goto('http://try.invalid/');
-  const shot = async (name: string) => { await host.mouse.move(900, 500); await host.screenshot({ path: join(out, `${name}.png`) }); };
+  // The closed sidebar peeks when the pointer rests at the left edge: cross it and leave before each picture.
+  const shot = async (name: string) => {
+    await host.mouse.move(120, 500);
+    await host.mouse.move(900, 500, { steps: 8 });
+    await host.waitForTimeout(900);
+    await host.screenshot({ path: join(out, `${name}.png`) });
+  };
   const card = host.frameLocator('iframe').locator('article.ib-look');
   const inner = card.frameLocator('iframe').locator('.ib-pfoot .ib-rbox textarea').first();
   try {
