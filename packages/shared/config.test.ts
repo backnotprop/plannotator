@@ -881,27 +881,12 @@ describe("favicon config persistence", () => {
     rmSync(tempDir, { recursive: true, force: true });
   });
 
-  test("persists and reads valid favicon styles via saveConfig and getServerConfig", () => {
-    saveConfig({ favicon: "yellow" });
-    expect(loadConfig().favicon).toBe("yellow");
-    expect(getServerConfig(null).favicon).toBe("yellow");
-
-    saveConfig({ favicon: "totman" });
-    expect(loadConfig().favicon).toBe("totman");
-    expect(getServerConfig(null).favicon).toBe("totman");
-  });
-
-  test("omits unknown favicon styles from getServerConfig", () => {
-    const unknownFavicon = "unknown" as unknown as PlannotatorConfig["favicon"];
-    saveConfig({ favicon: unknownFavicon });
-    expect(loadConfig().favicon).toBe(unknownFavicon);
-    expect(getServerConfig(null).favicon).toBeUndefined();
-  });
-
-  test("a 'classic' left by 0.28.57 (the removed P icon) reads as unset and stays in the file", () => {
-    saveConfig({ favicon: "classic" as unknown as PlannotatorConfig["favicon"] });
-    expect(getServerConfig(null).favicon).toBeUndefined();
-    expect(loadConfig().favicon as string).toBe("classic");
+  test("a favicon an older release saved stays in the file and is no longer sent to the apps", () => {
+    for (const old of ["yellow", "totman", "classic"]) {
+      saveConfig({ favicon: old });
+      expect(loadConfig().favicon).toBe(old);
+      expect("favicon" in getServerConfig(null)).toBe(false);
+    }
   });
 });
 
@@ -1430,6 +1415,10 @@ describe("experimental features", () => {
 
   test("the Inbox assistant is off by default; its Settings switch saves experimental.assistant, and PLANNOTATOR_EXPERIMENTAL still overrides it both ways", () => {
     expect(resolveExperimental({}, "assistant", {})).toBe(false);
+    // On for everyone: only the person's own no turns it off.
+    expect(resolveExperimental({}, "cloud-agents", {})).toBe(true);
+    expect(resolveExperimental({ experimental: { cloudAgents: false } }, "cloud-agents", {})).toBe(false);
+    expect(resolveExperimental({}, "cloud-agents", { PLANNOTATOR_EXPERIMENTAL: "-cloud-agents" })).toBe(false);
     expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", {})).toBe(true);
     expect(resolveExperimental({ experimental: { assistant: false } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "assistant" })).toBe(true);
     expect(resolveExperimental({ experimental: { assistant: true } }, "assistant", { PLANNOTATOR_EXPERIMENTAL: "-assistant" })).toBe(false);

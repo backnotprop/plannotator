@@ -111,7 +111,8 @@ import { createClaudeLaunchHost } from "./inbox-launch-claude";
 import { claudeWithBoat, createClaudeBoatLaunchHost } from "./inbox-launch-claude-boat";
 import { createPiLaunchHost } from "./inbox-launch-pi";
 import { createOhMyPiLaunchHost } from "./inbox-launch-omp";
-import { BoatNotLinked, type LaunchBoat } from "./inbox-launch-boat";
+import { BOAT_FROM_NAME, boatBranch, BoatNotLinked, type LaunchBoat } from "./inbox-launch-boat";
+import { boatFrom } from "./inbox-launch-boat-work";
 import { createConductorLaunchHost, type ConductorHostOptions } from "./inbox-launch-conductor";
 import { createCodexLaunchHost } from "./inbox-launch-codex";
 import { createOpenCodeLaunchHost } from "./inbox-launch-opencode";
@@ -3298,7 +3299,8 @@ ${result.text}`);
      */
     async prepare(
       target: InboxLaunchTarget,
-      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean },
+      // `ownBranch`: a coordinator's; on boat it works on a branch of its own. `startAt`: the branch or commit that starts from.
+      input: { name: string | null; body: string; resolveProject: (path: string) => Promise<InboxProject>; from?: InboxLaunchFrom | null; background?: boolean; keepLastChoice?: boolean; inOrca?: boolean; ownBranch?: boolean; startAt?: string },
     ): Promise<{ project: InboxProject; to: { host: string; session: string }; launch: InboxLaunchRecord; trust: LaunchTrustOffer | null }> {
       const host = offeredHost(target.agent);
       // A reply that starts a new session in place of an Orca chat's: in Orca, whatever "Start new agents in" says.
@@ -3435,6 +3437,12 @@ ${result.text}`);
       // After the shell read (it says where the agent's own files are), and before a scratch folder is made. A folder
       // still to be made has nothing in it to trust or read: plain Send.
       // On boat the agent works in its machine's own copy of the folder (its host trusts that copy): nothing here to trust.
+      // Where a coordinator's agent on boat starts: settled now, so the answer can say it.
+      const ownFolder = onBoat && input.ownBranch && !toMake ? (chosen?.root ?? folderTarget) : null;
+      const boat_from = ownFolder && (input.startAt === undefined || BOAT_FROM_NAME.test(input.startAt)) ? await boatFrom(ownFolder, input.startAt ?? null) : null;
+      if (input.startAt !== undefined && !boat_from) {
+        throw new InboxError("validation_error", onBoat ? `from: no branch or commit ${input.startAt.slice(0, 80)} in this repository or on its origin. Nothing was started.` : "from: only for an agent on boat, which works on a branch of its own. Start it with --in boat, or say in its words what to check out. Nothing was started.", { field: "from" });
+      }
       const trust = toMake || onBoat ? null : pressedTrust(host, chosen ? chosen.root : (folderTarget ?? scratchRoot()), target.trust);
       // Create a folder: made now, after every check (one level, never its parents).
       let createdFolder: { real: string; made: boolean; inode: string } | null = null;
@@ -3495,7 +3503,7 @@ ${result.text}`);
         ...("resume" in target && target.resume ? { adopted_session: target.resume } : {}),
         ...(input.from ? { from: { machine: input.from.machine, name: input.from.name } } : {}),
         // Its process runs on a boat machine; the thread and every record stay here. Kept by every restart of this launch.
-        ...(onBoat ? { boat: true as const } : {}),
+        ...(onBoat ? { boat: true as const, ...(input.ownBranch ? { boat_branch: boatBranch(input.name, id), ...(boat_from ? { boat_from } : {}) } : {}) } : {}),
         // Start new agents in Rex (or this message's "Starts in"): asked for now, decided at the start (Rex may not be here then), wherever the Send
         // came from (this computer's window, a phone, the tailnet, a linked machine). A routine's run (`background`)
         // always runs in the background: no new tab per run.
