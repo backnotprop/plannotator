@@ -34,7 +34,8 @@ export const markedCoordinatorChat = (thread: InboxThread | null, threadId: stri
 export function useCoordinatorChatReady(threadId: string | null, marked = false): boolean {
   const list = useCoordinators();
   const coordinator = coordinatorOfChat(list, threadId);
-  const unread = marked && !coordinator && !list.on;
+  // No thread: the pane drew this chat already (ThreadSlot), so it never waits again.
+  const unread = marked && !!threadId && !coordinator && !list.on;
   const machine = coordinator?.machine ?? null;
   const agents = coordinator?.welcome === 'pending';
   const cloudOn = useCloudAgentsOn();
