@@ -257,7 +257,7 @@ import { isQuietNote, QuietNote } from '../parts/QuietNote'; import { formerAgen
 import { NO_SKILLS_HINT_MS, SHOW_NEW_MESSAGE_BUTTON, THREAD_GONE_TEXT, useCanvasReply, type SendOptions } from '../thread/replyBox';
 import { useSideCommand } from '../ask/sideCommand';
 import { AckPill } from '../parts/AckPill';
-import { ThreadBarTitle } from '../thread/ThreadBarTitle'; import { faceOff, useSoleFace } from '../thread/soleFace';
+import { ThreadBarTitle } from '../thread/ThreadBarTitle';
 import { SkipChip } from '../parts/SkipChip';
 import { namedTagOptions, useThreadSessions } from '../thread/useThreadSessions';
 import { measureOpenPlaces } from '../thread/openPlaces';
@@ -4235,7 +4235,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
   const postOn = (ref: string) => void postDecisions(thread.thread_id, ref, onToast);
   const snoozeProps = snoozeBlocked && !resolved ? { snoozed: false, onPick: () => {}, onUnsnooze: () => {}, blocked: snoozeBlocked } : onSnooze && onUnsnooze && !resolved ? { snoozed: !!row?.snoozed, onPick: onSnooze, onUnsnooze } : undefined;
 
-  const worker = useContext(WorkerHeader), titleFace = !phone /* a phone's bar draws none: its buttons keep their room */, soleFace = useSoleFace(thread, coordinatorChat || !!worker || !titleFace);
+  const worker = useContext(WorkerHeader), titleFace = !phone /* a phone's bar draws none: its buttons keep their room */, bare = titleFace && !coordinatorChat && !worker;
   const headSig = [phone, artifactsOn, artifactsButton, artifactList.length, linkList.count, linksOn, one, !!sketchHeader, sketchHeaderKey, markReadOffered, markUnreadOffered, readAt !== null, backLabel, typeKey, sidePane.sig, questionsOnly.sig(openCounts(openQ.questions, openActions).total + (planWaiting ? 1 : 0) + (questionsExtra?.open ?? 0))].join('|');
   const headRef = useThreadHeadFit(headSig, phone, !!worker);
 
@@ -4709,7 +4709,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
         {handedOff && (
           // The thread was handed to another session (approval "inbox-tag-handoff"): who has it now.
           <div className="ib-tmeta" data-thread-owner="">
-            <HostMark host={handedOff.to!.host} agent={handedOff.to!.session} />
+            <HostMark host={handedOff.to!.host} agent={handedOff.to!.session} noStatus />
             <span>
               Now with <b>{handoffName(handedOff)}</b>
             </span>
@@ -4837,7 +4837,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               >
                 <ArmScope arms={arms} id={message.id}>
                 <button type="button" className={`ib-fline${isNew ? ' ib-fl-unread' : ''}`} data-fold-head="" aria-expanded={false} aria-label={label} onClick={() => toggleMessage(message.id)}>
-                  <HeadMark message={message} off={faceOff(message, soleFace)} />
+                  <HeadMark message={message} bare={bare} />
                   <Tip content={nameTip} cut={!authorLabel && !named}>
                     {authorLabel ? (
                       labelledAuthorName({ agent: name, label: authorLabel, hidden: true })
@@ -4906,7 +4906,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               <MessageView
                 data={{
                   message, coordinatorReply: ownReply,
-                  phone, faceOff: faceOff(message, soleFace),
+                  phone, bare,
                   one,
                   isNew,
                   revealed,
@@ -5023,7 +5023,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   // Lines (approval "inbox-tag-agents"): the owner first (none when only its tags get it), then each tagged session.
                   <ul className="ib-tg-dl" data-tag-lines="" tabIndex={-1}>
                     {delivered && (<li data-tag-line={replySession ?? ''} data-delivery={delivered.state} data-owner="">
-                      <HostMark host={ownerHost} agent={replySession} />
+                      <HostMark host={ownerHost} agent={replySession} noStatus />
                       <DeliveryLineText line={delivered} words={delivered.wait && <UndeliveredText wait={delivered.wait} name={ownerLineName} />}>
                         {takeBackLast && <TakeBackButton busy={takingBack} onPress={takeBackLast} />}
                         {delivered.sendNow && <button type="button" className="ib-sendnow" data-send-now="" disabled={sendingNow} onClick={() => void sendNow()}>Send now</button>}
@@ -5031,7 +5031,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                     </li>)}
                     {tagLines.map(({ tag, name, line }) => (
                       <li key={tag.session} data-tag-line={tag.session} data-delivery={line.state}>
-                        <HostMark host={tag.host} agent={tag.session} />
+                        <HostMark host={tag.host} agent={tag.session} noStatus />
                         {line.wait ? <UndeliveredText wait={line.wait} name={name} /> : <DeliveryLineText line={line} />}
                         {line.sendNow && (
                           <button
