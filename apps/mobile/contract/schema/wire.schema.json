@@ -10463,6 +10463,10 @@
           ],
           "additionalProperties": true
         },
+        "coordinator_chat": {
+          "type": "boolean",
+          "const": true
+        },
         "messages": {
           "type": "array",
           "items": {

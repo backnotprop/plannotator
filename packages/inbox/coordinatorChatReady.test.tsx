@@ -46,7 +46,7 @@ test.skipIf(!hasDom)('a read that never answers holds the chat for HOLD_MS at mo
   expect(container.textContent).toBe('drawn');
 });
 
-test.skipIf(!hasDom)('a chat its read marks as a coordinator's waits for the record; an unmarked thread does not', async () => {
+test.skipIf(!hasDom)('a chat its read marks as a coordinator chat waits for the record; an unmarked thread does not', async () => {
   publish({ on: false, coordinator: null });
   const Probe = ({ marked }: { marked: boolean }) => <p>{useCoordinatorChatReady('msg_1', marked) ? 'drawn' : 'waiting'}</p>;
   const container = document.createElement('div');
