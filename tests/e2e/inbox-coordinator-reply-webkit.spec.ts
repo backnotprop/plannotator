@@ -563,3 +563,36 @@ test('a coordinator draft survives Escape and reload, and Reply quotes the lates
     await context.close();
   }
 });
+
+// A person who opens the chat and scrolls straight to its end stays there: nothing in it is drawn or grows after its
+// first frame (coordinator/chatReady.ts). The coordinator's first message, its look and its agents came late and left
+// the view 54 to 610 px short.
+for (const phone of [true, false]) {
+  const name = phone ? 'phone' : 'desktop';
+  test(`${name}: scrolled to the end the moment the chat shows, the view stays at the end`, async ({ browser }) => {
+    const context = await contextOf(browser, phone);
+    const page = await context.newPage();
+    try {
+      const { chat } = await openCoordinator(page, `ses-straight-${name}`, LONG);
+      const body = pane(page, chat).locator(':scope > .ib-pbody');
+      for (let i = 0; i < 3; i++) {
+        await page.reload();
+        await expect(body.locator(':scope > *').first()).toBeAttached({ timeout: 30_000 });
+        if (phone) {
+          await body.evaluate((b) => {
+            b.dispatchEvent(new Event('touchmove', { bubbles: true }));
+            b.scrollTop = b.scrollHeight;
+          });
+        } else {
+          const box = (await body.boundingBox())!;
+          await page.mouse.move(box.x + box.width / 2, box.y + 200);
+          await page.mouse.wheel(0, 50_000);
+        }
+        await page.waitForTimeout(3000);
+        expect(await body.evaluate((b) => b.scrollHeight - b.clientHeight - b.scrollTop), `try ${i + 1}`).toBeLessThanOrEqual(2);
+      }
+    } finally {
+      await context.close();
+    }
+  });
+}
