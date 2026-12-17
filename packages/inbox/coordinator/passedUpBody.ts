@@ -36,6 +36,8 @@ export function passedUpActs(wire: PassedUpWiring): MessageActs {
     jumpTo: () => wire.openThread(),
     noteChips: () => ({}),
     openFromMessage: (file) => wire.openFile?.({ id: file.id, name: file.name ?? 'File' }),
+    // A passed-up card's picture choices open the lightbox.
+    openOptionSet: null,
     setPageStart: nothing,
     pick: (_messageId, key, answer) => wire.change(key, answer),
     markAction: async () => false,

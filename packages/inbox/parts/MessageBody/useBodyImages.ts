@@ -30,9 +30,10 @@ export function useBodyImages({
   inlineRefOf,
   onImage,
   onOpenOptionSet,
+  onOpenChoiceFile,
   onOpenUncapturedImage,
   openFileRefRef,
-}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
+}: Pick<MessageBodyProps, 'message' | 'imageBase' | 'onOpenInlineImage' | 'inlineRefOf' | 'onImage' | 'onOpenOptionSet' | 'onOpenChoiceFile' | 'onOpenUncapturedImage'> & { blocks: readonly Block[]; bodyRef: RefObject<HTMLDivElement | null>; openFileRefRef: OpenFileRefRef }) {
   // The body's images go through a host resolver that names the same URL ui's
   // default would (the window's resolver, `inboxImageSrcResolver`), only so ui
   // draws an image the Inbox refuses (403 image_hidden, 404) as its alt text in
@@ -214,20 +215,25 @@ export function useBodyImages({
   const [zoomed, setZoomed] = useState<LightboxPictures | null>(null);
   const openSetRef = useRef(onOpenOptionSet);
   openSetRef.current = onOpenOptionSet;
+  const openFileRef = useRef(onOpenChoiceFile);
+  openFileRef.current = onOpenChoiceFile;
   const messageRef = useRef(message);
   messageRef.current = message;
-  /** A picture choice's zoom: the lightbox over its question's choices, on this one (a host's own `onImage` opens it its way). */
+  /** A picture choice's zoom: an ordinary thread's file viewer, else the lightbox over its question's choices, on this one (a host's own `onImage` opens it its way). */
   const onZoomChoice = useCallback(
     (key: string, index: number, src: string, alt: string, card?: QuestionPictureSet) => {
       if (onImageRef.current) return onImageClick(src, alt);
       if (openSetRef.current) return openSetRef.current(key, index, card);
       if (card) return setZoomed(cardPictures(card));
+      // An ordinary thread: the file viewer over the question's choices, as in v0.29.37.
+      const image = openFileRef.current ? imageOf(src) : null;
+      if (image) return openFileRef.current!(key, image, index);
       const question = messageRef.current.questions?.find((q) => q.key === key);
       const set = question && choicePictures(messageRef.current, question.choices, index);
       if (set) setZoomed(set);
       else onImageClick(src, alt);
     },
-    [onImageClick],
+    [onImageClick, imageOf],
   );
   useEffect(() => {
     for (const img of bodyRef.current?.querySelectorAll<HTMLImageElement>('img') ?? []) markButton(img);
