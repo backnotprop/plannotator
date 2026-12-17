@@ -2312,10 +2312,7 @@ button.ib-acct-r:focus-visible .ib-acct-sw { opacity: 0.72; }
 .ib-acct-quiet > p { margin: 0; color: var(--foreground); }
 p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 /* Usage by availability. */
-.ib-u-shell, .ib-u-fig, .ib-u-stop { --ib-usage-heat: color-mix(in oklab,var(--warning) 68%,var(--foreground)); --ib-usage-ink: var(--foreground); --ib-usage-dim: var(--muted-foreground); --ib-usage-accent: var(--primary); --ib-usage-ease: cubic-bezier(.23,1,.32,1); font-variant-numeric: tabular-nums }
-.ib-u-fig { margin-left: auto; display: inline-flex; align-items: center; gap: 0; font-weight: 450; font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-usage-ink); white-space: nowrap; }
-.ib-u-fig .ib-mk, .ib-u-fig .ib-mk>* { width: var(--ib-mark-24-g); height: var(--ib-mark-24-g); }
-.ib-u-fig strong { color: var(--ib-usage-heat); font-weight: 600; margin: 0 3px 0 6px; }
+.ib-u-shell, .ib-u-stop { --ib-usage-heat: color-mix(in oklab,var(--warning) 68%,var(--foreground)); --ib-usage-ink: var(--foreground); --ib-usage-dim: var(--muted-foreground); --ib-usage-accent: var(--primary); --ib-usage-ease: cubic-bezier(.23,1,.32,1); font-variant-numeric: tabular-nums }
 .pn-inbox .ib-u-shell { container-type: inline-size; padding: 26px 36px 48px; font-size: var(--ib-fs-14, 14px); color: var(--ib-usage-ink); line-height: 1.42; }
 .ib-u-wrap { max-width: 680px; margin-inline: auto; }
 .ib-u-header.ib-dh { gap: 10px; margin: 0 0 32px; padding: 0; min-height: 38px; }
@@ -7854,6 +7851,36 @@ dialog.ib-dm::backdrop { background: oklch(0 0 0 / 0.45); }
 .ib-dm-stop { color: var(--ib-badge-stop-fg-soft, var(--destructive)); }
 .ib-dm-hold { color: var(--muted-foreground); }
 .ib-dm-excerpt { margin: 0; color: var(--muted-foreground); font-size: var(--ib-fs-14, 14px); line-height: 1.5; }
+/* What the agent wrote about the question, above its card (decisions/FoldedProse.tsx). */
+.ib-dm-prose { flex: none; }
+/* What sizes itself late gets its height before it arrives, so the choices under the explanation never move: a
+   diagram or page in a box of its own, a picture with no recorded size and a film in theirs. */
+/* Isolated: nothing the drawing stacks can lie over the "Show all" beside its box. */
+.ib-dm-drawwrap { position: relative; }
+.ib-dm-draw { isolation: isolate; height: 300px; overflow: auto; }
+.pn-inbox .ib-dm-draw [data-diagram-inline] { height: 260px !important; }
+/* A tall diagram: its own size, the top showing, "Show all" over the box's foot; open, the box takes it whole. */
+.ib-dm-draw[data-tall] { overflow: hidden; }
+.pn-inbox .ib-dm-draw[data-tall] [data-diagram-inline] { height: var(--ib-draw-h) !important; }
+.pn-inbox .ib-dm-draw-more { position: absolute; inset-inline: 0; bottom: 0; z-index: 11; padding-top: 28px; background: linear-gradient(transparent, var(--card) 60%); }
+.ib-dm-prose[data-open] .ib-dm-draw[data-tall] { height: auto; }
+/* One "Show all": a folded explanation has its own, which opens the diagram too. */
+.pn-inbox .ib-dm-prose:is([data-open], [data-folded]) .ib-dm-draw-more { display: none; }
+/* A film, or a picture of no recorded size, that cannot play or load keeps its box. */
+.pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ video) { display: flex; align-items: center; justify-content: center; width: 100%; height: 280px; margin-block: .5rem 0; }
+.pn-inbox .ib-dm-prose [data-image-unavailable]:has(+ img:not([data-ib-fit]):not([data-question-picture])) { display: flex; align-items: center; justify-content: center; width: 100%; height: 200px; }
+.pn-inbox .ib-dm-prose img:not([data-ib-fit]):not([data-question-picture]) { display: block; width: 100%; height: 200px; object-fit: contain; object-position: left; }
+/* The "Open" under a film or sound arrives late (mediaOpen.ts): its strip is kept from the first frame. */
+.pn-inbox .ib-dm-prose video { display: block; width: 100%; height: 280px; padding-bottom: 40px; margin-block: .5rem 0; }
+.pn-inbox .ib-dm-prose audio { display: block; box-sizing: content-box; padding-bottom: 40px; margin-block: .5rem 0; }
+.pn-inbox .ib-dm-prose :is(video, audio) + .ib-mediaopen { height: 40px; margin: -40px 0 0; padding-top: 6px; }
+@media (max-width: 720px) {
+  .ib-dm-draw { height: 220px; }
+  .pn-inbox .ib-dm-draw [data-diagram-inline] { height: 180px !important; }
+}
+.ib-dm-prose[data-folded] .ib-dm-prose-clip { max-height: var(--ib-prose-fold); overflow: hidden; -webkit-mask-image: linear-gradient(#000 75%, transparent); mask-image: linear-gradient(#000 75%, transparent); }
+.pn-inbox .ib-dm-prose-more { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 32px; border-bottom: 1px solid var(--ib-hair); color: var(--muted-foreground); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; }
+.pn-inbox .ib-dm-prose-more[aria-expanded=true] svg { transform: rotate(180deg); }
 /* A question's thing to look at, open beside it in the dialog (decisions/DecisionLook.tsx); above the card on a phone. */
 .ib-dm-look { position: relative; flex: 0 0 48%; min-width: 0; display: flex; flex-direction: column; overflow: hidden; background: color-mix(in oklab, var(--muted) 55%, var(--card)); }
 /* One first line for the bar: the kind, the name, "2 of 4" and the arrows sit on the arrows' row (--look-row), however far the reason wraps. */
@@ -14311,7 +14338,6 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .pn-inbox .ib-co-pagemain > .ib-wc ~ * { display: none; }
 
 /* Usage setup for agents already in the Inbox. */
-.ib-u-fig.ib-uo-nav { color:var(--ib-usage-accent);font-weight:530; }
 .ib-u-shell .ib-uo { margin-top:30px; }
 .ib-u-shell .ib-uo[data-full] { margin-top:52px; }
 .ib-uo-head {display:flex; align-items:center;justify-content:space-between;gap:12px;}

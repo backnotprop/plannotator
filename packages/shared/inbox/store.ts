@@ -11,6 +11,7 @@
  * MCP tools share them. See schema.ts for the layout.
  */
 
+import type { InboxApprovalLinks } from "@plannotator/core/inbox-approvals";
 import { INBOX_LOOK_SHIP_WORDS, type InboxLooked, type InboxLookMark } from "@plannotator/core/inbox-looks";
 import { lookViews, lookShipFate, lookShipKey, lookShips, lookShipStanding, threadLooks } from "./looks";
 import type { InboxAgentMove } from "@plannotator/core/inbox-cloud-accounts";
@@ -2777,7 +2778,8 @@ export class InboxStore {
     return [...new Set([...routed, ...personRoots])].filter((rootId) => rootId !== exceptRoot && !this.isResolved(rootId));
   }
 
-  thread(threadId: string): InboxThread | null {
+  /** `forAgent`: with the reports of runs and saved secrets, which an agent that is not woken only gets by reading. */
+  thread(threadId: string, forAgent = false): InboxThread | null {
     const root = this.messages.get(threadId);
     if (!root || root.thread_id !== threadId || root.taken_back_at) return null;
     const project = this.shownProject(root.project_id);
@@ -2790,7 +2792,7 @@ export class InboxStore {
       resolved_at: root.resolved_at,
       // The note carrying a 👍 to the agent is not listed: the ack on the message it marks says it.
       messages: this.threadMessages(threadId)
-        .filter((m) => !isUnlistedNote(m))
+        .filter((m) => !isUnlistedNote(m) || (forAgent && isInboxRunNote(m)))
         .map((m) => this.wire(m)),
     };
   }
@@ -2933,7 +2935,8 @@ export class InboxStore {
     // A combined project's rows read the project it went into.
     const project = this.projectsById.get(this.canonicalProjectId(root.project_id));
     if (!project) return null;
-    const messages = this.threadMessages(threadId);
+    // A run's report is no message the person sees (`isInboxRunNote`): never the row's last line, time, tick or look.
+    const messages = this.threadMessages(threadId).filter((m) => !isInboxRunNote(m));
     const seqOf = (m: InboxMessage) => this.messageSeq.get(m.id) ?? 0;
     let lastPersonSeq = 0;
     let lastAgentAt: string | null = null;
@@ -4541,6 +4544,26 @@ export class InboxStore {
     return { done, skipped };
   }
 
+  /**
+   * What `inbox approvals` adds to the record about a message or one of its cards (core inbox-approvals.ts). Lists
+   * only grow; `out` and `told` are set, or cleared with null. Nothing is sent and nobody is woken.
+   */
+  linkApproval(messageId: string, key: string, links: InboxApprovalLinks): InboxApprovalLinks {
+    const message = this.messages.get(messageId);
+    if (!message) throw new InboxError("message_not_found", `No message ${messageId}.`);
+    if (key && !this.questionsOf(messageId).some((q) => q.key === key)) throw new InboxError("question_not_found", `No question ${key} on ${messageId}.`);
+    const now = message.approvals?.[key] ?? {};
+    const next: InboxApprovalLinks = { ...now };
+    for (const list of ["commits", "pulls", "screens", "replaces"] as const) {
+      if (links[list]?.length) next[list] = [...new Set([...(now[list] ?? []), ...links[list]!])];
+    }
+    if (links.out !== undefined) next.out = links.out;
+    if (links.told !== undefined) next.told = links.told;
+    const at = this.stamp();
+    this.appendMessage({ ...message, approvals: { ...message.approvals, [key]: next } }, at);
+    return next;
+  }
+
   /** Looks good still inside its Undo window, or a stop interrupted it there. */
   looksPending(): boolean {
     for (const { looked } of this.messages.values()) if (looked?.ship && !looked.note_id) return true;
@@ -5249,7 +5272,7 @@ export class InboxStore {
    * reads as that take-back would leave it, not sent yet (`recordsHeldBack`, as an agent's export reads it).
    */
   agentThread(threadId: string, caller: string | null = null, heldBack = false): InboxThread | null {
-    const thread = this.thread(threadId);
+    const thread = this.thread(threadId, true);
     if (!thread) return null;
     return permissionThreadForReader({
       ...thread,
@@ -5274,6 +5297,11 @@ export class InboxStore {
         // Looks good reaches an agent as the person's reply once its Undo is over; the mark is the window's.
         if (message.looked !== undefined) {
           const { looked: _looked, ...rest } = out;
+          out = rest as InboxMessageWire;
+        }
+        // The record's links are read with `inbox approvals`.
+        if (message.approvals !== undefined) {
+          const { approvals: _approvals, ...rest } = out;
           out = rest as InboxMessageWire;
         }
         // So is what was on the person's screen: an agent reads it as Review lists it.

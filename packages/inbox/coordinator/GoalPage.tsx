@@ -25,6 +25,7 @@ import { goalWords } from './goalWords';
 import { useGoalNote } from './askDetails';
 import { GROUP_WORDS } from './CoordinatorMark';
 import { panelGroupOf } from './useCoordinatorLines';
+import { useHide } from './useHide';
 
 interface Props {
   coordinator: InboxCoordinator;
@@ -105,6 +106,7 @@ const pullWord = (pull: GoalPull) => (pull.state === 'merged' && pull.release ? 
  */
 export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }: Props) {
   const list = useListModel(useInboxQueryClient());
+  const hide = useHide(coordinator.id);
   const rows = list ? listRows(list) : NO_ROWS;
   const held = useMemo(() => [...lines.byId.keys(), chat.thread_id], [lines.byId, chat.thread_id]);
   const goals = coordinator.asks ?? [];
@@ -146,6 +148,11 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   return <article className="ib-goal" data-goal={goal.key} aria-label={goal.name}>
     <div className="ib-goal-page">
       <h2 dir="auto">{goal.name}</h2>
+      {coordinator.hidden && (() => {
+        // A touch screen and the phone hide a goal here; a computer also from its row (coordinator.css `.ib-goal-hide`).
+        const isHidden = coordinator.hidden.some((h) => h.kind === 'ask' && h.id === goal.key);
+        return <button type="button" className="ib-goal-hide" onClick={() => hide('ask', goal.key, !isHidden)}><Icon name={isHidden ? 'eye' : 'eyeOff'} size={14} />{isHidden ? 'Unhide' : 'Hide'}</button>;
+      })()}
       <div className="ib-goal-said">
         {words && (asked
           ? <button type="button" className="ib-goal-asked" data-goal-source={asked.id} onClick={() => jump(asked.id)}>

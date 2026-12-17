@@ -1,0 +1,17 @@
+{
+  "watched": ["packages/inbox/**/*.{tsx,css}", "packages/ui/**/*.{tsx,css}", "apps/inbox/**/*.{tsx,css,html}"],
+  "shared": ["packages/inbox/inbox.css", "packages/ui/theme.css", "packages/ui/themes/**/*.css"],
+  "screens": {
+    "list": ["packages/inbox/components/{InboxList,FullInboxRow,PinnedRow,ProjectRow,ReplyRow,RowAgents,RowBadge,RowHoverActs,RowMenu,ListFilter,ListFilterSections,ListNewPill,ListViewSaid,rowParts,rowMarks}.tsx"],
+    "thread": ["packages/inbox/threadPane/**/*.{tsx,css}", "packages/ui/components/inbox-thread/**/*.{tsx,css}", "packages/inbox/thread/**/*.{tsx,css}", "packages/inbox/parts/{MessageBody,RunBlocks,SentFeedback}/**/*.{tsx,css}", "packages/inbox/parts/{MessageHead,MessageView,MessageBodyView,WorkLine,SwitchLine,ThreadMoveLine,ChatWork,ThreadWork}.tsx", "packages/inbox/components/{Thread,ThreadSessions,ThreadTagLine,ReplacedQuestion,AnsweredInReplyCard}.tsx"],
+    "question card": ["packages/ui/components/blocks/Question*.{tsx,css}", "packages/ui/components/blocks/question*.{ts,tsx,css}", "packages/core/question-block.ts"],
+    "coordinator chat": ["packages/inbox/coordinator/**/*.{tsx,css}"],
+    "Decide": ["packages/inbox/decisions/**/*.{tsx,css}"],
+    "reply box": ["packages/ui/components/inbox-thread/reply/**/*.{tsx,css}", "packages/inbox/components/reply/**/*.{tsx,css}", "packages/inbox/components/{ChatAction,ReplyAnswers,ReplyQuote,ReplyRecipient,ReplyRoute,ReplySummary,PhoneReplyRecipient,ComposerField,ComposerFieldBase,FullScreenComposer}.tsx"],
+    "permission card": ["packages/inbox/components/{PermissionCard,ThreadPermissionCard}.tsx"],
+    "accounts and usage": ["packages/inbox/components/{AccountAdd,Accounts,AccountsPage,AccountsSwitchRow,PlannotatorAccountSettings,UsageSetup}.tsx", "packages/inbox/useAccounts.tsx"],
+    "settings": ["packages/inbox/components/{Settings,SettingSwitch,SettingsLoadError}.tsx", "packages/inbox/components/*Settings.tsx"],
+    "sidebar": ["packages/inbox/components/Sidebar*.tsx"],
+    "swarm": ["packages/inbox/swarm/**/*.{tsx,css}"]
+  }
+}

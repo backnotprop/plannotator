@@ -10,7 +10,7 @@ import { useRefHoverCards } from '@plannotator/ui/components/RefHoverCard';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { useInitiativePeek } from '../../components/InitiativePeek';
 import type { Block } from '@plannotator/ui/types';
-import { ImageLightbox } from '@plannotator/ui/components/ImageLightbox';
+import { ImageLightbox } from '../../viewerParts';
 import { PicturesLightbox } from '../../choicePictures';
 import { ImageResolverContext } from '@plannotator/ui/components/ImageResolverContext';
 import { SoftLineBreaksContext } from '@plannotator/ui/components/InlineMarkdown';
@@ -47,7 +47,7 @@ import { useCommentPictures } from '../../commentPictures';
 import { LocalLinkMatchContext } from '@plannotator/ui/components/LocalLinkContext';
 import { threadRefLinkMatch } from '../../threadRefs/text';
 import { isPlanBlock } from '../../plan/PlanCard';
-import { QuestionLooksHost, useLooksHost } from './looksHost';
+import { QuestionLooksHost, useFullOpeners, useLooksHost } from './looksHost';
 import { RevealedTextContext } from './revealedText';
 import { routeOf } from '../../app/route';
 import { writeRoute } from '../../app/writeRoute';
@@ -89,11 +89,10 @@ export function MessageBody({
   replyFiles,
   contextNotes,
   onTryPrototype,
-  onlyQuestion, hideQuestionStatus,
+  onlyQuestion, drawnAbove, hideQuestionStatus,
   openFile, looksHost,
 }: MessageBodyProps) {
-  const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage });
-  const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, onlyQuestion, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
+  const { skills, pullDetails, actionsSent, replyParts, ownReply, replyFileList, shown, noteBlocks, noteAtLine, notesRef, restShown, feedbackShown, blocks, restBlocks, feedbackBlocks } = useBodyText({ message, onlyQuestion, drawnAbove, sentActions, sentAnswers, replyFiles, projectRoot, contextNotes });
   const refRepo = useRefRepo(repo);
   const refMatch = message.author.kind === 'agent' ? threadRefLinkMatch : null;
   // A bare `@name` links by who wrote it (mentionLinks.ts): X for Grok Bot, the project's forge for everyone else.
@@ -123,6 +122,7 @@ export function MessageBody({
   // Hover cards for issue, PR and MR links in the body (ui RefHoverCard).
   const refCard = useRefHoverCards(bodyRef);
   const { refsOn, openFileRefRef } = useFileRefs({ message, projectRoot, onOpenFileRef, onOpenAttachment });
+  const threadLooks = useLooksHost(looksHost, openFile, { message, projectRoot, threadAttachments, onOpenInlineImage, ...useFullOpeners(onOpenAttachment, openFileRefRef, refsOn) });
   const { imageBaseDir, htmlEmbeds, resolveImage, fallback, setFallback, zoomed, setZoomed, onImageClick, onZoomChoice, pictureSizeOf, refOf } = useBodyImages({ message, blocks, imageBase, bodyRef, onOpenInlineImage, inlineRefOf, onImage, onOpenOptionSet, onOpenChoiceFile, onOpenUncapturedImage, openFileRefRef });
   // A code span's hover reads on the message's own machine, under its Code review switch (one set with this
   // computer's, `capability-set`; off there, it answers nothing): none for a machine too old to serve it.

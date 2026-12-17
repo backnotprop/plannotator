@@ -43,7 +43,7 @@ import { SectionSortToggle } from './SectionSortToggle';
 import { CheckFailingRow, UpdateButton } from './Updates';
 import { HelpMenu, whatsNewRelease, type HelpFeedbackTab } from './HelpMenu';
 import { useWhatsNewSeen } from '../whatsNewSeen';
-import { AccountsRow } from './AccountsPage';
+import { UsageRing } from './UsageRing';
 import type { UpdateCheckFailing } from '../api';
 import { inboxSearchShortcuts } from '../search/searchShortcut';
 import { ShortcutHint, useShortcutAria, withShortcut } from '../shortcuts/hint';
@@ -233,7 +233,6 @@ export interface SidebarProps {
   onFeedback?: (tab: HelpFeedbackTab) => void;
   /** Opens the Accounts page (#accounts) from its row at the foot, the sidebar item `usage`. Absent: no row. */
   onAccounts?: () => void;
-  canEnableUsage?: boolean;
   /**
    * The settings are not read yet: the foot, and the places from Inbox on (a switch adds Board, Grid, Routines or
    * Reviews among them), stay hidden until every row is known, so none arrives late and moves the others.
@@ -521,6 +520,7 @@ export function Sidebar(props: SidebarProps) {
   );
   const helpShown = shows('help') && Boolean(props.onFeedback);
   const themeShown = shows('theme');
+  const usageShown = shows('usage');
   /** One item's row. `list` is its stack as drawn: Search and New message share a row while side by side, as by default. */
   const itemRow = (item: InboxSidebarItem, list: readonly InboxSidebarItem[], at: number): ReactNode => {
     switch (item) {
@@ -653,13 +653,14 @@ export function Sidebar(props: SidebarProps) {
       case 'copy-prompt':
         return <ConnectAgentPill mcpCommand={props.mcpCommand ?? null} />;
       case 'usage':
-        return <AccountsRow threads={props.agentRows} canEnable={props.canEnableUsage} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />;
+        // Usage is the icon in the Settings bar below (components/UsageRing.tsx), not a row: hidden in Customize, it is gone.
+        return null;
       case 'settings':
-        // Controls side by side, never one inside the other: the row opens Settings, "?" opens the Help menu
-        // (components/HelpMenu.tsx; it sits where the keyboard button was, so it keeps that button's place and class),
-        // and the last flips light and dark. A phone's sheet draws the same row with 44 px targets.
+        // One bar (settingsBar.css), controls side by side, never one inside the other: the wide row opens Settings, then
+        // Usage (components/UsageRing.tsx), "?" opens the Help menu (components/HelpMenu.tsx) and the last flips light and
+        // dark. A phone's sheet draws the same row with 44 px targets.
         return (
-          <div className="ib-setrow" data-keys={helpShown ? '' : undefined} data-theme={themeShown ? '' : undefined} data-sheet-foot={phone ? '' : undefined}>
+          <div className="ib-setrow" data-bar="" data-keys={helpShown ? '' : undefined} data-theme={themeShown ? '' : undefined} data-sheet-foot={phone ? '' : undefined}>
             <button
               type="button"
               className={`ib-nav${props.page === 'settings' ? ' ib-on' : ''}${helpShown && themeShown ? ' ib-has-keys' : ''}`}
@@ -669,6 +670,7 @@ export function Sidebar(props: SidebarProps) {
               <Icon name="settings" />
               Settings
             </button>
+            {usageShown && <UsageRing threads={props.agentRows} on={props.page === 'accounts'} onOpen={pick(() => props.onAccounts?.())} />}
             {helpShown && (
               <HelpMenu
                 phone={phone}

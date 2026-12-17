@@ -153,7 +153,9 @@ export function queue(g: Graph, changes: Change[]): { items: Item[]; left: strin
   const notes: string[] = [];
   const dom = new Set(domList());
   const heavy = new Set(heavyFiles());
-  const testCmd = (f: string) => (dom.has(f) ? { cmd: ['bun', 'test', '--isolate', f], env: { DOM_TESTS: '1' } } : { cmd: ['bun', 'test', f] });
+  // Several items share the runner here, so a slow scan may pass Bun's 5 s: only a hang counts as a timeout.
+  const slow = '--timeout=60000';
+  const testCmd = (f: string) => (dom.has(f) ? { cmd: ['bun', 'test', slow, '--isolate', f], env: { DOM_TESTS: '1' } } : { cmd: ['bun', 'test', slow, f] });
   const guards: Item[] = CONFIG.guards.filter((f, i, a) => a.indexOf(f) === i && g.files.includes(f)).map((f) => ({ kind: 'guard', name: f, file: f, why: 'tree-wide guard', ...testCmd(f) }));
   if (changes.every((c) => pushLight(c.path))) {
     notes.push('docs and website only: the guards alone (no types or app tests can change)');

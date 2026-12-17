@@ -1874,7 +1874,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /**
    * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts and inbox-codex-accounts.ts there): the
    * same steps as this computer's, through that machine's door. Not linked, asleep or a version apart answers as the
-   * read does; a door without the route is an older Plannotator, or one whose `experimental.accounts` is off
+   * read does; a door without the route is an older Plannotator
    * (`needs_update`). Only the named fields of its answer are passed on.
    */
   const accountStepOf = async (
