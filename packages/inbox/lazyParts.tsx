@@ -67,18 +67,73 @@ export function Failed({ run }: { run: () => void }) {
   return null;
 }
 
+const RECOVER_FIRST_MS = 2_000;
+const RECOVER_MAX_MS = 30_000;
+
+/**
+ * While a part's failure shows: its chunk asked for again, quietly, on the person's next press or key, when the line
+ * comes back, when the tab is shown again, and now and then (2 s, doubling to 30 s). Once it arrives, `back()`.
+ */
+function Recover({ load, back }: { load: () => Promise<unknown>; back: () => void }) {
+  useEffect(() => {
+    let live = true;
+    let asking = false;
+    let wait = RECOVER_FIRST_MS;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const ask = () => {
+      if (!live || asking) return;
+      asking = true;
+      clearTimeout(timer);
+      load().then(
+        () => {
+          if (live) back();
+        },
+        () => {
+          asking = false;
+          if (!live) return;
+          wait = Math.min(wait * 2, RECOVER_MAX_MS);
+          timer = setTimeout(ask, wait);
+        },
+      );
+    };
+    const shown = () => {
+      if (document.visibilityState === 'visible') ask();
+    };
+    timer = setTimeout(ask, wait);
+    window.addEventListener('online', ask);
+    window.addEventListener('pointerdown', ask, true);
+    window.addEventListener('keydown', ask, true);
+    document.addEventListener('visibilitychange', shown);
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      window.removeEventListener('online', ask);
+      window.removeEventListener('pointerdown', ask, true);
+      window.removeEventListener('keydown', ask, true);
+      document.removeEventListener('visibilitychange', shown);
+    };
+  }, [load, back]);
+  return null;
+}
+
 /**
  * A part drawn in a pane (the review reader): one whose chunk cannot arrive says so in the
  * pane with ui's notice and Reload, and the window stays as it is. `loading`: what shows while it arrives.
- * `onFailed`: runs once the notice shows (the host's part `retry()`, so its next open asks again).
+ * `onFailed`: runs once the notice shows (the host's part `retry()`, so its next open asks again). `load`: the part's
+ * own load; with it, the notice does not stay once the line is back: the part is asked for again (Recover) and drawn
+ * in its place as soon as it arrives.
  */
-export function PanePart({ children, loading = null, onFailed }: { children: ReactNode; loading?: ReactNode; onFailed?: () => void }) {
+export function PanePart({ children, loading = null, onFailed, load }: { children: ReactNode; loading?: ReactNode; onFailed?: () => void; load?: () => Promise<unknown> }) {
+  const [attempt, setAttempt] = useState(0);
+  const back = useMemo(() => () => setAttempt((n) => n + 1), []);
   return (
     <LazyBlockBoundary
+      key={attempt}
       fallback={(notice) => (
         <div className="ib-gerror">
           {notice}
           {onFailed && <Failed run={onFailed} />}
+          {load && <Recover load={load} back={back} />}
         </div>
       )}
     >
@@ -127,7 +182,7 @@ export const codeFileReady = (): Promise<void> => CodeFilePart.preload().then(
 
 export function CodeFileView(props: CodeFileViewProps) {
   return (
-    <PanePart onFailed={CodeFilePart.retry}>
+    <PanePart onFailed={CodeFilePart.retry} load={CodeFilePart.preload}>
       <CodeFilePart.Part {...props} />
     </PanePart>
   );
@@ -218,7 +273,7 @@ export function pressPart<P extends object>(load: () => Promise<Loaded<P>>) {
   function Later(props: P) {
     const ready = usePartReady(part, true);
     return ready ? (
-      <PanePart onFailed={part.retry}>
+      <PanePart onFailed={part.retry} load={part.preload}>
         <part.Part {...props} />
       </PanePart>
     ) : null;

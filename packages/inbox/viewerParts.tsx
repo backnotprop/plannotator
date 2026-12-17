@@ -13,14 +13,25 @@ export { collectDocumentImages, hasCommentDraft } from '@plannotator/ui/componen
 
 function warmed<P extends object>(load: () => Promise<unknown>, Pending: ComponentType<P>): ComponentType<P> {
   let Ready: ComponentType<P> | null = null;
-  warmLater(() =>
-    load().then((part) => {
-      Ready = part as ComponentType<P>;
-    }),
-  );
+  let asking: Promise<unknown> | null = null;
+  // Asked once warming starts, and again at each open while it is not in (a load that failed on a dropped line).
+  const warm = () =>
+    (asking ??= load().then(
+      (part) => {
+        Ready = part as ComponentType<P>;
+      },
+      (cause: unknown) => {
+        asking = null;
+        throw cause;
+      },
+    ));
+  warmLater(warm);
   return function Part(props: P) {
     // Each one keeps the way it was first drawn: one open while its chunk arrives never remounts and loses its text.
-    const [Drawn] = useState<ComponentType<P>>(() => Ready ?? Pending);
+    const [Drawn] = useState<ComponentType<P>>(() => {
+      if (!Ready) void warm().catch(() => {});
+      return Ready ?? Pending;
+    });
     return <Drawn {...props} />;
   };
 }

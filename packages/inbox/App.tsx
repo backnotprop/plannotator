@@ -198,7 +198,7 @@ import { StalePageNotice } from './components/StalePageNotice';
 import { ReconnectingLine, useReconnectLineShown } from './components/ReconnectingLine';
 import { InboxToast, type InboxToastModel, toastSpeech } from './components/Toast';
 import { saveTour as saveTourChange, TOUR_DECIDED_COOKIE } from './tour/saveTour';
-import { focusFirst, landFocusAfterTour } from './focusLanding';
+import { focusFirst, focusWhenDrawn, landFocusAfterTour } from './focusLanding';
 import { projectWrites } from './projectWrites';
 import { priorityWrites } from './priorityWrites';
 import { snoozeWrites } from './snoozeWrites';
@@ -1904,8 +1904,9 @@ function Inbox() {
     // open is where the person was, so it has focus once the thread has drawn.
     if (to.file) {
       const mark = inputMark();
+      // The pane may still be arriving (its own chunk): it takes focus once drawn.
       setTimeout(() => {
-        if (!actedSince(mark) && !document.activeElement?.closest('[data-attachment-pane], .ib-side')) focusFirst(['[data-attachment-pane]']);
+        if (!actedSince(mark)) focusWhenDrawn(['[data-attachment-pane]'], undefined, (active) => !active?.closest('[data-attachment-pane], .ib-side'));
       }, 300);
     }
   };
@@ -3212,7 +3213,8 @@ function Inbox() {
   const refreshRef = useRef<(() => void) | null>(null);
   const appKeyAllowed = (event: KeyboardEvent, onTouchPhone = false) => appKeyAllowedOn(event, routeRef.current.page, onTouchPhone);
   /** Focus the first of `selectors` on screen once the page it is on has drawn (two frames: the route, then its layout). */
-  const focusSoon = (selectors: readonly string[]) => requestAnimationFrame(() => requestAnimationFrame(() => focusFirst(selectors)));
+  // A page a key opens may still be arriving (its own chunk): focus waits for it (focusWhenDrawn).
+  const focusSoon = (selectors: readonly string[]) => requestAnimationFrame(() => requestAnimationFrame(() => focusWhenDrawn(selectors)));
   /**
    * Focus on the list: the open thread's row, else the first row (G I, and the "Skip to the list" link). The list is
    * hidden under a thread in full screen: it comes back first, so its row can take focus.

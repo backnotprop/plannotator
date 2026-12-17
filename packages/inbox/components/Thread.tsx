@@ -5265,7 +5265,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
     {protoWindow}{swarmUi.pane}{sidePane.pane}{browser.pane}{inFileHost(fileHost, openAttachment?.kind === 'html' && !shownFull, <>{filePending && <FilePanePending focus={file.focus} full={shownFull} phone={phone} locked={phone || fileStacked} exitCloses={fullScreenExit(fullFromSide, phone || fileStacked) === 'close'} messages={thread.messages} fileId={file.id} agent={asker} projectName={thread.project.name} pin={{ threadId: thread.thread_id, key: openArtifactKey(artifactList, file.id) }} openIn={openIn} composer={composer} readOnlyOf={fileReadOnly} set={file.set ?? null} onClose={() => onOpenFile(null, { closes: true })} onExitFull={() => setFull(false, 'exit')} onSide={() => pickView(full ? 'side' : currentView)} onFull={() => pickView('full')} />}
     {openAttachment && paneReady && (
       <ThreadSkillFilter.Provider value={skillFilter}>
-      <PanePart onFailed={AttachmentPanePart.retry}>
+      <PanePart onFailed={AttachmentPanePart.retry} load={AttachmentPanePart.preload}>
       <AttachmentPanePart.Part
         ref={paneRef}
         pageStart={pageStart}

@@ -1177,7 +1177,7 @@ export function TourMain({ fixture, state, dispatch, phone, stacked, reduced, sa
   const records = state.comments.filter((r) => r.attachment_id !== '' && r.thread_id === openThread);
   const waitingHere = state.comments.filter((r) => r.thread_id === openThread && r.sent_reply_id === null).length;
   const file = openAttachment ? (
-    <PanePart onFailed={AttachmentPanePart.retry}>
+    <PanePart onFailed={AttachmentPanePart.retry} load={AttachmentPanePart.preload}>
     <AttachmentPanePart.Part
       ref={paneRef}
       attachment={openAttachment}
