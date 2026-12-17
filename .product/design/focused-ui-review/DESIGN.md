@@ -36,7 +36,7 @@ Silence, a skip and an unanswered card are never a yes. A yes to an idea is not 
   3. approved things this **takes back** (also by hiding it or switching it off).
 - `plannotator inbox approvals export` writes a small file for the release check on GitHub, which cannot reach your Inbox: ids, PR numbers, commit ids, picture hashes and verdicts. Never your words or pictures, because the repository is public.
 
-To know which screens a PR touches, the repository keeps a short map of screen → files. A change in shared styles or a shared part counts for every screen that uses it.
+To know which screens a PR touches, the repository keeps a short map of screen → files. A change in shared styles or a shared part counts for every screen that uses it. The map starts with the five screens you approve most (list, thread, question card, coordinator chat, Decide), and a file it does not know is reported as "I don't know which screen this belongs to", never passed over in silence.
 
 **"Differs" is only claimed when it can be shown.** A real-build approval is compared pixel by pixel: the same recorded states, drawn again at the new commit. A drawn approval cannot be compared that way (a drawing can have brighter text than the app ever draws), so an agent checks it against the "what it covers" list and you see both.
 
@@ -66,7 +66,7 @@ The Review card draws the real screen from the branch's build instead of a pictu
 | Before pinning a release | ops | Same, over the whole range |
 | The release itself | the release check on GitHub | **Only list 3 stops it.** Lists 1 and 2 never block on their own |
 
-A removal is judged by what disappears from the screen, not by the word "revert": #5653 was an ordinary PR with a harmless title. PR checks and merges are not slowed.
+A missing or old export file never blocks a release; the check says so loudly and carries on. A removal is judged by what disappears from the screen, not by the word "revert": #5653 was an ordinary PR with a harmless title. PR checks and merges are not slowed.
 
 ## 4. Your preferences become checks
 
@@ -87,10 +87,10 @@ Run the check on v0.29.37..v0.29.38. Right answer: #5653 is in list 3, and the t
 
 ## Build order
 
-1. The record, written from picks and Approve, and `approvals list/show`.
-2. `approvals check` and the export; ops adds list 3 to the release check.
-3. The live card and the preview job, for the coordinator chat first, then the thread and the list.
-4. Rule checks.
+1. The record, written from picks and Approve, and `approvals check --pr/--range` answering one thing: which approvals name a screen this change touches, newest answer each. No picture comparison. Ops uses it by hand before every release and every removal.
+2. Fill it from the start: the coordinator's hand-kept approvals list and the question cards answered since about December 1. Your words stay in the Inbox; an entry only links them. Without this the record is blind to exactly what is at risk now.
+3. The export, and ops adds list 3 to the release check.
+4. Later, once the record has proved itself: picture comparison, the live card and the preview job (coordinator chat first), then rule checks.
 
 ## What the prototype does and does not do
 
