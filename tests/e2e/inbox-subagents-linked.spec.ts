@@ -129,7 +129,8 @@ for (const [label, ownerOf, viewerOf] of [['Laptop', () => laptop, () => studio]
     page.on('console', (msg) => { if (msg.type() === 'error') errors.push(msg.text()); });
     await open(page, viewer, thread);
     const foot = page.locator('section.ib-pane .ib-pfoot').first();
-    const button = foot.locator('[data-steps-button]');
+    // The checklist beside Reply; until its subagents work, the session's own working line above carries one too.
+    const button = foot.locator('[data-steps-button]:not([data-run-steps-reel])');
     await expect(button).toBeVisible({ timeout: 20_000 });
     const reply = page.locator('section.ib-pane [data-reply-button]').first();
     const before = { reply: (await reply.boundingBox())!, steps: (await button.boundingBox())! };
@@ -169,7 +170,7 @@ for (const [label, ownerOf, viewerOf] of [['Laptop', () => laptop, () => studio]
     const small = await phone.newPage();
     small.on('pageerror', (error) => errors.push(error.message));
     await small.goto(`${viewer.url}#thread=${thread}`);
-    const smallButton = small.locator('section.ib-pane .ib-pfoot [data-steps-button]').first();
+    const smallButton = small.locator('section.ib-pane .ib-pfoot [data-steps-button]:not([data-run-steps-reel])').first();
     // Cut first when the step takes the room (at 360 often to nothing), but there, after the step.
     await expect(smallButton.locator('.ib-st-also')).toContainText('Reading', { timeout: 20_000 });
     for (const el of [smallButton, small.locator('section.ib-pane [data-reply-button]').first()]) expect(await el.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(360);
