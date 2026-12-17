@@ -1169,19 +1169,21 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
   const w = await fresh();
   try {
     for (const [page, m, where] of [[w.here, laptop, 'here'], [w.far, studio, 'far']] as const) {
-      const trace = async (tag: string) => console.log(`STEP ${where} ${tag}: ${await Promise.race([page.evaluate((chat) => `scroll=${document.querySelector(`section.ib-pane[data-thread-id="${chat}"] .ib-pbody`)?.scrollTop ?? 'none'} len=${history.length} hash=${location.hash.slice(-12)}`, r.chat), new Promise<string>((ok) => setTimeout(() => ok('busy'), 3000))]).catch(() => 'gone')}`);
-      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, async () => { await fn().catch(async (e) => { await trace(`${name} FAILED`); throw e; }); await trace(name); });
+      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, fn);
       const file = page.locator('[data-attachment-pane]');
       const feed = pane(page, r.chat).locator('.ib-pbody');
       const note = card(page, a).locator('textarea').last();
       let at = { url: '', scroll: 0 };
-      const onCard = async () => {
+      const onCard = async (samePlace = true) => {
         await expect(file).toHaveCount(0);
         expect(page.url()).toBe(at.url);
         await expect(card(page, a)).toBeVisible();
         await expect(picked(page, a, 'B · JSON')).toBeChecked();
         await expect(note).toHaveValue('Keep the header row.');
-        expect.soft(await feed.evaluate((el) => el.scrollTop), `scroll, kept at ${at.scroll}`).toBeCloseTo(at.scroll, 0);
+        // Over the same chat (Back, Escape, ×) the feed has not moved. Coming back to the chat from another thread follows
+        // the chat's own return rule (it opens where the person had read up to), so there the card is in view, not at the same pixel.
+        if (samePlace) expect(await feed.evaluate((el) => el.scrollTop)).toBeCloseTo(at.scroll, 0);
+        else await expect(card(page, a)).toBeInViewport();
       };
       await step('open the chat', () => open(page, m, r.chat));
       await step('pick B', () => choice(page, a, 'B · JSON').click({ timeout: 15_000 }));
@@ -1224,7 +1226,7 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
         await expect(file).toHaveAccessibleName(/dock-notes\.md/);
       });
       await step('Back from the file', () => page.evaluate(() => history.back()));
-      await step('on the card after leaving and coming back', onCard);
+      await step('on the card after leaving and coming back', () => onCard(false));
     }
     expect(errors).toEqual([]);
   } finally {
