@@ -103,8 +103,8 @@ export function UsageRing({ on, onOpen, threads }: { on: boolean; onOpen: () => 
         aria-current={on ? 'page' : undefined}
         data-accounts-nav=""
         data-usage-pct={top?.pct}
-        data-high={top?.high || undefined}
-        data-setup={setup || undefined}
+        data-high={top?.high ? '' : undefined}
+        data-setup={setup ? '' : undefined}
         onClick={onOpen}
       >
         <UsageGlyph pct={top ? top.pct : null} />
