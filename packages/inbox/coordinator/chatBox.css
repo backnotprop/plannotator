@@ -60,20 +60,28 @@
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .ib-chat-action button::after { content: ''; position: absolute; inset: -4px; border-radius: 50%; }
 }
-.ib-chat-context { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; padding: 8px 12px 0; }
-.ib-chat-context .ib-rsum { flex: 1 1 auto; }
-/* What goes with the reply: one short row each over the field, the check in place of its heading (still read out). */
-.ib-chat-context .ib-ranswers { display: flex; flex: 1 1 100%; align-items: flex-start; gap: 2px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.ib-chat-context .ib-ranswers-h { flex: none; height: 26px; margin: 0; font-size: 0; }
+.ib-chat-context { display: flex; align-items: center; flex-wrap: wrap; gap: 8px 12px; }
+.ib-chat-context .ib-rsum { flex: 1 1 100%; }
+.ib-chat-context .ib-rsum .ib-fsum-w { flex: 1 1 auto; }
+/* The comments line is one row like the others, its arrow at the right end (the person's rule). Its pill reaches 8 px
+   past the words, so they stand on the box's edge. */
+.pn-inbox .ib-chat-context .ib-fsum { width: calc(100% + 16px); max-width: none; min-height: 26px; margin: 0 -8px; padding: 0 8px; }
+.ib-chat-context .ib-fsum > .ib-ic:last-child { margin-left: auto; }
+/* What goes with the reply: one short row each over the field. Its heading is still read out, not drawn: an icon column
+   would push the rows off the box's edge. */
+.ib-chat-context .ib-ranswers { flex: 1 1 100%; min-width: 0; margin: 0; padding: 0; border: 0; }
+.ib-chat-context .ib-ranswers-h { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 /* Four rows of 26 px stand whole; past them the half row says the list scrolls. */
-.ib-chat-context .ib-ranswers-l { flex: 1 1 auto; min-width: 0; max-height: 117px; }
+.ib-chat-context .ib-ranswers-l { margin: 0 -8px; max-height: 117px; }
+.ib-chat-context :is(.ib-ranswer, .ib-ranswers-g) { padding-inline: 8px; }
 .ib-chat-context :is(.ib-ranswer-p, .ib-ranswer-a) { unicode-bidi: plaintext; }
-/* On a phone a row is 44 px, so two and a half. */
-@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .ib-chat-context .ib-ranswers-l { max-height: 110px; }
-}
 .ib-rmid.ib-chat-voice { flex: none; margin: 4px 10px 0; }
 .ib-chat-voice:not(:has(.ib-vline)) { display: none; }
+/* On a phone a row is 44 px to press: the comments line too, and the list shows two and a half. */
+@media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
+  .pn-inbox .ib-chat-context .ib-fsum { min-height: 44px; }
+  .ib-chat-context .ib-ranswers-l { max-height: 110px; }
+}
 
 /* A phone with the keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box
    keeps a little room round its edge. */
@@ -95,9 +103,16 @@
 :root.light .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 24%, transparent), 0 10px 30px -10px rgb(20 20 40 / .2), 0 2px 5px rgb(20 20 40 / .05); }
 :root .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] .ib-rscroll .ib-vnote { background: var(--chat-face); }
 .pn-inbox [data-co-chat] .ib-rrow.ib-chatbar { padding: 10px; }
-.pn-inbox [data-co-chat] .ib-chat-context { padding: 12px var(--chat-edge) 0; }
+/* Every row starts on the box's edge. The first row's words sit the same way down whatever it is. */
+.pn-inbox [data-co-chat] .ib-chat-context { padding: 14px var(--chat-edge) 0; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] > .ib-rquote { padding-inline: var(--chat-edge); }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] :is(.ib-rnote, .ib-rscroll .ib-vnote) { padding-inline: var(--chat-edge); }
+.pn-inbox [data-co-chat] .ib-rmid.ib-chat-voice { margin-inline: var(--chat-edge); }
 [data-co-chat] .ib-chatbar .ib-rscroll { display: flex; flex-direction: column; margin: -10px -10px 10px; padding-top: 16px; }
 [data-co-chat] .ib-chatbar .ib-rscroll > * { flex: none; }
+/* With rows over it the field's own top room is theirs: one even step between a row and the words. */
+[data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll { padding-top: 12px; }
+[data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll > .ib-rfiles { padding-top: 0; }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: var(--chat-edge); }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rtext::placeholder { color: color-mix(in oklab, var(--foreground) 62%, var(--card)); }
 [data-co-chat] .ib-chatbar .ib-rplus { margin-left: -1px; }
@@ -123,6 +138,10 @@
 .pn-inbox [data-co-chat] .ib-chatbar .ib-cp-fx::after { content: ''; position: absolute; inset: -6px; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"] { --chat-edge: 18px; }
+  .pn-inbox [data-co-chat] .ib-chat-context { padding-top: 6px; }
+  [data-co-chat] .ib-chat-context ~ .ib-chatbar .ib-rscroll { padding-top: 6px; }
+  /* The + glyph on the same edge as the words. */
+  [data-co-chat] .ib-chatbar .ib-rplus { margin-left: -4px; }
   /* The keyboard up: the foot scrolls in its own box (inbox.css) and cuts what stands out of it, so the box keeps its
      edge and drops its soft shadow, and the row held at the bottom takes the box's own face and corners. */
   :root[data-ib-keyboard-pin] .pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:not([data-drop-over]):focus-within { box-shadow: 0 0 0 1px color-mix(in oklab, var(--foreground) 20%, transparent); }
