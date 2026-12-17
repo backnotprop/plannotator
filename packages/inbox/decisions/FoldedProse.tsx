@@ -1,6 +1,7 @@
 /**
  * A card's explanation, drawn whole; a long one folds to its first lines, its arrow at the right end. With a picture or
- * a diagram in it, the box is its folded height from the first frame, so nothing arriving later moves the choices.
+ * a diagram in it, the box is its folded height from the first frame, so nothing arriving later moves the choices;
+ * a short one takes its own height once everything has arrived.
  */
 import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Icon } from '../icons';
@@ -20,18 +21,32 @@ export function FoldedProse({ hold, cardHasContext, children }: { hold: boolean;
   const inner = useRef<HTMLDivElement>(null);
   const [long, setLong] = useState(false);
   const [open, setOpen] = useState(false);
+  // Everything has arrived: a short explanation stops holding the folded height, so no empty band stays above the card.
+  const [settled, setSettled] = useState(false);
   useLayoutEffect(() => {
     const el = inner.current;
     if (!el) return;
-    const measure = () => setLong(el.offsetHeight > fold + 40);
+    let quiet: ReturnType<typeof setTimeout>;
+    const measure = () => {
+      setLong(el.offsetHeight > fold + 40);
+      clearTimeout(quiet);
+      quiet = setTimeout(() => {
+        if ([...el.querySelectorAll('img')].every((img) => img.complete)) setSettled(true);
+      }, 800);
+    };
     measure();
     // Pictures and diagrams arrive after the words.
     const watch = new ResizeObserver(measure);
     watch.observe(el);
-    return () => watch.disconnect();
+    el.addEventListener('load', measure, true);
+    return () => {
+      clearTimeout(quiet);
+      watch.disconnect();
+      el.removeEventListener('load', measure, true);
+    };
   }, [fold]);
   return (
-    <div className="ib-dm-prose" data-decision-prose="" data-folded={long && !open ? '' : undefined} data-hold={hold && !open ? '' : undefined} style={{ '--ib-prose-fold': fold + 'px' } as CSSProperties}>
+    <div className="ib-dm-prose" data-decision-prose="" data-folded={long && !open ? '' : undefined} data-hold={hold && !open && (long || !settled) ? '' : undefined} style={{ '--ib-prose-fold': fold + 'px' } as CSSProperties}>
       <div className="ib-dm-prose-clip">
         <div ref={inner}>{children}</div>
       </div>

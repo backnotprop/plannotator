@@ -7,6 +7,7 @@
  */
 import { expect, test } from "bun:test";
 import { parseInboxQuestionBlocks } from "./inbox-questions";
+import { findQuestionBlocks } from "./question-block";
 import { questionAround, questionProse, withQuestionAround } from "./inbox-question-alone";
 
 const BODY = [
@@ -88,4 +89,10 @@ test("a later question's explanation is the opening's words and the words above 
   const [first, second] = parseInboxQuestionBlocks(body);
   expect(questionProse(body, first!.key)).toContain("flowchart LR");
   expect(questionProse(body, second!.key)).toBe("Opening.\n\nAbout the second.");
+});
+
+test("a callout above the first question is its explanation, picture kept", () => {
+  const body = ":::note\nRead this first.\n\n![Today](today.png)\n:::\n\n:::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::";
+  const key = findQuestionBlocks(body, { frontmatter: false })[0]!.key;
+  expect(questionProse(body, key)).toContain("![Today](today.png)");
 });

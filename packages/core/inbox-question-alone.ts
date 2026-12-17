@@ -116,7 +116,8 @@ export function questionProse(markdown: string, key: string): string {
   if (typeof markdown !== "string" || !markdown.includes(":::question")) return "";
   const own = findQuestionBlocks(markdown, { frontmatter: false }).find((b) => b.key === key);
   if (!own) return "";
-  const blocks = findDirectiveBlocks(markdown, { frontmatter: false });
+  // Cards only: a callout (`:::note`) is part of what the message says, not a card before this one.
+  const blocks = findDirectiveBlocks(markdown, { frontmatter: false }).filter((b) => b.directiveKind.startsWith("question") || b.directiveKind === "action");
   const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   const between = (from: number, to: number) => lines.slice(from, to).join("\n").trim();
   const before = blocks.filter((b) => b.endLine < own.startLine);
@@ -131,7 +132,8 @@ export function questionProse(markdown: string, key: string): string {
  * what it names is not listed a second time.
  */
 export function withQuestionAround(markdown: string, key: string, drawn = ""): string {
-  const items = questionAround(markdown, key).filter((item) => !drawn.includes(`](${item.src}`));
+  const shown = new Set([...drawn.matchAll(PICTURE_RE), ...drawn.matchAll(LINK_RE)].map((m) => path(m[2]!)));
+  const items = questionAround(markdown, key).filter((item) => !shown.has(path(item.src)));
   if (items.length === 0) return markdown;
   const block = findQuestionBlocks(markdown, { frontmatter: false }).find((b) => b.key === key)!;
   const lines = markdown.split("\n");
