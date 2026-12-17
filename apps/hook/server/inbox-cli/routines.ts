@@ -4,7 +4,7 @@
  * deleting a routine stay the agent tool's `routine` (plannotator inbox call routine): its words do not change.
  */
 
-import { baseOf, type Command, type Computer, type Ctx, localTime, plainName, refuse } from "./commands";
+import { backWords, baseOf, type Command, type Computer, type Ctx, localTime, plainName, refuse } from "./commands";
 
 interface RoutineRow {
   id: string;
@@ -45,9 +45,10 @@ export const ROUTINE_COMMANDS: readonly Command<never>[] = [
     run: async (_a, ctx) => {
       const { rows, computers } = await routinesOf(ctx);
       const routines = rows.map((r) => shapeOf(r, ctx)).filter((r) => ctx.scope.length === ctx.computers.length || ctx.scope.some((c) => (c.self ? r.computer === null : c.name === r.computer)));
-      const off = computers.filter((c) => !c.on || c.away).map((c) => `${plainName(computerOf(ctx, c.id).name ?? c.id)} ${c.away ? "is asleep" : "has routines off"}`);
+      const away = computers.filter((c) => c.away).map((c) => plainName(computerOf(ctx, c.id).name ?? c.id));
+      const off = [...computers.filter((c) => !c.on && !c.away).map((c) => `${plainName(computerOf(ctx, c.id).name ?? c.id)} has routines off`), ...(away.length ? [backWords(away, ctx.again).replace(/\.$/, "")] : [])];
       const lines = routines.map((r) => `${r.id}  ${plainName(r.name)}  ${r.state}${r.running_since ? ` since ${localTime(r.running_since)}` : ""}  ${plainName(r.schedule)}${r.next_run ? `, next ${localTime(r.next_run)}` : ""}${r.computer ? `  (${plainName(r.computer)})` : ""}`.slice(0, 200));
-      return { text: `${routines.length ? lines.join("\n") : "No routines."}\n${off.length ? `Not listed: ${off.join(", ")}.\n` : ""}`, json: { routines, not_listed: off } };
+      return { text: `${routines.length ? lines.join("\n") : "No routines."}\n${off.length ? `${off.join(". ")}.\n` : ""}`, json: { routines, not_listed: off } };
     },
   },
   {

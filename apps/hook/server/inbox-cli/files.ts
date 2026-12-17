@@ -10,7 +10,7 @@ import { basename, extname, join, resolve } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { type InboxAttachmentState, isInboxTextKind } from "@plannotator/core/inbox-attachments";
-import { baseOf, type Command, type Ctx, localTime, type Parsed, plainName, Refused, refuse } from "./commands";
+import { baseOf, type Command, type Ctx, localTime, type Parsed, plainName, Refused, refuse, updateWords } from "./commands";
 import type { ThreadRef } from "./threads";
 
 /** A file as every command prints it (`--json`): never its path. */
@@ -82,7 +82,7 @@ async function bytesOf(ref: ThreadRef, file: FileShape, sent: boolean, ctx: Ctx<
   const answer = await ctx.bytes(`${baseOf(ref.computer)}/attachments/${encodeURIComponent(file.id)}/download${version}`);
   if (answer.data) return answer.data;
   const code = typeof answer.body?.code === "string" ? answer.body.code : null;
-  if (!ref.computer.self && code === "device_route_not_found") refuse("update_needed", `Plannotator on ${ref.computer.name} is too old to hand over a file to another computer. Update Plannotator on ${ref.computer.name}, then run it again.`);
+  if (!ref.computer.self && code === "device_route_not_found") refuse("update_needed", updateWords(ref.computer, ctx.again));
   // The Inbox's own words may name a place on its disk: said by code only.
   return refuse(code ?? "inbox_unavailable", `${plainName(file.name)} could not be read${code ? ` (${code})` : ""}.`, "file");
 }
@@ -119,7 +119,7 @@ async function saveTo(ref: ThreadRef, file: FileShape, sent: boolean, target: st
   if (response.status !== 200 || !response.body) {
     const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
     const code = typeof body?.code === "string" ? body.code : null;
-    if (!ref.computer.self && code === "device_route_not_found") refuse("update_needed", `Plannotator on ${ref.computer.name} is too old to hand over a file to another computer. Update Plannotator on ${ref.computer.name}, then run it again.`);
+    if (!ref.computer.self && code === "device_route_not_found") refuse("update_needed", updateWords(ref.computer, ctx.again));
     refuse(code ?? "inbox_unavailable", `it could not be read${code ? ` (${code})` : ""}`);
   }
   await pipeline(Readable.fromWeb(response.body as unknown as import("node:stream/web").ReadableStream), createWriteStream(target, { flags: "wx" }));

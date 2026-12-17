@@ -5,7 +5,7 @@
  */
 
 import type { InboxListRow } from "@plannotator/core/inbox-types";
-import { baseOf, type Command, type Computer, type Ctx, plainName, refuse, shellWord } from "./commands";
+import { baseOf, type Command, type Computer, type Ctx, plainName, refuse, shellWord, updateWords, waitsWords } from "./commands";
 
 /** A tag as the list carries it: one per name, with each computer's own id for it (`machines`) where linked ones hold it. */
 interface ListTag {
@@ -42,10 +42,10 @@ const takesTags = (computer: Computer) => computer.self || !computer.marks || co
 const olderOf = (tag: ListTag, computers: readonly Computer[]) =>
   Object.keys(tag.machines ?? {}).flatMap((machine) => {
     const computer = computers.find((c) => c.id === machine);
-    return computer && !takesTags(computer) ? [plainName(computer.name ?? machine)] : [];
+    return computer && !takesTags(computer) ? [computer] : [];
   });
 
-const olderSaid = (names: string[]) => (names.length ? ` ${names.join(", ")} ${names.length === 1 ? "keeps its" : "keep their"} own: Plannotator there is too old to take it; update it there.` : "");
+const olderSaid = (older: Computer[], again: string) => older.map((c) => ` ${updateWords(c, again)}`).join("");
 
 /** A tag's rename, delete or restore on each of its copies: this computer's refusal stops the rest; a linked one's is said after. */
 async function changeEverywhere(ctx: Ctx<never>, copies: readonly { computer: Computer; id: string }[], body: Record<string, unknown>): Promise<{ done: string[]; waiting: string[]; refused: string[] }> {
@@ -69,7 +69,7 @@ async function changeEverywhere(ctx: Ctx<never>, copies: readonly { computer: Co
 }
 
 const said = ({ done, waiting, refused }: { done: string[]; waiting: string[]; refused: string[] }) =>
-  `${done.length ? ` On ${done.join(", ")}.` : ""}${waiting.length ? ` Waiting for ${waiting.join(", ")}: asleep, it goes when each is back.` : ""}${refused.length ? ` Not changed on ${refused.join("; ")}.` : ""}`;
+  `${done.length ? ` On ${done.join(", ")}.` : ""}${waiting.map((w) => ` ${waitsWords(w)}`).join("")}${refused.length ? ` Not changed on ${refused.join("; ")}.` : ""}`;
 
 export const TAG_COMMANDS: readonly Command<never>[] = [
   {
@@ -113,7 +113,7 @@ export const TAG_COMMANDS: readonly Command<never>[] = [
       if (taken) refuse("initiative_exists", `There is already a tag named ${taken.name}. Nothing changed.`, "name");
       const result = await changeEverywhere(ctx, copiesOf(tag, ctx.computers), { op: "rename", name });
       const older = olderOf(tag, ctx.computers);
-      return { text: `Renamed #${plainName(tag.name)} to #${plainName(name)}.${said(result)}${olderSaid(older)}\n`, json: { tag: { name, was: tag.name }, ...result, older }, undo: `${ctx.self} inbox tags rename ${shellWord(name)} ${shellWord(tag.name)}` };
+      return { text: `Renamed #${plainName(tag.name)} to #${plainName(name)}.${said(result)}${olderSaid(older, ctx.again)}\n`, json: { tag: { name, was: tag.name }, ...result, older: older.map((c) => c.name) }, undo: `${ctx.self} inbox tags rename ${shellWord(name)} ${shellWord(tag.name)}` };
     },
   },
   {
@@ -132,7 +132,7 @@ export const TAG_COMMANDS: readonly Command<never>[] = [
       const result = await changeEverywhere(ctx, copies, { op: "delete" });
       const ids = copies.map(({ computer, id }) => (computer.self ? id : `${computer.id}:${id}`));
       const older = olderOf(tag, ctx.computers);
-      return { text: `Deleted #${plainName(tag.name)}; its threads stay.${said(result)}${olderSaid(older)}\n`, json: { tag: { name: tag.name }, deleted: true, ...result, older }, undo: `${ctx.self} inbox tags restore ${ids.join(" ")}` };
+      return { text: `Deleted #${plainName(tag.name)}; its threads stay.${said(result)}${olderSaid(older, ctx.again)}\n`, json: { tag: { name: tag.name }, deleted: true, ...result, older: older.map((c) => c.name) }, undo: `${ctx.self} inbox tags restore ${ids.join(" ")}` };
     },
   },
   {

@@ -195,7 +195,8 @@ describe("agents by command", () => {
     const older = world([], [{ id: "launch_c", label: "Release", launch: { run: "working" } }], { far: "older" });
     const o = await older.run("agents", ["stop", "launch_c"], false);
     expect([o.code, o.stdout]).toEqual([1, ""]);
-    expect(o.stderr).toBe("update_needed: Plannotator on Mini is too old to take an agent's stop from a command. Nothing changed. Update Plannotator on Mini, then run it again.\n");
+    expect(o.stderr).toStartWith("update_needed: Won't go until Plannotator on Mini is updated (it has ");
+    expect(o.stderr).toContain("run this again then: plannotator inbox agents stop launch_c");
   });
 });
 

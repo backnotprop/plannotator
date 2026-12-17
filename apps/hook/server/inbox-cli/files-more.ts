@@ -5,7 +5,7 @@
  */
 
 import type { InboxAttachmentState } from "@plannotator/core/inbox-attachments";
-import { baseOf, type Command, type Computer, type Ctx, localTime, plainName, refuse } from "./commands";
+import { backWords, baseOf, type Command, type Computer, type Ctx, localTime, plainName, refuse } from "./commands";
 import { fileShapeOf } from "./files";
 import type { ThreadRef } from "./threads";
 
@@ -178,14 +178,11 @@ export const DECIDED_COMMANDS: readonly Command<never>[] = [
       const decided = (answer.body!.decided as Line[])
         .filter((d) => typeof project !== "string" || d.project.name.toLowerCase() === project.toLowerCase())
         .map((d) => ({ id: d.id, text: d.text, at: d.at, agent: d.agent, thread: d.thread, project: d.project.name, rule: d.rule === true, computer: d.machine ? (ctx.computers.find((c) => c.id === d.machine)?.name ?? d.machine) : null }));
-      const away = ((answer.body!.away ?? []) as string[]).map((id) => {
-        const c = ctx.computers.find((x) => x.id === id);
-        return `${c?.name ?? id} ${c?.online === false ? "is asleep" : "did not answer"}`;
-      });
+      const away = ((answer.body!.away ?? []) as string[]).map((id) => ctx.computers.find((x) => x.id === id)?.name ?? id);
       const more = answer.body!.more === true;
       const json = { decided, more, not_answered: away };
       const lines = decided.map((d) => `${localTime(d.at)}  ${plainName(d.agent.name ?? d.agent.host ?? "agent")} in ${plainName(d.thread.subject ?? d.thread.id)} (${plainName(d.project)}${d.computer ? ` · ${plainName(d.computer)}` : ""}): ${plainName(d.text)}`);
-      const tail = [...(more && decided.length ? [`More: --before ${decided.at(-1)!.at}`] : []), ...(away.length ? [`Not listed: ${away.map(plainName).join(", ")}.`] : [])];
+      const tail = [...(more && decided.length ? [`More: --before ${decided.at(-1)!.at}`] : []), ...(away.length ? [backWords(away.map(plainName), ctx.again)] : [])];
       return { text: `${decided.length ? lines.join("\n") : "Nothing settled without asking."}\n${tail.length ? `${tail.join("\n")}\n` : ""}`, json };
     },
   },

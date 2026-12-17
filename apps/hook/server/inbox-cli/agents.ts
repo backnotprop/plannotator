@@ -5,7 +5,7 @@
  * on, now or not at all, as the window's do.
  */
 
-import { inboxHostName, inboxLaunchStops, type InboxAgent, type InboxAgentsGroup, type InboxListRow, type InboxRunState } from "@plannotator/core/inbox-types";
+import { inboxHostName, inboxLaunchStops, type InboxAgent, type InboxAgentFaceEntry, type InboxAgentsGroup, type InboxListRow, type InboxRunState } from "@plannotator/core/inbox-types";
 import { baseOf, type Command, type Computer, type Ctx, type Kind, PROJECTS_KIND, refuse } from "./commands";
 import { CHOICES_COMMAND } from "./agents-choices";
 import { THREADS_KIND } from "./threads";
@@ -15,6 +15,8 @@ export interface AgentRef {
   agent: InboxAgent;
   thread: { id: string; name: string } | null;
   computer: Computer;
+  /** Its icon as the window draws it, and whether the person (or an agent) gave it a name, kept on its computer. */
+  look?: { face: string | null; named: boolean };
 }
 
 /** An agent as every command prints it (`--json`), the same in list, show and each change's answer. */
@@ -40,6 +42,9 @@ export interface AgentShape {
   started_at: string | null;
   last_seen_at: string | null;
   computer: string | null;
+  /** The icon it shows (its own mark: "agent"), and whether it has a given name: the window shows that name; agents are never told it. */
+  face: string;
+  given_name: boolean;
 }
 
 /** Its name as the window shows it to an agent: its title, its first thread, else its host's name (never the person's given name). */
@@ -78,6 +83,8 @@ export function agentShape(ref: AgentRef, run?: InboxRunState | null): AgentShap
     started_at: a.started_at,
     last_seen_at: a.last_seen_at,
     computer: ref.computer.name,
+    face: ref.look?.face ?? "agent",
+    given_name: ref.look?.named ?? false,
   };
 }
 
@@ -304,6 +311,7 @@ export const AGENT_COMMANDS: readonly Command<AgentRef>[] = [
         ...(shape.blocked ? [`  Asks the person in its terminal: a ${shape.blocked}`] : []),
         ...(run ? [`  Run line: ${run.state}${run.since ? ` since ${run.since}` : ""}${run.cause ? `: ${run.cause}` : ""}`] : []),
         ...(steps.length ? [`  Steps: ${done} of ${counted} done${doing ? `; doing: ${doing}` : ""}`] : []),
+        ...(shape.face !== "agent" || shape.given_name ? [`  In the window: ${[shape.face !== "agent" ? `icon ${shape.face}` : "", shape.given_name ? "a given name (agents are not told it)" : ""].filter(Boolean).join(", ")}`] : []),
         ...(shape.can.length ? [`  The window offers: ${shape.can.map((c) => (c === "stop" ? "Stop" : "Try again")).join(", ")}`] : []),
       ];
       return { text: `${lines.join("\n")}\n`, json: { agent: { ...shape, run_line: run, steps: steps.length ? { done, total: counted, doing } : null } } };
@@ -364,7 +372,7 @@ function findAgent(listed: readonly AgentRef[], ref: string, silent: readonly Co
     const each = found.slice(0, 10).map((r) => `${r.agent.id} (${[r.agent.project?.name, r.computer.self || !r.computer.name ? null : r.computer.name, r.agent.state].filter(Boolean).join(", ")})`).join(", ");
     return refuse("ambiguous", `${ref} names ${found.length} agents: ${each}. Use the id.`, "agent");
   }
-  const unheard = silent.length ? ` ${silent.map((c) => c.name).join(", ")} did not answer.` : "";
+  const unheard = silent.length ? ` ${silent.map((c) => c.name).join(", ")} ${silent.length === 1 ? "is" : "are"} not reached now.` : "";
   return refuse("agent_not_found", `No agent ${ref}.${unheard} Run '${self} inbox agents list' for the ids (an ended agent is listed for seven days).`, "agent");
 }
 
@@ -381,13 +389,18 @@ export const AGENTS_KIND: Kind<AgentRef> = {
     }
     const wanted = new Set(scope);
     const listed: AgentRef[] = [];
+    // This computer's faces from its own file; a linked computer's come with its group in the list.
+    const ownFaces = (await request("/api/inbox/agent-faces").catch(() => null))?.body?.faces as Record<string, InboxAgentFaceEntry> | undefined;
     for (const group of (answer.body!.agents ?? []) as InboxAgentsGroup[]) {
       const computer = computerOf(group.machine);
       if (!wanted.has(computer)) continue;
+      const faces = (group.machine ? group.faces : ownFaces) ?? {};
       for (const agent of group.agents ?? []) {
+        const entry = faces[agent.id] ?? Object.values(faces).find((f) => (f.sessions ?? []).includes(agent.session ?? "")) ?? null;
+        const look = { face: entry?.face ?? null, named: typeof (entry as { name?: unknown } | null)?.name === "string" };
         const id = agent.launch?.thread_id ?? agent.first_thread?.id ?? null;
         const name = id ? (names.get(`${computer.id}|${id}`) ?? (agent.first_thread?.id === id ? agent.first_thread.name : null)) : null;
-        listed.push({ agent, thread: id && name ? { id, name } : null, computer });
+        listed.push({ agent, thread: id && name ? { id, name } : null, computer, look });
       }
     }
     return { listed, silent: [] };

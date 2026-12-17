@@ -7,7 +7,7 @@
 
 import { INBOX_AGENT_FACES } from "@plannotator/core/inbox-types";
 import { type AgentRef, labelOf } from "./agents";
-import { type Command, refuse } from "./commands";
+import { type Command, plainName, refuse } from "./commands";
 
 /** The ids the window keeps a name or face under: the agent's own, and every session it continued. */
 const keyOf = ({ agent }: AgentRef) => ({ agent: agent.id, sessions: [...new Set([agent.session, ...(agent.continues ?? [])].filter((id): id is string => !!id && id !== agent.id))] });
@@ -23,7 +23,7 @@ export const AGENT_MARK_COMMANDS: readonly Command<AgentRef>[] = [
     words: "rest",
     switches: ["--reset"],
     route: { method: "POST", path: "agent-faces" },
-    help: "Give an agent a name, as its menu's Rename… does; --reset takes the given name off. The name it had is the person's and is not shown.",
+    help: "Give an agent a name in the window, as its menu's Rename… does; --reset takes it off. Agents are never told the names given in the window: list and show keep the name the agent itself has, and show says it has a given name.",
     example: 'rename launch_01JZ… "Release helper"',
     check: (a) => ((a.words.length > 0) === a.flags.has("--reset") ? "rename takes a new name, or --reset." : null),
     run: async (a, ctx) => {
@@ -31,7 +31,7 @@ export const AGENT_MARK_COMMANDS: readonly Command<AgentRef>[] = [
       const name = a.flags.has("--reset") ? null : a.words.join(" ").replace(/\s+/g, " ").trim();
       await ctx.post(ref, { ...keyOf(ref), name }, "agent-faces");
       return {
-        text: name ? `Named ${labelOf(ref)} ${name}.\n` : `Took the given name off ${labelOf(ref)}.\n`,
+        text: name ? `The window now shows ${labelOf(ref)} as ${plainName(name)}. Agents are never told given names, so list and show keep calling it ${labelOf(ref)}; show says it has one.\n` : `Took the given name off ${labelOf(ref)}.\n`,
         json: { agent: { id: ref.agent.id, computer: ref.computer.name }, name },
         undo: name ? line(ctx.self, `rename ${ref.agent.id} --reset`) : null,
         subject: labelOf(ref),

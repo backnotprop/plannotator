@@ -50,7 +50,7 @@ export const THREAD_MORE_COMMANDS: readonly Command<ThreadRef>[] = [
     more: true,
     flags: ["--agent", "--words"],
     route: { method: "POST", path: "combine" },
-    help: "Combine picked threads into one new thread, as the list's Combine: a running agent (--agent, else you) is asked to write it, and once it comes the picked threads are archived. Its wake says you asked, not the person.",
+    help: "Combine picked threads into one new thread, as the list's Combine: a running agent on this computer (--agent, else you) is asked to write it. It writes one new thread with send_message under idempotency_key <the Combine's cmb_ id> (from a shell: plannotator inbox call send_message '{\"subject\":…,\"body\":…,\"idempotency_key\":\"cmb_…\"}'); once it comes the picked threads are archived. The note it gets says you asked, not the person.",
     example: "combine msg_01JZ… msg_01JY… --words \"keep the release dates\"",
     run: async (a, ctx) => {
       const ids = a.refs.map((r) => r.row.thread_id);
@@ -67,9 +67,16 @@ export const THREAD_MORE_COMMANDS: readonly Command<ThreadRef>[] = [
       const words = a.flags.get("--words");
       const answer = await ctx.postOn(here(ctx), "/api/inbox/combine", { thread_ids: ids, session: agent!.session, ...(typeof words === "string" ? { words } : {}), idempotency_key: key() });
       const combine = answer.combine as CombineRecord;
+      const who = `${plainName(agent!.name ?? agent!.host ?? "the agent")} (${agent!.session})`;
+      // How the new thread gets written: the asked agent sends one new thread under the Combine's id as its key.
+      const write = `${ctx.self} inbox call send_message '{"subject":"<what the work is>","body":"<where each part stands, and each open question asked again>","idempotency_key":"${combine.id}"}'`;
+      const how =
+        agent!.session === own
+          ? `You were asked, so you write it now, from this shell: read each thread (${ctx.self} inbox threads show <thread> --all; the note listing each one and its open questions is in ${nameOf(a.refs[0]!)}), then run:\n  ${write}\nNothing else links it: the key ${combine.id} is what makes it the combined thread.`
+          : `${who} gets a note in the picked threads listing each one and its open questions, and writes one new thread with send_message under idempotency_key ${combine.id}; from a shell that is:\n  ${write}`;
       return {
-        text: `Asked ${plainName(agent!.name ?? agent!.host ?? "the agent")} (${agent!.session}) to combine ${a.refs.map(nameOf).join(", ")} into one new thread (Combine ${combine.id}). They are archived once it comes; undo then: ${line(ctx.self, `combine-undo ${combine.id}`)}\n`,
-        json: { combine },
+        text: `Asked ${who} to combine ${a.refs.map(nameOf).join(", ")} into one new thread (Combine ${combine.id}). ${how}\nThe picked threads are archived once that thread comes; undo then: ${line(ctx.self, `combine-undo ${combine.id}`)}\n`,
+        json: { combine, writer: { session: agent!.session, host: agent!.host, you: agent!.session === own }, write },
         undo: line(ctx.self, `combine-stop ${combine.id}`),
       };
     },
