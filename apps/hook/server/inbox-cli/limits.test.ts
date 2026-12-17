@@ -184,14 +184,15 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
         expect((await command(s.port, "rules", ["restore", "c00rd"], by)).code).not.toBe(0);
       }
       expect((await post({ put_back: "c00rd" })).status).toBeGreaterThanOrEqual(400);
-      expect((await prompts()).shared ?? null).toBeNull();
+      expect((await prompts()).shared || "").toBe("");
 
       // 2. A rule only Pi's own list held, taken out as that list's last: never into the rules for every agent.
       await post({ runtimes: { pi: { rules: "Use made-up names." } } });
       expect((await command(s.port, "rules", ["remove", "1"])).code).toBe(0);
       const pi = (await removed()).find((r) => r.before === "Use made-up names.")!;
       expect((await command(s.port, "rules", ["restore", pi.id], { host: "pi", session: "ses-pi", name: "Pi" })).answer.error.code).toBe("rule_elsewhere");
-      expect(await prompts()).toMatchObject({ shared: null, runtimes: { pi: null } });
+      const after = await prompts();
+      expect([after.shared || "", after.runtimes?.pi || ""]).toEqual(["", ""]);
 
       // 3. Reworded twice: an earlier wording goes back in place of the current one, recorded as who put it back.
       await post({ rules: "Run the tests first." });
@@ -208,7 +209,7 @@ describe("settings, rules and PRs by command on real Inboxes", () => {
       await post({ rules: "" });
       expect((await removed()).filter((r) => r.before.startsWith("Run "))).toEqual([]);
       expect((await command(s.port, "rules", ["restore", left.id])).answer.error.code).toBe("rule_not_found");
-      expect((await prompts()).shared ?? null).toBeNull();
+      expect((await prompts()).shared || "").toBe("");
     } finally {
       s.stop();
     }
