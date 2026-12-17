@@ -25,7 +25,7 @@ const stub = (on: object, key: string, value: PropertyDescriptor) => {
   Object.defineProperty(on, key, { configurable: true, ...value });
   restore.push(() => (was ? Object.defineProperty(on, key, was) : delete (on as Record<string, unknown>)[key]));
 };
-const co = () => parseFloat(document.querySelector<HTMLElement>('[data-co-chat]')?.style.getPropertyValue('--co-foot') || '18');
+const co = () => parseFloat(document.querySelector<HTMLElement>('[data-co-chat] > .ib-pbody')?.style.getPropertyValue('--co-foot') || '18');
 const view = () => pane - (box + under + 2 * PAD) + Math.max(0, co() - 18);
 const full = () => Math.max(view(), content + co());
 const is = (el: Element, name: string) => el.classList.contains(name);

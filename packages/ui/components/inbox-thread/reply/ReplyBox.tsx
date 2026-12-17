@@ -18,6 +18,7 @@
 import { Icon } from '../icons';
 import { Tip } from '../Tip';
 import { ReplyTextField } from '../field/ReplyTextField';
+import { useReplyHasText } from '../field/replyText';
 import { ReplyBoxRecipientControl } from './recipients/ReplyBoxRecipients';
 import { focusReplyFromBox, REPLY_FILES_SUMMARY_FROM } from './replyBoxFocus';
 import { caretToEndOnFirstFocus } from './replyCaret';
@@ -106,6 +107,8 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
   // A file still uploading holds the Send back, whatever the host's own Send does.
   const pressSend = () => (files.some((file) => file.state === 'uploading') ? onSendWhileUploading() : onSend());
   const chat = variant?.kind === 'chat';
+  // Whether the field shows words (not its placeholder): re-renders the box only when that flips.
+  const hasText = useReplyHasText(replyText) && !sendingWords;
   const close = (
     <Tip content={w.closeTip}>
       <button type="button" className="ib-rclose" aria-label={w.closeLabel} data-reply-close="" onClick={() => onClose()}>
@@ -237,6 +240,7 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
         {chat ? (
           <ChatRow
             phone={phone}
+            open={hasText || (files.length > 0 && !!FileTiles)}
             action={routeChoiceOpen ? null : variant.action}
             tools={variant.tools}
             editor={editor}

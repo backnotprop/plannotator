@@ -1,7 +1,7 @@
 /**
  * The coordinator chat's reply box floats over its messages (the owner, 2026-12-14: "it should just float above the
  * messages ... instead of the shadow and the line above"). The feed runs under the foot by the foot's height
- * (`--co-foot` on the pane, coordinator.css), so its last message still scrolls clear of the box. A reader at the end
+ * (`--co-foot` on the feed, coordinator.css), so its last message still scrolls clear of the box. A reader at the end
  * stays there while the box grows or the view gets shorter (a longer draft, the keyboard); one higher up is not moved.
  * Every other thread keeps its bar: with `on` false nothing is measured or set.
  */
@@ -19,7 +19,7 @@ export function shownFeed(body: HTMLElement): { top: number; bottom: number; lef
   return { top, bottom: foot && foot.height > 0 ? Math.min(bottom, foot.top) : bottom, left, right };
 }
 
-/** The ref for the pane's foot (`.ib-pfoot`); its height is kept on the pane while `on`. `onRoom`: it was just set, and the reader's place kept. */
+/** The ref for the pane's foot (`.ib-pfoot`); its height is kept on the feed while `on`. `onRoom`: it was just set, and the reader's place kept. */
 export function useFloatingFoot(on: boolean, onRoom?: () => void): RefObject<HTMLDivElement | null> {
   const footRef = useRef<HTMLDivElement>(null);
   const onRoomRef = useRef(onRoom);
@@ -44,7 +44,7 @@ export function useFloatingFoot(on: boolean, onRoom?: () => void): RefObject<HTM
       const boxes = [...foot.children].filter((el) => el.matches('.ib-rbox, .ib-footrow'));
       const parts = (boxes.length ? boxes : [...foot.children]).map((el) => el.getBoundingClientRect()).filter((r) => r.height > 1);
       const bottom = Math.min(box.bottom, Math.max(box.top, ...parts.map((r) => r.bottom)));
-      pane.style.setProperty('--co-foot', `${Math.ceil(bottom - box.top)}px`);
+      (body ?? pane).style.setProperty('--co-foot', `${Math.ceil(bottom - box.top)}px`);
       if (!body) return;
       was = { room: room(), view: body.clientHeight };
       // Hidden (a file over the thread): nothing to keep.
@@ -71,7 +71,7 @@ export function useFloatingFoot(on: boolean, onRoom?: () => void): RefObject<HTM
     return () => {
       watch.disconnect();
       parts.disconnect();
-      pane.style.removeProperty('--co-foot');
+      (body ?? pane).style.removeProperty('--co-foot');
     };
   }, [on]);
   return footRef;

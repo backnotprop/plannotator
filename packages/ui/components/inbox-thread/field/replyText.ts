@@ -51,6 +51,12 @@ export function useReplyText(store: ReplyText): string {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+/** Whether the field holds anything at all, spaces too (its placeholder is gone): re-renders the caller only when that flips. */
+export function useReplyHasText(store: ReplyText): boolean {
+  const read = () => store.get() !== '';
+  return useSyncExternalStore(store.subscribe, read, read);
+}
+
 const holdsWords = (text: string) => text.trim() !== '';
 
 /** Whether the words are more than spaces: re-renders the caller only when that flips. */
