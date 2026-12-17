@@ -260,7 +260,7 @@ export function DecisionCard(props: DecisionCardProps) {
         {kind !== 'action' ? (
           <>
             {!isPermissionDecision(decision) && (props.body ? prose && (
-              <FoldedProse key={decision.id} hold={PROSE_MEDIA_RE.test(prose)}>
+              <FoldedProse key={decision.id} hold={PROSE_MEDIA_RE.test(prose)} cardHasContext={!!q.context?.trim()}>
                 <MessageBody
                   message={{ ...props.body.message, body: prose }}
                   projectRoot={props.body.projectRoot}
