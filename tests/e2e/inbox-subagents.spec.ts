@@ -179,7 +179,8 @@ test('a hundred subagents stay under their session’s thread, live', async ({ b
   await compose.locator('[data-compose-send]').click();
   await expect.poll(() => fake.wakes().length, { timeout: 30_000 }).toBeGreaterThan(0);
   const first = fake.wakes()[0]!;
-  await expect(page.locator('section.ib-pane[data-co-chat] article.ib-message')).toHaveCount(2, { timeout: 30_000 });
+  // The person's goal and the coordinator's reply, under the welcome card that is every coordinator chat's first message (#5564).
+  await expect(page.locator('section.ib-pane[data-co-chat] article.ib-message:not([data-co-first])')).toHaveCount(2, { timeout: 30_000 });
   await live(first.sessionId);
   // Two threads it holds, one of them failing, and a hundred subagents: seven at work, one of those started by another.
   const held = async (subject: string, session: string, steps?: object[]) => {
