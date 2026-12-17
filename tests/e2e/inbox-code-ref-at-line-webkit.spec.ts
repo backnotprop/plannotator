@@ -26,7 +26,7 @@ function longJavaFile(): string {
   return lines.join('\n');
 }
 
-type Frame = { top: number; inView: boolean; st: number; sh: number; ch: number; sc: string };
+type Frame = { top: number; inView: boolean; st: number; sh: number; ch: number; sc: string; hostH: number; ov: string; spans: number; row: number; code: number };
 
 /** Clicks `link` and returns where line `line` stands in its scroller for the 60 frames from the first that draws it. */
 async function framesAfterClick(page: Page, link: ReturnType<Page['locator']>, line: number): Promise<Frame[]> {
@@ -34,6 +34,9 @@ async function framesAfterClick(page: Page, link: ReturnType<Page['locator']>, l
     const w = window as unknown as { __lf: Frame[] };
     const frames: Frame[] = (w.__lf = []);
     let ids = 0;
+    const seen = new WeakMap<Element, number>();
+    let seq = 0;
+    const idOf = (el: Element | null | undefined) => (el ? (seen.get(el) ?? (seen.set(el, ++seq), seq)) : -1);
     const sample = () => {
       for (const host of document.querySelectorAll('[data-referenced-file] diffs-container')) {
         const row = host.shadowRoot?.querySelector<HTMLElement>(`[data-line="${line}"]`);
@@ -45,7 +48,8 @@ async function framesAfterClick(page: Page, link: ReturnType<Page['locator']>, l
         const box = (sc ?? document.documentElement).getBoundingClientRect();
         const rect = row.getBoundingClientRect();
         if (sc && !sc.dataset.dbg) sc.dataset.dbg = `${sc.tagName}.${String(sc.className).slice(0, 30)}#${++ids}`;
-        frames.push({ top: Math.round(rect.top), inView: rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1, st: Math.round(sc?.scrollTop ?? -1), sh: sc?.scrollHeight ?? -1, ch: sc?.clientHeight ?? -1, sc: sc?.dataset.dbg ?? 'none' });
+        const code = host.shadowRoot?.querySelector<HTMLElement>('[data-code]');
+        frames.push({ top: Math.round(rect.top), inView: rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1, st: Math.round(sc?.scrollTop ?? -1), sh: sc?.scrollHeight ?? -1, ch: sc?.clientHeight ?? -1, sc: sc?.dataset.dbg ?? 'none', hostH: Math.round(host.getBoundingClientRect().height), ov: code ? getComputedStyle(code).overflowY : '-', spans: row.querySelectorAll('span[style]').length, row: idOf(row), code: idOf(code) });
         break;
       }
       if (frames.length < 60) requestAnimationFrame(sample);
@@ -102,7 +106,8 @@ test('a line reference opens the file pane already at its lines, desktop and pho
         // From the first frame the file scrolls in (before it, WebKit lays it out unstyled): line 412 in view, never moving.
         const scrolled = first.filter((f) => f.sc !== 'none');
         const tops = scrolled.map((f) => f.top);
-        results.push(`${size} run ${run}: 412 ${JSON.stringify(first.slice(0, 4))}; 120 last in view ${second.at(-1)?.inView}`);
+        results.push(`${size} run ${run}: 412 ${JSON.stringify(first.slice(0, 6))}; 120 last in view ${second.at(-1)?.inView}`);
+        console.log(results.at(-1));
         expect(scrolled[0]?.inView, `${size}: the first frame that scrolls shows line 412: ${JSON.stringify(first.slice(0, 6))}`).toBe(true);
         expect(Math.max(...tops) - Math.min(...tops), `${size}: line 412 never moves: ${tops.slice(0, 12).join(',')}`).toBeLessThanOrEqual(1);
         if (second.length) expect(second.at(-1)!.inView, `${size}: the second reference brings line 120 into view`).toBe(true);

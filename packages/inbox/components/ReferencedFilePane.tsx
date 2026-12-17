@@ -25,7 +25,8 @@ import { ScrollViewportProvider } from '@plannotator/ui/hooks/useScrollViewport'
 import type { Annotation } from '@plannotator/ui/types';
 import { inboxApi, InboxApiError } from '../api';
 import { referencedFileRawUrl, type ReferencedFileScope, type ReferencedFileView } from '../openInWire';
-import { attachmentBlocks, codeCommentAnnotation, inboxViewKind } from '../attachments';
+import { attachmentBlocks, CODE_HIGHLIGHT_MAX_CHARS, codeCommentAnnotation, inboxViewKind } from '../attachments';
+import { attachmentDrawReady } from '../threadDrawReady';
 import { referencedCommentQueue } from '../referencedComments';
 import { InboxFileSourceProvider, useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { Icon } from '../icons';
@@ -141,7 +142,11 @@ function ReferencedFile({
     inboxApi
       .referencedFile(scope, fileRef.path)
       .then(async (answer) => {
-        if (answer.found && answer.contents !== undefined && CODE_KINDS.has(drawnKind(answer, fileRef.line))) await codeFileReady();
+        // Drawn highlighted from its first frame, as an attachment is: a plain draw swapped for the highlighted one puts
+        // WebKit's scroll back at the top (WebKit bug 308027), losing the line it opened at.
+        if (answer.found && answer.contents !== undefined && CODE_KINDS.has(drawnKind(answer, fileRef.line))) {
+          await Promise.all([codeFileReady(), attachmentDrawReady('code', answer.name, { text: answer.contents }, answer.contents.length <= CODE_HIGHLIGHT_MAX_CHARS)]);
+        }
         if (!live) return;
         // The message carries this file already: it opens as that attachment, comments and all.
         if (!inspect && answer.found && answer.attachment_id) void attachedRef.current(answer.attachment_id, null);
