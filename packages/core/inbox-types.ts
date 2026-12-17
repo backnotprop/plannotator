@@ -379,6 +379,11 @@ export function isInboxCoordinatorPick(picker: { id?: unknown } | null | undefin
   return typeof picker?.id === "string" && picker.id.startsWith("coo_");
 }
 
+/** The root of a coordinator started with no goal (server inbox-compose.ts): the Inbox's words to its agent, never drawn. */
+export function isInboxNoGoalStart(message: { reply_to?: string | null; author: { kind: string }; own_words?: string }): boolean {
+  return !message.reply_to && message.author.kind === "person" && message.own_words === "";
+}
+
 type CoordinatorNoteMessage = { coordinator_note?: { kind: string } | null; handoff?: { undone_at?: string | null } | null };
 
 /** A switch of a coordinator's agent that moved nothing (yet): the new agent still starting, or the switch cancelled. */
@@ -1200,6 +1205,7 @@ export interface InboxMessage {
    * Send added (the answers, the still-open line, the action items, the comments' feedback, a quote's lead). Stored
    * so the window draws the words without cutting the body; served on `GET /api/inbox/threads/:id` only, never in
    * what an agent reads (the body is what agents get, unchanged). Absent from older replies: the window cuts the body.
+   * On a root, only "": a coordinator started with no goal, whose body is the Inbox's and is never drawn.
    */
   own_words?: string;
   /**
@@ -1894,6 +1900,10 @@ export interface InboxLaunchRecord {
   t3?: InboxLaunchT3;
   /** Its process runs on a machine of the person's boat account (server inbox-launch-boat.ts); all else is as here. */
   boat?: true;
+  /** With `boat`, started by a coordinator: the branch of its own it works on, which its commits come back as (server inbox-launch-boat-work.ts). */
+  boat_branch?: string;
+  /** With `boat_branch`: the commit it starts from, and that in words ("de890075f4, the newest origin/main"). */
+  boat_from?: { commit: string; says: string };
   /**
    * Settings → Agents' "Start new agents in" said Orca when it was made (fixed at Send): the agent runs as a chat of
    * Orca (orca.dev) instead of in the background, and Orca owns it. Empty from Send on: it is an Orca start until it
@@ -2600,6 +2610,8 @@ export interface InboxDontAsk {
  * read-only projection over the store (no record of its own).
  */
 export interface InboxDecision {
+  /** One line for command approvals in the queue and its notices. Older Inboxes' excerpts may contain raw code. */
+  command_preview?: string;
   /** `<message id>/<key>`. */
   id: string;
   /** The question as `GET /api/inbox/threads/:id` serves it (its `revision` is what a pick sends). */
@@ -2633,6 +2645,12 @@ export interface InboxDecision {
   session: { key: string; host: string | null; session: string | null; name: string | null; wakes: boolean };
   /** The linked machine the thread lives on (`?machines=1`, inbox-decisions-merged.ts); absent for this Inbox's own. */
   machine?: string;
+}
+
+// The collapsed queue and its notices need no thread contents. An older linked computer's excerpt
+// may contain the actual script, so never substitute it for the display line.
+export function decisionQueueItem({ id, thread, command_preview }: InboxDecision) {
+  return { id, thread: { id: thread.id }, ...(command_preview ? { command_preview } : {}) };
 }
 
 export interface InboxDecisionsModel {
@@ -2838,6 +2856,8 @@ export interface InboxListRow extends InboxThreadSummary {
    * Inbox: the window then shows the subject under a named thread, as before.
    */
   latest_preview?: string | null;
+  /** Length in UTF-16 code units of a command at the start of latest_preview. Absent for ordinary messages. */
+  latest_command?: number;
   section: InboxSectionId;
   /**
    * Ship it (core inbox-ship-it.ts): the root's record, on the window's and the phone's rows only. While it ships the
@@ -3250,7 +3270,7 @@ export interface InboxThread {
    * until then, and from an older Inbox (the window then reads the thread
    * again on each of its records, as before).
    */
-  project: InboxProject & { repo?: InboxProjectRepo | null; repo_known?: true };
+  project: InboxProject & { repo?: InboxProjectRepo | null; repo_known?: true; root_shown?: string };
   subject: string | null;
   /** The thread's name, or null for an unnamed thread. */
   thread_name: string | null;
@@ -4811,8 +4831,10 @@ export const INBOX_DRAFT_PASTED_LEAD_MAX = 2;
  * whose new name another project has by then. A command refuses to write as an agent to a computer without it.
  * `agent-command`: it takes another agent's start or message by command (`messages` and `threads/:id/tell` with `by`)
  * and marks it as that agent's, never the person's. An older one would store it as the person's, so a command refuses it.
+ * `pulls-by`: it records a command's Add PR or Remove on a thread (`threads/:id/pulls` with `by`) as that agent's, never
+ * the person's. An older one would store it as the person's, so a command refuses it.
  */
-export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks", "looks-seen", "project-writes", "command-by", "agent-command"] as const;
+export const INBOX_LINKED_MARKS = ["star", "priority", "agent-face", "agent-name", "take-back", "tags", "cards", "pulls", "tag-colours", "file-refs", "tidy", "combine", "pulls-looked", "branches", "project-tags", "agent-read", "agent-search", "combine-across", "remove-agent", "artifact-pins", "routines", "capabilities", "capability-note", "ships", "tag-across", "capability-set", "link-through", "linked-reads", "reply-drafts", "decisions", "decided", "answered-in-reply", "canvas", "thread-name", "unread-ends-read", "card-priority", "agent-rename", "cards-move", "plan-decisions", "coordinators", "cloud-move", "run-steps", "rules", "cloud-linked", "side-chat", "artifact-thumbnails", "artifact-previews", "super", "subagents", "looks", "looks-seen", "project-writes", "command-by", "agent-command", "pulls-by"] as const;
 export type InboxLinkedMark = (typeof INBOX_LINKED_MARKS)[number];
 /** The mark of an Inbox whose door serves a linked machine's window its reads (`linked-reads` above). */
 export const INBOX_LINKED_READS_MARK: InboxLinkedMark = "linked-reads";

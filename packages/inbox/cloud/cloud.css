@@ -78,6 +78,13 @@
    tile, its account after its name, what runs there now on its own line, and the service's words under the row. */
 .ib-cla-mk > svg, .ib-cla-mk > img { width: 18px; height: 18px; }
 .ib-cla-mk > img { border-radius: 4px; }
+.ib-cla-make { padding: 0 16px 14px; }
+.ib-cla-make > .ib-desc { margin: 8px 0 0; font-size: var(--ib-fs-12-5, 12.5px); line-height: 1.45; color: var(--muted-foreground); }
+.ib-cla-make > .ib-desc > .ib-lnk { display: inline; margin: 0; font-size: inherit; }
+.ib-cla-how { white-space: nowrap; }
+.ib-cla-how > svg { display: inline; vertical-align: -1px; margin-left: 2px; }
+.ib-cla-how[aria-expanded="true"] > svg { transform: rotate(180deg); }
+.ib-vkeyrow:has(+ .ib-cla-make) { border-bottom: 0; }
 .ib-cla-who { font-weight: 400; color: var(--muted-foreground); }
 .ib-cla-now { display: block; margin-top: 2px; color: var(--foreground); }
 .ib-cla-note { display: block; margin-top: 4px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--destructive); }

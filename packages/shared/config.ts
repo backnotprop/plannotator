@@ -3099,7 +3099,7 @@ export const EXPERIMENTAL_FEATURES = {
   // One folder per account (docs/agent-guides/inbox-accounts.md): hidden, no Settings row yet; this computer's own.
   accounts: "accounts",
   // Agents in the cloud on the person's boat and Conductor accounts (docs/agent-guides/inbox-notifications-and-agents.md,
-  // "Start agents in the cloud"): hidden, no Settings row; this computer's own.
+  // "Start agents in the cloud"): on by default, no Settings row; this computer's own.
   "cloud-agents": "cloudAgents",
   // A Claude Code session's subagents under its thread (docs/agent-guides/inbox-subagents.md): hidden, no Settings row;
   // this computer's own.
@@ -3107,6 +3107,9 @@ export const EXPERIMENTAL_FEATURES = {
 } as const;
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
+
+/** On for everyone; their switch only turns them off. `cloud-agents`: the owner, 2026-12-15, "I want it on for all users". */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents"]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it
@@ -3130,7 +3133,7 @@ export function parseExperimentalEnv(name: ExperimentalFeature, env: NodeJS.Proc
  * Whether an experimental feature is on.
  *
  * Priority (highest wins):
- *   PLANNOTATOR_EXPERIMENTAL (comma list)  →  config.experimental.<key>  →  default false
+ *   PLANNOTATOR_EXPERIMENTAL (comma list)  →  config.experimental.<key>  →  default false (`ON_BY_DEFAULT`: true)
  */
 export function resolveExperimental(
   config: PlannotatorConfig,
@@ -3139,7 +3142,7 @@ export function resolveExperimental(
 ): boolean {
   const fromEnv = parseExperimentalEnv(name, env);
   if (fromEnv !== undefined) return fromEnv;
-  return savedExperimental(config, name) ?? false;
+  return savedExperimental(config, name) ?? ON_BY_DEFAULT.has(name);
 }
 
 /** The person's saved choice for an experimental feature (config.json `experimental`), or undefined at its default. */

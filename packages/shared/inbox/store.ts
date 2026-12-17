@@ -54,7 +54,7 @@ import { composeInboxAnsweredReopenedBody, composeInboxNotMarkedBody, normalizeI
 import { inboxFileQuestionTwin } from "@plannotator/core/inbox-file-question-twin";
 import { inboxTwinChoicesRefusal } from "@plannotator/core/inbox-choice-twins";
 import type { InboxReviewAnchor, InboxReviewBatch, InboxReviewLive } from "@plannotator/core/review-threads";
-import { inboxRowPreview, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
+import { inboxRowPreviewParts, inboxRowPreviewWords } from "@plannotator/core/inbox-folding";
 import { inboxLastSent, isInboxPersonSend, type InboxRowLastSent } from "@plannotator/core/inbox-last-sent";
 import { isCoordinatorPersonWords, type CoordinatorAnsweredBy } from "./coordinator-asks";
 import {
@@ -172,7 +172,8 @@ import { answerFilesForAgent, answerFilesPending, answerFileUploads, sentAnswerF
 import { isInboxCloudAuthor, isInboxCloudHost, isInboxCloudSession, type InboxCloudWake } from "@plannotator/core/inbox-cloud";
 import type { InboxLineBy, InboxT3WaitReason } from "@plannotator/core/inbox-types";
 import { INBOX_ASSISTANT_WAITING_HOST, INBOX_T3_HOST, isInboxT3WaitReason, isT3ThreadId } from "@plannotator/core/inbox-types";
-import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
+import { permissionThreadForReader } from "./permission-reader";
+import { INBOX_PERMISSION_FULL, INBOX_PERMISSION_SESSION_PREFIX, inboxPermissionCommandLine, isInboxPermissionSession } from "@plannotator/core/inbox-permission";
 import { inboxProjectKey } from "./project-key";
 import { DIAGRAM_ANCHOR_EXPECTATION, parseDiagramAnchor } from "@plannotator/core/diagram-anchor";
 import { parseHtmlBlockAnchor } from "@plannotator/core/html-block-anchor";
@@ -1072,6 +1073,11 @@ export class InboxStore {
   /** Undelivered Tidy/Combine wakes. Every successful MCP call checks for one. */
   private readonly tidyWakes = new Set<string>();
   private readonly messageSeq = new Map<string, number>();
+  /**
+   * Every root ever set to Ship it (only added to; a reader checks the root still is): `archivedShipping` reads these,
+   * never every message, as each new thread an agent starts asks it.
+   */
+  private readonly shipItRoots = new Set<string>();
   /** Every page action's id and the "Sent from the page" row it is in, taken back or not (`recordPageAction`). */
   private readonly pageActionRows = new Map<string, string>();
   /** "Sent from the page" rows whose burst is still going on (`settlePageActions`). */
@@ -1290,7 +1296,7 @@ export class InboxStore {
    * A message line puts a new record, so an entry never outlives the words it read, and a list rebuild reads no body
    * and cleans no prompt again while the states stay the same.
    */
-  private readonly previewLines = new WeakMap<InboxMessage, { asks: string; text: string | null }>();
+  private readonly previewLines = new WeakMap<InboxMessage, { asks: string; line: ReturnType<typeof inboxRowPreviewParts> }>();
   private readonly now: () => Date;
   readonly handover: InboxHandover = createInboxHandover(this, () => this.now().getTime());
   /** Where the records are kept (`store-log/log.ts`). */
@@ -1500,6 +1506,7 @@ export class InboxStore {
     if (record.scheduled_run) this.placeScheduledLine(record);
     if (first && record.coordinator_note?.kind === "switch") this.switchNotes.set(record.thread_id, [...(this.switchNotes.get(record.thread_id) ?? []), record.id]);
     if (record.super_event && record.idempotency_key) this.scheduledKeys.set(record.idempotency_key, record.id);
+    if (record.thread_id === record.id && shipItOn(record.ship_it)) this.shipItRoots.add(record.id);
     if (!first) return;
     this.notePersonAct(record.thread_id, personActOfMessage(record));
     this.messageSeq.set(record.id, firstSeq);
@@ -1624,10 +1631,14 @@ export class InboxStore {
   /** An archived thread still set to Ship it is its agent's thread: that session's message without reply_to lands there. */
   private archivedShipping(projectId: string, session: string | null | undefined): string | null {
     if (!session) return null;
-    for (const root of this.messages.values()) {
-      if (root.thread_id === root.id && root.resolved_at !== null && shipItOn(root.ship_it) && this.sameProject(root.project_id, projectId) && this.isThreadMember(root.id, session)) return root.id;
+    // The oldest such thread, as a walk of every message in the log's order found it.
+    let found: string | null = null;
+    for (const id of this.shipItRoots) {
+      const root = this.messages.get(id);
+      if (!root || root.resolved_at === null || !shipItOn(root.ship_it) || !this.sameProject(root.project_id, projectId) || !this.isThreadMember(root.id, session)) continue;
+      if (found === null || this.messageSeq.get(id)! < this.messageSeq.get(found)!) found = id;
     }
-    return null;
+    return found;
   }
 
   /** The open thread a message with this `thread` name and no reply_to would join in the project, or null. */
@@ -3060,7 +3071,7 @@ export class InboxStore {
     const sessionEnded = askerGone || undelivered;
     const facts = {
       ...summary,
-      latest_preview: this.latestPreview(root, messages, unseen > 0 ? seenSeq : null),
+      ...this.latestPreview(root, messages, unseen > 0 ? seenSeq : null),
       unsent,
       delivery,
       agent_after_archive: agentAfterArchive,
@@ -3111,25 +3122,29 @@ export class InboxStore {
    * read's, a Tidy's). None for an unnamed thread whose latest message is its first: its title is that message's.
    * Reads one message's words (kept per record) and, for an answer with no words, the thread's questions.
    */
-  private latestPreview(root: InboxMessage, messages: readonly InboxMessage[], unreadAfter: number | null): string | null {
+  private latestPreview(root: InboxMessage, messages: readonly InboxMessage[], unreadAfter: number | null): ReturnType<typeof inboxRowPreviewParts> {
     let latest: InboxMessage | null = null;
     for (let i = messages.length - 1; i >= 0 && !latest; i--) {
       const message = messages[i]!;
       if (unreadAfter !== null ? message.author.kind === "agent" && (this.messageSeq.get(message.id) ?? 0) > unreadAfter : !isInboxNote(message)) latest = message;
     }
-    if (!latest || (latest === root && !root.thread_name?.trim())) return null;
+    if (!latest || (latest === root && !root.thread_name?.trim())) return { latest_preview: null };
     if (latest.author.kind === "person") {
       const kept = this.previewLines.get(latest);
-      if (kept) return kept.text;
+      if (kept) return kept.line;
       const words = inboxRowPreviewWords(latest);
       const reply = latest;
       // No words of their own: the answers it carried, from the thread's questions (only then read).
-      const answered = words ? undefined : messages.flatMap((m) => (m.author.kind === "agent" ? this.questionsOf(m.id).filter((q) => q.sent_reply_id === reply.id) : []));
+      const answered = words ? undefined : messages.flatMap((m) => {
+        if (m.author.kind !== "agent") return [];
+        const carried = this.questionsOf(m.id).filter((q) => q.sent_reply_id === reply.id);
+        return isInboxPermissionSession(m.author.session) ? carried.map((q) => ({ ...q, permission: true })) : carried;
+      });
       // Only comments (no words, no answers): their words, read only then, like the Last sent view's (`personLastSent`).
-      const text = inboxRowPreview({ message: latest, words, answered, comments: () => this.sentCommentWords(reply.thread_id, reply.id) });
+      const line = inboxRowPreviewParts({ message: latest, words, answered, comments: () => this.sentCommentWords(reply.thread_id, reply.id) });
       // Kept only when it is the reply's own words: its answers are read again each time, as their lines may land after it.
-      if (words) this.previewLines.set(latest, { asks: "", text });
-      return text;
+      if (words) this.previewLines.set(latest, { asks: "", line });
+      return line;
     }
     // An agent message's questions as records with their state: the line needs only the kind, prompt and state, so
     // no wire copy of each (`questionsOf`) is made for every row of every rebuild.
@@ -3137,10 +3152,10 @@ export class InboxStore {
     const questions = this.questionRecords(latest.id).map((record) => ({ kind: record.kind, prompt: record.prompt, state: inboxQuestionState(record, closed), answer: null }));
     const asks = questions.map((q) => q.state).join(",");
     const kept = this.previewLines.get(latest);
-    if (kept && kept.asks === asks) return kept.text;
-    const text = inboxRowPreview({ message: latest, questions });
-    this.previewLines.set(latest, { asks, text });
-    return text;
+    if (kept && kept.asks === asks) return kept.line;
+    const line = inboxRowPreviewParts({ message: latest, questions });
+    this.previewLines.set(latest, { asks, line });
+    return line;
   }
 
   /** The live sessions the rows' delivery reads (the server's); null forgets them. */
@@ -3561,10 +3576,13 @@ export class InboxStore {
           wakes: message.wakes === true,
         };
         const thread = { id: threadId, subject: row.subject, thread_name: row.thread_name, project: row.project, section: row.section };
+        const permission = isInboxPermissionSession(author.session);
+        const command = permission ? inboxPermissionCommandLine(message.body, question.prompt) : null;
         if (filter.bare) {
+          // The queue index keeps a permission's command line: the browser notification shows it (notify.ts).
           candidates.push({
             seq: this.messageSeq.get(message.id) ?? 0,
-            decision: { id: `${message.id}/${question.key}`, question, message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
+            decision: { id: `${message.id}/${question.key}`, question, ...(command ? { command_preview: command } : {}), message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: null }, pictures: { inline: [], attachments: [] }, thread, session },
           });
           continue;
         }
@@ -3589,7 +3607,8 @@ export class InboxStore {
           decision: {
             id: `${message.id}/${question.key}`,
             question,
-            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: inboxDecisionExcerpt(message.body) },
+            ...(command ? { command_preview: command } : {}),
+            message: { id: message.id, created_at: message.created_at, author: message.author, excerpt: permission ? null : inboxDecisionExcerpt(message.body) },
             pictures: {
               inline: images.map((image) => ({
                 attachment_id: image.id,
@@ -5219,7 +5238,7 @@ export class InboxStore {
   agentThread(threadId: string, caller: string | null = null, heldBack = false): InboxThread | null {
     const thread = this.thread(threadId);
     if (!thread) return null;
-    return {
+    return permissionThreadForReader({
       ...thread,
       messages: thread.messages.map((message) => {
         let out: InboxMessageWire = message;
@@ -5270,7 +5289,7 @@ export class InboxStore {
         }
         return out;
       }),
-    };
+    });
   }
 
   /** One message's settled ack was seen by its agent (its note delivered). No write when already seen. */
@@ -9800,6 +9819,8 @@ export class InboxStore {
     decision_ask?: unknown;
     /** Sent from Settings → Rows' ask box: the root carries `rows_ask`, and what the agent receives for it carries the Rows instructions. */
     rows_ask?: unknown;
+    /** "": a coordinator started with no goal (server inbox-compose.ts): the body is the Inbox's, for its agent only. Never from a request's body. */
+    own_words?: "";
     /**
      * New message's other agents (Swarm; the server resolved them as a reply's tags): one message, handed to `to` and
      * to each of these, each with its own delivery, as a reply's tags are. `to`'s own session is never one of them.
@@ -9848,7 +9869,7 @@ export class InboxStore {
       thread_id: id,
       reply_to: null,
       author: { kind: "person" },
-      subject: derivePersonThreadSubject(body, { files: (input.attachments ?? []).map((attachment) => attachment.name) }),
+      subject: input.own_words === "" ? threadName ?? "Coordinator" : derivePersonThreadSubject(body, { files: (input.attachments ?? []).map((attachment) => attachment.name) }),
       subject_question: null,
       body,
       created_at: at,
@@ -9859,6 +9880,7 @@ export class InboxStore {
       ...(input.board_request === true ? { board_request: true as const } : {}),
       ...(input.decision_ask === true ? { decision_ask: true as const } : {}),
       ...(input.rows_ask === true ? { rows_ask: true as const } : {}),
+      ...(input.own_words === "" ? { own_words: "" } : {}),
       ...newMessageTags(input.tags, input.to.session),
       ...(input.launch ? { launch: input.launch } : {}),
       ...(input.review_live ? { review_live: input.review_live } : {}),

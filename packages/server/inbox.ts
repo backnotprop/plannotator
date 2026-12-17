@@ -40,10 +40,11 @@
  */
 
 import { createAgentTellRoute } from "./inbox-agent-command";
+import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
@@ -590,6 +591,7 @@ import { farRemoteOf } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { createRulesShared, rulesOfConfig, savedByKept, savedByOf, type RulesStampFile, type SharedRules } from "./inbox-rules-shared";
+import { createRuleChanges } from "./inbox-rules-changes";
 import { createRulesTold, inboxCoordinatorRulesFor, jsonFile } from "./inbox-rules-told";
 import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { capabilitySetKeysIn, createCapabilitySet } from "./inbox-capability-set";
@@ -2503,6 +2505,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const capabilityAgent: InboxCapabilityContext = {
     resolveProject,
     here: () => inboxCapabilitySwitchesOf(settingsModel("local", false)),
+    cloud: () => (cloudAgentsOn() ? cloudAccounts.linked().linked.map((one) => one.provider) : null),
     set: async (key, on) => {
       // Swarm is an experimental switch: saved as `experimental: { swarm }`, as its Settings row saves it.
       const change = key === "swarm" ? { experimental: { swarm: on } } : { [key]: { on } };
@@ -4217,9 +4220,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Each session's connection that was told so: its first poll is answered at once, so one that starts a subagent right away shows it. */
   const subagentsToldTo = new Map<string, unknown>();
   /**
-   * Agents in the cloud on the person's boat and Conductor accounts: hidden, off by default. Off, no request goes to
-   * either (every one goes through `cloudAccounts.fetch` below), their routes answer as unknown ones do, and no window
-   * or agent is told of them. A key linked while it was on stays where it is kept.
+   * Agents in the cloud on the person's boat and Conductor accounts: on by default, and nothing goes to either until
+   * one is linked. Off (`cloud-agents`), no request goes to either (every one goes through `cloudAccounts.fetch` below),
+   * their routes answer as unknown ones do, and no window or agent is told of them. A linked key stays where it is kept.
    */
   const cloudAgentsOn = () => (typeof options.cloudAgents === "function" ? options.cloudAgents() : options.cloudAgents) ?? resolveExperimental(loadConfig(), "cloud-agents");
   // A person's clicks in an agent's html block (inbox-artifact-actions.ts): hidden behind experimental.views.
@@ -5152,6 +5155,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // OpenCode 1 cannot bring a reply back as a turn: its default is the no-wake line.
   const promptWakes = () => ({ "claude-code": true, pi: true, opencode: inboxPluginStatus("opencode", agentEnvironment)?.generation !== "1" });
+  // The rules agents took out or reworded, this computer's own (inbox-rules-changes.ts).
+  const ruleChanges = createRuleChanges(jsonFile(join(dataDir, "inbox", "rule-changes.json"), () => ({})));
   // The person's rules, one list on every linked machine, merged three ways (inbox-rules-shared.ts).
   const rulesShared = createRulesShared({
     loadConfig,
@@ -5160,6 +5165,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     refreshNotes: () => agentNotes.refresh(),
     readable: () => loadConfigOrNull() !== null,
     stamps: jsonFile<RulesStampFile>(join(dataDir, "inbox", "rules-stamp.json"), () => ({})),
+    rulesChanged: ruleChanges.changed,
   });
   const saveRulesChange = (change: InboxPromptsChange, saver?: { session: string; host: string | null }) => rulesShared.save(change, saver ?? null);
   // Running sessions hear a change of the rules once, on their next wake or Inbox tool result, across restarts (inbox-rules-told.ts).
@@ -8045,6 +8051,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     refreshUsage: () => refreshUsage(),
     usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last(), antigravity: antigravityUsage.last() }),
     computerLoad: readComputerLoad,
+    runsIn: () => runsInNow(),
+    personWaits: (c, session) => store.pendingReplies(session).find((m) => m.thread_id === c.thread_id && m.author.kind === "person" && !m.coordinator_note && !isInboxNote(m))?.created_at ?? null,
+    computers: () => {
+      const all = machines.machinesView();
+      const self = all.find((m) => m.id === machines.selfId);
+      return [{ id: machines.selfId, name: self?.name ?? "This computer" }, ...all.filter((m) => m.id !== machines.selfId && m.state !== "revoked").map((m) => ({ id: m.id, name: m.name }))];
+    },
     // The person's linked boat and Conductor accounts, with boat's room now.
     cloud: async () => (cloudAgentsOn() ? cloudAccounts.room() : []),
     // `open <path>`: what the window's file view would show.
@@ -8699,6 +8712,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody,
     sessionMismatch: (body) => (checkServerSession(body, serverSession) === "mismatch" ? json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409) : null),
     projectHost: projectRepoHost,
+    fromWindow: (req, body) => {
+      const door = fromDeviceDoor.get(req);
+      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
+    },
   });
 
   /** Running local sites shown in a thread through the live proxy (inbox-live.ts): this computer, and its owner over the tailnet. */
@@ -9055,7 +9072,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...thread,
       messages: thread.messages.map((message) => (message.from_project ? { ...message, from_project: { ...message.from_project, ...writerRepo(message.from_project) } } : message)),
       // `repo_known` (additive): resolved, so a null repo is "no origin" and the window need not read again for it.
-      project: { ...thread.project, repo: repos.get(thread.project.root), ...(repos.known(thread.project.root) ? { repo_known: true as const } : {}) },
+      project: { ...thread.project, root_shown: displayPath(thread.project.root, agentEnvironment) ?? thread.project.root, repo: repos.get(thread.project.root), ...(repos.known(thread.project.root) ? { repo_known: true as const } : {}) },
       ...(pullOwners.theirs(thread.thread_id) ? { pull_theirs: true as const } : {}),
       ...(pullKeys.length > 0 ? { pull_keys: pullKeys } : {}),
       // An agent's add to Priority (its command's `by`): the thread says who added it.
@@ -9462,7 +9479,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const cards = queue ? personDecisions(merged, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holds,
           (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator))) : merged;
         return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions:
-          bare ? cards.map(({ id, thread }) => ({ id, thread: { id: thread.id } })) : cards });
+          bare ? cards.map(decisionQueueItem) : cards });
 
       }
       // What agents settled without asking, and the rules they saved (inbox-decided.ts). Read only.
@@ -10579,6 +10596,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await coordinatorAgentRoute(req, url, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
+      if (path === "/api/inbox/settings/sources" || path === "/api/inbox/settings/rule-changes") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        return json(path.endsWith("sources") ? inboxSettingsSources(loadConfig()) : { removed: ruleChanges.removed(rulesOfConfig(loadConfig())) });
+      }
       if (path === "/api/inbox/settings") {
         if (req.method === "GET") {
           // The page's load id (api.ts): kept with a claim's stamp as a record (`inboxReveals.shownLoad`).
@@ -11547,7 +11571,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
 
       // Move an agent to the person's boat account (`{ thread_id }`), Cancel a move under way, and Bring back.
       const moveMatch = /^\/api\/inbox\/cloud-moves\/([^/]+)\/(move|move-cancel|bring-back)$/.exec(path);
-      if (moveMatch && cloudAgentsOn()) {
+      if (moveMatch && INBOX_CLOUD_MOVE_OFFERED && cloudAgentsOn()) {
         if (req.method !== "POST") return json({ error: "Use POST." }, 405);
         const body = await readBody(req);
         if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
