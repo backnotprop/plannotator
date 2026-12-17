@@ -374,7 +374,7 @@ export const JOB_MAP: Record<string, Record<string, string>> = {
   'e2e-blame.yml': { blame: 'no-pr' },
   'heavy.yml': {
     head: 'no-pr', pick: 'no-pr', apps: 'no-pr', test: 'no-pr', 'inbox-e2e': 'no-pr', 'browser-smoke': 'no-pr', windows: 'no-pr', 'inbox-pi': 'no-pr',
-    'inbox-claude-code': 'no-pr', dast: 'no-pr', security: 'no-pr', 'heavy-ci': 'no-pr',
+    'inbox-claude-code': 'no-pr', dast: 'no-pr', 'heavy-ci': 'no-pr',
   },
   'dast.yml': { 'passive-baseline': 'no-pr' },
   'deploy.yml': { 'detect-changes': 'no-pr', 'site-lane': 'no-pr', 'deploy-marketing': 'no-pr', 'deploy-portal': 'no-pr', 'deploy-paste': 'no-pr', 'deploy-waitlist': 'no-pr' },

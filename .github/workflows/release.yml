@@ -22,13 +22,16 @@ concurrency:
   group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Only the build and test jobs (test, build, npm-package) take TEST_RUNNER, on a
+# tag; the gate, attest, release and publish jobs stay on GitHub's runners (npm
+# refuses provenance from elsewhere).
 jobs:
   # A release tag must identify a commit already contained in main. This runs
   # independently of the build graph so an invalid tag cannot attest, publish,
   # or create a GitHub release even if the build itself succeeds.
   release-eligibility:
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     steps:
@@ -69,7 +72,7 @@ jobs:
   # lane's suite green passes the gate too (scripts/release-gate-rerun.ts).
   heavy-gate:
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     # The wait (60 minutes) and its last check.
     timeout-minutes: 75
     permissions:
@@ -1138,7 +1141,7 @@ jobs:
       - release-security
       - viewer-pin-live
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       id-token: write
@@ -1235,7 +1238,7 @@ jobs:
       - build
       - npm-package
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions: {}
     steps:
       - name: guides.show serves the pinned viewer
@@ -1292,7 +1295,7 @@ jobs:
       - attest
       - viewer-pin-live
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
 
@@ -1463,7 +1466,7 @@ jobs:
     needs:
       - build
       - npm-package
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
     outputs:
@@ -1558,7 +1561,7 @@ jobs:
       - pi-extension-ai-runtime-windows
       - install-script-smoke
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
+    runs-on: ubuntu-24.04
     environment: npm-publish
     permissions:
       contents: read

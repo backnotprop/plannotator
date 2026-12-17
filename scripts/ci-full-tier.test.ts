@@ -35,8 +35,8 @@ const repoRoot = resolve(import.meta.dir, '..');
 const WF_DIR = join(repoRoot, '.github/workflows');
 const GATE = 'Heavy CI (all green)';
 /** The suites heavy.yml calls: never on a PR or a push, no timer of their own. */
-const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'dast.yml', 'security.yml'];
-const HEAVY_ONLY = CALLED.filter((f) => f !== 'test.yml' && f !== 'security.yml').concat('e2e-slice.yml');
+const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'dast.yml'];
+const HEAVY_ONLY = CALLED.filter((f) => f !== 'test.yml').concat('e2e-slice.yml');
 /** No test run on a PR or a merge (the owner, 2026-12-16): these once ran there and must not again. */
 const NO_PR_OR_PUSH = ['test.yml', 'security.yml', 'release.yml', 'mobile-contract.yml'];
 

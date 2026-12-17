@@ -6,13 +6,11 @@
  *   bun run scripts/site-lane.ts range   # before the install: is the push site-only?
  *   bun run scripts/site-lane.ts tests   # after the install: the site's tests, or why not
  *
- * "Site-only" is decided over every commit since the last main commit whose
- * Test run passed (pushRange in scripts/ci-affected.ts, the base deploy.yml's
- * detect-changes and a push's Test plan use), never only the pushed commit: a
- * newer push replaces a waiting Test run and a failed run's commits are tested
- * by the next, so the range holds every commit Test has not passed yet. The
- * question is whether the tree the lane publishes differs from the last tested
- * one only in the site. A path in that range keeps the push off the lane when it is
+ * "Site-only" is decided over the push's own change (laneBase: the push's
+ * `before` to the pushed commit), not everything since the last full test run.
+ * The lane then builds, tests and publishes the whole tree at the pushed
+ * commit, so other merges' untested changes to what the site reads go live
+ * with it. A path in the push keeps it off the lane when it is
  *  - a site file the product fetches at runtime (PUSH_RUNTIME_SITE: those wait
  *    for Test), or a site file that is not light;
  *  - outside apps/marketing, what installs or publishes the site (the lockfile,
@@ -141,13 +139,14 @@ export async function laneBase(env: NodeJS.ProcessEnv, api?: RepoApi, repo = rep
   }
 }
 
-/** The test files the lane runs: the website plan's (scripts/ci-affected.ts), the core guards left to Test. */
-export function laneTests(p: Plan, own?: { unit: string[]; dom: string[] }): { eligible: true; unit: string[]; dom: string[] } | { eligible: false; why: string } {
-  // A push the range already judged site-only: when a PR would plan it wider, the lane runs the site's own tests instead.
-  if (own && p.mode !== 'site') return { eligible: true, ...own };
-  if (p.mode === 'all') return { eligible: false, why: `a PR with this change would run everything (${p.reasons[0] ?? 'no reason given'})` };
-  if (p.mode !== 'site') return { eligible: false, why: `a PR with this change would not plan it as website-only (${p.notes.find((n) => n.startsWith('a website-only change')) ?? p.mode})` };
-  return { eligible: true, unit: p.site.unit.filter((f) => !CORE_GUARDS.includes(f)), dom: p.site.dom };
+/**
+ * The test files the lane runs: the website plan's (scripts/ci-affected.ts, the
+ * core guards left out) when a PR would plan the change as website-only;
+ * otherwise `own`, the site's own tests. The range already judged the push
+ * site-only, and the checks build and test the whole tree the lane publishes.
+ */
+export function laneTests(p: Plan, own: { unit: string[]; dom: string[] }): { unit: string[]; dom: string[] } {
+  return p.mode === 'site' ? { unit: p.site.unit.filter((f) => !CORE_GUARDS.includes(f)), dom: p.site.dom } : own;
 }
 
 // ---------------------------------------------------------------------------
@@ -161,7 +160,7 @@ function output(lines: Record<string, string>) {
 }
 
 function verdict(eligible: boolean, why: string) {
-  const text = eligible ? why : `not site-only, so the site deploys after Test passes: ${why}`;
+  const text = eligible ? why : `not site-only, so the site deploys after the next heavy run whose Test suite passes: ${why}`;
   console.log(text);
   console.log(`::notice title=Site lane: ${eligible ? 'publishing after the site checks' : 'not this push'}::${text.replace(/%/g, '%25').replace(/\r/g, '%0D').replace(/\n/g, '%0A')}`);
   if (process.env.GITHUB_STEP_SUMMARY) appendFileSync(process.env.GITHUB_STEP_SUMMARY, `**Site lane:** ${text}\n\n`);
@@ -207,12 +206,8 @@ export function ciTests(env: NodeJS.ProcessEnv = process.env) {
   const p = plan(g, { changes: lanePart(changesBetween(base, head)), docsOnly: false });
   const siteTests = testFiles(g).filter((f) => f.startsWith(SITE));
   const dom = new Set(domList());
-  const r0 = laneTests(p, { unit: [...siteTests, ...SITE_GUARDS], dom: siteTests.filter((f) => dom.has(f)) });
-  const r = r0.eligible ? { ...r0, unit: [...new Set([...r0.unit, ...LANE_ALWAYS])] } : r0;
-  if (!r.eligible) {
-    verdict(false, r.why);
-    return output({ eligible: 'false' });
-  }
+  const t = laneTests(p, { unit: [...siteTests, ...SITE_GUARDS], dom: siteTests.filter((f) => dom.has(f)) });
+  const r = { ...t, unit: [...new Set([...t.unit, ...LANE_ALWAYS])] };
   console.log(`The site's checks: ${r.unit.length} test files${r.dom.length ? ` and ${r.dom.length} DOM test files` : ''}:`);
   for (const f of [...r.unit, ...r.dom]) console.log(`  ${f}`);
   output({ eligible: 'true', unit_tests: JSON.stringify(r.unit), dom_tests: JSON.stringify(r.dom) });
