@@ -84,7 +84,7 @@ test("a refusal is stderr with its code, never stdout; an Inbox without the rout
 });
 
 test("Swarm off (the default): every subcommand is refused with the Inbox's own words, nothing on stdout", async () => {
-  // The Inbox's answer while the experimental switch is off (packages/server/inbox-swarm-route.ts `swarmRoute`).
+  // The Inbox's answer while Swarm is off (packages/server/inbox-swarm-route.ts `swarmRoute`).
   for (const argv of [["join", "msg_1"], ["propose", "- Codex: Prices"], ["doing", "x"], ["status"], ["say", "x"], ["leave"]]) {
     const off = inbox(() => ({ status: 409, json: { code: "swarm_off", error: SWARM_WORDS.off } }));
     expect([argv, await runInboxSwarmCommand(argv, off.deps), off.out, off.err.join("")]).toEqual([argv, 1, [], `swarm_off: ${SWARM_WORDS.off}\n`]);

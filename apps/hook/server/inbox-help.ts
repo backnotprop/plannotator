@@ -341,7 +341,7 @@ export interface InboxHelpOptions {
    * guide says nothing of it: no `branch` field on send_message, as the Inbox serves none then.
    */
   branchReviews?: boolean;
-  /** Swarm is on (experimental `swarm`). Off (the default), the guide says nothing of it. */
+  /** Swarm is on (config `experimental.swarm`). Off (the default), the guide has no Swarm section; its capability is still named. */
   swarm?: boolean;
   /** Coordinators are on (experimental `coordinator`). Off (the default), the guide says nothing of them. */
   coordinators?: boolean;
@@ -677,7 +677,7 @@ export function formatInboxHelp(options: InboxHelpOptions): string {
     `- \`<capability>\`: ${INBOX_CAPABILITY_AGENT_IDS.map(code).join(", ")}. Without \`<capability>\` and \`on\` or \`off\`, it lists each one and whether it is on.`,
     "- A turn posts one line for the person (\"Turned on Routines.\"): in `--thread`, the thread you work in, when you pass it, else in a new thread in your project. Turned on, an action it serves reaches agents in their next session (a session's tools are listed once, at its start); from a shell it works now, and the result names the command.",
     "",
-    // Swarm (experimental): only while it is on, so no other agent carries its words.
+    // Swarm: only while it is on, so no other agent carries its words.
     ...(options.swarm === true ? [...INBOX_SWARM_HELP_SECTION, ""] : []),
     ...(options.coordinators === true ? [...INBOX_COORDINATORS_HELP_SECTION, ""] : []),
     "## Scripting the Inbox",
