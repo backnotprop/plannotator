@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { inOverlay } from '../shortcuts/guards';
-import { openPaneUnsaved } from '../fileCommentsUnsaved';
+import { openPaneUnsaved } from '../components/AttachmentPane';
 import { isNewTabClick } from '@plannotator/ui/components/LocalLinkContext';
 import { openWorkerLink } from '../coordinator/workerLinks';
 

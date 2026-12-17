@@ -42,7 +42,7 @@ import { ArtifactGrid, type ArtifactGridHandle } from './ArtifactGrid';
 import { useInboxFileSource, type InboxFileSource } from '../fileSource';
 import { formatBytes, formatCount, fullTime, plural } from '../format';
 import { HostMark, Icon } from '../icons';
-import { ArtifactDiagramFace } from './artifactDiagramFaceLazy';
+import { ArtifactDiagramFace } from './ArtifactDiagramFace';
 import { opensInWindow, sizeLine } from './AttachmentTiles';
 import { FileName } from './FileName';
 import { ReuseButton } from '../reuse';
