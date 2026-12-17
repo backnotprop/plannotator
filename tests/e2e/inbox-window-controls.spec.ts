@@ -381,8 +381,9 @@ test('the fixed row: the toggle, the title and the toolbar sit on the line the p
     expect(await centerY(page), sidebar).toBe('23px');
     const line = parseFloat(await centerY(page));
     expect((await boxOf(page, '.ib-lhead')).centre, sidebar).toBe(line);
-    expect((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre, sidebar).toBe(line);
-    expect((await boxOf(page, '.ib-lhead h1')).centre, sidebar).toBe(line);
+    // The head's 1 px rule can take half a pixel off its content, as below.
+    expect(Math.abs((await boxOf(page, '.ib-lhead .ib-sb-trigger')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
+    expect(Math.abs((await boxOf(page, '.ib-lhead h1')).centre - line), sidebar).toBeLessThanOrEqual(0.5);
     expect((await boxOf(page, '.ib-phead')).centre, sidebar).toBe(line);
     // The sidebar's first row starts where the buttons' room ends.
     if (sidebar === 'open') expect((await boxOf(page, '.ib-brand')).top).toBe(H);
