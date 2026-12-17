@@ -19,10 +19,9 @@ const USAGE_ICON: UsageGlyphKind = (() => {
 export function UsageGlyph({ kind = USAGE_ICON, pct }: { kind?: UsageGlyphKind; pct: number | null }) {
   const { track, fill, centre } = usageGlyph(kind, pct);
   return (
-    <svg className="ib-ug" viewBox="0 0 24 24" aria-hidden="true" focusable="false" data-usage-glyph={kind}>
+    <svg className="ib-ug" viewBox="0 0 20 20" aria-hidden="true" focusable="false" data-usage-glyph={kind}>
       <path className="ib-ug-track" d={track} pathLength={100} />
       {fill > 0 && <path className="ib-ug-fill" d={track} pathLength={100} strokeDasharray={`${fill} 100`} />}
-      {centre?.needle && <path className="ib-ug-fill" d={centre.needle} />}
       {centre?.dot && <circle className="ib-ug-dot" {...centre.dot} />}
     </svg>
   );
