@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { INBOX_SUBAGENTS_PLACED_MARK } from '@plannotator/core/inbox-types';
 import { inboxSubagentUnfinished, readInboxThreadSubagents, type InboxSubagentView, type InboxThreadSubagents } from '@plannotator/core/inbox-subagents';
 import { apiGet } from '../api';
-import { inboxUrl } from '../inboxUrl';
+import { hasMachineMark, inboxUrl, linkedMachinesRev, onLinkedMachines } from '../inboxUrl';
 import { useKeptState } from './keptState';
 
 /**
@@ -75,7 +76,10 @@ export function useThreadSubagents(threadId: string | null, machine: string | nu
   // Least seen: the rest of a gap is the answer's way here.
   const ahead = useRef(Number.POSITIVE_INFINITY);
   const finished = useRef<{ thread: string; of: Map<string, InboxSubagentView> }>({ thread: '', of: new Map() });
-  const asked = on && threadId ? threadId : null;
+  // A linked machine from before `placed` (v0.29.42 and older) is asked nothing: it would answer 404, or place them by
+  // the thread written last. Its mark can arrive after the thread opened (the merged list read later).
+  useSyncExternalStore(onLinkedMachines, linkedMachinesRev, () => 0);
+  const asked = on && threadId && hasMachineMark(machine, INBOX_SUBAGENTS_PLACED_MARK) ? threadId : null;
   const source = inboxUrl(`/threads/${encodeURIComponent(asked ?? '')}/subagents`, undefined, machine);
   useEffect(() => {
     if (!asked) return;
@@ -99,8 +103,6 @@ export function useThreadSubagents(threadId: string | null, machine: string | nu
         const { of } = finished.current;
         let { now, ...value } = await ask(false);
         if (gone) return;
-        // An older linked Inbox places them by the thread written last, often wrong: none shown rather than a wrong one.
-        if (machine && !value.placed) value = { ...value, subagents: [], more_finished: 0 };
         ahead.current = Math.min(ahead.current, Date.now() - now);
         if (every) {
           const take = () => {

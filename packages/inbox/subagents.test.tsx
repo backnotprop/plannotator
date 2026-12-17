@@ -11,6 +11,7 @@ import type { InboxSubagentView } from '@plannotator/core/inbox-subagents';
 import type { InboxCoordinator } from '../shared/inbox/coordinator-types';
 import { activities, newestAction } from './parts/sharedActivity';
 import type { CoordinatorLine } from './coordinator/useCoordinatorLines';
+import { setLinkedMachines } from './inboxUrl';
 
 const hasDom = typeof document !== 'undefined';
 const { Subagents, nestedSubagents, handoffs } = (hasDom ? await import('./parts/Subagents') : {}) as typeof import('./parts/Subagents');
@@ -31,12 +32,13 @@ let openStep: object = {};
 /** Finished ones the Inbox names only when asked for every one. */
 let older: InboxSubagentView[] = [];
 let work: object | null = null;
-/** The Inbox answers that it placed them by evidence (an older one does not). */
-let placed = true;
+/** A linked machine that places them on evidence, and one from before (v0.29.42: mark `subagents` only). */
+const BOAT = `ibx_${'1'.repeat(26)}`;
+const OLD = `ibx_${'2'.repeat(26)}`;
 beforeEach(() => {
   if (!hasDom) return;
   asked = [];
-  placed = true;
+  setLinkedMachines([{ id: BOAT, name: 'Laptop', marks: ['subagents', 'subagents-placed'] }, { id: OLD, name: 'Studio', marks: ['subagents'] }]);
   answer = [];
   older = [];
   work = null;
@@ -47,7 +49,7 @@ beforeEach(() => {
     const { searchParams } = new URL(url, 'http://inbox');
     const open = searchParams.get('open');
     const every = searchParams.has('every');
-    return Response.json({ subagents: every ? [...answer, ...older] : answer, more_finished: every ? 0 : older.length, ...(placed ? { placed: true } : {}), now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null, work: open ? work : null });
+    return Response.json({ subagents: every ? [...answer, ...older] : answer, more_finished: every ? 0 : older.length, placed: true, now: 61_000 + asked.length, open: open ? { launch_id: open, turn_at: 1_000, heard_at: 2_000, count: 1, steps: [openStep] } : null, work: open ? work : null });
   }) as unknown as typeof fetch;
 });
 afterEach(() => {
@@ -249,13 +251,13 @@ test.if(hasDom)('starts in the same message gap share a receipt that opens to th
   expect(gaps.get(2)!.get('s1')!.map(row => row.id)).toEqual(['c']);
   work = { checklist: [], sent: [], report: 'Both links work.' };
   const el = await show();
-  act(() => root!.render(<Subagents marker machine="ibx_boat" threadId="msg_R" all={together} onJump={() => {}} />));
+  act(() => root!.render(<Subagents marker machine={BOAT} threadId="msg_R" all={together} onJump={() => {}} />));
   const receipt = el.querySelector('.ib-sub-receipt')!;
   expect(receipt.textContent).toContain('2 subagents finished · 4 min');
   await press(receipt);
   expect(el.querySelector('[data-subagent="c"]')).toBeNull();
   await press(el.querySelector('[data-subagent="a"] .ib-co-row')!);
-  expect(asked.at(-1)).toContain('/m/ibx_boat/threads/msg_R/subagents?open=s1.a');
+  expect(asked.at(-1)).toContain(`/m/${BOAT}/threads/msg_R/subagents?open=s1.a`);
   expect(el.querySelector('.ib-sub-report')?.textContent).toBe('Both links work.');
   work = { checklist: [], sent: [], report: 'Second result.' };
   act(() => (el.querySelector('[data-subagent="b"] .ib-co-row') as HTMLElement).click());
@@ -264,15 +266,15 @@ test.if(hasDom)('starts in the same message gap share a receipt that opens to th
   expect(el.querySelector('.ib-sub-report')?.textContent).toBe('Second result.');
 });
 
-test.if(hasDom)('an older linked Inbox, which does not place them by evidence, shows none; this one still does', async () => {
+test.if(hasDom)('an older linked Inbox, which does not place them by evidence, is asked nothing and shows none; this one still does', async () => {
   setSubagentsSwitch(true);
-  placed = false;
   answer = [one('a', 'working')];
   const Count = ({ machine }: { machine: string | null }) => <i data-machine={machine ?? 'here'}>{useThreadSubagents('msg_A', machine, { rows: false, every: false, open: null })?.subagents.length ?? '-'}</i>;
   const el = await show();
-  act(() => root!.render(<><Count machine="ibx_boat" /><Count machine={null} /></>));
+  act(() => root!.render(<><Count machine={OLD} /><Count machine={null} /></>));
   await settle();
-  expect([el.querySelector('[data-machine="ibx_boat"]')?.textContent, el.querySelector('[data-machine="here"]')?.textContent]).toEqual(['0', '1']);
+  expect([el.querySelector(`[data-machine="${OLD}"]`)?.textContent, el.querySelector('[data-machine="here"]')?.textContent]).toEqual(['-', '1']);
+  expect(asked.filter((url) => url.includes(OLD))).toEqual([]);
 });
 
 test.if(hasDom)('a terminal session without launch steps names the worker and holds just the newest action of a burst', async () => {
