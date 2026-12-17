@@ -51,7 +51,7 @@ import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-lis
 import { codeReviewOfferAtStart, codeReviewOfferDue } from "./inbox-code-review-offer";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
 import { inboxSidebarOff, inboxSidebarState, saveInboxSidebar } from "./inbox-sidebar-save";
@@ -548,7 +548,7 @@ import { runsInReader, type InboxRunsInReader } from "./inbox-runs-in";
 import { COORDINATOR_LOOK_REUSE_MS, COORDINATOR_RECONNECT_MS, createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { createCoordinatorAnswer, type CoordinatorAnswerDeps } from "./inbox-coordinator-answer";
-import { coordinatorHolding, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { coordinatorHolding, coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createCoordinatorStandIn, type CoordinatorStandIn } from "./inbox-coordinator-stand-in";
 import { questionOfItem } from "./inbox-coordinator-inbox";
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
@@ -2412,6 +2412,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     standIn: () => coordinatorStandIn,
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
     quietReaders: () => launch.ephemeralSessions("assistant"),
+    coordinates: (threadId, session) => {
+      const c = coordinatorOn() ? coordinatorOfChat(coordinators.list(), threadId) : null;
+      return !!c && coordinatorManages(c) && store.threadOwner(threadId)?.session === session;
+    },
     subagentsOn: () => subagentsOn(),
     subagentThread: (session, id) => subagents.threadOf(session, id),
     subagentDirect: (session) => subagents.direct(session),
@@ -7565,6 +7569,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const owner = store.threadOwner(threadId)?.session;
     return !!open?.given && (!owner || open.sessions.length === 0 || open.sessions.includes(owner));
   };
+  /** It has agents to hand work to: not once the person unticked every worker on its setup page. */
+  const coordinatorManages = (c: InboxCoordinator): boolean => {
+    const { workers, cloud } = coordinatorSettings(c);
+    return !workers || workers.length > 0 || (cloudAgentsOn() && !!cloud?.providers.includes("conductor"));
+  };
+  /** A file of a project: under a folder the Inbox knows, or in a checkout (a worktree). Never a note's draft in a scratch folder. */
+  const inProject = (file: string): boolean => {
+    if (!isAbsolute(file)) return true;
+    if (store.listProjects().some((p) => p.root && file.startsWith(p.root + sep))) return true;
+    for (let dir = dirname(file); dir !== dirname(dir); dir = dirname(dir)) if (existsSync(join(dir, ".git"))) return true;
+    return false;
+  };
   // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
   setupOfSession = (session) => {
     const chat = coordinators.switchChats().find((c) => !c.ended_at && agentOfChat(c.thread_id, session));
@@ -8192,6 +8208,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
     personWroteAt: (c) => Date.parse(store.personLastSentAt(c.thread_id) ?? "") || null,
     personWords: (c, from, to) => store.coordinatorPersonWords(c.thread_id, from, to),
+    personWaits: (c, from, to) => store.coordinatorPersonWaits(c.thread_id, from, to),
+    ownWork: (c) => {
+      const id = launch.launchOfThread(c.thread_id)?.id;
+      if (!id || !coordinatorManages(c)) return [];
+      return runSteps.work(id).filter((one) => !("file" in one) || inProject(one.file));
+    },
+    manages: coordinatorManages,
     messageAt: (c, id) => store.messageWrittenAt(c.thread_id, id),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
     // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).

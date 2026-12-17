@@ -320,6 +320,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   store: InboxStore;
   /** Sessions whose reads change nothing in the person's Inbox (the Inbox assistant's runs): no read marks, no "saw it", nothing settled. */
   quietReaders?: () => ReadonlySet<string>;
+  /** The session is the agent of the coordinator whose chat the thread is. */
+  coordinates?: (threadId: string, session: string) => boolean;
   /** The `subagents` switch (inbox-subagents.md): a message says which subagent of its session wrote it. */
   subagentsOn?: () => boolean;
   /** The thread a session's subagent belongs to; null when its session wrote in none yet. */
@@ -1405,6 +1407,8 @@ export interface InboxAgentThreadRow {
    * listed anyway because an agent wrote in it after the archive.
    */
   resolved_at?: string;
+  /** The reader is the coordinator whose chat this is: its connection reads it after a compaction (`inboxSessionThreadsText`). */
+  you_coordinate?: true;
 }
 
 /**
@@ -1883,7 +1887,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
         // One short row per thread: the window's row is the person's view (and its `ack` shows a 👍 before it settles).
         const local = threads.slice(0, limit).map((row) => {
           const steps = rowSteps(context, row.thread_id, session);
-          return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}) };
+          return { ...agentThreadRow(store, row, session), ...(found?.every ? { project: row.project.name } : {}), ...(tagged.has(row.thread_id) ? { tagged_you: true as const } : {}), ...(steps ? { steps } : {}), ...(session && context.coordinates?.(row.thread_id, session) ? { you_coordinate: true as const } : {}) };
         });
         // The session saw these subjects (the check INBOX_REPLY_TO_CHECK asks for), unless a connection read them for it.
         if (!peek && !(session !== null && context.quietReaders?.().has(session))) for (const row of local) noteSessionRead(store, session, row.thread_id, clock());
