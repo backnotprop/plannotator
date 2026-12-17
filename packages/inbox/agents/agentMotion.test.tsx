@@ -249,6 +249,28 @@ test.skipIf(!hasDom)('every mark has a life of its own: an idle agent gestures b
   }
 });
 
+test.skipIf(!hasDom)('endless agent and crew tracks move or fade the art without changing paint or layout properties', async () => {
+  motion.agentMotionOptions.fidgets = false;
+  const { AGENT_RIGS } = await import('./rigs');
+  const rigs = Object.keys(AGENT_RIGS) as AgentRigKind[];
+  const marks = handSidebar([...rigs, null]).flatMap(loops);
+  const { TotRig } = await import('../coordinator/TotRig');
+  host = document.createElement('div');
+  host.dataset.size = '30';
+  document.body.append(host);
+  root = createRoot(host);
+  act(() => root!.render(<><TotRig tot="classic-totman" signal="working" /><TotRig tot="artist" signal="ask" /></>));
+  const crew = loops(host);
+  expect(marks.length).toBeGreaterThan(0);
+  expect(crew.length).toBeGreaterThan(0);
+  const allowed = new Set(['transform', 'translate', 'rotate', 'scale', 'opacity', 'offset', 'easing', 'composite']);
+  for (const track of [...marks, ...crew]) {
+    expect(track.frames.length).toBeGreaterThan(0);
+    const keys = new Set(track.frames.flatMap(frame => Object.keys(frame)));
+    expect([...keys].filter(key => !allowed.has(key))).toEqual([]);
+  }
+});
+
 test.skipIf(!hasDom)('Pi keeps its rocking body and three moving blocks without animating opacity or changing transform lists mid-loop', () => {
   motion.agentMotionOptions.fidgets = false;
   const [pi] = handSidebar(['pi']) as [HTMLElement];

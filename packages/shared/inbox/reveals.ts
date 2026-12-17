@@ -50,7 +50,7 @@
  */
 
 /** Every dialog the queue orders. A registered dialog adds its id here. */
-export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "tab_icon" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "simple_intro" | "smart_suggest" | "deep_inbox" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
+export type RevealId = "review_welcome" | "code_review" |"sound" | "list_intro" | "voice" | "theme_chooser" | "snooze" | "bro" | "grill_me_tip" | "board" | "agent_rules" | "star" | "view_choice" | "simple_intro" | "smart_suggest" | "deep_inbox" | "personal_agents" | "priority" | "routines" | "grid_notice" | "thread_pane";
 /** Every dialog that keeps the line's day: the queue's, and the agent note (setup). */
 export type LineDialogId = RevealId | "agent_note";
 
@@ -181,16 +181,12 @@ export const INBOX_REVEALS: readonly RevealEntry[] = [
   // the later group, which is later only by its tenure (`tenureMs`: days since first use). Nothing else separates
   // them: there is no one-a-day rule.
   //
-  // 1. "Which favicon do you prefer?" (the owner, 2026-11-09: "Ship it as shown"): due for someone who used an earlier
-  // Inbox and never chose a favicon (config.json `favicon` unset), decided at the release start; fresh installs never.
-  // It opens 15 s into the page (packages/inbox/tabIconChoice.ts).
-  { id: "tab_icon", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
+  // 1. "Which favicon do you prefer?" (`tab_icon`) is retired (the owner, 2026-12-16: one favicon for everybody, Tater
+  // sitting). Its old `inboxReveals.tab_icon` stamps stay in config.json, unread.
   // 2. The "themes" dialog (approval "inbox-theme-chooser", 2026-11-10; who: config.json `inboxThemeChooser`,
-  // theme-chooser.ts: only someone still on the default theme). The owner (2026-11-10): "it can't compete with the
-  // favicon one… The favicon one should come first. Themes must come only after, like thirty minutes after. If favicon's
-  // already done, themes can show up fifteen seconds after opening." So: right after the tab icon dialog, never offered
-  // while that one is still due (the server keeps it closed meanwhile, so patience cannot let it pass), the line's own
-  // gap after it, and 15 s into the page (packages/inbox/themeChooser.ts). It never retires and has no Not now.
+  // theme-chooser.ts: only someone still on the default theme). The owner (2026-11-10): "If favicon's already done,
+  // themes can show up fifteen seconds after opening." The favicon dialog is gone, so it is first of the same-day group,
+  // 15 s into the page (packages/inbox/themeChooser.ts). It never retires and has no Not now.
   { id: "theme_chooser", kind: "update", tenureMs: 0, minThreads: 0, enabled: true },
   // 3. "Which view do you prefer?" (`view_choice`): Agents, Smart groups or Simple list, one pick. It replaced List
   // view's two-choice dialog (`list_view`, retired: its old `inboxReveals.list_view` stamps stay in config.json, unread,
