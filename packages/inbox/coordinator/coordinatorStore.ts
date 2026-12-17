@@ -15,7 +15,7 @@ import { InboxApiError } from '../apiError';
 import { inboxUrl, onLinkedMachines } from '../inboxUrl';
 import { coordinatorEvents } from './coordinatorEvents';
 import { tabsByCoordinator } from './coordinatorFiles';
-// Type only: the clear rules load with the presence (PresenceLines.tsx hands them in), never with the window.
+// Type only: the clear rules never load with the window (kept for older windows' summary lines; Recap is gone).
 import type { clearedKey, withCleared } from '../../shared/inbox/coordinator-cleared';
 import type { CoordinatorTot } from '../../shared/inbox/coordinator-tot';
 

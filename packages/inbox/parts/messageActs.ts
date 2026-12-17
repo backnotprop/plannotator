@@ -1,7 +1,7 @@
 import type { KeyboardEvent } from 'react';
 import type { Annotation } from '@plannotator/ui/types';
 import type { InboxNoteBlock } from '@plannotator/core/inbox-context-notes';
-import type { InboxAttachmentState, InboxInlineImage, InboxMessageWire } from '@plannotator/core/inbox-types';
+import type { InboxAttachmentState, InboxMessageWire } from '@plannotator/core/inbox-types';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import type { JumpTarget } from '../components/ReplacedQuestion';
 import type { ActionMark } from '../components/ActionChecklist';
@@ -17,7 +17,6 @@ export interface MessageActs {
   openFromMessage: (attachment: Pick<InboxAttachmentState, 'id' | 'kind' | 'ref'> & { name?: string }, view?: null, opening?: () => void) => void;
   /** The HTML page about to open starts at this query and fragment (a message's link to `mock.html?variant=2`). */
   setPageStart: (start: PageStart) => void;
-  openOptionSet: (messageId: string, key: string, image: InboxInlineImage, choice: number) => void;
   /** A pick on the question's card: its Skip closes the question at once, and any change to one so closed opens it again. */
   pick: (messageId: string, key: string, answer: QuestionAnswer | null) => void;
   markAction: (messageId: string, key: string, mark: ActionMark | null) => Promise<boolean>;

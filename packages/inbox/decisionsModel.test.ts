@@ -164,6 +164,18 @@ describe('the queue', () => {
     expect(watch.counts.get('msg_t1')).toBeUndefined();
   });
 
+  test("an Inbox that answers only the threads asked: their decisions kept, its counts taken, a thread watched since not marked read", () => {
+    const asked = [decision('msg_a/q-1', 'ses_a'), decision('msg_a/q-2', 'ses_a')];
+    const watch = newDecisionWatch();
+    watch.threads.add('msg_t1');
+    // Watched while the read was out: not in the answer, so its sitting still waits for the next read.
+    watch.threads.add('msg_t2');
+    expect(keepWatched(asked, watch, ['msg_t3'], { msg_t1: 2, msg_t2: 1, msg_t3: 4, msg_t4: 3 }, new Set(['msg_t1'])).map((d) => d.id)).toEqual(['msg_a/q-1', 'msg_a/q-2']);
+    // Counts come from the Inbox, a snoozed worker's left out, as when the window counted every decision itself.
+    expect([...watch.counts]).toEqual([['msg_t1', 2], ['msg_t2', 1], ['msg_t4', 3]]);
+    expect([...watch.readFor]).toEqual(['msg_t1']);
+  });
+
   test('a Send that went in part says how much went, never "Not sent"', () => {
     expect(failedWords({ sent: 1, of: 2 })).toBe('1 of 2 replies sent');
     expect(failedWords({})).toBe('Not sent');

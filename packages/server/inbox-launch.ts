@@ -136,9 +136,13 @@ import { boatNotLinked, checkStartInPair, composeStartIn, startInTakes, startsOn
 import { createStartPlaces, gitBranches, gitBranchThere, START_PLACES_WAIT_MS, startOfTarget, startPlaceRecord } from "./inbox-launch-places";
 import { runtime as gitRuntime } from "./git";
 import { createKeptAnswer, type KeptAnswer } from "./inbox-launch-kept-answer";
+import { commandByOf } from "./inbox-command-by";
 import type { InboxCloudFacts, InboxStartIn, InboxStartInPlace, InboxStartPlace } from "@plannotator/core/inbox-types";
 import type { CloudFacts } from "./inbox-cloud-facts";
 import type { CoordinatorWorkerOffers } from "@plannotator/shared/inbox/coordinator-types";
+
+/** The run line's words after a Stop by command (`stopped_by_command`), after "<agent> stopped.". */
+const INBOX_STOPPED_BY_COMMAND = "Stopped by command, not by you. A reply starts it again.";
 
 /** A Super Thread reader's launch, kept in its launch folder until it is stopped (`startEphemeral`, `stopEphemeral`). */
 type EphemeralReader = { via: "own" | "rex" | "t3" | "orca"; ref: string; launch: InboxLaunchRecord; project_id: string; session?: string; assistant?: true };
@@ -755,6 +759,12 @@ export function createInboxLaunch(options: {
     ...(options.boat ? { boat: options.boat(launchDir) } : {}),
     sessionElsewhere: (session, launchId) => sessionElsewhere(session, launchId),
     sessionHeld: (session, launchId) => sessionHeld(session, launchId),
+    skipRmPrompts: (launchId, on) => {
+      for (const root of roots()) {
+        if (root.launch!.id !== launchId || root.launch!.deleted_at || (root.launch!.skip_rm_prompts === true) === on) continue;
+        store.settleLaunch(root.id, { skip_rm_prompts: on });
+      }
+    },
     branchThere: (folder, branch) => gitBranchThere(gitRuntime, folder, branch, START_PLACES_WAIT_MS),
     t3StartingBeside: (launchId, folder, title) =>
       roots().some((m) => {
@@ -1343,7 +1353,7 @@ export function createInboxLaunch(options: {
       // On boat it runs on that machine's own login, whose resets are not this computer's.
       turnErrorLimit: memo.turnError?.limit === true && !launch.boat && (launch.agent === "codex" || launch.agent === "claude-code") ? launch.agent : null,
       stoppedByPersonAt: memo.stoppedByCoordinator ? null : memo.stoppedAt,
-      stoppedNote: inRex ? null : (host.stoppedNote?.(launch) ?? null),
+      stoppedNote: memo.stoppedByCoordinator && launch.stopped_by_command ? INBOX_STOPPED_BY_COMMAND : inRex ? null : (host.stoppedNote?.(launch) ?? null),
       heldAfterBoot: !inRex && memo.rexCheck?.held === "may_run",
       // In Orca the chat's agent reaches the Inbox as it does from the background (a Codex through its Inbox MCP server).
       connector: host === orca && Object.hasOwn(hosts, launch.agent) ? hosts[launch.agent]!.connector : host.connector,
@@ -2414,7 +2424,7 @@ ${result.text}`);
   };
 
   /** Stop: the host's stop (or Cancel during a clone). The line it leaves. */
-  const stopLaunch = async (root: InboxMessage, host: LaunchHost, by: "person" | "coordinator" = "person", mustEnd = false): Promise<InboxRun | null> => {
+  const stopLaunch = async (root: InboxMessage, host: LaunchHost, by: "person" | "coordinator" | "command" = "person", mustEnd = false): Promise<InboxRun | null> => {
     const launch = root.launch!;
     const state = stateOf(host);
     // T3 Code runs it: nothing to stop from here, and the line stays as it is.
@@ -2470,7 +2480,7 @@ ${result.text}`);
     memo.stoppedAt = now();
     waitingJobs.forget(launch.id);
     // Kept on the record, so after an Inbox restart it still reads stopped, as whose, and holds the same reply.
-    store.settleLaunch(root.id, { stopped: { at: new Date(memo.stoppedAt).toISOString(), by: memo.stoppedByCoordinator ? "coordinator" : "person", held_reply: memo.heldReply } });
+    store.settleLaunch(root.id, { stopped: { at: new Date(memo.stoppedAt).toISOString(), by: !memo.stoppedByCoordinator ? "person" : by === "command" ? "command" : "coordinator", held_reply: memo.heldReply } });
     memo.startedAt = Math.min(memo.startedAt, now() - INBOX_RUN_START_GRACE_MS);
     // Nothing waits on a stopped session's prompt: its questions are withdrawn at once.
     state.permissions.withdrawAll(root);
@@ -2790,15 +2800,18 @@ ${result.text}`);
     const { root, host } = launchById(match[1]!);
     const launch = root.launch!;
     const state = stateOf(host);
-    // From another machine: only what a person pressed in a window there (its Inbox checked; this door trusts its token).
-    if (door && !door.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // From another machine: only what a person pressed in a window there (its Inbox checked; this door trusts its token),
+    // or a command's Stop or Try again there, which carries who ran it (`by`; that Inbox's forward, `commandSendsNow`).
+    const byCommand = commandByOf(body);
+    if (door && !door.window && !(byCommand && (match[2] === "stop" || match[2] === "retry"))) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
     switch (match[2]) {
       case "stop":
         // An agent T3 Code runs: the Inbox can't stop it, and saying "stopped" would be false. Said in words an older
         // linked window (which still offers Stop) shows as it is.
         // Orca's chat the same (its code is T3's: an app runs it), in Orca's words.
         if (isAppOwned(launch)) throw new InboxError("launch_in_t3", inboxLaunchInOrca(launch) ? INBOX_RUN_IN_ORCA_STOP : INBOX_RUN_IN_T3_STOP);
-        return json({ run: await stopLaunch(root, host) });
+        // A command's Stop is never the person's: recorded and shown as by command, here and on a linked computer.
+        return json({ run: await stopLaunch(root, host, byCommand ? "command" : "person") });
       case "open": {
         if (via === "tailnet") return localOnly();
         // In Rex its tab is the way in: Terminal would run a second copy (or a command that fails).
@@ -3212,6 +3225,22 @@ ${result.text}`);
       const jobs = (Array.isArray(body!.jobs) ? body!.jobs : []) as ({ id?: unknown; what?: unknown } | null)[];
       waitingJobs.replace(launchId, jobs.flatMap((job) => (typeof job?.id === "string" ? [{ id: job.id, what: job.what }] : [])), typeof body!.at === "number" ? body!.at : undefined);
       return Response.json({ ok: true });
+    },
+
+    /**
+     * The Claude Code mod asks, before it answers a removal-check prompt itself (`POST /api/inbox/launch/:id/skip-rm-prompts`,
+     * behind the same guard): is this session the Inbox's launch, and is the person's skip-rm-prompts switch on in its
+     * record? Checked by the launch's own key; the answer is the launch's record (`skip_rm_prompts`), never the session's
+     * env, which a repo's settings or an .envrc can set, nor the launch's settings file, which the session can write.
+     */
+    async skipRmPromptsRoute(req: Request, path: string): Promise<Response | null> {
+      const launchId = /^\/api\/inbox\/launch\/(lch_[0-9A-HJKMNP-TV-Z]{26})\/skip-rm-prompts$/.exec(path)?.[1];
+      if (!launchId || req.method !== "POST") return null;
+      const body = (await req.json().catch(() => null)) as { key?: unknown } | null;
+      const host = hostList.find((h) => stateOf(h).permissions.keyMatches?.(launchId, body?.key));
+      if (!host) return Response.json({ error: "Not this launch's key.", code: "wrong_key" }, { status: 403 });
+      const root = roots().find((m) => m.launch!.id === launchId && !m.launch!.deleted_at);
+      return Response.json({ skip_rm_prompts: root?.launch?.skip_rm_prompts === true });
     },
 
     /**

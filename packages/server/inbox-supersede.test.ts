@@ -185,7 +185,8 @@ describe("the window's routes refuse to answer a superseded question (422 questi
     const answer = (label: string) => ({ v: 1, key: q1.key, kind: q1.kind, prompt: q1.prompt, selected: [label] });
     const picked = await w.post(`/api/inbox/messages/${first.message_id}/picks`, { questions: [{ key: q1.key, revision: 0, answer: answer("Fail the job and send it to the dead-letter queue") }] });
     expect(picked.status).toBe(200);
-    await w.call("send_message", { body: QUEUE, reply_to: first.message_id, supersedes: [`${first.message_id}/${q1.key}`] });
+    // Replaced on purpose, at the revision the pick is at (a plain ref to a picked question is refused).
+    await w.call("send_message", { body: QUEUE, reply_to: first.message_id, supersedes: [`${first.message_id}/${q1.key}@1`] });
 
     const repick = await w.post(`/api/inbox/messages/${first.message_id}/picks`, { questions: [{ key: q1.key, revision: 1, answer: answer("Retry with the same idempotency key") }] });
     expect(repick.status).toBe(422);
