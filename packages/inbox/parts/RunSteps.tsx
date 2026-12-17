@@ -60,7 +60,7 @@ function StepsPopup({ anchorHidden, setOpen, chat, children }: { chat?: boolean;
     if (anchorHidden) setOpen(false);
   }, [anchorHidden, setOpen]);
   return (
-    <Popover.Popup className={chat ? 'ib-cw' : 'ib-rsl-pop'} aria-label="Steps" data-run-steps-pop="" ref={popup} initialFocus={chat ? popup : undefined} finalFocus={!anchorHidden}>
+    <Popover.Popup className={chat ? 'ib-cwpop' : 'ib-rsl-pop'} aria-label="Steps" data-run-steps-pop="" ref={popup} initialFocus={chat ? popup : undefined} finalFocus={!anchorHidden}>
       {children}
     </Popover.Popup>
   );

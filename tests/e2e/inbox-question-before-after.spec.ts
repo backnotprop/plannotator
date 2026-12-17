@@ -205,7 +205,7 @@ test('words: the Where first, Now and After marked, the kept choice carries toda
   expect(world.errors).toEqual([]);
 });
 
-test('pictures: each choice\'s Now and After load side by side, on a phone too, inside the card; a picture opens and never picks', async ({ browser }: { browser: Browser }) => {
+test('pictures: each choice\'s Now and After load side by side, on a phone too, inside the card; a picture opens its pair and never picks', async ({ browser }: { browser: Browser }) => {
   const { page, claude, project } = world;
   const sent = await claude.send({ project_path: project, subject: 'Contrast fixes', body: PICTURES }, { wakes: true });
   const threadId = sent.thread_id as string;
@@ -225,9 +225,10 @@ test('pictures: each choice\'s Now and After load side by side, on a phone too, 
   await shot(page, 'pictures-desktop', card);
 
   await rows.nth(0).getByRole('button', { name: 'Open the picture: After, Tags on dark themes' }).click();
-  await expect(page.locator('.ib-view')).toBeVisible();
+  // A pair opens as one: both pictures in the lightbox (inbox-compare-pairs.spec.ts has the rest).
+  await expect(page.locator('[data-image-lightbox] [data-compare-pictures]')).toBeVisible();
   await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-image-lightbox]')).toHaveCount(0);
   await page.goto(`${world.url}#thread=${threadId}`);
   await expect(card.locator('input:checked')).toHaveCount(0);
 
