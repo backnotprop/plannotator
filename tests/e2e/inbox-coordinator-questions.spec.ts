@@ -1167,17 +1167,18 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
   await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}`, why: 'Finance reads it.' });
   const a: Asked = { thread: worker.thread_id, message: worker.message_id, key: worker.questions![0]!.key, prompt: '' };
   const w = await fresh();
+  const t0 = Date.now();
   try {
-    for (const [page, m] of [[w.here, laptop], [w.far, studio]] as const) {
-      await open(page, m, r.chat);
+    for (const [page, m, where] of [[w.here, laptop, 'here'], [w.far, studio, 'far']] as const) {
+      const trace = async (tag: string) => {
+        const at = await Promise.race([page.evaluate(() => `${location.href.slice(-60)} len=${history.length} state=${JSON.stringify(history.state).slice(0, 160)}`), new Promise<string>((ok) => setTimeout(() => ok('PAGE BUSY (no answer in 3 s)'), 3000))]).catch((e) => `evaluate failed: ${String(e).slice(0, 80)}`);
+        console.log(`STEP ${((Date.now() - t0) / 1000).toFixed(1)}s ${where} ${tag}: ${at}`);
+      };
+      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, async () => { await trace(`${name} (start)`); await fn(); await trace(`${name} (done)`); });
       const file = page.locator('[data-attachment-pane]');
       const feed = pane(page, r.chat).locator('.ib-pbody');
-      await choice(page, a, 'B · JSON').click();
-      await card(page, a).getByRole('button', { name: 'Add note', exact: true }).click();
       const note = card(page, a).locator('textarea').last();
-      await note.fill('Keep the header row.');
-      await card(page, a).scrollIntoViewIfNeeded();
-      const at = { url: page.url(), scroll: await feed.evaluate((el) => el.scrollTop) };
+      let at = { url: '', scroll: 0 };
       const onCard = async () => {
         await expect(file).toHaveCount(0);
         expect(page.url()).toBe(at.url);
@@ -1186,15 +1187,25 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
         await expect(note).toHaveValue('Keep the header row.');
         expect(await feed.evaluate((el) => el.scrollTop)).toBeCloseTo(at.scroll, 0);
       };
-      await card(page, a).locator('[data-question-looks] button').first().click();
-      await expect(file).toHaveAccessibleName(/dock-notes\.md/, { timeout: 15_000 });
-      await expect(file).toHaveClass(/ib-full/);
-      await page.evaluate(() => history.back());
-      await onCard();
-      await page.evaluate(() => history.forward());
-      await expect(file).toHaveAccessibleName(/dock-notes\.md/, { timeout: 15_000 });
-      await page.keyboard.press('Escape');
-      await onCard();
+      await step('open the chat', () => open(page, m, r.chat));
+      await step('pick B', () => choice(page, a, 'B · JSON').click());
+      await step('add a note', async () => {
+        await card(page, a).getByRole('button', { name: 'Add note', exact: true }).click();
+        await note.fill('Keep the header row.');
+        await card(page, a).scrollIntoViewIfNeeded();
+        at = { url: page.url(), scroll: await feed.evaluate((el) => el.scrollTop) };
+      });
+      await step('open the Based on file', async () => {
+        await card(page, a).locator('[data-question-looks] button').first().click();
+        await expect(file).toHaveAccessibleName(/dock-notes\.md/, { timeout: 15_000 });
+        await expect(file).toHaveClass(/ib-full/);
+      });
+      await step('Back', () => page.evaluate(() => history.back()));
+      await step('on the card after Back', onCard);
+      await step('Forward', () => page.evaluate(() => history.forward()));
+      await step('file again after Forward', () => expect(file).toHaveAccessibleName(/dock-notes\.md/, { timeout: 15_000 }));
+      await step('Escape', () => page.keyboard.press('Escape'));
+      await step('on the card after Escape', onCard);
     }
     expect(errors).toEqual([]);
   } finally {
