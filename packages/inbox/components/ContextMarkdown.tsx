@@ -8,7 +8,6 @@ import { useMemo } from 'react';
 import { inboxInlineMediaKind } from '@plannotator/core/inbox-inline-media';
 import { ImageResolverContext, useImageResolver, type ImageResolver } from '@plannotator/ui/components/ImageResolverContext';
 import { getImageSrc } from '@plannotator/ui/components/ImageThumbnail';
-import type { HtmlEmbedHost } from '@plannotator/ui/components/html-embed/HtmlEmbedBlock';
 import type { LocalLinkResolver } from '@plannotator/ui/components/LocalLinkContext';
 import { Viewer } from '@plannotator/ui/components/Viewer';
 import { parseMarkdownToBlocks } from '@plannotator/ui/utils/parser';
@@ -26,7 +25,6 @@ export function ContextMarkdown({
   refRepo = null,
   refUserLink,
   resolveLocalLink,
-  htmlEmbeds,
   ...data
 }: {
   markdown: string;
@@ -41,8 +39,6 @@ export function ContextMarkdown({
   refUserLink?: ((handle: string) => string | null) | null;
   /** What a path in the markdown is. None: the renderer's default, which is an address of this window. */
   resolveLocalLink?: LocalLinkResolver;
-  /** ```html and ```svg fences drawn (a question's context); none: they stay code. */
-  htmlEmbeds?: HtmlEmbedHost;
   /** The wrapper's classes: `ib-body` plus the place's own. */
   className: string;
 } & { [attr: `data-${string}`]: string }) {
@@ -76,7 +72,6 @@ export function ContextMarkdown({
         refRepo={refRepo}
         refUserLink={refUserLink}
         resolveLocalLink={resolveLocalLink}
-        htmlEmbeds={htmlEmbeds}
         imageBaseDir={base}
         onImageClick={onImage}
         questionDecisionLines={false}
