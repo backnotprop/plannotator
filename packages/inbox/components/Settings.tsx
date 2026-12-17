@@ -3,6 +3,8 @@ import { KeyboardSettings } from './KeyboardSettings';
 import { INBOX_SYSTEM_SWITCH_SHOWN } from '@plannotator/core/inbox-types';
 import type { InboxSound } from '../sound';
 import { SoundRow, Switch } from './SoundRow';
+import { StraightInRow } from './StraightInRow';
+import { straightInSetting } from '../data/actions/straightIn';
 import { type AgentToolHost, type InboxCookieHost, type InboxExperimentalSettings, type InboxStorageModel, type MachineView, type SettingsModel } from '../api';
 import { FoldChev } from '@plannotator/ui/components/inbox-thread/FoldChev';
 import { cookieHostDescription } from '@plannotator/ui/hooks/useCookieHostSetting';
@@ -408,6 +410,8 @@ function GeneralSection({
               </span>
             </div>
           )}
+          {/* New agent activity straight into the list, or behind "N new · Show" (data/actions/straightIn.ts). An older Inbox: no row. */}
+          {straightInSetting(settings) && <StraightInRow saved={straightInSetting(settings)!.on} />}
         </div>
         <div className="ib-note">
           <Icon name="info" />
@@ -557,7 +561,7 @@ function CapabilitiesSection({
                     {/* Locked while PLANNOTATOR_EXPERIMENTAL (`-decision-mode`) decides, as Grid's row is: words and switch alike. */}
                     {decisionMode.env != null
                       ? 'PLANNOTATOR_EXPERIMENTAL turns it off.'
-                      : "Answer one question at a time from the Inbox count or a thread’s open questions. Answers wait as drafts until you press Send."}
+                      : "Answer a thread's questions one at a time in a focused window, from its open questions. Answers wait as drafts until you press Send."}
                   </span>
                 </span>
                 <span className="ib-ctl">
@@ -1091,7 +1095,7 @@ export function SettingsPage(props: SettingsPageProps) {
       case 'about':
         return settings.version;
       case 'voice':
-        return !voice?.on ? 'Off' : voice.engine === 'api' ? 'API key' : 'Codex login';
+        return !voice?.on ? 'Off' : voice.engine === 'server' ? 'Own server' : voice.engine === 'api' ? 'API key' : 'Codex login';
       case 'capabilities': {
         // What is on, by name: "Off", "Board", "Decision mode", or "2 on".
         const on = [board?.on ? 'Board' : null, steps?.on ? 'Checklist' : null, decisionMode?.on ? 'Decision mode' : null, codeReview?.on ? 'Code review' : null, experimental?.grid?.on ? 'Grid' : null, experimental?.swarm?.on ? 'Swarm' : null, experimental?.thread_pane?.on ? 'Work and decisions' : null, experimental?.coordinator?.on ? 'Coordinators' : null].filter((name): name is string => name !== null);

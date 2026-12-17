@@ -179,11 +179,11 @@ const press = (key: string) =>
     document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   });
 
-test.skipIf(!hasDom)('the foot is Reply, Looks good and Ship it side by side; there is no New message button', async () => {
+test.skipIf(!hasDom)('the foot is Reply and Looks good side by side, with no Ship it button; there is no New message button', async () => {
   const thread = world.news[0]!;
   const el = await renderApp(`#thread=${thread}`);
   await until(() => ackButton(el) !== null, 'the Looks good button');
-  expect(footButtons(el)).toEqual(['Reply', '👍Looks good', 'Ship it']);
+  expect(footButtons(el)).toEqual(['Reply', '👍Looks good']);
   expect(el.querySelector('[data-new-message]')).toBeNull();
   expect(ackButton(el)!.getAttribute('aria-pressed')).toBe('false');
   // No native title, and no tooltip with a mouse: resting on it opens its reaction tray (approval "inbox-reaction-tray").
@@ -218,13 +218,13 @@ test.skipIf(!hasDom)('a click presses the button and the pill shows, with no toa
   expect(el.querySelector('.ib-toast')).toBeNull();
   expect((await serverRow(thread)).section).toBe('quiet');
 
-  // Leave the thread: the row settles in Quiet and says Looks good in place of Read.
+  // Leave the thread: the row settles in Quiet, with no words for the 👍 (the owner, 2026-12-16).
   act(() => (el.querySelector('.ib-phead [aria-label="Close the thread"]') as HTMLButtonElement).click());
   await until(() => el.querySelector('[data-section-id="quiet"] .ib-band') !== null, 'the Quiet band');
   // Quiet is folded: open it.
   act(() => (el.querySelector('[data-section-id="quiet"] .ib-band') as HTMLButtonElement).click());
   await until(() => el.querySelector(`[data-section-id="quiet"] [data-row="${thread}"]`) !== null, 'the row in Quiet');
-  expect(el.querySelector(`.ib-listcol [data-row="${thread}"]`)?.textContent).toContain('👍 Looks good');
+  expect(el.querySelector(`.ib-listcol [data-row="${thread}"]`)?.textContent).not.toContain('Looks good');
 
   // Z inside the Undo window (the toast is kept unseen): the ack and its Mark read are gone.
   press('z');
@@ -251,7 +251,7 @@ test.skipIf(!hasDom)('after the person replies, Looks good is gone: the reply is
   await until(() => el.querySelector('textarea:not([data-question-other])') === null, 'the Send');
   await settle();
   expect(ackButton(el)).toBeNull();
-  expect(footButtons(el)).toEqual(['Reply', 'Ship it']);
+  expect(footButtons(el)).toEqual(['Reply']);
   expect((await serverRow(thread)).section).toBe('sent');
 }, 30_000);
 

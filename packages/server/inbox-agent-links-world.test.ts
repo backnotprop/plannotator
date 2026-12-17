@@ -1,8 +1,9 @@
 /**
  * The links a real Inbox hands agents (inbox-agent-links.ts), and a tailnet link
- * opened on this computer landing on the local address (inbox-canonical.ts,
- * `ownNode`), through the tailnet listener exactly as `tailscale serve` hands it
- * requests. Scripted `tailscale` (never the real one), temp PLANNOTATOR_DATA_DIR.
+ * opened on this computer staying on the tailnet address with this computer's
+ * screen actions (inbox.ts `screenVia`, `ownNode`), through the tailnet listener
+ * exactly as `tailscale serve` hands it requests. Scripted `tailscale` (never the
+ * real one), temp PLANNOTATOR_DATA_DIR.
  * The pure rules are in inbox-agent-links.test.ts.
  */
 import { afterEach, describe, expect, test } from "bun:test";
@@ -164,21 +165,38 @@ describe("the links an Inbox hands agents", () => {
 });
 
 describe("a tailnet link opened in a browser on this computer", () => {
-  test("lands on the local address with the same query (the browser keeps #thread); a phone stays on the tailnet page", async () => {
+  test("stays on the tailnet address, and acts on this computer's screen; a phone does not", async () => {
     const { inbox } = await world({ inboxTailscale: true });
-    const here = await throughServe(inbox, "/?from=agent", SELF_IP, NAVIGATE);
-    expect(here.status).toBe(307);
-    expect(here.headers.get("location")).toBe(`http://localhost:${inbox.port}/?from=agent`);
-    expect(here.headers.get("cache-control")).toBe("no-store");
-
-    const phone = await throughServe(inbox, "/?from=agent", PHONE_IP, NAVIGATE);
-    expect(phone.status).not.toBe(307);
-    expect(phone.headers.get("location")).toBeNull();
+    for (const from of [SELF_IP, PHONE_IP]) {
+      const page = await throughServe(inbox, "/?from=agent", from, NAVIGATE);
+      expect(page.status).not.toBe(307);
+      expect(page.headers.get("location")).toBeNull();
+    }
+    // Open in's app list: the screen routes' guard, read without launching anything.
+    const FETCH = { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" };
+    expect((await throughServe(inbox, "/api/inbox/open-in/apps", SELF_IP, FETCH)).status).toBe(200);
+    const phone = await throughServe(inbox, "/api/inbox/open-in/apps", PHONE_IP, FETCH);
+    expect(phone.status).toBe(403);
+    expect(((await phone.json()) as Json).code).toBe("local_only");
   });
 
-  test("the listener's own guards come first; a frame and the data routes are never moved", async () => {
+  test("its first open carries the localhost window's look, once; a phone gets nothing, an unknown cookie never goes", async () => {
     const { inbox } = await world({ inboxTailscale: true });
-    // Another Tailscale account on this computer's address: refused, not redirected.
+    const setOn = (res: Response) => res.headers.getSetCookie().map((c) => c.split(";")[0]);
+    // The localhost window's requests carry its cookies: look ones, a session-like one, and another port's.
+    await fetch(`http://127.0.0.1:${inbox.port}/api/inbox/threads`, {
+      headers: { Cookie: "plannotator-theme=dark; plannotator-inbox-sidebar-width=312; plannotator-session=secret; other-app=x" },
+    });
+    expect(await setOn(await throughServe(inbox, "/", PHONE_IP, NAVIGATE))).toEqual([]);
+    const first = await setOn(await throughServe(inbox, "/", SELF_IP, NAVIGATE));
+    expect(first.sort()).toEqual(["plannotator-inbox-sidebar-width=312", "plannotator-theme=dark"]);
+    // The person changed the theme on the tailnet address: it is theirs, not written over.
+    expect(await setOn(await throughServe(inbox, "/", SELF_IP, { ...NAVIGATE, Cookie: "plannotator-theme=light" }))).toEqual([]);
+  });
+
+  test("the listener's own guards come first; the data routes answer this computer", async () => {
+    const { inbox } = await world({ inboxTailscale: true });
+    // Another Tailscale account on this computer's address: refused.
     const listener = inbox.tailscale.listenerPort()!;
     const stranger = await fetch(`http://127.0.0.1:${listener}/`, {
       redirect: "manual",
@@ -188,9 +206,6 @@ describe("a tailnet link opened in a browser on this computer", () => {
     // A Host that is not the served name: refused before anything else.
     const wrongHost = await throughServe(inbox, "/", SELF_IP, { ...NAVIGATE, Host: `127.0.0.1:${inbox.port}` });
     expect(wrongHost.status).toBe(403);
-    // A frame of the window from this computer, and its data: answered where asked.
-    const frame = await throughServe(inbox, "/", SELF_IP, { ...NAVIGATE, "Sec-Fetch-Dest": "iframe" });
-    expect(frame.status).not.toBe(307);
     const threads = await throughServe(inbox, "/api/inbox/threads", SELF_IP, { "Sec-Fetch-Site": "same-origin", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Dest": "empty" });
     expect(threads.status).toBe(200);
   });

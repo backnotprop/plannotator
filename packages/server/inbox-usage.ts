@@ -8,7 +8,8 @@
  *    why it is off (null when on). Cheap: opening Settings computes nothing.
  *  - `POST /api/inbox/usage` `{ on: boolean }`: the Settings switch
  *    (config.json `usageMetrics`); answers `{ on, off }`. Off removes the
- *    local counts at once (`clearUsageCounts`).
+ *    local counts at once (`clearUsageCounts`). Refused (403, `code:
+ *    "managed"`) while an organization's managed settings turn usage off.
  *  - `POST /api/inbox/usage/count` `{ counts: { "<fact>": n } }`: the window's
  *    batch of counters it alone can see (Grid opens, artifact opens, drafts
  *    thrown away, list filters, the list's view and order, a person
@@ -25,6 +26,7 @@
 import { checkServerSession, INBOX_SERVER_SESSION_MISMATCH_ERROR, serverSessionMismatchBody } from "@plannotator/core/server-session";
 import type { PlannotatorConfig } from "@plannotator/shared/config";
 import { clearUsageCounts, countUsage, noteUsageGroup, resetUsageGate, scheduleUsageReport, USAGE_MAX_BATCH_KEYS, usageOff, type UsageRawFacts } from "@plannotator/shared/usage-report";
+import { MANAGED_SETTING_WORDS } from "@plannotator/core/managed-settings";
 import { readCappedText } from "./capped-body";
 import { inboxUsageFacts, type UsageFactsDeps } from "./inbox-usage-facts";
 
@@ -132,6 +134,8 @@ export function createInboxUsage(deps: {
         if (refused) return refused;
         // The window's writes also carry `serverSession`.
         if (!body || typeof body.on !== "boolean" || Object.keys(body).some((k) => k !== "on" && k !== "serverSession")) return json({ error: "Send { on: boolean }." }, 400);
+        // An organization's managed settings turned usage totals off: the switch is locked, not silently ignored.
+        if (usageOff(gate) === "managed") return json({ error: MANAGED_SETTING_WORDS.refused, code: "managed", ...state() }, 403);
         deps.saveConfig({ usageMetrics: body.on });
         resetUsageGate();
         // Off: the counts on this computer go now, not at the next check.

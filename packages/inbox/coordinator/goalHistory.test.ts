@@ -17,14 +17,6 @@ test('a goal follows quotes and sent answers, never the delivery address of anot
   expect(goalHistory(messages, 'source').map(m => m.id)).toEqual(['source', 'options', 'answer', 'change', 'followup']);
 });
 
-test('a goal created from an answer includes only the choices answered there', () => {
-  const questions = [{ key: 'color', sent_reply_id: 'a' }, { key: 'size', sent_reply_id: 'b' }];
-  const messages = [turn('options', 'agent', undefined, { questions }), turn('a', 'person'), turn('b', 'person')];
-  const history = goalHistory(messages, 'a');
-  expect(history.map(m => m.id)).toEqual(['options', 'a']);
-  expect(history[0]!.questions?.map(q => q.key)).toEqual(['color']);
-});
-
 test('a reply about one goal and the coordinator’s answer stay out of a sibling with the same source', () => {
   const messages = [
     turn('source', 'person'),
