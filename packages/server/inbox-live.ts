@@ -68,6 +68,7 @@ import { InboxError } from "@plannotator/shared/inbox/schema";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
 import type { PrototypeAppTarget } from "@plannotator/core/inbox-questions";
 import { checkWebPrototypeUrl, defaultWebFraming, isWebPrototype, webFramePage, type WebFraming } from "./inbox-web-prototypes";
+import { syncSection } from "./inbox-perf";
 
 /** The live bridge's sources. The CLI passes them as it does for annotate, so the server never imports ui. */
 export interface InboxLiveBridgeSources {
@@ -282,7 +283,7 @@ export function createInboxLiveSites(options: InboxLiveSitesOptions): InboxLiveS
       }
     }
   };
-  const timer = setInterval(sweep, Math.max(25, Math.min(idleMs, 60_000)));
+  const timer = setInterval(() => syncSection("timer:live-sweep", sweep), Math.max(25, Math.min(idleMs, 60_000)));
   (timer as { unref?: () => void }).unref?.();
 
   const proxyFor = (url: URL): ProxyEntry => {

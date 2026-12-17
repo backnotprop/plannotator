@@ -11,7 +11,10 @@
  *   with `in_ms`) and the request route it ran for (`route`), so a stall says what held the loop: each request's
  *   synchronous part, every `perfPhase`, and the heavy sections wrapped in `syncSection` (timer bodies, the
  *   tailscale CLI, the debug log's writes) count. When nothing measured ran long, `last` names the section entered
- *   last. Off (no loop watch), `syncSection` is one number compare.
+ *   last.
+ * - Always, debug log on or off: each `syncSection` run is counted by name, per minute, and the health answer's
+ *   `timers` says, for the last `INBOX_TIMER_STATS_MINUTES` minutes, how often each ran and how long it took
+ *   (`inboxTimerStats`): what keeps an idle Inbox busy, read from the running server. Names only, never data.
  */
 import { AsyncLocalStorage } from "node:async_hooks";
 
@@ -52,17 +55,72 @@ const noteSection = (name: string, ms: number, route: string | null): void => {
   if (!slowest || ms > slowest.ms) slowest = { name, ms, route };
 };
 
+// ── How often each section ran, and for how long (the health answer's `timers`) ──
+
+/** How many minutes back the health answer's `timers` reach. */
+export const INBOX_TIMER_STATS_MINUTES = 5;
+
+interface SectionMinute {
+  minute: number;
+  runs: number;
+  ms: number;
+  max: number;
+}
+
+/** Per section name: one slot per minute, `INBOX_TIMER_STATS_MINUTES` of them, reused as the minutes go by. */
+const sectionMinutes = new Map<string, SectionMinute[]>();
+
+const countSection = (name: string, ms: number, at: number): void => {
+  const minute = Math.floor(at / 60_000);
+  let slots = sectionMinutes.get(name);
+  if (!slots) sectionMinutes.set(name, (slots = []));
+  const slot = minute % INBOX_TIMER_STATS_MINUTES;
+  let one = slots[slot];
+  if (!one || one.minute !== minute) slots[slot] = one = { minute, runs: 0, ms: 0, max: 0 };
+  one.runs += 1;
+  one.ms += ms;
+  if (ms > one.max) one.max = ms;
+};
+
+/** One section over the last minutes: how many runs, their total and their longest, in ms. */
+export interface InboxTimerStat {
+  name: string;
+  runs: number;
+  ms: number;
+  max_ms: number;
+}
+
+/** Every section that ran in the last `INBOX_TIMER_STATS_MINUTES` minutes (this one included), the costliest first. */
+export function inboxTimerStats(at: number = Date.now()): InboxTimerStat[] {
+  const from = Math.floor(at / 60_000) - INBOX_TIMER_STATS_MINUTES;
+  const out: InboxTimerStat[] = [];
+  for (const [name, slots] of sectionMinutes) {
+    let runs = 0;
+    let ms = 0;
+    let max = 0;
+    for (const one of slots) {
+      if (!one || one.minute <= from) continue;
+      runs += one.runs;
+      ms += one.ms;
+      max = Math.max(max, one.max);
+    }
+    if (runs > 0) out.push({ name, runs, ms: Math.round(ms), max_ms: Math.round(max) });
+  }
+  return out.sort((a, b) => b.ms - a.ms || a.name.localeCompare(b.name));
+}
+
 /**
- * Run `fn`, synchronous work only, as a named section the loop watch can name when the loop stalls. Only with a
- * loop watch running (debug log on); otherwise it just runs `fn`.
+ * Run `fn`, synchronous work only, as a named section: counted for the health answer's `timers`, and, with a loop
+ * watch running (debug log on), one the loop watch can name when the loop stalls.
  */
 export function syncSection<T>(name: string, fn: () => T): T {
-  if (loopWatches === 0) return fn();
   const started = performance.now();
   try {
     return fn();
   } finally {
-    noteSection(name, performance.now() - started, phases.getStore()?.route ?? null);
+    const ms = performance.now() - started;
+    countSection(name, ms, Date.now());
+    if (loopWatches > 0) noteSection(name, ms, phases.getStore()?.route ?? null);
   }
 }
 
