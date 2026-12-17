@@ -20,6 +20,7 @@ import { useDecisionQueue } from './useDecisionQueue';
 import { decisionName, readAgentDecisions } from '../agentDecisions';
 import { agentNamesNow } from '../agents/agentNames';
 import type { InboxDecided } from '../../shared/inbox/decided';
+import { ContextMarkdown } from '../components/ContextMarkdown';
 import { ReviewItem, type ReviewDraft } from '../coordinator/ReviewItem';
 import { present, feedbackSender } from '../coordinator/reviewActions';
 import '../coordinator/reviewWindow.css';
@@ -27,6 +28,8 @@ import '../coordinator/reviewItem.css';
 import './decidePage.css';
 
 const noLooks: InboxLookItem[] = [];
+/** Look b draws this page in two places of the window; the pile stays as it was. */
+let keptPile: 'waits' | 'going' = 'waits';
 const projectName = (d: InboxDecision) => d.thread.project.name;
 const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
 
@@ -45,7 +48,8 @@ export function DecidePage({ look, item: wanted, phone, rows, subscribeQuestions
   const [current, setCurrent] = useState<InboxDecision | null>(null);
   const [start, setStart] = useState<{ id: string | null; nonce: number }>({ id: null, nonce: 0 });
   // Two piles: what waits for the person, and what agents are already going ahead with.
-  const [pile, setPile] = useState<'waits' | 'going'>(wanted === 'going' || wanted === 'finished' ? 'going' : 'waits');
+  const [pile, setPile] = useState<'waits' | 'going'>(wanted === 'going' || wanted === 'finished' ? 'going' : keptPile);
+  keptPile = pile;
   const [gone, setGone] = useState<string[]>([]);
   const [picked, setPicked] = useState<string | null>(null);
   const decidedRead = useQuery({ queryKey: ['decide-decided'], queryFn: ({ signal }) => readAgentDecisions(signal) });
@@ -208,6 +212,10 @@ function SendToButton({ phone, rows, from }: { phone: boolean; rows: ReadonlyMap
 /** Something an agent decided without asking: keep going, or say what to change. Nothing waits on it. */
 function WentAhead({ row, fine, openThread }: { row: InboxDecided; fine: () => void; openThread: (threadId: string, messageId?: string) => void }) {
   const [words, setWords] = useState('');
+  // What the agent said around its decision, so the card stands alone.
+  const thread = useQuery({ queryKey: ['decide-went', row.thread.id], queryFn: async () => (await inboxApi.thread(row.thread.id)).thread });
+  const around = thread.data?.messages.find(m => m.id === row.message_id)?.body.split('\n').filter(l => !l.startsWith('Decided:')).join('\n').trim();
+  const name = thread.data?.thread_name || row.thread.subject || 'Thread';
   return <div className="ib-decide-went">
     <article>
       <p className="ib-decide-source">
@@ -215,12 +223,13 @@ function WentAhead({ row, fine, openThread }: { row: InboxDecided; fine: () => v
         <b>{decisionName(row, agentNamesNow())}</b>
         <span>{row.project.name}</span>
         <span>{relativeTime(row.at, Date.now())}</span>
-        <button type="button" className="ib-decide-thread" onClick={() => openThread(row.thread.id, row.message_id)}><span dir="auto">{row.thread.subject || 'Thread'}</span><Icon name="external" size={13} /></button>
+        <button type="button" className="ib-decide-thread" onClick={() => openThread(row.thread.id, row.message_id)}><span dir="auto">{name}</span><Icon name="external" size={13} /></button>
       </p>
+      {around && <ContextMarkdown className="ib-body ib-decide-around" markdown={around} />}
       <small>Going ahead unless you change it</small>
-      <h2 dir="auto">{row.text}</h2>
+      <h2 dir="auto">{row.text.charAt(0).toUpperCase() + row.text.slice(1)}</h2>
     </article>
-    <div className="ib-look-foot">
+    <div className="ib-look-foot" data-decision-nav="">
       <div className="ib-look-field"><textarea rows={1} dir="auto" aria-label="What to change" placeholder="Change it…" value={words} onChange={e => setWords(e.target.value)} /></div>
       <button type="button" className="ib-look-go" data-decision-send="" onClick={fine}>{words.trim() ? 'Send change' : 'Keep going'}</button>
     </div>

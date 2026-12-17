@@ -179,8 +179,17 @@ async function main() {
       await go(desk, `decide=${look}`);
       await shot(`cr-${look}-${name}`, desk, async () => { await card(desk).waitFor(); await until(words); await card(desk).filter({ hasText: words }).waitFor({ timeout: 5000 }); });
     }
-    await go(desk, `decide=${look}&item=going`);
-    await shot(`cr-${look}-going`, desk, () => desk.locator('.ib-decide-went').waitFor());
+    await go(desk, `decide=${look}`);
+    await shot(`cr-${look}-going`, desk, async () => {
+      await card(desk).waitFor();
+      await desk.locator('.ib-decide .ib-flip button').last().click();
+      const went = desk.locator('.ib-decide-went');
+      await went.waitFor({ timeout: 8000 });
+      for (let i = 0; i < 4 && !(await went.filter({ hasText: /search logs/i }).count()); i++) {
+        await went.locator('[data-decision-send]').click();
+        await desk.waitForTimeout(700);
+      }
+    });
     await go(desk, `decide=${look}`);
     for (let i = 1; i <= 5; i++) {
       await shot(`cr-${look}-seq-${i}`, desk, () => card(desk).waitFor());
