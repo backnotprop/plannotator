@@ -60,27 +60,46 @@ export function removedRules(changes: readonly RuleChange[], rules: RuleSlots): 
   });
 }
 
-export function createRuleChanges(file: { load: () => { changes?: RuleChange[] }; save: (value: { changes: RuleChange[] }) => void }) {
-  const held = () => file.load().changes ?? [];
-  return {
-    removed: (rules: RuleSlots) => removedRules(held(), rules),
-    /** A change of the rules here: an agent's is kept; any other forgets each rule it took a wording of out. */
-    changed(before: RuleSlots, after: RuleSlots, saver: RuleSaver | null): void {
-      const [had, has] = [allUnits(before), allUnits(after)];
-      const gone = [...had].filter((unit) => !has.has(unit));
-      const came = [...has].filter((unit) => !had.has(unit));
-      const changes = held();
-      if (gone.length === 0) return;
-      if (saver) {
-        const instead = gone.length === 1 && came.length === 1 ? came[0]! : null;
-        const at = new Date().toISOString();
-        const made = gone.map((text) => ({ id: randomUUID(), before: text, after: instead, slots: SLOTS.filter((slot) => unitsOf(before, slot).includes(text)), session: saver.session, host: saver.host, at }));
-        return file.save({ changes: [...changes, ...made] });
-      }
-      const top = ruleOf(changes);
-      const forgotten = new Set(gone.map(top));
-      const kept = changes.filter(({ before }) => !forgotten.has(top(before)));
-      if (kept.length !== changes.length) file.save({ changes: kept });
-    },
+const isChange = (one: unknown): one is RuleChange => {
+  const c = one as Partial<RuleChange> | null;
+  return !!c && typeof c === "object" && typeof c.id === "string" && typeof c.before === "string" && (c.after === null || typeof c.after === "string")
+    && Array.isArray(c.slots) && c.slots.every((slot) => SLOTS.includes(slot)) && typeof c.session === "string" && (c.host === null || typeof c.host === "string") && typeof c.at === "string";
+};
+
+/** Never in the way of a rule: an unreadable file counts as empty, a bad entry is skipped, a failure is a log line. */
+export function createRuleChanges(file: { load: () => unknown; save: (value: { changes: RuleChange[] }) => void }) {
+  const held = (): RuleChange[] => {
+    const changes = (file.load() as { changes?: unknown } | null)?.changes;
+    return Array.isArray(changes) ? changes.filter(isChange) : [];
   };
+  const safely = <T>(run: () => T, fallback: T): T => {
+    try {
+      return run();
+    } catch (error) {
+      console.error(`Inbox: the rules agents changed (inbox/rule-changes.json): ${error instanceof Error ? error.message : String(error)}`);
+      return fallback;
+    }
+  };
+  return {
+    removed: (rules: RuleSlots) => safely(() => removedRules(held(), rules), []),
+    /** A change of the rules here: an agent's is kept; any other forgets each rule it took a wording of out. */
+    changed: (before: RuleSlots, after: RuleSlots, saver: RuleSaver | null): void => safely(() => changedNow(before, after, saver), undefined),
+  };
+  function changedNow(before: RuleSlots, after: RuleSlots, saver: RuleSaver | null): void {
+    const [had, has] = [allUnits(before), allUnits(after)];
+    const gone = [...had].filter((unit) => !has.has(unit));
+    const came = [...has].filter((unit) => !had.has(unit));
+    if (gone.length === 0) return;
+    const changes = held();
+    if (saver) {
+      const instead = gone.length === 1 && came.length === 1 ? came[0]! : null;
+      const at = new Date().toISOString();
+      const made = gone.map((text) => ({ id: randomUUID(), before: text, after: instead, slots: SLOTS.filter((slot) => unitsOf(before, slot).includes(text)), session: saver.session, host: saver.host, at }));
+      return file.save({ changes: [...changes, ...made] });
+    }
+    const top = ruleOf(changes);
+    const forgotten = new Set(gone.map(top));
+    const kept = changes.filter(({ before }) => !forgotten.has(top(before)));
+    if (kept.length !== changes.length) file.save({ changes: kept });
+  }
 }

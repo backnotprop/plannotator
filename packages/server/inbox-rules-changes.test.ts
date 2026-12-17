@@ -5,15 +5,18 @@
 import { describe, expect, test } from "bun:test";
 import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { createRulesShared, rulesOfConfig, type SharedRules } from "./inbox-rules-shared";
-import { createRuleChanges, type RuleChange } from "./inbox-rules-changes";
+import { createRuleChanges } from "./inbox-rules-changes";
 
 let clock = 1_000_000;
 const agent = { session: "sess-1", host: "claude-code" };
 
-function machine(rules: string | null = null) {
+function machine(rules: string | null = null, held: unknown = {}, broken = false) {
   const config: Record<string, any> = { prompts: { inbox: { rules, runtimes: {} } } };
-  let file: { changes?: RuleChange[] } = {};
-  const history = createRuleChanges({ load: () => file, save: (value) => void (file = value) });
+  let file = held;
+  const fail = () => {
+    throw new Error("disk full");
+  };
+  const history = createRuleChanges(broken ? { load: fail, save: fail } : { load: () => file, save: (value) => void (file = value) });
   const shared = createRulesShared({
     now: () => (clock += 1000),
     loadConfig: () => config,
@@ -26,7 +29,7 @@ function machine(rules: string | null = null) {
   });
   const list = (reader: string): SharedRules => JSON.parse(JSON.stringify(shared.state(reader)!));
   const offered = () => history.removed(rulesOfConfig(config)).map(({ before, now }) => ({ before, now }));
-  return { shared, list, offered, save: (rules: string | null, by: typeof agent | null) => shared.save({ inbox: { rules } }, by) };
+  return { shared, list, offered, rules: () => rulesOfConfig(config).shared, save: (rules: string | null, by: typeof agent | null) => shared.save({ inbox: { rules } }, by) };
 }
 
 function settle(a: ReturnType<typeof machine>, b: ReturnType<typeof machine>) {
@@ -61,5 +64,20 @@ describe("rules agents changed", () => {
     b.save("Be brief.", null);
     settle(a, b);
     expect(a.offered()).toEqual([]);
+  });
+
+  test("a history file of any shape, or one that cannot be read or written, never stops a rule being saved and synced", () => {
+    const good = { id: "x1", before: "Old words.", after: null, slots: ["shared"], session: "s", host: null, at: "2026-12-01T00:00:00.000Z" };
+    const shapes: [unknown, boolean][] = [[{ changes: {} }, false], [5, false], ["x", false], [[null], false], [{ changes: [null, 5, { id: 1 }, { ...good, slots: "shared" }, { ...good, after: 3 }, good] }, false], [{}, true]];
+    for (const [held, broken] of shapes) {
+      const a = machine("Be brief.\nRun the tests first.", held, broken);
+      const b = machine();
+      settle(a, b);
+      a.save("Be brief.\nRun the whole test file first.", agent);
+      a.save("Be brief.\nRun the whole test file first.\nUse made-up names.", null);
+      settle(a, b);
+      expect(b.rules()).toBe("Be brief.\nRun the whole test file first.\nUse made-up names.");
+      if (!broken) expect(a.offered()).toEqual([{ before: "Run the tests first.", now: "Run the whole test file first." }, ...(JSON.stringify(held).includes("Old words") ? [{ before: "Old words.", now: null }] : [])]);
+    }
   });
 });
