@@ -110,6 +110,9 @@ async function open(browser: Browser, phone = false, record = false): Promise<Pa
 const paneOf = (page: Page) => page.locator('section.ib-pane[data-co-chat]').first();
 const lineOf = (pane: Locator) => pane.locator('.ib-pfoot [data-work-strip]');
 const fieldOf = (pane: Locator) => pane.locator('.ib-pfoot .ib-rbox textarea').first();
+/** One line never scrolls: the box's scroll area is as tall as its words. */
+const expectNoScrollbar = async (pane: Locator) =>
+  expect(await pane.locator('.ib-pfoot .ib-rscroll').evaluate((el) => el.scrollHeight - el.clientHeight), 'px the one-line box scrolls').toBe(0);
 
 /** The person starts a coordinator in that computer's own window; it writes a few things and keeps a checklist. */
 async function startCoordinator(browser: Browser, m: Machine): Promise<void> {
@@ -284,6 +287,7 @@ test('the line comes and goes over the box and nothing else moves; a press says 
   test.setTimeout(120_000);
   const { page, pane } = await chatIn(browser, studio, studio, false, true);
   await shoot(page, '1-empty');
+  await expectNoScrollbar(pane);
   studio.fake.configure({ steps: TURN, hold: true, open: [], answer: 'Your place is kept now.' });
   await watchFrames(page);
   await fieldOf(pane).pressSequentially('Make the chat flip one thing at a time.', { delay: 40 });
@@ -296,6 +300,7 @@ test('the line comes and goes over the box and nothing else moves; a press says 
   expect(places(frames, 'foot')).toHaveLength(1);
   expect(places(frames, 'box')).toHaveLength(1);
   await shoot(page, '2-working');
+  await expectNoScrollbar(pane);
 
   const panel = await expectPress(page, pane);
   await shoot(page, '3-pressed');
