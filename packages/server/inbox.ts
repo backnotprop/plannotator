@@ -214,6 +214,7 @@ import {
   INBOX_MESSAGES_WANTED_FIELD,
   INBOX_BRIDGE_SUBAGENTS_EVENT,
   INBOX_SUBAGENTS_DO_FIELD,
+  INBOX_SUBAGENTS_SEEN_FIELD,
   INBOX_SUBAGENTS_WANTED_FIELD,
   INBOX_STEPS_WANTED_FIELD,
   INBOX_BRIDGE_EVENT_PATH,
@@ -6123,8 +6124,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const stepsDue = stepsClaude && !stepsLaunched && outsideSteps.due(session, body.started_at ?? null);
       const stepsWanted = () => (stepsLaunched || (stepsClaude && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
       if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
-      const subagentsAsked = bridgeHost(body) === "claude-code" && subagentsOn() ? { [INBOX_SUBAGENTS_WANTED_FIELD]: subagentsWanted } : {};
-      const firstAsked = INBOX_SUBAGENTS_WANTED_FIELD in subagentsAsked && subagentsToldTo.get(session) !== (body.started_at ?? null);
+      // Their list from every Claude Code session; `subagents_wanted` (the switch) also tells each subagent of the Inbox.
+      const subagentsAsked = bridgeHost(body) === "claude-code" ? { [INBOX_SUBAGENTS_SEEN_FIELD]: subagentsWanted, ...(subagentsOn() ? { [INBOX_SUBAGENTS_WANTED_FIELD]: subagentsWanted } : {}) } : {};
+      const firstAsked = INBOX_SUBAGENTS_SEEN_FIELD in subagentsAsked && subagentsToldTo.get(session) !== (body.started_at ?? null);
       if (firstAsked) {
         subagentsToldTo.set(session, body.started_at ?? null);
         subagents.back(session);
@@ -6895,16 +6897,39 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     },
   });
   const stepsRoute = createInboxStepsRoute({ store, serverSession, live, stepsOn, json });
-  const subagents = createInboxSubagents({ on: subagentsOn, threadOf: (session) => store.lastThreadOf(session), isLive: (session) => live.isSessionLive(session), work: (threadId) => readSubagentWork(store, threadId), file: join(dataDir, "inbox", "subagents.json") });
-  // The ones that ended, for the coordinators, here and on linked computers (inbox-subagent-ends.ts).
+  const subagents = createInboxSubagents({
+    on: subagentsOn,
+    threadOf: (session) => store.lastThreadOf(session),
+    // Which thread each is on, by evidence (inbox-subagent-place.ts): the session's turn and the message that began it, its open threads.
+    turn: (session) => {
+      const state = live.runStateOf(session);
+      if (!state || state.busy === null) return undefined;
+      if (!state.busy || state.busySince === null) return null;
+      return { since: state.busySince, thread: state.turnItem ? (store.message(state.turnItem)?.thread_id ?? null) : null };
+    },
+    open: (session) => sharedSessions.open([session, ...live.continuesOf(session)]),
+    threadOfId: (id) => store.message(id)?.thread_id ?? null,
+    isLive: (session) => live.isSessionLive(session),
+    work: (threadId) => readSubagentWork(store, threadId),
+    file: join(dataDir, "inbox", "subagents.json"),
+  });
+  // The ones that ended, for the coordinators (the switch), here and on linked computers (inbox-subagent-ends.ts).
   const subagentEnds = createSubagentEnds();
   subagents.onEnd((end) => {
+    if (!subagentsOn()) return;
     subagentEnds.put(end);
     if (coordinatorHolding(coordinators.list(), end.thread) || coordinators.list().some((c) => !c.ended_at && coordinatorItems.prefs(c.id).followed.some((f) => f.thread === end.thread))) coordinatorWatch?.changed();
   });
   const unsubscribeSubagents = store.subscribe((line) => {
     const threadId = line.kind === "message" || line.kind === "steps" ? line.record.thread_id : line.kind === "question" ? store.message(line.record.message_id)?.thread_id : null;
     if (threadId) subagents.moved(threadId);
+    // An agent's own message or checklist: evidence of where its session's subagents are.
+    const by = line.kind === "message" ? line.record.author : line.kind === "steps" ? line.record.agent : null;
+    if (threadId && by?.kind === "agent" && by.session) {
+      // A subagent's own checklist is signed with its address, `<session>.<id>`.
+      const address = by.subagent ? `.${by.subagent.id}` : "";
+      subagents.wrote(address && by.session.endsWith(address) ? by.session.slice(0, -address.length) : by.session, threadId, by.subagent?.id ?? null);
+    }
   });
 
   // Launch: compose starts Claude Code, Pi or Codex in a project, behind `inboxLaunch.enabled`, on unless false (packages/server/inbox-launch.ts).
@@ -12395,9 +12420,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Thread steps (approval "inbox-thread-steps"): a thread's lists with each session's presence (packages/server/inbox-steps.ts).
       const steps = stepsRoute.route(req, path);
       if (steps) return steps;
-      // A thread's Claude Code subagents (inbox-subagents.ts): hidden behind experimental.subagents.
+      // A thread's Claude Code subagents (inbox-subagents.ts). Writing to one and Stop stay behind experimental.subagents.
       const subagentsOf = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/subagents$/.exec(path);
-      if (subagentsOf && req.method === "GET" && subagentsOn()) {
+      if (subagentsOf && req.method === "GET") {
         if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
           return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
         }
