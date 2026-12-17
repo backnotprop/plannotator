@@ -137,3 +137,18 @@ test.skipIf(!hasDom)('an error line under the box: the feed still ends inside th
   expect(view()).toBeLessThanOrEqual(boxBottom);
   expect(lastBottom(body)).toBeLessThanOrEqual(footTop());
 });
+
+test.skipIf(!hasDom)('a reader who went to the end stays there when a part of the feed settles taller; a chat left at its top is not moved', () => {
+  const body = open();
+  content += 54;
+  fire();
+  expect(body.scrollTop).toBe(0);
+  act(() => {
+    body.scrollTop = 1e6;
+    body.dispatchEvent(new Event('scroll'));
+  });
+  // The first message's card when its agents come in: 54 px more under the reader.
+  content += 54;
+  fire();
+  expect(body.scrollTop).toBe(full() - view());
+});

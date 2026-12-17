@@ -6,6 +6,7 @@
  * Every other thread keeps its bar: with `on` false nothing is measured or set.
  */
 import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { keepEnd } from './keepEnd';
 
 /** Within this of the bottom, the reader is at the end (seenOnSight.ts `AT_END_PX`, which imports this file). */
 const AT_END = 24;
@@ -68,7 +69,9 @@ export function useFloatingFoot(on: boolean, onRoom?: () => void): RefObject<HTM
       set();
     });
     parts.observe(foot, { childList: true });
+    const unkeep = body ? keepEnd(body) : null;
     return () => {
+      unkeep?.();
       watch.disconnect();
       parts.disconnect();
       pane.style.removeProperty('--co-foot');

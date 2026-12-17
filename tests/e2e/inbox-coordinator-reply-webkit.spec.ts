@@ -338,18 +338,6 @@ const clearance = (p: Locator) =>
     return { over: last.getBoundingClientRect().bottom - edge, left: body.scrollHeight - body.clientHeight - body.scrollTop, top: body.scrollTop };
   });
 const toEnd = (p: Locator) => p.locator(':scope > .ib-pbody').evaluate((body) => void (body.scrollTop = body.scrollHeight));
-/** The chat has finished drawing: its feed's height held for half a second. Scrolled sooner, WebKit under load drew 54 px
- * more a frame later and the view stood 98 px short of the end before anything was typed. */
-const drawn = (p: Locator) =>
-  p.locator(':scope > .ib-pbody').evaluate((body) => new Promise<void>((done) => {
-    let [height, since] = [body.scrollHeight, performance.now()];
-    const look = (now: number) => {
-      if (body.scrollHeight !== height) [height, since] = [body.scrollHeight, now];
-      if (now - since >= 500) return done();
-      requestAnimationFrame(look);
-    };
-    requestAnimationFrame(look);
-  }));
 const DRAFT = Array.from({ length: 7 }, (_, i) => `Line ${i + 1} of a longer reply.`).join('\n');
 
 for (const phone of [true, false]) {
@@ -361,7 +349,6 @@ for (const phone of [true, false]) {
       const { chat } = await openCoordinator(page, `ses-clear-${name}`, LONG);
       const p = pane(page, chat);
       const press = (target: Locator) => (phone ? target.tap() : target.click());
-      await drawn(p);
       await toEnd(p);
       expect((await clearance(p)).over).toBeLessThanOrEqual(0);
       const field = p.locator('.ib-rbox').getByRole('textbox');
