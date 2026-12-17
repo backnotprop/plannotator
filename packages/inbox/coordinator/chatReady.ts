@@ -15,7 +15,7 @@ import { heldThreadFiles, readThreadFiles } from '../data/queries/files';
 import { CoordinatorFirstPart, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
 
 /** The longest a chat waits for these before it draws without them. */
-export const HOLD_MS = 1_500;
+export const HOLD_MS = 4_000;
 const PARTS = [CoordinatorFirstPart, CoordinatorNoticePart, CoordinatorHeadPart, CoordinatorSidePart];
 const partsIn = () => PARTS.every((part) => part.isLoaded());
 /** Asked for once per machine at a time: every pane of the same chat waits on the same read. */
