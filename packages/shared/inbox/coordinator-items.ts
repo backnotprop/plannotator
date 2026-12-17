@@ -21,7 +21,7 @@ export type CoordinatorItemState = (typeof COORDINATOR_ITEM_STATES)[number];
 
 /** Handled items are dropped from the file after this long. The others never are. */
 export const COORDINATOR_ITEM_KEEP_MS = 14 * 86_400_000;
-export const COORDINATOR_ITEM_CAPS = { name: 120, project: 80, agent: 80, detail: 240, said: 160, key: 200 } as const;
+export const COORDINATOR_ITEM_CAPS = { name: 120, project: 80, agent: 80, detail: 240, said: 160, answer: 400, key: 200 } as const;
 
 /** The longest words written straight to the coordinator that an item keeps whole. */
 export const COORDINATOR_ITEM_WORDS_MAX = 20_000;
@@ -46,6 +46,13 @@ export interface CoordinatorItem {
   message?: string;
   /** `message`: all of what was written to the coordinator; `subagent`: what it handed back; `coordinator`: all another coordinator wrote. Line breaks kept. It is nowhere else. */
   words?: string;
+  /**
+   * `answered`: what was decided, each third-party part already quoted: the picks, words and note, "skipped", an answer
+   * in the person's reply, a take-back, and the coordinator's own why. Absent on items kept before it was.
+   */
+  answer?: string;
+  /** `answered`: the coordinator answered it for the person (`coordinator answer`), not the person. */
+  by?: "you";
   /** `coordinator` only. Its `thread` is the letter's own id, its `key` the coordinator that wrote it. */
   letter?: CoordinatorLetter;
   state: CoordinatorItemState;
@@ -129,6 +136,8 @@ export function addItemLines(box: CoordinatorItems, inputs: readonly Coordinator
         detail: clean(input.detail, COORDINATOR_ITEM_CAPS.detail),
         ...(input.said ? { said: clean(input.said, COORDINATOR_ITEM_CAPS.said) } : {}),
         ...(input.message ? { message: input.message } : {}),
+        ...(input.answer ? { answer: clean(input.answer, COORDINATOR_ITEM_CAPS.answer) } : {}),
+        ...(input.by === "you" ? { by: "you" as const } : {}),
         ...(input.words ? { words: input.words.replace(/\r\n?/g, "\n").replace(/[^\S\n]/g, " ").replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, (char) => (char === "\n" ? char : " ")).slice(0, COORDINATOR_ITEM_WORDS_MAX) } : {}),
         ...(input.letter ? { letter: input.letter } : {}),
         state: state(input),
@@ -154,7 +163,7 @@ const isItem = (v: unknown): v is CoordinatorItem => {
   return (
     !!i && typeof i === "object" && Number.isSafeInteger(i.n) && i.n > 0 && (COORDINATOR_ITEM_KINDS as readonly string[]).includes(i.kind) && Number.isFinite(i.at) &&
     [i.thread, i.key, i.name, i.detail].every((s) => typeof s === "string") && (i.project === null || typeof i.project === "string") && (i.agent === null || typeof i.agent === "string") &&
-    [i.said, i.message].every((s) => s === undefined || typeof s === "string") &&
+    [i.said, i.message, i.answer].every((s) => s === undefined || typeof s === "string") && (i.by === undefined || i.by === "you") &&
     (i.kind === "coordinator" ? (COORDINATOR_LETTERS as readonly unknown[]).includes(i.letter) : i.letter === undefined) &&
     (COORDINATOR_ITEM_STATES as readonly string[]).includes(i.state)
   );
@@ -211,7 +220,7 @@ export function findItems(box: CoordinatorItems, filter: CoordinatorItemFilter):
     if (filter.kind && item.kind !== filter.kind) continue;
     if (filter.thread && item.thread !== filter.thread) continue;
     if (project && item.project?.toLowerCase() !== project) continue;
-    if (words && !`${item.name}\n${item.detail}\n${item.said ?? ""}`.toLowerCase().includes(words)) continue;
+    if (words && !`${item.name}\n${item.detail}\n${item.said ?? ""}\n${item.answer ?? ""}`.toLowerCase().includes(words)) continue;
     found.push(item);
   }
   return found;

@@ -26,6 +26,13 @@ function command(raw: string): string {
   if (/^git log\b/.test(cmd)) return 'Reading commit history';
   if (/^gh pr checks\b/.test(cmd)) return 'Checking the PR';
   if (/^ls\b/.test(cmd)) return 'Listing files';
+  if (/^git (?:add|commit)\b/.test(cmd)) return 'Saving the changes';
+  if (/^git push\b/.test(cmd)) return 'Pushing the changes';
+  if (/^git (?:fetch|pull|merge|rebase|worktree|checkout|switch|clone)\b/.test(cmd)) return 'Getting the code ready';
+  if (/^gh pr\b/.test(cmd)) return 'Working on a pull request';
+  if (/^gh\b/.test(cmd)) return 'Looking on GitHub';
+  if (/^(?:curl|wget)\b/.test(cmd)) return 'Fetching from the web';
+  if (/^(?:python3?|node|bash|sh|zsh|ruby|perl|deno|bun)\b/.test(cmd)) return 'Running a script';
   return 'Running a command';
 }
 
@@ -34,6 +41,7 @@ const actions = new Map([
   ['Started a subagent', 'Starting an agent'], ['Updated its checklist', 'Updating the checklist'],
   ['Used send_message', 'Sending a message'], ['Used read_thread', 'Reading the thread'],
   ['Used steps', 'Updating the checklist'], ['Used read', 'Reading files'], ['Used edit', 'Editing files'],
+  ['Used SendMessage', 'Messaging an agent'], ['Used ToolSearch', 'Finding a tool'], ['Used Skill', 'Reading a guide'],
 ]);
 
 export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed'>>(step: T): string {
@@ -49,5 +57,8 @@ export function runAction<T extends Pick<InboxRunStep, 'label' | 'failed'>>(step
     const verb = match[1] === 'Read' ? 'Reading' : match[1] === 'Edited' ? 'Editing' : 'Writing';
     return `${verb} ${file(match[2]!) ?? 'files'}`;
   }
-  return actions.get(label) ?? 'Working';
+  return actions.get(label) ?? (label.startsWith('Used ') ? 'Using a tool' : 'Working');
 }
+
+/** In a coordinator's chat: the agent's own description of the step, else the kind of work it is. Never the command. */
+export const chatAction = (step: Pick<InboxRunStep, 'label' | 'failed' | 'description'>): string => step.description || runAction(step);

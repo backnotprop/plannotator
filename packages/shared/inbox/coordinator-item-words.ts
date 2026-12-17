@@ -79,7 +79,7 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
       : item.kind === "message"
         ? `wrote to you: ${quoted(item.detail, 160)}`
       : item.kind === "answered"
-        ? `the person answered ${quoted(item.detail, 100)}`
+        ? answeredWords(item)
         : item.detail;
   const others = more.questions ? ` ${more.questions === 1 ? "1 more question waits" : `${more.questions} more questions wait`} there.` : "";
   const state = item.state === "handled" ? " Handled." : "";
@@ -87,6 +87,13 @@ export function itemLine(item: CoordinatorItem, now: number, more: { place?: str
   const before = more.before ?? [];
   const said = item.said ? ` Says: ${quoted(item.said, 160)}${before.length ? ` Before that: ${quoted(before[0]!, 160)}` : ""}${before.length > 1 ? ` ${before.length - 1} earlier ${before.length === 2 ? "report" : "reports"}: inbox --thread ${itemName(item.n)}` : ""}` : "";
   return `${itemName(item.n)} ${item.kind}${more.also?.length ? ` (also ${more.also.map((kind) => COUNT_WORDS[kind][0]).join(", ")})` : ""}${more.fresh && more.fresh > 1 ? `, ${more.fresh} new` : ""}, ${ageWords(now - item.at)} ago: ${quoted(item.name, 80)}${where ? ` (${where})` : ""}${what && what !== '""' ? ` ${what}` : ""}.${waits}${others}${state}${said}`.replace(/([.?!]")\./g, "$1");
+}
+
+/** An `answered` item: who decided, the question, and what (its `answer`, already quoted part by part). */
+function answeredWords(item: CoordinatorItem): string {
+  const question = quoted(item.detail, 100);
+  if (item.answer === "taken back") return `the person took back their answer to ${question}. It waits on them again`;
+  return `${item.by === "you" ? "you answered for the person" : "the person answered"} ${question}${item.answer ? `: ${item.answer}` : ""}`;
 }
 
 /** How much of a message a list of a thread's events shows; the message opened by its own id is shown whole. */

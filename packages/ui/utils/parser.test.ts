@@ -1,6 +1,7 @@
 import { describe, test, expect } from "bun:test";
-import { parseMarkdownToBlocks, computeListIndices, extractFrontmatter, exportAnnotations, exportAnnotationEntry, elementContextExportBlock, resolveReferenceLinks, additionalTargetsExportBlock } from "./parser";
+import { parseMarkdownToBlocks, selectionSourceLines, computeListIndices, extractFrontmatter, exportAnnotations, exportAnnotationEntry, elementContextExportBlock, resolveReferenceLinks, additionalTargetsExportBlock } from "./parser";
 import { shouldStripFrontmatter } from "@plannotator/core/annotatable";
+import { parseTableContent } from "@plannotator/core/markdown-blocks";
 import { parseHtmlElementContext as coreParseHtmlElementContext } from "@plannotator/core/html-anchor";
 import { parseHtmlElementContext as uiParseHtmlElementContext } from "../components/html-viewer/useHtmlAnnotation";
 import type { Block } from "../types";
@@ -617,6 +618,57 @@ describe("parseMarkdownToBlocks — tables", () => {
     expect(blocks[0].type).toBe("paragraph");
   });
 
+  test("a table whose rows don't start with `|` is still a table", () => {
+    const md = "a | b\n--- | ---\n1 | 2\n3 | 4\n\nafter";
+    const blocks = parseMarkdownToBlocks(md);
+    expect(blocks.map((b) => b.type)).toEqual(["table", "paragraph"]);
+    expect(blocks[0].content).toBe("a | b\n--- | ---\n1 | 2\n3 | 4");
+    expect(parseTableContent(blocks[0].content)).toEqual({ headers: ["a", "b"], rows: [["1", "2"], ["3", "4"]] });
+  });
+
+  test("leading and trailing pipes can be mixed from row to row", () => {
+    const md = "| a | b |\n--- | ---\n1 | 2 |\n| 3 | 4";
+    const blocks = parseMarkdownToBlocks(md);
+    expect(blocks.map((b) => b.type)).toEqual(["table"]);
+    expect(parseTableContent(blocks[0].content).rows).toEqual([["1", "2"], ["3", "4"]]);
+  });
+
+  test("a table right under a paragraph line starts a new block", () => {
+    const blocks = parseMarkdownToBlocks("Results:\nname | count\n:--- | ---:\nx | 1");
+    expect(blocks.map((b) => [b.type, b.content])).toEqual([
+      ["paragraph", "Results:"],
+      ["table", "name | count\n:--- | ---:\nx | 1"],
+    ]);
+  });
+
+  test("a one-column table keeps its `---` delimiter row", () => {
+    const blocks = parseMarkdownToBlocks("| a |\n---\n| 1 |");
+    expect(blocks.map((b) => b.type)).toEqual(["table"]);
+    expect(parseTableContent(blocks[0].content)).toEqual({ headers: ["a"], rows: [["1"]] });
+  });
+
+  test("a line with pipes is not a table without a matching delimiter row", () => {
+    expect(parseMarkdownToBlocks("a | b\n--- | --- | ---\n1 | 2").map((b) => b.type)).toEqual(["paragraph"]);
+    expect(parseMarkdownToBlocks("a | b\nplain text").map((b) => b.type)).toEqual(["paragraph"]);
+    expect(parseMarkdownToBlocks("a \\| b\n--- | ---").map((b) => b.type)).toEqual(["paragraph"]);
+  });
+
+  test("a heading, quote or list item with a pipe ends a table without outer pipes", () => {
+    for (const next of ["- x | y", "1. x | y", "# h | i", "> q | r"]) {
+      const blocks = parseMarkdownToBlocks(`a | b\n--- | ---\n1 | 2\n${next}`);
+      expect(blocks[0]).toMatchObject({ type: "table", content: "a | b\n--- | ---\n1 | 2" });
+      expect(blocks).toHaveLength(2);
+    }
+  });
+
+  test("a table without a delimiter row still ends at the first line without a leading `|`", () => {
+    const blocks = parseMarkdownToBlocks("| a | b |\n| 1 | 2 |\nx | y");
+    expect(blocks.map((b) => [b.type, b.content])).toEqual([
+      ["table", "| a | b |\n| 1 | 2 |"],
+      ["paragraph", "x | y"],
+    ]);
+  });
+
   test("real-world plan: prose with union types is not a table", () => {
     const md = "`@pierre/diffs` supports `overflow: 'scroll' | 'wrap'` plus options, but Plannotator doesn't expose any of them.";
     const blocks = parseMarkdownToBlocks(md);
@@ -937,6 +989,87 @@ describe("parseMarkdownToBlocks — heading rule (CommonMark ATX)", () => {
     const [quote] = parseMarkdownToBlocks("> #123 fixed\n> # Title");
     const inner = parseMarkdownToBlocks(quote.content, { frontmatter: false });
     expect(inner.map((b) => [b.type, b.content])).toEqual([["paragraph", "#123 fixed"], ["heading", "Title"]]);
+  });
+});
+
+describe("parseMarkdownToBlocks — setext headings (CommonMark)", () => {
+  const types = (md: string) => parseMarkdownToBlocks(md).map((b) => [b.type, b.content, b.level ?? 0]);
+
+  test("a line of `=` under text makes it a level 1 heading", () => {
+    expect(types("Title\n=====\n\nbody")).toEqual([["heading", "Title", 1], ["paragraph", "body", 0]]);
+    expect(types("Title\n=")).toEqual([["heading", "Title", 1]]);
+  });
+
+  test("a line of `-` under text makes it a level 2 heading, not text and a rule", () => {
+    expect(types("intro\n\nSub\n---\nmore")).toEqual([
+      ["paragraph", "intro", 0],
+      ["heading", "Sub", 2],
+      ["paragraph", "more", 0],
+    ]);
+    expect(types("Sub\n-")).toEqual([["heading", "Sub", 2]]);
+  });
+
+  test("every line of the paragraph above becomes the heading", () => {
+    expect(types("Two\nlines\n===")).toEqual([["heading", "Two\nlines", 1]]);
+  });
+
+  test("up to three spaces before the underline and trailing spaces are allowed", () => {
+    expect(types("Title\n   ===  ")).toEqual([["heading", "Title", 1]]);
+    expect(types("Title\n    ===")).toEqual([["paragraph", "Title\n    ===", 0]]);
+  });
+
+  test("`---` with nothing above it, or after a blank line, is still a rule", () => {
+    expect(types("---")).toEqual([["hr", "", 0]]);
+    expect(types("text\n\n---")).toEqual([["paragraph", "text", 0], ["hr", "", 0]]);
+    expect(types("# Head\n---")).toEqual([["heading", "Head", 1], ["hr", "", 0]]);
+    expect(types("- item\n---")).toEqual([["list-item", "item", 0], ["hr", "", 0]]);
+  });
+
+  test("`- - -` and `***` under text are rules, not underlines", () => {
+    expect(types("text\n- - -")).toEqual([["paragraph", "text", 0], ["hr", "", 0]]);
+    expect(types("text\n***")).toEqual([["paragraph", "text", 0], ["hr", "", 0]]);
+  });
+
+  test("`=` with nothing above it is text", () => {
+    expect(types("===")).toEqual([["paragraph", "===", 0]]);
+    expect(types("text\n\n===")).toEqual([["paragraph", "text", 0], ["paragraph", "===", 0]]);
+  });
+
+  test("the heading starts on the line of its text", () => {
+    const blocks = parseMarkdownToBlocks("intro\n\nSub\n---\nmore");
+    expect(blocks.map((b) => b.startLine)).toEqual([1, 3, 5]);
+  });
+
+  test("`---` under a sentence, a longer paragraph or a `|` line is a paragraph and a divider; under a short title it is a heading", () => {
+    // Each case sits under `intro` and a blank line, so its text starts on line 3.
+    // [above the underline, underline, blocks after `intro`: type, content, level, source lines]
+    type Row = [string, string, Array<[string, string, number, number, number]>];
+    const sentence = (text: string): Row => [text, "---", [["paragraph", text, 0, 3, 3], ["hr", "", 0, 4, 4]]];
+    const cases: Row[] = [
+      sentence("We ship Phase 1 on Monday."),
+      sentence("Ship it now!"),
+      sentence("Ready to ship?"),
+      sentence("Next steps:"),
+      sentence("Phase 1 is done;"),
+      sentence("First, the rollout,"),
+      sentence('He said "ship it."'),
+      sentence("(See the notes.)"),
+      sentence("**Phase 1 is done.**"),
+      sentence("_Phase 1 is done._"),
+      sentence("a | b"),
+      ["We ship Phase 1\non Monday", "---", [["paragraph", "We ship Phase 1\non Monday", 0, 3, 4], ["hr", "", 0, 5, 5]]],
+      ["Rollout plan", "---", [["heading", "Rollout plan", 2, 3, 3]]],
+      ["We ship Phase 1 on Monday.", "===", [["heading", "We ship Phase 1 on Monday.", 1, 3, 3]]],
+      ["Two\nlines", "===", [["heading", "Two\nlines", 1, 3, 4]]],
+    ];
+    for (const [above, underline, expected] of cases) {
+      const blocks = parseMarkdownToBlocks(`intro\n\n${above}\n${underline}`).slice(1);
+      const got = blocks.map((b) => {
+        const lines = selectionSourceLines(blocks, [b.id]);
+        return [b.type, b.content, b.level ?? 0, lines?.lineStart, lines?.lineEnd];
+      });
+      expect({ above, underline, got }).toEqual({ above, underline, got: expected });
+    }
   });
 });
 

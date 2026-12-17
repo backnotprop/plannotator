@@ -50,3 +50,15 @@ test('hideExperimentalBadge leaves the badge off the Rendered tab', () => {
   expect(badge()).toBe(true);
   expect(badge(true)).toBe(false);
 });
+
+test('hideExit drops the Exit Diff button and makes the counts a label', () => {
+  const html = (hideExit?: boolean) =>
+    renderToStaticMarkup(
+      <PlanDiffViewer diffBlocks={blocks} diffStats={stats} diffMode="clean" onDiffModeChange={() => {}} onPlanDiffToggle={() => {}} hideExit={hideExit} />,
+    );
+  expect(html()).toContain('Exit Diff');
+  expect(html()).toContain('title="Exit plan diff view"');
+  expect(html(true)).not.toContain('Exit Diff');
+  expect(html(true)).not.toContain('Exit plan diff view');
+  expect(html(true)).toMatch(/<span class="px-1\.5[^"]*">.*?\+1/);
+});
