@@ -278,7 +278,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   await linked.goto(`${studio.url}#thread=${chat}`);
   const list = linked.locator('[data-coordinator-list]').first();
   await expect(list.locator(`[data-co-row="${workers[0]}"] .ib-co-askn`)).toHaveText('1', { timeout: 30_000 });
-  await list.locator('[data-co-ask="changelog"]').hover();
+  await list.locator('[data-co-ask="changelog"]').hover({ position: { x: 40, y: 16 } });
   for (const worker of workers.slice(0, 2)) {
     await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('opacity', '1');
     await expect(list.locator(`[data-co-row="${worker}"]`)).toHaveCSS('background-color', 'rgba(0, 0, 0, 0)');
@@ -296,7 +296,7 @@ test("2. Made a coordinator on Laptop: its workers leave Studio's list, and its 
   const row1 = list.locator('[data-co-ask="changelog"]');
   await expect(row1).toHaveAccessibleDescription(/^Wants: "finish the changelog first".*Left 60: check the entry for pull request 160\.$/s, { timeout: 20_000 });
   await linked.mouse.move(1, 1);
-  await row1.hover();
+  await row1.hover({ position: { x: 40, y: 16 } });
   const tip = linked.locator('[data-co-asktip]');
   await expect(tip).toContainText('Decided: one line per merged pull request');
   await settled(linked);
