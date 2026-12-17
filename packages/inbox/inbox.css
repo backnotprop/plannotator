@@ -3816,9 +3816,9 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 .ib-tface .ib-mk.ib-big > svg, .ib-tface .ib-mk.ib-big > img { width: var(--ib-mark-30-g); height: var(--ib-mark-30-g); }
 .ib-phead > .ib-tface + h2.ib-phsubj { padding-left: 6px; }
 .ib-phead h2.ib-phsubj[data-tface] { font-size: var(--ib-fs-17, 17px); }
-/* A message whose head draws no face (thread/soleFace.ts): an empty box, so the names and the words stay on the title's
-   line and a face drawn later beside a newcomer's message moves nothing. */
-.ib-fline .ib-mk[data-face-off] { visibility: hidden; }
+/* The person's own message beside a title face (parts/MessageHead.tsx `bare`): an empty box, so the names and the
+   words stay on one line with the agents'. */
+.ib-fline .ib-mk[data-mark-bare] { visibility: hidden; }
 .pn-inbox .ib-ptool { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 9px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: nowrap; }
 .pn-inbox .ib-ptool:hover { background: var(--muted); color: var(--foreground); }
 @media (prefers-reduced-motion: reduce) {
@@ -3853,9 +3853,6 @@ button.ib-vtime:hover { background: color-mix(in oklch, var(--primary) 22%, tran
 @container ib-thread (max-width: 560px) {
   .pn-inbox .ib-fline { grid-template-columns: 24px minmax(0, 1fr) auto; grid-template-areas: "mk nm tm" ". sn sn" ". ch ch"; height: auto; min-height: 44px; padding: 8px; row-gap: 2px; }
   .ib-fline > .ib-mk, .ib-fline > .ib-a11y-skip > .ib-mk { grid-area: mk; }
-  /* No face (thread/soleFace.ts): the name on the words' left edge. */
-  .pn-inbox .ib-fline:has(> .ib-mk[data-face-off], > .ib-a11y-skip > .ib-mk[data-face-off]) { grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "nm tm" "sn sn" "ch ch"; }
-  .ib-fline .ib-mk[data-face-off] { display: none; }
   .ib-fl-nm { grid-area: nm; }
   .ib-fl-tm { grid-area: tm; }
   .ib-fl-sn { grid-area: sn; }
