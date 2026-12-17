@@ -14,10 +14,13 @@ import { MARKER_ENGINES } from "../packages/server/marker-review";
 import { AGENT_CLIS, agentCliCalls, WINDOW_READS, writeAgentCliStubs } from "./e2e/agent-cli-stubs";
 import { OPENCODE_USAGE_ARGS } from "../packages/server/inbox-opencode-usage";
 import { CLAUDE_USAGE_ARGS } from "../packages/server/inbox-claude-usage";
+import { codexAskAiConfigArgs } from "../packages/ai/providers/ask-ai-env";
 import { stubbedAgentClis } from "./helpers/agent-cli-guard";
 import { GH_TRIPWIRE_BIN } from "./setup/gh-tripwire";
 
 const repoRoot = resolve(import.meta.dir, "..");
+/** A Codex config whose Inbox entry is a `url`. */
+const INBOX_ENTRY = '[mcp_servers.plannotator-inbox]\nurl = "http://127.0.0.1:1/mcp"\n';
 const stubbed = new Set<string>(AGENT_CLIS);
 const tempDirs: string[] = [];
 
@@ -97,7 +100,7 @@ describe("the agent CLI stubs cover", () => {
 describe("the e2e guard lets through", () => {
   // A changed read would no longer match, and every spec whose Inbox has the runner's PATH would fail the run.
   test("only the window's usage reads, exactly as the server makes them", () => {
-    expect([...WINDOW_READS].sort()).toEqual([["claude", ...CLAUDE_USAGE_ARGS].join(" "), ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" ")), "agy --version"].sort());
+    expect([...WINDOW_READS].sort()).toEqual([["claude", ...CLAUDE_USAGE_ARGS].join(" "), ...["opencode2", "opencode"].map((bin) => [bin, ...OPENCODE_USAGE_ARGS].join(" ")), "agy --version", ...[[], [INBOX_ENTRY]].map((texts) => ["codex", ...codexAskAiConfigArgs(texts), "app-server"].join(" "))].sort());
   });
 });
 

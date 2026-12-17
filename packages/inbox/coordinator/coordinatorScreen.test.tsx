@@ -593,7 +593,10 @@ for (const phone of [false, true]) {
       expect(asked).toEqual([{ path: '/work/site/design/landing.png', messageId: 'msg_chat' }]);
       expect(tab()?.getAttribute('aria-selected')).toBe('true');
       expect(host!.querySelector('.ib-co-dock')!.getAttribute('data-co-file')).toBe('chat');
-      expect(host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview')).not.toBeNull();
+      // The viewer is a part of its own: drawn once it has loaded.
+      const viewer = () => host!.querySelector('.ib-co-dock [role="tabpanel"]:not([hidden]) .ib-refview');
+      for (let i = 0; i < 100 && !viewer(); i++) await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+      expect(viewer()).not.toBeNull();
       // Leaving the chat and coming back with the same `at` still on the record: nothing opens twice.
       await rerender(<div className="pn-inbox" />);
       await rerender(<div className="pn-inbox"><Chat /></div>);
