@@ -4,26 +4,8 @@ on:
   push:
     tags:
       - 'v*'
-  # On a PR the dry run (test, build, binaries, smokes, packages, release
-  # security; nothing publishes) runs when the release tooling or packaging can
-  # have changed. Every other PR skips the workflow; the tag runs it all.
-  pull_request:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/release.yml'
-      - 'scripts/release-*'
-      - 'scripts/release-security/**'
-      - 'scripts/check-*'
-      - 'scripts/install.*'
-      - 'scripts/smoke-*'
-      - 'scripts/page-digests.ts'
-      - 'scripts/ci-install-bun.sh'
-      - 'build/**'
-      - '**/package.json'
-      - 'bun.lock'
-      - 'apps/pi-extension/vendor.sh'
-      - 'apps/paste-service/targets/**'
+  # No pull_request trigger: a PR starts no run. A dry run is by hand
+  # (`gh workflow run release.yml --ref <branch>`, dry-run on by default).
   workflow_dispatch:
     inputs:
       dry-run:
@@ -46,7 +28,7 @@ jobs:
   # or create a GitHub release even if the build itself succeeds.
   release-eligibility:
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     permissions:
       contents: read
     steps:
@@ -87,7 +69,7 @@ jobs:
   # lane's suite green passes the gate too (scripts/release-gate-rerun.ts).
   heavy-gate:
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # The wait (60 minutes) and its last check.
     timeout-minutes: 75
     permissions:
@@ -118,7 +100,7 @@ jobs:
         run: bun run scripts/ci-heavy.ts gate
 
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # actions: read lists the heavy runs on main for the reuse check below.
     permissions:
       contents: read
@@ -186,7 +168,7 @@ jobs:
 
   build:
     needs: test
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     outputs:
       viewer-js: ${{ steps.viewer-pin.outputs.js }}
       viewer-css: ${{ steps.viewer-pin.outputs.css }}
@@ -1156,7 +1138,7 @@ jobs:
       - release-security
       - viewer-pin-live
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     permissions:
       contents: read
       id-token: write
@@ -1253,7 +1235,7 @@ jobs:
       - build
       - npm-package
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     permissions: {}
     steps:
       - name: guides.show serves the pinned viewer
@@ -1310,7 +1292,7 @@ jobs:
       - attest
       - viewer-pin-live
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     permissions:
       contents: write
 
@@ -1376,7 +1358,7 @@ jobs:
   npm-package:
     needs:
       - build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     outputs:
       viewer-js: ${{ steps.viewer-pin.outputs.js }}
       viewer-css: ${{ steps.viewer-pin.outputs.css }}
@@ -1481,7 +1463,7 @@ jobs:
     needs:
       - build
       - npm-package
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     permissions:
       contents: read
     outputs:
@@ -1576,7 +1558,7 @@ jobs:
       - pi-extension-ai-runtime-windows
       - install-script-smoke
     if: startsWith(github.ref, 'refs/tags/v') && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && github.event.inputs['dry-run'] == 'false'))
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     environment: npm-publish
     permissions:
       contents: read

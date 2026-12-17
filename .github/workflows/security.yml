@@ -1,16 +1,9 @@
 name: Security Scanning
 
+# No pull_request or push trigger: a PR and a merge to main start no run.
+# It runs weekly, by hand, and in the heavy run (heavy.yml calls it).
 on:
-  pull_request:
-    branches:
-      - main
-    # The default three, plus ready_for_review: a draft PR is not scanned (the
-    # `changes` job reads it live and every scan skips); marking it ready scans
-    # its head, and every push after that is scanned. main is scanned on every push.
-    types: [opened, synchronize, reopened, ready_for_review]
-  push:
-    branches:
-      - main
+  workflow_call:
   schedule:
     - cron: "23 15 * * 6"
   workflow_dispatch:
@@ -26,7 +19,8 @@ permissions:
 
 concurrency:
   # A manual preview (as_if_changed) gets a group of its own, so it never cancels main's full scan.
-  group: security-scanning-${{ github.event.pull_request.number || (inputs.as_if_changed && format('preview-{0}', github.run_id)) || github.ref }}
+  # Called by a heavy run, `github` is the caller's: the group is that run's alone, so no other run cancels it.
+  group: security-scanning-${{ !contains(github.workflow_ref, '/.github/workflows/security.yml@') && format('run-{0}', github.run_id) || github.event.pull_request.number || (inputs.as_if_changed && format('preview-{0}', github.run_id)) || github.ref }}
   cancel-in-progress: true
 
 env:
