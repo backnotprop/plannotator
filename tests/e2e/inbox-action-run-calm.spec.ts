@@ -26,20 +26,20 @@ const today = process.env.CALM_RUN_LOOK === 'today';
 const CLOSED = 'http://127.0.0.1:9';
 
 const SCRIPTS: Record<string, string> = {
-  'sync-docs.sh': 'for i in 1 2 3 4 5 6 7 8 9 10; do echo "Syncing $1 page $i of 10"; sleep 0.25; done\necho "$1 docs are in sync."\n',
+  'sync-docs.sh': 'for i in 1 2 3 4 5 6 7 8 9 10; do echo "Syncing $1 page $i of 10"; /bin/sleep 0.25; done\necho "$1 docs are in sync."\n',
   'sign-in.sh': [
     'echo "Signing in to the docs host for $1"',
     'echo "Open this page in your browser to authorize:"',
     'echo "https://auth.example.com/device?client=$1&state=8f2c1d9e7a6b5c4d3e2f1a0b9c8d7e6f&scope=docs.write"',
     'echo',
     'echo "Then enter the code: WDJB-MJHT"',
-    'sleep 6',
+    '/bin/sleep 6',
     'echo "Signed in as charlie@example.com."',
     '',
   ].join('\n'),
   'publish.sh': [
     'echo "Building the $1 preview"',
-    'sleep 0.6',
+    '/bin/sleep 0.6',
     'echo "Built 42 pages."',
     'if [ -f .auto-yes ]; then a=y; else printf "Publish $1 to preview.example.com? [y/N] "; read a; fi',
     'if [ "$a" = y ]; then echo "Published to https://preview.example.com/$1"; else echo "Not published: you said no."; exit 1; fi',
@@ -156,6 +156,16 @@ test('three commands, one after the other: the item keeps its height while each 
   await expect(runIn(page, 0)).toBeVisible();
   await shot(page, today ? '0-today-ready' : '1-ready');
   await watchDone(page);
+  // A strip of frames, one a second, to look at beside the film.
+  let filming = !!shots;
+  const strip = (async () => {
+    if (!shots) return;
+    mkdirSync(join(shots, `frames-${today ? 'today' : 'new'}`), { recursive: true });
+    for (let n = 0; filming; n++) {
+      await page.screenshot({ path: join(shots, `frames-${today ? 'today' : 'new'}`, `${String(n).padStart(3, '0')}.jpg`), type: 'jpeg', quality: 60 }).catch(() => {});
+      await page.waitForTimeout(1000).catch(() => {});
+    }
+  })();
   const moves: { command: string; onPress: number; duringRun: number }[] = [];
 
   const run = async (i: number, during?: (page: Page) => Promise<void>) => {
@@ -217,6 +227,8 @@ test('three commands, one after the other: the item keeps its height while each 
     await shot(page, '7-output-open');
   }
 
+  filming = false;
+  await strip;
   if (shots) writeFileSync(join(shots, `movement-${today ? 'today' : 'new'}.json`), `${JSON.stringify(moves, null, 2)}\n`);
   // From the press to the end, nothing under the command moves.
   if (!today) for (const move of moves) expect(move.duringRun, move.command).toBe(0);
