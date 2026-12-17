@@ -14380,27 +14380,21 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .ib-vaddrctl { flex-wrap: wrap; }
 .ib-vaddr-err { flex-basis: 100%; contain: inline-size; font-size: var(--ib-fs-12, 12px); line-height: 1.4; color: var(--destructive); }
 
-/* Send later (compose/SendLater.tsx). At rest in A nothing here draws a box: Send is as it was. */
+/* Send later (compose/SendLater.tsx). At rest nothing here draws a box: Send is as it was. */
 .ib-later-send, .ib-later-hold, .ib-later-m { display: contents; }
 /* A press and hold on Send opens the times: it never selects the word or opens the phone's callout. */
 .ib-later-hold > * { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
-/* A time picked, or B's arrow: Send and what is joined to it read as one pill. */
-.pn-inbox .ib-later-send:is([data-later-armed], [data-later-style]) { display: inline-flex; align-items: center; flex: none; margin-right: 6px; }
-.pn-inbox .ib-later-send:is([data-later-armed], [data-later-style]) .ib-rsend { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 12px; }
-.pn-inbox .ib-later-at, .pn-inbox .ib-later-arrow { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 9px; border: 0; margin: 0 0 0 1px; background: var(--primary); color: var(--primary-foreground); font: inherit; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
+/* A time picked: Send and the time read as one pill; a press on the time takes it back. */
+.pn-inbox .ib-later-send[data-later-armed] { display: inline-flex; align-items: center; flex: none; margin-right: 6px; }
+.pn-inbox .ib-later-send[data-later-armed] .ib-rsend { margin-right: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; padding-right: 12px; }
+.pn-inbox .ib-later-at { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 10px 0 9px; border: 0; margin: 0 0 0 1px; border-radius: 0 999px 999px 0; background: var(--primary); color: var(--primary-foreground); font: inherit; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; cursor: pointer; }
 .pn-inbox .ib-later-at .ib-ic { opacity: 0.7; }
 .pn-inbox .ib-later-at:hover .ib-ic { opacity: 1; }
-.pn-inbox .ib-later-arrow { padding: 0 9px 0 7px; }
-.pn-inbox .ib-later-send > :last-child:is(.ib-later-at, .ib-later-arrow), .pn-inbox .ib-later-send > .ib-later-m:last-child > .ib-later-arrow { border-top-right-radius: 999px; border-bottom-right-radius: 999px; }
-.pn-inbox .ib-later-send:not(:has(> .ib-later-at)) > .ib-later-m > .ib-later-arrow { border-radius: 0 999px 999px 0; }
-.pn-inbox .ib-later-send:has(> .ib-later-at) > .ib-later-at { border-radius: 0; }
-.pn-inbox .ib-later-send:has(> .ib-later-at):not([data-later-style]) > .ib-later-at { border-radius: 0 999px 999px 0; }
-.pn-inbox .ib-later-send:has(> .ib-later-at) > .ib-later-m > .ib-later-arrow { border-radius: 0 999px 999px 0; }
-.pn-inbox :is(.ib-later-at, .ib-later-arrow):hover { filter: brightness(1.08); }
-.pn-inbox :is(.ib-later-at, .ib-later-arrow):focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-later-at:hover { filter: brightness(1.08); }
+.pn-inbox .ib-later-at:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-later-blocked { background: var(--muted); color: var(--foreground); font-weight: 400; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
-  .pn-inbox .ib-later-at, .pn-inbox .ib-later-arrow { height: 44px; }
+  .pn-inbox .ib-later-at { height: 44px; }
 }
 /* The waiting line at the end of its thread: one quiet line; its actions right after the words, on pointing. */
 .ib-later-lines { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 2px; }

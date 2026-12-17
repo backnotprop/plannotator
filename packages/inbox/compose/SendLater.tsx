@@ -2,9 +2,6 @@
  * Send later in the reply box (docs/agent-guides/inbox-later.md). Nothing new on the box at rest: the + menu's
  * "Send later" (ReplyPlusMenu.tsx) and a press-and-hold or right-click on Send open the times (snooze's own menu and
  * picker). Once a time is picked Send says it ("Send · tomorrow 9:00 AM"), and one press on the time takes it back.
- *
- * `LATER_SEND_STYLE` B adds a small arrow joined to Send that opens the same times (Gmail's and Slack's way); a
- * coordinator's chat never gets the arrow (its box keeps its look).
  */
 import { createContext, useContext, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Menu } from '@base-ui/react/menu';
@@ -12,9 +9,6 @@ import { inboxLaterChoices, inboxLaterWhen } from '@plannotator/core/inbox-later
 import { SnoozeTimes, type SnoozeView } from '@plannotator/ui/components/inbox-thread/SnoozeMenu';
 import { laterArm, laterDisarm, useLaterArmed } from '../data/later';
 import { Icon } from '../icons';
-
-/** A: the + menu and a hold on Send. B: the same, and an arrow joined to Send. (`ib-later-style` = B: pictures of B.) */
-export const LATER_SEND_STYLE: 'A' | 'B' = typeof localStorage !== 'undefined' && localStorage.getItem('ib-later-style') === 'B' ? 'B' : 'A';
 
 /** Which box this is: a thread's id, or `compose` (New message). Absent: no Send later. */
 export const LaterBox = createContext<string | null>(null);
@@ -28,7 +22,7 @@ export function LaterTimes({ view, onView, onBack, onPick, onClose }: { view: Sn
   return <SnoozeTimes view={view} onView={onView} onBack={onBack} onPick={onPick} onClose={onClose} title="Send later" choices={choices} goWord="Send then" />;
 }
 
-/** The times on their own, opened by a hold or right-click on Send (or B's arrow), anchored to Send. */
+/** The times on their own, opened by a hold or right-click on Send, anchored to Send. */
 function TimesMenu({ box, phone, open, setOpen, anchor, trigger }: { box: string; phone: boolean; open: boolean; setOpen: (open: boolean) => void; anchor: () => Element | null; trigger: ReactNode }) {
   const [view, setView] = useState<SnoozeView>('times');
   const [portal, setPortal] = useState<HTMLElement | null>(null);
@@ -64,7 +58,7 @@ export function LaterSendWrap({ send, phone, chat }: { send: ReactNode; phone: b
   return <LaterSend box={box} send={send} phone={phone} chat={chat} />;
 }
 
-export function LaterSend({ box, send, phone, chat, style = LATER_SEND_STYLE }: { box: string; send: ReactNode; phone: boolean; chat: boolean; style?: 'A' | 'B' }) {
+export function LaterSend({ box, send, phone }: { box: string; send: ReactNode; phone: boolean; chat: boolean }) {
   const armed = useLaterArmed(box);
   const [open, setOpen] = useState(false);
   const held = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
@@ -74,9 +68,8 @@ export function LaterSend({ box, send, phone, chat, style = LATER_SEND_STYLE }: 
     held.current.timer = null;
   };
   const anchor = () => hold.current?.querySelector('button') ?? hold.current;
-  const arrow = style === 'B' && !chat;
   return (
-    <span className="ib-later-send" data-later-armed={armed ? ('at' in armed ? '' : 'blocked') : undefined} data-later-style={arrow ? 'B' : undefined}>
+    <span className="ib-later-send" data-later-armed={armed ? ('at' in armed ? '' : 'blocked') : undefined}>
       <span
         ref={hold}
         className="ib-later-hold"
@@ -125,13 +118,7 @@ export function LaterSend({ box, send, phone, chat, style = LATER_SEND_STYLE }: 
         open={open}
         setOpen={setOpen}
         anchor={anchor}
-        trigger={
-          arrow ? (
-            <Menu.Trigger className="ib-later-arrow" aria-label="Send later" data-later-arrow="">
-              <Icon name="chevD" size={14} />
-            </Menu.Trigger>
-          ) : null
-        }
+        trigger={null}
       />
     </span>
   );

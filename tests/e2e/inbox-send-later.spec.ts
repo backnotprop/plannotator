@@ -251,36 +251,6 @@ test('A: the + menu and a hold on Send schedule a reply; it sends once at its ti
   await context.close();
 });
 
-test('B: the arrow joined to Send opens the times', async ({ browser }) => {
-  test.setTimeout(120_000);
-  const on = inbox();
-  const ids = await seed(on);
-  const context = await browser.newContext({ viewport: { width: 1900, height: 1000 }, colorScheme: 'dark', deviceScaleFactor: 2 });
-  await context.addInitScript(() => localStorage.setItem('ib-later-style', 'B'));
-  const page = await context.newPage();
-  await page.goto(on.url);
-  await page.locator('[data-thread-id]').first().waitFor();
-  await closeSidebar(page);
-  const thread = ids[4]!;
-  await openReply(page, thread);
-  await page.mouse.move(1250, 60);
-  await page.screenshot({ path: join(shots, 'B-1-box-at-rest.png'), scale: 'css' });
-  await page.locator('.ib-rbox textarea').fill('Use per-key limits for the public endpoints and keep per-IP for sign-in.');
-  await page.locator('[data-later-arrow]').click();
-  await expect(page.locator('[data-later-menu] [data-snooze-choice]').first()).toBeVisible();
-  await page.screenshot({ path: join(shots, 'B-2-menu-times.png'), scale: 'css' });
-  await page.locator('[data-later-menu] [data-snooze-choice="hour"]').click();
-  await page.mouse.move(1250, 60);
-  await page.screenshot({ path: join(shots, 'B-4-time-picked.png'), scale: 'css' });
-  await page.locator('.ib-rbox').first().screenshot({ path: join(shots, 'B-4-time-picked-2x.png'), scale: 'device' });
-  await page.locator('[data-reply-send]').click();
-  await expect(page.locator('[data-later-line="waiting"]')).toHaveCount(1);
-  const [row] = await on.later();
-  await dueSoon(on, row.id);
-  await expect.poll(async () => (await on.messages(thread)).filter((m) => m.author.kind === 'person' && String(m.body).includes('per-key limits')).length, { timeout: 60_000 }).toBe(1);
-  await context.close();
-});
-
 test('phone: + → Send later opens the times as a sheet', async ({ browser }) => {
   test.setTimeout(120_000);
   const on = inbox();
