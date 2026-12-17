@@ -44,6 +44,7 @@ import { MEDIA_NOT_SHOWN_MAX, mediaNotShown, mediaNotShownText, type MediaNotSho
 import { LINKS_NOT_FOUND_MAX, linksNotFound, linksNotFoundText, type InboxSendLinkPulls, type LinkNotFound } from "./inbox-links-not-found";
 import { SEND_WARNINGS_MAX, pagesNotShown, pagesNotShownText, questionMediaNotShown, questionMediaNotShownText, type PageNotShown, type QuestionMediaNotShown } from "./inbox-send-warnings";
 import { questionsWithoutPictureChoices } from "./inbox-picture-choices";
+import { questionsPointingOut, questionsPointingOutText, type QuestionPointsOut } from "./inbox-question-points-out";
 import { questionsAboutLooks, questionsWithoutPictures, questionsWithoutPicturesText, type QuestionWithoutPictures } from "./inbox-question-pictures";
 import { attachedImagesNotInBody, attachedImagesNotInBodyText } from "@plannotator/shared/inbox/attached-images";
 import { inboxDoItText } from "@plannotator/shared/inbox/do-it";
@@ -1055,7 +1056,7 @@ export async function sendAgentMessage(
   input: AgentSendInput,
   guide?: InboxGuideRef,
   wakes = false,
-): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
+): Promise<{ structured: Record<string, unknown>; replayed: boolean; notFramed: string[]; questions: number; asked: { key: string; prompt: string }[]; attachments: number; superseded: number; actions: number; done: number; answered: number; imagesNotShown: ImageNotShown[]; mediaNotShown: MediaNotShown[]; linksNotFound: LinkNotFound[]; questionMediaNotShown: QuestionMediaNotShown[]; pagesNotShown: PageNotShown[]; attachedImagesNotInBody: string[]; questionOpenersWithText: QuestionOpenerWithText[]; noStakes: number; recommendedInLabel: number; questionsToCheck: InboxQuestionToCheck[]; choicesWithoutPictures: { keys: string[]; pictures: number }; withoutPictures: QuestionWithoutPictures[]; aboutLooks: string[]; pointsOut: QuestionPointsOut[]; naming: InboxSendResult["naming"] | null; priority: boolean | null }> {
   const { store } = context;
   refuseIdShapedThread(input.thread, input.reply_to);
   refuseBadSubject(input.subject);
@@ -1231,6 +1232,8 @@ export async function sendAgentMessage(
   const withoutPictures = questionsWithoutPictures(message.body, choicesWithoutPictures.keys);
   // Questions about how something looks: the person's to pick, so never the "do it yourself" note.
   const aboutLooks = questionsAboutLooks(message.body);
+  // A question whose words point at pictures outside its block ("like these pictures"): the card is often shown alone.
+  const pointsOut = questionsPointingOut(message.body, [...choicesWithoutPictures.keys, ...withoutPictures.map((q) => q.question)]);
   const notFramed = result.replayed ? [] : prototypes.liveSites.filter((site) => site.framed === false).map((site) => site.url);
   return {
     notFramed,
@@ -1247,6 +1250,7 @@ export async function sendAgentMessage(
     choicesWithoutPictures,
     withoutPictures,
     aboutLooks,
+    pointsOut,
     superseded: superseded.length,
     actions: actions.length,
     done: markedDone.length,
@@ -1677,6 +1681,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           notLinkedText(sent.structured.not_linked as StandInForgotten[] | undefined, Number(sent.structured.not_linked_more ?? 0)),
           pictureChoices,
           questionsWithoutPicturesText(String(sent.structured.message_id), toPicture),
+          questionsPointingOutText(String(sent.structured.message_id), sent.replayed ? [] : sent.pointsOut),
           prototypesNotFramedText(sent.notFramed),
           // Near the top, as some agents read only the start of a result (do-it.ts). Not on a replay.
           sent.replayed || !doIt ? "" : `\n${doIt}`,
