@@ -108,7 +108,7 @@ const laterRow = (page: Page) => page.locator('.ib-rw[data-row^="ltr_"]');
 async function scheduleFromCompose(page: Page, on: Inbox, pace = 0, pictures = false) {
   const harbor = (await on.list()).projects.find((p) => p.name === 'harbor')!;
   const calm = () => (pace ? page.waitForTimeout(pace) : Promise.resolve());
-  await page.locator('[data-open-compose]').first().click();
+  await page.locator('[data-open-compose]:visible').first().click();
   await expect(dialog(page)).toBeVisible();
   await calm();
   await dialog(page).locator('[data-compose-to]').click();
@@ -182,6 +182,8 @@ test('New message: scheduled, it is a row at once with no agent and no thread; o
   const [record] = await on.later();
   expect(record).toMatchObject({ kind: 'new', state: 'waiting' });
 
+  // The list the window reads has it (the server's half), then the window draws it.
+  expect((await on.rows()).filter((row) => row.thread_id === record.id).map((row) => row.later?.state)).toEqual(['waiting']);
   // The row, in harbor, with Claude Code's mark and the task's first words; its line where a preview stands.
   await expect(laterRow(page)).toHaveCount(1);
   await expect(laterRow(page)).toContainText('Add a retry budget');
@@ -264,6 +266,7 @@ test("couldn't start: the row and its page say why, with Try again; the phone sh
   });
   await dueSoon(on, later.id, 1_500);
   await expect.poll(async () => (await on.later()).find((r) => r.id === later.id)?.state, { timeout: 60_000 }).toBe('failed');
+  expect((await on.rows()).filter((row) => row.thread_id === later.id).map((row) => row.later?.state)).toEqual(['failed']);
   await expect(laterRow(page).locator('[data-later-row="failed"]')).toContainText("Couldn't be sent.");
   await laterRow(page).locator('[data-thread-id]').first().click();
   await expect(page.locator(`[data-later-thread="${later.id}"] [data-later-act="retry"]`)).toBeVisible();
