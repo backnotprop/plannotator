@@ -1169,7 +1169,8 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
   const w = await fresh();
   try {
     for (const [page, m, where] of [[w.here, laptop, 'here'], [w.far, studio, 'far']] as const) {
-      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, fn);
+      const trace = async (tag: string) => console.log(`STEP ${where} ${tag}: ${await Promise.race([page.evaluate((chat) => `scroll=${document.querySelector(`section.ib-pane[data-thread-id="${chat}"] .ib-pbody`)?.scrollTop ?? 'none'} len=${history.length} hash=${location.hash.slice(-12)}`, r.chat), new Promise<string>((ok) => setTimeout(() => ok('busy'), 3000))]).catch(() => 'gone')}`);
+      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, async () => { await fn().catch(async (e) => { await trace(`${name} FAILED`); throw e; }); await trace(name); });
       const file = page.locator('[data-attachment-pane]');
       const feed = pane(page, r.chat).locator('.ib-pbody');
       const note = card(page, a).locator('textarea').last();
@@ -1180,7 +1181,7 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
         await expect(card(page, a)).toBeVisible();
         await expect(picked(page, a, 'B · JSON')).toBeChecked();
         await expect(note).toHaveValue('Keep the header row.');
-        expect(await feed.evaluate((el) => el.scrollTop)).toBeCloseTo(at.scroll, 0);
+        expect.soft(await feed.evaluate((el) => el.scrollTop), `scroll, kept at ${at.scroll}`).toBeCloseTo(at.scroll, 0);
       };
       await step('open the chat', () => open(page, m, r.chat));
       await step('pick B', () => choice(page, a, 'B · JSON').click({ timeout: 15_000 }));
