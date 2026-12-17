@@ -3393,6 +3393,7 @@ pre code.pn-code[data-keep-layout] {
    words mark up there. The pencil icon works best."): a square the paperclip's size. */
 .pn-inbox .ib-ccard .ib-cbtn { width: 34px; padding: 0; justify-content: center; border-color: transparent; background: transparent; color: var(--muted-foreground); }
 .pn-inbox .ib-ccard .ib-cbtn:hover:not(:disabled) { background: var(--muted); color: var(--foreground); }
+.pn-inbox .ib-ccard .ib-cbtn[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); }
 .pn-inbox .ib-ccard .ib-btn:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 .pn-inbox .ib-ccard .ib-csave { padding: 0 12px; }
 .ib-ccard .ib-markup { position: relative; align-self: center; width: 48px; height: 34px; flex: none; margin-left: 1px; border-radius: 6px; overflow: hidden; border: 1px solid var(--border); }
@@ -9599,8 +9600,9 @@ dialog.ib-dlg.ib-fbk { --ib-fbk-top: max(24px, min(calc(50vh - 223px), calc(100v
 .ib-fcomp .ib-ccard > :is(.ib-kept, .ib-tipwrap:has(> :is(.ib-markup, .ib-vframe))) { grid-area: thumbs; justify-self: start; margin: 10px 0 0 4px; }
 .ib-fcomp .ib-ccard > :is(.ib-vtime, .ib-tipwrap:has(> .ib-vtime)) { grid-area: mid; justify-self: start; margin-left: 6px; }
 .pn-inbox .ib-fcomp .ib-ccard > .ib-ta { grid-area: field; width: 100%; min-width: 0; box-sizing: border-box; min-height: 52px; max-height: 30vh; padding: 12px 6px 6px; border: 0; background: transparent; box-shadow: none; resize: none; font-size: var(--ib-fs-14, 14px); line-height: 1.5; outline: none; field-sizing: content; }
-.ib-fcomp .ib-ccard > .ib-tipwrap:has(> .ib-cbtn) { grid-area: tools; }
+.ib-fcomp .ib-ccard > :is(.ib-cbtn, .ib-tipwrap:has(> .ib-cbtn)) { grid-area: tools; }
 .pn-inbox .ib-fcomp .ib-ccard .ib-cbtn { height: 30px; width: 30px; margin: 0; padding: 0; justify-content: center; border: 0; background: none; color: var(--muted-foreground); }
+.pn-inbox .ib-fcomp .ib-ccard .ib-cbtn[aria-pressed="true"] { color: var(--primary); background: color-mix(in oklch, var(--primary) 13%, transparent); }
 .ib-fcomp-cend { grid-area: end; display: inline-flex; align-items: center; }
 /* The comment button (the same as the comment card's, comment-card.css): the solid primary, squarer than Send's pill
    (8 px, 12 px on a phone), "Comment" and no icon. Empty, only its fill lightens (65% of the primary on the card). */

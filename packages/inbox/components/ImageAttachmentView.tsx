@@ -623,7 +623,7 @@ export function ImageAttachmentView({
             if (!hasDrawings || !acceptable.current) return;
             acceptable.current = false;
             try {
-              const keptFile = await source.keepMarkup(blob);
+              const keptFile = await source.keepMarkup(blob, attachment);
               await addDrawing({ path: keptFile.path, name: `${stem(attachment.name)}, marked up` });
             } catch (cause) {
               onError(cause instanceof InboxApiError ? cause.message : 'The drawing was not kept.');

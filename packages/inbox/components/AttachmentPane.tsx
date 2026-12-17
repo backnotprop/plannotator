@@ -1000,8 +1000,10 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
    */
   function ladderRung(target: Element | null): EscapeRung | null {
     if (modalOpen()) return null;
+    const commenting = !!videoRef.current?.leavesComment(target);
     if (!full) {
-      // Beside the thread the one rung is a linked page, for a key from inside the pane (or the page).
+      // Beside the thread: a video's comment mode, else a linked page, for a key from inside the pane (or the page).
+      if (commenting && !(target && (inOverlay(target) || target.closest('[role="menu"], [role="listbox"], [aria-expanded="true"]')))) return 'commenting';
       if (!linkedTop || document.querySelector(SELF_CLOSING_DRAFTS)) return null;
       if (target && (!sectionRef.current?.contains(target) || isEditableTarget(target) || inOverlay(target))) return null;
       return 'linked';
@@ -1013,6 +1015,7 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
       full: true,
       popoverOpen: menuOpen || moreOpen || !!props.composer?.reply.comments.list,
       composerOpen: !props.readOnly && openComposer() !== null,
+      commenting,
       inField,
       // Gathered with the tools, the panel is not on screen: Escape has nothing of it to close.
       panelOpen: panelOpen && !(drawerMode && toolbar === 'tucked'),
@@ -1055,6 +1058,11 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
         announce('Comment closed.');
         return;
       }
+      case 'commenting':
+        videoRef.current?.leaveComment();
+        sectionRef.current?.focus({ preventScroll: true });
+        announce('Comment mode off.');
+        return;
       case 'field': {
         const fromReply = !!document.activeElement?.closest('[data-fcomp-field]');
         sectionRef.current?.focus({ preventScroll: true });
@@ -2528,8 +2536,6 @@ export const AttachmentPane = forwardRef<AttachmentPaneHandle, AttachmentPanePro
               phone={phone}
               poster={source.posterUrl?.(attachment) ?? undefined}
               suggestion={suggestion ?? undefined}
-              onRemove={async id => { await remove(id); }}
-              onNotice={props.onToast}
             />
           )}
           {isDownload && (
