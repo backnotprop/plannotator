@@ -9,17 +9,6 @@ import { shortTime } from '../format';
 import { pullStateWord } from '../threadPulls/model';
 import type { ReviewDraft, ReviewLook } from './ReviewItem';
 
-function releaseWords(release: string | undefined, running: string | undefined) {
-  if (!release) return 'Release unknown';
-  if (release === 'next') return 'In the next release';
-  const stable = /^v?\d+\.\d+\.\d+$/;
-  if (!stable.test(release)) return 'Release unknown';
-  if (!running || !stable.test(running)) return `Released in ${release}`;
-  const current = running.replace(/^v/, '');
-  const included = current.localeCompare(release.replace(/^v/, ''), 'en', { numeric: true }) >= 0;
-  return `${release} · ${included ? 'Included in' : 'Missing from'} your v${current}`;
-}
-
 export function reviewViews(item: InboxLookItem) {
   const previous = item.earlier[0];
   const before = previous?.views.find(v => v.side === 'after') ?? previous?.views[0];
@@ -40,7 +29,7 @@ export function present(item: InboxLookItem, files: InboxAttachmentState[], rele
   const pull = item.pulls[0];
   const ships = held(item);
   const status = ships ? 'Ships when you say so.'
-    : release ? releaseWords(release, undefined) : pull ? pullStateWord(pull.state) : item.state === 'picked' ? 'As you picked' : item.state === 'waiting' ? '' : 'Finished';
+    : release ? (release === 'next' ? 'In the next release' : `Released in ${release}`) : pull ? pullStateWord(pull.state) : item.state === 'picked' ? 'As you picked' : item.state === 'waiting' ? '' : 'Finished';
   return {
     id: item.id, title: item.title, words: item.asked?.text ?? '', time: item.asked && shortTime(item.asked.at) || undefined,
     summary: item.line ?? '', status, why: item.list?.why, agent: item.agent.name ?? undefined,

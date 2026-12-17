@@ -182,16 +182,51 @@ export const AITab: React.FC<AITabProps> = ({
     }
   }, [scrollToQuestionId]);
 
-  // Auto-scroll when new messages arrive or the latest response streams in.
+  // Follow the latest answer as it streams: while its end is in view, a
+  // growing answer keeps it there. Scrolling up away from its end releases
+  // that; scrolling back down to it, or asking a new question, takes it up
+  // again. The follow is instant and only ever scrolls down, so its own
+  // scroll events cannot read as the reader leaving.
   const latestMessage = messages[messages.length - 1];
   const latestResponseText = latestMessage?.response.text ?? '';
+  const latestId = latestMessage?.question.id;
+  const followingRef = useRef(true);
+  const followedIdRef = useRef(latestId);
+  const lastScrollTopRef = useRef(0);
+  const latestBlock = () =>
+    latestId === undefined ? null : scrollRef.current?.querySelector(`[data-question-id="${CSS.escape(latestId)}"]`) ?? null;
+  // How far the latest answer's end is below the transcript's visible bottom.
+  const endBelow = (block: Element, pane: Element) => block.getBoundingClientRect().bottom - pane.getBoundingClientRect().bottom;
+  const handleTranscriptScroll = (event: React.UIEvent<HTMLElement>) => {
+    const pane = event.currentTarget;
+    // A pixel of slack: WebKit can report a follow's position a fraction lower.
+    const up = pane.scrollTop < lastScrollTopRef.current - 1;
+    lastScrollTopRef.current = pane.scrollTop;
+    const block = latestBlock();
+    // Up: released as soon as the end leaves the view. Down: taken up again
+    // within a few lines of it, as an animated scroll lands a little short of
+    // a growing answer.
+    if (block) followingRef.current = up ? endBelow(block, pane) <= 1 : endBelow(block, pane) < 80;
+  };
+  // A wheel turned up releases at once: an animated scroll starts too slowly
+  // for its first frames to tell, and the next follow would cancel it.
+  const handleTranscriptWheel = (event: React.WheelEvent<HTMLElement>) => {
+    if (event.deltaY < 0 && event.currentTarget.scrollTop > 0) followingRef.current = false;
+  };
   useEffect(() => {
-    if (!scrollRef.current) return;
-    if (latestMessage) {
-      const latestQA = scrollRef.current.querySelector(`[data-question-id="${CSS.escape(latestMessage.question.id)}"]`);
-      latestQA?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+    const block = latestBlock();
+    const pane = scrollRef.current?.parentElement;
+    if (!block || !pane) return;
+    const isNew = latestId !== followedIdRef.current;
+    if (isNew) {
+      followedIdRef.current = latestId;
+      followingRef.current = true;
     }
-  }, [latestMessage?.question.id, latestResponseText, messages.length]);
+    if (isNew || (followingRef.current && endBelow(block, pane) > 0)) {
+      block.scrollIntoView({ block: 'end' });
+      lastScrollTopRef.current = pane.scrollTop;
+    }
+  }, [latestId, latestResponseText, messages.length]);
 
   const toggleFile = (filePath: string) => {
     setCollapsedFiles(prev => {
@@ -252,7 +287,7 @@ export const AITab: React.FC<AITabProps> = ({
           sessionBridge={isSessionBridgeProvider(aiProviders.find(p => p.id === aiConfig?.providerId) ?? findSessionBridge(aiProviders))}
         />
       )}
-      <OverlayScrollArea className="flex-1 min-h-0">
+      <OverlayScrollArea onScroll={handleTranscriptScroll} onWheel={handleTranscriptWheel} className="flex-1 min-h-0">
       <div ref={scrollRef} className="p-2">
         {isCreatingSession && messages.length === 0 && (
           <div className="text-xs text-muted-foreground text-center py-4">

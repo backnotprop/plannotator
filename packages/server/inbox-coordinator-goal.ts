@@ -117,6 +117,16 @@ export function createGoalWriter(reads: GoalReads) {
     return pictures;
   };
 
+  const sourceOf = (c: InboxCoordinator, id: string, before: readonly InboxCoordinatorAskSource[]): InboxCoordinatorAskSource | null => {
+    const kept = before.find((one) => one.message_id === id);
+    if (kept) return kept;
+    const at = find(c, id);
+    if (!at || isInboxUndrawnNote(at.message)) return null;
+    const { author, coordinator_note: note, created_at } = at.message;
+    const who = author.kind === "agent" ? (at.thread.thread_id === c.thread_id ? (c.name ?? "Coordinator") : inboxAgentName(author)) : note ? (note.name ?? "Coordinator") : null;
+    return { message_id: id, thread_id: at.thread.thread_id, at: created_at, ...(who ? { who: cleanLine(who, GOAL_WHO_MAX) ?? "Coordinator" } : {}) };
+  };
+
   return {
     /** The fields this call sets; one it does not name is absent, and stays as it is. All are checked before any is kept. */
     given(c: InboxCoordinator, existing: InboxCoordinatorAsk | undefined, state: InboxCoordinatorAsk["state"], ask: GoalGiven, words: string, at: Date): Pick<InboxCoordinatorAsk, "now" | "quote" | "links" | "pictures"> {
@@ -155,15 +165,15 @@ export function createGoalWriter(reads: GoalReads) {
       const ids = goalNoteSources(text);
       if (ids.length > GOAL_SOURCES_MAX) throw refused("details", `names ${ids.length} messages; ${GOAL_SOURCES_MAX} is the most. Keep those the person would open.`);
       return ids.map((id) => {
-        const kept = before.find((one) => one.message_id === id);
-        if (kept) return kept;
-        const at = find(c, id);
-        if (!at || isInboxUndrawnNote(at.message)) throw refused("details", `${id} is not a message in your chat or in one of your threads. End a line with the messages it comes from: [msg_ABC, msg_DEF].`);
-        const { author, coordinator_note: note, created_at } = at.message;
-        const who = author.kind === "agent" ? (at.thread.thread_id === c.thread_id ? (c.name ?? "Coordinator") : inboxAgentName(author)) : note ? (note.name ?? "Coordinator") : null;
-        return { message_id: id, thread_id: at.thread.thread_id, at: created_at, ...(who ? { who: cleanLine(who, GOAL_WHO_MAX) ?? "Coordinator" } : {}) };
+        const there = sourceOf(c, id, before);
+        if (!there) throw refused("details", `${id} is not a message in your chat or in one of your threads. End a line with the messages it comes from: [msg_ABC, msg_DEF].`);
+        return there;
       });
     },
+
+    /** As `sources`, for a note the Inbox puts together itself (a folded goal's): a message that is gone has no link. */
+    sourcesThere: (c: InboxCoordinator, text: string, before: readonly InboxCoordinatorAskSource[]): InboxCoordinatorAskSource[] =>
+      goalNoteSources(text).flatMap((id) => sourceOf(c, id, before) ?? []),
 
     /** Its links as plain lines, each starting with what `--unlink` takes, and the pull requests its own threads give it. */
     lines(c: InboxCoordinator, goal: InboxCoordinatorAsk): string[] {

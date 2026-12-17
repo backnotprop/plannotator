@@ -22,7 +22,6 @@ import { useEffect, useRef, useState } from 'react';
 import type { InboxListRow, InboxQuestion, InboxThread } from '@plannotator/core/inbox-types';
 import { InboxApiError, inboxApi, type InboxRevealClaimId, type InboxRevealId } from './api';
 import { LIST_INTRO_SETTLED_MS } from './listIntro';
-import type { ListView } from './listView';
 import { newUuid } from './uuid';
 
 /** The page's thresholds, ms, shared by every reveal. A test shrinks them (and puts them back). */
@@ -60,11 +59,11 @@ export const REVEAL_TIMES = {
  * person who keeps a thread open beside the list never makes: App counts idle only while one of them is armed (and
  * the list options' update-day dialog, which waits for the list the same way).
  */
-export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['view_choice', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines', 'grid_notice']);
+export const IDLE_REVEALS: ReadonlySet<InboxRevealId> = new Set<InboxRevealId>(['simple_intro', 'smart_suggest', 'deep_inbox', 'board', 'bro', 'grill_me_tip', 'personal_agents', 'priority', 'routines', 'grid_notice']);
 
 /**
- * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or the view
- * choice `ahead`), or the list options' update-day dialog is due.
+ * App's idle clock runs (`useIdleClock` `enabled`): a reveal that takes idle is armed on this load (`next`, or one of
+ * Simple list's dialogs `ahead`), or the list options' update-day dialog is due.
  */
 export function idleClockArmed(armed: (Pick<RevealArmed, 'next' | 'ahead'> & { aside?: readonly InboxRevealId[] }) | null, listIntroDue: boolean): boolean {
   if (armed === null) return false;
@@ -304,14 +303,15 @@ const threadFacts = new Map<string, RevealThreadFacts>();
 
 /** A thread as the window loaded it: its facts are kept for the moment its leave makes (App calls this). */
 export function noteRevealThread(thread: InboxThread): void {
-  let lastAgentWords = 0;
+  let lastAgentBody = '';
   let answered = 0;
   for (const message of thread.messages) {
     if (message.author.kind !== 'agent') continue;
     for (const question of message.questions ?? []) if (revealQuestionAnswered(question)) answered += 1;
-    const body = message.body.trim();
-    lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
+    lastAgentBody = message.body;
   }
+  const body = lastAgentBody.trim();
+  const lastAgentWords = body === '' ? 0 : body.split(/\s+/).length;
   threadFacts.set(thread.thread_id, { lastAgentWords, answered });
 }
 
@@ -532,7 +532,7 @@ export function useBoardReveal(input: BoardRevealInput) {
 /** What a registered offer of the line brings: its id, its moment and its need (the line does the rest). */
 export interface LineRevealInput {
   /** Its id in the line (`INBOX_REVEALS`, and `lineOffers` on the server). */
-  id: Exclude<InboxRevealClaimId, 'snooze' | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'search_tip' | 'rail_tip' | 'swarm_tip'>;
+  id: Exclude<InboxRevealClaimId, 'snooze' | 'agent_note' | 'launch_tip' | 'sidebar_tip' | 'search_tip' | 'rail_tip' | 'swarm_tip' | 'held_tip'>;
   /**
    * The Inbox has it for this page, as the load's latch holds it (`useLineLatch`): `reveal.next === id`, or (an `ahead` offer such as List view)
    * `reveal.ahead` names it, so it goes at its own moment even while another offer is next.
@@ -642,44 +642,3 @@ export function useStarReveal(input: StarRevealInput) {
   return { ...moment, canStar };
 }
 
-/**
- * Who "Which view do you prefer?" is for (reveals.ts `view_choice`), read on the page because the view is each
- * browser's own: everyone once, but someone already on the Agents view. NOT DECIDED YET (a switch): to offer it to
- * people on Agents too, return true here; the dialog then marks Agents "In use" for them.
- */
-export function viewChoiceWanted(view: ListView): boolean {
-  return view !== 'agents';
-}
-
-/**
- * The view choice's moment: leaving a thread for the list itself (not for another thread). The page going idle is
- * its moment too, in every layout (App passes `idle`): someone who keeps a thread open beside the list never leaves
- * to it (the owner, 2026-11-08).
- */
-export function viewChoiceRevealLeaveCounts(next: string | null): boolean {
-  return next === null;
-}
-
-/** What the view choice's need reads at a settled moment. */
-export interface ViewChoiceRevealGate {
-  listLoaded: boolean;
-  firstRun: boolean;
-  /** The view the list draws now (`viewChoiceWanted`). */
-  view: ListView;
-}
-
-/**
- * The view choice's need: the list loaded and not the first-run screen, the page old enough, and the dialog for this
- * view (`viewChoiceWanted`). The line decides the day (`reveal.next`, or `reveal.ahead` at its moment).
- */
-export function viewChoiceRevealMayClaim(gate: ViewChoiceRevealGate, pageAge: number): boolean {
-  return gate.listLoaded && !gate.firstRun && viewChoiceWanted(gate.view) && pageAge >= REVEAL_TIMES.pageAgeMs;
-}
-
-/**
- * Where the view choice may open: the Inbox page clear and the list itself (no thread open), or any thread while the
- * page is idle (the thread kept open beside the list, or a phone's thread).
- */
-export function viewChoiceRevealClear(pageClear: boolean, thread: string | null, idle: boolean): boolean {
-  return pageClear && (thread === null || idle);
-}

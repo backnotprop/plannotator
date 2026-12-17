@@ -102,6 +102,10 @@ test.skipIf(!hasDom)('an unfinished goal says where it stands, and where each of
   const open = await page({ state: 'open' }, []);
   expect(open.text()).toContain('No one is on it yet');
   expect(open.links()).toEqual([]);
+  act(() => root!.unmount());
+  const paused = await page({ state: 'open', paused: { why: 'After team accounts.', at: '' }, now: { text: 'Two sizes work.', at: '' } }, []);
+  expect(paused.text()).toContain('Paused: After team accounts.');
+  expect(paused.text()).not.toMatch(/No one is on it|Two sizes work/);
 });
 
 test.skipIf(!hasDom)('the conversation in short: each statement leads to the messages it comes from, never shows an id, and drops one whose thread is gone', async () => {

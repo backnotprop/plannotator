@@ -208,14 +208,14 @@ test.skipIf(!hasDom)('Rename… on a message: the "to" lines and the delivery li
   expect(deliveredUnder(3)).toStartWith('Delivered to harbor-api,');
 });
 
-test('a Sent row says "To <its own name>" where the thread names the session so (two agents or more); one agent\'s row says its agent', async () => {
+test('a Sent row says "To <its own name>" where the thread names the session so (two agents or more); otherwise no "To" words (the tiles say the agent)', async () => {
   const { countWords } = await import('./components/rowParts');
   const p = (session: string) => ({ host: 'claude-code', session, name: null });
   const row = (participants: ReturnType<typeof p>[]) => ({ thread_id: T, section: 'sent', addressee: { host: 'claude-code', session: 'ses_b' }, author: YOU, participants, sent: null, read_at: null, resolved_at: null }) as unknown as Parameters<typeof countWords>[0];
   const named = Object.assign(Object.create(null), { ses_b: 'harbor-api' }) as Record<string, string>;
-  expect(countWords(row([p('ses_a'), p('ses_b')]), 0, false, named)?.full).toBe('To harbor-api');
-  expect(countWords(row([p('ses_a'), p('ses_b')]), 0, false, null)?.full).toBe('To Claude Code');
-  expect(countWords(row([p('ses_b')]), 0, false, named)?.full).toBe('To Claude Code');
+  expect(countWords(row([p('ses_a'), p('ses_b')]), 0, named)?.full).toBe('To harbor-api');
+  expect(countWords(row([p('ses_a'), p('ses_b')]), 0, null)).toBeNull();
+  expect(countWords(row([p('ses_b')]), 0, named)).toBeNull();
 });
 
 test.skipIf(!hasDom)('a thread with one agent still says its agent: "to Claude Code", whatever the session is called', async () => {

@@ -54,6 +54,13 @@ export interface InboxCoordinatorThread {
   done_at?: string | null;
   /** Folded by the coordinator, independently of an Inbox snooze. */
   quiet_at?: string;
+  /**
+   * The coordinator's correction of how the thread reads (`correct`, coordinator-correct.ts): `waiting` where it read stuck,
+   * `working` where it read merged, with its why. Kept until `--clear` or the next correction; it holds only until its
+   * agent does something new or fails (`correctionOf`); `stuck`, for `waiting`: the key of why it read stuck then
+   * (coordinator-stuck.ts), so another reason ends it.
+   */
+  corrected?: { as: "waiting" | "working"; why?: string; at: string; stuck?: string } | null;
   released_at?: string | null;
   /**
    * What the Inbox's watch last told the coordinator of this thread (inbox-coordinator-watch.ts), and when: its state
@@ -194,6 +201,47 @@ export interface InboxCoordinatorAsk {
   links?: InboxCoordinatorAskLink[];
   /** `ask --show`, in order, whatever its state. Absent on a result kept before these: its `result.media` are. */
   pictures?: InboxCoordinatorAskPicture[];
+  /**
+   * Flags the coordinator kept the goal open through (`ask <key> --keep "<why>"`), newest last, at most
+   * `GOAL_KEPT_MAX`: a flag whose `fact` is here is not named again (coordinator-goal-flags.ts).
+   */
+  kept?: InboxCoordinatorGoalKeep[];
+  /** The flag the batches last named it for, and how many times (coordinator-goal-flags.ts). */
+  named?: { fact: string; times: number; at: string };
+  /** Goals folded into this one (`ask <key> --into`), newest last, each as it was, so `ask <key> --unfold` puts it back. */
+  folded?: InboxCoordinatorFold[];
+  /**
+   * Paused on purpose (`ask <key> --pause "<why>"`), and why: the Goals list shows it with a pause icon, the batches never
+   * name it to check, and any `--state` resumes it (the person, 2026-12-16: "If it's paused, it's paused").
+   */
+  paused?: { why: string; at: string };
+  /** When it was last completed: the shipped goals' order in the Goals list. Absent: not complete, or completed before this was kept. */
+  completed_at?: string;
+}
+/**
+ * One fold: the goal folded in, whole with its description and its place in the list, this goal's threads and description
+ * before it, and the block the fold added to that description. Undone, the fold takes back only what it added: what
+ * changed on this goal after it stays (ops, 2026-12-16).
+ */
+export interface InboxCoordinatorFold {
+  goal: InboxCoordinatorAsk;
+  details: string | null;
+  threads: string[];
+  own_details: string | null;
+  at: string;
+  /** Where the folded goal stood in the list: the number, for when its neighbour is gone. */
+  index?: number;
+  /** The goal just before it then (null: it was first). Unfolded, it goes back after that goal, wherever it is now. */
+  after?: string | null;
+  /** What the fold added to this goal's description, as kept. */
+  block?: string;
+  /** The links it brought to this goal (`goalLinkKey`). */
+  links?: string[];
+}
+export interface InboxCoordinatorGoalKeep {
+  fact: string;
+  why: string;
+  at: string;
 }
 
 /** One picture or film of a goal's page, from a message of the coordinator's chat or of one of its threads. */

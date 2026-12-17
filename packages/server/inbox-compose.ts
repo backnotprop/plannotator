@@ -58,7 +58,10 @@ import {
 import type { InboxCoordinator } from "@plannotator/shared/inbox/coordinator-types";
 import { coordinatorWelcomeOf, isFieldRefusal, settingsPatchOf } from "@plannotator/shared/inbox/coordinator-fields";
 import type { InboxLaunch } from "./inbox-launch";
+import { agentCommandNote, agentCommandReplay, agentCommandSend, checkSenderKnown } from "./inbox-agent-command";
+import { commandByOf } from "./inbox-command-by";
 import type { InboxOwnStarts } from "./inbox-own-start";
+import { syncSection } from "./inbox-perf";
 import { INBOX_CLOUD_HOST } from "@plannotator/core/inbox-cloud";
 import { SHIP_IT_INSTRUCTION } from "@plannotator/core/inbox-pull-handoff";
 import { replacesEndedAsker, takesOver, thereInThread, type createInboxLiveSessions } from "./inbox-sessions";
@@ -464,6 +467,22 @@ export function createInboxCompose(options: {
     if (path === "/api/inbox/messages") {
       if (req.method !== "POST") return json({ error: "Use POST." }, 405);
       const body = await options.readBody(req);
+      // Another agent's start or new thread by command (`by`, inbox-agent-command.ts): New message's choices only, marked
+      // as that agent's, on this computer or sent by a linked one's forward (`commandSendsNow`).
+      const byCommand = commandByOf(body);
+      if (byCommand && body.coordinator === undefined) {
+        const send = agentCommandSend(body);
+        const launches = !!send.to && typeof send.to === "object" && "launch" in send.to;
+        const note = agentCommandNote(byCommand, launches ? "start" : "send");
+        // The same key again: its own retry answers the thread it started; another sender's, or other words, is refused.
+        const earlier = typeof send.idempotency_key === "string" && send.idempotency_key.trim() ? store.personThreadByKey(send.idempotency_key.trim()) : null;
+        if (earlier) agentCommandReplay(earlier, note, typeof send.body === "string" ? send.body : "");
+        else {
+          checkSenderKnown(note, door ? undefined : (session) => live.hostOf(session) !== null || store.lastThreadOf(session) !== null);
+          if (!launches && (send.to as { session?: unknown } | null)?.session === note.coordinator) throw new InboxError("own_session", "That is your own session: nothing was sent.");
+        }
+        return staleTab(body) ?? (await startThread(send, door?.machine ? door.from : null, undefined, null, note));
+      }
       // Another machine starts an agent here only for what the person pressed in a window there: never an agent's call.
       if (door?.machine && !door.window && body.to && typeof body.to === "object" && "launch" in body.to) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
       if (body.coordinator !== undefined && (door || !isWindowRequest(req, body, serverSession))) return json(INBOX_WINDOW_ONLY_BODY, 403);
@@ -552,13 +571,22 @@ export function createInboxCompose(options: {
   /** Forget uploads older than a day that no draft names, and the blobs only they held. */
   const sweep = () => {
     try {
-      const keep = inboxDraftUploadIds(store.dir);
-      // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
-      for (const id of store.replyDraftUploadIds()) keep.add(id);
-      for (const id of store.commentPictureUploadIds()) keep.add(id);
-      for (const id of options.keepUploads?.() ?? []) keep.add(id);
-      for (const id of inboxCommentDraftUploadIds(store.dir, (threadId: string) => store.thread(threadId) !== null)) keep.add(id);
-      sweepInboxUploads(store.dir, { keep, usedBlobs: store.usedBlobs(), now: now().getTime() });
+      // Every sweep, not only when an upload may go: this also removes a deleted thread's comment drafts.
+      const commentDrafts = syncSection("timer:upload-sweep:comment-drafts", () => inboxCommentDraftUploadIds(store.dir, (threadId: string) => store.thread(threadId) !== null));
+      sweepInboxUploads(store.dir, {
+        keep: () => {
+          const keep = inboxDraftUploadIds(store.dir);
+          // A reply draft's files (long pastes too) are kept as a compose draft's files are, at any age.
+          for (const id of store.replyDraftUploadIds()) keep.add(id);
+          for (const id of store.commentPictureUploadIds()) keep.add(id);
+          for (const id of options.keepUploads?.() ?? []) keep.add(id);
+          for (const id of commentDrafts) keep.add(id);
+          return keep;
+        },
+        usedBlobs: () => store.usedBlobs(),
+        now: now().getTime(),
+        stage: (name, run) => syncSection(`timer:upload-sweep:${name}`, run),
+      });
     } catch {
       // Best effort: the next sweep tries again.
     }

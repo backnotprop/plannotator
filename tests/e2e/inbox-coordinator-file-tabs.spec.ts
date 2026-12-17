@@ -421,7 +421,10 @@ test('with Open to the side on, the chat\'s file is still drawn in its tab', asy
   }
 });
 
-test('one edge resizes over an iframe and holds across files, Threads, a worker and reload', async ({ browser }) => {
+// The person, 2026-12-16: "I love the smaller width when I'm looking at the threads, but when I open a document or video I
+// need to make the panel wider. Then I close it and the remaining tab is Threads ... I don't want the width to change every
+// time I change a thread." Files share one width; Threads, and a thread opened from it, keep their own.
+test('one edge resizes over an iframe; files keep one width and Threads its own, across a worker and reload', async ({ browser }) => {
   const context = await browser.newContext({ viewport: { width: 1680, height: 920 }, reducedMotion: 'reduce' });
   const page = await context.newPage();
   const width = async () => Math.round((await dock(page).boundingBox())!.width);
@@ -475,25 +478,33 @@ test('one edge resizes over an iframe and holds across files, Threads, a worker 
     expect(wide).toBeGreaterThan(780);
     await expect(panel).toBeVisible();
     await expect.poll(async () => Math.round((await file.locator('.ib-docarea').boundingBox())!.width)).toBe(wide - 301);
+    // Threads never took the files' width: it is back at its own.
     await threadTab(page, 'threads').click();
-    expect(await width()).toBe(wide);
+    await expect.poll(width).toBe(480);
     await dock(page).locator(`[data-co-row="${worker}"]`).click();
     await dock(page).locator(`[data-co-peek="${worker}"] .ib-co-open-thread`).click();
-    expect(await width()).toBe(wide);
+    await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
+    expect(await width()).toBe(480);
     await dock(page).locator('[data-attachment-name="notes.md"]').first().click();
     await expect(panel).toBeVisible();
-    expect(await width()).toBe(wide);
+    await expect.poll(width).toBe(wide);
     await edge.press('Home');
     await expect.poll(width).toBe(360);
     await closeOf(fileTab(page, worker)).click();
     await expect(threadTab(page, worker)).toHaveAttribute('aria-selected', 'true');
-    expect(await width()).toBe(360);
+    await expect.poll(width).toBe(480);
     await fileTab(page, 'chat').click();
     await expect(panel).toBeVisible();
+    await expect.poll(width).toBe(360);
     await page.reload();
     await expect(file).toBeVisible();
     await expect(comments).toHaveAttribute('aria-expanded', 'false');
     expect(await width()).toBe(360);
+    await threadTab(page, 'threads').click();
+    await expect.poll(width).toBe(480);
+    await fileTab(page, 'chat').click();
+    await expect(file).toBeVisible();
+    await expect.poll(width).toBe(360);
     // Narrower than the ordinary thread split, still wide enough for the coordinator split.
     await page.setViewportSize({ width: 900, height: 800 });
     await expect(handle).toBeVisible();
@@ -680,7 +691,7 @@ test('the coordinator opens a picture by its path: on a computer its tab opens a
     await page.goto(`${url}#thread=${chat}`);
     await expect(dock(page)).toBeVisible({ timeout: 30_000 });
     // The person is in the chat: the agent's open does not take their focus.
-    const here = chatPane(page).getByRole('button', { name: 'Recap' });
+    const here = chatPane(page).getByRole('textbox').first();
     await here.focus();
     const answer = await coordinator({ verb: 'open', path: join(folder, 'design', 'hero.png') });
     expect(answer.text).toMatch(/^Opened hero\.png in the tabs beside your chat\./);

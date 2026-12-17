@@ -119,7 +119,8 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
   const threads = (goal.threads ?? []).flatMap((id) => (rows.has(id) ? [rows.get(id)!] : []));
   const workers = (goal.threads ?? []).flatMap((id) => lines.byId.get(id) ?? []);
   const alone = workers.length === 1 ? statusLineOf(workers[0]!.entry)?.text : undefined;
-  const stands = done ? goal.result?.text : (goal.now?.text ?? alone);
+  const paused = !done && goal.paused;
+  const stands = done ? goal.result?.text : paused ? `Paused: ${paused.why}` : (goal.now?.text ?? alone);
   const release = done ? goalRelease(pulls) : null;
 
   const there = (at: { thread_id: string; message_id: string }) => (at.thread_id === chat.thread_id ? chat.messages.some((m) => m.id === at.message_id) : rows.has(at.thread_id));
@@ -153,7 +154,7 @@ export function GoalPage({ coordinator, goal, chat, lines, active, jump, open }:
           <small>{done ? 'What was done' : 'Where it stands'}</small>
           {stands && <p dir="auto">{stands}</p>}
           {release && <a className="ib-goal-release" href={release.url} target="_blank" rel="noreferrer">Out in {release.name} <Icon name="arrowUpRight" size={13} /></a>}
-          {!done && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
+          {!done && !paused && !goal.threads?.length && <div className="ib-goal-who">No one is on it yet</div>}
         </section>}
       </div>
       <Pictures key={goal.key} pictures={pictures} done={done} />
