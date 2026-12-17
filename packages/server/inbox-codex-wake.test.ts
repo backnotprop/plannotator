@@ -118,6 +118,14 @@ async function thread(server: InboxServer, threadId: string): Promise<InboxThrea
 }
 
 const queues = (fake: FakeAgents) => fake.calls().filter((call) => call.name === "codex" && call.args[0] === "queue");
+/** The thread/queue/delete requests the wake made of Codex's app-server. */
+const unqueues = (fake: FakeAgents) =>
+  (fake.calls() as { name: string; args: string[]; rpc?: { method: string; params: { threadId: string; queuedSubmissionId: string } } }[])
+    .filter((call) => call.name === "codex" && call.rpc?.method === "thread/queue/delete")
+    .map((call) => call.rpc!.params);
+async function settle(check: () => boolean) {
+  for (let waited = 0; waited < 5000 && !check(); waited += 25) await Bun.sleep(25);
+}
 const argOf = (args: string[], name: string) => args.find((a) => a.startsWith(`--${name}=`))?.slice(name.length + 3) ?? null;
 
 describe("the pure parts", () => {
@@ -224,6 +232,26 @@ describe("a reply to a Codex thread", () => {
     expect(existsSync(join(w.dataDir, "inbox", "codex-queue"))).toBe(true);
     expect(readdirSync(join(w.dataDir, "inbox", "codex-queue")).filter((name) => name !== "dead")).toEqual([]);
     expect(queues(w.fake)).toHaveLength(1);
+    // The agent has it now: the copy Codex still holds (queued before the restart) is taken out, so it never runs again.
+    await settle(() => unqueues(w.fake).length > 0);
+    expect(unqueues(w.fake)).toEqual([{ threadId: THREAD, queuedSubmissionId: expect.stringMatching(/^fq-\d+$/) }]);
+    await again.codexWake.sweep();
+    expect(unqueues(w.fake)).toHaveLength(1);
+  });
+
+  test("an item the busy thread reads before its turn ends is taken out of Codex's queue at once", async () => {
+    const w = await world({ env: { FAKE_CODEX_QUEUE_DELAY_MS: "300" } });
+    const sent = await codexSends(w.client, w.project, "Which region?");
+    const running = Date.now() - 60_000;
+    await reply(w.server, sent.message_id, { idempotency_key: "k1", words: "us-east." });
+    const sweeping = w.server.codexWake.sweep();
+    // Read from the turn already running while `codex queue` still runs: taken out once the call says its id.
+    await Bun.sleep(100);
+    await w.client.callTool({ name: "read_thread", arguments: { agent_session: THREAD, thread_id: sent.thread_id }, _meta: codexMeta(THREAD, running) });
+    await sweeping;
+    await settle(() => unqueues(w.fake).length > 0);
+    expect(queues(w.fake)).toHaveLength(1);
+    expect(unqueues(w.fake)).toEqual([{ threadId: THREAD, queuedSubmissionId: expect.stringMatching(/^fq-\d+$/) }]);
   });
 
   test("a reply in a named thread is queued under the thread's short name, never its subject", async () => {
@@ -260,6 +288,10 @@ describe("a reply to a Codex thread", () => {
     }
     const delivered = (await thread(w.server, sent.thread_id)).messages.find((m) => m.id === replyId)!;
     expect(delivered.delivery).toMatchObject({ state: "delivered", host: "codex", session: THREAD });
+    // It reached the thread as its queued turn: nothing is taken out of Codex's queue.
+    await w.server.codexWake.sweep();
+    await Bun.sleep(200);
+    expect(unqueues(w.fake)).toEqual([]);
   });
 
   test("a turn that starts while codex queue is still running (an idle thread) and calls a tool records the delivery", async () => {

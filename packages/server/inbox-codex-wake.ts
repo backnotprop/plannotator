@@ -28,7 +28,9 @@
  *  - exit 0 means queued, not delivered: the item is "Delivered" once the
  *    thread calls an Inbox tool from a turn that started after it was queued
  *    (`x-codex-turn-metadata.turn_started_at_unix_ms`), or when that thread
- *    reads it itself (read_thread, `recordOwnRead`). A turn that starts while the
+ *    reads it itself (read_thread, `recordOwnRead`), and then the copy still in
+ *    Codex's queue is taken out (`thread/queue/delete`, inbox-codex-unqueue.ts),
+ *    so it never runs again after the turn. A turn that starts while the
  *    call still runs counts, once the call exits 0. Until then the window says
  *    "Queued for Codex; it gets this as its next turn.";
  *  - a call that ran out of time (or that the Inbox's stop cut short) may or
@@ -84,6 +86,7 @@ import { createT3Claims, INBOX_T3_READ_BACK_AFTER_MS, type T3Local, type T3Route
 import { ghostTagUnsettled } from "./inbox-wake-claims";
 import { createWakeRetryClock } from "./inbox-wake-retry-clock";
 import { syncSection } from "./inbox-perf";
+import { codexQueuedId, codexUnqueue, sessionHasItem } from "./inbox-codex-unqueue";
 
 
 /** One `codex queue` may take this long. */
@@ -487,6 +490,8 @@ export function createInboxCodexWake(options: {
    * says the reply is saved for the agent's next read.
    */
   const uncertain = new Set<string>();
+  /** Codex's own id for each item it holds in its queue (what `codex queue` printed), by claim key. */
+  const queuedIds = new Map<string, string>();
   try {
     for (const name of readdirSync(dir)) {
       const dot = name.indexOf(".");
@@ -496,8 +501,9 @@ export function createInboxCodexWake(options: {
       if (!isCodexThreadId(session)) continue;
       claimed.add(name);
       try {
-        const record = JSON.parse(readFileSync(join(dir, name, "queued.json"), "utf8")) as { at?: unknown; timed_out?: unknown; uncertain?: unknown };
+        const record = JSON.parse(readFileSync(join(dir, name, "queued.json"), "utf8")) as { at?: unknown; timed_out?: unknown; uncertain?: unknown; queued_id?: unknown };
         if (typeof record.at === "number" && record.timed_out !== true && record.uncertain !== true) (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(itemId, record.at);
+        if (typeof record.queued_id === "string" && record.timed_out !== true && record.uncertain !== true) queuedIds.set(name, record.queued_id);
         else uncertain.add(name);
       } catch {
         // Claimed and never finished (the Inbox stopped mid-call): never queued again, and not known to have gone.
@@ -511,6 +517,7 @@ export function createInboxCodexWake(options: {
     store.handover.giveBack(itemId, session);
     claimed.delete(`${itemId}.${session}`);
     uncertain.delete(`${itemId}.${session}`);
+    queuedIds.delete(`${itemId}.${session}`);
     queued.get(session)?.delete(itemId);
     rmSync(claimDir(itemId, session), { recursive: true, force: true });
   };
@@ -633,8 +640,12 @@ export function createInboxCodexWake(options: {
         delivered(id, session);
         return;
       }
-      writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at })}\n`);
+      const queuedId = codexQueuedId(run.stdout);
+      writeFileSync(join(claimDir(id, session), "queued.json"), `${JSON.stringify({ at, ...(queuedId ? { queued_id: queuedId } : {}) })}\n`);
       (queued.get(session) ?? queued.set(session, new Map()).get(session)!).set(id, at);
+      if (queuedId) queuedIds.set(key, queuedId);
+      // Read while the call ran: the next look takes the copy back out.
+      if (!store.pendingRepliesFor(new Set([session]), { tags: true }).get(session)?.some((one) => store.deliveryIdOf(one, session) === id)) void sweep();
       return;
     }
     dropClaim(id, session);
@@ -819,6 +830,9 @@ export function createInboxCodexWake(options: {
       const itemId = key.slice(0, dot);
       const session = key.slice(dot + 1);
       if (ghostTagUnsettled(store, itemId, session)) continue;
+      // The thread has it already (it read it in a running turn): the copy in Codex's queue would run it again later.
+      const queuedId = queuedIds.get(key);
+      if (queuedId && sessionHasItem(store.message(itemId), session)) void unqueue(session, queuedId, itemId);
       dropClaim(itemId, session);
     }
     for (const key of [...retryAt.keys()]) if (!pendingKeys.has(key)) retryAt.delete(key);
@@ -879,6 +893,12 @@ export function createInboxCodexWake(options: {
       }
     }
     scheduleRetry();
+  };
+  const unqueue = async (session: string, queuedId: string, itemId: string): Promise<void> => {
+    const found = await cli();
+    if (!found) return;
+    const taken = await codexUnqueue(environment, found.path, session, queuedId).catch(() => false);
+    log(taken ? `the Codex thread ${session} read ${itemId} itself; its queued copy was taken out of Codex's queue.` : `the Codex thread ${session} read ${itemId} itself; Codex no longer held its queued copy.`);
   };
   const sweep = (): Promise<void> => {
     if (stopping.signal.aborted) return Promise.resolve();
