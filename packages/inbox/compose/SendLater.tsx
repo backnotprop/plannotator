@@ -46,7 +46,7 @@ function TimesMenu({ box, phone, open, setOpen, anchor, trigger }: { box: string
         {trigger}
         <Menu.Portal container={portal ?? undefined}>
           {phone && <Menu.Backdrop className="ib-pm-scrim" />}
-          <Menu.Positioner className="ib-pm-pos" side="top" align="end" sideOffset={6} anchor={anchor} data-phone={phone ? '' : undefined}>
+          <Menu.Positioner className="ib-pm-pos" side="top" align="start" sideOffset={6} collisionPadding={8} anchor={anchor} data-phone={phone ? '' : undefined}>
             <Menu.Popup className="ib-pm" aria-label="Send later" data-later-menu="">
               <LaterTimes view={view} onView={setView} onPick={(at) => void laterArm(box, at)} onClose={() => setOpen(false)} />
             </Menu.Popup>
