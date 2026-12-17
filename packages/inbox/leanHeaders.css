@@ -14,9 +14,13 @@
   :root[data-lean~="a"] .ib-wn { --ib-wn-bar-h: var(--ib-host-head-h, 46px); }
 
   /* One title: 14 px, semibold, no tracking. */
-  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead h1, .ib-bhead h1, .ib-dh h1, .ib-co-sidehead h2, .ib-phead h2.ib-phsubj, .ib-phead h2.ib-phsubj[data-tface], .ib-phead h2.ib-phsubj > .ib-phsubj-t, .ib-vhead .ib-fn) {
+  :root[data-lean~="a"] .pn-inbox :is(.ib-lhead h1, .ib-bhead h1, .ib-dh h1, .ib-co-sidehead h2, .ib-phead h2.ib-phsubj, .ib-phead h2.ib-phsubj[data-tface], .ib-phead h2.ib-phsubj > .ib-phsubj-t, .ib-vhead .ib-fn, .ib-co-head-name) {
     font-size: var(--ib-fs-14, 14px); font-weight: 600; letter-spacing: normal;
   }
+  :root[data-lean~="a"] .pn-inbox .ib-co-head { gap: 10px; }
+  /* The list's title is its refresh button: still a 28 px target in 14 px type. */
+  :root[data-lean~="a"] .pn-inbox .ib-lhead-title { min-height: 28px; }
+  :root[data-lean~="a"] .pn-inbox .ib-co-head-name { line-height: 20px; }
 
   /* One icon: 16 px, a 1.5 stroke, in 30 px targets with 4 px between them. */
   :root[data-lean~="a"] .pn-inbox :is(.ib-lhead, .ib-bhead, .ib-dh, .ib-phead, .ib-vhead, .ib-co-sidehead, .ib-co-tabs, .ib-pr-bar) svg.ib-ic {

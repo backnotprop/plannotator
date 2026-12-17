@@ -61,6 +61,7 @@ let env: Record<string, string> = {};
 let fileThread = '';
 let plainThread = '';
 let plainMessage = '';
+const ids: Record<string, string> = {};
 let project = '';
 
 async function tell(args: Record<string, unknown>): Promise<void> {
@@ -141,9 +142,10 @@ test.beforeAll(async ({ browser }: { browser: Browser }) => {
   put('docs/berths.csv', 'berth,draft\nB1,10\nB2,11\n');
   put('proto/berth-planner.html', PAGE);
   expect(files.length).toBe(16);
-  const first = await agent.send({ project_path: dir, subject: 'Berth planner: the first working page, its scope and the planning code', body: 'The scope, the planning code and the notes per berth.', attachments: files.slice(0, 8), agent_session: 'ses_lean_files' } as Parameters<SimAgent['send']>[0]);
-  await agent.send({ project_path: dir, reply_to: first.message_id as string, body: 'The rest of the files, and the page itself: open berth-planner.html to click through it.', attachments: files.slice(8), agent_session: 'ses_lean_files' } as Parameters<SimAgent['send']>[0]);
+  const first: any = await agent.send({ project_path: dir, subject: 'Berth planner: the first working page, its scope and the planning code', body: 'The scope, the planning code and the notes per berth.', attachments: files.slice(0, 8), agent_session: 'ses_lean_files' } as Parameters<SimAgent['send']>[0]);
+  const second: any = await agent.send({ project_path: dir, reply_to: first.message_id as string, body: 'The rest of the files, and the page itself: open berth-planner.html to click through it.', attachments: files.slice(8), agent_session: 'ses_lean_files' } as Parameters<SimAgent['send']>[0]);
   fileThread = String(first.thread_id);
+  for (const a of [...first.attachments, ...second.attachments] as { name: string; id: string }[]) ids[a.name] = a.id;
 });
 
 test.afterAll(async () => {
@@ -205,8 +207,9 @@ async function shoot(page: Page, name: string, close = false): Promise<void> {
 const pane = (page: Page) => page.locator('[data-attachment-pane]');
 
 async function openFile(page: Page, name: string): Promise<void> {
-  await page.getByRole('button', { name: `Open ${name}` }).first().click();
-  await expect(pane(page)).toBeVisible({ timeout: 20_000 });
+  await page.goto(`${url}#thread=${fileThread}&file=${ids[name]}&view=side`);
+  await page.reload();
+  await expect(pane(page)).toBeVisible({ timeout: 30_000 });
   if (await pane(page).evaluate((el) => el.classList.contains('ib-full'))) {
     await page.locator('[data-attachment-pane] [data-full-view-more]').click();
     await page.getByRole('menuitem', { name: 'Side by side', exact: true }).click();
@@ -217,8 +220,6 @@ async function openFile(page: Page, name: string): Promise<void> {
 
 test('1, 2 and 5: a thread beside its open HTML page, that page full screen, Markdown and code', async ({ browser }) => {
   const page = await open(browser);
-  await page.goto(`${url}#thread=${fileThread}`);
-  await expect(page.locator('article.ib-message').last()).toBeVisible({ timeout: 30_000 });
   await openFile(page, 'berth-planner.html');
   await shoot(page, '1-thread-html', true);
   await page.locator('[data-full-screen-toggle]').click();
@@ -227,12 +228,8 @@ test('1, 2 and 5: a thread beside its open HTML page, that page full screen, Mar
   await shoot(page, '2-html-full');
   await page.keyboard.press('Escape');
   await page.waitForTimeout(600);
-  await page.goto(`${url}#thread=${fileThread}`);
-  await expect(page.locator('article.ib-message').last()).toBeVisible({ timeout: 30_000 });
   await openFile(page, 'SCOPE.md');
   await shoot(page, '5-markdown');
-  await page.goto(`${url}#thread=${fileThread}`);
-  await expect(page.locator('article.ib-message').last()).toBeVisible({ timeout: 30_000 });
   await openFile(page, 'plan.ts');
   await shoot(page, '5-code');
   await page.context().close();
