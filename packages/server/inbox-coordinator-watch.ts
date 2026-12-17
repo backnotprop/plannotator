@@ -442,7 +442,8 @@ export function createCoordinatorWatch<L>(deps: CoordinatorWatchDeps<L>): Coordi
   // Every store line asks whether to arm the watch. The managed threads change only
   // on a coordinator save. Time, chat activity and waiters are still checked each time.
   let snapshot: InboxCoordinator[] | undefined;
-  const live = () => deps.coordinators.list().filter(isLiveCoordinator);
+  // The record's shared copies: the watch only reads them, and a look reads them again only after a change.
+  const live = () => deps.coordinators.listShared().filter(isLiveCoordinator);
   /**
    * Where a check's window of the person's messages starts (`coordinatorAskCheck`): the last check, `COORDINATOR_ASK_GRACE_MS`
    * back as its end was, or later where a note already named them or a look found them all logged.

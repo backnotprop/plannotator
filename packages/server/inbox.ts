@@ -7462,7 +7462,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     if (heldStoppedTimer || heldStoppedListeners.size === 0 || !coordinatorOn()) return;
     heldStoppedTimer = setTimeout(() => {
       heldStoppedTimer = null;
-      const snapshot = coordinators.list();
+      const snapshot = coordinators.listShared();
       const held = snapshot.flatMap((c) => (c.ended_at ? [] : c.managed.filter(isLiveEntry).map((m) => m.thread_id)));
       // And which coordinators say they are not running (the watch's `notRunning`, coordinator-wake.ts).
       const notRunning = snapshot.flatMap((c) => (c.ended_at ? [] : [`${c.id}=${JSON.stringify(coordinatorWatch?.notRunning(c.id) ?? null)}`]));

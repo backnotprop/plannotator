@@ -10310,6 +10310,11 @@ export class InboxStore {
     return next;
   }
 
+  /** Moves with every change the store holds in memory (a line placed, a record put back unwritten, a reload): what a reader worked out from the store alone stays true while it stays. */
+  memoryVersion(): string {
+    return `${this.seq} ${this.changes} ${this.launchesSeq}`;
+  }
+
   /** Changes whenever `launchedRoots` or `scheduledRunLaunches` would read differently: a reader may keep what it read until then. */
   launchesVersion(): number {
     return this.launchesSeq;

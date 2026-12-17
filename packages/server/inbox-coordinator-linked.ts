@@ -306,7 +306,7 @@ export function createLinkedCoordinatorDoor(deps: LinkedDoorDeps) {
 
 /** The coordinator's computer: what it last read of the threads its coordinators started on the others. */
 export interface LinkedReadingsDeps {
-  coordinators: Pick<InboxCoordinatorStore, "list">;
+  coordinators: Pick<InboxCoordinatorStore, "list" | "listShared">;
   on: () => boolean;
   /** The threads a coordinator only follows on linked computers (inbox-coordinator-choices.ts). Absent: none. */
   followed?: (c: InboxCoordinator) => readonly { thread: string; machine: string }[];
@@ -349,7 +349,7 @@ export function createLinkedReadings(deps: LinkedReadingsDeps) {
 
   /** Each coordinator's live threads on each linked computer, and the computers to ask what it started. */
   const held = () =>
-    deps.coordinators.list().flatMap((c) => {
+    deps.coordinators.listShared().flatMap((c) => {
       if (c.ended_at) return [];
       const by = new Map<string, string[]>(deps.machines().flatMap((machine) => (looks.has(keyOf(c.id, machine)) ? [[machine, []]] : [])));
       for (const m of c.managed) if (m.machine && isLiveEntry(m)) by.set(m.machine, [...(by.get(m.machine) ?? []), m.thread_id]);

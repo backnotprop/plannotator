@@ -201,7 +201,7 @@ test("several commands about agents of one computer at once: each one's machine 
   const readings = createLinkedReadings({
     now: () => Date.now(),
     on: () => true,
-    coordinators: { list: () => [{ id: "coo_x", managed: threads.map((thread_id) => ({ thread_id, machine: "inb_b" })) }] },
+    coordinators: { list: () => [{ id: "coo_x", managed: threads.map((thread_id) => ({ thread_id, machine: "inb_b" })) }], listShared: () => [{ id: "coo_x", managed: threads.map((thread_id) => ({ thread_id, machine: "inb_b" })) }] },
     machines: () => ["inb_b"],
     rowsOf: () => null,
     changed: () => {},
@@ -228,7 +228,7 @@ describe("a start whose answer was lost", () => {
     const readings = createLinkedReadings({
       now: () => state.at,
       on: () => true,
-      coordinators: { list: () => [c] },
+      coordinators: { list: () => [c], listShared: () => [c] },
       machines: () => ["inb_b"],
       rowsOf: () => null,
       changed: () => {},
@@ -263,7 +263,7 @@ describe("a start whose answer was lost", () => {
     const readings = createLinkedReadings({
       now: () => at,
       on: () => true,
-      coordinators: { list: () => [c] },
+      coordinators: { list: () => [c], listShared: () => [c] },
       machines: () => ["inb_b"],
       rowsOf: () => null,
       changed: () => {},
