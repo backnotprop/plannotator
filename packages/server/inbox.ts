@@ -4264,7 +4264,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** Each session's connection that was told so: its first poll is answered at once, so one that starts a subagent right away shows it. */
   const subagentsToldTo = new Map<string, unknown>();
   /**
-   * Agents in the cloud on the person's boat and Conductor accounts: on by default, and nothing goes to either until
+   * Agents in the cloud on the person's boat and Conductor accounts: off by default; on, nothing goes to either until
    * one is linked. Off (`cloud-agents`), no request goes to either (every one goes through `cloudAccounts.fetch` below),
    * their routes answer as unknown ones do, and no window or agent is told of them. A linked key stays where it is kept.
    */
