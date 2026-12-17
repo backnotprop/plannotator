@@ -115,7 +115,7 @@ export function ReplyLinks({ replies, phone, onJump }: { replies: InboxMessageWi
                     <span className="ib-rquote-tm">· {time}</span>
                   </span>
                 )}
-                <span className="ib-squote-w" dir="auto">{quoteLineText(message)}</span>
+                <span className="ib-squote-w" dir="auto">{quoteLineText(message, undefined)}</span>
               </button>
             </Tip>
             {message === newest && more > 0 && (
