@@ -259,6 +259,37 @@ describe.if(hasDom)('useInboxNotifications', () => {
     });
   }
 
+  test('a linked approval notice shows the summary of the card it opens', async () => {
+    away();
+    const older = { ...decision('m1/q1', 'other'), command_preview: 'echo unrelated' };
+    const fresh = { ...decision('m4/q1', 'checkout', 'Laptop'), command_preview: 'echo check · +1 line · Pushes changes' };
+    const third = decision('m2/q1', 'third');
+    await updateQueue([older, third]);
+    await updateQueue([older, fresh, third]);
+    expect(raised[0]!.body).toBe(fresh.command_preview);
+    await updateQueue([older, fresh]);
+    expect(raised[1]!.body).toBe(fresh.command_preview);
+    await updateQueue([older]);
+    expect(raised[2]!.body).not.toContain('echo');
+  });
+
+  test('outside the queue a permission notice reads the request, with the first command line instead of a stale subject', async () => {
+    away();
+    const body = ['```', 'echo inside-the-script', 'git push origin main', '```', '', 'Purpose: Publish the build', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+    await batch([message('m1', 'old', { body, author: { ...claude, session: 'perm:ses_a' } }), question('m1', 'q1')], list([{ id: 'old', section: 'waiting' }]));
+    expect(raised[0]!.body).toStartWith('echo inside-the-script · +1 line');
+    expect(raised[0]!.body).toMatch(/push/i);
+    expect(raised[0]!.body).not.toContain('Publish the build');
+  });
+
+  test('a permission notice never shows a credential from the command', async () => {
+    away();
+    const body = ['```', 'GITHUB_TOKEN=ghp_abcdefghijklmnopqrstuvwxyz0123456789 gh api /user', '```', '', ':::question', 'Codex wants to run a command', '', '- [ ] Allow once', '- [ ] Deny', ':::'].join('\n');
+    await batch([message('m1', 'old', { body, author: { ...claude, session: 'perm:ses_a' } }), question('m1', 'q1')], list([{ id: 'old', section: 'waiting' }]));
+    expect(raised[0]!.body).toStartWith('[hidden]');
+    expect(raised[0]!.body).not.toContain('ghp_');
+  });
+
   test('only passed-up worker questions alert, alongside linked decisions, from one updating queue', async () => {
     away();
     const existing = decision('m1/q1', 'old');

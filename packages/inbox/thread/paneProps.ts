@@ -26,6 +26,8 @@ export interface ThreadPaneProps {
   fullSidebar?: boolean;
   onFull?: (on: boolean) => void;
   notice?: ReactNode;
+  /** A coordinator's first message: drawn after message `after`; `hides`: the start with no goal, which is no message of the person's. */
+  firstCard?: { after: string | undefined; hides: string | null; card: ReactNode };
   /** Under the bar, above the scrolling body. */
   headLine?: ReactNode;
   /** At the top of the pane's foot, above the reply box: "Reconnecting…" and its Reload when no list is beside it. */

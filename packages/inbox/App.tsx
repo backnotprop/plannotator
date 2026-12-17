@@ -236,7 +236,6 @@ import { backTo, settleLanding } from './history';
 import { adoptSavedTheme, useInboxThemePick } from './theme';
 import { adoptSavedReviewSettings } from './reviewAnalysis';
 import { adoptSavedType } from './inboxFont';
-import { adoptSavedFavicon, chooseFavicon, useInboxFavicon } from './faviconChoice';
 import { adoptSavedReactions, hearReactionsEvent, onSavedReactionsFailed, reactionsReadMark } from './reactions';
 import type { SettingsSection } from './settingsRoute';
 import { hiddenKnownAnswers } from './feedbackKnown';
@@ -275,8 +274,6 @@ import { StarAskCard } from '@plannotator/ui/components/StarAskCard';
 import { InboxStartDialogs } from './startDialogs';
 import { CodeReviewOfferOpen } from './components/CodeReviewOffer';
 import { useCodeReviewOffer } from './codeReviewOffer';
-import { TabIconChoice } from './components/TabIconChoice';
-import { useTabIconChoice } from './tabIconChoice';
 import { ThemeChooser } from './components/ThemeChooser';
 import { openThemeSettings, useThemeChooser } from './themeChooser';
 import { boardInitiativeOf, cardsInInitiative, liveInitiatives, newCardProject } from './board/model';
@@ -311,7 +308,8 @@ import { hashOf, writeRoute } from './app/writeRoute';
 import { useCombinedHead } from './app/useCombinedHead';
 import { useCookieSwitch } from './app/useCookieSwitch';
 import { useTickRailHost } from './thread/tickRailPref';
-import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripStrayMsg, stripClickSignal, settleReviewsAlias } from './app/boot';
+import { useBareMessageLink } from './app/useBareMessageLink';
+import { TOUR_ENDED_STATE, settleTourEntry, settleOldExperimental, settleMovedSettings, stripClickSignal, settleReviewsAlias } from './app/boot';
 import { closeByPerson, closeInPlace, closeTo, covering, listCovered, rowElement, tourPageInFront, focusAfterOpen, SETTINGS_LATE_MS, FIRST_RUN_AGENTS_REFRESH_MS, FIRST_RUN_AGENTS_MIN_GAP_MS, platformOf, replyInProgress, listIntroHeldBack } from './app/focus';
 export { THREAD_READ_RETRY_MS, THREAD_READ_TIMEOUT_MS } from './app/constants';
 // The document UI's settings for the window, before the first render.
@@ -728,6 +726,7 @@ function Inbox() {
     };
   }, []);
   useInboxLinkClicks(inboxLink);
+  useBareMessageLink(route, () => showToast({ icon: 'warn', lead: 'Couldn’t find that message.' }));
 
   const listRow = useRef<string | null>(null);
   useEffect(() => {
@@ -737,7 +736,6 @@ function Inbox() {
       settleLanding();
       stripClickSignal();
       settleReviewsAlias();
-      stripStrayMsg();
       settleTourEntry();
       settleMovedSettings();
       const oldExperimental = settleOldExperimental();
@@ -750,7 +748,6 @@ function Inbox() {
     };
     stripClickSignal();
     settleReviewsAlias();
-    stripStrayMsg();
     settleOldExperimental();
     settleMovedSettings();
     window.addEventListener('hashchange', onHash);
@@ -1062,7 +1059,6 @@ function Inbox() {
       const next = await (takeSettingsAtLoad() ?? inboxApi.settings());
       adoptSavedTheme(next.theme);
       adoptSavedType(next);
-      adoptSavedFavicon(next.favicon);
       adoptSavedReactions(next.reactions, next.reactions_rev, reactionsMark);
       adoptSavedRows(next.rows, next.rows_rev, mark);
       adoptSavedSidebar(next.sidebar, next.sidebar_rev, sidebarMark);
@@ -3468,7 +3464,6 @@ function Inbox() {
       },
     },
   });
-  const faviconInUse = useInboxFavicon();
   useInboxBadges(mainSections, route.thread ?? null, latest);
   const { openQueue, decisionModeOn, decideInThread, decideQuestion, sittingDecisions, sittingRead, closeDecide, decisionsTouched } = useDecideSitting({ settings, decisions, setDecisions, decide, setDecide, decideOpener, decisionWatch, refreshDecisions, refreshList, route });
   const waitingAgents = usePlanRecovery(latestRows, machines.self, readAccounts, (lead) => showToast({ lead, icon: 'check', wrap: true, hidden: !!toastNow.current?.onUndo }, 6000));
@@ -3756,19 +3751,11 @@ function Inbox() {
       go({ page: 'inbox', project: now.project ?? null, machine: now.machine, agent: now.agent, tag: now.tag, thread: threadId });
     },
   });
-  // The tab icon dialog ("Which favicon do you prefer?"; tabIconChoice.ts): an update-day dialog of the line, armed
-  // while it is `reveal.next`, 15 s into the page (the owner, 2026-11-10; reveal.ts `soonMayClaim`): no leave and no
-  // stillness, only Code review's guards (the page clear, nothing typed or open, no toast, settled).
+  // The 15 s dialogs' moment (reveal.ts `soonMayClaim`): no leave and no stillness, only Code review's guards (the page
+  // clear, nothing typed or open, no toast, settled).
   const soonClear = listIntroClear && updateDialog === null && !restarting;
-  const tabIconChoice = useTabIconChoice({
-    due: lineLatch?.next === 'tab_icon',
-    listLoaded: lineLatch !== null,
-    firstRun,
-    ...revealAt,
-    clear: soonClear,
-  });
-  // The "themes" dialog (approval "inbox-theme-chooser"; themeChooser.ts): right after the tab icon dialog in the line,
-  // for someone still on the default theme, armed while it is `reveal.next`, at the same 15 s moment.
+  // The "themes" dialog (approval "inbox-theme-chooser"; themeChooser.ts): first of the same-day group in the line,
+  // for someone still on the default theme, armed while it is `reveal.next`, 15 s into the page.
   const themeNow = useTheme();
   const pickTheme = useInboxThemePick();
   const themeChooser = useThemeChooser({
@@ -3783,7 +3770,7 @@ function Inbox() {
   // The "Star the repo" ask (approval "star-ask"): beside the line, never in its order (settings `reveal.aside`), at the
   // same calm moment (a thread read and left, 60 s into the page) while no other reveal is showing or claiming; its
   // claim runs the already-starred check, then the corner card shows.
-  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, tabIconChoice.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed') || simpleIntros.busy;
+  const otherRevealActive = [snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, themeChooser.stage].some((stage) => stage === 'open' || stage === 'claimed') || simpleIntros.busy;
   const starReveal = useStarReveal({
     due: lineLatch?.aside.includes('star') === true,
     listLoaded: lineLatch !== null,
@@ -3843,8 +3830,6 @@ function Inbox() {
     starReveal.stage !== 'open' &&
     starReveal.stage !== 'claimed' &&
     !simpleIntros.busy &&
-    tabIconChoice.stage !== 'open' &&
-    tabIconChoice.stage !== 'claimed' &&
     themeChooser.stage !== 'open' &&
     themeChooser.stage !== 'claimed';
   // Settings → Rows' "Your list" (approval "inbox-rows-settings-page"): the person's newest rows, whatever their group.
@@ -4278,7 +4263,7 @@ function Inbox() {
   // Nothing is decided before the settings are read: they can come after the rows, and the line would stay away all load.
   const listLine = usePlacedListLine(listAsk && offerLinesFree && !inlineAsk ? 'ask' : notifications.slept && notifications.permission === 'granted' && offerLinesFree ? 'slept' : null, (line) => (line === 'ask' ? listAsk !== null && !inlineAsk : notifications.slept !== null && notifications.permission === 'granted'), settings !== null && latest && shown && route.page === 'inbox' ? `${shown.some((group) => group.threads.length > 0)}|${route.project}|${route.machine}|${route.agent}|${route.tag}` : null);
   // One of the line's dialogs is claimed or open now: the load arms nothing else meanwhile (`lineLatch`).
-  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, tabIconChoice.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'claimed' || stage === 'open') || simpleIntros.busy;
+  const stagesBusy = [voiceIntro.stage, snoozeIntro.stage, boardReveal.stage, broReveal.stage, agentRulesReveal.stage, routinesReveal.stage, workDecisionsReveal.stage, gridNoticeReveal.stage, personalAgentsReveal.stage, priorityReveal.stage, grillMeTipReveal.stage, themeChooser.stage, starReveal.stage, codeReviewOffer.stage, reviewWelcome.stage].some((stage) => stage === 'claimed' || stage === 'open') || simpleIntros.busy;
   useEffect(() => setLineStagesBusy(stagesBusy), [stagesBusy]);
   // The agent-note dialog's moment (approval "inbox-one-time-dialogs": day 0 is setup, one after another): once the
   // tour's screens are gone (the entry screen, its intro, the tour itself), and only when the Inbox's line says this
@@ -5308,6 +5293,7 @@ function Inbox() {
     },
   );
 
+  const tourComposeOpen = tourOn && tourFixture && tourTransport && tourState.compose === 'open';
   return (
     <NativeDiagramProvider>
     <WaitingAgents.Provider value={waitingAgents}>
@@ -5327,6 +5313,7 @@ function Inbox() {
       data-stack={!tourOn && (stack.thread || stack.file) ? [stack.thread && 'thread', stack.file && 'file'].filter(Boolean).join(' ') : undefined}
       // The thread in full screen: the list is hidden under it (inbox.css), not taken off the page.
       data-thread-full={full ? '' : undefined}
+      data-steps-covered={phone && (searchOpen || compose || tourComposeOpen) ? '' : undefined}
       data-tour={tourOn ? String(tourState.step) : undefined}
     >
       {/* The sidebar's Customize panel (approval "inbox-sidebar-customize"): one for the window, beside the sidebar or, on a phone, a bottom sheet. */}
@@ -5660,20 +5647,6 @@ function Inbox() {
       <InboxStartDialogs ready={latest !== null && !firstRun && !tourOn && soonClear} launchDue={settings?.reveal?.launch === true} launchMay={reviewWelcome.launchMay} heldBack={oneTimeHeldBack} agents={agents} rereadAgents={refreshAgents} plannotatorVersion={latest?.version ?? settings?.version} />
       {sidebarTip.stage === 'open' && <SidebarTipCard gone={!sidebarDocked || !listIntroClear || sidebarCustomizing} onSay={say} onLeave={sidebarTip.close} />}
       {simpleIntros.dialog}
-      {tabIconChoice.stage === 'open' && (
-        <TabIconChoice
-          phone={phone}
-          current={faviconInUse ?? 'glass'}
-          title={document.title}
-          onUse={(style) => {
-            // Settings' own save (config.json `favicon`): plan review, code review and annotate show it at their next load.
-            void chooseFavicon(style);
-            tabIconChoice.close();
-          }}
-          // Escape or a click outside: the tab's own icon is back (the dialog put it back), nothing saved. Final.
-          onDismiss={tabIconChoice.close}
-        />
-      )}
       {themeChooser.stage === 'open' && (
         <ThemeChooser
           inUse={{ light: themeNow.lightTheme, dark: themeNow.darkTheme, mode: themeNow.mode }}
@@ -5776,7 +5749,7 @@ function Inbox() {
           />
         </div>
       )}
-      {tourOn && tourFixture && tourTransport && tourState.compose === 'open' && (
+      {tourComposeOpen && (
         <ComposeDialog
           request={{ body: tourComposeBody(tourFixture) }}
           phone={phone}

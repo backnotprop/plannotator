@@ -617,7 +617,7 @@ for (const phone of [false, true]) {
 test.skipIf(!hasDom)('the page: where it starts agents shows once boat or Conductor is linked, read from what is linked alone', async () => {
   const { CoordinatorPage } = await import('./CoordinatorPage');
   const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
-  // Off (the hidden switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
+  // Off (the switch `cloud-agents`), nothing is asked and nothing shows, whatever is linked.
   for (const [on, linked] of [[false, [{ provider: 'boat', account: 'dana-reyes' }]], [true, []], [true, [{ provider: 'boat', account: 'dana-reyes' }]]] as const) {
     setCloudAgentsSwitch(on);
     const asked: string[] = [];
@@ -766,39 +766,52 @@ test.skipIf(!hasDom)('a mention opens a tab in the owning chat, then navigates n
   }
 });
 
-test.skipIf(!hasDom)('welcome: an older coordinator opens the saved instructions from setup without a greeting or a wake', async () => {
-  const { ChatWelcome } = await import('./ChatWelcome');
-  const old = coordinator({ instructions: { text: 'Ask before spending.', at: iso(MIN) } });
-  const sent = answerWrites(() => old);
-  const view = (setup: boolean) => <ChatWelcome coordinator={old} host="pi" setup={setup} />;
-  await render(view(false));
-  expect(document.querySelector('[data-welcome-open], .ib-wc')).toBeNull();
-  await rerender(view(true));
-  await act(async () => document.querySelector<HTMLButtonElement>('[data-welcome-open]')!.click());
-  expect(document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!.value).toBe('Ask before spending.');
-  expect(sent).toEqual([]);
-  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-begin')!.click());
-  expect(sent).toHaveLength(1);
-  expect(sent[0]!.body.settings).toEqual({});
-  expect(sent[0]!.body.welcome).toBeUndefined();
+const typeRules = (words: string) => act(async () => {
+  const text = document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!;
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, words);
+  text.dispatchEvent(new Event('input', { bubbles: true }));
 });
 
-test.skipIf(!hasDom)('welcome: editing a promoted chat and sending directly commits just those choices before the reply', async () => {
-  const { ChatWelcome } = await import('./ChatWelcome');
+test.skipIf(!hasDom)('first message: untouched it gives Send nothing to save; changed, it saves just that, and is kept when the chat is left', async () => {
+  const { WelcomeMessage } = await import('./WelcomeMessage');
   const { pendingWelcome } = await import('./welcomeValue');
   const c = coordinator({ welcome: 'pending' });
-  const sent = answerWrites(() => c);
-  await render(<ChatWelcome coordinator={c} host="pi" />);
-  expect(pendingWelcome.has(c.thread_id)).toBe(false);
-  const text = document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!;
-  await act(async () => {
-    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(text, 'Write in German.');
-    text.dispatchEvent(new Event('input', { bubbles: true }));
-  });
-  await act(async () => { await pendingWelcome.get(c.thread_id)!(); });
+  const sent = answerWrites(() => ({ ...c, welcome: 'done' }));
+  const view = (key: string) => <WelcomeMessage key={key} coordinator={c} host="pi" name="Harbor" goal="sent" />;
+  await render(view('first'));
+  // A chat on a computer that is away: an untouched card must not stand in the way of a reply.
+  expect(pendingWelcome.get(c.thread_id)).toBeUndefined();
+  await typeRules('Write in German.');
+  await rerender(<i />);
+  expect(pendingWelcome.get(c.thread_id)).toBeUndefined();
+  await rerender(view('again'));
+  expect(pendingWelcome.get(c.thread_id)?.words).toBe('Write in German.');
+  await act(async () => { await pendingWelcome.get(c.thread_id)!.save(); });
   expect(sent).toHaveLength(1);
-  expect(sent[0]!.body).toMatchObject({ settings: {}, welcome: 'done', instructions: 'Write in German.' });
-  expect(pendingWelcome.has(c.thread_id)).toBe(false);
+  expect(sent[0]!.body).toMatchObject({ settings: {}, welcome: 'done', with_message: true, instructions: 'Write in German.' });
+  expect(pendingWelcome.get(c.thread_id)).toBeUndefined();
+});
+
+test.skipIf(!hasDom)('first message: answered, it is one line whose Change opens it again', async () => {
+  const { WelcomeMessage } = await import('./WelcomeMessage');
+  const { pendingWelcome } = await import('./welcomeValue');
+  const c = coordinator({ welcome: 'done', instructions: { text: 'Ask before spending.', at: iso(MIN) } });
+  answerWrites(() => c);
+  await render(<WelcomeMessage coordinator={c} host="pi" name="Harbor" goal="sent" />);
+  expect(document.querySelector('.ib-wc-instructions')).toBeNull();
+  await act(async () => document.querySelector<HTMLButtonElement>('[data-welcome-open]')!.click());
+  expect(document.querySelector<HTMLTextAreaElement>('.ib-wc-instructions textarea')!.value).toBe('Ask before spending.');
+  await typeRules('');
+  expect(pendingWelcome.get(c.thread_id)?.words).toBeTruthy();
+});
+
+test('first message: every change on the card has words to send, and no change has none', async () => {
+  const { welcomeWords } = await import('./welcomeValue');
+  const worker = (agent: string, name: string, machine: string, computer: string) => ({ agent, name, machine, computer });
+  const ready = [worker('pi', 'Pi', 'studio', 'Studio'), worker('pi', 'Pi', 'laptop', 'Laptop'), worker('codex', 'Codex', 'studio', 'Studio')];
+  expect(welcomeWords({}, { workers: ready.map(({ agent, machine }) => ({ agent, machine })) }, ready)).toBeNull();
+  expect(welcomeWords({}, { workers: [{ agent: 'pi', machine: 'laptop' }, { agent: 'codex', machine: 'studio' }] }, ready)).toBe('Use Pi on Laptop and Codex.');
+  for (const next of [{ workers: [] }, { cloud: { providers: [], rule: '' } }, { cloud: { providers: ['boat' as const], rule: 'Long tests only.' } }]) expect(welcomeWords({}, next, ready)).toBeTruthy();
 });
 
 test.skipIf(!hasDom)('welcome: empty, five and twelve workers fit one group, with individual choices by computer and a fix for sign-in', async () => {
@@ -808,15 +821,14 @@ test.skipIf(!hasDom)('welcome: empty, five and twelve workers fit one group, wit
   const there = { ...here, name: 'Laptop', machine: 'laptop' };
   let value: import('./welcomeValue').WelcomeValue = {};
   const view = (computers: import('./coordinatorComputers').Computers) => (
-    <CoordinatorWelcome computers={computers} value={value} onChange={(next) => { value = next; }} onBegin={() => {}} />
+    <CoordinatorWelcome computers={computers} value={value} onChange={(next) => { value = next; }} />
   );
   await render(view([{ ...here, workers: [] }]));
   expect(document.querySelector('[data-connect-prompt]')).not.toBeNull();
-  expect(document.querySelector('.ib-wc-begin:disabled')).toBeNull();
   await rerender(view([{ ...here, workers: [...agents.slice(0, 4), { agent: 'muse', name: 'Muse', code: 'signed_out' }] }]));
   const group = () => document.querySelector<HTMLButtonElement>('.ib-wc-group [role=checkbox]')!;
   expect(group().getAttribute('aria-checked')).toBe('true');
-  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-fix')!.click());
+  await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-group .ib-wc-link')!.click());
   expect(document.querySelectorAll('.ib-wc-list [aria-checked=true]')).toHaveLength(4);
   expect(document.querySelector('.ib-wc-problem .ib-wc-hint')?.textContent).toContain('Studio');
   await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-done')!.click());
@@ -840,12 +852,11 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
   const { setCloudAgentsSwitch } = await import('../cloud/cloudAgentsOn');
   let linked: { provider: string }[] = [];
   let requests = 0;
-  let opened = false;
   globalThis.fetch = Object.assign(async () => { requests++; return Response.json({ linked }); }, { preconnect: realFetch.preconnect });
   let value: import('./welcomeValue').WelcomeValue = {};
   const view = (key: string) => (
     <CoordinatorWelcome key={key} computers={[{ name: 'Studio', machine: 'studio', home: null, workers: [], projects: [] }]}
-      onOpenCloud={() => { opened = true; }} value={value} onChange={(next) => { value = next; }} onBegin={() => {}} />
+      value={value} onChange={(next) => { value = next; }} />
   );
   try {
     setCloudAgentsSwitch(false);
@@ -853,8 +864,7 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
     expect(requests).toBe(0);
     expect(document.querySelector('.ib-wc')?.textContent).not.toContain('boat');
     await act(async () => setCloudAgentsSwitch(true));
-    await act(async () => document.querySelector<HTMLButtonElement>('.ib-wc-hint .ib-wc-link')!.click());
-    expect(opened).toBe(true);
+    expect(document.querySelector('.ib-wc-hint .ib-wc-link')!.getAttribute('href')).toBe('#settings/cloud-agents');
     linked = [{ provider: 'boat' }, { provider: 'conductor' }];
     await rerender(view('linked'));
     expect(document.querySelectorAll('.ib-wc-providers [aria-checked=true]')).toHaveLength(2);
@@ -871,4 +881,35 @@ test.skipIf(!hasDom)('welcome: cloud off makes no request, an unlinked account o
   } finally {
     setCloudAgentsSwitch(false);
   }
+});
+
+test.skipIf(!hasDom)('Review switches the sent picture without losing feedback, and words take precedence over shipping', async () => {
+  const { ReviewItem } = await import('./ReviewItem');
+  const { useState } = await import('react');
+  const pictures = ['Before', 'After'].map(label => ({
+    label, file: { id: label, kind: 'video', name: label } as import('@plannotator/core/inbox-types').InboxAttachmentState,
+  }));
+  let sent = '';
+  function Example() {
+    const [draft, set] = useState<import('./ReviewItem').ReviewDraft>({ words: '', marks: [] });
+    return <ReviewItem item={{ id: 'new', title: 'A wider card', status: 'Ready', words: 'Use the width', summary: '', pictures, start: 1, waiting: true, ships: true }}
+      draft={draft} change={patch => set(old => ({ ...old, ...patch }))} pending={false} thread={() => {}} send={() => { sent = draft.words; }} />;
+  }
+  await render(<Example />);
+  const send = host!.querySelector<HTMLButtonElement>('.ib-look-go')!;
+  expect(send.textContent).toBe('Ship it');
+  expect(host!.querySelector('textarea')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-controls button.ib-co-btn:not([aria-pressed])')!.click());
+  const field = host!.querySelector('textarea')!;
+  expect(host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.disabled).toBe(true);
+  expect(host!.querySelector('video')!.src).toContain('/After/video?version=sent');
+  act(() => {
+    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, 'Keep the margin');
+    field.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-goal-switch button')!.click());
+  expect(host!.querySelector('video')!.src).toContain('/Before/video?version=sent');
+  expect(host!.querySelector('.ib-look-status .ib-look-go')).toBeNull();
+  act(() => host!.querySelector<HTMLButtonElement>('.ib-look-foot .ib-look-go')!.click());
+  expect(sent).toBe('Keep the margin');
 });

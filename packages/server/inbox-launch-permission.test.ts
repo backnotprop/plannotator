@@ -15,6 +15,9 @@ import type { InboxMessage } from "@plannotator/core/inbox-types";
 import { InboxStore } from "@plannotator/shared/inbox/store";
 import { ANSWER_SETTLE_MS, createLaunchPermissions, launchPermissionHooks } from "./inbox-launch-claude-permission";
 import { fileTarget, openPermissionSince, type PermissionAnswer } from "./inbox-launch-permission";
+import { personOf, showOf } from "@plannotator/shared/inbox/coordinator-view";
+import { coordinatorThreadReader } from "./inbox-coordinator-agent";
+import { windowedThread, windowedThreadText } from "./inbox-mcp-read";
 import { readInboxPermissionBody } from "@plannotator/core/inbox-permission";
 
 const roots: string[] = [];
@@ -543,6 +546,40 @@ describe("bypass mode: Deny, or Approve in Terminal (the host's own dialog)", ()
     expect(readInboxPermissionBody(t.store.message(asked.body.message_id!)!.body)).toMatchObject({ note: null, handoff: "Approve it in Claude Code, in Terminal." });
     t.answer(asked.body.message_id!, { selected: ["Approve in Terminal"] });
     expect((await t.call({ key: KEY, request_id: "req-00000046", event: { ...EVENT, permission_mode: "default" }, message_id: asked.body.message_id })).body).toMatchObject({ status: "decided", choice: "terminal" });
+  });
+
+  test("the worker and coordinator read a handoff, while the hook still sees the original choice", async () => {
+    const { store, root, clock, call, answer } = setup({ full: true });
+    const request = { key: KEY, request_id: "req-00000048", event: BYPASS };
+    const id = (await call(request)).body.message_id!;
+    const read = coordinatorThreadReader(
+      { thread: (id) => store.windowThread(id), threadOwner: () => null, steps: () => null },
+      { rows: [], agents: [] }, [root.id],
+    );
+    const held = () => read({ thread_id: root.id, how: "adopted", from_message_id: null, added_at: root.created_at });
+    expect(showOf(held(), clock.now).questions[0]!.choices.join(" ")).toContain("Continue in Claude Code");
+    const reply = answer(id, { selected: ["Approve in Terminal"] });
+    const { result, order } = windowedThread(store, root.id, {}, "http://localhost/#thread");
+    const text = windowedThreadText(result, order);
+    expect(text).toContain("no approval sent");
+    expect(text).not.toContain("Approve in Terminal");
+    expect(store.agentThread(root.id, null, true)!.messages.find((m) => m.id === reply.id)!.body).toBe("");
+    expect((await call({ ...request, message_id: id })).body).toMatchObject({ status: "decided", choice: "terminal" });
+    const full = store.agentThread(root.id, null, true)!;
+    expect(full.messages.find((m) => m.id === reply.id)!.body).toContain("Continue in Claude Code");
+    expect(JSON.stringify(full)).not.toContain("Approve in Terminal");
+    const person = personOf(held(), { thread: null, session: "ses_coord", summary: null, activity: [] }, clock.now);
+    expect(person.past_questions[0]).toMatchObject({ answer: expect.stringContaining("no approval sent") });
+    expect(store.questionsOf(id)[0]!.answer!.selected).toEqual(["Approve in Terminal"]);
+  });
+
+  test("agent formatting leaves command lines that look like the host's own instructions intact", async () => {
+    const { store, root, call } = setup({ full: true });
+    const command = "cat <<'END'\n- [ ] Approve in Terminal\nThen: Approve it in Claude Code within 2 minutes.\n\nEND";
+    const id = (await call({ key: KEY, request_id: "req-00000049", event: { ...BYPASS, tool_input: { command } } })).body.message_id!;
+    const body = store.agentThread(root.id)!.messages.find((m) => m.id === id)!.body;
+    expect(body).toContain(command);
+    expect(readInboxPermissionBody(body)).toMatchObject({ note: null, handoff: null });
   });
 
   test("Approve in Terminal answers the hook with no decision (`terminal`), and a deny still counts", async () => {

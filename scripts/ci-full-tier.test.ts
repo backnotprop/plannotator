@@ -35,10 +35,10 @@ const repoRoot = resolve(import.meta.dir, '..');
 const WF_DIR = join(repoRoot, '.github/workflows');
 const GATE = 'Heavy CI (all green)';
 /** The suites heavy.yml calls: never on a PR or a push, no timer of their own. */
-const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'inbox-login-session.yml', 'dast.yml'];
+const CALLED = ['test.yml', 'inbox-e2e.yml', 'browser-smoke.yml', 'windows.yml', 'inbox-pi.yml', 'inbox-claude-code.yml', 'dast.yml'];
 const HEAVY_ONLY = CALLED.filter((f) => f !== 'test.yml').concat('e2e-slice.yml');
-/** The light tier: every PR and every push to main. */
-const LIGHT = ['test.yml', 'security.yml'];
+/** No test run on a PR or a merge (the owner, 2026-12-16): these once ran there and must not again. */
+const NO_PR_OR_PUSH = ['test.yml', 'security.yml', 'release.yml', 'mobile-contract.yml'];
 
 type Job = { name?: string; if?: string; needs?: string | string[]; uses?: string; permissions?: Record<string, string>; outputs?: Record<string, string>; steps?: { name?: string; if?: string; run?: string; uses?: string; with?: Record<string, unknown>; env?: Record<string, string> }[] };
 type Workflow = {
@@ -112,11 +112,12 @@ describe('CI tiers', () => {
     }
   });
 
-  for (const file of LIGHT) {
-    test(`${file}: the light tier, on every PR and every push to main`, () => {
+  for (const file of NO_PR_OR_PUSH) {
+    test(`${file}: a PR or a push to main starts no run; it still runs by hand`, () => {
       const { on } = workflow(file);
-      expect(on.pull_request).toBeDefined();
-      expect(on.push?.branches ?? []).toContain('main');
+      expect(on.pull_request, 'a PR trigger').toBeUndefined();
+      expect(on.push?.branches, 'a push to a branch').toBeUndefined();
+      expect('workflow_dispatch' in on, 'run by hand').toBe(true);
     });
   }
 
@@ -193,7 +194,7 @@ describe('CI tiers', () => {
       ] as const) expect(Boolean(evaluate(apps!.if!, { github, needs })), JSON.stringify(needs)).toBe(runs);
       const handed = Object.entries(suites).filter(([, job]) => (job as { with?: Record<string, string> }).with?.apps === 'heavy-apps');
       // Not Test: only its OpenCode 2 job builds the apps, and its plan, Checks and lanes must not wait for them.
-      expect(handed.map(([id]) => id).sort()).toEqual(['browser-smoke', 'dast', 'inbox-claude-code', 'inbox-login-session', 'inbox-pi']);
+      expect(handed.map(([id]) => id).sort()).toEqual(['browser-smoke', 'dast', 'inbox-claude-code', 'inbox-pi']);
       expect(needsOf(suites.test!)).not.toContain('apps');
       for (const [id, job] of handed) {
         expect(needsOf(job), id).toContain('apps');
@@ -297,7 +298,6 @@ describe('CI tiers', () => {
       const draftStep = steps.find((step) => step.id === 'draft')!;
 
       test(`${file}: the draft state is read live from the API, first; anything but "true" (false, an error, garbage) is not a draft`, () => {
-        expect(wf.on.pull_request?.types).toEqual(['opened', 'synchronize', 'reopened', 'ready_for_review']);
         expect(draftStep.if).toBe("github.event_name == 'pull_request' && github.event.action != 'ready_for_review'");
         expect(steps.indexOf(draftStep), "before checkout: none of the PR's code has run").toBe(0);
         expect(gate.permissions?.['pull-requests']).toBe('read');

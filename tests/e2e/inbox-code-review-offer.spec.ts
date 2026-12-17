@@ -87,7 +87,6 @@ async function world(codeReview?: boolean): Promise<World> {
       inboxSound: { dialogShownFor: VERSION },
       inboxListIntro: { shownAt: past, version: 2 },
       inboxVoiceIntro: { shownAt: past },
-      favicon: 'glass',
       inboxSnoozeIntro: { shownAt: lastShown },
       inboxBoard: false,
       inboxSteps: false,

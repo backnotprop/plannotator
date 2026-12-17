@@ -22,7 +22,7 @@ test.afterAll(async () => removeInboxScratch());
 const bubbles = (pane: Locator) =>
   pane.evaluate((section) => {
     const feed = section.querySelector<HTMLElement>('.ib-pbody')!;
-    const articles = [...feed.querySelectorAll<HTMLElement>('article.ib-message')];
+    const articles = [...feed.querySelectorAll<HTMLElement>('article.ib-message:not([data-co-first])')];
     const rows = articles.map((article, i) => {
       const body = article.querySelector<HTMLElement>('.ib-body')!;
       const box = article.getBoundingClientRect();
@@ -137,7 +137,8 @@ test('cards fill the column and other messages keep their bubbles, on a computer
   await expect.poll(() => fake.wakes().length, { timeout: 30_000 }).toBeGreaterThan(0);
   const first = fake.wakes()[0]!;
   const pane = page.locator('section.ib-pane[data-co-chat]').first();
-  const articles = pane.locator('article.ib-message');
+  // Its first message, the card, is the Inbox's and has a spec of its own (inbox-coordinator-first-message).
+  const articles = pane.locator('article.ib-message:not([data-co-first])');
   await expect(articles).toHaveCount(2, { timeout: 30_000 });
   const chat = (await pane.getAttribute('data-thread-id'))!;
   const as = (body: string, more: Record<string, unknown> = {}) => mcp({ reply_to: first.id, agent_session: first.sessionId, agent_host: 'claude-code', body, ...more });
@@ -242,7 +243,7 @@ test('cards fill the column and other messages keep their bubbles, on a computer
   await expect(phonePane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
   const step = phonePane.locator('[data-fold-step]');
   while (await step.count()) await step.first().click();
-  await expect(phonePane.locator('article.ib-message')).toHaveCount(14);
+  await expect(phonePane.locator('article.ib-message:not([data-co-first])')).toHaveCount(14);
   await phone.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
   await settled(phone);
   await expectBubbles(phonePane, 'phone', true);
