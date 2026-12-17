@@ -74,6 +74,29 @@ describe("the merged read", () => {
     expect(await far.read()).toEqual([[]]);
   });
 
+  test("a fresh read gives what a computer holds now, also with an older read of it still out", async () => {
+    // Regression caught: Decide's Take back on a linked computer's thread opened on an empty end screen, its read
+    // answered from before the answer was a draft again.
+    let held = [decision(1, 1)];
+    let gate: Promise<void> | null = null;
+    const studio = peer(STUDIO, [DECISIONS_MARK], async () => {
+      const now = held;
+      await gate;
+      return Response.json({ decisions: now });
+    });
+    const far = createFarDecisions(() => [studio]);
+    await far.read();
+    held = [];
+    let open = () => {};
+    gate = new Promise((done) => (open = done));
+    await far.read();
+    held = [decision(1, 1)];
+    const fresh = far.readWorkers(new Set(), true);
+    gate = null;
+    open();
+    expect((await fresh).lists[0]!.map((d) => d.id)).toEqual([`${id(1)}/q1`]);
+  });
+
   test("a slow or broken door keeps the last answer", async () => {
     let broken = false;
     const studio = peer(STUDIO, [DECISIONS_MARK], () => {

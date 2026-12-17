@@ -168,8 +168,10 @@ export function createFarDecisions(peers: () => Iterable<DecisionsPeer>, waitMs 
         const workers = asked.size ? [...new Set(workersOf(peer.id))].filter((id) => asked.has(id)).sort() : [];
         const key = workers.join(",");
         latest.set(peer.id, key);
-        const read = refresh(peer, workers, key);
-        // A queue read after a Send needs the answer now. Other reads wait only for a new set of workers.
+        // A queue read after a Send, and a Take back's, need the answer now: a read already out may be from before it,
+        // so theirs goes after that one. Other reads wait only for a new set of workers.
+        const out = fresh ? inFlight.get(`${peer.id}\n${key}`) : undefined;
+        const read = out ? out.then(() => refresh(peer, workers, key)) : refresh(peer, workers, key);
         if (fresh || kept.get(peer.id)?.key !== key) await Promise.race([read, new Promise((done) => setTimeout(done, waitMs))]);
       }),
     );
