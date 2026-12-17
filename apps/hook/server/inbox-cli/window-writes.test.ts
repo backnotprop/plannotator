@@ -24,14 +24,10 @@ type WindowOnlyReason = "person" | "n/a" | "not yet";
 const LOCAL_WINDOW_WRITES: readonly string[] = ["POST projects/:id/name", "POST projects/:id/combine", "POST projects/:id/delete", "POST projects/:id/picture"];
 
 const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
-  "POST projects/:id/picture": "not yet",
   "POST threads/:id/seen": "n/a",
   "POST grid/seen": "n/a",
   "POST grid/hidden": "not yet",
   "POST pins": "not yet",
-  "POST agent-faces": "not yet",
-  "POST initiatives/:id": "not yet",
-  "POST projects/:id/tags": "not yet",
   "POST tag-colours": "not yet",
   "POST cards/(crd_[^/]+)": "not yet",
   "POST cards/move": "not yet",
@@ -58,7 +54,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST messages/:id/reopen": "not yet",
   "POST messages/:id/reply": "not yet",
   "POST messages/:id/action": "not yet",
-  "POST messages/:id/to": "not yet",
   "POST messages/:id/ack": "not yet",
   "POST messages/:id/look": "not yet",
   "POST messages/:id/look-seen": "n/a",
@@ -94,7 +89,6 @@ const WINDOW_ONLY: Readonly<Record<string, WindowOnlyReason>> = {
   "POST combine/hold": "not yet",
   // Trust folder: the machine's owner only, after its warning (inbox-launch.md, "Trusting a folder").
   "POST launch/:id/trust": "person",
-  "POST launch/:id/delete": "not yet",
   "POST rex/show": "n/a",
   "POST threads/:id/ask": "not yet",
   "POST threads/:id/ask/seen": "n/a",

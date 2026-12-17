@@ -8651,8 +8651,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
    * keep no author of their own (rename, archive, read and delete record theirs where they are written).
    */
   const COMMAND_LOGGED = /^\/api\/inbox\/threads\/([A-Za-z0-9_]+)\/(pin|priority|tags|snooze|mark-unread|remove-agent|remove-agent\/undo)$/;
+  /** The other changes a command makes that keep no author of their own: an agent's name or face, a project's icon or tags, a tag's rename, delete or restore, a message sent on, an agent's Delete. */
+  const COMMAND_LOGGED_MORE = /^\/api\/inbox\/(?:(agent-faces)|(?:projects|initiatives|messages|launch)\/([A-Za-z0-9_]+)(?:\/(picture|tags|to|delete))?)$/;
   const logCommandWrite = (req: Request, body: Record<string, unknown>) => {
-    const match = req.method === "POST" ? COMMAND_LOGGED.exec(new URL(req.url).pathname) : null;
+    const path = new URL(req.url).pathname;
+    const more = req.method === "POST" && body.by ? COMMAND_LOGGED_MORE.exec(path) : null;
+    const moreBy = more ? lineByOf(req, body) : undefined;
+    if (more && moreBy) process.stderr.write(`Inbox: ${path.slice("/api/inbox/".length)} by ${JSON.stringify(moreBy)}\n`);
+    const match = req.method === "POST" ? COMMAND_LOGGED.exec(path) : null;
     const by = match ? lineByOf(req, body) : undefined;
     if (match && by) process.stderr.write(`Inbox: thread ${match[1]} ${match[2]} ${JSON.stringify({ ...body, by: undefined, idempotency_key: undefined, serverSession: undefined })} by ${JSON.stringify(by)}\n`);
   };

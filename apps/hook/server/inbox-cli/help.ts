@@ -39,7 +39,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     undo: "A change is a message in the thread, as send_message's: there is no undo. --key <any string> makes a rerun send once.",
   },
   agents: {
-    intro: "The agents of the sidebar's Agents, on this computer and on linked ones: what each is doing, Stop and Try again on one the Inbox started, and starting or writing to one.",
+    intro: "The agents of the sidebar's Agents, on this computer and on linked ones: what each is doing, Stop and Try again on one the Inbox started, starting or writing to one, its name and icon, and deleting an ended one's record.",
     naming: [
       "<agent> is its id as list prints it (a launch id, or a session id), any session id it had, or the exact name it shows.",
       "  A name that fits two is refused with each id; part of a name never names one. A linked computer's agent is",
@@ -52,7 +52,7 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     ],
     shape:
       "list answers { agents: [agent, …], total, counts, next } (next: the mark for --after, or null); show answers { agent }.\n  An agent is { id, name, host, state, live, waiting, blocked, project, thread, model, effort, run, can, started_at, last_seen_at,\n  computer } (state: waiting, working, idle or ended; waiting: its threads that wait on the person; blocked: \"permission\" or\n  \"question\" while it asks the person in its own terminal; run: the run line's state, for one the Inbox started; can: \"stop\",\n  \"try_again\"); show adds run_line { state, since, cause } and steps { done, total, doing }",
-    undo: "Stop, Try again, start and message have no undo: the next message in its thread starts a stopped agent again. --key <any string> makes a rerun start or send once.",
+    undo: "Stop, Try again, start and message have no undo: the next message in its thread starts a stopped agent again. --key <any string> makes a rerun start or send once.\nrename and face print their undo. delete (only an ended agent the Inbox started) has none: without --yes it says what it would delete and changes nothing.",
     now: true,
   },
   subagents: {
@@ -126,9 +126,19 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     shape: "list answers { machines: [machine, …] }; a machine is { id, name, self, state, version, last_seen, both_ways, waiting, update }\n  (state: online, connecting, asleep (cannot be reached now), needs_update or revoked; update: the newer version it can take, or null).\n  outbox answers { waiting: [{ computer, what, thread, state, queued_at }, …] }",
   },
   tags: {
-    intro: "The tags of the Inbox's list, one per name across linked computers, with how many threads each holds.",
-    naming: ["To tag or untag a thread: plannotator inbox threads tag|untag <thread> <tag>. Use a tag's name as list prints it."],
-    shape: "list answers { tags: [{ name, threads }, …] }",
+    intro: "The tags of the Inbox's list, one per name across linked computers, with how many threads each holds; rename or delete one everywhere.",
+    naming: [
+      "<tag> is its name as list prints it. To tag or untag a thread: plannotator inbox threads tag|untag <thread> <tag>; a project: projects tag|untag.",
+      "A rename or a delete goes to this computer and each linked one that holds the tag; one that is asleep gets it when it is back.",
+    ],
+    shape: "list answers { tags: [{ name, threads }, …] }; a change answers { tag, done, waiting, refused } (the computers it changed on, waits for, or that refused)",
+    undo: "rename and delete print the command that undoes them (delete's: tags restore with the ids it took).",
+  },
+  messages: {
+    intro: "A message no session took yet (a reply waiting on a session that ended), sent on to another live session of its thread.",
+    naming: ["<thread> is named as in threads; <message id> starts each line of threads show <thread> --all; --to <session> is one of agents list --thread <thread>."],
+    shape: "move answers { message: { id, to, was } }",
+    undo: "move prints the command that sends it back, where it waited on a session.",
   },
   phones: {
     intro: "The phones paired with the Inbox on this computer and on each linked one (an experimental switch: list says where it is off).",

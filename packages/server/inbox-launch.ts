@@ -2801,9 +2801,9 @@ ${result.text}`);
     const launch = root.launch!;
     const state = stateOf(host);
     // From another machine: only what a person pressed in a window there (its Inbox checked; this door trusts its token),
-    // or a command's Stop or Try again there, which carries who ran it (`by`; that Inbox's forward, `commandSendsNow`).
+    // or a command's Stop, Try again or Delete there, which carries who ran it (`by`; that Inbox's forward, `commandSendsNow`).
     const byCommand = commandByOf(body);
-    if (door && !door.window && !(byCommand && (match[2] === "stop" || match[2] === "retry"))) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    if (door && !door.window && !(byCommand && (match[2] === "stop" || match[2] === "retry" || match[2] === "delete"))) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
     switch (match[2]) {
       case "stop":
         // An agent T3 Code runs: the Inbox can't stop it, and saying "stopped" would be false. Said in words an older

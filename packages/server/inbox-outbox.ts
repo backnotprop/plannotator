@@ -621,11 +621,11 @@ export function forwardsNow(route: string, body: Record<string, unknown>): boole
 
 /**
  * The send-now writes a command makes on a linked computer: `plannotator inbox projects delete` and `threads delete`;
- * `agents stop|resume` and `subagents stop`; `agents start|message` and `subagents message` (`messages`, `threads/:id/tell`).
+ * `agents stop|resume|delete` and `subagents stop`; `agents start|message` and `subagents message` (`messages`, `threads/:id/tell`).
  * Held while that computer is away, a delete would also take what was written there after the command said it was done,
  * and a stop or a start would act hours later with nobody looking.
  */
-const COMMAND_NOW = /^(?:(?:projects|threads)\/[^/]+\/delete|launch\/[^/]+\/(?:stop|retry)|threads\/[^/]+\/subagents\/stop|messages|threads\/[^/]+\/tell)$/;
+const COMMAND_NOW = /^(?:(?:projects|threads)\/[^/]+\/delete|launch\/[^/]+\/(?:stop|retry|delete)|threads\/[^/]+\/subagents\/stop|messages|threads\/[^/]+\/tell)$/;
 
 /**
  * A send-now write from a command on this computer, which goes as a press in the window does (online only): one of

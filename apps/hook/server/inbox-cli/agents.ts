@@ -44,7 +44,7 @@ export interface AgentShape {
 
 /** Its name as the window shows it to an agent: its title, its first thread, else its host's name (never the person's given name). */
 const nameOf = (a: InboxAgent) => a.label || a.title || a.first_thread?.name || inboxHostName(a.host ?? "agent", a.runtime);
-const labelOf = ({ agent, computer }: AgentRef) => (computer.self || !computer.name ? nameOf(agent) : `${nameOf(agent)} on ${computer.name}`);
+export const labelOf = ({ agent, computer }: AgentRef) => (computer.self || !computer.name ? nameOf(agent) : `${nameOf(agent)} on ${computer.name}`);
 
 /** Try again, where the run line offers it. */
 const RETRIES: ReadonlySet<InboxRunState> = new Set(["failed", "waiting_limit", "clone_failed", "clone_cancelled"]);

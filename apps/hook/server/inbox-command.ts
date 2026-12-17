@@ -906,7 +906,7 @@ export async function runInboxCommand(args: readonly string[], assets: InboxComm
   }
   const fetchRoute = pairedRoute ? { fetchRoute: pairedRoute } : {};
 
-  if (args[0] === "projects" || args[0] === "threads" || args[0] === "questions" || args[0] === "plans" || args[0] === "agents" || args[0] === "subagents" || args[0] === "pulls" || args[0] === "cards" || args[0] === "rules" || args[0] === "settings" || args[0] === "files" || args[0] === "machines" || args[0] === "computers" || args[0] === "phones" || args[0] === "tags") {
+  if (args[0] === "projects" || args[0] === "threads" || args[0] === "questions" || args[0] === "plans" || args[0] === "agents" || args[0] === "subagents" || args[0] === "pulls" || args[0] === "cards" || args[0] === "rules" || args[0] === "settings" || args[0] === "files" || args[0] === "machines" || args[0] === "computers" || args[0] === "phones" || args[0] === "tags" || args[0] === "messages") {
     // Who made a change (inbox-cli/caller.ts): an agent by its session or its shell's mark, the person at a terminal,
     // else "from the command line". Through the door, the pairing's agent, named by the Inbox.
     const caller = (session: string | null) => (pairedRoute ? { ok: true as const, by: null } : commandCallerOf(session, process.env));
