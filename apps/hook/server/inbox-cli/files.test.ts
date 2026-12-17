@@ -42,6 +42,7 @@ const AGENT = { host: "codex", session: "ses-cli-files", name: "Codex" };
 const DRAFT = "Unsent reply only the person has typed";
 const PENDING = "Unsent comment only the person has typed";
 const PHONE_HASH = "ab".repeat(32);
+const PHONE = "dev_01ARZ3NDEKTSV4RRFFQ69G5FAV";
 
 describe("files, computers and phones by command on real Inboxes", () => {
   const dirs: string[] = [];
@@ -106,7 +107,7 @@ describe("files, computers and phones by command on real Inboxes", () => {
     // A has a phone paired; B has phones off.
     mkdirSync(join(dataA, "inbox"), { recursive: true });
     const seen = new Date().toISOString();
-    writeFileSync(join(dataA, "inbox", "devices.jsonl"), `${JSON.stringify({ id: "dev_01ARZ3NDEKTSV4RRFFQ69G5FAV", name: "Ada's iPhone", platform: "ios", token_sha256: PHONE_HASH, created_at: seen, last_seen_at: seen, revoked_at: null, carriage: true })}\n`);
+    writeFileSync(join(dataA, "inbox", "devices.jsonl"), `${JSON.stringify({ v: 1, at: seen, id: PHONE, record: { id: PHONE, name: "Ada's iPhone", platform: "ios", token_sha256: PHONE_HASH, created_at: seen, last_seen_at: seen, revoked_at: null, carriage: true } })}\n`);
     const a = await startInboxServer({ dataDir: dataA, binaryPath: null, phones: true, tailscale: scriptedTailscale() });
     const b = await startInboxServer({ dataDir: dataB, binaryPath: null, phones: false, tailscale: scriptedTailscale() });
     try {
@@ -166,7 +167,7 @@ describe("files, computers and phones by command on real Inboxes", () => {
       const aId = (((await command(b.port, "machines", ["list"])).answer.machines as Json[]).find((m) => !m.self)!).id as string;
       const bName = (((await command(a.port, "machines", ["list"])).answer.machines as Json[]).find((m) => !m.self)!).name as string;
       const fromA = await command(a.port, "phones", ["list"]);
-      expect((fromA.answer.phones as Json[]).map((p) => p.name)).toEqual(["Ada's iPhone"]);
+      expect(fromA.answer).toMatchObject({ phones: [{ name: "Ada's iPhone" }] });
       expect(fromA.answer.not_listed.join(" ")).toContain(`Phones are off on ${bName}`);
       const fromB = await command(b.port, "phones", ["list", "--computer", aId]);
       expect((fromB.answer.phones as Json[]).map((p) => [p.name, typeof p.computer])).toEqual([["Ada's iPhone", "string"]]);
