@@ -4,7 +4,7 @@
  * Inbox, so the two-runtimes rule has nothing to mirror.
  *
  *   GET  /api/inbox/messages/:id/run     the message's blocks, runs and the project's saved names
- *   POST /api/inbox/messages/:id/run     { key, op: "start" | "stop" | "terminal", command, serverSession }
+ *   POST /api/inbox/messages/:id/run     { key, op: "start" | "stop" | "terminal" | "input", command | text, serverSession }
  *   POST /api/inbox/messages/:id/secret  { name, value | null, serverSession }   null removes it
  *
  * Who may press: the person's own window here (its Origin, this Host and this run's serverSession; over the
@@ -42,6 +42,7 @@ import {
 } from "@plannotator/core/inbox-run-blocks";
 // A message's run blocks and its action items' commands (each a Run beside its Copy): one list, one route.
 import { inboxActionRunOpen, parseInboxMessageRuns, type ParsedInboxActionRun } from "@plannotator/core/inbox-action-runs";
+import { INBOX_RUN_INPUT_MAX } from "@plannotator/core/inbox-run-asks";
 import { inboxActionRunsText, inboxRunLostStoppedText, inboxRunReportText, inboxSecretSavedText } from "@plannotator/core/inbox-run-guide";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
 import type { InboxStore } from "@plannotator/shared/inbox/store";
@@ -320,7 +321,14 @@ export function createInboxRunRoutes(options: InboxRunRoutesOptions) {
     const key = typeof body.key === "string" && INBOX_RUN_KEY_RE.test(body.key) ? body.key : null;
     if (!key) return json({ error: "key: a run block's key.", code: "validation_error" }, 422);
     const op = body.op;
-    if (op !== "start" && op !== "stop" && op !== "terminal") return json({ error: 'op: "start", "stop" or "terminal".', code: "validation_error" }, 422);
+    if (op !== "start" && op !== "stop" && op !== "terminal" && op !== "input") return json({ error: 'op: "start", "stop", "terminal" or "input".', code: "validation_error" }, 422);
+    if (op === "input") {
+      // The person's answer to a question the run waits on: to its stdin, never stored, logged or answered back.
+      const text = typeof body.text === "string" ? body.text : null;
+      if (text === null || text.length > INBOX_RUN_INPUT_MAX || /[\u0000-\u0008\u000a-\u001f\u007f]/.test(text)) return json({ error: "text: one line.", code: "validation_error" }, 422);
+      if (!options.runs.input(message.id, key, text, body.secret === true)) return json({ error: "It is no longer waiting for an answer.", code: "run_not_running" }, 409);
+      return json({ ok: true });
+    }
     if (op === "stop") {
       if (!options.runs.stop(message.id, key)) {
         // A run the last Inbox lost that still runs: stopped only when it is still that command; the agent hears it.
