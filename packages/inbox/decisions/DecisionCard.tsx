@@ -29,7 +29,7 @@ import { usePassedUpComments } from '../coordinator/usePassedUpComments';
 import type { FileRef } from '../fileRefs';
 import { answerWords, isPermissionDecision } from './model';
 import { cardFilesLine, decisionCardFiles } from './cardFiles';
-import { questionProse, questionAround } from '@plannotator/core/inbox-question-alone';
+import { proseParts, questionProse, questionAround } from '@plannotator/core/inbox-question-alone';
 import { DontAskCards } from '../components/DontAsk';
 import { CommentPictures, QuestionPictures } from '../commentPictures';
 import { attachmentPictureUrl, type LightboxPicture } from '../choicePictures';
@@ -130,9 +130,6 @@ export interface DecisionCardProps {
 const NO_ANSWERS: MessageBodyProps['answers'] = new Map();
 const noop = () => {};
 const noFooter = () => null;
-
-/** A picture, or a fence drawn as one: it has no height until it arrives. */
-const PROSE_MEDIA_RE = /!\[|^\s{0,3}(?:```|~~~)\s*(?:mermaid|dot|graphviz|svg|html|plannotator-diagram)\b/m;
 
 export function DecisionCard(props: DecisionCardProps) {
   const { decision } = props;
@@ -265,22 +262,26 @@ export function DecisionCard(props: DecisionCardProps) {
         {kind !== 'action' ? (
           <>
             {!isPermissionDecision(decision) && (props.body ? prose && (
-              <FoldedProse key={decision.id} hold={PROSE_MEDIA_RE.test(prose)} cardHasContext={!!q.context?.trim()}>
-                <MessageBody
-                  message={{ ...props.body.message, body: prose }}
-                  projectRoot={props.body.projectRoot}
-                  repo={props.body.repo}
-                  readOnly
-                  answers={NO_ANSWERS}
-                  onPick={noop}
-                  footerFor={noFooter}
-                  onOpenAttachment={(attachment: InboxAttachment) =>
-                    attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
-                  }
-                  onOpenFileRef={props.onOpenFileRef}
-                  onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
-                  onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
-                />
+              <FoldedProse key={decision.id} cardHasContext={!!q.context?.trim()}>
+                {proseParts(prose).map((part, i) => (
+                  <div key={i} className={part.drawn ? 'ib-dm-draw' : undefined}>
+                    <MessageBody
+                      message={{ ...props.body!.message, body: part.text }}
+                      projectRoot={props.body!.projectRoot}
+                      repo={props.body!.repo}
+                      readOnly
+                      answers={NO_ANSWERS}
+                      onPick={noop}
+                      footerFor={noFooter}
+                      onOpenAttachment={(attachment: InboxAttachment) =>
+                        attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
+                      }
+                      onOpenFileRef={props.onOpenFileRef}
+                      onOpenInlineImage={(image) => props.onImage([{ name: image.name, src: attachmentPictureUrl(image.id) }], 0)}
+                      onOpenUncapturedImage={(src, alt) => props.onImage([{ name: alt || 'image', src }], 0)}
+                    />
+                  </div>
+                ))}
               </FoldedProse>
             ) : decision.message.excerpt && <p className="ib-dm-excerpt">{decision.message.excerpt}</p>)}
             {props.permission ?? (props.body && !isPermissionDecision(decision) ? (
