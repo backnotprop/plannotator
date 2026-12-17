@@ -39,3 +39,4 @@ export const PullsPage = page('Reviews', (m) => m.PullsPage);
 export const ReviewsOff = page('Reviews', (m) => m.ReviewsOff);
 export const SheetPage = page('Reviews', (m) => m.SheetPage);
 export const StackPage = page('Reviews', (m) => m.StackPage);
+export const PullReview = page('Reviews', (m) => m.PullReview);

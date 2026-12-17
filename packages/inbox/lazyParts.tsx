@@ -179,9 +179,74 @@ export const PlatformPostPart = lazyPart(() => import('#platform-post'));
 /** Settings → Reviews (reviewSettings/ReviewsSettings.tsx): asked for when Settings opens, so it is in by the time the section is. */
 export const ReviewsSettingsPart = lazyPart(() => import('#reviews-settings'));
 
-const PARTS = [GuideReaderPart, SearchPalettePart, PlatformPostPart];
+const PARTS: { preload: () => Promise<unknown> }[] = [GuideReaderPart, SearchPalettePart, PlatformPostPart];
 
-/** Start the other pages on mount, then warm the heavier readers one per idle slot. Draws nothing. */
+/**
+ * A part the window draws only after a press (a pane, a dialog, a page): warmed after the readers, one per idle slot,
+ * so it is in before the person reaches for it. Called where the part is declared.
+ */
+export function warmLater(preload: () => Promise<unknown>): void {
+  PARTS.push({ preload });
+}
+
+/**
+ * True once `part` is in. While `wanted` (it was pressed), it is asked for at once, ahead of the parts still warming.
+ * One that cannot arrive turns true too: its Part then throws and the caller's boundary says so.
+ */
+export function usePartReady(part: { isLoaded: () => boolean; preload: () => Promise<unknown> }, wanted: boolean): boolean {
+  const [ready, setReady] = useState(part.isLoaded);
+  useEffect(() => {
+    if (ready || !wanted) return;
+    let live = true;
+    const done = () => live && setReady(true);
+    part.preload().then(done, done);
+    return () => {
+      live = false;
+    };
+  }, [part, ready, wanted]);
+  return ready || part.isLoaded();
+}
+
+/**
+ * A part drawn only after a press (a window, a dialog, a page's menu), as a component: in its own chunk, warmed once
+ * the list is drawn. Pressed before it is in, nothing is drawn until it is, as before any dialog opens; then it draws
+ * at once. One that cannot arrive says so with ui's notice (PanePart).
+ */
+export function pressPart<P extends object>(load: () => Promise<Loaded<P>>) {
+  const part = lazyPart(load);
+  warmLater(part.preload);
+  function Later(props: P) {
+    const ready = usePartReady(part, true);
+    return ready ? (
+      <PanePart onFailed={part.retry}>
+        <part.Part {...props} />
+      </PanePart>
+    ) : null;
+  }
+  return Object.assign(Later, { part });
+}
+
+/** Resolves once the list has rows on screen (or after a while without them), so warming never competes with them. */
+function listDrawn(): Promise<void> {
+  return new Promise((resolve) => {
+    // The window's own rows (inside #root), not a page's picture of them drawn before it ran.
+    const drawn = () => document.querySelector('#root [data-thread-id]') !== null;
+    if (typeof document === 'undefined' || drawn()) return resolve();
+    const watch = new MutationObserver(() => {
+      if (!drawn()) return;
+      watch.disconnect();
+      clearTimeout(late);
+      resolve();
+    });
+    const late = setTimeout(() => {
+      watch.disconnect();
+      resolve();
+    }, 10_000);
+    watch.observe(document.body, { childList: true, subtree: true });
+  });
+}
+
+/** Once the list is drawn, start the other pages, then warm the heavier readers and the later parts one per idle slot. Draws nothing. */
 export function WarmWindowParts({ preloadPages }: { preloadPages: () => Promise<unknown> }) {
   useEffect(() => {
     let cancelled = false;
@@ -203,7 +268,9 @@ export function WarmWindowParts({ preloadPages }: { preloadPages: () => Promise<
         cancel = () => clearTimeout(id);
       }
     };
-    void preloadPages().catch(() => {}).finally(() => next(0));
+    void listDrawn().then(() => {
+      if (!cancelled) void preloadPages().catch(() => {}).finally(() => next(0));
+    });
     return () => {
       cancelled = true;
       cancel();
