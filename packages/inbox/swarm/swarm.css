@@ -65,9 +65,8 @@
 @media (hover: hover) { .ib-swarm-tog:hover { background: var(--muted); color: var(--foreground); } }
 .ib-swarm-line[data-open] .ib-swarm-tog { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-swarm-tog:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }
-.ib-swarm-line .ib-ss-pile .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); background: var(--card); box-shadow: 0 0 0 2px var(--card); }
+.ib-swarm-line .ib-ss-pile .ib-mk { width: var(--ib-mark-20); height: var(--ib-mark-20); border-radius: var(--ib-mark-20-r); --ib-pile-fill: var(--card); }
 .ib-swarm-line .ib-ss-pile .ib-mk > svg, .ib-swarm-line .ib-ss-pile .ib-mk > img { width: var(--ib-mark-20-g); height: var(--ib-mark-20-g); }
-.ib-swarm-line .ib-ss-pile .ib-mk + .ib-mk { margin-left: -6px; }
 .ib-swarm-sum { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--ib-fs-13, 13px); font-weight: 500; color: var(--foreground); }
 .ib-swarm-sum b { font-weight: 550; color: color-mix(in oklab, var(--warning) 80%, var(--foreground)); }
 .ib-swarm-line[data-off] .ib-sw-look { opacity: 0.55; }
