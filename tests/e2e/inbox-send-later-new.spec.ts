@@ -50,6 +50,8 @@ function inbox() {
     JSON.stringify({ theme: { mode: 'dark', light: 'plannotator', dark: 'plannotator' }, inboxTextSize: 14, inboxRows: ['smallNames'], favicon: 'glass', inboxLaunch: { enabled: false }, inboxReveals: { ...E2E_GROUP_TIP_SEEN } }),
   );
   const folders = Object.fromEntries(['harbor', 'fern-api', 'quill-docs'].map((name) => [name, scratchProject(join(home, 'code'), name)]));
+  // Claude Code trusts the three projects, as on the person's own computer (Send, not Trust and start).
+  writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: Object.fromEntries(Object.values(folders).map((folder) => [folder, { hasTrustDialogAccepted: true }])) }));
   // The environment inbox-launch-claude.spec.ts starts its Inbox with (launch off at start, turned on after).
   const env = {
     PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
@@ -152,7 +154,7 @@ async function scheduleFromCompose(page: Page, on: Inbox, pace = 0, pictures = f
   /** The window's bottom row at 2x, with the menu open above it. */
   const closeUp = async (name: string) => {
     const box = (await foot.boundingBox())!;
-    const menu = await page.locator('[data-reply-plus-menu]').boundingBox();
+    const menu = (await page.locator('[data-reply-plus-menu]').count()) ? await page.locator('[data-reply-plus-menu]').boundingBox() : null;
     const top = Math.min(box.y, menu?.y ?? box.y) - 8;
     await page.screenshot({ path: join(shots, `${name}-bottom-row-2x.png`), scale: 'device', clip: { x: box.x - 8, y: top, width: box.width + 16, height: box.y + box.height + 8 - top } });
   };
