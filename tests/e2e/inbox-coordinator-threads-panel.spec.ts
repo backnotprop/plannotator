@@ -822,7 +822,8 @@ for (const kind of ['desktop', 'linked', 'phone'] as const) {
       if (phone) await page.locator('[data-co-phone-toggle]').first().click();
       await expect(row(page, worker)).toBeVisible({ timeout: 30_000 });
       await expect(row(page, worker).locator('[data-co-mark="action"]')).toBeVisible();
-      await row(page, worker).click();
+      // At its name: a row's hover actions sit right after the words.
+      await row(page, worker).click({ position: { x: 40, y: 16 } });
       const button = peek(page, worker).getByRole('button', { name: words });
       await expect(button).toBeVisible({ timeout: 15_000 });
       // Once, and as easy to tap as the rows around it.

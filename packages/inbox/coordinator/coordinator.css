@@ -74,18 +74,22 @@
 .ib-co-askrow:is([data-kind="doing"], [data-kind="todo"]) > .pn-space-icon { color: var(--primary); }
 .ib-co-askrow[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
 .ib-co-askrow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-/* A row's "Asked ↗" and "Answer ↗" (RowGo.tsx), right after its name, as a thread row's arrow (the person, 2026-12-17).
-   Their room is empty until the row or a link is pointed at or holds the keyboard's focus; then it takes their width, so
-   a long name is cut before them and nothing lies on it. */
+/* A goal row's "Asked ↗", "Answer ↗" (RowGo.tsx) and Hide: one group right after its name. Nothing moves when the row is
+   pointed at (the person, 2026-12-17): no room is made, and where a long name leaves none the group sits at the row's end,
+   over the name's tail, on the row's own hover colour. */
 .ib-co-asks li { position: relative; }
 .ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-gos { opacity: 1; pointer-events: auto; }
 .ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
-.ib-co-askrow > .ib-co-goslot { width: 0; margin-inline-start: -8px; font-size: var(--ib-fs-12, 12px); anchor-name: --co-ask-go; }
-.ib-co-asks li:is(:hover, :has(:focus-visible), :has(> .ib-co-gos:focus-within)) > .ib-co-askrow > .ib-co-goslot { width: 5em; margin-inline-start: 0; }
-.ib-co-asks li:is(:hover, :has(:focus-visible), :has(> .ib-co-gos:focus-within)):has(.ib-co-go + .ib-co-go) > .ib-co-askrow > .ib-co-goslot { width: 10.6em; }
+.ib-co-askrow > .ib-co-goslot { width: 0; margin-inline-start: -8px; anchor-name: --co-ask-go; }
+/* The colour under the group, opaque so a covered name does not show through: the row's own at rest (keyboard focus
+   lights nothing) and filled. */
+.ib-co-asks .ib-co-gos { --co-cover: var(--card); background: var(--co-cover); border-radius: 5px; }
+.ib-co-asks li:hover > .ib-co-gos, .ib-co-askrow[data-selected] + .ib-co-gos { --co-cover: color-mix(in srgb, var(--muted) 75%, var(--card)); }
+.ib-co-asks .ib-co-gos::before { content: ''; position: absolute; inset: 0 100% 0 auto; width: 8px; background: linear-gradient(to right, transparent, var(--co-cover)); }
 @supports (anchor-name: --co-go) {
-  .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; }
+  .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; margin-left: 8px; position-try-fallbacks: --co-ask-end; }
 }
+@position-try --co-ask-end { left: auto; right: 4px; margin-left: 0; }
 @media (max-width: 767px), (pointer: coarse) {
   .ib-co-askrow { min-height: 44px; }
   .ib-co-asks .ib-co-fold { min-height: 44px; padding-block: 12px 4px; }
@@ -133,6 +137,7 @@
 .ib-co-row:not(:has(.ib-co-goslot)):is(:hover, :focus-visible):has(+ .ib-co-gos) .ib-co-steps,
 .ib-co-row:not(:has(.ib-co-goslot)):has(+ .ib-co-gos:is(:hover, :focus-within)) .ib-co-steps { visibility: hidden; }
 .ib-co-goslot { flex: none; width: 24px; height: 22px; anchor-name: --co-go; }
+.ib-co-row:has(~ .ib-co-gos > .ib-co-hide) .ib-co-goslot { width: 50px; }
 /* Every row's slot has one name: a link's anchor is the one inside its own `<li>`, its containing block. */
 @supports (anchor-name: --co-go) {
   .ib-co-row:has(.ib-co-goslot) + .ib-co-gos { position-anchor: --co-go; top: anchor(top); left: anchor(left); right: auto; }
@@ -140,6 +145,35 @@
 /* The row keeps its hover fill while the pointer is on a link. */
 .ib-co-li:not([data-co-open]) > .ib-co-row:has(+ .ib-co-gos:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 @media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-gos, .ib-co-goslot { display: none; } }
+
+/* Hide (RowHide.tsx), in a row's group of quick links. Where nothing hovers, the drop-down and the goal page hide. */
+.ib-co-hide {
+  display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0;
+  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); cursor: pointer;
+}
+.ib-co-hide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-hide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-goal-hide { display: none; }
+.ib-goal-hide { align-items: center; gap: 6px; align-self: flex-start; padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .ib-goal-hide { display: inline-flex; min-height: 44px; }
+}
+
+/* "Hidden 3", last in the panel: folded, its arrow at the line's right end; each row with its Unhide. */
+.ib-co-hidden { margin-top: 10px; border-top: 1px solid var(--ib-hair); padding-top: 3px; }
+.ib-co-hidden .ib-co-gh { padding: 0; }
+.ib-co-hidden ul { list-style: none; margin: 0; padding: 0; }
+.ib-co-hiddenfold { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 8px 4px; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--muted-foreground); cursor: pointer; }
+.ib-co-hiddenfold:focus-visible, .ib-co-hiddenrow:focus-visible, .ib-co-unhide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-hiddenli { display: flex; align-items: center; gap: 4px; border-radius: 6px; }
+.ib-co-hiddenli:hover { background: var(--co-step, var(--ib-sel)); }
+.ib-co-hiddenrow { display: flex; flex: 1; min-width: 0; min-height: 32px; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--muted-foreground); text-align: left; cursor: pointer; }
+.ib-co-hiddenrow > .pn-space-icon { flex: none; width: 16px; height: 16px; }
+.ib-co-unhide { flex: none; min-height: 26px; margin-inline-end: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: none; font: inherit; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); cursor: pointer; }
+.ib-co-unhide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-hiddenfold, .ib-co-hiddenrow, .ib-co-unhide { min-height: 44px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="a"] { animation: ib-rws-flash-a 1.6s ease-out; }
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="b"] { animation: ib-rws-flash-b 1.6s ease-out; }
@@ -587,14 +621,14 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 .ib-co-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 4px; margin-bottom: 9px; }
 .ib-co-runs { flex: 1 0 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); }
-.ib-co-open-thread, .ib-co-decide {
+.ib-co-open-thread, .ib-co-decide, .ib-co-peekhide {
   display: inline-flex; align-items: center; gap: 6px; min-height: 30px; max-width: 100%;
   font: 500 var(--ib-fs-12-5, 12.5px)/16px "Geist", var(--font-sans); cursor: pointer;
   border: 0; border-radius: 8px; padding: 0 8px; background: none; color: var(--muted-foreground);
 }
-:is(.ib-co-open-thread, .ib-co-decide) svg { flex: none; width: 14px; height: 14px; }
-.ib-co-open-thread { padding-inline: var(--co-open-pad); }
-.ib-co-open-thread:hover { background: var(--co-step); color: var(--foreground); }
+:is(.ib-co-open-thread, .ib-co-decide, .ib-co-peekhide) svg { flex: none; width: 14px; height: 14px; }
+.ib-co-open-thread, .ib-co-peekhide { padding-inline: var(--co-open-pad); }
+:is(.ib-co-open-thread, .ib-co-peekhide):hover { background: var(--co-step); color: var(--foreground); }
 .ib-co-decide {
   --co-outline: var(--primary);
   padding-inline: 11px; color: var(--ib-raise-primary-on-tint, var(--foreground)); border: 1px solid var(--co-outline);
@@ -602,16 +636,18 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 /* Reserve the button’s space while the decision queue catches up with the thread. */
 .ib-co-decide:disabled { visibility: hidden; }
+.ib-co-actions .ib-co-peekhide { display: none; }
+@media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-actions .ib-co-peekhide { display: inline-flex; } }
 .ib-co-peek .ib-co-decide:hover { background: color-mix(in srgb, var(--co-outline) 16%, transparent); color: var(--foreground); }
 :is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-decide { --co-outline: #8f80ff; color: #b2a8ff; }
-:is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-open-thread { color: #b8b8b8; }
+:is(.theme-plannotator, .theme-plannotator-graphite) :is(.ib-co-open-thread, .ib-co-peekhide) { color: #b8b8b8; }
 :is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-decide { --co-outline: #5c49ee; color: #4725ce; }
-:is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-open-thread { color: #505050; }
+:is(.theme-plannotator, .theme-plannotator-graphite).light :is(.ib-co-open-thread, .ib-co-peekhide) { color: #505050; }
 @media (max-width: 767px), (pointer: coarse) {
-  .ib-co-decide, .ib-co-open-thread { position: relative; }
+  .ib-co-decide, .ib-co-open-thread, .ib-co-peekhide { position: relative; }
   .ib-co-question:has(+ .ib-co-actions .ib-co-decide) { align-content: center; margin-bottom: 0; padding-block: 7px; }
   .ib-co-actions { margin-top: 7px; }
-  .ib-co-decide::after, .ib-co-open-thread::after { content: ''; position: absolute; inset: -7px 0; }
+  .ib-co-decide::after, .ib-co-open-thread::after, .ib-co-peekhide::after { content: ''; position: absolute; inset: -7px 0; }
   .ib-co-decide::after { inset: -8px -1px; }
 }
 @media (max-width: 344px) {
@@ -952,7 +988,11 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (max-width: 369px) {
   .pn-inbox .ib-phead[data-worker-tools] [data-pr-button] { display: none; }
 }
+/* The narrowest phones have no room for it beside the questions button. */
+@media (max-width: 340px) {
+  .pn-inbox .ib-phead[data-worker-tools]:has(.ib-qo-switch) [data-artifacts-button] { display: none; }
+}
 /* With its pull requests and questions both showing, Artifacts would cover the tab's close: it stays in More. */
-@media (min-width: 370px) and (max-width: 389px) {
+@media (min-width: 370px) and (max-width: 403px) {
   .pn-inbox .ib-phead[data-worker-tools]:has([data-pr-button]):has(.ib-qo-switch) [data-artifacts-button] { display: none; }
 }
