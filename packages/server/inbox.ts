@@ -525,6 +525,7 @@ import { isInboxPersonSend } from "@plannotator/core/inbox-last-sent";
 import { coordinatorRuleUnits, coordinatorRulesLines, coordinatorSetupLines } from "@plannotator/shared/inbox/coordinator-setup-words";
 import type { CoordinatorComputersWire, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { questionsOf, stuckThreadsOf, waiting, workStateOf } from "@plannotator/shared/inbox/coordinator-view";
+import { createCoordinatorManage } from "./inbox-coordinator-manage";
 import { createInboxCoordinatorRoutes } from "./inbox-coordinator-routes";
 import { createCoordinatorBrought } from "./inbox-coordinator-brought";
 import { createCoordinatorMadeNotes, type CoordinatorMadeNotes } from "./inbox-coordinator-made";
@@ -7488,7 +7489,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     serverSession,
     // The chat's agent is told at once that it is a coordinator now (inbox-coordinator-made.ts).
     // Its agent still starting (New coordinator's Send): the same note once it is live, unless the recap told it first.
-    onMade: (c) => coordinatorMadeNotes!.made(c),
+    onMade: (c, by) => coordinatorMadeNotes!.made(c, by),
     onInstructions: (c) => coordinatorMadeNotes!.instructionsChanged(c),
     onSetup: (c) => coordinatorMadeNotes!.setupChanged(c),
     // Its ticked projects' folders go on the chat's launch, which every start and restart reads; then it is told.
@@ -7922,6 +7923,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   /** The linked computer of a thread a coordinator only follows. */
   const followedMachine = (threadId: string) => coordinators.list().flatMap((c) => (c.ended_at ? [] : coordinatorItems.prefs(c.id).followed)).find((f) => f.thread === threadId)?.machine;
   // `plannotator inbox coordinator <verb>` (inbox-coordinator-agent.ts): the coordinator chat's agent; this computer's own.
+  /** The person's Rename…. A coordinator's chat: its own name from now on too, so what it sends its agents says it. */
+  const renameForPerson = (threadId: string, name: unknown) => {
+    const renamed = store.renameThread(threadId, name);
+    const chat = coordinatorOn() ? coordinators.chat(threadId) : null;
+    if (chat && chat.name !== renamed.thread_name) coordinators.setName(chat.id, renamed.thread_name);
+    return renamed;
+  };
   // Review's items: the window's read, and `plannotator inbox coordinator review`.
   /** The releases of these threads of this computer; only Plannotator's own checkout says which (inbox-pull-release.ts). */
   const looksReleases = async (threadIds: readonly string[], forMs?: number) => {
@@ -7946,6 +7954,22 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     return { items: joinLooks([own, ...far.parts], only, good, of), away: far.away };
   };
   const coordinatorAgentRoute = createCoordinatorAgentRoute({
+    // make, set, switch, wake, clear, end (inbox-coordinator-manage.ts): the window's own presses.
+    manage: createCoordinatorManage({
+      routes: coordinatorRoutes,
+      rename: renameForPerson,
+      computers: linkedComputers,
+      start: (body, note) => compose.startCoordinator(body, note),
+      offered: (agent) => launch.offers(agent),
+      trusts: (agent, folder) => launch.trustsFolder(agent, folder),
+      fromLinked: { keepsTrust: (agent) => launch.keepsTrust(agent), projectRootOf: async (folder) => (await projectRoots.resolve(folder)).root, projects: () => store.listProjects() },
+      launchOn: () => launch.enabled(),
+      home: homedir(),
+      key: () => `coordinator-manage-${crypto.randomUUID()}`,
+    }),
+    notRunning: (id) => coordinatorWatch?.notRunning(id) ?? null,
+    switching: (c) => coordinatorSwitch?.switching(c) ?? null,
+    machines: () => machines.machinesView().filter((m) => m.id !== machines.selfId).map((m) => ({ id: m.id, name: m.name })),
     releasesOf: async (items) => {
       // The newest first: what a reader that runs out of time leaves unknown is the oldest.
       const ids = new Map<string, string[]>();
@@ -11409,11 +11433,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         }
         if (typeof body.name !== "string") throw new InboxError("validation_error", "name: the thread's new name.", { field: "name" });
         refuseRenameSince(body, store.message(threadId)?.thread_name ?? null, `Thread ${threadId}`);
-        const renamed = store.renameThread(threadId, body.name);
-        // The person's Rename coordinator…: its own name from now on, so what it sends its agents says it too.
-        const chat = coordinatorOn() ? coordinators.chat(threadId) : null;
-        if (chat && chat.name !== renamed.thread_name) coordinators.setName(chat.id, renamed.thread_name);
-        return json(renamed);
+        return json(renameForPerson(threadId, body.name));
       }
 
       // Grid's look (inbox-grid-seen.ts): the lines a window showed the person, kept with this Inbox's threads. A

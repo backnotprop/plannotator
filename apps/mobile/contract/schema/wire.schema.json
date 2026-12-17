@@ -6085,6 +6085,7 @@
               "enum": [
                 "answer",
                 "assistant",
+                "made",
                 "plan",
                 "send",
                 "start",
