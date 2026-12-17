@@ -583,6 +583,14 @@ export interface InboxReplyResult {
   reply: InboxMessage;
   questions: InboxQuestion[];
   replayed: boolean;
+  /** Answers a Send left out, the rest sent: their question is not on the message (a stale card's key) or a newer one replaced it. */
+  dropped?: InboxDroppedAnswer[];
+}
+
+export interface InboxDroppedAnswer {
+  message_id: string;
+  key: string;
+  reason: "not_found" | "superseded";
 }
 
 export interface InboxProjectUsage {
@@ -6701,7 +6709,7 @@ export class InboxStore {
    * and a question of that message (else refused). Returns the records as
    * they are now; the caller keeps the open ones.
    */
-  private planSkips(reply: InboxMessage, raw: unknown): InboxQuestionRecord[] {
+  private planSkips(reply: InboxMessage, raw: unknown, dropped?: InboxDroppedAnswer[]): InboxQuestionRecord[] {
     if (raw === undefined || raw === null) return [];
     if (!Array.isArray(raw)) throw new InboxError("validation_error", "skip: a list of question keys.", { field: "skip" });
     const out = new Map<string, InboxQuestionRecord>();
@@ -6716,7 +6724,11 @@ export class InboxStore {
       const target = this.sendMessageOf(reply, messageId as string | undefined, `${field}.message_id`);
       const key = (entry as { key: string }).key;
       const record = this.questionRecords(target.id).find((r) => r.key === key);
-      if (!record) throw new InboxError("question_not_found", `No question ${key} on message ${target.id}.`, { key, message_id: target.id });
+      // A Skip of a question the message does not have (a stale card's key) is left out, as one that closed meanwhile is.
+      if (!record) {
+        dropped?.push({ message_id: target.id, key, reason: "not_found" });
+        return;
+      }
       if (record.kind === "action") throw actionNotQuestion(field, key);
       out.set(record.id, record);
     });
@@ -6734,6 +6746,9 @@ export class InboxStore {
     /** Each entry's index in the request's `questions` (a Send's entries are planned per message). */
     indices?: readonly number[],
     options: { unsentOnly?: boolean; confirmFull?: boolean } = {},
+    /** A Send's: an answer whose question the message does not have (a stale card's key) or a newer one replaced is
+     *  noted here and left out, never a refusal of the whole Send. */
+    dropped?: InboxDroppedAnswer[],
   ): { record: InboxQuestionRecord; answer: QuestionAnswer | null | undefined }[] {
     const records = new Map(this.questionRecords(message.id).map((r) => [r.key, r]));
     const seen = new Set<string>();
@@ -6750,9 +6765,18 @@ export class InboxStore {
         throw new InboxError("validation_error", `${field}.revision: a non-negative integer is required.`, { field: `${field}.revision` });
       }
       const record = records.get(entry.key);
+      if (!record && dropped) {
+        dropped.push({ message_id: message.id, key: entry.key, reason: "not_found" });
+        return;
+      }
       if (!record) throw new InboxError("question_not_found", `No question ${entry.key} on message ${message.id}.`, { key: entry.key, message_id: message.id });
       if (record.kind === "action") throw actionNotQuestion(`${field}.key`, entry.key);
-      // A superseded question takes no pick and no Send: a pick saved on it stays, never sent.
+      // A superseded question takes no pick and no Send: a pick saved on it stays, never sent. A Send leaves it out
+      // and goes on (the owner, 2026-12-17: "a way for the system to recover itself … so that other users don't get blocked").
+      if (record.superseded_by && dropped) {
+        dropped.push({ message_id: message.id, key: entry.key, reason: "superseded" });
+        return;
+      }
       if (record.superseded_by) {
         const by = { message_id: record.superseded_by.message_id, key: record.superseded_by.key ?? null };
         throw refusalError({ code: "question_superseded", key: entry.key, superseded_by: by });
@@ -6925,21 +6949,25 @@ export class InboxStore {
       byMessage.set(target.id, [...(byMessage.get(target.id) ?? []), { entry, index }]);
     });
     const plan: { record: InboxQuestionRecord; answer: QuestionAnswer | null | undefined }[] = [];
+    // One answer whose question the message does not have (a stale card's key) or a newer one replaced never stops the rest of the Send.
+    const dropped: InboxDroppedAnswer[] = [];
     for (const [id, list] of byMessage) {
       const target = this.messages.get(id)!;
-      plan.push(...this.planAnswers(target, list.map((x) => x.entry), "send", list.map((x) => x.index)));
+      plan.push(...this.planAnswers(target, list.map((x) => x.entry), "send", list.map((x) => x.index), {}, dropped));
     }
     const feedback = typeof input.feedback === "string" ? input.feedback.trim() : "";
     // Every listed answer was on an answered permission question (planAnswers leaves those alone) and the reply
     // has no words of its own: say so, rather than "write a reply".
     if (entries.length > 0 && plan.length === 0 && words.trim() === "" && feedback === "" && (input.attachments ?? []).length === 0) {
+      // Nothing but answers left out: nothing to write, not a refusal (the window drops them and says so).
+      if (dropped.length > 0) throw new InboxError("nothing_to_send", "Nothing is left to send on this message: its answers' questions are gone or replaced.", { dropped });
       throw refusalError({ code: "question_already_sent", key: entries[0]!.key });
     }
     const carried = this.planSentAnnotations(message.thread_id, input.annotation_ids);
     const viewing = this.planViewing(message.thread_id, input.viewing, carried);
     // Skips only what the person listed ("Skip them"), and only while still open.
     const planned = new Set(plan.map((p) => p.record.id));
-    const listed = this.planSkips(message, input.skip);
+    const listed = this.planSkips(message, input.skip, dropped);
     const skips = listed.filter((r) => !planned.has(r.id) && inboxQuestionState(r, false) === "open");
     const attachments = input.attachments ?? [];
     const verdict = this.planReviewVerdict(message, input.review_verdict, carried);
@@ -6958,8 +6986,8 @@ export class InboxStore {
       // A Send meant only to skip, whose questions closed meanwhile
       // (answered, replaced, a Mark read), or only to carry action items that left the draft meanwhile
       // (taken back, sent from another window, the agent saw it done with no note): nothing to write, not a refusal.
-      if (listed.length > 0 || (Array.isArray(input.actions) && input.actions.length > 0)) {
-        throw new InboxError("nothing_to_send", "Nothing is left to send on this message.");
+      if (listed.length > 0 || dropped.length > 0 || (Array.isArray(input.actions) && input.actions.length > 0)) {
+        throw new InboxError("nothing_to_send", "Nothing is left to send on this message.", dropped.length > 0 ? { dropped } : {});
       }
       throw new InboxError("validation_error", "words: write a reply or send at least one answer.", { field: "words" });
     }
@@ -7155,7 +7183,7 @@ export class InboxStore {
     if (planReply?.checklist) this.setThreadSteps({ thread_id: message.thread_id, agent: planReply.agent, steps: planReply.checklist });
     // The person's words as typed: never the picks, the action items or the feedback the Send adds.
     if (byPerson && input.author_only !== true && !isNewThreadFromMessageAsk(words)) this.tagThreadCards(reply.thread_id, words);
-    return { reply, questions: this.questionsOf(message.id), replayed: false };
+    return { reply, questions: this.questionsOf(message.id), replayed: false, ...(dropped.length > 0 ? { dropped } : {}) };
   }
 
   /**

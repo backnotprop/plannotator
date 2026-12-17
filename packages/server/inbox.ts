@@ -12091,7 +12091,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               // A skip-only Send whose questions closed meanwhile: a no-op, so
               // the rest of a Send to several sessions still goes.
               if (error instanceof InboxError && error.code === "nothing_to_send") {
-                return json({ message_id: messageId, questions: store.questionsOf(messageId), reply: null, replayed: false, nothing_to_send: true });
+                const dropped = Array.isArray(error.details.dropped) ? { dropped: error.details.dropped } : {};
+                return json({ message_id: messageId, questions: store.questionsOf(messageId), reply: null, replayed: false, nothing_to_send: true, ...dropped });
               }
               throw error;
             }
@@ -12140,6 +12141,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
               questions: store.questionsOf(messageId),
               reply: result.reply,
               replayed: result.replayed,
+              // Answers left out, the rest sent: their question is not on the message (a stale card's key).
+              ...(result.dropped ? { dropped: result.dropped } : {}),
               ...(threadRead ? { thread_read: threadRead } : {}),
               // `/ship`: the thread's record as it is now, so a window knows this Inbox took it (an older one leaves it out).
               ...(body.ship_it === true ? { ship_it: store.message(result.reply.thread_id)?.ship_it ?? null } : {}),
