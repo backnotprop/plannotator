@@ -213,6 +213,7 @@
     "./inbox/coordinator-tot": "./inbox/coordinator-tot.ts",
     "./inbox/coordinator-pass-up": "./inbox/coordinator-pass-up.ts",
     "./inbox/coordinator-stand-in": "./inbox/coordinator-stand-in.ts",
+    "./inbox/coordinator-computers": "./inbox/coordinator-computers.ts",
     "./inbox/coordinator-usage": "./inbox/coordinator-usage.ts",
     "./inbox/coordinator-groups": "./inbox/coordinator-groups.ts",
     "./inbox/coordinator-item-read": "./inbox/coordinator-item-read.ts",

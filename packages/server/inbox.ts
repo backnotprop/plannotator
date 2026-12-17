@@ -8050,6 +8050,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     refreshUsage: () => refreshUsage(),
     usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last(), antigravity: antigravityUsage.last() }),
     computerLoad: readComputerLoad,
+    runsIn: () => runsInNow(),
+    personWaits: (c, session) => store.pendingReplies(session).find((m) => m.thread_id === c.thread_id && m.author.kind === "person" && !m.coordinator_note && !isInboxNote(m))?.created_at ?? null,
+    computers: () => {
+      const all = machines.machinesView();
+      const self = all.find((m) => m.id === machines.selfId);
+      return [{ id: machines.selfId, name: self?.name ?? "This computer" }, ...all.filter((m) => m.id !== machines.selfId && m.state !== "revoked").map((m) => ({ id: m.id, name: m.name }))];
+    },
     // The person's linked boat and Conductor accounts, with boat's room now.
     cloud: async () => (cloudAgentsOn() ? cloudAccounts.room() : []),
     // `open <path>`: what the window's file view would show.

@@ -25,7 +25,7 @@ import { createHash } from "node:crypto";
 import { realpathSync } from "node:fs";
 import { isInboxCloudHost, isInboxCloudSession } from "@plannotator/core/inbox-cloud";
 import { INBOX_HOST_NAMES, inboxRunsInWords, inboxLaunchInOrca, inboxLaunchInRex, inboxLaunchInT3, type InboxComposeProject, type InboxLaunchRecord, type InboxMessage, type InboxStartInPlace } from "@plannotator/core/inbox-types";
-import type { InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
+import type { CoordinatorWorkerOffers, InboxCoordinator, InboxCoordinatorThread } from "@plannotator/shared/inbox/coordinator-types";
 import { addRefusal, isLiveCoordinator, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { cleanLine, cleanLines, coordinatorLinked, coordinatorStartAgents, coordinatorStartsWithNow, linkedProjectName } from "@plannotator/shared/inbox/coordinator-fields";
 import { coordinatorPage, coordinatorPageLines, holdsWords, tallyWords } from "@plannotator/shared/inbox/coordinator-pages";
@@ -213,6 +213,17 @@ export function coordinatorWorkerDefault(c: InboxCoordinator, machine: string | 
   if (usual || !workers) return usual;
   const startable = coordinatorStartAgents(offered);
   return workers.find((w) => w.machine === machine && w.agent !== "conductor" && startable.includes(w.agent))?.agent ?? null;
+}
+
+/**
+ * The kinds a linked computer can start now. Its `agents` are every kind its Inbox knows how to start; `workers` says
+ * which are installed and signed in there. One it has not checked yet stays, as does all an older Inbox names.
+ */
+export function kindsReadyThere(said: { agents?: unknown; workers?: unknown; workersPending?: unknown }): string[] {
+  const kinds = (Array.isArray(said.agents) ? said.agents : []).filter((k): k is string => typeof k === "string");
+  if (!Array.isArray(said.workers)) return kinds;
+  const workers = new Map((said.workers as NonNullable<CoordinatorWorkerOffers["workers"]>).map((w) => [w.agent, !w.code && !w.notStartable]));
+  return kinds.filter((k) => workers.get(k) ?? said.workersPending === true);
 }
 
 export function createCoordinatorRun(deps: CoordinatorRunDeps) {
@@ -462,9 +473,10 @@ export function createCoordinatorRun(deps: CoordinatorRunDeps) {
     const said = await Promise.all(
       (deps.linked?.machines() ?? []).filter((m) => all || ticked.some((one) => one.machine === m.id)).map(async (m) => {
         try {
-          const { projects: list, agents: kinds } = await deps.linked!.ask(m.id, { op: "projects" });
+          const said = await deps.linked!.ask(m.id, { op: "projects", workers: true });
+          const list = said.projects;
           const there = (Array.isArray(list) ? list : []).filter((p): p is { id: string; name: string; folder: string } => !!p && [p.id, p.name, p.folder].every((v) => typeof v === "string")).filter((p) => all || ticked.some((one) => one.machine === m.id && one.project === p.id));
-          const agents = (Array.isArray(kinds) ? kinds : []).filter((k): k is string => typeof k === "string" && workerAllowed(c, m.id, k));
+          const agents = kindsReadyThere(said).filter((k) => workerAllowed(c, m.id, k));
           const head = agents.length ? `On ${m.name} (start there with --computer ${ghostQuoted(m.name)}; it takes ${agents.join(", ")}):` : `On ${m.name} (no workers available there):`;
           return { lines: [head, ...there.map((p) => `${p.name} · ${p.id} · ${p.folder}`)], computer: { name: m.name, id: m.id, agents, projects: there } };
         } catch (error) {

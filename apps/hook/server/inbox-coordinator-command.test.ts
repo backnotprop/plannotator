@@ -410,6 +410,14 @@ describe("run", () => {
   });
 });
 
+test("inbox machines: all, or one by name; anything else is bad usage, never a guess", () => {
+  const read = (...argv: string[]) => parseCoordinatorCommand(["machines", ...argv]);
+  expect(read()).toMatchObject({ ok: true, call: { verb: "machines" } });
+  expect(read("list", "--json")).toMatchObject({ ok: true, json: true });
+  expect(read("show", "Mac mini")).toMatchObject({ ok: true, call: { verb: "machines", computer: "Mac mini" } });
+  for (const wrong of [["show"], ["list", "Mac mini"], ["Mac mini"], ["show", "Mac", "mini"], ["--of", "Desk"]]) expect(read(...wrong).ok).toBe(false);
+});
+
 describe("the goal commands' help", () => {
   // Ops, 2026-12-16: --pause went in without a line in the help. A flag the help never names is one no coordinator uses.
   test("names every flag that ask and asks take, in its list of commands", () => {

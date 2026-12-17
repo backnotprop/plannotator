@@ -47,7 +47,9 @@ import { checklistText, type CoordinatorChecklist, type CoordinatorSteps } from 
 import type { InboxThreadAgents } from "./inbox-thread-agent";
 import { COORDINATOR_REMIND_VERBS, isCoordinatorRemindVerb, type CoordinatorRemindAsk } from "./inbox-coordinator-remind";
 import { COORDINATOR_ANSWER_VERBS, isCoordinatorAnswerVerb, type CoordinatorAnswerAsk } from "./inbox-coordinator-answer";
-import { cloudAgentsLine, computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
+import { computerLine, computersText } from "@plannotator/shared/inbox/coordinator-computers";
+import { createCoordinatorComputers, type CoordinatorComputersDeps } from "./inbox-coordinator-computers";
+import { cloudAgentsLine, computerAgents, coordinatorUsage, coordinatorUsageText, type ComputerLoad, type CoordinatorUsage, type CoordinatorUsageReads } from "@plannotator/shared/inbox/coordinator-usage";
 import { actedOnItems, createCoordinatorInbox, questionOfItem, threadOfItem, type CoordinatorInboxAsk } from "./inbox-coordinator-inbox";
 import { coordinatorFollow, type CoordinatorFollowDeps } from "./inbox-coordinator-choices";
 import type { CoordinatorItemStore } from "./inbox-coordinator-items";
@@ -56,7 +58,7 @@ import { actedWords, actsOnCoordinator, managesCoordinator, inFull, inFullText, 
 
 export const INBOX_COORDINATOR_AGENT_ROUTE = "/api/inbox/coordinator";
 
-export const COORDINATOR_VERBS = ["coordinators", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "usage", "inbox", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS, ...COORDINATOR_MANAGE_VERBS] as const;
+export const COORDINATOR_VERBS = ["coordinators", "machines", "list", "show", "steps", "person", "agent", "ask", "asks", "review", "status", "summary", "point", "open", "quiet", "unquiet", "correct", "pass", "usage", "inbox", "follow", "unfollow", ...COORDINATOR_RUN_VERBS, ...COORDINATOR_REMIND_VERBS, ...COORDINATOR_ANSWER_VERBS, ...COORDINATOR_MANAGE_VERBS] as const;
 export type CoordinatorVerb = (typeof COORDINATOR_VERBS)[number];
 
 /** How long `usage` waits for the cloud accounts' lines. */
@@ -133,6 +135,12 @@ export interface CoordinatorAgentDeps {
   where?: CoordinatorFollowDeps["where"];
   /** This computer's load now (inbox-computer-load.ts). Absent: not read. */
   computerLoad?: () => Promise<ComputerLoad>;
+  /** What each of this computer's agents runs in, for `machines`. Absent: not said. */
+  runsIn?: CoordinatorComputersDeps["runsIn"];
+  /** Since when the person's words in a coordinator's chat wait for its agent. Absent: not said. */
+  personWaits?: CoordinatorComputersDeps["personWaits"];
+  /** This computer first, then the linked ones, for `machines` and `usage`. Absent: `machines` is refused. */
+  computers?: CoordinatorComputersDeps["machines"];
   /** `usage`: one line per linked cloud account, what room it has. Absent: no line. */
   cloud?: () => Promise<string[]>;
   /** Tests: how long `usage` waits for those lines (`COORDINATOR_CLOUD_WAIT_MS`). */
@@ -215,6 +223,7 @@ const STATUS: Record<string, number> = {
   machine_needs_update: 409,
   machine_offline: 503,
   computer_not_found: 404,
+  ambiguous: 409,
   too_late: 409,
   not_started_by_you: 409,
   stopped_by_person: 409,
@@ -353,6 +362,9 @@ const LONG_LISTS: ReadonlySet<string> = new Set(["list", "person", "asks", "revi
 /** The most threads an ask's row names; `asks <key>` names them all. */
 const ASK_ROW_THREADS = 3;
 
+/** Anyone's, with no coordinator named: a shell that names no session too. */
+const OPEN: ReadonlySet<unknown> = new Set(["coordinators", "machines", "create"]);
+
 const bad = (field: string, words: string) => new InboxError("validation_error", `${field}: ${words}`, { field });
 
 export function coordinatorAskOf(body: Record<string, unknown>): Ask {
@@ -361,7 +373,7 @@ export function coordinatorAskOf(body: Record<string, unknown>): Ask {
   if (!(COORDINATOR_VERBS as readonly unknown[]).includes(body.verb)) throw bad("verb", `one of ${COORDINATOR_VERBS.join(", ")}.`);
   const by = body.by && typeof body.by === "object" && !Array.isArray(body.by) ? (body.by as Record<string, unknown>) : null;
   const session = typeof by?.session === "string" ? by.session.trim() : "";
-  const named = body.of !== undefined || body.verb === "coordinators" || body.verb === "create";
+  const named = body.of !== undefined || OPEN.has(body.verb);
   if (!session && !named) throw bad("by.session", "the agent's session (run it from your agent session, or pass --session).");
   const ask: Ask = { verb: body.verb as CoordinatorVerb, session };
   const caller = cleanLine(by?.name, COORDINATOR_ACTOR_MAX) ?? (typeof by?.host === "string" ? inboxHostName(by.host) : null);
@@ -974,16 +986,18 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
   };
 
   const usageNow = async () => {
-    const [load, cloud] = await Promise.all([
+    const [load, cloud, others] = await Promise.all([
       deps.computerLoad?.().catch(() => null) ?? null,
       cloudLines(),
+      computers?.linked() ?? [],
       deps.refreshUsage?.(),
     ]);
     const { agents } = deps.list();
     const computer = load && { ...load, agents: computerAgents(agents) };
     const connected = cloudAgentsLine(agents);
     const t = now();
-    const usage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null, antigravity: null }, computer, connected ? [connected, ...cloud] : cloud, t, agents.flatMap((a) => (a.live && a.state !== "ended" && a.runs_on ? [a.runs_on] : [])));
+    const usage: CoordinatorUsage = coordinatorUsage(deps.usage?.() ?? { claude: null, codex: null, opencode: null, antigravity: null }, computer, connected ? [connected, ...cloud] : cloud, t, agents.flatMap((a) => (a.live && a.state !== "ended" && a.runs_on ? [a.runs_on] : [])));
+    if (others.length) usage.linked = others.map((one) => ({ name: one.name, line: computerLine(one, false), ...(one.unread ? { unread: one.unread } : {}), load: one.load, agents: one.agents }));
     return { text: coordinatorUsageText(usage, t), json: usage };
   };
 
@@ -1055,6 +1069,25 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     const made = overviewOf(c, { name: nameOf(c), agent, threads, state, now: t });
     return { overview: made.matching ? { ...made, matching: made.matching.map((one) => ({ ...one, name: recordName(c, one) })) } : made, threads };
   };
+  const computers = deps.computers && createCoordinatorComputers({
+    machines: deps.computers,
+    load: async () => (await deps.computerLoad?.()) ?? Promise.reject(new Error("not read")),
+    agents: () => deps.list().agents,
+    runsIn: deps.runsIn ?? (() => () => null),
+    coordinators: () => (deps.on() ? deps.coordinators.list() : []),
+    nameOf,
+    team: (c) => {
+      const entries = c.managed.filter(isLiveEntry);
+      const { overview: one, threads } = overview(c, deps.list(), undefined, now());
+      const running = new Map(threads.flatMap((t) => (isLiveEntry(t.entry) && t.owner && t.agent?.live && t.agent.state !== "ended" && !t.stopped ? [[t.owner.session, doingOf(t).doing === "working"] as const] : [])));
+      return { host: one.agent?.host ?? null, doing: one.agent?.doing ?? null, agents: { open: entries.length ? running.size : 0, working: [...running.values()].filter(Boolean).length } };
+    },
+    personWaits: deps.personWaits,
+    threadSession: (id) => (deps.threadAgent ?? deps.threadOwner)(id)?.session ?? null,
+    far: async () => (await deps.far?.list()) ?? [],
+    ask: (machine, body) => deps.far!.ask(machine, body),
+  });
+
   /** The linked computers' coordinators, each as its own Inbox counts it; one that does not answer, as its record last was. */
   const farOverviews = async (ask: Pick<Ask, "state" | "all">): Promise<CoordinatorOverview[]> => (await farSaid(ask)).map(({ one }) => one);
   const farSaid = async (ask: Pick<Ask, "state" | "all">): Promise<{ machine: { id: string; name: string }; one: CoordinatorOverview }[]> => {
@@ -1080,7 +1113,12 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
    * the words that name it are the asker's to add.
    */
   const run = async (ask: Ask, there: boolean, signal?: AbortSignal): Promise<Record<string, unknown>> => {
-    if (ask.session && ask.of === undefined && ask.verb !== "coordinators" && ask.verb !== "create") deps.arrived?.(ask.session);
+    if (ask.session && ask.of === undefined && !OPEN.has(ask.verb)) deps.arrived?.(ask.session);
+    if (ask.verb === "machines") {
+      if (!computers) throw new InboxError("validation_error", "verb: machines is not taken by this Inbox.", { field: "verb" });
+      const all = there ? [await computers.here(ask.all === true)] : ask.computer !== undefined ? [await computers.one(ask.computer, ask.session || null)] : await computers.all(ask.session || null);
+      return { text: computersText(all, deps.computers!()[0]?.id ?? "", now()), json: { machines: all } };
+    }
     if (ask.verb === "coordinators" && ask.of === undefined) {
       const all = [...(await overviews(ask)), ...(there ? [] : await farOverviews(ask))];
       return { text: overviewsText(all, ask.state), json: { coordinators: all } };
@@ -1280,8 +1318,9 @@ export function createCoordinatorAgentRoute(deps: CoordinatorAgentDeps) {
     fromLinked: async (raw: unknown, by: { session: string; name: string; host: string | null; continues: string[] } | null): Promise<Record<string, unknown>> => {
       const body = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
       const ask = coordinatorAskOf({ ...body, by: by ?? undefined });
-      if (!deps.on()) return ask.verb === "coordinators" && ask.of === undefined ? { text: "", json: { coordinators: [] } } : Promise.reject(new InboxError("coordinator_not_found", "Coordinators are turned off there."));
-      if (ask.of === undefined && ask.verb !== "coordinators" && ask.verb !== "create") throw new InboxError("validation_error", "of: the coordinator's id.", { field: "of" });
+      // How busy this computer is holds with the switch off too; it has no coordinators then.
+      if (!deps.on() && ask.verb !== "machines") return ask.verb === "coordinators" && ask.of === undefined ? { text: "", json: { coordinators: [] } } : Promise.reject(new InboxError("coordinator_not_found", "Coordinators are turned off there."));
+      if (ask.of === undefined && !OPEN.has(ask.verb)) throw new InboxError("validation_error", "of: the coordinator's id.", { field: "of" });
       if (by) ask.asker = [...new Set([by.session, ...by.continues])];
       return run(ask, true);
     },
