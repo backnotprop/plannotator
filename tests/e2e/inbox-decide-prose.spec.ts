@@ -25,13 +25,14 @@ const card = [':::question', 'Keep the small menu?', '', '- [ ] Keep it', '- [ ]
 const BODIES = {
   picture: `Today the menu looks like this.\n\n![Small](shots/small.png)\n\n${card}`,
   drawn: `How an upload travels now.\n\n![Today](shots/today.png)\n\n\`\`\`mermaid\nflowchart LR\n  A[Upload] --> B[Index] --> C[Search]\n\`\`\`\n\n| Step | Time |\n|---|---|\n| Upload | 2 s |\n| Index | 5 s |\n\n\`\`\`svg\n<svg xmlns="http://www.w3.org/2000/svg" width="400" height="90"><rect width="400" height="90" fill="#888"/></svg>\n\`\`\`\n\n${card}`,
+  page: `The page as it stands.\n\n\`\`\`html\n<body style="margin:0;background:#eee;font:16px sans-serif"><h1 style="padding:20px">Checkout</h1>${'<p style="padding:0 20px">One line of the page.</p>'.repeat(14)}</body>\n\`\`\`\n\n${card}`,
 };
 
 let url: string;
 let claude: SimAgent;
 const threads = {} as Record<keyof typeof BODIES, string>;
 
-test.describe.configure({ mode: 'serial' });
+test.describe.configure({ mode: 'default' });
 
 test.beforeAll(async () => {
   expect(existsSync(binary), `build the binary first: ${binary}`).toBe(true);
