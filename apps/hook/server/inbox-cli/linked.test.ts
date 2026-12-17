@@ -209,7 +209,7 @@ describe("threads and projects by command, on two linked computers", () => {
       const err: string[] = [];
       const code = await runInboxCommand("threads", ["delete", gone], { json: false, self: "plannotator", route: async () => localRouteFetch(a.port, 30_000), caller: () => ({ ok: true, by: { host: "codex", session: "ses-cli" } }), out: (t) => void out.push(t), err: (t) => void err.push(t), tidyWaitMs: 0 });
       expect([code, out.join("")]).toEqual([1, ""]);
-      expect(err.join("")).toContain("nothing was deleted and nothing waits for later");
+      expect(err.join("")).toContain("Nothing was deleted: it does not wait for");
       expect((await get(a.port, `/api/inbox/outbox?machine=${bId}`)).waiting).toEqual([]);
       // The window's own Delete while B is away is held, as before.
       await waitFor("B offline on A", async () => ((await get(a.port, "/api/inbox/machines")).machines as Json[]).find((m) => m.id === bId)?.state === "offline", 30_000);
@@ -273,7 +273,7 @@ describe("threads and projects by command, on two linked computers", () => {
     }
   }, 120_000);
 
-  test("who a command's change is, on the other computer: the person's own, a shell no one can be told from, an agent refused where it cannot be recorded; a held rename never writes over a newer name or doubles a taken one", async () => {
+  test("who a command's change is, on the other computer: never the person's, a shell no one can be told from, refused where it cannot be recorded; a held rename never writes over a newer name or doubles a taken one", async () => {
     const dataA = scratch("plannotator-cli-linked-who-a-");
     const dataB = scratch("plannotator-cli-linked-who-b-");
     const a = await start(dataA);
@@ -317,20 +317,16 @@ describe("threads and projects by command, on two linked computers", () => {
       };
       const removal = (id: string) => (b.store.message(id)?.removed ?? []).at(-1);
 
-      // An older B: an agent's removal and Priority add are refused, nothing written there; the person's own goes, as theirs.
-      for (const argv of [["threads", "remove-agent", mine.thread, "ses_b-mine"], ["threads", "priority", mine.thread]]) {
-        const refused = await run(argv, codex, true);
-        expect([refused.code, refused.stdout]).toEqual([1, ""]);
-        expect(JSON.parse(refused.stderr).error.code).toBe("update_needed");
+      // An older B: a removal and a Priority add by command are refused, nothing written there, whatever `by` claims.
+      for (const by of [codex, { person: true }, {}] as Record<string, string | true>[]) {
+        for (const argv of [["threads", "remove-agent", mine.thread, "ses_b-mine"], ["threads", "priority", mine.thread]]) {
+          const refused = await run(argv, by, true);
+          expect([refused.code, refused.stdout]).toEqual([1, ""]);
+          expect(JSON.parse(refused.stderr).error.code).toBe("update_needed");
+        }
       }
       expect(removal(mine.thread)).toBeUndefined();
       expect(b.store.priorities().threads.some((e) => e.thread_id === mine.thread)).toBe(false);
-      await done(["threads", "remove-agent", mine.thread, "ses_b-mine"], {}, true);
-      await done(["threads", "priority", mine.thread], {}, true);
-      await waitFor("the person's removal on B", () => removal(mine.thread), 20_000);
-      expect(removal(mine.thread)!.by).toBeUndefined();
-      await waitFor("the person's Priority on B", () => b.store.priorities().threads.find((e) => e.thread_id === mine.thread), 20_000);
-      expect(b.store.priorities().threads.find((e) => e.thread_id === mine.thread)!.by).toBeUndefined();
 
       // A shell no one can be told from: recorded as that, with the computer it ran on, never as the person.
       await done(["threads", "remove-agent", shell.thread, "ses_b-shell"], { terminal: true });

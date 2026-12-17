@@ -1518,6 +1518,24 @@
       "relay": true
     },
     {
+      "name": "POST messages/:id/look-seen",
+      "method": "POST",
+      "path": "messages/{message}/look-seen",
+      "params": [
+        "message"
+      ],
+      "call": "postMessageLookSeen",
+      "window": "/api/inbox/messages/{message}/look-seen",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "hold",
+      "write": "set",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "POST messages/:id/action",
       "method": "POST",
       "path": "messages/{message}/action",
@@ -1934,6 +1952,22 @@
       "params": [],
       "call": "getCloudAccountsLinked",
       "window": "/api/inbox/cloud-accounts/linked",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "read",
+      "write": null,
+      "key": null,
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "GET devices",
+      "method": "GET",
+      "path": "devices",
+      "params": [],
+      "call": "getDevices",
+      "window": "/api/inbox/devices/phones",
       "grant": "machine",
       "auth": "token",
       "kind": "read",
@@ -2925,6 +2959,24 @@
       "relay": true
     },
     {
+      "name": "POST launch/:id/open",
+      "method": "POST",
+      "path": "launch/{launch}/open",
+      "params": [
+        "launch"
+      ],
+      "call": "postLaunchOpen",
+      "window": "/api/inbox/launch/{launch}/open",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
       "name": "GET launch/steps-watch",
       "method": "GET",
       "path": "launch/steps-watch",
@@ -2985,6 +3037,24 @@
       ],
       "call": "postThreadSubagentsStop",
       "window": "/api/inbox/threads/{thread}/subagents/stop",
+      "grant": "machine",
+      "auth": "token",
+      "kind": "now",
+      "write": "now",
+      "key": "body",
+      "answer": "json",
+      "range": false,
+      "relay": true
+    },
+    {
+      "name": "POST threads/:id/tell",
+      "method": "POST",
+      "path": "threads/{thread}/tell",
+      "params": [
+        "thread"
+      ],
+      "call": "postThreadTell",
+      "window": "/api/inbox/threads/{thread}/tell",
       "grant": "machine",
       "auth": "token",
       "kind": "now",

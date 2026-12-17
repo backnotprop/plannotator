@@ -21,6 +21,7 @@ import { COORDINATOR_BATCH_GAP_MS } from "@plannotator/shared/inbox/coordinator-
 import { coordinatorWakeOf } from "@plannotator/shared/inbox/coordinator-words";
 import { isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { isCoordinatorPersonWords } from "@plannotator/shared/inbox/coordinator-asks";
+import { INBOX_COORDINATOR_MANAGES } from "@plannotator/shared/inbox/connection";
 import { COORDINATOR_WAKE_CAP } from "@plannotator/shared/inbox/coordinator-wake";
 import { createLinkedReadings } from "./inbox-coordinator-linked";
 import { createInboxCoordinators } from "./inbox-coordinators";
@@ -75,7 +76,7 @@ const timeless = (r: NonNullable<Shape["run"]>) => (r.state === "stopped" && !r.
 
 function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"))) {
   if (!dirs.includes(dir)) dirs.push(dir);
-  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean; /** An agent's question this person's reply answered. */ answeredBy?: string; body?: string; /** The Inbox's own note in the person's name (a check, a reminder). */ watch?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true, working: false };
+  const state = { on: true, now: T0, chatLive: true, chatEnded: false, shapes: new Map<string, Shape>(), noteFails: false as boolean | "throw", chat: [] as { id: string; by: "person" | "agent"; ack?: boolean; at?: number; note?: boolean; /** An agent's question this person's reply answered. */ answeredBy?: string; body?: string; /** The Inbox's own note in the person's name (a check, a reminder). */ watch?: boolean }[], looks: 0, chatRun: null as Shape["run"] | null, wakePending: false, notRunningMoved: 0, launched: true, working: false, work: [] as ({ at: number; file: string } | { at: number; waited: number })[], manages: true };
   const notes: string[] = [];
   const logs: string[] = [];
   /** What the watch read of the chat: the whole of it (`chat`), the person's words in a window and the messages that took, an ask's message. */
@@ -174,6 +175,9 @@ function world(dir = mkdtempSync(join(tmpdir(), "plannotator-coordinator-watch-"
         const answered = messages.flatMap((m) => (m.questions ?? []).map((q) => ({ sent_reply_id: q.sent_reply_id, answered_in_reply: q.answered_in_reply, by: m.author })));
         return recent.filter((m) => Date.parse(m.created_at) <= to && isCoordinatorPersonWords(m, answered)).map((m) => m.id);
       },
+      personWaits: (_c, from, to) => chatWire().filter((m) => m.author.kind === "person" && Date.parse(m.created_at) > from && Date.parse(m.created_at) <= to).map((m) => ({ id: m.id, at: Date.parse(m.created_at), answered_at: Date.parse(chatWire().find((a) => a.author.kind === "agent" && a.created_at > m.created_at)?.created_at ?? "") || null })),
+      ownWork: () => state.work,
+      manages: () => state.manages,
       messageAt: (_c, id) => {
         reads.messageAt += 1;
         const m = state.chat.find((one) => one.id === id);
@@ -256,6 +260,32 @@ describe("what wakes it, and how often", () => {
     expect(w.notes[0]).not.toContain("Old one?");
     expect(w.notes[0]).toContain("plannotator inbox coordinator show <id>");
     expect(coordinatorWakeOf({ coordinator_note: { kind: "watch" } }, w.notes[0]!, "Codex")!.notice).toBe(COORDINATOR_WATCH_NOTICE);
+  });
+
+  test("another coordinator's question or answer wakes one that holds no thread; its news waits for a batch that goes anyway", () => {
+    const letter = (w: ReturnType<typeof setup>, kind: "news" | "question" | "answer", words: string) =>
+      w.items.add(w.id, [{ kind: "coordinator", letter: kind, at: w.state.now, thread: `let_${words.length}`, key: "coo_other", name: "Night desk on Mac mini", project: null, agent: null, detail: words, words }]);
+    const w = setup([]);
+    later(w, MIN);
+    letter(w, "news", "I start four agents on the mini.");
+    later(w, 2 * H);
+    expect(w.watch.check()).toBe(0);
+    letter(w, "question", "Is anyone of yours on the redirect?");
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+    // Both, each on its own line: the news does not hide the question, and neither reads as the person's.
+    expect(w.notes[0]).toContain('"Night desk on Mac mini", another coordinator, not the person, asks you: "Is anyone of yours on the redirect?"');
+    expect(w.notes[0]).toContain('"I start four agents on the mini." Needs no reply.');
+    expect(w.notes[0]).not.toMatch(/\d threads?,/);
+    later(w, H);
+    letter(w, "answer", "Yes.");
+    later(w, 2 * MIN);
+    expect(w.watch.check()).toBe(1);
+    // The question stays open until it is answered; what only informs is done with once it was seen.
+    w.coordinators.add(w.id, { thread_id: "msg_fern", how: "started", from_message_id: null }, new Date(w.state.now));
+    w.state.shapes.set("msg_fern", { agent: "working", agentAt: w.state.now });
+    w.watch.check();
+    expect(w.items.find(w.id, { kind: "coordinator", state: "open" }).map((i) => i.letter)).toEqual(["question"]);
   });
 
   test("a permission prompt waiting on the person wakes nothing", () => {
@@ -520,6 +550,68 @@ describe("third-party words, failures and the switch", () => {
   });
 });
 
+describe("a reminder that it runs the work, only when it slipped", () => {
+  const SLIP = "You run the work, you don't do it";
+  const slip = (note: string | undefined) => note?.split("\n").find((line) => line.startsWith(SLIP)) ?? null;
+  /** A worker's question, so a batch goes anyway. */
+  const askThere = (w: ReturnType<typeof setup>, n: number) => {
+    shape(w, "msg_fern", { agent: "idle", questions: [{ id: `msg_q${n}`, prompt: `Question ${n}?`, at: w.state.now }] });
+    later(w, 6 * MIN);
+    return w.watch.check();
+  };
+  /** The person's message, and the ask that points at it: nothing is owed for it. */
+  const wrote = (w: ReturnType<typeof setup>, id: string, answeredAfter: number | null) => {
+    const at = w.state.now;
+    w.state.chat.push({ id, by: "person", at });
+    if (answeredAfter !== null) w.state.chat.push({ id: `${id}_answer`, by: "agent", at: at + answeredAfter });
+    w.coordinators.setAsk(w.id, { key: id, message_id: id, name: "Work", state: "complete" });
+  };
+
+  test("a message answered after minutes, a long command and a project's file are one line of the batch that goes anyway, told once, after an Inbox restart too", () => {
+    const w = setup();
+    wrote(w, "msg_late", 4 * MIN);
+    w.state.work = [{ at: w.state.now + MIN, waited: 9 * MIN }, { at: w.state.now + MIN, file: "/work/ledger/src/total.ts" }];
+    expect(askThere(w, 1)).toBe(1);
+    const line = slip(w.notes[0])!;
+    for (const fact of ["msg_late", "4 min", "9 min", '"total.ts"']) expect(line).toContain(fact);
+    expect(line).not.toContain("/work/ledger");
+    const again = { ...w, watch: w.make() };
+    expect(askThere(again, 2)).toBe(1);
+    expect(slip(w.notes[1])).toBeNull();
+  });
+
+  test("it never makes a note go by itself", () => {
+    const w = setup();
+    wrote(w, "msg_late", 4 * MIN);
+    w.state.work = [{ at: w.state.now, waited: 9 * MIN }];
+    for (let i = 0; i < 10; i++) {
+      later(w, 2 * MIN);
+      w.watch.check();
+    }
+    expect(w.notes).toEqual([]);
+  });
+
+  test("a message answered at once and a short command say nothing; one still unanswered past two minutes is said", () => {
+    const w = setup();
+    wrote(w, "msg_quick", MIN / 2);
+    w.state.work = [{ at: w.state.now, waited: MIN }];
+    expect(askThere(w, 1)).toBe(1);
+    expect(slip(w.notes[0])).toBeNull();
+    wrote(w, "msg_waits", null);
+    expect(askThere(w, 2)).toBe(1);
+    expect(slip(w.notes[1])).toContain("msg_waits");
+  });
+
+  test("one with no agent to hand work to is not told to hand it out under the person's words", () => {
+    const w = setup();
+    w.state.chat.push({ id: "msg_p", by: "person", at: w.state.now });
+    const said = () => w.watch.recap({ id: "msg_p", thread_id: "msg_chat", author: { kind: "person" } })!;
+    expect(said()).toContain(INBOX_COORDINATOR_MANAGES);
+    w.state.manages = false;
+    expect(said()).not.toContain(INBOX_COORDINATOR_MANAGES);
+  });
+});
+
 describe("the recap", () => {
   test("counts every live thread, only under the newest of the person's words, never on a 👍, never off", () => {
     const w = setup(["msg_fern", "msg_quill", "msg_gone"]);
@@ -529,7 +621,7 @@ describe("the recap", () => {
     w.state.chat = [{ id: "msg_p1", by: "person" }, { id: "msg_p2", by: "person" }, { id: "msg_ack", by: "person", ack: true }];
     const person = (id: string, extra = {}) => ({ id, thread_id: "msg_chat", author: { kind: "person" }, ...extra });
     const recap = w.watch.recap(person("msg_p2"));
-    expect(recap).toMatch(/^\[Threads you coordinate now: 1 needs the person, \d+ stuck, \d+ working, \d+ in review, \d+ merged or shipped(, \d+ not known)?\. 3 started threads open\. 0 reminders set\. Each one: plannotator inbox coordinator list\]$/);
+    expect(recap).toMatch(/\n\[Threads you coordinate now: 1 needs the person, \d+ stuck, \d+ working, \d+ in review, \d+ merged or shipped(, \d+ not known)?\. 3 started threads open\. 0 reminders set\. Each one: plannotator inbox coordinator list\]$/);
     const counts = [...recap!.matchAll(/(\d+) (?:needs?|stuck|working|in review|merged|not known)/g)].reduce((sum, m) => sum + Number(m[1]), 0);
     expect(counts).toBe(3);
     expect(w.watch.recap(person("msg_p1"))).toBeNull();

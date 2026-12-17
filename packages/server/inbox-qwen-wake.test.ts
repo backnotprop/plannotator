@@ -18,6 +18,7 @@ import { INBOX_BRIDGE_POLL_PATH, INBOX_TAGS_POLL_FIELD, INBOX_WAKE_INSTRUCTION }
 import { createFakeAgents, type FakeAgents } from "../../tests/helpers/fake-agents";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { startInboxServer, type InboxServer } from "./inbox";
+import { windowPress } from "../../tests/helpers/window-press";
 import { INBOX_ASKER_RESTART_GRACE_MS } from "./inbox-sessions";
 import { INBOX_REPLY_ARRIVES_TEXT, INBOX_REPLY_LOOK_TEXT, INBOX_REPLY_READ_LATER_TEXT } from "./inbox-mcp";
 import { ensureQwenTrust, qwenWakeToken, readQwenTrust, setQwenTrust } from "./inbox-qwen-trust";
@@ -582,7 +583,7 @@ describe("a Tidy through the Qwen wake", () => {
     const asked = await qwenSends(w.client, w.project, ":::question\nShip it?\n\n- [ ] Yes\n- [ ] No\n:::");
     clock.behind = options.tidyAgo ?? 0;
     w.session.answer = answer;
-    const startTidy = (key: string) => fetch(`${base(w.server)}/api/inbox/tidy`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ serverSession: w.server.serverSession, sessions: [SESSION], idempotency_key: key }) });
+    const startTidy = (key: string) => fetch(`${base(w.server)}/api/inbox/tidy`, windowPress(base(w.server), w.server.serverSession, { sessions: [SESSION], idempotency_key: key }));
     expect((await startTidy("t1")).status).toBe(200);
     await w.server.qwenWake.sweep();
     if (!options.knobs) await until(() => w.session.received.length > 0);

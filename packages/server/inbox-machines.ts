@@ -55,6 +55,7 @@ import { createMachineAgentFind } from "./inbox-machine-agent-find";
 import { INBOX_RUN_WINDOW_ONLY_BODY } from "./inbox-run-routes";
 import { doorFieldOutside, doorRouteOf } from "./inbox-devices";
 import { forwardAsk, MACHINE_ASK_ROUTE } from "./inbox-machine-ask";
+import { agentCommandNote, checkSenderKnown } from "./inbox-agent-command";
 import { commandSendsNow, doorWrite, forwardsNow, InboxOutbox, MACHINE_WINDOW_HEADER, OUTBOX_MAX_BODY_BYTES, routeThread, writeOfThread, type OutboxEntry } from "./inbox-outbox";
 import { windowOutboxFiles, type OutboxFile } from "./inbox-outbox-files";
 import { foldCanvasSave } from "./inbox-canvas-fold";
@@ -159,6 +160,8 @@ export interface InboxMachineDoor {
 export type HeldKind = "threads" | "messages" | "attachments" | "projects" | "annotations" | "cards";
 /** A project's own writes from a linked machine's window (mark `project-writes`). */
 const PROJECT_WRITE_ROUTE = /^projects\/[^/]+\/(?:name|combine|picture|delete)$/;
+/** Another agent's start or words by command (`messages`, `threads/:id/tell` with `by`). */
+const AGENT_WORDS_ROUTE = /^(?:messages|threads\/[^/]+\/tell)$/;
 const HELD_KINDS = new Set<string>(["threads", "messages", "attachments", "projects", "annotations", "cards"]);
 /** The body fields a forwarded write names an id in, and the kind each is. */
 const BODY_IDS = [
@@ -182,6 +185,8 @@ export interface InboxMachinesContext {
   /** The earlier runs of this Inbox's data folder (the health's `follows`): a far reply draft save from a page one served is taken. */
   follows?: readonly string[];
   computerName: () => string;
+  /** Which of this Inbox's own threads its windows show may have changed (`ownStepsShown`). */
+  ownStepsWatched?: () => void;
   door: InboxMachineDoor;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
@@ -190,6 +195,8 @@ export interface InboxMachinesContext {
    * whose thread, message, file, comment or project is this machine's: whatever a window believes, it never goes to a peer.
    */
   holds: (kind: HeldKind, id: string) => boolean;
+  /** Whether this Inbox has seen a session: a command's start or words sent on to a linked computer name only one of this computer's. */
+  knownSession?: (session: string) => boolean;
   /** This Inbox's own version and the newest release it knows of: the fallback when a machine knows of no update itself. */
   ownVersions?: () => { current: string; latest: string | null };
   /** A linked machine's list was read: this Inbox takes its "Show archived" switch when that one is newer. */
@@ -740,6 +747,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
   const farCoordinators = createFarCoordinators(() => peers.values(), () => emit({ event: "coordinators", data: {} }));
   /** Which linked machines' launches the windows here show, told to each (mark `run-steps`, inbox-machine-run-steps.ts). */
   const runStepWatch = createMachineRunSteps({
+    self: links.selfId,
+    ownChanged: () => context.ownStepsWatched?.(),
     ready: (machine) => {
       const peer = peers.get(machine);
       return peer?.state === "online" && peer.list?.marks.includes(INBOX_RUN_STEPS_MARK) === true;
@@ -1383,7 +1392,14 @@ export function createInboxMachines(context: InboxMachinesContext) {
     // write: it answers a permission prompt, or starts, stops or trusts an agent there, only for one (remote launch).
     // An agent's or a script's bare call is still the owner's for every other write, as before.
     const window = isWindowRequest(req, body, context.serverSession);
-    if (!window && startsAgentThere(route, body)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // A command's Stop or Try again of an agent there, or a subagent's Stop (`commandSendsNow`), goes now, as the window's.
+    if (!window && startsAgentThere(route, body) && !commandSendsNow(req, route, body)) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+    // Another agent's start or words there (inbox-agent-command.ts): only to an Inbox that marks them as that agent's (an
+    // older one would store them as the person's), and in the name of one of this computer's own sessions.
+    if (AGENT_WORDS_ROUTE.test(route) && commandSendsNow(req, route, body)) {
+      if (!peer.list?.marks.includes("agent-command")) throw new InboxError("machine_needs_update", `Update Plannotator on ${links.get(machine)?.name ?? "that machine"}: it cannot take an agent's start or message from a command yet. Nothing was sent.`);
+      checkSenderKnown(agentCommandNote(body.by as Record<string, unknown>, "tell"), context.knownSession);
+    }
     // A reply draft's save or Discard: straight there while it can take it, else held here (inbox-machine-drafts.ts).
     if (kind === "draft") {
       if (!draftWrite) return json({ error: "Not a forwarded route.", code: "not_found" }, 404);
@@ -1756,8 +1772,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     }
     const code = typeof answer?.code === "string" ? answer.code : null;
     if (status === 404 && (code === null || code === "device_route_not_found")) throw older();
-    // The build before `command` reads it as one of its own ops, all of which name a coordinator.
-    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op")) throw older();
+    // The build before `command` reads it as one of its own ops, all of which name a coordinator; a later one may lack the verb.
+    if (body.op === "command" && code === "validation_error" && (answer?.field === "coordinator" || answer?.field === "op" || answer?.field === "verb")) throw older();
     // A read with --of has no pass. An older Inbox rejects the unknown verb.
     if (namedSteps && code === "validation_error" && answer?.field === "verb") throw older();
     // The build that only reads them this way.
@@ -1955,7 +1971,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const items = Array.isArray(body.watch) ? body.watch : [];
       const watch = items.flatMap((item: unknown) => {
         const { machine, launch_id } = (item ?? {}) as { machine?: unknown; launch_id?: unknown };
-        return typeof machine === "string" && peers.has(machine) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine, launch_id: launch_id as string }] : [];
+        // No machine: a thread of this Inbox's own, whose agent it did not start (inbox-outside-steps.ts).
+        const of = machine === null ? links.selfId : machine;
+        return typeof of === "string" && (of === links.selfId || peers.has(of)) && stepWatchLaunches([launch_id]).length === 1 ? [{ machine: of, launch_id: launch_id as string }] : [];
       });
       context.windows?.said(windowId, at);
       runStepWatch.window(windowId, watch, at);
@@ -2242,6 +2260,8 @@ export function createInboxMachines(context: InboxMachinesContext) {
     machinesView,
     /** Another set of windows is open: the launches they show are told (inbox-machine-run-steps.ts). */
     windowsChanged: () => runStepWatch.windowsChanged(),
+    /** The threads of this Inbox's own the open windows show (inbox-outside-steps.ts). */
+    ownStepsShown: (): string[] => runStepWatch.own(),
     /** The canvas was turned on or off here: every link asks its machine again, with or without its canvas frames. */
     canvasChanged: () => {
       for (const peer of peers.values()) peer.canvasChanged();

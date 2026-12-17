@@ -66,6 +66,8 @@ describe("parse", () => {
     expect(call(["summary", "--clear"])).toEqual({ verb: "summary", clear: true });
     expect(call(["quiet", "msg_01LEDGER"])).toEqual({ verb: "quiet", thread: "msg_01LEDGER" });
     expect(call(["unquiet", "msg_01LEDGER"])).toEqual({ verb: "unquiet", thread: "msg_01LEDGER" });
+    expect(call(["correct", "msg_01LEDGER", "--as", "waiting", "--why", "Waits for Friday."])).toEqual({ verb: "correct", thread: "msg_01LEDGER", as: "waiting", why: "Waits for Friday." });
+    expect(call(["correct", "msg_01LEDGER", "--clear"])).toEqual({ verb: "correct", thread: "msg_01LEDGER", clear: true });
     expect(call(["point", "msg_01LEDGER"])).toEqual({ verb: "point", thread: "msg_01LEDGER" });
     expect(call(["start", "--agent", "codex", "--project", "ledger", "--name", "Ledger rounding bug", "--body", "Fix it."])).toEqual({ verb: "start", agent: "codex", project: "ledger", name: "Ledger rounding bug", body: "Fix it." });
     expect(call(["start", "--folder", "~/harbor", "--name", "Dry run", "--body", "-"])).toEqual({ verb: "start", folder: "~/harbor", name: "Dry run", stdin: true });
@@ -77,6 +79,11 @@ describe("parse", () => {
     // Another agent there, by a name with a space; the flag in either place, and never read as words.
     for (const argv of [["tell", "msg_01QUILL", "--to", "Claude Code 2", "Look again."], ["tell", "--to", "Claude Code 2", "msg_01QUILL", "Look again."]]) expect(call(argv)).toEqual({ verb: "tell", thread: "msg_01QUILL", to: "Claude Code 2", text: "Look again." });
     expect(parseCoordinatorCommand(["tell", "msg_01QUILL", "--to", " ", "Look again."]).ok).toBe(false);
+    // To another coordinator: news unless it asks; an answer goes to the question, not to a name.
+    expect(call(["write", "Release desk", "Two", "builds", "start."])).toEqual({ verb: "write", to: "Release desk", kind: "news", text: "Two builds start." });
+    expect(call(["write", "Release desk", "--question", "-"])).toEqual({ verb: "write", to: "Release desk", kind: "question", stdin: true });
+    expect(call(["write", "--answer", "i4101", "We do."])).toEqual({ verb: "write", item: "i4101", text: "We do." });
+    for (const argv of [["write", "Release desk"], ["write", "--answer", "i4101"], ["write", "--answer", "Release desk", "Yes."], ["write", "--answer", "i4101", "--question", "Yes?"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
     for (const verb of ["adopt", "release", "done", "stop"]) expect(call([verb, "msg_01HARBOR"])).toEqual({ verb, thread: "msg_01HARBOR" });
     expect(call(["restart", "msg_01LEDGER"])).toEqual({ verb: "restart", thread: "msg_01LEDGER" });
     expect(call(["restart", "msg_01LEDGER", "Fix", "only", "totals.ts."])).toEqual({ verb: "restart", thread: "msg_01LEDGER", text: "Fix only totals.ts." });
@@ -118,7 +125,7 @@ describe("parse", () => {
   });
 
   test("bad usage is refused with words", () => {
-    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["quiet"], ["unquiet", "a", "b"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"], ["send", "ses_1", "--model", "m", "--name", "n", "--body", "b"], ["start", "--effort", "", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "rex", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "--project", "ledger", "--name", "n", "--body", "b"]]) {
+    for (const argv of [["start", "--agent", "codex"], ["start", "--project", "ledger", "--folder", "~/x", "--name", "n", "--body", "b"], ["start", "--project", "ledger", "--name", "n"], ["start", "--project", "ledger", "--name", "n", "--body", "b", "stray"], ["tell", "msg_1"], ["adopt"], ["done", "a", "b"], ["release", "msg_1", "--why", "x"], ["stop"], ["stop", "a", "b"], ["restart"], ["pass"], ["pass", "begin"], ["pass", "start", "x"], ["wait"], ["list", "msg_1"], ["show"], ["status", "msg_1"], ["summary"], ["summary", "--clear", "x"], ["flag", "msg_1/q"], ["flag", "msg_1/q", "--why"], ["show", "msg_1", "--state", "x"], ["list", "--bogus"], ["point", "a", "b"], ["quiet"], ["unquiet", "a", "b"], ["correct", "msg_1"], ["correct", "msg_1", "--as", "done"], ["correct", "msg_1", "--as", "waiting", "--clear"], ["correct", "msg_1", "--clear", "--why", "x"], ["correct", "--as", "working"], ["list", "--state", "shipped"], ["agents", "x"], ["send", "--name", "n", "--body", "b"], ["send", "ses_1", "--name", "n"], ["send", "ses_1", "ses_2", "--name", "n", "--body", "b"], ["send", "ses_1", "--agent", "codex", "--name", "n", "--body", "b"], ["send", "ses_1", "--model", "m", "--name", "n", "--body", "b"], ["start", "--effort", "", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "rex", "--project", "ledger", "--name", "n", "--body", "b"], ["start", "--in", "--project", "ledger", "--name", "n", "--body", "b"]]) {
       expect(parseCoordinatorCommand(argv).ok).toBe(false);
     }
   });
@@ -154,6 +161,11 @@ describe("run", () => {
       ok: true, call: { key: "title", result: flags[1], show: flags[3], state: "complete" },
     });
     expect(parseCoordinatorCommand(["ask", "title", "--remove", ...flags]).ok).toBe(false);
+    expect(parseCoordinatorCommand(["ask", "title", "--show", "msg_a/1 Before, msg_b/2 Now"])).toMatchObject({ ok: true, call: { key: "title", show: "msg_a/1 Before, msg_b/2 Now" } });
+    expect(parseCoordinatorCommand(["ask", "title", "--result", "Done."]).ok).toBe(false);
+    const given = ["--link", "#12", "--link", "msg_a/1 Sizes", "--unlink", "#9", "--now", "Built.", "--quote", ""];
+    expect(parseCoordinatorCommand(["ask", "title", ...given])).toMatchObject({ ok: true, call: { key: "title", links: ["#12", "msg_a/1 Sizes"], unlinks: ["#9"], now: "Built.", quote: "" } });
+    for (const argv of [["ask", "title", "--remove", "--link", "#12"], ["asks", "--link", "#12"], ["ask", "title", "--link"]]) expect(parseCoordinatorCommand(argv).ok).toBe(false);
   });
 
   test("ask --details: text, stdin or empty to clear; a pipe that brought nothing changes nothing; asks takes one key", async () => {
@@ -331,7 +343,7 @@ describe("run", () => {
     };
     const no = { status: 403, json: { code: "not_a_coordinator", error: "Your session is not a coordinator's chat agent." } };
     expect(await guide(["--help"], { status: 200, json: { text: "No instructions.", json: null } })).toBe("# The coordinator: a guide for the agent that is one");
-    expect(await guide(["--help"], no)).toBe("# Coordinators: reading them and acting on them from outside");
+    expect(await guide(["--help"], no)).toBe("# Coordinators: reading, acting on and managing them from outside");
     expect(await guide(["--of", "Release week", "--help"], no)).toBe("# The coordinator: a guide for the agent that is one");
   });
 
@@ -406,6 +418,14 @@ describe("run", () => {
     expect(await runInboxCoordinatorCommand(["coordinators", "--help"], help.deps)).toBe(0);
     expect(help.out[0]).not.toContain("This guide is for the agent whose chat the person made a coordinator");
   });
+});
+
+test("inbox machines: all, or one by name; anything else is bad usage, never a guess", () => {
+  const read = (...argv: string[]) => parseCoordinatorCommand(["machines", ...argv]);
+  expect(read()).toMatchObject({ ok: true, call: { verb: "machines" } });
+  expect(read("list", "--json")).toMatchObject({ ok: true, json: true });
+  expect(read("show", "Mac mini")).toMatchObject({ ok: true, call: { verb: "machines", computer: "Mac mini" } });
+  for (const wrong of [["show"], ["list", "Mac mini"], ["Mac mini"], ["show", "Mac", "mini"], ["--of", "Desk"]]) expect(read(...wrong).ok).toBe(false);
 });
 
 describe("the goal commands' help", () => {

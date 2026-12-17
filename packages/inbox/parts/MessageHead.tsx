@@ -16,7 +16,7 @@ import type { MessageActsRef } from './messageActs';
 
 export type MessageHeadData = {
   message: InboxMessageWire;
-  coordinatorReply?: 'first' | 'continuation';
+  coordinatorReply?: boolean;
   phone: boolean;
   one: boolean;
   isNew: boolean;
@@ -64,8 +64,8 @@ export function HeadMark({ message, off }: { message: InboxMessageWire; off?: bo
     // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
     return message.super_event ? <SuperMessageMark event={message.super_event} otherwise={mark} /> : mark;
   }
-  // The person's assistant passing their words on: its own mark, as its own messages show it.
-  if (message.coordinator_note?.kind === 'assistant') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
+  // The person's assistant passing their words on, or the agent that made this coordinator for them: its own mark, as its own messages show it.
+  if (message.coordinator_note?.kind === 'assistant' || message.coordinator_note?.kind === 'made') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
   return (
     <span className="ib-mk ib-big">
@@ -91,12 +91,7 @@ export function drawMessageHead(d: MessageHeadData) {
         onKeyDown={(event) => acts.current.closeHeaderOnEscape(message.id)(event)}
       />
     ) : null;
-  const stamp = (
-    <Tip content={d.fullWhen}>
-      <span data-full-when="">{time}</span>
-    </Tip>
-  );
-  const menu = (
+  return (
     <MessageMenu
       phone={d.phone}
       newest={d.copy}
@@ -163,7 +158,9 @@ export function drawMessageHead(d: MessageHeadData) {
             </>
           )}
           <span className="ib-fl-tm">
-            {d.coordinatorReply !== 'first' && stamp}
+            <Tip content={d.fullWhen}>
+              <span data-full-when="">{time}</span>
+            </Tip>
             {d.live && (isAgent || (!isInboxNote(message) && !message.ack_of)) && (
               <Tip content="Reply">
                 <button
@@ -184,15 +181,5 @@ export function drawMessageHead(d: MessageHeadData) {
         </div>
       )}
     />
-  );
-  if (d.coordinatorReply !== 'first') return menu;
-  return (
-    <>
-      <div className="ib-co-byline">
-        <bdi aria-hidden="true">{name}</bdi>
-        {stamp}
-      </div>
-      {menu}
-    </>
   );
 }

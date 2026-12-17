@@ -5,7 +5,7 @@
  *
  * - `CoordinatorNotice`: restart notices, passed-up items and related workers attached to chat messages.
  * - `CoordinatorPassedUp`: the passed-up items in the chat's "Only the questions".
- * - `CoordinatorHead`: persistent identity and the Threads button (an icon on narrow screens).
+ * - `CoordinatorHead`: persistent identity and the narrow layout's Threads button, an icon there.
  * - `CoordinatorSide`: worker tabs and the list, or the coordinator setup page.
  * - `CoordinatorNavEntries`: the sidebar's entries, one per coordinator chat.
  */
@@ -21,11 +21,13 @@ import { gridAskedByCoordinator } from '../grid/gridOn';
 import { CoordinatorTabs, type TabsProps } from './CoordinatorTabs';
 import { SidebarTrigger } from '../shell/sidebar';
 import { CoordinatorUnder } from './CoordinatorChat';
-import { PassedUpView } from './PassedUp';
+import type { Decide } from './WaitingCard';
+import { PassedUpView, byItemMessage } from './PassedUp';
 import type { PassedUpItem } from './passedUpItems';
 import { CoordinatorFace, CoordinatorTitle, coordinatorName, useChatAgent } from './CoordinatorPresence';
 import { chatAgentHost } from './CoordinatorStillFace';
-import { ChatWelcome } from './ChatWelcome';
+import { WelcomeMessage } from './WelcomeMessage';
+import type { FirstGoal } from './CoordinatorWelcome';
 import { CoordinatorPage } from './CoordinatorPage';
 import { CoordinatorNotRunning } from './CoordinatorNotRunning';
 import { CoordinatorSwitching } from './CoordinatorAgent';
@@ -43,6 +45,9 @@ import { usePassedUpCount } from './passedUpAnswers';
 import { passedUpOf } from './passedUpItems';
 import { useCoordinatorLines } from './useCoordinatorLines';
 export { TotMark } from './TotMark';
+import { ReviewSwitch } from './ReviewWindow';
+import type { Review } from './useReview';
+export { ReviewWindow } from './ReviewWindow';
 import css from './coordinator.css?inline';
 
 if (typeof document !== 'undefined' && !document.getElementById('ib-co-styles')) {
@@ -64,6 +69,8 @@ export interface CoordinatorPartProps {
   onStatusOnTop?: (sessions: ReadonlySet<string> | null) => void;
   /** The Inbox's toast (the pane's own): a clear the server refused says why. */
   onToast?: CoordinatorToast;
+  /** Opens Decide on one question of a worker's thread; absent while Decision mode is off. */
+  decide?: Decide;
 }
 
 interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator' | 'onToast'> {
@@ -73,28 +80,28 @@ interface HeaderProps extends Pick<CoordinatorPartProps, 'thread' | 'coordinator
   run?: InboxRun | null;
   obscured?: boolean;
   speakers?: ReadonlyMap<string, string> | null;
+  review?: Review;
   showList?: () => void;
-  threadsVisible?: boolean;
 }
 
-export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, threadsVisible }: HeaderProps) {
+export function CoordinatorHead({ coordinator, thread, sidebar, compact, run, speakers, obscured, showList, review }: HeaderProps) {
   const last = thread.messages.at(-1);
   const answered = last?.author.kind === 'agent' && !last.coordinator_guest && last.author.session && speakers?.has(last.author.session);
   const prompt = run?.state === 'waiting_answer' || (run?.state === 'waiting_terminal' && run.rex?.waiting !== 'auth');
   const turn = run?.state === 'working' || run?.state === 'starting' ? 'working' : !run && answered ? 'done' : undefined;
   const lines = useCoordinatorLines(coordinator);
   const waiting = usePassedUpCount(passedUpOf(coordinator));
-  const threadsLabel = compact ? 'Threads' : threadsVisible ? 'Hide Threads' : 'Show Threads';
   const pending = coordinator.says_now ? waiting : (lines.groups.find((g) => g.group === 'needs_you')?.lines.length ?? 0);
   return (
     <>
       {sidebar && <SidebarTrigger className="ib-co-navtoggle" />}
       <CoordinatorTitle coordinator={coordinator} thread={thread} turn={turn} prompt={prompt} obscured={obscured} />
-      {showList && (
-        <Tip content={threadsLabel}>
-          <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-expanded={compact ? undefined : threadsVisible} aria-label={compact && pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : threadsLabel} onClick={showList} data-co-phone-toggle={compact ? '' : undefined}>
+      {review?.enabled && <ReviewSwitch review={review} />}
+      {compact && (
+        <Tip content="Threads">
+          <button type="button" className="ib-iconbtn ib-artbtn ib-co-show" aria-label={pending > 0 ? `Threads, ${pending} need${pending === 1 ? 's' : ''} you` : 'Threads'} onClick={showList} data-co-phone-toggle="">
             <Icon name="contents" size={17} />
-            {!threadsVisible && pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
+            {pending > 0 && <span className="ib-artbtn-n ib-co-needed" aria-hidden="true">{pending}</span>}
           </button>
         </Tip>
       )}
@@ -121,28 +128,32 @@ function useSpeakers(coordinator: InboxCoordinator, thread: InboxThread, onSpeak
   useLayoutEffect(() => () => onStatusOnTop?.(null), [onStatusOnTop]);
 }
 
-export function CoordinatorNotice({ coordinator, thread, open, onSpeakers, onStatusOnTop }: CoordinatorPartProps) {
+export function CoordinatorNotice({ coordinator, thread, open, onSpeakers, onStatusOnTop, decide }: CoordinatorPartProps) {
   const lines = useCoordinatorLines(coordinator);
   useSpeakers(coordinator, thread, onSpeakers, onStatusOnTop);
 
   const messageIds = useMemo(() => new Set(thread.messages.map((m) => m.id)), [thread.messages]);
   return (
     <>
-      <ChatWelcome key={coordinator.id} coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} />
       <CoordinatorNotRunning coordinator={coordinator} />
       <CoordinatorSwitching coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} />
-      <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} />
+      <CoordinatorUnder coordinator={coordinator} lines={lines} messageIds={messageIds} onOpen={open} decide={decide} />
     </>
   );
+}
+
+/** Its first message, in the feed where the thread became a coordinator's chat. */
+export function CoordinatorFirst({ coordinator, thread, goal }: { coordinator: InboxCoordinator; thread: InboxThread; goal: FirstGoal }) {
+  return <WelcomeMessage key={coordinator.id} coordinator={coordinator} host={chatAgentHost(coordinator, thread.messages[0])} name={coordinatorName(coordinator, thread)} goal={goal} />;
 }
 
 export function CoordinatorPassedUp({ coordinator, items, open }: { coordinator: InboxCoordinator; items: readonly PassedUpItem[]; open: (thread: string) => void }) {
   const lines = useCoordinatorLines(coordinator);
   return (
     <>
-      {items.map((item) => (
+      {byItemMessage(items).map(({ item, siblings }) => (
         <article key={`${item.thread_id}:${item.id}`} className="ib-qo-group" data-qo-passed-up={item.id}>
-          <PassedUpView item={item} line={lines.byId.get(item.thread_id) ?? null} onOpen={open} />
+          <PassedUpView item={item} siblings={siblings} line={lines.byId.get(item.thread_id) ?? null} onOpen={open} alone />
         </article>
       ))}
     </>

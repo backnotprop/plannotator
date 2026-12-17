@@ -12,7 +12,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { CloudFacts } from "./inbox-cloud-facts";
 import { boatFleet } from "./inbox-boat-fleet";
-import type { BoatFetch } from "./inbox-boat-machine";
+import { INBOX_BOAT_LABEL } from "@plannotator/core/inbox-cloud-accounts";
+import { boatCall, type BoatFetch } from "./inbox-boat-machine";
 import type { BoatCalls } from "./inbox-boat-process";
 import { boatStreams } from "./inbox-boat-streams";
 import type { BoatFiles } from "./inbox-launch-boat-files";
@@ -42,8 +43,22 @@ export interface LinkedLaunchBoat {
    * Inbox that was killed) makes the fleet now, which settles it. Nothing is made or asked when nothing is owed.
    */
   settleLeft(): Promise<void>;
+  /**
+   * Someone looks at agents on boat: the state and the cost of all the Inbox's machines, in one request for each 200
+   * (`facts` reads the answers). Asked at most every `LOOK_MS`, and never by itself. It never rejects.
+   */
+  look(): Promise<void>;
+  /**
+   * Someone asks about this one agent: how full and how busy its machine is (`facts` reads the answer), at most every
+   * `LOOK_MS`. Asked only of one known to be awake: boat doesn't say whether it would wake another. It never rejects.
+   */
+  load(launchId: string): Promise<void>;
   close(): void;
 }
+
+const LOOK_MS = 30_000;
+/** How long one of its requests may take: past it, the look is over and a later one asks again. */
+const LOOK_WAIT_MS = 15_000;
 
 export function linkedLaunchBoat(options: {
   dataDir: string;
@@ -53,6 +68,8 @@ export function linkedLaunchBoat(options: {
   /** Tests: the fake boat's stream server. */
   origin?: string;
   wait?: (ms: number) => Promise<void>;
+  /** Tests: `LOOK_WAIT_MS`. */
+  lookWaitMs?: number;
   home?: (machine: string) => string;
   /** The code both ways (boat-work's `createLaunchBoatWork`) and the agent's Inbox tools there (boat-tools'): absent, none. */
   work?: (calls: BoatCalls) => LaunchBoatWork;
@@ -66,7 +83,7 @@ export function linkedLaunchBoat(options: {
   /** The `cloud-agents` switch: off, what is open to boat closes. Absent: on. */
   on?: () => boolean;
   /** Keeps what boat's answers say of the machines (inbox-cloud-facts.ts). */
-  facts?: Pick<CloudFacts, "heard" | "placed">;
+  facts?: Pick<CloudFacts, "heard" | "placed" | "of">;
 }): LinkedLaunchBoat {
   const boatFetch = options.facts?.heard(options.fetch) ?? options.fetch;
   interface Made {
@@ -179,8 +196,15 @@ export function linkedLaunchBoat(options: {
     turn(launchId, working) {
       ownOf(launchId)?.boat.turn(launchId, working);
     },
+    background(launchId, open) {
+      ownOf(launchId)?.boat.background?.(launchId, open);
+    },
     machineOf(launchId) {
-      return ownOf(launchId)?.boat.machineOf(launchId) ?? keptMachine(launchId);
+      const own = ownOf(launchId)?.boat.machineOf(launchId);
+      if (own) return own;
+      const machine = keptMachine(launchId);
+      if (machine) options.facts?.placed(launchId, machine);
+      return machine;
     },
     notHere(launchId) {
       const place = kept(launchId) as BoatPlace | null;
@@ -214,10 +238,52 @@ export function linkedLaunchBoat(options: {
     },
   };
 
+  const inTime: BoatFetch = (url, init) => boatFetch(url, { ...init, signal: AbortSignal.timeout(options.lookWaitMs ?? LOOK_WAIT_MS) });
+  /** By machine, each gone once the next may ask. */
+  const loads = new Map<string, { at: number; done: Promise<void> }>();
+  let looked = 0;
+  let looking: Promise<void> | null = null;
+  const lookNow = async () => {
+    try {
+      const key = await options.keyOf();
+      if (!key) return;
+      const label = encodeURIComponent(`${INBOX_BOAT_LABEL.key}=${INBOX_BOAT_LABEL.value}`);
+      for (let cursor = ""; ; ) {
+        const page = await boatCall(inTime, key, "GET", `/sandboxes?limit=200&label=${label}&include=cost${cursor && `&cursor=${encodeURIComponent(cursor)}`}`);
+        if (!page.pageInfo?.hasMore || !page.pageInfo.nextCursor) return;
+        cursor = page.pageInfo.nextCursor;
+      }
+    } catch {
+      // Not reached: what was known stands, each with how old it is.
+    } finally {
+      looked = Date.now();
+      looking = null;
+    }
+  };
+
   return {
     boat(dir) {
       launchDir = dir;
       return launchBoat;
+    },
+    look() {
+      if (options.on?.() === false || (!looking && Date.now() - looked < LOOK_MS)) return Promise.resolve();
+      return (looking ??= lookNow());
+    },
+    load(launchId) {
+      const machine = options.on?.() === false ? null : launchBoat.machineOf(launchId);
+      if (!machine || options.facts?.of(launchId)?.machine?.state !== "awake") return Promise.resolve();
+      for (const [id, one] of loads) if (Date.now() - one.at >= LOOK_MS) loads.delete(id);
+      const known = loads.get(machine);
+      if (known) return known.done;
+      const ask = async () => {
+        const key = await options.keyOf();
+        if (key) await boatCall(inTime, key, "GET", `/sandboxes/${machine}/metrics?range=1h`);
+      };
+      // Not reached, or not measured there: nothing is said of it.
+      const done = ask().catch(() => {});
+      loads.set(machine, { at: Date.now(), done });
+      return done;
     },
     seating: (launchId) => seated.get(launchId) ?? null,
     async settleLeft() {
