@@ -175,6 +175,10 @@ async function main() {
     await p.waitForTimeout(3000);
     await p.screenshot({ path: join(out, `${name}-answered.png`) });
     console.log(name, 'after answer', (await card.first().innerText().catch(() => '')).slice(0, 60).replace(/\n/g, ' '));
+    await p.locator('.ib-decide').getByRole('button', { name: /^Send$/ }).first().click({ timeout: 4000 }).catch(() => console.log(name, 'no Send'));
+    await p.waitForTimeout(3000);
+    await p.screenshot({ path: join(out, `${name}-sent.png`) });
+    console.log(name, 'after send still first card:', (await p.locator('.ib-decide [data-decision-card]').first().innerText().catch(() => '')).includes('Which empty cart'));
     console.log(name, 'errors', errors.slice(0, 5).join(' | '));
     await context.close();
   }

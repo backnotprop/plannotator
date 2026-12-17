@@ -55,6 +55,8 @@
       b.onclick = () => { location.hash = 'decide=' + look; };
       bar.appendChild(b);
     }
+    // On a phone the bottom holds the buttons: the switch goes under the top bar.
+    if (innerWidth < 720) { bar.style.left = 'auto'; bar.style.bottom = 'auto'; bar.style.right = '14px'; bar.style.top = '66px'; bar.firstChild.textContent = ''; }
     document.body.appendChild(bar);
   });
 })();
