@@ -96,6 +96,9 @@
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) { padding-inline: var(--chat-edge); }
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rtext::placeholder { color: color-mix(in oklab, var(--foreground) 62%, var(--card)); }
 [data-co-chat] .ib-chatbar .ib-rplus { margin-left: -1px; }
+/* With a picture or file in the box the field is as tall as its words, as drawn: the box already has its room. An answer
+   waiting with it keeps the three lines. */
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox[data-variant="chat"]:has(.ib-rfiles):not(:has(.ib-ranswers)) .ib-chatbar .ib-rscroll :is(.ib-rtext, .ib-rmirror) { min-height: 0; }
 
 /* Pictures stand whole, in their own shape, over the words. Their name is for a screen reader. */
 .pn-inbox [data-co-chat] > .ib-pfoot .ib-chatbar .ib-rscroll > .ib-rfiles { order: -1; padding: 4px var(--chat-edge) 14px; }
