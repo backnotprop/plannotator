@@ -79,9 +79,12 @@
    over the name's tail, on the row's own hover colour. */
 .ib-co-asks li { position: relative; }
 .ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-gos { opacity: 1; pointer-events: auto; }
-.ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
+.ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
 .ib-co-askrow > .ib-co-goslot { width: 0; margin-inline-start: -8px; anchor-name: --co-ask-go; }
-.ib-co-asks .ib-co-gos { --co-cover: color-mix(in srgb, var(--muted) 75%, var(--card)); background: var(--co-cover); border-radius: 5px; }
+/* The colour under the group, opaque so a covered name does not show through: the row's own at rest (keyboard focus
+   lights nothing) and filled. */
+.ib-co-asks .ib-co-gos { --co-cover: var(--card); background: var(--co-cover); border-radius: 5px; }
+.ib-co-asks li:hover > .ib-co-gos, .ib-co-askrow[data-selected] + .ib-co-gos { --co-cover: color-mix(in srgb, var(--muted) 75%, var(--card)); }
 .ib-co-asks .ib-co-gos::before { content: ''; position: absolute; inset: 0 100% 0 auto; width: 8px; background: linear-gradient(to right, transparent, var(--co-cover)); }
 @supports (anchor-name: --co-go) {
   .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; margin-left: 8px; position-try-fallbacks: --co-ask-end; }
