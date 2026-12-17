@@ -276,7 +276,12 @@ describe("a question and its answer", () => {
         headers: { Authorization: `Bearer ${server.token}`, "Content-Type": "application/json" },
         body: JSON.stringify({ session: "session-a", host: "claude-code", project_path: project, waitMs, [INBOX_ASK_POLL_FIELD]: true }),
       }).then((response) => response.json() as Promise<Record<string, unknown>>);
-    expect(await poll(0)).toEqual({ commands: [] });
+    // Nothing to hand over and no question waiting (a Claude Code answer carries its other fields too).
+    const quiet = (answer: Record<string, unknown>) => {
+      expect(answer.commands).toEqual([]);
+      expect(answer).not.toHaveProperty(INBOX_ASK_WAITS_FIELD);
+    };
+    quiet(await poll(0));
 
     const started = Date.now();
     const held = poll(20_000);
@@ -292,7 +297,7 @@ describe("a question and its answer", () => {
       headers: { Authorization: `Bearer ${server.token}`, "Content-Type": "application/json" },
       body: JSON.stringify({ status: "ready", waitMs: 0 }),
     });
-    expect(await poll(0)).toEqual({ commands: [] });
+    quiet(await poll(0));
     expect((await posted).provider_id).toBeString();
   });
 
