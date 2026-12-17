@@ -593,7 +593,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .pn-inbox .ib-co-opened-view:hover { text-decoration-color: currentColor; }
 
 /* The coordinator chat as a message feed (approval "coordinator-chat-feed"). Coordinator chat only. */
-.pn-inbox [data-co-chat] { --co-feed: 1080px; --co-prose: 800px; }
+.pn-inbox :is([data-co-chat], .ib-review-window) { --co-feed: 1080px; --co-prose: 800px; }
 .pn-inbox [data-co-chat] > :is(.ib-pbody, .ib-pfoot) { padding-inline: max(20px, calc((100% - var(--co-feed)) / 2)); }
 .pn-inbox [data-co-chat] .ib-pbody > .ib-tmeta { justify-content: center; text-align: center; }
 /* Its reply box floats over the messages (the owner, 2026-12-14: "like Grokbot here, instead of the shadow and the line
