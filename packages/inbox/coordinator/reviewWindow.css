@@ -12,7 +12,7 @@
 /* No panel of its own: the card sits on the chat's background, in one wide column (20 px at least at each side; the
    4 px are room for focus outlines). */
 .ib-review-window > dialog.ib-dm[open] {
-  --ib-review-column: 1080px;
+  --ib-review-column: 1440px;
   position: relative; inset: auto; height: auto; min-height: 0; flex: 1; box-shadow: none;
   container: look / inline-size;
   width: min(100% - 32px, var(--ib-review-column) + 8px);
@@ -26,6 +26,8 @@
 .ib-review-window .ib-dm-card { box-shadow: none; border-radius: 0; background: transparent; }
 .ib-review-window .ib-dm-main { justify-content: flex-start; max-width: none; padding: 14px 4px 8px; }
 .ib-review-window > dialog .ib-look-foot[data-decision-nav] { padding-inline: 4px; }
+/* The column is wide for pictures and choices; lines of text stay short enough to read. */
+.pn-inbox .ib-review-window .ib-dm-main .ib-body :is(p, li) { max-width: 92ch; }
 .pn-inbox .ib-review-window .ib-dm-qcard .ib-body fieldset.question-block {
   padding: 0; border: 0; background: transparent; box-shadow: none;
 }
