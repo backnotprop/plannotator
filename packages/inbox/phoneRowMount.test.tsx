@@ -124,7 +124,7 @@ let host: HTMLElement | null = null;
  */
 let running = false;
 let testId = 0;
-let inFrame: PromiseLike<void> | null = null;
+let inFrame: Promise<void> | null = null;
 beforeEach(async () => {
   running = true;
   testId += 1;
@@ -201,12 +201,13 @@ function draw(props: Props): void {
 const drawnIds = () => [...host!.querySelectorAll('.ib-lbody [data-section-id="new"] [data-thread-id], .ib-lbody [data-flat-list] [data-thread-id]')].map((el) => el.getAttribute('data-thread-id'));
 const rowEl = (id: string) => host!.querySelector<HTMLElement>(`.ib-lbody [data-thread-id="${id}"]`);
 const list = () => host!.querySelector<HTMLElement>('.ib-lbody')!;
+/** An async act, as the frame waited on (React's act gives a thenable whose every `then` closes its scope again: one). */
+const actFrame = (run: () => Promise<void>): Promise<void> => (inFrame = new Promise<void>((resolve, reject) => void act(run).then(resolve, reject)));
 /** A frame's time (the list draws at most one step a frame). */
 const frame = (): PromiseLike<void> => {
   if (!running) return new Promise<void>(() => {});
   const mine = testId;
-  inFrame = act(async () => new Promise<void>((resolve) => setTimeout(resolve, 20)));
-  return inFrame.then(() => (mine === testId ? undefined : new Promise<void>(() => {})));
+  return actFrame(() => new Promise<void>((done) => setTimeout(done, 20))).then(() => (mine === testId ? undefined : new Promise<void>(() => {})));
 };
 /**
  * The list scrolled to `px` (the browser's scroll event comes before the frame paints). The list's own `scrollTop =`
@@ -681,11 +682,10 @@ test.skipIf(!hasDom)('rows at the end that take their real height a frame after 
     if (!running || queued.size === 0) return false;
     const now = queued;
     queued = new Map();
-    inFrame = act(async () => {
+    await actFrame(async () => {
       now.forEach((f) => f(performance.now()));
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
     });
-    await inFrame;
     return true;
   };
   /** Frames until neither the list nor the late heights ask for one (a drag's keeping asks for the next step while it lasts). */
@@ -733,11 +733,10 @@ test.skipIf(!hasDom)('rows arriving at the bottom while the view sits at the las
     if (!running || queued.size === 0) return false;
     const now = queued;
     queued = new Map();
-    inFrame = act(async () => {
+    await actFrame(async () => {
       now.forEach((f) => f(performance.now()));
       await new Promise<void>((resolve) => setTimeout(resolve, 5));
     });
-    await inFrame;
     return true;
   };
   /** Frames until the list asks for none (a drag's keeping always asks for the next step while it lasts). */
