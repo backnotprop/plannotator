@@ -5,6 +5,7 @@
  * going ahead with. The thread in place of the card is the Inbox's own thread (App.tsx, `decide=thread`).
  */
 import { useEffect, useState } from 'react';
+import { QuestionLooksLead } from '@plannotator/ui/components/blocks/QuestionLooks';
 import { useQuery } from '@tanstack/react-query';
 import { Menu } from '@base-ui/react/menu';
 import type { InboxDecision, InboxListRow } from '@plannotator/core/inbox-types';
@@ -36,7 +37,9 @@ import { hasCommandModifier, isComposingKey, isEditableTarget, keyTarget, single
 
 const noLooks: InboxLookItem[] = [];
 const threadName = (d: InboxDecision) => d.thread.thread_name || d.thread.subject || 'Thread';
-const decidedWords = (d: InboxDecided) => (d.text.charAt(0).toUpperCase() + d.text.slice(1)).replaceAll('`', '');
+/** A title as plain words: the markup an agent wrote around them does not show in a list row. */
+const plain = (s: string) => s.replace(/\*\*|__|`/g, '');
+const decidedWords = (d: InboxDecided) => plain(d.text.charAt(0).toUpperCase() + d.text.slice(1));
 
 export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host, outbox, toThread, openFile, leave }: {
   item?: string | null;
@@ -75,6 +78,13 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
     ...work.map(w => ({ id: w.id, title: w.title, thread: w.thread.thread_name || w.thread.subject || w.title, mark: null })),
   ];
   const questions = cards ?? [];
+  // Coming back from its thread to a going-ahead card: it is not one of the questions, so open it once the lists are read.
+  const [back, setBack] = useState(wanted && wanted !== 'going' && wanted !== 'finished' ? wanted : null);
+  useEffect(() => {
+    if (!back || !cards || !decidedRead.isFetched || !looks.isFetched) return;
+    setBack(null);
+    if (!cards.some(d => d.id === back) && ahead.some(a => a.id === back)) { setGoing(true); setPicked(back); }
+  }, [back, cards, decidedRead.isFetched, looks.isFetched, ahead]);
   const showWork = going || (!!cards && !cards.length && ahead.length > 0);
   const line = !showWork ? undefined : picked ? decided.find(d => d.id === picked) : decided[0];
   const item = !showWork || line ? undefined : work.find(w => w.id === picked) ?? work[0];
@@ -105,7 +115,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
     },
   });
 
-  return <section className="ib-review-window ib-decide" aria-label="Decide">
+  return <QuestionLooksLead.Provider value><section className="ib-review-window ib-decide" aria-label="Decide">
     <div className="ib-decide-top">
       {where && <Menu.Root>
         <Menu.Trigger className="ib-decide-act ib-decide-where">{where}<Icon name="chevD" size={13} /></Menu.Trigger>
@@ -117,7 +127,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
             {ahead.length > 0 && <Menu.Group>
               <Menu.GroupLabel className="ib-decide-group">Going ahead</Menu.GroupLabel>
               {ahead.map(a => <Menu.Item key={a.id} className="ib-pmi ib-decide-row" aria-current={a.id === order[at] || undefined} onClick={() => jump(a.id)}>
-                <span>{a.mark && <HostMark host={a.mark.host} agent={a.mark.session} />}</span><b>{a.title}</b><small>{a.thread}</small>
+                <span>{a.mark && <HostMark host={a.mark.host} agent={a.mark.session} />}</span><b>{plain(a.title)}</b><small>{a.thread}</small>{a.id === order[at] && <Icon name="check" size={14} />}
               </Menu.Item>)}
             </Menu.Group>}
           </Menu.Popup>
@@ -144,7 +154,7 @@ export function DecidePage({ item: wanted, phone, rows, subscribeQuestions, host
             else toThread(id, q?.messageId, shownId());
           }} onClose={leave} />}
     </div>
-  </section>;
+  </section></QuestionLooksLead.Provider>;
 }
 
 /** The control a Decide key would act on, when the key is the page's: not typed into a field, held down, or over a menu. */
@@ -169,7 +179,7 @@ function Group({ title, list, current, pick }: { title: string; list: InboxDecis
   return <Menu.Group>
     <Menu.GroupLabel className="ib-decide-group">{title}</Menu.GroupLabel>
     {list.map(d => <Menu.Item key={d.id} className="ib-pmi ib-decide-row" aria-current={d.id === current || undefined} onClick={() => pick(d.id)}>
-      <span><HostMark host={d.session.host} agent={d.session.session} /></span><b>{d.question.prompt}</b><small>{threadName(d)}</small>
+      <span><HostMark host={d.session.host} agent={d.session.session} /></span><b>{plain(d.question.prompt)}</b><small>{threadName(d)}</small>{d.id === current && <Icon name="check" size={14} />}
     </Menu.Item>)}
   </Menu.Group>;
 }
@@ -190,8 +200,8 @@ function SnoozeButton({ pick }: { pick: (until: string) => void }) {
   const [view, setView] = useState<SnoozeView>('times');
   const [open, setOpen] = useState(false);
   return <Menu.Root open={open} onOpenChange={(o) => { setOpen(o); setView('times'); }}>
-    <Tip content="Snooze" side="bottom"><Menu.Trigger className="ib-iconbtn" data-decide-snooze="" aria-label="Snooze this thread">
-      <Icon name="clock" size={16} />
+    <Tip content="Snooze" side="bottom"><Menu.Trigger className="ib-decide-act ib-decide-word" data-decide-snooze="" aria-label="Snooze this thread">
+      <Icon name="clock" size={16} />Snooze
     </Menu.Trigger></Tip>
     <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={6}>
       <Menu.Popup className="ib-pm">
@@ -210,8 +220,8 @@ function SendToButton({ rows, from }: { rows: ReadonlyMap<string, InboxListRow>;
     return [{ id: r.thread_id, name }];
   }).slice(0, 5);
   return <Menu.Root>
-    <Tip content="Send to an agent" side="bottom"><Menu.Trigger className="ib-iconbtn" data-decide-sendto="" aria-label="Send to another agent">
-      <Icon name="send" size={16} />
+    <Tip content="Send to an agent" side="bottom"><Menu.Trigger className="ib-decide-act ib-decide-word" data-decide-sendto="" aria-label="Send to another agent">
+      <Icon name="send" size={16} />Send to an agent
     </Menu.Trigger></Tip>
     <Menu.Portal><Menu.Positioner className="ib-pm-pos" side="bottom" align="end" sideOffset={6}>
       <Menu.Popup className="ib-pm">

@@ -43,3 +43,8 @@
 .ib-decide-went h2 { margin: 6px 0 0; font-size: var(--ib-fs-18, 18px); font-weight: 600; line-height: 1.45; }
 /* The title takes focus when a card opens; no box around it. */
 .pn-inbox .ib-decide .ib-dm-card [tabindex="-1"]:focus-visible { outline: none; }
+
+/* The two things beside the close button say what they do. */
+.pn-inbox .ib-decide-act.ib-decide-word { display: inline-flex; align-items: center; gap: 6px; font-size: var(--ib-fs-13, 13px); }
+.pn-inbox .ib-decide-list .ib-decide-row { grid-template-columns: 18px minmax(0, 1fr) auto; }
+.pn-inbox .ib-decide-list .ib-decide-row > svg { grid-column: 3; grid-row: 1 / span 2; color: var(--primary); }
