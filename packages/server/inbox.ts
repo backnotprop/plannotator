@@ -2422,6 +2422,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     standIn: () => coordinatorStandIn,
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
     quietReaders: () => launch.ephemeralSessions("assistant"),
+    // A Codex thread's own read of what Codex still holds queued for it (`codexWake` is made below; used only when a call comes).
+    readWhole: (meta, session, ids, answer) => {
+      if (codexThreadOfCall(meta) === session) codexWake.noteWholeRead(session, ids, meta, answer);
+    },
     coordinates: (threadId, session) => {
       const c = coordinatorOn() ? coordinatorOfChat(coordinators.list(), threadId) : null;
       return !!c && coordinatorManages(c) && store.threadOwner(threadId)?.session === session;
