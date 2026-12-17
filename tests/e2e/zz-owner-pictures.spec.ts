@@ -138,6 +138,9 @@ test('owner pictures', async ({ browser }) => {
   await page.goto('about:blank');
   await page.goto(`${url.split('#')[0]}#thread=${chat}`);
   await expect(pane.locator('article.ib-message').first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1500);
+  for (let i = 0; i < 5 && await pane.locator('[data-fold-step]').count(); i++) await pane.locator('[data-fold-step]').first().click();
+  await expect(articles).toHaveCount(7, { timeout: 30_000 });
 
   const quiet = async (p: Page) => {
     const side = p.locator('.ib-side').first();
