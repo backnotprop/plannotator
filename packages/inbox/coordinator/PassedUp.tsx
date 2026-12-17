@@ -29,8 +29,6 @@ import { DecisionPrototype, useSittingThread } from '../decisions/sittingThread'
 import { UPLOADING_LINE } from '../sendFailure';
 import { usePassedUpComments } from './usePassedUpComments';
 import { PermissionCard } from '../components/PermissionCard';
-import { optionSetAddress, optionSetId } from '../optionSets';
-import { WorkerLinks } from './workerLinks';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
 import { answerWords } from '../decisions/model';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
@@ -139,7 +137,6 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
   const thread = held.thread;
   // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
   const here = usePassedUpAnswersHere();
-  const openWorker = useContext(WorkerLinks);
   const id = `${message.id}/${q.key}`;
   const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed' | 'uploading'>('idle');
@@ -182,10 +179,6 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
             }}
             skipStays
             footerFor={() => null}
-            onOpenOptionSet={openWorker ? (key, image, choice) => openWorker({
-              id: thread.thread_id, fileName: image.name,
-              file: { id: image.id, version: 'current', focus: null, view: 'side', set: optionSetAddress({ id: optionSetId(message.id, key) }, choice) },
-            }) : undefined}
             threadAttachments={threadLinkAttachments(thread.messages)}
             onOpenInlineImage={openFile ? (image) => openFile(image) : undefined}
             onOpenAttachment={(attachment) => openFile?.(attachment)}

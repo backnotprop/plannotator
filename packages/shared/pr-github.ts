@@ -1166,6 +1166,8 @@ export async function fetchGhPRStack(
   let nextBase = metadata.headBranch;
 
   for (let i = 0; i < maxDepth; i++) {
+    // The default branch is a stack's base, never a step in it: the PRs into it are not this PR's layers.
+    if (nextBase === defaultBranch) break;
     const prs = await queryPRsByRef(runtime, ref, "base", nextBase);
     if (prs.length === 0) break;
 

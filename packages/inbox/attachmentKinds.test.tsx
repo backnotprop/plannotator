@@ -160,7 +160,9 @@ test.skipIf(!hasDom)('the image pane draws the image from its route and offers a
   );
   expect(host!.querySelector('.ib-imgstage')!.getAttribute('data-src')).toBe(`/api/inbox/attachments/${shot.id}/image`);
   expect(host!.querySelector('[data-image-composer] textarea')).not.toBeNull();
-  expect(host!.querySelector('[data-markup-open]')).not.toBeNull();
+  // Mark up is its pencil alone (the person, 2026-12-16): named for screen readers, no words drawn beside it.
+  const markupButton = host!.querySelector('[data-markup-open]')!;
+  expect([markupButton.getAttribute('aria-label'), markupButton.textContent, markupButton.querySelectorAll('svg').length]).toEqual(['Mark up', '', 1]);
   await act(async () => host!.querySelector<HTMLButtonElement>('.ib-vhead [data-full-view-more]')!.click());
   expect(document.querySelector('[data-attachment-download]')!.getAttribute('href')).toBe(`/api/inbox/attachments/${shot.id}/download`);
   // An image is never read as text.

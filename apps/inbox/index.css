@@ -97,6 +97,7 @@
 @import "../../packages/ui/components/plan-card/planCard.css";
 /* The thread pane, "Work and decisions" (packages/inbox/threadPane/). */
 @import "../../packages/inbox/threadPane/threadPane.css";
+@import "../../packages/inbox/browser/browser.css";
 /* The one-time offer of Work and decisions (threadPane/WorkDecisionsIntro.tsx). */
 @import "../../packages/inbox/threadPane/workDecisionsIntro.css";
 /* A launched session's permission prompt (components/PermissionCard.tsx). */

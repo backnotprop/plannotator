@@ -24,7 +24,7 @@ import { QuestionAssumptions } from './QuestionGoal';
 import { lookIsPicture, QuestionLooks } from './QuestionLooks';
 import { Icon } from '../inbox-thread/icons';
 import { QuestionBasedOn, QuestionDetailsFold, QuestionGroupCaption, QuestionRidesOn, QuestionWhyLine, questionRidesOn } from './QuestionGroups';
-import { QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
+import { questionPictureSteps, type QuestionPictureSet, QuestionChangeGroups, QuestionChoiceChange, QuestionWhere, questionChoiceHasChange, type QuestionChangeHost } from './QuestionChange';
 import { HostTitle } from '../HostTitle';
 import { UNAVAILABLE_IMAGE_CLASS, useImageResolver } from '../ImageResolverContext';
 import { getImageSrc } from '../ImageThumbnail';
@@ -304,8 +304,10 @@ export interface QuestionBlockProps {
   /** The zoom button on a picture tile, told which question and which choice
    *  (its index in the question's choices) as well as the picture: a host can
    *  open a gallery of that question's choices (the Plannotator Inbox's option
-   *  sets). Absent: the zoom calls `onImageClick(url, alt)` as before. */
-  onZoomChoice?: (key: string, index: number, url: string, alt: string) => void;
+   *  sets). Absent: the zoom calls `onImageClick(url, alt)` as before. `card`:
+   *  given for every picture of a question that shows a before and after in
+   *  two pictures (index -1 for the question's own places). */
+  onZoomChoice?: (key: string, index: number, url: string, alt: string, card?: QuestionPictureSet) => void;
   /** A picture choice's size in pixels, given the URL its picture loads from,
    *  when the host knows it before the picture loads (the Plannotator Inbox
    *  records it when the message is sent); null or absent: unknown. The tiles
@@ -916,8 +918,17 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
 
   // A question that proposes a change (change lines): its Where, its places, and the pictures they open.
   const change = question.change;
-  const changeHost: QuestionChangeHost | null = change || question.choices.some((c) => c.before || c.after || c.places)
-    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick }
+  const changes = !!change || question.choices.some((c) => c.before || c.after || c.places);
+  // With a before and after in two pictures, every picture of the card opens in one set, in the card's order.
+  const pictureSteps = onZoomChoice && changes ? questionPictureSteps(question, (src) => { const url = pictureSrc(src); return url && !failedPictures.has(url) ? url : null; }) : [];
+  const paired = pictureSteps.some((s) => s.before);
+  const openStep = (choice: number, place: number) => {
+    const index = pictureSteps.findIndex((s) => s.choice === choice && s.place === place);
+    const step = pictureSteps[index];
+    if (step) onZoomChoice!(question.key, choice, step.url, step.alt, { steps: pictureSteps, index, labels: question.choices.map((c) => c.label) });
+  };
+  const changeHost: QuestionChangeHost | null = changes
+    ? { inline, pictureSrc, heldPlaceholder, failed: failedPictures, onPictureError: markPictureFailed, onOpenPicture: onImageClick, ...(paired ? { onOpenPair: openStep } : {}) }
     : null;
   // The `Shows:` picture is the place: with a Where it opens from "See it" there (with its `Source:`), not from the chip.
   const firstWhere = change ? change.where ?? change.groups.find((g) => g.where !== undefined)?.where : undefined;
@@ -1314,7 +1325,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
                 onPick={pick}
                 onZoom={
                   onZoomChoice
-                    ? (url, alt, index) => onZoomChoice(question.key, index, url, alt)
+                    ? (url, alt, index) => (paired ? openStep(index, -1) : onZoomChoice(question.key, index, url, alt))
                     : onImageClick
                 }
                 onPictureError={markPictureFailed}
@@ -1871,7 +1882,11 @@ export const QuestionPictureTiles: React.FC<QuestionPictureTilesProps> = ({
             {shown && onZoom && (
               <button
                 type="button"
-                onClick={() => onZoom(shown, alt, index)}
+                onClick={(event) => {
+                  // Safari does not focus a pressed button: without this the viewer, once closed, has no place to give focus back to.
+                  event.currentTarget.focus({ preventScroll: true });
+                  onZoom(shown, alt, index);
+                }}
                 aria-label={`Zoom: ${alt}`}
                 className="annotation-exclude absolute right-1.5 top-1.5 grid h-7 w-7 place-items-center rounded-md bg-background/85 text-foreground shadow-sm ring-1 ring-border/70 before:absolute before:-inset-2 before:content-[''] hover:bg-background focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-primary"
                 data-pinpoint-ignore=""

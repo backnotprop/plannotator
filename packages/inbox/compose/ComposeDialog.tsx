@@ -79,7 +79,7 @@ import { NEW_COORDINATOR, useCoordinatorCompose } from '../coordinator/coordinat
 import { ThreadPill } from './ThreadPill';
 import { useSwarmPicks } from '../swarm/useSwarmPicks';
 import { useSwarmSwitch } from '../swarm/swarmOn';
-import { registerReloadFlush } from '../stalePage';
+import { registerReloadFlush } from '../stalePage'; import { useNoProjectSkills } from '../data/skillScope';
 import {
   DRAFT_TOO_LONG,
   NOTHING_SENT_NO_AGENT,
@@ -1218,7 +1218,7 @@ export function ComposeDialog(props: ComposeDialogProps) {
       {startsIn.button('ib-cp-startlineb')}
     </div>
   );
-  // A phone's Skills button, as the reply box has it: it types the `/` the skill list opens on.
+  useNoProjectSkills(); // No open thread's project skills while compose is open (data/skillScope.ts).
   const { noSkills, openSkills } = usePhoneSkills(textRef, say);
 
   const toStart = startLaunch && canStart && startLaunch.projects.length > 0 ? { launch: startLaunch, current: start && !start.scratch ? { id: start.project.id, root: start.project.root } : current } : null;

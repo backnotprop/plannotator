@@ -83,11 +83,12 @@ export function PinnedRow(props: PinnedRowProps) {
         <Icon name="archive" size={13} />
       </span>
     ) : null;
-  // On a phone the state is said in words after the project: the pills as they are, a count as its words, news as "New".
+  // On a phone the state is said in words after the project: the pills and the archive icon as they are, a count as its
+  // words, news as "New" ("Archived" is no word on a row: the owner, 2026-12-16).
   const phoneState =
-    state.kind === 'stop' || state.kind === 'hold' ? (
+    state.kind === 'stop' || state.kind === 'hold' || state.kind === 'archived' ? (
       tail
-    ) : state.kind === 'wait' || state.kind === 'new' || state.kind === 'archived' ? (
+    ) : state.kind === 'wait' || state.kind === 'new' ? (
       <span className="ib-pin-st" data-k={state.kind}>
         {/* One open question has no words of its own in the list (`questionCount`); here it is said. */}
         {state.words || '1 question'}
