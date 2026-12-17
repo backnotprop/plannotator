@@ -1,16 +1,19 @@
 /**
  * A look drawn live (prototype): the window of the branch's own build, over a recorded test Inbox, in a sandboxed frame,
- * beside the picture the person approved for that state. The look attaches the preview as `<name>.live.html` and each
- * approved picture with the alt text `Approved: <state>` (`Approved: Phone` for the narrow one).
+ * beside the picture the person approved: the newest standing entry of this thread in the approval record. The look
+ * attaches the preview as `<name>.live.html`.
  */
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { approvalProtects, type InboxApproval } from '@plannotator/core/inbox-approvals';
+import { inboxUrl } from '../inboxUrl';
 import { attachmentImageUrl } from '../attachments';
 import { useInboxFileSource } from '../fileSource';
 import type { ReviewPicture } from './ReviewItem';
 import './liveLook.css';
 
 const SIZES = { computer: { width: 1280, height: 800 }, phone: { width: 390, height: 780 } };
-const APPROVED = /^approved:\s*/i;
+const HOW: Record<InboxApproval['how'], string> = { looks_good: 'You said Looks good', picked: 'You picked', told: 'You said yes', said: 'You said', sent_back: 'You sent it back' };
 
 export const isLivePreview = (picture: ReviewPicture) => picture.file.kind === 'html' && picture.file.name.endsWith('.live.html');
 
@@ -20,8 +23,12 @@ function Switch<T extends string>({ label, value, options, choose }: { label: st
   </div>;
 }
 
-export function LiveLook({ preview, pictures, tools, onRead }: { preview: ReviewPicture; pictures: ReviewPicture[]; tools: React.ReactNode; onRead: () => void }) {
+export function LiveLook({ preview, thread, tools, onRead }: { preview: ReviewPicture; thread: string | undefined; tools: React.ReactNode; onRead: () => void }) {
   const source = useInboxFileSource();
+  const record = useQuery({
+    queryKey: ['approvals', thread], enabled: !!thread,
+    queryFn: async ({ signal }) => (await (await fetch(inboxUrl('/approvals', 'machines=1'), { signal })).json()) as { entries: InboxApproval[] },
+  });
   const [url, setUrl] = useState<string>();
   const [failed, setFailed] = useState(false);
   const [states, setStates] = useState<{ id: string; label: string }[]>([]);
@@ -74,8 +81,10 @@ export function LiveLook({ preview, pictures, tools, onRead }: { preview: Review
   }, [size, view]);
 
   const hash = '#theme=' + theme + (state ? '&state=' + encodeURIComponent(state) : '');
-  const wanted = device === 'phone' ? 'phone' : states.find((s) => s.id === state)?.label.toLowerCase();
-  const approved = pictures.find((p) => APPROVED.test(p.label) && p.label.replace(APPROVED, '').toLowerCase() === wanted);
+  // Sorted newest first by the record.
+  const kept = record.data?.entries.find((e) => e.thread.id === thread && approvalProtects(e.how) && !e.replaced_by && !e.out && e.pictures.some((p) => p.id));
+  const picture = kept?.pictures.find((p) => p.chosen) ?? kept?.pictures.find((p) => p.id);
+  const said = kept && [HOW[kept.how] + (kept.how === 'picked' && kept.words ? ' ' + kept.words : ''), new Date(kept.at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })].join(' · ');
 
   return <>
     <div className="ib-look-controls ib-live-controls">
@@ -100,10 +109,10 @@ export function LiveLook({ preview, pictures, tools, onRead }: { preview: Review
         </div>
       </figure>
       {view !== 'live' && <figure className="ib-live-side">
-        {view === 'both' && <figcaption>What you approved</figcaption>}
+        {said && <figcaption>{said}</figcaption>}
         <div className="ib-live-room">
-          {approved ? <img src={attachmentImageUrl(approved.file, 'sent')} alt={approved.label} />
-            : <p role="status">Nothing was approved for this state.</p>}
+          {picture?.id ? <img src={attachmentImageUrl({ id: picture.id }, 'sent')} alt={said} />
+            : <p role="status">Nothing you approved is on record for this.</p>}
         </div>
       </figure>}
     </div>

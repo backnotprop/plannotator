@@ -38,7 +38,7 @@ export interface InboxApproval {
   words: string | null;
   /** An agent passed the yes on; the person did not give it in the Inbox. */
   relayed: boolean;
-  pictures: { sha256: string; label: string }[];
+  pictures: { sha256: string; label: string; id?: string; chosen?: boolean }[];
   pulls: string[];
   commits: string[];
   screens: string[];

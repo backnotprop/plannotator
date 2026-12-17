@@ -236,13 +236,31 @@ test('record the box in each state, send the preview, photograph the Review card
   writeFileSync(join(out, 'input-box.live.html'), preview);
   console.log(`preview: ${(preview.length / 1024 / 1024).toFixed(2)} MB`);
 
-  const pictures: [string, string][] = [['approved-empty.png', 'Approved: Empty'], ['approved-long.png', 'Approved: Picture'], ['approved-phone.png', 'Approved: Phone']];
-  for (const [name] of pictures) copyFileSync(join(approvedDir, name), join(project, name));
-  const look = await tell('harbor', {
-    subject: 'Input box: room to type', agent_session: 'ses-box', look: 'picked', look_name: 'The coordinator chat input box',
-    body: `You picked this input box from drawings. This is it as built now, running live, with one difference: the empty box is three lines tall, not one.\n\n${pictures.map(([name, alt]) => `![${alt}](${name})`).join('\n')}`,
+  // As it goes in real life: a card with two drawings, their pick, then the built thing. The pick is what the record holds.
+  copyFileSync(join(approvedDir, 'approved-empty.png'), join(project, 'line-above.png'));
+  copyFileSync(join(approvedDir, 'approved-long.png'), join(project, 'bubbles.png'));
+  const asked2 = await tell('harbor', {
+    subject: 'Input box: room to type', agent_session: 'ses-box',
+    body: ':::question\nWhich input box?\n\n- [ ] Line above — ![Line above](line-above.png)\n- [ ] Bubbles — ![Bubbles](bubbles.png)\n:::',
+  });
+  const found = (value: unknown): { key: string; revision: number } | undefined => {
+    if (!value || typeof value !== 'object') return;
+    const o = value as Record<string, unknown>;
+    if (o.prompt === 'Which input box?' && typeof o.key === 'string') return o as unknown as { key: string; revision: number };
+    for (const v of Object.values(o)) { const hit = found(v); if (hit) return hit; }
+  };
+  const question = found(await (await fetch(`${m.base}/api/inbox/threads/${asked2}`)).json())!;
+  const picked = await fetch(`${m.base}/api/inbox/messages/${asked2}/reply`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', Origin: m.base, 'Sec-Fetch-Site': 'same-origin' },
+    body: JSON.stringify({ idempotency_key: 'proto-pick', questions: [{ key: question.key, revision: question.revision, answer: { v: 1, key: question.key, kind: 'single', prompt: 'Which input box?', selected: ['Line above'] } }] }),
+  });
+  expect(picked.status, await picked.text()).toBeLessThan(300);
+  await tell('harbor', {
+    reply_to: asked2, agent_session: 'ses-box', look: 'picked', look_name: 'The coordinator chat input box',
+    body: 'You picked this input box from drawings. This is it as built now, running live, with one difference: the empty box is three lines tall, not one.',
     attachments: ['input-box.live.html'],
   });
+  const look = asked2;
   const by = { host: 'pi', session: m.session };
   for (const call of [{ verb: 'adopt', thread: look, by }, { verb: 'review', op: 'add', threads: [look], why: 'You picked this from pictures; you have not seen it running.', by }]) {
     const res = await fetch(`${m.base}/api/inbox/coordinator`, { method: 'POST', headers: { 'Content-Type': 'application/json', Origin: m.base, 'Sec-Fetch-Site': 'same-origin' }, body: JSON.stringify(call) });

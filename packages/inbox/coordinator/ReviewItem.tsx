@@ -145,7 +145,7 @@ export function ReviewItem({ item, draft, change, thread, source, send, approve,
         </div>}
       </div>
       <div className="ib-look-result">
-        {preview ? <LiveLook key={preview.file.id} preview={preview} pictures={item.pictures} onRead={() => setLoaded(preview.file.id)}
+        {preview ? <LiveLook key={preview.file.id} preview={preview} thread={source?.id} onRead={() => setLoaded(preview.file.id)}
           tools={!editing && <button type="button" className="ib-co-btn" onClick={() => openComment()}><Icon name="comment" size={16} /> Comment</button>} />
         : <>
         <div className="ib-look-controls" ref={context}>
