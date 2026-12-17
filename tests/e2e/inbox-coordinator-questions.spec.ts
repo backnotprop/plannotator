@@ -1167,14 +1167,9 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
   await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}`, why: 'Finance reads it.' });
   const a: Asked = { thread: worker.thread_id, message: worker.message_id, key: worker.questions![0]!.key, prompt: '' };
   const w = await fresh();
-  const t0 = Date.now();
   try {
     for (const [page, m, where] of [[w.here, laptop, 'here'], [w.far, studio, 'far']] as const) {
-      const trace = async (tag: string) => {
-        const at = await Promise.race([page.evaluate(() => `${location.href.slice(-60)} len=${history.length} state=${JSON.stringify(history.state).slice(0, 160)}`), new Promise<string>((ok) => setTimeout(() => ok('PAGE BUSY (no answer in 3 s)'), 3000))]).catch((e) => `evaluate failed: ${String(e).slice(0, 80)}`);
-        console.log(`STEP ${((Date.now() - t0) / 1000).toFixed(1)}s ${where} ${tag}: ${at}`);
-      };
-      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, async () => { await trace(`${name} (start)`); await fn(); await trace(`${name} (done)`); });
+      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, fn);
       const file = page.locator('[data-attachment-pane]');
       const feed = pane(page, r.chat).locator('.ib-pbody');
       const note = card(page, a).locator('textarea').last();
@@ -1211,7 +1206,7 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
       await step('Escape', () => page.keyboard.press('Escape'));
       await step('on the card after Escape', onCard);
       await openFile();
-      await step('close with ×', () => file.getByRole('button', { name: /^Close dock-notes\.md/ }).first().click({ timeout: 15_000 }));
+      await step('close with ×', () => page.locator('[data-full-view-close]').first().click({ timeout: 15_000 }));
       await step('on the card after ×', onCard);
       await openFile();
       await step('Back after opening it again', () => page.evaluate(() => history.back()));
