@@ -126,6 +126,11 @@ export interface DecisionCardProps {
   staged?: InboxQuestion['action_result'];
 }
 
+/** The explanation above a card holds no question, so there is nothing to answer in it. */
+const NO_ANSWERS: MessageBodyProps['answers'] = new Map();
+const noop = () => {};
+const noFooter = () => null;
+
 /** A picture, or a fence drawn as one: it has no height until it arrives. */
 const PROSE_MEDIA_RE = /!\[|^\s{0,3}(?:```|~~~)\s*(?:mermaid|dot|graphviz|svg|html|plannotator-diagram)\b/m;
 
@@ -266,6 +271,9 @@ export function DecisionCard(props: DecisionCardProps) {
                   projectRoot={props.body.projectRoot}
                   repo={props.body.repo}
                   readOnly
+                  answers={NO_ANSWERS}
+                  onPick={noop}
+                  footerFor={noFooter}
                   onOpenAttachment={(attachment: InboxAttachment) =>
                     attachment.kind === 'image' ? props.onImage([{ name: attachment.name, src: attachmentPictureUrl(attachment.id) }], 0) : props.onOpenThread(attachment.id)
                   }
