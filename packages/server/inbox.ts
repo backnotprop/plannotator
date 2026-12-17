@@ -40,17 +40,18 @@
  */
 
 import { createAgentTellRoute } from "./inbox-agent-command";
+import { inboxSettingsSources } from "./inbox-settings-sources";
 import { inboxHabitParagraph, inboxHabits } from "@plannotator/shared/inbox/habit";
 import { isInboxCloudHost } from "@plannotator/core/inbox-cloud";
 import type { InboxQuestionRecord } from "@plannotator/core/inbox-types";
-import { INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
+import { decisionQueueItem, INBOX_ASSISTANT_WAITING_HOST, INBOX_LINKED_MARKS, INBOX_PROMPT_HOSTS, inboxMachineTags, inboxRowsBy, inboxSectionWaitsOnPerson, inboxTagColoursOf, isInboxCombineRun, type InboxRowsBy } from "@plannotator/core/inbox-types";
 import { inboxDiffOptionsOf, inboxDiffOptionsSaved, parseInboxDiffOptionsChange } from "./inbox-diff-options";
 import { inboxReviewAnalysisOf, parseInboxReviewAnalysisChange } from "./inbox-review-analysis";
 import { listIntroAtStart, listIntroDue, listIntroLookPicked } from "./inbox-list-intro";
 import { codeReviewOfferAtStart, codeReviewOfferDue } from "./inbox-code-review-offer";
 import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { basename, join } from "node:path";
+import { basename, dirname, isAbsolute, join, sep } from "node:path";
 import { timingSafeEqual } from "node:crypto";
 import { type InboxSidebarLayout } from "@plannotator/core/inbox-sidebar";
 import { inboxSidebarOff, inboxSidebarState, saveInboxSidebar } from "./inbox-sidebar-save";
@@ -374,7 +375,7 @@ import { createClaudeRestartVerdicts, type PluginVerdictFs } from "./inbox-resta
 import { createInboxCompose, INBOX_UPLOAD_SWEEP_MS } from "./inbox-compose";
 import { createInboxLiveReview } from "./inbox-live-review";
 import { powerUpRoute } from "./inbox-power-up";
-import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_RESET_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
+import { INBOX_CROSS_SITE_BODY, INBOX_MACHINE_PULL_WINDOW_ONLY_BODY, INBOX_MACHINE_WINDOW_ONLY_BODY, INBOX_OPEN_WINDOW_ONLY_BODY, INBOX_RESET_WINDOW_ONLY_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 import { createInboxLaunch, type InboxLaunchTarget } from "./inbox-launch";
 import { linkedLaunchBoat } from "./inbox-launch-boat-linked";
 import { boatFiles } from "./inbox-launch-boat-files";
@@ -389,6 +390,8 @@ import { createInboxSubagents } from "./inbox-subagents";
 import { createSubagentEnds } from "./inbox-subagent-ends";
 import { readSubagentWork } from "./inbox-subagent-work";
 import { createStepWatches, stepWatchLaunches } from "./inbox-machine-run-steps";
+import { createRunStepFeeds } from "./inbox-run-steps-feed";
+import { createOutsideSteps, type OutsideSteps } from "./inbox-outside-steps";
 import { createInboxRex, type InboxRex, type InboxRexReach, type InboxRexStatus } from "./inbox-rex";
 import { inboxRaiseAfterFarShow } from "./inbox-rex-far";
 import { inboxRexHeadless, inboxRexSockets } from "./inbox-rex-where";
@@ -545,7 +548,7 @@ import { runsInReader, type InboxRunsInReader } from "./inbox-runs-in";
 import { COORDINATOR_LOOK_REUSE_MS, COORDINATOR_RECONNECT_MS, createCoordinatorWatch, type CoordinatorWatch } from "./inbox-coordinator-watch";
 import { createCoordinatorRemind } from "./inbox-coordinator-remind";
 import { createCoordinatorAnswer, type CoordinatorAnswerDeps } from "./inbox-coordinator-answer";
-import { coordinatorHolding, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
+import { coordinatorHolding, coordinatorOfChat, isLiveEntry } from "@plannotator/shared/inbox/coordinator";
 import { createCoordinatorStandIn, type CoordinatorStandIn } from "./inbox-coordinator-stand-in";
 import { questionOfItem } from "./inbox-coordinator-inbox";
 import { coordinatorStartAgents } from "@plannotator/shared/inbox/coordinator-fields";
@@ -590,6 +593,7 @@ import { farRemoteOf } from "./inbox-machine-agent-find";
 import { archivedAskOf, farRowTags, mergeArchived } from "./inbox-archived-merged";
 import { createShowArchived, type InboxShowArchived } from "./inbox-show-archived";
 import { createRulesShared, rulesOfConfig, savedByKept, savedByOf, type RulesStampFile, type SharedRules } from "./inbox-rules-shared";
+import { createRuleChanges } from "./inbox-rules-changes";
 import { createRulesTold, inboxCoordinatorRulesFor, jsonFile } from "./inbox-rules-told";
 import type { InboxPromptsChange } from "@plannotator/core/inbox-types";
 import { capabilitySetKeysIn, createCapabilitySet } from "./inbox-capability-set";
@@ -668,6 +672,8 @@ const BRIDGE_WAKING_HOSTS: ReadonlySet<string> = new Set(INBOX_WAKING_HOSTS.filt
  * A host whose session's bridge may poll: T3 Code's too, for a thread whose Claude runs the Claude Code mod, and
  * Orca's, for a chat whose plugin polls as it. Only a session that polls now is woken (`live.pollsNow`).
  */
+/** Claude Code's plugin speaks for the session, also as the T3 Code thread it runs in: it sends its steps when asked. */
+const sendsClaudeSteps = (host: string | null): boolean => host === "claude-code" || host === INBOX_T3_HOST;
 const pollingWakeHost = (host: string): boolean => BRIDGE_WAKING_HOSTS.has(host) || host === INBOX_T3_HOST || host === "orca";
 
 /** Where a request came in: the window's loopback port, or the tailnet-only listener `tailscale serve` points at. */
@@ -1709,6 +1715,31 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const runSteps = createRunSteps();
   /** Which of this Inbox's launches each linked machine's windows show (`launch/steps-watch`, inbox-machine-run-steps.ts). */
   const stepWatches = createStepWatches();
+  /** The steps of the Claude Code sessions this Inbox did not start, while a window shows their thread (inbox-outside-steps.ts). */
+  const outsideSteps: OutsideSteps = createOutsideSteps({
+    steps: runSteps,
+    feeds: createRunStepFeeds(runSteps),
+    watched: () => new Set([...(machines?.ownStepsShown() ?? []), ...stepWatches.all()].filter((id) => id.startsWith("msg_"))),
+    agentOf: (thread) => {
+      const agent = threadAgents.now(thread);
+      if (!agent || !sendsClaudeSteps(agent.host) || threadAgents.machineOf(thread, agent.session)) return null;
+      const session = live.continuedBy(agent.session) ?? agent.session;
+      return launch.claudeLaunchOf(session) === null ? session : null;
+    },
+    state: (session) => {
+      const state = live.runStateOf(session);
+      if (!state) return null;
+      // Not said busy yet: the turn its steps say began took what it was handed since it went idle.
+      const took = state.tookId && state.tookAt !== null && state.idleSince !== null && state.tookAt >= state.idleSince ? state.tookId : undefined;
+      return { busy: state.busy, busySince: state.busySince, idleSince: state.idleSince, blocked: state.blocked, turnItem: state.busy ? state.turnItem : took };
+    },
+    belongs: (session, thread, item) => {
+      const of = item ? store.message(item)?.thread_id : undefined;
+      if (of) return of === thread;
+      return store.lastThreadOf(session) === thread || live.continuesOf(session).some((one) => store.lastThreadOf(one) === thread) || coordinators.list().some((c) => !c.ended_at && c.thread_id === thread);
+    },
+    now: () => live.clock(),
+  });
   /** How the list's rows look was saved (config.json `inboxRows`): the windows' streams say `event: rows`. */
   const rowsListeners = new Set<(rows: readonly InboxRowsOption[], rev: number, last: { prev: readonly InboxRowsOption[] | null; by: InboxRowsBy | null }) => void>();
   /** The sound's settings were saved (config.json `inboxSound`): the windows' streams say `event: sound`, so a window in the background rings by the new choice at once. */
@@ -2381,6 +2412,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     standIn: () => coordinatorStandIn,
     // The Inbox assistant's runs read without moving anything (`launch` is made below; read only when a call comes).
     quietReaders: () => launch.ephemeralSessions("assistant"),
+    coordinates: (threadId, session) => {
+      const c = coordinatorOn() ? coordinatorOfChat(coordinators.list(), threadId) : null;
+      return !!c && coordinatorManages(c) && store.threadOwner(threadId)?.session === session;
+    },
     subagentsOn: () => subagentsOn(),
     subagentThread: (session, id) => subagents.threadOf(session, id),
     subagentDirect: (session) => subagents.direct(session),
@@ -2504,6 +2539,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   const capabilityAgent: InboxCapabilityContext = {
     resolveProject,
     here: () => inboxCapabilitySwitchesOf(settingsModel("local", false)),
+    cloud: () => (cloudAgentsOn() ? cloudAccounts.linked().linked.map((one) => one.provider) : null),
     set: async (key, on) => {
       // Swarm is an experimental switch: saved as `experimental: { swarm }`, as its Settings row saves it.
       const change = key === "swarm" ? { experimental: { swarm: on } } : { [key]: { on } };
@@ -5153,6 +5189,8 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   };
   // OpenCode 1 cannot bring a reply back as a turn: its default is the no-wake line.
   const promptWakes = () => ({ "claude-code": true, pi: true, opencode: inboxPluginStatus("opencode", agentEnvironment)?.generation !== "1" });
+  // The rules agents took out or reworded, this computer's own (inbox-rules-changes.ts).
+  const ruleChanges = createRuleChanges(jsonFile(join(dataDir, "inbox", "rule-changes.json"), () => ({})));
   // The person's rules, one list on every linked machine, merged three ways (inbox-rules-shared.ts).
   const rulesShared = createRulesShared({
     loadConfig,
@@ -5161,6 +5199,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     refreshNotes: () => agentNotes.refresh(),
     readable: () => loadConfigOrNull() !== null,
     stamps: jsonFile<RulesStampFile>(join(dataDir, "inbox", "rules-stamp.json"), () => ({})),
+    rulesChanged: ruleChanges.changed,
   });
   const saveRulesChange = (change: InboxPromptsChange, saver?: { session: string; host: string | null }) => rulesShared.save(change, saver ?? null);
   // Running sessions hear a change of the rules once, on their next wake or Inbox tool result, across restarts (inbox-rules-told.ts).
@@ -6056,7 +6095,11 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       // Auto reload (owner approval "cc-auto-reload"): a Claude Code connection that reloads itself is told,
       // on every answer, the version a /reload-plugins loads while the session is outdated (fix `restart`).
       const reloadOffer = () => live.reloadAnswerFor(session, body);
-      const stepsWanted = bridgeHost(body) === "claude-code" && launch.claudeLaunchOf(session) !== null ? { [INBOX_STEPS_WANTED_FIELD]: true } : {};
+      // Its steps: always from a session the Inbox started, from any other only while a window shows its thread.
+      const stepsClaude = sendsClaudeSteps(bridgeHost(body));
+      const stepsLaunched = bridgeHost(body) === "claude-code" && launch.claudeLaunchOf(session) !== null;
+      const stepsDue = stepsClaude && !stepsLaunched && outsideSteps.due(session, body.started_at ?? null);
+      const stepsWanted = () => (stepsLaunched || (stepsClaude && outsideSteps.answer(session, body.started_at ?? null)) ? { [INBOX_STEPS_WANTED_FIELD]: true } : {});
       if (bridgeHost(body) === "claude-code") subagents.polled(session, body[INBOX_SUBAGENTS_DO_FIELD] === true);
       const subagentsAsked = bridgeHost(body) === "claude-code" && subagentsOn() ? { [INBOX_SUBAGENTS_WANTED_FIELD]: subagentsWanted } : {};
       const firstAsked = INBOX_SUBAGENTS_WANTED_FIELD in subagentsAsked && subagentsToldTo.get(session) !== (body.started_at ?? null);
@@ -6073,9 +6116,9 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       const items = handedOut();
       const now = commands(items);
       if (requested === 0) store.handover.asked(items.map((item) => item.message), session);
-      if (now.length > 0 || waitMs === 0 || ask.waits(session) || firstAsked || INBOX_SUBAGENTS_DO_FIELD in ordered) {
+      if (now.length > 0 || waitMs === 0 || ask.waits(session) || firstAsked || stepsDue || INBOX_SUBAGENTS_DO_FIELD in ordered) {
         answered();
-        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked, ...messagesAsked, ...ordered });
+        return json({ commands: now, ...askWaits(), ...reloadOffer(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...ordered });
       }
       return new Promise<Response>((resolve) => {
         let done = false;
@@ -6089,11 +6132,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
             stopCurateWakes();
             stopAskWaits();
             stopOrders();
+            stopStepsWanted();
             req.signal.removeEventListener("abort", finish);
           } finally {
             answered();
           }
-          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted, ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
+          resolve(json({ commands: commands(), ...askWaits(), ...reloadOffer(), ...stepsWanted(), ...subagentsAsked, ...messagesAsked, ...subagentOrders() }));
         };
         const timer = setTimeout(finish, waitMs);
         const unsubscribe = store.subscribe((line) => {
@@ -6106,6 +6150,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const stopOrders = subagents.onOrders((waiting) => {
           if (waiting === session) finish();
         });
+        const stopStepsWanted = stepsClaude ? outsideSteps.onWanted((waiting) => void (waiting === session && finish())) : () => {};
         const stopAskWaits = ask.onWaits((waiting) => {
           if (waiting === session) finish();
         });
@@ -6138,12 +6183,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const host = bridgeHost(body);
     if (body.type === "state") {
       live.stateChanged(session, host, body);
+      if (sendsClaudeSteps(host)) outsideSteps.sync();
       if (body.busy === false) alertHold.turnEnded(session);
       return json({ ok: true });
     }
     if (body.type === INBOX_BRIDGE_STEPS_EVENT) {
       const launchId = host === "claude-code" ? launch.claudeLaunchOf(session) : null;
       if (launchId) launch.claudeSteps(launchId, body.events);
+      else if (sendsClaudeSteps(host)) outsideSteps.take(session, body.events);
       return json({ ok: true });
     }
     if (body.type === INBOX_BRIDGE_SUBAGENTS_EVENT) {
@@ -6766,6 +6813,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     launch.sweep(deliveryListeners.size > 0);
     sessionsOff.check();
     if (deliveryListeners.size === 0) return;
+    outsideSteps.sync();
     // While a window watches: Rex's read of the panes agents live in stays fresh (what each says it is doing), at most
     // every few seconds; its news moves `rexVersion` below.
     rexWatch();
@@ -7522,6 +7570,18 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     const owner = store.threadOwner(threadId)?.session;
     return !!open?.given && (!owner || open.sessions.length === 0 || open.sessions.includes(owner));
   };
+  /** It has agents to hand work to: not once the person unticked every worker on its setup page. */
+  const coordinatorManages = (c: InboxCoordinator): boolean => {
+    const { workers, cloud } = coordinatorSettings(c);
+    return !workers || workers.length > 0 || (cloudAgentsOn() && !!cloud?.providers.includes("conductor"));
+  };
+  /** A file of a project: under a folder the Inbox knows, or in a checkout (a worktree). Never a note's draft in a scratch folder. */
+  const inProject = (file: string): boolean => {
+    if (!isAbsolute(file)) return true;
+    if (store.listProjects().some((p) => p.root && file.startsWith(p.root + sep))) return true;
+    for (let dir = dirname(file); dir !== dirname(dir); dir = dirname(dir)) if (existsSync(join(dir, ".git"))) return true;
+    return false;
+  };
   // What its setup page says, under the recap and the made note (coordinator-setup-words.ts).
   setupOfSession = (session) => {
     const chat = coordinators.switchChats().find((c) => !c.ended_at && agentOfChat(c.thread_id, session));
@@ -8046,6 +8106,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     refreshUsage: () => refreshUsage(),
     usage: () => ({ claude: claudeUsage.last(), codex: codexAccount.last(), opencode: openCodeUsage.last(), antigravity: antigravityUsage.last() }),
     computerLoad: readComputerLoad,
+    runsIn: () => runsInNow(),
+    personWaits: (c, session) => store.pendingReplies(session).find((m) => m.thread_id === c.thread_id && m.author.kind === "person" && !m.coordinator_note && !isInboxNote(m))?.created_at ?? null,
+    computers: () => {
+      const all = machines.machinesView();
+      const self = all.find((m) => m.id === machines.selfId);
+      return [{ id: machines.selfId, name: self?.name ?? "This computer" }, ...all.filter((m) => m.id !== machines.selfId && m.state !== "revoked").map((m) => ({ id: m.id, name: m.name }))];
+    },
     // The person's linked boat and Conductor accounts, with boat's room now.
     cloud: async () => (cloudAgentsOn() ? cloudAccounts.room() : []),
     // `open <path>`: what the window's file view would show.
@@ -8142,6 +8209,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     chat: (c) => ({ thread: store.windowThread(c.thread_id), session: store.threadOwner(c.thread_id)?.session ?? "", former: store.coordinatorFormerAgents(c.thread_id).map((a) => a.session), summary: c.summary ?? null, activity: c.activity ?? [] }),
     personWroteAt: (c) => Date.parse(store.personLastSentAt(c.thread_id) ?? "") || null,
     personWords: (c, from, to) => store.coordinatorPersonWords(c.thread_id, from, to),
+    personWaits: (c, from, to) => store.coordinatorPersonWaits(c.thread_id, from, to),
+    ownWork: (c) => {
+      const id = launch.launchOfThread(c.thread_id)?.id;
+      if (!id || !coordinatorManages(c)) return [];
+      return runSteps.work(id).filter((one) => !("file" in one) || inProject(one.file));
+    },
+    manages: coordinatorManages,
     messageAt: (c, id) => store.messageWrittenAt(c.thread_id, id),
     note: (c, to, body) => !!store.tellAsCoordinator(c.thread_id, { body, to, coordinator_note: { coordinator: c.id, name: coordinatorNoteName(c), host: to.host, kind: "watch" } }),
     // Its session ended: urgent news starts it again through the launch engine's respawn (coordinator-wake.ts).
@@ -8700,6 +8774,10 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     readBody,
     sessionMismatch: (body) => (checkServerSession(body, serverSession) === "mismatch" ? json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409) : null),
     projectHost: projectRepoHost,
+    fromWindow: (req, body) => {
+      const door = fromDeviceDoor.get(req);
+      return door ? door.platform !== MACHINE_PLATFORM || door.window : isWindowRequest(req, body, serverSession);
+    },
   });
 
   /** Running local sites shown in a thread through the live proxy (inbox-live.ts): this computer, and its owner over the tailnet. */
@@ -9056,12 +9134,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
       ...thread,
       messages: thread.messages.map((message) => (message.from_project ? { ...message, from_project: { ...message.from_project, ...writerRepo(message.from_project) } } : message)),
       // `repo_known` (additive): resolved, so a null repo is "no origin" and the window need not read again for it.
-      project: { ...thread.project, repo: repos.get(thread.project.root), ...(repos.known(thread.project.root) ? { repo_known: true as const } : {}) },
+      project: { ...thread.project, root_shown: displayPath(thread.project.root, agentEnvironment) ?? thread.project.root, repo: repos.get(thread.project.root), ...(repos.known(thread.project.root) ? { repo_known: true as const } : {}) },
       ...(pullOwners.theirs(thread.thread_id) ? { pull_theirs: true as const } : {}),
       ...(pullKeys.length > 0 ? { pull_keys: pullKeys } : {}),
       // An agent's add to Priority (its command's `by`): the thread says who added it.
       ...((added) => (added?.by && !thread.resolved_at ? { priority_by: { at: added.at, by: added.by } } : {}))(store.priorities().threads.find((e) => e.thread_id === thread.thread_id)),
       ...(codeReviewOn() && pullOwners.started().has(thread.thread_id) ? { review_started: true as const } : {}),
+      ...(launch.opensOf(thread.thread_id, (session) => rexHints([session]).has(session) && rex.offersShow("anywhere")) ? { agent_opens: true as const } : {}),
       // Swarm (additive, only while its switch is on): the summary row, the Ghost button and the status view read it.
       ...(swarmOn() && store.swarmOf(thread.thread_id) ? { swarm: swarmWire(store, thread.thread_id, swarmCtx.live, swarmCtx.far?.nameOf) } : {}),
       // Any other thread with two or more agents (ghost-thread.ts, behind no switch): its agents' ghost thread, for the Ghost button.
@@ -9385,10 +9464,12 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         // From a linked machine: only for a press in a window there (its Inbox marks it), never an agent's bare call.
         const rexDoor = fromDeviceDoor.get(req);
         if (rexDoor && !rexDoor.window) return json(INBOX_MACHINE_WINDOW_ONLY_BODY, 403);
+        // `there` moves the app on the agent's own computer: the person's press, as an answer to its prompt is.
+        if (body.there === true && !rexDoor && !isWindowRequest(req, body, serverSession)) return json(INBOX_OPEN_WINDOW_ONLY_BODY, 403);
         const session = typeof body.session === "string" ? body.session : "";
         const place = session ? rexHints([session]).get(session) : undefined;
         if (!place) return json({ error: "That session isn't in Rex.", code: "not_in_rex" }, 404);
-        return json(await rex.show(place, thisComputersWindow(req, via) ? "here" : "away"));
+        return json(await rex.show(place, thisComputersWindow(req, via) ? "here" : body.there === true ? "anywhere" : "away"));
       }
       // Linked machines (inbox-machines.ts): the forward /api/inbox/m/<machine>/<route>, the machines and the outbox.
       if (path.startsWith("/api/inbox/m/") || path.startsWith("/api/inbox/machines") || path.startsWith("/api/inbox/outbox")) {
@@ -9463,7 +9544,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const cards = queue ? personDecisions(merged, mergeCoordinators(coordinatorOn() ? coordinators.list() : [], others, holds,
           (id, machine, coordinator) => startedByLinked(store.message(id), machine, coordinator))) : merged;
         return json({ serverSession, cursor: store.cursor(), ...(snoozedWorkers.length ? { snoozed_workers: snoozedWorkers } : {}), ...(counts ? { counts: Object.fromEntries(counts) } : {}), decisions:
-          bare ? cards.map(({ id, thread }) => ({ id, thread: { id: thread.id } })) : cards });
+          bare ? cards.map(decisionQueueItem) : cards });
 
       }
       // What agents settled without asking, and the rules they saved (inbox-decided.ts). Read only.
@@ -10580,6 +10661,13 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const answer = await coordinatorAgentRoute(req, url, fromDeviceDoor.has(req));
         if (answer) return answer;
       }
+      if (path === "/api/inbox/settings/sources" || path === "/api/inbox/settings/rule-changes") {
+        if (req.method !== "GET") return json({ error: "Use GET." }, 405);
+        if (!isSameOriginOrNoOrigin(origin, req.headers.get("host") ?? "", req.headers.get("sec-fetch-site"))) {
+          return json({ error: "Cross-origin requests are not accepted.", code: "cross_origin" }, 403);
+        }
+        return json(path.endsWith("sources") ? inboxSettingsSources(loadConfig()) : { removed: ruleChanges.removed(rulesOfConfig(loadConfig())) });
+      }
       if (path === "/api/inbox/settings") {
         if (req.method === "GET") {
           // The page's load id (api.ts): kept with a claim's stamp as a record (`inboxReveals.shownLoad`).
@@ -11107,6 +11195,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
         const at = Number(url.searchParams.get("at"));
         if (!(at > 0)) return json({ error: "at: when that Inbox said it, in ms.", code: "validation_error", field: "at" }, 422);
         stepWatches.set(caller.device_id, launches, at);
+        outsideSteps.watchChanged();
         return json({ ok: true, launches });
       }
       const launched = await launch.route(req, path, screenVia(req, via), door);
@@ -12527,6 +12616,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     phones = devices;
     usageTick = () => usage.tick();
     machines = createInboxMachines({
+      ownStepsWatched: () => outsideSteps.watchChanged(),
       dataDir,
       serverSession,
       follows,

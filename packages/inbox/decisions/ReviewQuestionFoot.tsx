@@ -7,8 +7,10 @@ import { FieldVoice } from '../components/FieldVoice';
 
 /** The footer edits the same answer the choice card saves. Words alone answer the question.
  * With a choice they are its note. A recommendation stays unpicked until the person accepts it. */
-export function ReviewQuestionFoot({ question, disabled, staged, change, send, later, changed }: {
+export function ReviewQuestionFoot({ question, permission, disabled, staged, change, send, later, changed }: {
   question: InboxQuestion;
+  /** Its card has its own answer buttons, which send at once: no words or Send here. */
+  permission: boolean;
   disabled: boolean;
   staged: boolean;
   change: (answer: QuestionAnswer | null) => void;
@@ -32,7 +34,7 @@ export function ReviewQuestionFoot({ question, disabled, staged, change, send, l
   const words = (kind === 'text' ? answer?.text : hasChoice ? answer?.note : answer?.other) ?? '';
   return <div className="ib-look-foot" data-decision-nav="">
     <button type="button" className="ib-co-btn" data-decision-later="" onClick={later} disabled={disabled || recording}>Later</button>
-    {base ? <div className="ib-look-field">
+    {!permission && <>{base ? <div className="ib-look-field">
       <textarea ref={field} rows={1} dir="auto" data-field-voice-room="" aria-label="Feedback" placeholder={kind === 'text' ? 'Your answer…' : hasChoice ? 'Add a note…' : 'Something else…'}
         value={words} readOnly={disabled} onChange={event => {
           const text = event.target.value;
@@ -47,6 +49,6 @@ export function ReviewQuestionFoot({ question, disabled, staged, change, send, l
         // Decide reads the current card synchronously when Send starts.
         if (!changed && recommendation) flushSync(() => change(recommendation));
         send();
-      }}>{changed ? 'Review changes' : recommendation ? 'Accept recommended' : 'Send'}</button>
+      }}>{changed ? 'Review changes' : recommendation ? 'Accept recommended' : 'Send'}</button></>}
   </div>;
 }

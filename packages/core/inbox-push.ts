@@ -14,6 +14,7 @@
  */
 import { readInboxPermissionBody } from "./inbox-permission";
 import { inboxCommandPreview } from "./inbox-command-preview";
+import { inboxMaskCredentials } from "./inbox-command-mask";
 import { cutText } from "./text-cut";
 
 /** Apple's ceiling on a push body. */
@@ -121,79 +122,11 @@ export interface InboxPushInput {
   holds_up?: boolean;
 }
 
-const privateField = /(?:auth(?:orization)?|cookie|key(?:[-_]id)?|pass(?:word|wd|phrase)?|secret|tokens?|credentials?|signature)\d*$/i;
-const privateFlag = /(?:^|[-_])(?:user|header|oauth2-bearer)$/i;
-const passwordTool = /\b(?:mysql(?:admin|dump)?|mariadb(?:-dump)?|sshpass)(?:\.exe)?\b/i;
-function privateOption(name: string): boolean {
-  // Keep compact names like apiKey covered. Inside a longer name match only whole
-  // parts, so TOKEN_GITHUB is private while --author and --user-data stay readable.
-  return privateField.test(name) || (name.startsWith("--") && privateFlag.test(name))
-    || name.split(/[-_.]/).some(part => part.search(privateField) === 0);
-}
-
-/**
- * Keep the rest of a command when the credential occupies a single clear shell word.
- * Short flags depend on the tool: grep -H and git -p are not credentials.
- */
-function maskArguments(text: string): string {
-  const password = passwordTool.test(text);
-  const curl = /\bcurl\b/i.test(text);
-  const argument = /(^|[\s;&|])([\w.-]+=|--[\w.-]+\s+|-p\s*|-[a-zA-Z]*[ubH]\s*)('[^']*'|"[^"\\]*"|[\w./:@+%=-]+)(?=$|[\s;&|])/g;
-  return text.replace(argument, (word, before: string, option: string, value: string) => {
-    const name = option.trimEnd().replace(/=$/, "");
-    const sensitive = privateOption(name) || (password && name === "-p") || (curl && /^-[a-zA-Z]*[ubH]$/.test(name));
-    if (!sensitive || /^(?:basic|bearer)$|:$/i.test(value)) return word;
-    return `${before}[hidden]`;
-  });
-}
-
-/** Scan before shortening. When quoting or the end of a credential is unclear, hide the remainder. */
-function maskPermissionTitle(text: string): string {
-  const urls = text
-    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^\s/?#]*@/gi, "$1")
-    .replace(/(^|\s)(["']?)([a-z][a-z0-9+.-]*:\/\/[^\s"'\\?#]+)[?#][^\s"'\\]*\2(?=$|\s)/gi, "$1$2$3…$2");
-  const line = maskArguments(urls);
-  const markers = [
-    // Queries and fragments, including unkeyed values on signed URLs.
-    /:\/\/|\b(?:curl|wget|http|https|gh\s+api)\b/i.test(line) ? /[?#]/ : /[?#](?=[^\s]*=)/,
-    /\b(?:bearer|basic)\s+/i,
-    /(?:^|\s)-H(?=\s*["']?[\w-]+\s*:)/,
-    // Token shapes, including the GitHub and GitLab prefixes used by cf-ready's log filter.
-    /\b(?:gh[pousr]_|github_pat_|glpat-|gldt-|glrt-|glptt-|xox[baprs]-|(?:sk|pk|rk)[-_]|npm_|hf_|AIza|AKIA|ASIA|ya29\.|eyJ[\w-]+\.)[\w-]+/i,
-    /[a-z0-9_+]{40,}/i,
-  ];
-  if (/\bcurl\b/i.test(line)) markers.push(/(?:^|\s)-[a-zA-Z]*[ubH]/);
-  if (passwordTool.test(line)) markers.push(/(?:^|\s)-p/);
-  let end = line.length;
-  for (const pattern of markers) {
-    const at = line.search(pattern);
-    if (at >= 0) end = Math.min(end, at);
-  }
-  // Check each long word once. A long lower-case, hyphenated script name is common.
-  for (const word of line.matchAll(/[a-zA-Z0-9_+-]{40,}/g)) {
-    if (/[A-Z0-9_+]/.test(word[0])) {
-      end = Math.min(end, word.index!);
-      break;
-    }
-  }
-  // Environment assignments, headers and JSON fields. A name alone (printenv API_KEY) is fine.
-  for (const field of line.matchAll(/(?:^|[^\w.-])([\w.-]+)["']?\s*[:=]|--[\w.-]+/g)) {
-    const name = field[1] ?? field[0];
-    if (privateOption(name)) {
-      end = Math.min(end, field.index!);
-      break;
-    }
-  }
-  if (end === line.length) return line;
-  const prefix = line.slice(0, end).trimEnd();
-  return prefix ? `${prefix} [hidden]` : "[hidden]";
-}
-
 /** Keep the actual filename near the start of a narrow notification title. */
 function permissionPath(path: string, max: number): string {
   const last = Math.max(path.lastIndexOf("/"), path.lastIndexOf("\\"));
-  if (path.length > max && last >= 0) return cutText(`…${maskPermissionTitle(path.slice(last))}`, max);
-  return cutText(maskPermissionTitle(path), max);
+  if (path.length > max && last >= 0) return cutText(`…${inboxMaskCredentials(path.slice(last))}`, max);
+  return cutText(inboxMaskCredentials(path), max);
 }
 
 /**
@@ -206,20 +139,20 @@ function permissionSubject(body: string | undefined, prompt: string): string {
   const target = request.detail?.text;
   if (action === "run a command" && request.detail?.on === "block" && target) {
     const folder = request.folder ? permissionPath(request.folder, 44) : "folder unknown";
-    const { summary } = inboxCommandPreview(target, maskPermissionTitle);
+    const { summary } = inboxCommandPreview(target);
     const flags = [request.unsandboxed && "Outside sandbox", request.leftover && "Extra options"].filter(Boolean);
     return [summary, folder, ...flags].join(" · ");
   }
   if (request.detail?.on === "line" && target) {
     const verb = action.split(" ")[0]!;
-    if (verb === "open") return cutText(`Open ${maskPermissionTitle(target.split(/[?#]/, 1)[0]!)}`, 100);
+    if (verb === "open") return cutText(`Open ${inboxMaskCredentials(target.split(/[?#]/, 1)[0]!)}`, 100);
     if (["read", "edit", "create", "overwrite", "write"].includes(verb)) {
       return `${verb[0]!.toUpperCase()}${verb.slice(1)} ${permissionPath(target, 99 - verb.length)}`;
     }
-    if (action === "search the web") return cutText(`Search the web for ${maskPermissionTitle(target)}`, 100);
+    if (action === "search the web") return cutText(`Search the web for ${inboxMaskCredentials(target)}`, 100);
   }
   // Tool inputs can contain private messages or credentials. Keep them in the thread.
-  if (action.startsWith("use ")) return cutText(`Review ${maskPermissionTitle(action.slice(4))}`, 100);
+  if (action.startsWith("use ")) return cutText(`Review ${inboxMaskCredentials(action.slice(4))}`, 100);
   return "Review permission request";
 }
 

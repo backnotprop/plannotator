@@ -44,7 +44,7 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
   capacity: TabCapacity;
   details?: ReadonlyMap<string, string>;
 }) {
-  const [pending, setPending] = useState<{ name: string; open: () => void; href: string } | null>(null);
+  const [pending, setPending] = useState<{ name: string; open: () => void; href: string; returning?: boolean } | null>(null);
   // A second key can arrive in the same task, before the strip has committed.
   const pressing = useRef(false);
   useImperativeHandle(press, () => (name: string, open: () => void) => {
@@ -78,18 +78,38 @@ function DockStrip({ press, strip, capacity, details, active, onOpen, onClose, .
       if (window.location.href === pending.href) pending.open();
     });
   }, [pending]);
+  // The old panel is still painted under the selected file tab. It must
+  // not receive a press intended for the file while the route catches up.
+  useLayoutEffect(() => {
+    if (!pending) return;
+    const panel = document.getElementById(spaceTabPanelProps(props.idPrefix, active).id);
+    if (!panel || panel.inert) return;
+    panel.inert = true;
+    return () => { panel.inert = false; };
+  }, [pending, props.idPrefix, active]);
   const key = FILE + 'chat';
   const shown = pending ? [...strip.filter(t => t.key !== key), fileTab(key, pending)] : strip;
   const selected = pending ? key : active;
   return <SpaceTabs {...props} active={selected} tabs={dockTabs(shown, selected, capacity, details)}
     onOpen={id => {
       if (pending && id === key) return;
+      // Taking the press back is not a second press on Threads (scroll to top).
+      if (pending && id === active) return setPending(null);
+      // Reopening a kept file can take a layout pass too. Keep the same
+      // cancellation window as a fresh press until the route takes over.
+      if (id === key && active !== key) {
+        const tab = strip.find(t => t.key === key);
+        if (tab) {
+          pressing.current = true;
+          return setPending({ name: tab.label, open: () => onOpen(key), href: window.location.href, returning: true });
+        }
+      }
       setPending(null);
       onOpen(id);
     }}
     onClose={id => {
       setPending(null);
-      if (!pending || id !== key) onClose?.(id);
+      if (!pending || pending.returning || id !== key) onClose?.(id);
     }} />;
 }
 
