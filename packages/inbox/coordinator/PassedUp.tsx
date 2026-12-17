@@ -30,6 +30,7 @@ import { UPLOADING_LINE } from '../sendFailure';
 import { usePassedUpComments } from './usePassedUpComments';
 import { PermissionCard } from '../components/PermissionCard';
 import { usePassedUpAnswersHere } from './passedUpAnswers';
+import { WorkerLinks } from './workerLinks';
 import { answerWords } from '../decisions/model';
 import { MessageBody } from '../parts/MessageBody/MessageBody';
 import { PlanCard } from '../plan/PlanCard';
@@ -137,6 +138,7 @@ function QuestionCard({ message, q, held, line, onSent }: { message: InboxMessag
   const thread = held.thread;
   // Saved on the worker's question as it is made: a reload keeps it, another device shows it, and any Send takes it.
   const here = usePassedUpAnswersHere();
+  const openWorker = useContext(WorkerLinks);
   const id = `${message.id}/${q.key}`;
   const answer = here.answerOf(id, q);
   const [sendState, setSendState] = useState<'idle' | 'sending' | 'failed' | 'uploading'>('idle');
