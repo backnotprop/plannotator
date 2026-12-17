@@ -8,7 +8,7 @@
  * linked computer tags from.
  */
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { InboxStore } from "@plannotator/shared/inbox/store";
@@ -293,13 +293,16 @@ describe("review: a far wake's queued copy in Codex", () => {
     await codex.sweep();
     // The read here of the other computer's thread: that computer said which messages it showed whole (inbox-far-read.ts).
     const answer = { content: [{ type: "text" as const, text: `[${MSG(2)} · you] Look at the retry order.` }] };
+    // Codex wrote the thread's rollout when the thread started.
+    const dir = join(root, "codex", "sessions", "2026", "12", "17");
+    const rollout = join(dir, `rollout-2026-12-17T09-00-00-${THREAD}.jsonl`);
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(rollout, `${JSON.stringify({ type: "session_meta", payload: { id: THREAD } })}\n`);
     codex.noteWholeRead(THREAD, [MSG(2)], { threadId: THREAD, callId: "call_far" }, answer);
     await codex.sweep();
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(runs.some((a) => a[0] === "/bin/sh")).toBe(false);
-    const dir = join(root, "codex", "sessions", "2026", "12", "17");
-    mkdirSync(dir, { recursive: true });
-    writeFileSync(join(dir, `rollout-2026-12-17T09-00-00-${THREAD}.jsonl`), `${JSON.stringify({ type: "response_item", payload: { type: "function_call_output", call_id: "call_far", output: answer.content[0]!.text } })}\n`);
+    appendFileSync(rollout, `${JSON.stringify({ type: "response_item", payload: { type: "function_call_output", call_id: "call_far", output: answer.content[0]!.text } })}\n`);
     await until(() => logs.some((l) => l.includes("taken out")), 6_000);
     expect(runs.filter((a) => a[0] === "/bin/sh").map((a) => a.slice(3))).toEqual([[join(root, "codex-cli"), expect.stringContaining("plannotator-codex-unqueue-")]]);
   }, 10_000);

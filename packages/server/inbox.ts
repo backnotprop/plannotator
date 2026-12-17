@@ -1016,7 +1016,7 @@ export interface InboxServerOptions {
    * Codex CLI besides `agentEnvironment`'s PATH (default: the ChatGPT app's,
    * never under the test sandbox), and how often to look for replies to queue.
    */
-  codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number };
+  codexWake?: { extraClis?: readonly string[]; now?: () => number; queueTimeoutMs?: number; wholeReadLookMs?: number };
   /** Tests: voice dictation's endpoints, and where to look for a Codex CLI besides PATH (packages/server/inbox-voice.ts). */
   voice?: { chatgptUrl?: string; openaiUrl?: string; extraClis?: readonly string[] };
   /** Tests: the `claude` the Accounts read and Add run, how long a read waits, when a stuck run is killed, and how long an answer serves (inbox-claude-usage.ts). */
@@ -6495,6 +6495,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     ...(options.codexWake?.extraClis ? { extraClis: options.codexWake.extraClis } : {}),
     ...(options.codexWake?.now ? { now: options.codexWake.now } : {}),
     ...(options.codexWake?.queueTimeoutMs ? { queueTimeoutMs: options.codexWake.queueTimeoutMs } : {}),
+    ...(options.codexWake?.wholeReadLookMs ? { wholeReadLookMs: options.codexWake.wholeReadLookMs } : {}),
   });
   const codexReach = codexReachable(store, codexWake, live.clock);
   // At start, every Codex thread a reply reaches is listed (last heard when it last wrote), not only after its next call.

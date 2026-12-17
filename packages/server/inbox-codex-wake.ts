@@ -96,10 +96,16 @@ interface WholeRead {
   call: string;
   at: number;
   from: number;
+  /** When the wait for its proof ends: the read is dropped and the queued copy stays. */
+  until: number;
 }
 
-/** How often Codex's record is looked at while a whole read waits for its proof. */
-const WHOLE_READ_LOOK_MS = 2_000;
+/** How often Codex's record is first looked at while a whole read waits for its proof; each look that finds nothing doubles it, up to 15 times. */
+export const INBOX_CODEX_WHOLE_READ_LOOK_MS = 2_000;
+/** How long a whole read waits for Codex's record of it (Codex closed, the rollout archived or continued elsewhere): then the copy stays. */
+export const INBOX_CODEX_WHOLE_READ_WAIT_MS = 10 * 60_000;
+/** How long a thread with no rollout found is not looked for again. */
+const NO_ROLLOUT_MS = 3 * 60_000;
 
 /** One `codex queue` may take this long. */
 export const INBOX_CODEX_QUEUE_TIMEOUT_MS = 30_000;
@@ -400,6 +406,11 @@ export function createInboxCodexWake(options: {
   now?: () => number;
   /** How long one `codex queue` may take. Default INBOX_CODEX_QUEUE_TIMEOUT_MS; tests shorten it. */
   queueTimeoutMs?: number;
+  /** INBOX_CODEX_WHOLE_READ_LOOK_MS; tests shorten it. */
+  wholeReadLookMs?: number;
+  /** Tests: count how often the rollouts are looked for and read. */
+  rolloutFiles?: typeof codexRolloutFiles;
+  rolloutShows?: typeof codexRolloutShows;
   log?: (line: string) => void;
   /** Each reply that went into a T3 thread, and each that starts to wait on T3 (the debug log's `t3_route` line). */
   route?: (route: T3Route) => void;
@@ -522,7 +533,7 @@ export function createInboxCodexWake(options: {
         else uncertain.add(name);
         if (typeof record.queued_id === "string" && !uncertain.has(name)) queuedIds.set(name, record.queued_id);
         const read = record.whole_read;
-        if (read && typeof read.call === "string" && typeof read.at === "number" && typeof read.from === "number" && queuedIds.has(name)) wholeReads.set(name, { call: read.call, at: read.at, from: read.from });
+        if (read && typeof read.call === "string" && typeof read.at === "number" && typeof read.from === "number" && queuedIds.has(name)) wholeReads.set(name, { call: read.call, at: read.at, from: read.from, until: typeof read.until === "number" ? read.until : read.at + INBOX_CODEX_WHOLE_READ_WAIT_MS });
       } catch {
         // Claimed and never finished (the Inbox stopped mid-call): never queued again, and not known to have gone.
         uncertain.add(name);
@@ -920,16 +931,30 @@ export function createInboxCodexWake(options: {
       // Dropped meanwhile.
     }
   };
-  /** Each thread's rollout, once found. */
+  /** Each thread's rollout, once found; a thread with none found, until when it is not looked for again. */
   const rollouts = new Map<string, string>();
-  const rolloutFileOf = async (session: string): Promise<string | null> => {
+  const noRollout = new Map<string, number>();
+  const findRollouts = options.rolloutFiles ?? codexRolloutFiles;
+  const rolloutShows = options.rolloutShows ?? codexRolloutShows;
+  /** A walk under way, so two looks for one thread make one walk. */
+  const walking = new Map<string, Promise<string | null>>();
+  const rolloutFileOf = (session: string): Promise<string | null> => {
     const known = rollouts.get(session);
-    if (known) return known;
-    for await (const file of codexRolloutFiles(codexHome(environment), session)) {
-      rollouts.set(session, file);
-      return file;
-    }
-    return null;
+    if (known) return Promise.resolve(known);
+    if ((noRollout.get(session) ?? 0) > now()) return Promise.resolve(null);
+    const under = walking.get(session);
+    if (under) return under;
+    const walk = (async () => {
+      for await (const file of findRollouts(codexHome(environment), session)) {
+        rollouts.set(session, file);
+        noRollout.delete(session);
+        return file;
+      }
+      noRollout.set(session, now() + NO_ROLLOUT_MS);
+      return null;
+    })().finally(() => walking.delete(session));
+    walking.set(session, walk);
+    return walk;
   };
   const noteWholeRead = (session: string, ids: readonly string[], meta: unknown, answer: ToolResult) => {
     const call = codexCallIdOf(meta);
@@ -947,10 +972,14 @@ export function createInboxCodexWake(options: {
     for (const id of ids) {
       const key = `${id}.${session}`;
       if (!claimed.has(key) || uncertain.has(key) || wholeReads.has(key)) continue;
-      wholeReads.set(key, { call, at: now(), from });
+      wholeReads.set(key, { call, at: now(), from, until: now() + INBOX_CODEX_WHOLE_READ_WAIT_MS });
       const at = queued.get(session)?.get(id);
       if (at !== undefined) saveQueued(key, at);
     }
+    // A new read is looked for at the first pace again.
+    misses = 0;
+    if (proofTimer) clearTimeout(proofTimer);
+    proofTimer = null;
     scheduleProof();
   };
   /** Whether Codex's record of the read holds its answer; if so the queued copy is taken out. */
@@ -960,7 +989,7 @@ export function createInboxCodexWake(options: {
     const session = key.slice(dot + 1);
     const file = await rolloutFileOf(session);
     if (!file || stopping.signal.aborted) return false;
-    const seen = await codexRolloutShows(file, read.from, read.call, itemId);
+    const seen = await rolloutShows(file, read.from, read.call, itemId);
     // Moved or removed: found again on the next look; until then nothing is taken out.
     if (seen.gone) rollouts.delete(session);
     read.from = seen.next;
@@ -968,30 +997,43 @@ export function createInboxCodexWake(options: {
     await unqueue(session, queuedId, itemId);
     return true;
   };
-  let proving: Promise<void> | null = null;
-  const prove = (): Promise<void> =>
+  /** One look for every waiting read; whether any read ended (proved, or its wait over). */
+  let proving: Promise<boolean> | null = null;
+  const prove = (): Promise<boolean> =>
     (proving ??= (async () => {
+      let ended = false;
       for (const [key, read] of [...wholeReads]) {
-        const queuedId = queuedIds.get(key);
-        if (!queuedId || wholeReads.get(key) !== read || !(await proveOne(key, read, queuedId))) continue;
         if (wholeReads.get(key) !== read) continue;
+        const over = now() >= read.until;
+        const queuedId = queuedIds.get(key);
+        if (!over && (!queuedId || !(await proveOne(key, read, queuedId)))) continue;
+        if (wholeReads.get(key) !== read) continue;
+        // No record of the read in time: never taken out, the copy runs as its turn.
+        if (over) log(`the Codex thread ${sessionOfKey(key)} read ${itemOfKey(key)} whole, but Codex's record of that read was not found in time; its queued copy stays.`);
         wholeReads.delete(key);
+        ended = true;
         const at = queued.get(sessionOfKey(key))?.get(itemOfKey(key));
         if (at !== undefined) saveQueued(key, at);
       }
+      return ended;
     })().finally(() => {
       proving = null;
     }));
+  const lookMs = options.wholeReadLookMs ?? INBOX_CODEX_WHOLE_READ_LOOK_MS;
+  /** Looks in a row that found nothing: each doubles the wait before the next, up to 15 times the first. */
+  let misses = 0;
   let proofTimer: ReturnType<typeof setTimeout> | null = null;
   const scheduleProof = () => {
     if (proofTimer || wholeReads.size === 0 || stopping.signal.aborted) return;
     proofTimer = setTimeout(() => {
       proofTimer = null;
-      void prove().then(() => {
-        void sweep();
+      void prove().then((ended) => {
+        misses = ended ? 0 : misses + 1;
+        // A claim waits on the sweep only when a read ended.
+        if (ended) void sweep();
         scheduleProof();
       });
-    }, WHOLE_READ_LOOK_MS);
+    }, Math.min(lookMs * 2 ** misses, lookMs * 15));
   };
   const unqueue = async (session: string, queuedId: string, itemId: string): Promise<void> => {
     const found = await cli();

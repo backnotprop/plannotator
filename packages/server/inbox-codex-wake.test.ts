@@ -49,20 +49,22 @@ interface World {
   start: () => Promise<InboxServer>;
 }
 
-async function world(options: { codex?: boolean; env?: Record<string, string> | ((root: string) => Record<string, string>); storeNow?: () => Date; queueTimeoutMs?: number; now?: () => number; sessionsNow?: () => number } = {}): Promise<World> {
+async function world(options: { rollout?: boolean; codex?: boolean; env?: Record<string, string> | ((root: string) => Record<string, string>); storeNow?: () => Date; queueTimeoutMs?: number; now?: () => number; sessionsNow?: () => number } = {}): Promise<World> {
   const fake = createFakeAgents("plannotator-codex-wake-");
   fakes.push(fake);
   if (options.codex !== false) fake.install("codex");
   const dataDir = join(fake.root, "data");
   const project = join(fake.root, "ledger");
   mkdirSync(project, { recursive: true });
+  // Codex writes a thread's rollout when the thread starts, before any tool call.
+  if (options.rollout !== false) codexRollout(fake.env.CODEX_HOME!);
   const extraEnv = typeof options.env === "function" ? options.env(fake.root) : options.env;
   const environment = createAgentEnvironmentFor({ platform: "linux", homeDir: fake.home, env: { ...fake.env, ...extraEnv } });
   const start = async () => {
     const server = await startInboxServer({
       dataDir,
       agentEnvironment: environment,
-      codexWake: { extraClis: [], ...(options.queueTimeoutMs ? { queueTimeoutMs: options.queueTimeoutMs } : {}), ...(options.now ? { now: options.now } : {}) },
+      codexWake: { extraClis: [], wholeReadLookMs: 100, ...(options.queueTimeoutMs ? { queueTimeoutMs: options.queueTimeoutMs } : {}), ...(options.now ? { now: options.now } : {}) },
       ...(options.storeNow ? { storeNow: options.storeNow } : {}),
       ...(options.sessionsNow ? { sessionsNow: options.sessionsNow, setAsideDelayMs: 50 } : {}),
     });
@@ -124,11 +126,15 @@ const unqueues = (fake: FakeAgents) =>
     .filter((call) => call.name === "codex" && call.rpc?.method === "thread/queue/delete")
     .map((call) => call.rpc!.params);
 /** Codex's record of a tool call's output, as its rollout keeps it (what proves the answer reached the thread). */
-function codexRecords(w: World, call: string, output: unknown) {
-  const dir = join(w.fake.env.CODEX_HOME!, "sessions", "2026", "12", "17");
+function codexRollout(codexHome: string): string {
+  const dir = join(codexHome, "sessions", "2026", "12", "17");
   mkdirSync(dir, { recursive: true });
   const file = join(dir, `rollout-2026-12-17T09-00-00-${THREAD}.jsonl`);
   if (!existsSync(file)) writeFileSync(file, `${JSON.stringify({ type: "session_meta", payload: { id: THREAD } })}\n`);
+  return file;
+}
+function codexRecords(w: World, call: string, output: unknown) {
+  const file = codexRollout(w.fake.env.CODEX_HOME!);
   appendFileSync(file, `${JSON.stringify({ type: "response_item", payload: { type: "function_call_output", call_id: call, output: JSON.stringify(output) } })}\n`);
 }
 async function settle(check: () => boolean) {
@@ -1042,12 +1048,12 @@ describe("review: the queued copy is taken out only when the thread had the whol
     expect(text).toContain("And one more thing.");
     expect(text).not.toContain("TAIL-ONLY-IN-FULL");
     await w.server.codexWake.sweep();
-    await settle(() => unqueues(w.fake).length > 1);
-    await Bun.sleep(300);
-    // Only the reply shown whole may be taken out; the clipped one must still reach the thread as its queued turn.
+    await settle(() => unqueues(w.fake).length > 0);
+    // Many looks later (100 ms each in tests), still one: only the reply shown whole may be taken out; the clipped one
+    // must still reach the thread as its queued turn.
+    await Bun.sleep(1_000);
     expect(unqueues(w.fake)).toHaveLength(1);
-    // Waits out a second removal that must never come (5 s) after the proof's first look (2 s): past bun's 5 s default.
-  }, 15_000);
+  });
 
   test("a claim queued without an id (made before the change, or a Codex that words its answer otherwise) still reads queued after a restart", async () => {
     const w = await world();
@@ -1099,28 +1105,28 @@ describe("a queued copy is taken out only once Codex recorded the read that show
     await readWhole(w, sent.thread_id, "call_b");
     // Codex's stand-in output for a call that never finished carries none of the read.
     codexRecords(w, "call_b", "aborted");
-    await Bun.sleep(2_600);
+    await Bun.sleep(600);
     // The queued copy starts as the next turn: delivered as before, never taken out.
     await w.client.callTool({ name: "read_thread", arguments: { agent_session: THREAD, thread_id: sent.thread_id }, _meta: codexMeta(THREAD, Date.now() + 5) });
     await w.server.codexWake.sweep();
     await Bun.sleep(300);
     expect(unqueues(w.fake)).toEqual([]);
     expect(readdirSync(join(w.dataDir, "inbox", "codex-queue")).filter((name) => name !== "dead")).toEqual([]);
-  }, 15_000);
+  });
 
   test("no rollout of the thread to be found: the copy runs as its turn", async () => {
-    const w = await world();
+    const w = await world({ rollout: false });
     const sent = await codexSends(w.client, w.project, "Which region?");
     await reply(w.server, sent.message_id, { idempotency_key: "k1", words: "us-east." });
     await w.server.codexWake.sweep();
     await readWhole(w, sent.thread_id, "call_m");
-    await Bun.sleep(2_600);
+    await Bun.sleep(600);
     await w.client.callTool({ name: "read_thread", arguments: { agent_session: THREAD, thread_id: sent.thread_id }, _meta: codexMeta(THREAD, Date.now() + 5) });
     await w.server.codexWake.sweep();
     await Bun.sleep(300);
     expect(unqueues(w.fake)).toEqual([]);
     expect(readdirSync(join(w.dataDir, "inbox", "codex-queue")).filter((name) => name !== "dead")).toEqual([]);
-  }, 15_000);
+  });
 
   test("an answer too long for Codex to hand over uncut keeps the copy, though the message was shown whole", async () => {
     const w = await world();
@@ -1129,10 +1135,10 @@ describe("a queued copy is taken out only once Codex recorded the read that show
     await w.server.codexWake.sweep();
     const read = await readWhole(w, sent.thread_id, "call_c");
     codexRecords(w, "call_c", read);
-    await Bun.sleep(2_600);
+    await Bun.sleep(600);
     await w.server.codexWake.sweep();
     expect(unqueues(w.fake)).toEqual([]);
-  }, 15_000);
+  });
 
   test("a restart between the read and Codex's record: the copy is still taken out, once", async () => {
     const w = await world();
@@ -1150,5 +1156,5 @@ describe("a queued copy is taken out only once Codex recorded the read that show
     await Bun.sleep(300);
     expect(unqueues(w.fake)).toHaveLength(1);
     expect(queues(w.fake)).toHaveLength(1);
-  }, 15_000);
+  });
 });
