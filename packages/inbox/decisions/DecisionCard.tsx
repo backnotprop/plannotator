@@ -126,6 +126,9 @@ export interface DecisionCardProps {
   staged?: InboxQuestion['action_result'];
 }
 
+/** A picture, or a fence drawn as one: it has no height until it arrives. */
+const PROSE_MEDIA_RE = /!\[|^\s{0,3}(?:```|~~~)\s*(?:mermaid|dot|graphviz|svg|html|plannotator-diagram)\b/m;
+
 export function DecisionCard(props: DecisionCardProps) {
   const { decision } = props;
   const q = decision.question;
@@ -257,7 +260,7 @@ export function DecisionCard(props: DecisionCardProps) {
         {kind !== 'action' ? (
           <>
             {!isPermissionDecision(decision) && (props.body ? prose && (
-              <FoldedProse key={decision.id}>
+              <FoldedProse key={decision.id} hold={PROSE_MEDIA_RE.test(prose)}>
                 <MessageBody
                   message={{ ...props.body.message, body: prose }}
                   projectRoot={props.body.projectRoot}
