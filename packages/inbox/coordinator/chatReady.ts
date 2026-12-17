@@ -1,12 +1,16 @@
 /**
  * A coordinator's chat is drawn once what is drawn in it has arrived: the coordinator's chunk (its first message, its
- * notices) and, while that message asks which agents to use, the agents. Both are asked for beside the thread's own
+ * notices), the thread's files (drawn under its messages) and, while that message asks which agents to use, the agents
+ * and the cloud accounts it names. All are asked for beside the thread's own
  * read, which the chat already waits for, so the chat is its final height from its first frame and a person who
  * scrolls to its end stays there. A chunk or a read that fails does not hold the chat: it draws as it did before.
  */
 import { useEffect, useState } from 'react';
 import { coordinatorOfChat, useCoordinators } from './coordinatorStore';
 import { heldComputers, readComputers } from './coordinatorComputers';
+import { cloudLinkedUrl, cloudReachable, heldCloudLinked, readCloudLinked } from './cloudLinked';
+import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
+import { heldThreadFiles, readThreadFiles } from '../data/queries/files';
 import { CoordinatorFirstPart, CoordinatorHeadPart, CoordinatorNoticePart, CoordinatorSidePart } from './coordinatorLazy';
 
 const PARTS = [CoordinatorFirstPart, CoordinatorNoticePart, CoordinatorHeadPart, CoordinatorSidePart];
@@ -18,7 +22,10 @@ export function useCoordinatorChatReady(threadId: string | null): boolean {
   const coordinator = coordinatorOfChat(useCoordinators(), threadId);
   const machine = coordinator?.machine ?? null;
   const agents = coordinator?.welcome === 'pending';
-  const waiting = !!coordinator && (!partsIn() || (agents && !heldComputers(machine)));
+  const cloudOn = useCloudAgentsOn();
+  const cloud = agents && cloudReachable(cloudOn, machine) ? cloudLinkedUrl(machine) : null;
+  const missing = () => !partsIn() || !heldThreadFiles(threadId!) || (agents && !heldComputers(machine)) || (cloud !== null && heldCloudLinked(cloud) === undefined);
+  const waiting = !!coordinator && missing();
   const [, setDone] = useState(0);
   const [failed, setFailed] = useState<string | null>(null);
   const key = coordinator ? `${coordinator.id}|${machine ?? ''}` : null;
@@ -28,17 +35,19 @@ export function useCoordinatorChatReady(threadId: string | null): boolean {
     const read = agents && !heldComputers(machine)
       ? (asking.get(machine ?? '') ?? asking.set(machine ?? '', readComputers(machine).finally(() => asking.delete(machine ?? ''))).get(machine ?? '')!)
       : null;
-    Promise.all([...PARTS.map((part) => part.preload()), read]).then(
+    const files = heldThreadFiles(threadId!) ? null : readThreadFiles(threadId!);
+    const linked = cloud !== null && heldCloudLinked(cloud) === undefined ? readCloudLinked(cloud) : null;
+    Promise.all([...PARTS.map((part) => part.preload()), read, files, linked]).then(
       () => {
         if (!live) return;
-        if (partsIn() && (!agents || heldComputers(machine))) setDone((n) => n + 1);
-        else setFailed(key);
+        if (missing()) setFailed(key);
+        else setDone((n) => n + 1);
       },
       () => live && setFailed(key),
     );
     return () => {
       live = false;
     };
-  }, [waiting, key, agents, machine]);
+  }, [waiting, key, agents, machine, cloud]);
   return !waiting || failed === key;
 }

@@ -2,26 +2,22 @@
 import { useEffect, useState } from 'react';
 import { QUESTION_FIELD } from '@plannotator/ui/components/blocks/QuestionBlock';
 import type { InboxCloudLinked, InboxCloudProvider } from '@plannotator/core/inbox-cloud-accounts';
-import { get } from '../api';
 import { CloudAccountMark } from '../cloud/accountMarks';
 import { useCloudAgentsOn } from '../cloud/cloudAgentsOn';
-import { hasMachineMark, inboxUrl, linkedMachineFacts } from '../inboxUrl';
+import { linkedMachineFacts } from '../inboxUrl';
 import { WelcomeTick, type ChoiceProps } from './WelcomeTick';
+import { cloudLinkedUrl, cloudReachable, heldCloudLinked, readCloudLinked } from './cloudLinked';
 
 const PLACE = { boat: 'boat', conductor: 'Conductor' } as const;
 
 export function CloudChoices({ value, onChange, machine = null, setup }: ChoiceProps) {
-  const on = useCloudAgentsOn();
-  const reachable = on && (!machine || hasMachineMark(machine, 'cloud-linked'));
-  const url = inboxUrl('/cloud-accounts/linked', undefined, machine);
-  const [view, setView] = useState<{ url: string; linked: InboxCloudLinked['linked'] } | null>(null);
+  const reachable = cloudReachable(useCloudAgentsOn(), machine);
+  const url = cloudLinkedUrl(machine);
+  const [view, setView] = useState<{ url: string; linked: InboxCloudLinked['linked'] | null } | null>(() => (heldCloudLinked(url) !== undefined ? { url, linked: heldCloudLinked(url)! } : null));
   useEffect(() => {
     if (!reachable) return;
     let live = true;
-    get<InboxCloudLinked>(url).then(
-      ({ linked }) => live && setView({ url, linked }),
-      () => live && setView(null),
-    );
+    void readCloudLinked(url).then((linked) => live && setView({ url, linked }));
     return () => {
       live = false;
     };
