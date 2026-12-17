@@ -1189,9 +1189,9 @@ test("Back from a Based on file opened full screen off a passed-up card returns 
       await card(page, a).locator('[data-question-looks] button').first().click();
       await expect(file).toHaveAccessibleName(/dock-notes\.md/, { timeout: 15_000 });
       await expect(file).toHaveClass(/ib-full/);
-      await page.goBack();
+      await page.evaluate(() => history.back());
       await onCard();
-      await page.goForward();
+      await page.evaluate(() => history.forward());
       await expect(file).toHaveAccessibleName(/dock-notes\.md/, { timeout: 15_000 });
       await page.keyboard.press('Escape');
       await onCard();
