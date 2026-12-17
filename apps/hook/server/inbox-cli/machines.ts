@@ -5,21 +5,21 @@
  * computer's address, a key or a token.
  */
 
-import { baseOf, type Command, type Computer, type Ctx, refuse } from "./commands";
+import { baseOf, type Command, type Computer, type Ctx, localTime, plainName, refuse } from "./commands";
 
 /** A linked computer (or this one) as every command prints it. */
 export interface MachineShape {
   id: string;
   name: string;
   self: boolean;
-  /** online, connecting, offline, needs_update (its Plannotator is too old to link) or revoked (unlinked there). */
+  /** online, connecting, asleep (cannot be reached now, as the window says), needs_update (its Plannotator is too old to link) or revoked (unlinked there). */
   state: string;
   version: string | null;
   /** When it was last heard: now while online, else when it went quiet. */
   last_seen: string | null;
   /** It shows this computer's threads too. */
   both_ways: boolean;
-  /** Changes kept here for it while it is away. */
+  /** Changes kept here for it while it is asleep. */
   waiting: number;
   /** A newer Plannotator it can update to, when there is one. */
   update: string | null;
@@ -47,7 +47,8 @@ async function machinesOf(ctx: Ctx<never>): Promise<MachineShape[]> {
   if (!rows) return [{ id: str(health.body?.machine_id) ?? "", name: "this computer", self: true, state: "online", version: own, last_seen: new Date().toISOString(), both_ways: true, waiting: 0, update: null }];
   const now = new Date().toISOString();
   return rows.map((m) => {
-    const state = str(m.state) ?? "connecting";
+    // The window's word for a computer that cannot be reached now, in text and JSON alike.
+    const state = str(m.state) === "offline" ? "asleep" : (str(m.state) ?? "connecting");
     const update = (m.update ?? null) as { target?: unknown } | null;
     return {
       id: str(m.id) ?? "",
@@ -63,8 +64,8 @@ async function machinesOf(ctx: Ctx<never>): Promise<MachineShape[]> {
   });
 }
 
-const STATE_WORDS: Record<string, string> = { online: "online", connecting: "connecting", offline: "away", needs_update: "needs an update to link", revoked: "unlinked there" };
-const when = (iso: string | null) => (iso ? iso.replace("T", " ").slice(0, 16) : "never");
+const STATE_WORDS: Record<string, string> = { online: "online", connecting: "connecting", asleep: "asleep", needs_update: "needs an update to link", revoked: "unlinked there" };
+const when = (iso: string | null) => (iso ? localTime(iso) : "never");
 
 /** One computer's phones, through its door for a linked one: the list, or why there is none. */
 async function phonesOn(ctx: Ctx<never>, computer: Computer): Promise<PhoneShape[] | "off" | "older"> {
@@ -103,7 +104,7 @@ export const MACHINE_COMMANDS: readonly Command<never>[] = [
     check: (a) => (a.flags.has("--computer") ? "machines list takes no --computer: it lists every linked computer already." : null),
     run: async (_a, ctx) => {
       const machines = await machinesOf(ctx);
-      const lines = machines.map((m) => `${m.name}${m.self ? " (this computer)" : ""}  ${m.id}  ${STATE_WORDS[m.state] ?? m.state}  ${m.version ? `v${m.version}` : "version unknown"}  last seen ${m.self || m.state === "online" ? "now" : when(m.last_seen)}${m.update ? `  update to v${m.update}` : ""}${m.waiting ? `  ${m.waiting} kept for it` : ""}`);
+      const lines = machines.map((m) => `${plainName(m.name)}${m.self ? " (this computer)" : ""}  ${m.id}  ${STATE_WORDS[m.state] ?? m.state}  ${m.version ? `v${m.version}` : "version unknown"}  last seen ${m.self || m.state === "online" ? "now" : when(m.last_seen)}${m.update ? `  update to v${m.update}` : ""}${m.waiting ? `  ${m.waiting} kept for it` : ""}`);
       const note = machines.length === 1 ? "No other computer is linked. Linking is the person's, in Settings → Linked machines." : "Linking, unlinking and updating a computer are the person's, in Settings → Linked machines.";
       return { text: `${lines.join("\n")}\n${note}\n`, json: { machines } };
     },
@@ -113,7 +114,7 @@ export const MACHINE_COMMANDS: readonly Command<never>[] = [
     verb: "outbox",
     args: "[--computer <c>]",
     refs: 0,
-    help: "The changes kept here for linked computers that are away, which go when each is back: what, which thread, since when.",
+    help: "The changes kept here for linked computers that are asleep, which go when each is back: what, which thread, since when.",
     example: "outbox --computer Mini",
     run: async (_a, ctx) => {
       const linked = ctx.scope.filter((c) => !c.self);
@@ -123,14 +124,14 @@ export const MACHINE_COMMANDS: readonly Command<never>[] = [
       if (answer.status !== 200 || !Array.isArray(answer.body?.waiting)) refuse("inbox_unavailable", "Plannotator Inbox did not list what it keeps for linked computers.");
       const named = (id: unknown) => ctx.computers.find((c) => c.id === id)?.name ?? String(id);
       const waiting: HeldShape[] = (answer.body!.waiting as Json[]).map((e) => ({ computer: named(e.machine), what: whatOf(str(e.route) ?? ""), thread: str(e.thread), state: str(e.state) ?? "queued", queued_at: str(e.queued_at) ?? "" }));
-      const lines = waiting.map((w) => `${w.computer}: ${w.what}${w.thread ? ` in ${w.thread}` : ""}  since ${when(w.queued_at)}`);
+      const lines = waiting.map((w) => `${plainName(w.computer ?? "")}: ${w.what}${w.thread ? ` in ${plainName(w.thread)}` : ""}  since ${when(w.queued_at)}`);
       const text = waiting.length ? `${waiting.length} kept, each goes when its computer is back:\n${lines.join("\n")}` : "Nothing is kept for a linked computer.";
       return { text: `${text}\nCancelling a kept change is the person's, in the window.\n`, json: { waiting } };
     },
   },
 ];
 
-/** A change kept for a computer that is away, as every command prints it: what kind, about which thread, since when; never its words. */
+/** A change kept for a computer that is asleep, as every command prints it: what kind, about which thread, since when; never its words. */
 export interface HeldShape {
   computer: string;
   what: string;
@@ -162,10 +163,10 @@ export const PHONE_COMMANDS: readonly Command<never>[] = [
         });
         if (listed === "off") not.push(`Phones are off on ${where} (a hidden switch): nothing to list there`);
         else if (listed === "older") not.push(`Plannotator on ${where} is too old to list its phones from another computer: update Plannotator on ${where}`);
-        else if (listed === "silent") not.push(computer.online === false ? `${where} is away` : `${where} did not answer`);
+        else if (listed === "silent") not.push(computer.online === false ? `${where} is asleep` : `${where} did not answer`);
         else phones.push(...listed);
       }
-      const lines = phones.map((p) => `${p.name}  ${p.id}  ${PLATFORM[p.platform] ?? p.platform}${p.app_version ? ` app ${p.app_version}` : ""}  paired ${when(p.paired_at)}  last seen ${when(p.last_seen)}${p.computer ? `  (on ${p.computer})` : ""}`);
+      const lines = phones.map((p) => `${plainName(p.name)}  ${p.id}  ${PLATFORM[p.platform] ?? p.platform}${p.app_version ? ` app ${p.app_version}` : ""}  paired ${when(p.paired_at)}  last seen ${when(p.last_seen)}${p.computer ? `  (on ${p.computer})` : ""}`);
       const text = [phones.length ? `${phones.length} ${phones.length === 1 ? "phone" : "phones"}:` : not.length ? "No phones listed." : "No phone is paired.", ...lines, ...not.map((o) => `${o}.`), "Pairing and removing a phone are the person's, in Settings."];
       return { text: `${text.join("\n")}\n`, json: { phones, ...(not.length ? { not_listed: not } : {}) } };
     },

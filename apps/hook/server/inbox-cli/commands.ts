@@ -84,7 +84,7 @@ export interface Ctx<R = Ref> {
   suggestions: () => Promise<{ suggestions: InboxTidyCombine[]; loading: boolean }>;
   /**
    * POST to a thing's route (the command's own unless `path` says), on its computer; the answer, or it throws the
-   * refusal. A linked computer that is away holds the write for later (a delete is refused instead): the answer is then `{ held: true }`.
+   * refusal. A linked computer that is asleep holds the write for later (a delete is refused instead): the answer is then `{ held: true }`.
    */
   post: (ref: R, body: Record<string, unknown>, path?: string) => Promise<Record<string, unknown>>;
   /** POST to a route on a computer (`url` as `baseOf` makes it), as `post` does: a start in a project, words into a thread. */
@@ -96,6 +96,8 @@ export interface Ctx<R = Ref> {
   get: (ref: R, path: string) => Promise<Record<string, unknown> | null>;
   /** GET a route of this computer's Inbox (`/api/inbox/…`, with its query): its answer, whatever the status. */
   read: (path: string) => Promise<Answer>;
+  /** GET a route as it comes (a file's download, to be streamed to disk). */
+  download: (path: string) => Promise<Response>;
   /** GET a route's bytes (a file's download): its status, and its bytes when it answered 200, else its JSON refusal. */
   bytes: (path: string) => Promise<{ status: number; data: Uint8Array | null; body: Record<string, unknown> | null }>;
   /** Call an agent tool action (`send_message`) as the caller, as `plannotator inbox call` does: its structured result, or it throws the refusal. */
@@ -109,7 +111,7 @@ export interface Done {
   undo?: string | null;
   /** What the change is to, as the person knows it: a change that waits for another computer names it so. */
   subject?: string;
-  /** A tool's write kept for a linked computer that is away (send_message's `held`): that computer. */
+  /** A tool's write kept for a linked computer that is asleep (send_message's `held`): that computer. */
   waiting_for?: string;
 }
 
@@ -185,7 +187,7 @@ export interface Kind<R> {
 const threadCount = (n: number) => `${n} ${n === 1 ? "thread" : "threads"}`;
 
 /** `name on Mini` for a linked computer's project; this computer's go by their name alone. */
-export const labelOf = (folder: { name: string }, computer: Computer) => (computer.self || !computer.name ? folder.name : `${folder.name} on ${computer.name}`);
+export const labelOf = (folder: { name: string }, computer: Computer) => plainName(computer.self || !computer.name ? folder.name : `${folder.name} on ${computer.name}`);
 
 /** A project as itself, and the project it is part of where it is combined into one. */
 const called = ({ folder, computer, parent }: Ref) => `${labelOf(folder, computer)}${parent ? ` (part of ${parent.name})` : ""}`;
@@ -207,6 +209,23 @@ export function shapeOf({ folder, computer, parent }: Ref): ProjectShape {
 
 /** A member of a combined project as a project of its own record, inside its parent. */
 export const memberRef = (member: Member, parent: Folder, computer: Computer): Ref => ({ folder: { ...member, threads: member.threads ?? 0 }, computer, parent });
+
+/**
+ * A name from outside (a file's, a thread's, a computer's, a phone's, a tag's) as one harmless line of text: line
+ * breaks, control characters and the direction marks that reorder text each become "?", so a name never makes a line
+ * of its own or moves the terminal. `--json` keeps the name as it is (JSON escapes it).
+ */
+export const plainName = (name: string) => name.replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029\u202a-\u202e\u2066-\u2069]/g, "?");
+
+/**
+ * A time as text prints it: this computer's own clock, with the day and the zone ("Wed, Dec 9, 2026, 13:22 EST").
+ * `--json` keeps UTC (ISO). Empty or unreadable: as given.
+ */
+export function localTime(iso: string | null | undefined): string {
+  const at = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(at)) return iso ?? "";
+  return new Date(at).toLocaleString("en-US", { weekday: "short", year: "numeric", month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZoneName: "short" });
+}
 
 /** A word for a shell line: as is when it is plain, else in single quotes. */
 export const shellWord = (word: string) => (/^[A-Za-z0-9_.,/:=+-]+$/.test(word) ? word : `'${word.replace(/'/g, `'\\''`)}'`);
@@ -295,7 +314,7 @@ export const PROJECT_COMMANDS: readonly Command[] = [
       // Another project of that computer already has the name: as the window's Rename…, which offers Combine, not two of one name.
       const taken = name === null ? undefined : ctx.listed.find((other) => other.computer.id === ref.computer.id && other.folder.id !== ref.folder.id && other.folder.id !== ref.parent?.id && other.folder.name.toLowerCase() === name.toLowerCase());
       if (taken) refuse("name_taken", `${called(taken)} (${taken.folder.id}) already has that name. To make them one: ${line(ctx, `combine ${ref.folder.id} --into ${taken.folder.id}`, ref)}. Or choose another name.`, "name");
-      // `was`: the name it had, so a rename held for an away computer never writes over one given there since.
+      // `was`: the name it had, so a rename held for an asleep computer never writes over one given there since.
       const now = after(ref, await ctx.post(ref, { name, was: ref.folder.display_name ?? null }));
       // An older Inbox answers no project for one combined into another: the name asked for is the one it has.
       return { text: `Renamed ${called(ref)} to ${now === ref ? (name ?? "its folder's name") : now.folder.name}.\n`, json: { project: shapeOf(now) }, undo: line(ctx, `rename ${ref.folder.id} ${nameBack(ref.folder)}`, ref) };
@@ -521,7 +540,7 @@ export const PROJECTS_KIND: Kind<Ref> = {
       )
     ).flat();
     if (silent.length === 0) return { listed, silent };
-    // A linked computer that is away: its projects as this Inbox last heard them, so a change to one waits for it
+    // A linked computer that is asleep: its projects as this Inbox last heard them, so a change to one waits for it
     // (a rename) or is refused as away (a delete), never "no project".
     const kept = await request("/api/inbox/projects?machines=1").catch(() => null);
     const far = kept?.status === 200 ? ((kept.body?.projects as (Folder & { machine?: unknown })[] | undefined) ?? []) : [];

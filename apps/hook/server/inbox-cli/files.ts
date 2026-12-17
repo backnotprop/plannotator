@@ -5,10 +5,12 @@
  * disk, and the person's comments not sent yet (their unsent markups and drafts) are never read.
  */
 
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { createWriteStream, lstatSync, mkdirSync } from "node:fs";
 import { basename, extname, join, resolve } from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { type InboxAttachmentState, isInboxTextKind } from "@plannotator/core/inbox-attachments";
-import { baseOf, type Command, type Ctx, type Parsed, refuse } from "./commands";
+import { baseOf, type Command, type Ctx, localTime, type Parsed, plainName, Refused, refuse } from "./commands";
 import type { ThreadRef } from "./threads";
 
 /** A file as every command prints it (`--json`): never its path. */
@@ -29,7 +31,7 @@ export interface FileShape {
   approval: string | null;
 }
 
-const nameOf = (ref: ThreadRef) => ref.row.thread_name || ref.row.subject || ref.row.thread_id;
+const nameOf = (ref: ThreadRef) => plainName(ref.row.thread_name || ref.row.subject || ref.row.thread_id);
 
 function shapeOf(file: InboxAttachmentState, shown: FileShape["shown"]): FileShape {
   return {
@@ -62,14 +64,14 @@ function fileNamed(files: readonly FileShape[], name: string, ref: ThreadRef, se
   if (byId) return byId;
   const found = files.filter((f) => f.name === name);
   if (found.length === 1) return found[0]!;
-  if (found.length > 1) return refuse("ambiguous", `${name} names ${found.length} files in ${nameOf(ref)}: ${found.map((f) => `${f.id} (sent ${f.sent_at})`).join(", ")}. Use the id.`, "file");
-  return refuse("file_not_found", `${nameOf(ref)} has no file ${name}. Run '${self} inbox files list ${ref.row.thread_id}' for its files.`, "file");
+  if (found.length > 1) return refuse("ambiguous", `${plainName(name)} names ${found.length} files in ${nameOf(ref)}: ${found.map((f) => `${f.id} (sent ${localTime(f.sent_at)})`).join(", ")}. Use the id.`, "file");
+  return refuse("file_not_found", `${nameOf(ref)} has no file ${plainName(name)}. Run '${self} inbox files list ${ref.row.thread_id}' for its files.`, "file");
 }
 
 const size = (n: number) => (n < 1024 ? `${n} B` : n < 1024 * 1024 ? `${Math.round(n / 1024)} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`);
 
 const lineOf = (f: FileShape) =>
-  `${f.id}  ${f.name}  ${f.kind}  ${size(f.size)}${f.shown === "in_message" ? "  shown in a message" : ""}${f.missing ? "  gone from disk (the version sent is kept)" : f.changed ? "  changed since sent" : ""}${f.approval ? `  approval: ${f.approval.replace("_", " ")}` : ""}`.slice(0, 159);
+  `${f.id}  ${plainName(f.name)}  ${f.kind}  ${size(f.size)}${f.shown === "in_message" ? "  shown in a message" : ""}${f.missing ? "  gone from disk (the version sent is kept)" : f.changed ? "  changed since sent" : ""}${f.approval ? `  approval: ${f.approval.replace("_", " ")}` : ""}`.slice(0, 159);
 
 /** A file's bytes: as it is now, or as it was sent (`--sent`; also what a file gone from disk still has). */
 async function bytesOf(ref: ThreadRef, file: FileShape, sent: boolean, ctx: Ctx<ThreadRef>): Promise<Uint8Array> {
@@ -78,22 +80,56 @@ async function bytesOf(ref: ThreadRef, file: FileShape, sent: boolean, ctx: Ctx<
   if (answer.data) return answer.data;
   const code = typeof answer.body?.code === "string" ? answer.body.code : null;
   if (!ref.computer.self && code === "device_route_not_found") refuse("update_needed", `Plannotator on ${ref.computer.name} is too old to hand over a file to another computer. Update Plannotator on ${ref.computer.name}, then run it again.`);
-  const words = typeof answer.body?.error === "string" ? answer.body.error : `${file.name} could not be read.`;
-  return refuse(code ?? "inbox_unavailable", words, "file");
+  // The Inbox's own words may name a place on its disk: said by code only.
+  return refuse(code ?? "inbox_unavailable", `${plainName(file.name)} could not be read${code ? ` (${code})` : ""}.`, "file");
 }
 
-/** A name for a copy in the folder: the file's own (never a path), with ` (2)` and up when one of that name is there. */
+/** Something is at that place in the folder, a link that leads nowhere too (lstat, never followed). */
+const taken = (path: string) => {
+  try {
+    lstatSync(path);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * A name for a copy in the folder: the file's own (never a path), with control characters and NUL as "_", cut to a
+ * length every disk takes, and ` (2)` and up when something of that name is there.
+ */
 function freeName(folder: string, name: string): string {
-  const plain = basename(name.replace(/\\/g, "/")).replace(/^\.+/, "") || "file";
-  const ext = extname(plain);
-  const stem = plain.slice(0, plain.length - ext.length);
+  const clean = basename(name.replace(/\\/g, "/")).replace(/[\u0000-\u001f\u007f]/g, "_").replace(/^\.+/, "") || "file";
+  const ext = extname(clean).slice(0, 16);
+  let stem = clean.slice(0, clean.length - extname(clean).length);
+  while (Buffer.byteLength(stem) > 200) stem = stem.slice(0, -1);
   for (let n = 1; ; n++) {
-    const candidate = n === 1 ? plain : `${stem} (${n})${ext}`;
-    if (!existsSync(join(folder, candidate))) return candidate;
+    const candidate = n === 1 ? `${stem}${ext}` : `${stem} (${n})${ext}`;
+    if (!taken(join(folder, candidate))) return candidate;
   }
 }
 
-const threadJson = (ref: ThreadRef) => ({ id: ref.row.thread_id, name: nameOf(ref), computer: ref.computer.name });
+/** Stream a file's download into a new file (never over one): no copy of it is held whole in memory. */
+async function saveTo(ref: ThreadRef, file: FileShape, sent: boolean, target: string, ctx: Ctx<ThreadRef>): Promise<void> {
+  const version = sent || file.missing ? "?version=sent" : "";
+  const response = await ctx.download(`${baseOf(ref.computer)}/attachments/${encodeURIComponent(file.id)}/download${version}`);
+  if (response.status !== 200 || !response.body) {
+    const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+    const code = typeof body?.code === "string" ? body.code : null;
+    if (!ref.computer.self && code === "device_route_not_found") refuse("update_needed", `Plannotator on ${ref.computer.name} is too old to hand over a file to another computer. Update Plannotator on ${ref.computer.name}, then run it again.`);
+    refuse(code ?? "inbox_unavailable", `it could not be read${code ? ` (${code})` : ""}`);
+  }
+  await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), createWriteStream(target, { flags: "wx" }));
+}
+
+/** Why a copy was not made, in words with no place on disk. */
+const whyNot = (error: unknown) => {
+  if (error instanceof Refused) return error.refusal.message;
+  const code = (error as { code?: string }).code;
+  return code === "EEXIST" ? "something of that name appeared there" : code === "ENAMETOOLONG" ? "its name is too long for the disk" : code === "EACCES" || code === "EPERM" ? "the folder cannot be written" : code === "ENOSPC" ? "the disk is full" : "it could not be written";
+};
+
+const threadJson = (ref: ThreadRef) => ({ id: ref.row.thread_id, name: ref.row.thread_name || ref.row.subject || ref.row.thread_id, computer: ref.computer.name });
 
 export const FILE_COMMANDS: readonly Command<ThreadRef>[] = [
   {
@@ -101,7 +137,7 @@ export const FILE_COMMANDS: readonly Command<ThreadRef>[] = [
     verb: "list",
     args: "<thread>",
     refs: 1,
-    help: "A thread's files, as its Files panel shows them: what was attached and the pictures its messages show.",
+    help: "A thread's files, as its Files panel shows them: what was attached and the pictures its messages show. Where a file is on disk is not shown: files save puts a copy in a folder you choose.",
     example: "list msg_01JZ…",
     run: async (a, ctx) => {
       const ref = a.refs[0]!;
@@ -147,14 +183,26 @@ export const FILE_COMMANDS: readonly Command<ThreadRef>[] = [
       const folder = resolve(String(a.flags.get("--to")));
       mkdirSync(folder, { recursive: true });
       const saved: { file: FileShape; saved_as: string }[] = [];
+      const missed: { file: FileShape; why: string }[] = [];
+      // One that fails does not stop the rest: each is said at the end, saved or not and why.
       for (const file of chosen) {
-        const bytes = await bytesOf(ref, file, a.flags.has("--sent"), ctx);
         const target = join(folder, freeName(folder, file.name));
-        writeFileSync(target, bytes, { flag: "wx" });
-        saved.push({ file, saved_as: target });
+        try {
+          await saveTo(ref, file, a.flags.has("--sent"), target, ctx);
+          saved.push({ file, saved_as: target });
+        } catch (error) {
+          if (error instanceof Refused && error.refusal.code === "update_needed") throw error;
+          missed.push({ file, why: whyNot(error) });
+        }
       }
-      const lines = [`Saved ${saved.length} ${saved.length === 1 ? "file" : "files"} from ${nameOf(ref)}:`, ...saved.map((s) => `  ${s.saved_as}  (${size(s.file.size)})`)];
-      return { text: `${lines.join("\n")}\n`, json: { thread: threadJson(ref), saved: saved.map((s) => ({ ...s.file, saved_as: s.saved_as })) } };
+      const lines = [
+        ...(saved.length ? [`Saved ${saved.length} ${saved.length === 1 ? "file" : "files"} from ${nameOf(ref)}:`, ...saved.map((s) => `  ${plainName(s.saved_as)}  (${size(s.file.size)})`)] : [`Saved nothing from ${nameOf(ref)}.`]),
+        ...(missed.length ? [`Not saved:`, ...missed.map((m) => `  ${plainName(m.file.name)} (${m.file.id}): ${m.why}`)] : []),
+      ];
+      const json = { thread: threadJson(ref), saved: saved.map((s) => ({ ...s.file, saved_as: s.saved_as })), not_saved: missed.map((m) => ({ ...m.file, why: m.why })) };
+      // Nothing saved of what was asked: a refusal, with what each said.
+      if (saved.length === 0) refuse("not_saved", `Nothing was saved. ${missed.map((m) => `${plainName(m.file.name)}: ${m.why}`).join("; ")}.`, "file");
+      return { text: `${lines.join("\n")}\n`, json };
     },
   },
 ];

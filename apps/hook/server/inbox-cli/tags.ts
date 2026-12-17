@@ -5,7 +5,7 @@
  */
 
 import type { InboxListRow } from "@plannotator/core/inbox-types";
-import { type Command, refuse } from "./commands";
+import { type Command, plainName, refuse } from "./commands";
 
 export const TAG_COMMANDS: readonly Command<never>[] = [
   {
@@ -27,7 +27,7 @@ export const TAG_COMMANDS: readonly Command<never>[] = [
         for (const row of section.threads ?? []) for (const id of new Set((row.tags ?? []).map((t) => nameOf.get(t) ?? t))) counts.set(id, (counts.get(id) ?? 0) + 1);
       }
       const tags = [...counts].map(([name, threads]) => ({ name, threads }));
-      const text = tags.length ? `${tags.length} ${tags.length === 1 ? "tag" : "tags"}:\n${tags.map((t) => `#${t.name}  ${t.threads} ${t.threads === 1 ? "thread" : "threads"}`).join("\n")}\n` : "No tags yet. 'threads tag <thread> <name>' makes one.\n";
+      const text = tags.length ? `${tags.length} ${tags.length === 1 ? "tag" : "tags"}:\n${tags.map((t) => `#${plainName(t.name)}  ${t.threads} ${t.threads === 1 ? "thread" : "threads"}`).join("\n")}\n` : "No tags yet. 'threads tag <thread> <name>' makes one.\n";
       return { text, json: { tags } };
     },
   },

@@ -11,7 +11,7 @@
 import { inboxPlanStates, parseInboxPlanBlock } from "@plannotator/core/inbox-actions";
 import { isInboxNote, type InboxQuestion } from "@plannotator/core/inbox-types";
 import { inboxQuestionWaitsOnPerson } from "@plannotator/core/inbox-questions";
-import { type Command, type Ctx, type Kind, type Parsed, refuse } from "./commands";
+import { type Command, type Ctx, type Kind, localTime, type Parsed, refuse } from "./commands";
 import { threadShape, THREADS_KIND, type ThreadRef } from "./threads";
 
 /** A thing named on the command line: a thread (`ask`, `--thread`), or a question or plan by its id, with its thread when known. */
@@ -239,7 +239,7 @@ const ASK_FLAGS = ["--context", "--shows", "--recommend", "--why", "--body", "--
 const ASK_ARGS = '"<prompt>" ["<choice>"...] [--recommend <choice>] [--why <text>] [--context <text>] [--shows <picture>] [--multi] | --body <markdown | ->';
 const askCheck = (a: Parsed<Target>) => (a.flags.has("--body") || a.words.length > 0 ? null : "takes the question's prompt (and its choices), or --body with the whole message.");
 
-/** A write by send_message: its words, its JSON, and a line when the thread's computer is away. */
+/** A write by send_message: its words, its JSON, and a line when the thread's computer is asleep. */
 async function send(ctx: Ctx<Target>, thread: ThreadRef, args: Record<string, unknown>, key: string | true | undefined) {
   const result = await ctx.tool("send_message", { ...args, ...(typeof key === "string" ? { idempotency_key: key } : {}) });
   // The tool's advice on what was sent (a question about a screen with no picture, …): for the next message.
@@ -333,7 +333,7 @@ export const QUESTION_COMMANDS: readonly Command<Target>[] = [
       const s = questionShape(f);
       const lines = [
         `${s.id}  ${s.kind === "action" ? "action item" : "question"}, ${s.state}${s.replaced_by ? ` by ${s.replaced_by}` : ""}`,
-        `  In ${labelOf(f.thread)} (${s.thread.id}), asked by ${s.asked_by.name ?? s.asked_by.host ?? "an agent"}${s.asked_by.session ? ` (${s.asked_by.session})` : ""}${s.asked_at ? ` at ${s.asked_at}` : ""}`,
+        `  In ${labelOf(f.thread)} (${s.thread.id}), asked by ${s.asked_by.name ?? s.asked_by.host ?? "an agent"}${s.asked_by.session ? ` (${s.asked_by.session})` : ""}${s.asked_at ? ` at ${localTime(s.asked_at)}` : ""}`,
         `  ${s.prompt}`,
         ...(s.context ? [`  ${one(s.context, 400)}`] : []),
         ...s.choices.map((c) => `  - ${c.label}${c.label === s.recommendation ? " (recommended)" : ""}${c.description ? `: ${one(c.description, 100)}` : ""}${c.picture ? `  [picture ${c.picture}]` : ""}`),
@@ -532,7 +532,7 @@ export const PLAN_COMMANDS: readonly Command<Target>[] = [
       const p = plan.shape;
       const lines = [
         `${p.id}  plan v${p.version}, ${verdictWords(p)}`,
-        `  In ${labelOf(thread)} (${p.thread.id}), by ${p.asked_by.name ?? p.asked_by.host ?? "an agent"}${p.asked_at ? ` at ${p.asked_at}` : ""}`,
+        `  In ${labelOf(thread)} (${p.thread.id}), by ${p.asked_by.name ?? p.asked_by.host ?? "an agent"}${p.asked_at ? ` at ${localTime(p.asked_at)}` : ""}`,
         ...(p.summary ? [`  ${p.summary}`] : []),
         ...(p.goal ? [`  Goal: ${p.goal}`] : []),
         ...p.steps.map((s, i) => `  ${i + 1}. ${one(s, 140)}`),

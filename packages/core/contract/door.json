@@ -1967,7 +1967,7 @@
       "path": "devices",
       "params": [],
       "call": "getDevices",
-      "window": "/api/inbox/devices",
+      "window": "/api/inbox/devices/phones",
       "grant": "machine",
       "auth": "token",
       "kind": "read",
