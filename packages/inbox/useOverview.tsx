@@ -40,7 +40,7 @@ function whenIdle(run: () => void) {
 
 export function OverviewProvider({ children }: { children: ReactNode }) {
   const { view, machines, read, asked, reading } = useAccounts();
-  const { codex, opencode, antigravity, linked } = useUsageReads();
+  const { codex, codexAdded, opencode, antigravity, linked } = useUsageReads();
   const agents = useInboxAgents();
   const [claude, setClaude] = useState<Timed<AccountsView> | null>(null);
   const [machinesAt, setMachinesAt] = useState(() => Date.now());
@@ -101,10 +101,10 @@ export function OverviewProvider({ children }: { children: ReactNode }) {
 
   const claudeOn = view ? view.state !== 'off' : null;
   const value = useMemo<Overview>(() => {
-    const groups = overviewGroups({ claude, machines, machinesAt, codex, opencode, antigravity, linked, pi: piRuns(agents, selfMachineId()), running: runningAgents(agents, selfMachineId()), now });
+    const groups = overviewGroups({ claude, machines, machinesAt, codex, codexAdded, opencode, antigravity, linked, pi: piRuns(agents, selfMachineId()), running: runningAgents(agents, selfMachineId()), now });
     const readAts = groups.flatMap((group) => group.rows.map((row) => row.readAt)).filter((at): at is number => at !== null);
     return { groups, busy: reading || others > 0, newest: readAts.length > 0 ? Math.max(...readAts) : null, now, refresh, switched, claudeOn, readIfNone };
-  }, [claude, machines, machinesAt, codex, opencode, antigravity, linked, agents, now, reading, others, refresh, switched, claudeOn, readIfNone]);
+  }, [claude, machines, machinesAt, codex, codexAdded, opencode, antigravity, linked, agents, now, reading, others, refresh, switched, claudeOn, readIfNone]);
 
   return <OverviewContext.Provider value={value}>{children}</OverviewContext.Provider>;
 }

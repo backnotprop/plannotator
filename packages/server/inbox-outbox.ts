@@ -548,6 +548,8 @@ export const DOOR_WRITES: Readonly<Record<string, DoorWriteKind>> = {
   "POST accounts-claude-add": "now",
   "POST accounts-claude-code": "now",
   "POST accounts-claude-remove": "now",
+  "POST accounts-codex-add": "now",
+  "POST accounts-codex-remove": "now",
   // The person's press on a banked limit reset there: never held to run when they are not looking.
   "POST accounts-codex-reset": "now",
   // On this table so rule 8 knows it. The forward refuses it before this is read: an Update is never held to run days later.

@@ -2452,6 +2452,8 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-ov-hint { color: var(--muted-foreground); }
 .ib-ov-wait { grid-column: 2 / -1; display: flex; flex-direction: column; gap: 8px; }
 .ib-ov-wait-l { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; color: var(--muted-foreground); }
+/* Codex's sign-in code, typed on its page (AccountAdd.tsx). */
+.ib-ov-wait code { color: var(--foreground); font-weight: 500; font-size: 0.95em; user-select: all; }
 .ib-ov-code { display: flex; gap: 8px; }
 .ib-ov-end { color: var(--warning); font-weight: 500; }
 .ib-ov-rmfail { color: var(--destructive); font-size: var(--ib-fs-12, 12px); }

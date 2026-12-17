@@ -92,8 +92,8 @@ const figure = (page: Page) => page.locator('[data-accounts-figure]');
 
 /** A Codex signed in to ChatGPT, as the Inbox answers for one. */
 const withCodex = (page: Page) =>
-  page.route('**/api/inbox/codex/account', (route) =>
-    route.fulfill({ json: { account: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Pro', limits: [{ used_percent: 21, window_mins: 300, resets_at: '2099-11-05T12:00:00Z' }, { used_percent: 40, window_mins: 10080, resets_at: '2099-11-05T12:00:00Z' }] } } }),
+  page.route('**/api/inbox/accounts/codex', (route) =>
+    route.fulfill({ json: { state: 'accounts', accounts: [{ number: 1, name: 'Main', account: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Pro', limits: [{ used_percent: 21, window_mins: 300, resets_at: '2099-11-05T12:00:00Z' }, { used_percent: 40, window_mins: 10080, resets_at: '2099-11-05T12:00:00Z' }] } }] } }),
   );
 
 async function go(page: Page, hash: string) {
@@ -137,7 +137,7 @@ test('at its defaults nothing runs Claude Code, and no screen says a word of it;
   await expect(claudeGroup(page)).toHaveCount(0);
   await shot(page, 'phone-usage-page');
 
-  await page.unroute('**/api/inbox/codex/account');
+  await page.unroute('**/api/inbox/accounts/codex');
   await page.setViewportSize({ width: 1440, height: 900 });
   await go(page, '#accounts');
   await expect(page.locator('.ib-ov-empty')).toHaveText('No Codex, Antigravity or OpenCode account found on this computer.');

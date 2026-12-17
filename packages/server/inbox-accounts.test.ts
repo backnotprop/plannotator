@@ -8,14 +8,16 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import type { InboxAccountsRead, InboxMachineAccountsRead } from "@plannotator/core/inbox-types";
+import type { InboxAccountsRead, InboxCodexAccountsRead, InboxMachineAccountsRead } from "@plannotator/core/inbox-types";
 import type { TailscaleRunner } from "@plannotator/shared/tailscale";
 import { startInboxServer, type InboxServer } from "./inbox";
 import { accountsTestOptions, INBOX_ACCOUNTS_TIMEOUT_MS, INBOX_MACHINE_ACCOUNTS_MAX_BYTES, INBOX_MACHINE_ACCOUNTS_WAIT_MS } from "./inbox-accounts";
 import { createClaudeUsage, readClaudeAccountFolders } from "./inbox-claude-usage";
+import { parsePeerCodexAccounts } from "./inbox-codex-account";
 import { createAgentEnvironmentFor } from "./inbox-agents";
 import { PEER_LINK_TIMINGS } from "./inbox-peer-link";
 import { fakeClaudeCalls, fakeClaudeStdout, writeAccountFolders, writeFakeClaude, type FakeClaudeAnswer } from "../../tests/helpers/fake-claude-usage";
+import { installFakeCodexAccounts } from "../../tests/helpers/fake-codex-accounts";
 import { agyUsage, fakeAgyCalls, writeFakeAgy } from "../../tests/helpers/fake-agy-usage";
 import { openCodeBudget, writeFakeOpenCode } from "../../tests/helpers/fake-opencode-usage";
 import { installFakeCodexLaunch } from "../../tests/helpers/fake-codex-launch";
@@ -75,9 +77,11 @@ interface WorldOptions {
   leftover?: boolean;
   /** A stand-in for another Inbox's door, linked here. */
   linkedTo?: string;
+  /** The folder of this machine's fake `codex` (tests/helpers/fake-codex-accounts.ts). Default: none. */
+  codexBin?: string;
 }
 
-async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, tailnet, phones = false, requestMs, accountsMs, leftover, linkedTo }: WorldOptions = {}) {
+async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, tailnet, phones = false, requestMs, accountsMs, leftover, linkedTo, codexBin }: WorldOptions = {}) {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-accounts-")));
   roots.push(root);
   const dataDir = join(root, "data");
@@ -117,7 +121,7 @@ async function world({ claude = ANSWERS, timeoutMs, hardLimitMs, cacheMs = 0, ta
     version: "dev",
     // The fake's folder and nothing else.
     agentEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: bin } }),
-    accounts: { timeoutMs, hardLimitMs, cacheMs },
+    accounts: { timeoutMs, hardLimitMs, cacheMs, ...(codexBin ? { codexEnvironment: createAgentEnvironmentFor({ platform: process.platform, homeDir: home, env: { HOME: home, PATH: `${codexBin}:/usr/bin:/bin` } }) } : {}) },
     machineLinkTimings: { ...(requestMs ? { requestMs } : {}), ...(accountsMs ? { accountsMs } : {}) },
     // Linked or not, nothing here may run the real `tailscale`.
     tailscale: run,
@@ -726,10 +730,50 @@ describe.skipIf(process.platform === "win32")("Add and Remove on a linked machin
     expect(readdirSync(join(far.dataDir, "accounts", "claude")).sort()).toEqual(["spare", "work"]);
     expect(readdirSync(join(near.dataDir, "accounts", "claude")).sort()).toEqual(["spare", "work"]);
     expect((await send("", "POST", { name: "" })).status).toBe(422);
-    // Only through `claudeAccountOf`: the window's generic forward never reaches these door routes.
+    // Only through `accountStepOf`: the window's generic forward never reaches these door routes.
     expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-claude-add`, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: "Work" }) })).status).toBe(404);
     expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-claude?id=${added.id}`)).status).toBe(404);
     expect(farCalls().filter((call) => call.startsWith("auth "))).toHaveLength(2);
+  });
+
+  test("Codex's the same way, with the code to type; off, its routes are not there; an answer this build can't read needs an update", async () => {
+    process.env.PLANNOTATOR_EXPERIMENTAL = "accounts";
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "plannotator-inbox-codex-")));
+    roots.push(root);
+    const codex = installFakeCodexAccounts(root);
+    const far = await world({ claude: null, codexBin: codex.bin });
+    const near = await world({ claude: null });
+    const machine = await link(near, far);
+    const base = `${near.base}/api/inbox/accounts/${machine}/codex`;
+    const send = (path: string, method: string, body: unknown) => fetch(base + path, { method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+    const read = async () => ((await (await fetch(base)).json()) as InboxCodexAccountsRead).accounts.map((row) => [row.number, row.name, row.id ?? null]);
+
+    const added = (await (await send("", "POST", { name: "Mini work" })).json()) as { id: string };
+    expect(added).toEqual({ id: expect.stringMatching(/^mini-work-[0-9a-f]{8}$/), state: "signing_in", url: "https://auth.openai.test/codex/device", code: false, userCode: "ABCD-12345" } as never);
+    codex.approve({ email: "far@fake.test", userId: "user-far", used: [3, 4] });
+    await waitFor("the far sign-in to finish", async () => ((await (await fetch(`${base}/${added.id}`)).json()) as { state: string }).state === "done");
+    expect(await read()).toEqual([[1, "Main", null], [2, "Mini work", added.id]]);
+    expect(await (await fetch(base)).text()).not.toContain("fake.test");
+    process.env.PLANNOTATOR_EXPERIMENTAL = "-accounts";
+    // Off on both: Main alone, as before there were several, and the added account's routes are not there.
+    expect(await read()).toEqual([[1, "Main", null]]);
+    expect((await fetch(`${far.base}/api/inbox/device/accounts-codex-sign-in?id=${added.id}`, { headers: { Authorization: `Bearer ${machineToken(near)}` } })).status).toBe(404);
+    const before = codex.calls().length;
+    expect((await send(`/${added.id}`, "DELETE", {})).status).toBe(404);
+    expect(codex.calls()).toHaveLength(before);
+    process.env.PLANNOTATOR_EXPERIMENTAL = "accounts";
+    expect((await send("/x/code", "POST", { code: "x" })).status).toBe(404);
+    expect(await (await send(`/${added.id}`, "DELETE", {})).json()).toEqual({ state: "removed" });
+    expect(await read()).toEqual([[1, "Main", null]]);
+    expect(existsSync(join(near.dataDir, "accounts", "codex"))).toBe(false);
+    expect((await fetch(`${near.base}/api/inbox/m/${machine}/accounts-codex`)).status).toBe(404);
+    expect((await fetch(base, { headers: { Origin: "https://elsewhere.example" } })).status).toBe(403);
+
+    expect(parsePeerCodexAccounts({ state: "accounts", accounts: [{ number: 1, name: "Main", token: "kept out", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", email: "kept out", limits: [{ used_percent: 5, window_mins: 300, resets_at: null, x: "kept out" }] } }] })).toEqual({
+      state: "accounts",
+      accounts: [{ number: 1, name: "Main", account: { state: "signed_in", kind: "chatgpt", plan: "ChatGPT Pro", limits: [{ used_percent: 5, window_mins: 300, resets_at: null }] } }],
+    });
+    expect(parsePeerCodexAccounts({ state: "accounts", accounts: [{ number: 1, name: "Main", account: { state: "a newer state" } }] })).toEqual({ state: "needs_update" });
   });
 
   test("a far machine without the routes (older, or its switch off) needs an update; one not linked is 404", async () => {

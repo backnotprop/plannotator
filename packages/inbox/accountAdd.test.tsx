@@ -1,6 +1,6 @@
 /**
  * Add account and Remove on the Accounts page (experimental.accounts; components/AccountAdd.tsx, AccountsPage.tsx),
- * against a stand-in Inbox: no real Claude Code, no real Inbox.
+ * against a stand-in Inbox: no real Claude Code or Codex, no real Inbox.
  */
 import { afterEach, expect, test } from 'bun:test';
 import { act, useEffect, useState } from 'react';
@@ -12,6 +12,7 @@ const { AccountsRow } = (hasDom ? await import('./components/AccountsPage') : {}
 const { AccountsSwitchRow } = (hasDom ? await import('./components/AccountsSwitchRow') : {}) as typeof import('./components/AccountsSwitchRow');
 const { AccountsProvider } = (hasDom ? await import('./useAccounts') : {}) as typeof import('./useAccounts');
 const { OverviewProvider, useOverview } = (hasDom ? await import('./useOverview') : {}) as typeof import('./useOverview');
+const { forgetUsageReads } = (hasDom ? await import('./usageReads') : {}) as typeof import('./usageReads');
 const { useSettingsSaves } = (hasDom ? await import('./data/actions/settings') : {}) as typeof import('./data/actions/settings');
 const { SidebarProvider } = (hasDom ? await import('./shell/sidebar') : {}) as typeof import('./shell/sidebar');
 
@@ -24,20 +25,35 @@ afterEach(() => {
   root = null;
   host = null;
   globalThis.fetch = realFetch;
+  if (hasDom) forgetUsageReads();
 });
 
 const usage = (pct: number) => ({ fiveHour: { pct, resetsAt: null, countdown: null, clock: null }, sevenDay: { pct, resetsAt: null, countdown: null, clock: null }, scoped: [] });
 const account = (number: number, alias: string, id?: string) => ({ number, alias, email: null, organizationName: null, isOrganization: false, active: number === 1, usageStatus: null, usageError: null, usageRetryAt: null, usage: usage(10 * number), usageAgeSeconds: 0, plan: 'max', ...(id ? { id } : {}) });
 
+const codexRow = (number: number, name: string, id?: string) => ({ number, name, ...(id ? { id } : {}), account: { state: 'signed_in', kind: 'chatgpt', plan: 'ChatGPT Plus', limits: [{ used_percent: 12, window_mins: 300, resets_at: null }] } });
+
 /** A stand-in Inbox: the accounts read, and Add and Remove's routes as packages/server/inbox-claude-accounts.ts answers them. */
-function inbox(options: { signIn?: Record<string, unknown>; remove?: string; held?: Promise<void>; code?: boolean } = {}) {
+function inbox(options: { signIn?: Record<string, unknown>; remove?: string; held?: Promise<void>; code?: boolean; codex?: ReturnType<typeof codexRow>[] } = {}) {
   const asked: string[] = [];
-  const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], finish: false, status: null as Record<string, unknown> | null, codeOk: true };
+  const world = { accounts: [account(1, 'Main'), account(2, 'work', 'acc-work')], codex: options.codex ?? ([] as ReturnType<typeof codexRow>[]), finish: false, status: null as Record<string, unknown> | null, codeOk: true };
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const path = String(input);
     const method = init?.method ?? 'GET';
     if (path.startsWith('/api/inbox/accounts')) asked.push(`${method} ${path}${init?.body && method !== 'DELETE' ? ` ${String(init.body)}` : ''}`);
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
+    if (path === '/api/inbox/accounts/codex' && method === 'GET') return json({ state: 'accounts', accounts: world.codex });
+    if (path === '/api/inbox/accounts/codex' && method === 'POST') return json({ id: 'cdx-new', state: 'signing_in', url: 'https://auth.openai.com/codex/device', code: false, userCode: 'ABCD-12345' });
+    if (path === '/api/inbox/accounts/codex/cdx-new') {
+      if (!world.finish) return json({ state: 'signing_in', url: 'https://auth.openai.com/codex/device', code: false, userCode: 'ABCD-12345' });
+      if (options.signIn) return json(options.signIn);
+      world.codex = [...world.codex, codexRow(2, 'spare', 'cdx-new')];
+      return json({ state: 'done' });
+    }
+    if (path === '/api/inbox/accounts/codex/cdx-old' && method === 'DELETE') {
+      world.codex = world.codex.filter((row) => row.id !== 'cdx-old');
+      return json({ state: 'removed' });
+    }
     if (path.startsWith('/api/inbox/accounts/claude/acc-new')) {
       if (method === 'DELETE') return json({ state: 'removed' });
       if (path.endsWith('/code')) return json({ ok: world.codeOk });
@@ -50,7 +66,7 @@ function inbox(options: { signIn?: Record<string, unknown>; remove?: string; hel
     if (path === '/api/inbox/accounts/claude' && method === 'POST') return json({ id: 'acc-new', state: 'signing_in', url: 'https://claude.ai/oauth/authorize', ...(options.code === undefined ? {} : { code: options.code }) });
     if (path === '/api/inbox/accounts/claude/acc-work' && method === 'DELETE') {
       if (options.remove === 'failed') return json({ state: 'failed' });
-      world.accounts = world.accounts.filter((a) => a.id !== 'acc-work');
+      world.accounts = world.accounts.filter((a) => a.id !== 'acc-work').map((a, i) => ({ ...a, number: i + 1 }));
       return json({ state: 'removed' });
     }
     if (path.startsWith('/api/inbox/accounts')) {
@@ -58,7 +74,6 @@ function inbox(options: { signIn?: Record<string, unknown>; remove?: string; hel
       return json({ state: 'accounts', accounts: world.accounts });
     }
     if (path.startsWith('/api/inbox/machines')) return json({ machines: [] });
-    if (path.startsWith('/api/inbox/codex/account')) return json({ account: { state: 'missing' } });
     if (path.startsWith('/api/inbox/opencode/usage')) return json({ usage: { state: 'missing' } });
     return json({});
   }) as typeof fetch;
@@ -174,6 +189,20 @@ test.skipIf(!hasDom)('Remove: only an added account has it; it removes that fold
   expect(rowKeys(again)).toContain('claude-code:self:2');
 }, 20_000);
 
+test.skipIf(!hasDom)('removing an account in the middle leaves the one that moves up into its number with a working Remove, closed', async () => {
+  const { world } = inbox();
+  world.accounts.push(account(3, 'side', 'acc-side'));
+  const el = await page(true);
+  await click(el.querySelector('[data-ov-row="claude-code:self:2"] [aria-expanded="false"]'));
+  await click(el.querySelector('[aria-label="Remove work"]'));
+  await until(() => el.querySelector('[aria-label="Remove work"]') === null && rowKeys(el).length === 2, 'the row to go');
+  const moved = el.querySelector('[data-ov-row="claude-code:self:2"]')!;
+  expect(moved.querySelector('[aria-expanded="true"]')).toBeNull();
+  await click(moved.querySelector('[aria-expanded="false"]'));
+  const remove = el.querySelector<HTMLButtonElement>('[aria-label="Remove side"]')!;
+  expect([remove.disabled, remove.textContent]).toEqual([false, 'Remove']);
+}, 20_000);
+
 test.skipIf(!hasDom)('a name typed before the first read lands is still there once Claude Code\'s rows arrive', async () => {
   let land = () => {};
   inbox({ held: new Promise<void>((go) => (land = go)) });
@@ -261,12 +290,66 @@ test.skipIf(!hasDom)('a refused code says so and keeps the box; a taken one show
   await click(button(row()!, 'Cancel'));
 }, 20_000);
 
+const codexRows = (el: HTMLElement) => [...el.querySelectorAll('[data-ov-tool="codex"] [data-ov-row]')].map((row) => row.getAttribute('data-ov-row'));
+
+test.skipIf(!hasDom)('a Codex account: picked in the same row, which moves to the Codex group; the page shows the code to type there, then the account with Remove', async () => {
+  const { asked, world } = inbox({ codex: [codexRow(1, 'Main')] });
+  const el = await page(true);
+  await until(() => codexRows(el).length === 1, 'Codex');
+  click(el.querySelector('[data-ov-add-open]'));
+  type(el.querySelector('input[aria-label="Account name"]')!, 'spare');
+  const agent = el.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!;
+  act(() => {
+    agent.value = 'codex';
+    agent.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  expect(el.querySelector('[data-ov-add="name"]')).not.toBeNull();
+  expect(el.querySelector<HTMLInputElement>('input[aria-label="Account name"]')!.value).toBe('spare');
+  click(button(el, 'Sign in with ChatGPT'));
+  await until(() => el.querySelector('[data-ov-user-code] code')?.textContent === 'ABCD-12345', 'the code to type');
+  expect(el.querySelector('input[aria-label="Code from the sign-in page"]')).toBeNull();
+  world.finish = true;
+  await until(() => codexRows(el).length === 2, 'the added account');
+  expect(codexRows(el)).toEqual(['codex:self:main', 'codex:self:2']);
+  expect(el.querySelector('[data-ov-add]')).toBeNull();
+  expect([...el.querySelectorAll('[data-ov-tool="codex"] .ib-ov-rm')].map((b) => b.getAttribute('aria-label'))).toEqual(['Remove spare']);
+  expect(asked.filter((line) => line.includes('/claude'))).toEqual([]);
+});
+
+test.skipIf(!hasDom)("Codex's Remove goes to Codex's route, the same account again names its Codex row, and without Codex here there is nothing to pick", async () => {
+  const { asked, world } = inbox({ codex: [codexRow(1, 'Main'), codexRow(2, 'old', 'cdx-old')], signIn: { state: 'duplicate', sameAs: 1 } });
+  const el = await page(true);
+  await until(() => codexRows(el).length === 2, 'Codex');
+  click(el.querySelector('[aria-label="Remove old"]'));
+  await until(() => codexRows(el).length === 1, 'the account to go');
+  expect(asked.filter((line) => line.startsWith('DELETE'))).toEqual(['DELETE /api/inbox/accounts/codex/cdx-old']);
+  click(el.querySelector('[data-ov-add-open]'));
+  const agent = el.querySelector<HTMLSelectElement>('select[aria-label="Agent"]')!;
+  act(() => {
+    agent.value = 'codex';
+    agent.dispatchEvent(new Event('change', { bubbles: true }));
+  });
+  type(el.querySelector('input[aria-label="Account name"]')!, 'again');
+  click(button(el, 'Sign in with ChatGPT'));
+  world.finish = true;
+  await until(() => el.querySelector('[data-ov-add="duplicate"]') !== null, 'the same account');
+  expect(el.querySelector('[data-ov-add="duplicate"]')!.textContent).toContain('That sign-in was Main');
+  click(button(el, 'Close'));
+  act(() => root!.unmount());
+  host!.remove();
+  forgetUsageReads();
+  inbox();
+  const none = await page(true);
+  click(none.querySelector('[data-ov-add-open]'));
+  expect(none.querySelector('select[aria-label="Agent"]')).toBeNull();
+});
+
 test.skipIf(!hasDom)('turned on or off while a read is out: that read was answered for the switch as it was, so it is asked again', async () => {
   let on = false;
   let held: (() => void)[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } });
-    if (!String(input).startsWith('/api/inbox/accounts') || String(input).endsWith('/antigravity')) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
+    if (!String(input).startsWith('/api/inbox/accounts') || /\/(codex|antigravity)$/.test(String(input))) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
     const answer = on ? { state: 'accounts', accounts: [{ ...account(1, 'Main'), usage: usage(95) }] } : { state: 'off' };
     await new Promise<void>((go) => held.push(go));
     return json(answer);
@@ -320,7 +403,7 @@ test.skipIf(!hasDom)('turned on or off and read before the save reached the Inbo
       on = next;
       return json({ experimental: { accounts: { on, env: null } } });
     }
-    if (!String(input).startsWith('/api/inbox/accounts') || String(input).endsWith('/antigravity')) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
+    if (!String(input).startsWith('/api/inbox/accounts') || /\/(codex|antigravity)$/.test(String(input))) return json({ machines: [], account: { state: 'missing' }, usage: { state: 'missing' } });
     reads += 1;
     return json(on ? { state: 'accounts', accounts: [{ ...account(1, 'Main'), usage: usage(95) }] } : { state: 'off' });
   }) as typeof fetch;
@@ -367,7 +450,7 @@ test.skipIf(!hasDom)('Usage shows the owner’s full wait count even when the si
       asked.push(String(input));
       return Response.json({ outcome:'reset', account: { ...account, waiting_agents: 0, limits:[{ ...account.limits[0], used_percent: 0 }], resets: {available: 1, use_by:null} } });
     }
-    if (String(input).startsWith('/api/inbox/codex/account')) return Response.json({account});
+    if (String(input) === '/api/inbox/accounts/codex') return Response.json({ state: 'accounts', accounts: [{ number: 1, name: 'Main', account }] });
     return before(input,init);
   }) as typeof fetch;
   try {
@@ -398,7 +481,7 @@ test.skipIf(!hasDom)('usage setup copies only a command, can be put aside, and l
     const path = String(input);
     if (init?.method && init.method !== 'GET') writes.push(path);
     if (path.startsWith('/api/inbox/machines')) return Response.json({ machines: [] });
-    if (path.startsWith('/api/inbox/codex/account')) return Response.json({ account: { state: 'signed_out' } });
+    if (path === '/api/inbox/accounts/codex') return Response.json({ state: 'accounts', accounts: [{ number: 1, name: 'Main', account: { state: 'signed_out' } }] });
     if (path.includes('/antigravity') || path.includes('/opencode')) return Response.json({ usage: { state: 'missing' } });
     if (path.startsWith('/api/inbox/accounts')) return Response.json(on ? { state: 'accounts', accounts: [account(1, 'Main')] } : { state: 'off' });
     return Response.json({});

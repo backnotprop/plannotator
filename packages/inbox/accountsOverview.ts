@@ -1,5 +1,5 @@
 // Figures are used, not left (approval "accounts-page", 2026-11-01). A limit whose reset has passed shows no figure.
-import type { InboxAccount, InboxAgentsGroup, InboxAntigravityLimit, InboxAntigravityUsage, InboxCodexAccount, InboxOpenCodeUsage, InboxRunsOn, InboxUsageWindow } from '@plannotator/core/inbox-types';
+import type { InboxAccount, InboxAgentsGroup, InboxAntigravityLimit, InboxAntigravityUsage, InboxCodexAccount, InboxCodexAccountRow, InboxOpenCodeUsage, InboxRunsOn, InboxUsageWindow } from '@plannotator/core/inbox-types';
 import { clockTime, monthDay, weekdayName } from '@plannotator/core/inbox-format';
 import { openCodeBudgetName, openCodeBudgetPercent, openCodeBudgetSpend } from '@plannotator/core/inbox-opencode-budget';
 import { piPlansOf } from '@plannotator/core/inbox-pi-plan';
@@ -158,12 +158,26 @@ function claudeGroup(self: Timed<AccountsView> | null, machines: MachineAccounts
 
 const CODEX_COLUMNS = ['5 hours', 'Week'];
 
-function codexRow({ read, at }: Timed<InboxCodexAccount>, now: number, machine: LinkedUsage | null, running: RunningAgents): OverviewRow | null {
-  // A linked machine with no Codex login has nothing to show here; this computer's says how to sign in.
-  if (read.state === 'missing' || (machine && read.state === 'signed_out')) return null;
+/** One Codex account: Main (no `id`), or one added in a folder of the Inbox's own (experimental.accounts), which Remove takes. */
+function codexRow({ number, name, id, account: read }: InboxCodexAccountRow, at: number, now: number, machine: LinkedUsage | null, running: RunningAgents): OverviewRow | null {
+  // A linked machine's Main with no Codex login has nothing to show here; this computer's says how to sign in.
+  if (read.state === 'missing' || (machine && !id && read.state === 'signed_out')) return null;
   const on = machine?.id ?? 'self';
-  const base: OverviewRow = { key: `codex:${on}:main`, name: 'Main', plan: null, note: machine ? `on ${machine.name}` : null, cells: [], extra: null, problem: null, readAt: at, stale: stale(at, now), agents: running.get(on)?.codex ?? 0 };
-  if (read.state === 'signed_out') return { ...base, readAt: null, stale: false, problem: { text: 'Not signed in', command: 'codex login' } };
+  const base: OverviewRow = {
+    key: `codex:${on}:${id ? number : 'main'}`,
+    name,
+    plan: null,
+    note: machine ? `on ${machine.name}` : null,
+    cells: [],
+    extra: null,
+    problem: null,
+    readAt: at,
+    stale: stale(at, now),
+    agents: id ? 0 : (running.get(on)?.codex ?? 0),
+    removable: id ? { id, machine: machine?.id ?? null } : null,
+  };
+  // An added account's folder is this Inbox's own: `codex login` in Terminal would sign in to Main.
+  if (read.state === 'signed_out') return { ...base, readAt: null, stale: false, problem: id ? { text: 'Signed out. Remove it, then add it again.' } : { text: 'Not signed in', command: 'codex login' } };
   if (read.state === 'unknown') return { ...base, readAt: null, stale: false, problem: { text: 'Couldn’t read usage just now' } };
   if (read.kind === 'api_key') return { ...base, note: [base.note, 'API key, no plan limits'].filter(Boolean).join(' · ') };
   const plan = read.plan?.replace(/^ChatGPT /, '') ?? null;
@@ -173,11 +187,17 @@ function codexRow({ read, at }: Timed<InboxCodexAccount>, now: number, machine: 
     const limit = limits.find((l, i) => lengthOf(l.window_mins, i) === mins);
     return limit ? meter(limit.used_percent, limit.resets_at, now) : { none: plan ? `Not reported on ${plan}` : 'Not reported' };
   };
-  return { ...base, plan, cells: [cell(300), cell(10080)], codex: { account: read, machine: machine && { id: machine.id, name: machine.name } } };
+  // Its banked resets are Main's only for now: the reset there is for the Codex home a launch uses.
+  return { ...base, plan, cells: [cell(300), cell(10080)], ...(id ? {} : { codex: { account: read, machine: machine && { id: machine.id, name: machine.name } } }) };
 }
 
-function codexGroup({ codex, linked, now }: OverviewInput, running: RunningAgents): OverviewGroup | null {
-  const rows = [...(codex ? [codexRow(codex, now, null, running)] : []), ...(linked ?? []).map((machine) => (machine.codex ? codexRow(machine.codex, now, machine, running) : null))].filter((row): row is OverviewRow => row !== null);
+/** Main, then each added account, here and then on each linked machine. */
+function codexRows(main: Timed<InboxCodexAccount> | null | undefined, added: Timed<InboxCodexAccountRow[]> | null | undefined, now: number, machine: LinkedUsage | null, running: RunningAgents): (OverviewRow | null)[] {
+  return [...(main ? [codexRow({ number: 1, name: 'Main', account: main.read }, main.at, now, machine, running)] : []), ...(added?.read ?? []).map((row) => codexRow(row, added!.at, now, machine, running))];
+}
+
+function codexGroup({ codex, codexAdded, linked, now }: OverviewInput, running: RunningAgents): OverviewGroup | null {
+  const rows = [...codexRows(codex, codexAdded, now, null, running), ...(linked ?? []).flatMap((machine) => codexRows(machine.codex, machine.codexAdded, now, machine, running))].filter((row): row is OverviewRow => row !== null);
   return rows.length > 0 ? { tool: 'codex', name: 'Codex', columns: CODEX_COLUMNS, rows, line: null } : null;
 }
 
@@ -186,6 +206,8 @@ export interface LinkedUsage {
   id: string;
   name: string;
   codex?: Timed<InboxCodexAccount> | null;
+  /** Codex accounts added there (experimental.accounts). */
+  codexAdded?: Timed<InboxCodexAccountRow[]> | null;
   antigravity: Timed<InboxAntigravityUsage> | null;
   opencode: Timed<InboxOpenCodeUsage> | null;
 }
@@ -276,7 +298,10 @@ export interface OverviewInput {
   claude: Timed<AccountsView> | null;
   machines: MachineAccounts[];
   machinesAt: number;
+  /** Codex's Main on this computer. */
   codex: Timed<InboxCodexAccount> | null;
+  /** Codex accounts added here (experimental.accounts). */
+  codexAdded?: Timed<InboxCodexAccountRow[]> | null;
   opencode: Timed<InboxOpenCodeUsage> | null;
   antigravity?: Timed<InboxAntigravityUsage> | null;
   linked?: LinkedUsage[];
