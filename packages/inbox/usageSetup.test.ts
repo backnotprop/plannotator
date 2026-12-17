@@ -10,7 +10,7 @@ const off = { state: 'off' } as const;
 const out = { read: { state: 'signed_out' }, at: 1 } as const;
 const mini = { id: 'm', name: 'Mini', read: off };
 const main = (over: Partial<InboxAccount> = {}): InboxAccount => ({ number: 1, active: true, alias: 'Main', email: null, organizationName: null, isOrganization: false, usageStatus: 'ok', usageError: null, usageRetryAt: null, usageAgeSeconds: 0, usage: { fiveHour: { pct: 96, countdown: null, clock: null, resetsAt: null }, sevenDay: null, scoped: [] }, ...over });
-const claude = (over: Partial<InboxAccount> = {}): MachineAccounts['read'] & object => ({ state: 'accounts', accounts: [main(over)] });
+const claude = (over: Partial<InboxAccount> = {}) => ({ state: 'accounts' as const, accounts: [main(over)] });
 const signedOut = { usageStatus: 'no_credentials', usage: null } as const;
 const inputs = (): UsageSetupInput => ({
   view: off,

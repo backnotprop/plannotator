@@ -12,6 +12,7 @@ import { expect, test, type Page } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
+import { fakeClaudeStdout } from '../helpers/fake-claude-usage';
 import { NO_BROWSER } from '../helpers/no-browser';
 import { markTourDecided } from '../helpers/tour-decided';
 import { inboxScratch, removeInboxScratch } from './inbox-scratch';
@@ -42,6 +43,8 @@ test.beforeAll(async () => {
     `#!/bin/sh
 BIN='${bin}'
 printf "%s %s|%s\\n" "$1" "$2" "\${CLAUDE_CONFIG_DIR:-main}" >> "$BIN/calls.log"
+# Main's usage reads; an added account's does not, so its row says so.
+if [ "$1" = "-p" ] && [ -z "$CLAUDE_CONFIG_DIR" ]; then /bin/cat > /dev/null; /bin/cat "$BIN/usage"; exit 0; fi
 if [ "$1 $2" = "auth logout" ]; then /bin/rm -f "$CLAUDE_CONFIG_DIR/.claude.json"; exit 0; fi
 if [ "$1 $2" = "auth login" ]; then
   echo "If the browser didn't open, visit: https://claude.ai/oauth/authorize?code=true&client_id=stand-in"
@@ -54,6 +57,7 @@ exit 2
   );
   chmodSync(join(bin, 'claude'), 0o755);
   writeFileSync(join(bin, 'uuid'), 'side-account');
+  writeFileSync(join(bin, 'usage'), fakeClaudeStdout({ signedIn: { fiveHour: { pct: 34, resetsAt: new Date(Date.now() + 3_600_000).toISOString() } } }));
   const env = {
     PATH: bin,
     // A sandboxed Inbox finds `claude` only here, never the person's.

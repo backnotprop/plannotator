@@ -36,7 +36,7 @@ describe("parseClaudeUsage", () => {
     expect(parseClaudeUsage(noLogin).usageStatus).toBe("no_credentials");
     expect(parseClaudeUsage(apiKey).usageStatus).toBe("api_key");
     // Bedrock, Vertex and the rest have no Claude login to ask for, and no plan.
-    const bedrock = noLogin.replace(/"tokenSource":"none"/, '"apiProvider":"bedrock"');
+    const bedrock = noLogin.replace('"apiProvider":"firstParty"', '"apiProvider":"bedrock"');
     expect(bedrock).not.toBe(noLogin);
     expect(parseClaudeUsage(bedrock)).toMatchObject({ usageStatus: "no_plan", usageError: null });
   });

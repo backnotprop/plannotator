@@ -201,8 +201,9 @@ test.skipIf(!hasDom)('removing an account in the middle leaves the one that move
 
 test.skipIf(!hasDom)('a name typed before the first read lands is still there once Claude Code\'s rows arrive', async () => {
   let land = () => {};
-  inbox({ held: new Promise<void>((go) => (land = go)) });
+  inbox({ held: new Promise<void>((go) => (land = go)), codex: [codexRow(1, 'Main')] });
   const el = await page(false);
+  await until(() => el.querySelector('[data-ov-add-open]') !== null, 'Codex');
   await click(el.querySelector('[data-ov-add-open]'));
   await type(el.querySelector('[aria-label="Account name"]') as HTMLInputElement, 'side');
   land();
