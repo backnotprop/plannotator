@@ -144,7 +144,8 @@ test('as installed, a hundred subagents show only in the thread they work for, i
   const small = await phone.newPage();
   await small.goto(`${url}#thread=${release}`);
   const smallButton = small.locator('section.ib-pane .ib-pfoot [data-steps-button]');
-  await expect(smallButton.locator('.ib-st-also')).toBeVisible();
+  // At 360 the words are cut first, to nothing when the step takes the room: there, never in a line of their own.
+  await expect(smallButton.locator('.ib-st-also')).toContainText('Running the tests');
   for (const el of [smallButton, small.locator('section.ib-pane [data-reply-button]')]) expect(await el.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(360);
   if (shots) await small.screenshot({ path: join(shots, 'phone.png') });
   await smallButton.tap();

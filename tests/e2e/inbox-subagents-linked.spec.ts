@@ -170,7 +170,8 @@ for (const [label, ownerOf, viewerOf] of [['Laptop', () => laptop, () => studio]
     small.on('pageerror', (error) => errors.push(error.message));
     await small.goto(`${viewer.url}#thread=${thread}`);
     const smallButton = small.locator('section.ib-pane .ib-pfoot [data-steps-button]').first();
-    await expect(smallButton.locator('.ib-st-also')).toBeVisible({ timeout: 20_000 });
+    // Cut first when the step takes the room (at 360 often to nothing), but there, after the step.
+    await expect(smallButton.locator('.ib-st-also')).toContainText('Reading', { timeout: 20_000 });
     for (const el of [smallButton, small.locator('section.ib-pane [data-reply-button]').first()]) expect(await el.evaluate((e) => e.getBoundingClientRect().right)).toBeLessThanOrEqual(360);
     expect(await smallButton.evaluate((e) => e.getBoundingClientRect().height)).toBeLessThan(60);
     // Cut with dots, never wrapped.
