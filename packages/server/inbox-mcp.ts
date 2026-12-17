@@ -268,6 +268,8 @@ export interface InboxMcpContext extends InboxSnoozeMcpContext, InboxRenameMcpCo
   store: InboxStore;
   /** Sessions whose reads change nothing in the person's Inbox (the Inbox assistant's runs): no read marks, no "saw it", nothing settled. */
   quietReaders?: () => ReadonlySet<string>;
+  /** A read that handed these messages over whole, with the call's `_meta` (a Codex thread's queued copies, inbox-codex-unqueue.ts). */
+  readWhole?: (meta: unknown, session: string, ids: readonly string[], answer: ToolResult) => void;
   /** The session is the agent of the coordinator whose chat the thread is. */
   coordinates?: (threadId: string, session: string) => boolean;
   /** The `subagents` switch (inbox-subagents.md): a message says which subagent of its session wrote it. */
@@ -1749,7 +1751,12 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           ...(asked.expand ? { expand: asked.expand.map((id) => ownMessageId(store, id)) } : {}),
         };
         // A thread only a linked machine holds: read there, the same read (inbox-mcp-far-read.ts).
-        const far = await farThreadRead(context, input);
+        const wholeTo = (ids: readonly string[], answer: ToolResult): ToolResult => {
+          const session = input.agent_session?.trim();
+          if (session && ids.length > 0 && !subagentCaller(context, ctx, input.agent_session) && !context.quietReaders?.().has(session)) context.readWhole?.((ctx as { mcpReq?: { _meta?: unknown } } | undefined)?.mcpReq?._meta, session, ids, answer);
+          return answer;
+        };
+        const far = await farThreadRead(context, input, wholeTo);
         if (far) return far;
         const threadId = threadOf(store, input);
         if (threadId) {
@@ -1791,7 +1798,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           // Built first, so a refused read (a bad expand, before or after) marks nothing read.
           // Through the agent door each file is listed with its path here and the command that fetches its bytes.
           const filesOf = context.cloudAgent ? (message: InboxMessageWire) => inboxAgentFilesOf(store.dir, message, { cloud: !!context.noLocalReads }) : undefined;
-          const { result, order, shown, readThrough } = windowedThread(store, threadId, { ...input, caller: input.agent_session?.trim() || null, names: context.sessionName, filesOf }, url);
+          const { result, order, shown, readThrough, whole } = windowedThread(store, threadId, { ...input, caller: input.agent_session?.trim() || null, names: context.sessionName, filesOf }, url);
           if (!guest) {
             store.markAgentChecked(threadId, readThrough, undefined, reader);
             store.settleReadPast(threadId, reader, shown);
@@ -1812,7 +1819,7 @@ export function createInboxMcpServer(context: InboxMcpContext): McpServer {
           const prs = pulls.length > 0 ? { pulls: store.threadPulls(threadId).map(({ pull: _key, id: _id, ...rest }) => rest) } : {};
           // The files the person is asked to approve that wait, or whose approval is out of date (inbox-attachment-approval.ts).
           const approvals = approvalReadLines(store, threadId);
-          return okComplete(windowedThreadText(result, order, naming?.line ?? "", [...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs });
+          return wholeTo([...whole], okComplete(windowedThreadText(result, order, naming?.line ?? "", [...approvals, ...pulls, ...steps]), { ...result, ...(naming?.structured ?? {}), ...lists, ...prs }));
         }
         if (input.expand || input.before !== undefined || input.after !== undefined) {
           throw new InboxError("validation_error", "expand, before and after read one thread: pass thread_id (or message_id).");
