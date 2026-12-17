@@ -3417,7 +3417,8 @@ export interface InboxHealth {
   window_controls?: number;
   /**
    * The Inbox's own timers and named sections over the last few minutes (additive; packages/server/inbox-perf.ts
-   * `inboxTimerStats`): how often each ran, their total and longest run in ms, the costliest first. Names only.
+   * `inboxTimerStats`): how often each ran, their total and longest run in ms, the costliest first. Names only. Only
+   * for a read that asks (`?timers=1`), never through a phone's or a linked machine's door.
    */
   timers?: { name: string; runs: number; ms: number; max_ms: number }[];
 }
