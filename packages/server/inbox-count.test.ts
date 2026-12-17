@@ -20,7 +20,7 @@ const servers: InboxServer[] = [];
 const sandboxWas = process.env.PLANNOTATOR_TEST_SANDBOX;
 
 beforeAll(() => {
-  process.env.PLANNOTATOR_TEST_SANDBOX = "1";
+  process.env.PLANNOTATOR_TEST_SANDBOX ??= "1";
 });
 afterAll(() => {
   for (const server of servers) server.stop();
@@ -56,11 +56,18 @@ test("the count is the phone badge's number, this Inbox's alone or with every li
   a.store.setSnooze(ask(a, "a-snoozed"), new Date(Date.now() + 3_600_000).toISOString());
   a.store.resolveThread(ask(a, "a-archived"), true, "person");
   a.store.markSeen(ask(a, "a-read", "Done, nothing to answer."));
+  expect(await count(a)).toEqual({ status: 200, body: { waiting: 1 } });
+  // Ship it, placed as the list places it: an unread update while it ships waits on no one (Quiet); stuck, it waits.
+  const ship = (id: string, stuck: boolean) => a.store.setShipIt(id, { at: new Date().toISOString(), agent: { host: "claude-code", session: "ses_count" }, instruction_id: id, stuck: stuck ? { at: new Date().toISOString(), text: "Needs the deploy key." } : null });
+  ship(ask(a, "a-shipping", "Pushed the branch."), false);
+  expect((await count(a)).body).toEqual({ waiting: 1 });
+  const stuck = ask(a, "a-stuck", "Pushed the branch.");
+  a.store.markSeen(stuck);
+  ship(stuck, true);
+  expect((await count(a)).body).toEqual({ waiting: 2 });
   // B: two questions waiting.
   ask(b, "b-waits");
   const lastOnB = ask(b, "b-waits-too");
-
-  expect(await count(a)).toEqual({ status: 200, body: { waiting: 1 } });
   expect(await count(b)).toEqual({ status: 200, body: { waiting: 2 } });
 
   const offered = (await (await fetch(`${at(b)}/api/inbox/machines/offer`, { method: "POST", body: "{}" })).json()) as { link: string };
@@ -69,8 +76,8 @@ test("the count is the phone badge's number, this Inbox's alone or with every li
   await waitFor("B's threads in A's merged list", () => listed(a, lastOnB), 15_000);
   await waitFor("A's threads in B's merged list", () => listed(b, waitsOnA), 15_000);
 
-  expect(await count(a, "?machines=1")).toEqual({ status: 200, body: { waiting: 3 } });
-  expect(await count(b, "?machines=1")).toEqual({ status: 200, body: { waiting: 3 } });
+  expect(await count(a, "?machines=1")).toEqual({ status: 200, body: { waiting: 4 } });
+  expect(await count(b, "?machines=1")).toEqual({ status: 200, body: { waiting: 4 } });
   // Without `machines=1`, each Inbox's own, as the list.
-  expect((await count(a)).body).toEqual({ waiting: 1 });
+  expect((await count(a)).body).toEqual({ waiting: 2 });
 }, 60_000);
