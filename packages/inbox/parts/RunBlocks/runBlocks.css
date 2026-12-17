@@ -146,5 +146,5 @@
   .pn-inbox .ib-acr-row:has(.ib-acr-code, .ib-acr-input)::after { content: ""; order: 9; flex-basis: 100%; }
   .pn-inbox .ib-acr-row .ib-acr-code, .pn-inbox .ib-acr-row .ib-acr-input { order: 10; height: 36px; margin: 6px 0 0 22px; }
   .pn-inbox .ib-acr-row .ib-acr-input { flex: 1 1 auto; min-width: 0; }
-  .pn-inbox .ib-acr-row .ib-acr-q { flex: 1 1 0; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  .pn-inbox .ib-acr-row .ib-acr-q { flex: 1 1 0; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
 }

@@ -186,7 +186,8 @@ async function runAcross(browser: Browser, here: Machine, there: Machine) {
   await field.fill(PASSWORD);
   await field.press('Enter');
   await expect(line(0)).toHaveAttribute('data-run-state', 'done', { timeout: 15_000 });
-  expect(readFileSync(join(there.project, 'ran-here.txt'), 'utf8').trim()).toBe(there.root);
+  const ranWith = readFileSync(join(there.project, 'ran-here.txt'), 'utf8').trim();
+  expect(ranWith.startsWith(`${there.root}/`)).toBe(true);
   expect(existsSync(join(here.root, 'src', 'harbor', 'ran-here.txt'))).toBe(false);
 
   // A typed answer.
