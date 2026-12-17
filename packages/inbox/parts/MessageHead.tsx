@@ -5,7 +5,6 @@ import { SessionEndedMark } from '../components/ReplyRoute';
 import { Tip } from '../components/Tip';
 import { AuthorMark, Icon } from '../icons';
 import { CoordinatorNoteMark } from '../coordinator/CoordinatorStillFace';
-import { useStatusOnTop } from '../coordinator/statusOnTop';
 import type { AuthorMenu } from '../thread/authorNames';
 import { labelledAuthorName } from './AuthorName';
 import { authorMenuName } from './AuthorNameMenu';
@@ -42,31 +41,30 @@ export type MessageHeadData = {
   live: boolean;
   /** The reaction face in the head's buttons (thread/ReactStrip.tsx): `plain` offers every emoji, `skills` only skill ones; null, none (off a phone its place is still kept on an agent's message; the person's has none). */
   face: 'plain' | 'skills' | null;
-  /** No face on this head: the thread's title carries its one agent's (thread/soleFace.ts). */
-  faceOff?: boolean;
+  /** The person's own message draws no reply arrow: a pane with the agent's face beside its title. */
+  bare?: boolean;
   acts: MessageActsRef;
   copy: { readonly current: CopyMenuHost };
 };
 
 /**
  * A message's mark, open or folded: an agent's its face; a coordinator's (its stored `coordinator_note`, never its
- * words) the coordinator's face; the person's the reply arrow. In a coordinator's chat its agent's status mark is on
- * the chat's top face instead (coordinator/statusOnTop.ts).
+ * words) the coordinator's face; the person's the reply arrow, or with `bare` an empty box that keeps the names' column.
+ * Always still (the owner, 2026-12-17): a past message does not work, so no status mark and no motion; what its agent
+ * is doing shows only on the face beside the title (thread/TitleFace.tsx), or a coordinator chat's top face.
  */
-export function HeadMark({ message, off }: { message: InboxMessageWire; off?: boolean }) {
-  const onTop = useStatusOnTop(message.author.kind === 'agent' ? message.author.session : null);
+export function HeadMark({ message, bare }: { message: InboxMessageWire; bare?: boolean }) {
   const own = useOwnStartName(message.author.kind === 'agent' ? message.author.session : null);
-  // Its box kept empty (inbox.css `[data-face-off]`): the name stays where it was, and a later face moves nothing.
-  if (off) return <span className="ib-mk ib-big" data-face-off="" aria-hidden="true" />;
   if (own) return <OwnStartTile name={own} />;
   if (message.author.kind === 'agent') {
-    const mark = <AuthorMark author={message.author} big noStatus={onTop} />;
+    const mark = <AuthorMark author={message.author} big noStatus />;
     // A super thread's event: its source's logo (super/rowLook.tsx), never by the host's name alone.
     return message.super_event ? <SuperMessageMark event={message.super_event} otherwise={mark} /> : mark;
   }
   // The person's assistant passing their words on, or the agent that made this coordinator for them: its own mark, as its own messages show it.
   if (message.coordinator_note?.kind === 'assistant' || message.coordinator_note?.kind === 'made') return <AuthorMark author={{ kind: 'agent', host: message.coordinator_note.host, session: message.coordinator_note.coordinator, name: message.coordinator_note.name }} big noStatus />;
   if (message.coordinator_note) return <CoordinatorNoteMark note={message.coordinator_note} />;
+  if (bare) return <span className="ib-mk ib-big" data-mark-bare="" aria-hidden="true" />;
   return (
     <span className="ib-mk ib-big">
       <Icon name="reply" />
@@ -105,9 +103,9 @@ export function drawMessageHead(d: MessageHeadData) {
               {!one && (
                 <button type="button" className="ib-fl-hit" data-fold-head="" aria-expanded={true} aria-label={`${d.nameSaid}, ${time}${isNew ? ', new' : ''}. Fold this message`} onClick={toggle} />
               )}
-              {/* Only its icon's hover target takes the pointer here (inbox.css): a press on it folds, as the row's does. */}
-              <span className="ib-a11y-skip" onClick={one ? undefined : toggle}>
-                <HeadMark message={message} off={d.faceOff} />
+              {/* The icon takes no pointer: a press on it is the fold button's under the row. */}
+              <span className="ib-a11y-skip">
+                <HeadMark message={message} bare={d.bare} />
               </span>
               <Tip content={authorLabel || named ? d.nameTip : one ? name : null} cut={!authorLabel && !named}>
                 {d.nameMenu ? (
