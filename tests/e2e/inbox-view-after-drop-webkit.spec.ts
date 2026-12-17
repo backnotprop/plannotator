@@ -35,6 +35,7 @@ for (const view of VIEWS) {
         await expect(failed(page)).toHaveCount(0);
         expect(line.loads()).toBeLessThanOrEqual(2);
         expect(page.url()).toContain(world.threadId);
+        expect(page.url()).toContain('file=');
         await page.goBack();
         await expect(replyBox(page)).toHaveValue(WORDS);
       } finally {

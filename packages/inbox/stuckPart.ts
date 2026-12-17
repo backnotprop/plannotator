@@ -6,8 +6,8 @@
  * So when a part's ask fails, the line is back (the server answers the window's entry script with 200: not down, not
  * an update, which newBuild.ts owns) and one more ask still fails, the module is stuck for this page: the window reloads
  * through the update's own path (`reloadKeepingWork`: what the person wrote saved, the address bringing back the thread
- * and the file) at the next quiet moment: no text field in use, nothing over the page; words that cannot be saved keep it. Once per tab session, and never
- * within a minute of another such reload; until a quiet moment comes, the notice stays as it is.
+ * and the file) at the next quiet moment: no text field in use, nothing over the page; words that cannot be saved keep it. Once per view
+ * (the address) in a tab, and never within a minute of another reload; until a quiet moment comes, the notice stays as it is.
  */
 import { useEffect, useMemo, useState } from 'react';
 import { overPage, textFieldFocused } from './app/focus';
@@ -30,12 +30,26 @@ const pageDeps: StuckDeps = {
   reload: (mark) => reloadKeepingWork(undefined, mark),
 };
 
-function reloadedForStuck(): boolean {
+/**
+ * May the window reload for a part stuck at `place` (the address: the open thread and file)? Not when it already did for
+ * this place in this tab, so a part that stays stuck after its reload never reloads again; a later drop on another
+ * view still does. The minute between any two reloads is `reloadKeepingWork`'s.
+ */
+export function mayReloadFor(place: string, store: Pick<Storage, 'getItem'> = sessionStorage): boolean {
   try {
-    return sessionStorage.getItem(STUCK) !== null;
+    return !(JSON.parse(store.getItem(STUCK) ?? '[]') as string[]).includes(place);
   } catch {
-    return true;
+    return false;
   }
+}
+
+/** Notes the reload for `place`, just before it. */
+export function markReloadFor(place: string, store: Pick<Storage, 'getItem' | 'setItem'> = sessionStorage): void {
+  let places: string[] = [];
+  try {
+    places = JSON.parse(store.getItem(STUCK) ?? '[]') as string[];
+  } catch {}
+  store.setItem(STUCK, JSON.stringify([...places, place]));
 }
 
 /**
@@ -45,11 +59,12 @@ function reloadedForStuck(): boolean {
 export function useStuckReload(load: () => Promise<unknown>, deps: StuckDeps = pageDeps): () => Promise<unknown> {
   const [stuck, setStuck] = useState(false);
   useEffect(() => {
-    if (!stuck || reloadedForStuck()) return;
+    const place = location.hash;
+    if (!stuck || !mayReloadFor(place)) return;
     const timer = setInterval(() => {
       if (!deps.quiet()) return;
       clearInterval(timer);
-      void deps.reload(() => sessionStorage.setItem(STUCK, String(Date.now())));
+      void deps.reload(() => markReloadFor(place));
     }, QUIET_CHECK_MS);
     return () => clearInterval(timer);
   }, [stuck, deps]);
