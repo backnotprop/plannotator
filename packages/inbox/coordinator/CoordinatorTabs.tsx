@@ -28,6 +28,7 @@ import { WorkerHeader } from './workerHeader';
 import { agentAppWords, agentPlaceWords, PlacedHostMark } from '../agents/AgentPlace';
 
 import { GoalPage } from './GoalPage';
+import { goalAnswers, type GoalAnswer } from './goalAnswers';
 import { StepIcon } from '@plannotator/ui/components/space/icons';
 
 const GOAL = 'goal:';
@@ -232,6 +233,8 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
     else tabsByCoordinator.set(coordinator.id, { tabs, workerFiles, chat: chatTab });
   }, [coordinator.id, tabs, workerFiles, chatTab]);
 
+  const askAnswers = useMemo(() => goalAnswers(coordinator.asks ?? [], thread), [coordinator.asks, thread]);
+  const showMessage = (at: GoalAnswer) => (openLink ?? show)({ id: at.thread_id, messageId: at.message_id });
   const panelSteps = usePanelSteps(lines.byId, viewing && !id && !chatOpen, host?.stepsBus.subscribe);
   const ownSubagents = usePanelSubagents(coordinator, viewing && !id && !chatOpen);
   const places = useMemo(() => machinePlaces(lines.lines), [lines.lines]);
@@ -332,7 +335,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
       <div className="ib-co-panel" hidden={!!id || chatOpen} {...spaceTabPanelProps(prefix, THREADS)}>
         <PanelSteps.Provider value={panelSteps}>
           <CoordinatorList review={review} showWorkers={showWorkers} subagents={subagents} onJumpToMessage={onJumpToAsk}
-            selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} onOpen={(key) => show({ id: key })}
+            selectedPlace={selectedPlace} coordinator={coordinator} lines={lines} onJumpToAsk={onJumpToAsk && ((_, key) => show({ id: GOAL + key }))} askAnswers={askAnswers} onShowMessage={showMessage} onOpen={(key) => show({ id: key })}
             history={(line) => <WorkerHistory line={line} open={show} decide={host?.decideQuestion} visible={viewing && !id} />} />
         </PanelSteps.Provider>
       </div>

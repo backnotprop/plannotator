@@ -45,10 +45,10 @@ export const HEAVY_LANES: Readonly<Record<string, readonly string[]>> = {
 /**
  * Bun's --shard deals files out one by one, not by time, so the lanes differ
  * by about a quarter. At 3 the sweep (about 45 min of tests on 2026-11-30)
- * gave lanes of 12-20 min and one hit the job's 20 min limit; 5 keeps the
- * slowest near 11 min.
+ * gave lanes of 12-20 min and one hit the job's 20 min limit; at 5 the
+ * lanes took 10-18 min on 2026-12-17 and two of them hit the lane's 18 min stop.
  */
-export const UNIT_SHARDS = 5;
+export const UNIT_SHARDS = 6;
 /**
  * At 4 a full DOM run (about 49 min of tests on 2026-12-10) put the two slowest
  * Inbox files (about 2.3 min each) in one lane whenever two new files moved

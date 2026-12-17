@@ -267,10 +267,11 @@ async function asksReadAsRows(page: Page): Promise<void> {
     // none saying the same again (the person, 2026-12-15); none opens on a touch screen.
     await expect(ask).not.toHaveAttribute('title');
     if (hovers) {
-      const cut = await ask.locator('.ib-co-askrow-name').evaluate((el) => el.scrollWidth > el.clientWidth);
       await page.mouse.move(1, 1);
       await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
-      await ask.hover();
+      await ask.hover({ position: { x: 40, y: 16 } });
+      // Measured pointed at: the row's quick links take room then, and a name they cut shows whole too.
+      const cut = await ask.locator('.ib-co-askrow-name').evaluate((el) => el.scrollWidth > el.clientWidth);
       if (cut) {
         const tip = page.locator('[data-co-asktip]').filter({ hasText: name });
         await expect(tip).toBeVisible();
