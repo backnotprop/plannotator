@@ -48,13 +48,13 @@ const ch = (path: string, status = 'M', added: string[] = [], removed: string[] 
 const READS: ReadonlySet<string> = new Set(['packages/ui/shortcuts.ts', 'packages/ui/shortcuts/index.ts', 'apps/skills/core/plannotator/SKILL.md']);
 
 describe('the lane starts only on a push to main of this repository', () => {
-  test('deploy.yml has no PR trigger, and its push is main only, for site paths', () => {
+  test('deploy.yml has no PR trigger, and its push is main only, for the site and the services', () => {
     expect(Object.keys(wf.on).sort()).toEqual(['push', 'workflow_dispatch', 'workflow_run']);
-    expect(wf.on.push).toEqual({ branches: ['main'], paths: ['apps/marketing/**'] });
+    expect(wf.on.push).toEqual({ branches: ['main'], paths: ['apps/marketing/**', 'apps/portal/**', 'apps/paste-service/**', 'apps/waitlist-service/**'] });
   });
 
   test('the lane job runs only for that push, with no secret, no environment and read-only permissions', () => {
-    expect(lane.if).toBe("github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'backnotprop/plannotator'");
+    expect(lane.if).toBe("github.ref == 'refs/heads/main' && github.repository == 'backnotprop/plannotator' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.target == 'marketing'))");
     expect(lane.environment).toBeUndefined();
     expect(lane.permissions).toEqual({ actions: 'read', contents: 'read' });
     expect(JSON.stringify(lane)).not.toContain('secrets.');
@@ -64,9 +64,11 @@ describe('the lane starts only on a push to main of this repository', () => {
     for (const s of lane.steps!) if (s.run) expect(s.run, s.name).not.toContain('${{');
   });
 
-  test('the other paths never take a push: detect-changes and the other sites need a passed Test run or a manual run', () => {
-    expect(wf.jobs['detect-changes']!.if).not.toContain("github.event_name == 'push'");
-    expect(wf.jobs['detect-changes']!.if).toContain("github.event.workflow_run.event == 'push'");
+  test('on a push detect-changes reads only the services\' own folders; the website on a push is the lane\'s alone', () => {
+    const run = wf.jobs['detect-changes']!.steps!.find((st) => st.id === 'changes')!.run!;
+    const push = run.slice(run.indexOf('if [[ "$EVENT_NAME" == "push" ]]'), run.indexOf('exit 0', run.indexOf('if [[ "$EVENT_NAME" == "push" ]]')));
+    expect(push).toContain('echo "marketing=false"');
+    for (const dir of ['apps/portal/', 'apps/paste-service/', 'apps/waitlist-service/']) expect(push).toContain(`'^${dir}'`);
     for (const id of ['deploy-portal', 'deploy-paste', 'deploy-waitlist']) expect(wf.jobs[id]!.needs, id).toBe('detect-changes');
   });
 });
@@ -247,8 +249,7 @@ describe("the lane's checks", () => {
       mode: 'site', unit: { lanes: [], files: [], shards: 0 },
       site: { unit: [...SITE_TESTS, 'packages/shared/html-assets.test.ts', 'packages/ui/A.test.tsx', ...CORE_GUARDS], dom: ['packages/ui/A.test.tsx'] },
     });
-    expect(laneTests(p)).toEqual({
-      eligible: true,
+    expect(laneTests(p, { unit: ['x'], dom: [] })).toEqual({
       unit: ['apps/marketing/llms.test.ts', 'apps/marketing/security-build.test.ts', 'packages/shared/html-assets.test.ts', 'packages/ui/A.test.tsx'],
       dom: ['packages/ui/A.test.tsx'],
     });
@@ -256,33 +257,26 @@ describe("the lane's checks", () => {
 
   test("a push the range judged site-only runs the site's own tests when a PR would plan it wider", () => {
     const own = { unit: ['apps/marketing/launch-json.test.ts', ...SITE_GUARDS], dom: [] };
-    expect(laneTests(fake({ mode: 'all', reasons: ['x'] }), own)).toEqual({ eligible: true, ...own });
-    expect(laneTests(fake({ mode: 'subset' }), own)).toEqual({ eligible: true, ...own });
+    expect(laneTests(fake({ mode: 'all', reasons: ['x'] }), own)).toEqual(own);
+    expect(laneTests(fake({ mode: 'subset' }), own)).toEqual(own);
   });
 
-  test('a change a PR would test in full, or would not plan as website-only (a heavy lane, a gated job), is not the lane', () => {
-    for (const p of ['apps/marketing/package.json', 'apps/marketing/tsconfig.json', 'apps/marketing/bunfig.toml']) {
-      const r = laneTests(plan({ files: [], graph: {} }, { changes: [ch(p, 'M', ['"x": "1"'], [])], docsOnly: false }));
-      expect(!r.eligible && r.why, p).toContain('would run everything');
-    }
-    expect(laneTests(plan({ files: [], graph: {} }, { changes: [ch('apps/marketing/src/lib/x.ts', 'D')], docsOnly: false })).eligible).toBe(false);
-    const heavy = laneTests(fake({ unit: { lanes: ['heavy-mod', 'unit-1'], files: [], shards: 1 }, notes: ['a website-only change, but it reaches x.test.ts: the ordinary plan runs'] }));
-    expect(!heavy.eligible && heavy.why).toContain('would not plan it as website-only (a website-only change, but it reaches x.test.ts');
+  test('a site manifest or bunfig stays off the lane: the range refuses it before any plan', () => {
+    for (const p of ['apps/marketing/package.json', 'apps/marketing/bunfig.toml', 'apps/marketing/tsconfig.json']) expect(laneRange([ch(p)], READS).eligible, p).toBe(false);
   });
 
   test('the real stylesheet change, beside app code the site does not read, runs security-build.test.ts and every other site test', () => {
     const g = graph();
     const site = testFiles(g).filter((f) => f.startsWith('apps/marketing/'));
     expect(site).toContain('apps/marketing/security-build.test.ts');
-    const r = laneTests(plan(g, { changes: lanePart([ch('apps/marketing/src/styles/spaces/page.css'), ch('packages/server/inbox.ts')]), docsOnly: false }));
-    expect(r.eligible).toBe(true);
-    if (r.eligible) {
-      expect(r.unit).toEqual(expect.arrayContaining(site));
-      // The guards that scan every test file for a live endpoint check the site's tests here too.
-      expect(r.unit).toEqual(expect.arrayContaining(SITE_GUARDS));
-      expect(r.unit.length).toBeLessThan(40);
-      expect(r.unit.filter((f) => CORE_GUARDS.includes(f))).toEqual([]);
-    }
+    const p = plan(g, { changes: lanePart([ch('apps/marketing/src/styles/spaces/page.css'), ch('packages/server/inbox.ts')]), docsOnly: false });
+    expect(p.mode).toBe('site');
+    const r = laneTests(p, { unit: [], dom: [] });
+    expect(r.unit).toEqual(expect.arrayContaining(site));
+    // The guards that scan every test file for a live endpoint check the site's tests here too.
+    expect(r.unit).toEqual(expect.arrayContaining(SITE_GUARDS));
+    expect(r.unit.length).toBeLessThan(40);
+    expect(r.unit.filter((f) => CORE_GUARDS.includes(f))).toEqual([]);
   }, 60_000);
 
   test('the job installs, decides (it reads the import graph), then picks, builds and tests before it says publish', () => {

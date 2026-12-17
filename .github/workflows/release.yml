@@ -4,26 +4,8 @@ on:
   push:
     tags:
       - 'v*'
-  # On a PR the dry run (test, build, binaries, smokes, packages, release
-  # security; nothing publishes) runs when the release tooling or packaging can
-  # have changed. Every other PR skips the workflow; the tag runs it all.
-  pull_request:
-    branches:
-      - main
-    paths:
-      - '.github/workflows/release.yml'
-      - 'scripts/release-*'
-      - 'scripts/release-security/**'
-      - 'scripts/check-*'
-      - 'scripts/install.*'
-      - 'scripts/smoke-*'
-      - 'scripts/page-digests.ts'
-      - 'scripts/ci-install-bun.sh'
-      - 'build/**'
-      - '**/package.json'
-      - 'bun.lock'
-      - 'apps/pi-extension/vendor.sh'
-      - 'apps/paste-service/targets/**'
+  # No pull_request trigger: a PR starts no run. A dry run is by hand
+  # (`gh workflow run release.yml --ref <branch>`, dry-run on by default).
   workflow_dispatch:
     inputs:
       dry-run:
@@ -40,6 +22,9 @@ concurrency:
   group: release-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || format('run-{0}', github.run_id) }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
+# Only the build and test jobs (test, build, npm-package) take TEST_RUNNER, on a
+# tag; the gate, attest, release and publish jobs stay on GitHub's runners (npm
+# refuses provenance from elsewhere).
 jobs:
   # A release tag must identify a commit already contained in main. This runs
   # independently of the build graph so an invalid tag cannot attest, publish,
@@ -118,7 +103,7 @@ jobs:
         run: bun run scripts/ci-heavy.ts gate
 
   test:
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     # actions: read lists the heavy runs on main for the reuse check below.
     permissions:
       contents: read
@@ -186,7 +171,7 @@ jobs:
 
   build:
     needs: test
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     outputs:
       viewer-js: ${{ steps.viewer-pin.outputs.js }}
       viewer-css: ${{ steps.viewer-pin.outputs.css }}
@@ -1376,7 +1361,7 @@ jobs:
   npm-package:
     needs:
       - build
-    runs-on: ubuntu-24.04
+    runs-on: ${{ startsWith(github.ref, 'refs/tags/') && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && vars.TEST_RUNNER || 'ubuntu-24.04' }}
     outputs:
       viewer-js: ${{ steps.viewer-pin.outputs.js }}
       viewer-css: ${{ steps.viewer-pin.outputs.css }}
