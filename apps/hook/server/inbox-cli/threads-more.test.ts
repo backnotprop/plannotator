@@ -5,7 +5,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { commandAsk } from "../../../../packages/server/inbox-command-by";
-import { inboxCombineInstruction, inboxCombineWordsLine } from "@plannotator/core/inbox-combine";
+import { inboxCombineInstruction, inboxCombineWordsLine } from "@plannotator/core/inbox-types";
 import { runInboxCommand } from "./run";
 
 const A = "msg_01ARZ3NDEKTSV4RRFFQ69G5FAA";

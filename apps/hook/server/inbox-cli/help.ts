@@ -151,6 +151,13 @@ const NOUN_PAGE: Record<string, { intro: string; naming: string[]; shape: string
     undo: "create and restore print tags delete as their undo; rename prints the rename back.",
     here: true,
   },
+  routines: {
+    intro: "The routines (Settings → Capabilities turns them on), on this computer and on linked ones: list them, stop a run, bring back a deleted one. To make, change, run or delete one: plannotator inbox call routine.",
+    naming: ["<routine> is its id (sch_…) or exact name. A stop or a restore on a linked computer goes now, or is refused while it is asleep."],
+    shape: "list answers { routines: [{ id, name, state, schedule, next_run, running_since, project, computer }], not_listed }",
+    undo: "stop has no undo (its next run comes at its time). To delete a restored routine again: the routine tool's delete.",
+    now: true,
+  },
   artifacts: {
     intro: "The Artifacts wall: every thread's files, pages and guides, on this computer and on linked ones, and their pins.",
     naming: ["<artifact key> is its key as list prints it. A pin on a linked computer that is asleep waits and goes when it is back.", "Where an artifact is on disk is not shown: plannotator inbox files save <thread> --to <folder> makes a copy."],
