@@ -13,7 +13,8 @@
 .ib-chatbar .ib-rplus { grid-area: 2 / 1; }
 /* The controls take the room left over, so the row is never wider than the box: the step line gives way first. */
 .ib-chat-tools { grid-area: 2 / 2 / 3 / 4; display: flex; align-items: center; justify-content: flex-end; gap: 4px; min-width: 0; }
-.pn-inbox .ib-chat-tools .ib-st-edge { flex: 1 1 0; min-width: 0; justify-content: flex-end; }
+/* At its usual 9rem, never wider (more room would spell out the step), and narrower when the row is full. */
+.pn-inbox .ib-chat-tools .ib-st-edge { flex: 0 1 calc(9rem - var(--ib-st-room, 0px)); min-width: 0; justify-content: flex-end; }
 .ib-chat-tools:empty { display: none; }
 .pn-inbox .ib-chat-tools .ib-btn { padding-inline: 6px; height: var(--chat-size); border: none; background: transparent; }
 .ib-chat-tools .ib-oq-chev { display: none; }
