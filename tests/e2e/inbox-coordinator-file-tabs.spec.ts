@@ -619,7 +619,7 @@ test('six goals keep readable beginnings, a stable desktop header and the pictur
     const x = (await title.boundingBox())!.x;
     for (const i of names.keys()) {
       if (i) await threadTab(page, 'threads').click();
-      await dock(page).locator(`[data-co-ask="release-${i}"]`).click();
+      await dock(page).locator(`[data-co-ask="release-${i}"]`).click({ position: { x: 40, y: 16 } });
       await expect(threadTab(page, 'goal:release-' + i)).toHaveAttribute('aria-selected', 'true');
     }
     const picker = strip.locator('[data-co-pick]');

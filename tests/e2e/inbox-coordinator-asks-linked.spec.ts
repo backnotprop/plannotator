@@ -107,7 +107,8 @@ test('asks and threads linked: counts on the workers, no agent on an ask, and th
     new MutationObserver((all) => seen.push(...all.map((m) => `${m.type} ${m.attributeName} ${(m.target as Element).className}`))).observe(el, { subtree: true, childList: true, attributes: true });
   });
   for (const [id, el] of [[reply.thread_id, row(reply.thread_id)], [panel.thread_id, row(panel.thread_id)], ['drag', ask('drag')], ['icon', ask('icon')]] as const) {
-    await el.hover();
+    // At its name: a row's quick links sit right after the words.
+    await el.hover({ position: { x: 40, y: 16 } });
     await expect.poll(async () => (await looks())[id]).not.toBe(rest[id]);
     const now = await looks();
     expect({ ...now, [id]: rest[id] }).toEqual(rest);
@@ -118,7 +119,7 @@ test('asks and threads linked: counts on the workers, no agent on an ask, and th
   // Off the list, then out of the window: nothing stays lit, and the goal's tip is gone.
   await page.mouse.move(1, 1);
   await expect.poll(looks).toEqual(rest);
-  await ask('tot').hover();
+  await ask('tot').hover({ position: { x: 40, y: 16 } });
   await expect(page.locator('[data-co-asktip]')).toBeVisible();
   await page.mouse.move(-20, -20);
   await expect.poll(looks).toEqual(rest);
