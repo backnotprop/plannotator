@@ -58,7 +58,7 @@ interface Release { tag_name: string; prerelease?: boolean; draft?: boolean; ass
 const defaultWhileStopped: NonNullable<ChannelDeps["whileStopped"]> = async (dataDir, work, options) => (await import("./inbox-command")).whileInboxStopped(dataDir, work, options);
 
 function defaultProbe(file: string): string | null {
-  const r = spawnSync(file, ["--version"], { encoding: "utf8", timeout: 30_000 });
+  const r = spawnSync(file, ["--version"], { encoding: "utf8", timeout: 30_000, env: process.env, windowsHide: true });
   return r.status === 0 ? r.stdout.trim() : null;
 }
 
@@ -154,7 +154,7 @@ function processGroup(): number | null {
   } catch {
     // Not Linux.
   }
-  const r = spawnSync("/bin/ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8", timeout: 5_000 });
+  const r = spawnSync("/bin/ps", ["-o", "pgid=", "-p", String(process.pid)], { encoding: "utf8", timeout: 5_000, env: process.env, windowsHide: true });
   const group = Number(r.stdout?.trim());
   return Number.isSafeInteger(group) && group > 1 ? group : null;
 }
