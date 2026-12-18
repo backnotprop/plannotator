@@ -94,12 +94,6 @@ let shorter = 0;
 let view = VIEW;
 const realRect = hasDom ? Element.prototype.getBoundingClientRect : null;
 const realFromPoint = hasDom ? document.elementFromPoint : null;
-const [realRaf, realCaf] = hasDom ? [window.requestAnimationFrame, window.cancelAnimationFrame] : [null, null];
-/**
- * Frames asked for and not over: a frame's callbacks, then the task it queued (the list's step). `settle` waits for
- * them: a step slower than a 20 ms frame on a loaded runner had it take the list for done with 600 of 1,000 rows drawn.
- */
-const pending = new Set<number>();
 const box = (top: number, height: number) => ({ top, bottom: top + height, height, left: 0, right: 390, width: 390, x: 0, y: top, toJSON() {} }) as DOMRect;
 
 beforeEach(() => {
@@ -108,13 +102,6 @@ beforeEach(() => {
   flat = false;
   shorter = 0;
   view = VIEW;
-  pending.clear();
-  window.requestAnimationFrame = (cb) => {
-    const id = realRaf!((t) => (cb(t), setTimeout(() => pending.delete(id), 0)));
-    pending.add(id);
-    return id;
-  };
-  window.cancelAnimationFrame = (id) => (pending.delete(id), realCaf!(id));
   Element.prototype.getBoundingClientRect = function (this: Element) {
     if (scrolledTo === null || !host) return box(0, 0);
     if (this.classList.contains('ib-lbody')) return box(0, view);
@@ -159,8 +146,6 @@ afterEach(async () => {
   host = null;
   Element.prototype.getBoundingClientRect = realRect!;
   document.elementFromPoint = realFromPoint!;
-  window.requestAnimationFrame = realRaf!;
-  window.cancelAnimationFrame = realCaf!;
   resetListGroupsForTests();
   resetTitleFilterForTests();
 });
@@ -239,14 +224,14 @@ const scrollTo = (px: number) => {
   act(() => void el.dispatchEvent(new Event('scroll')));
 };
 
-/** Frames until nothing more is drawn and no frame of the list's is pending; the counts after each. */
+/** Frames until nothing more is drawn; the counts after each. */
 async function settle(limit = 200): Promise<number[]> {
   const counts: number[] = [drawnIds().length];
   for (let i = 0; i < limit; i++) {
     await frame();
     const n = drawnIds().length;
     counts.push(n);
-    if (n === counts[counts.length - 2] && pending.size === 0 && i > 2) break;
+    if (n === counts[counts.length - 2] && i > 2) break;
   }
   return counts;
 }
