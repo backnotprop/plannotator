@@ -53,6 +53,7 @@ import { bareKeyAllowed, isComposingKey, keyboardFocused, keyTarget, modalOpen }
 import { listKeyTarget, LIST_STOPS, type ListMove } from '../listKeys';
 import { fitCountsColumn, openCountsOf, useDevicePixelRatio } from './listFit';
 import { useKeyboardFocus } from './useKeyboardFocus';
+import { useDesktopRowLayout, useSkippedRows } from './desktopRowLayout';
 import { sameListRow, type ListRowProps } from './listRowProps';
 import { useListPicks } from './useListPicks';
 import { PickBox, PickMark } from './PickBar';
@@ -369,20 +370,29 @@ interface RowLook {
   noPulls: boolean;
 }
 
-function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColumn, keys, full, pill, noPreview, relative, statusMark, noPulls, picking, picked, onOpen, onUnstar, tint, tagName }: PickState & RowTintProps & { onUnstar?: () => void; row: InboxListRow; project: string; away: boolean; selected: boolean; filtered: boolean; lit: boolean; pinned: boolean; pinColumn: boolean; keys?: string; full: boolean; pill: boolean; onOpen: () => void } & Omit<RowLook, 'titleFirst' | 'timeBelow' | 'noAgents'>) {
+type DesktopRowProps = PickState & RowLook & RowTintProps & Pick<ListRowProps,
+  'row' | 'project' | 'keys' | 'full' | 'pinColumn' | 'away' | 'selected' | 'filtered' | 'lit' | 'pinned' | 'pill' | 'compact'
+> & {
+  buttonRef?: React.RefObject<HTMLButtonElement | null>;
+  narrow: boolean;
+  onOpen: () => void;
+  onUnstar?: () => void;
+};
+
+/** Keep the actual button and its focus while a resize or a scroll replaces its cells. */
+function DesktopRow(props: DesktopRowProps) {
+  const { buttonRef, narrow, row, away, selected, lit, pinned, keys, picking, picked, onOpen, onUnstar, tint } = props;
   const [kbd, focus] = useKeyboardFocus(rowHasBadge(row));
   const wordsId = useId(), dragA11y = useRowDragA11y(rowHasBadge(row) ? wordsId : undefined);
-  const card = cardOf(row);
-  // A wide row in full-width mode says a blocked row's state in words too (`WIDE_ROW_WAIT_WORDS`), in the badge's
-  // column; they open the card on keyboard focus, so the marks do not.
-  const words = full && WIDE_ROW_WAIT_WORDS && rowHasBadge(row) ? <WaitWords row={row} card={card} open={kbd} /> : null;
-  const sent = row.section === 'sent';
+  const avatarRow = useAvatarRow();
   return (
     <>
     <button
+      ref={buttonRef}
       type="button"
-      className={`ib-row${row.unread ? ' ib-u' : ''}${sent ? ' ib-sent' : ''}${selected ? ' ib-sel' : ''}${picked ? ' ib-picked' : ''}`}
+      className={`${narrow ? 'ib-nrow' : 'ib-row'}${row.unread ? ' ib-u' : ''}${row.section === 'sent' ? ' ib-sent' : ''}${selected ? ' ib-sel' : ''}${picked ? ' ib-picked' : ''}`}
       aria-pressed={picking ? picked : undefined}
+      data-lm-av={narrow && avatarRow ? '' : undefined}
       onPointerDown={notePressPointer}
       onClick={(event) => pressRow(event, row.thread_id, onOpen, onUnstar)}
       aria-current={selected ? 'true' : undefined}
@@ -396,6 +406,22 @@ function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColum
       {...tintProps(tint)}
       {...focus}
     >
+      {narrow ? <NarrowCells {...props} kbd={kbd} /> : <WideCells {...props} kbd={kbd} />}
+      {pinned && <PinnedWords />}
+      <ArchivedSaid row={row} />
+    </button>
+    <BadgeWords row={row} id={wordsId} />
+    </>
+  );
+}
+
+function WideCells({ row, project, filtered, pinned, pinColumn, full, pill, noPreview, relative, statusMark, noPulls, onUnstar, tagName, kbd }: DesktopRowProps & { kbd: boolean }) {
+  const card = cardOf(row);
+  // A wide row in full-width mode says a blocked row's state in words too (`WIDE_ROW_WAIT_WORDS`), in the badge's
+  // column; they open the card on keyboard focus, so the marks do not.
+  const words = full && WIDE_ROW_WAIT_WORDS && rowHasBadge(row) ? <WaitWords row={row} card={card} open={kbd} /> : null;
+  return (
+    <>
       <FromLine row={row} project={project} filtered={filtered} />
       <span className="ib-subj">
         <TitleCell row={row} pill={pill} noPreview={noPreview} />
@@ -417,19 +443,12 @@ function WideRow({ row, project, away, selected, filtered, lit, pinned, pinColum
       <span className="ib-t">
         <RowTime row={row} relative={relative} />
       </span>
-      {pinned && <PinnedWords />}
-      <ArchivedSaid row={row} />
-    </button>
-    <BadgeWords row={row} id={wordsId} />
     </>
   );
 }
 
-function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, pill, compact, noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls, picking, picked, onOpen, onUnstar, tint, tagName }: PickState & RowTintProps & { onUnstar?: () => void; row: InboxListRow; project: string; away: boolean; selected: boolean; filtered: boolean; lit: boolean; pinned: boolean; keys?: string; pill: boolean; compact: boolean; onOpen: () => void } & RowLook) {
-  const [kbd, focus] = useKeyboardFocus(rowHasBadge(row));
-  const wordsId = useId(), dragA11y = useRowDragA11y(rowHasBadge(row) ? wordsId : undefined);
+function NarrowCells({ row, project, filtered, pinned, pill, compact, noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls, onUnstar, tagName, kbd }: DesktopRowProps & { kbd: boolean }) {
   const lead = <LeadLine row={row} project={project} filtered={filtered} />;
-  const avatarRow = useAvatarRow();
   const time = (
     <span className="ib-t">
       <RowTime row={row} relative={relative} />
@@ -451,24 +470,6 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
   const lineEnd = <span className="ib-lend"><GuideMark row={row} />{end}</span>;
   return (
     <>
-    <button
-      type="button"
-      className={`ib-nrow${row.unread ? ' ib-u' : ''}${row.section === 'sent' ? ' ib-sent' : ''}${selected ? ' ib-sel' : ''}${picked ? ' ib-picked' : ''}`}
-      aria-pressed={picking ? picked : undefined}
-      data-lm-av={avatarRow ? '' : undefined}
-      onPointerDown={notePressPointer}
-      onClick={(event) => pressRow(event, row.thread_id, onOpen, onUnstar)}
-      aria-current={selected ? 'true' : undefined}
-      data-thread-id={row.thread_id}
-      // The row's menu (RowMenu.tsx); a click opens the thread, so no aria-haspopup.
-      aria-keyshortcuts={keys}
-      data-section={row.section}
-      data-away={away ? '' : undefined}
-      data-lit={lit ? '' : undefined}
-      {...dragA11y}
-      {...tintProps(tint)}
-      {...focus}
-    >
       <RowAvatar row={row} size={30} />
       {/* Three lines (approval "inbox-list-row-v2", 2026-10-30). Line 1: the agents' tiles and the project after
           them, on one line, then the ✓ and the time at the right. Compact rows (approval "inbox-list-options"): the
@@ -535,10 +536,6 @@ function NarrowRow({ row, project, away, selected, filtered, lit, pinned, keys, 
           <span className="ib-l4-end">{end}</span>
         </div>
       )}
-      {pinned && <PinnedWords />}
-      <ArchivedSaid row={row} />
-    </button>
-    <BadgeWords row={row} id={wordsId} />
     </>
   );
 }
@@ -736,9 +733,10 @@ export function InboxList(props: InboxListProps) {
       reduced: () => typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches,
     });
   }, [pullOn]);
-  const [listRef, narrowList] = useNarrowerThan(WIDE_ROWS_MIN_LIST_WIDTH, props.narrow);
-  const [fullRef, shortWords] = useNarrowerThan(FULL_WORDS_MIN_LIST_WIDTH, props.narrow);
-  const [thinRef, thinList] = useNarrowerThan(ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH, props.narrow);
+  const [skipped, measureRows] = useSkippedRows(bodyRef, !props.phone && !asAgents);
+  const [listRef, narrowList] = useNarrowerThan(WIDE_ROWS_MIN_LIST_WIDTH, props.narrow, true, measureRows);
+  const [fullRef, shortWords] = useNarrowerThan(FULL_WORDS_MIN_LIST_WIDTH, props.narrow, true, measureRows);
+  const [thinRef, thinList] = useNarrowerThan(ONE_PROJECT_WIDE_ROWS_MIN_LIST_WIDTH, props.narrow, true, measureRows);
   const listEl = useCallback(
     (el: HTMLElement | null) => {
       listRef.current = el;
@@ -760,8 +758,7 @@ export function InboxList(props: InboxListProps) {
   const [besideThread, setBesideThread] = useState(props.narrow);
   useLayoutEffect(() => setBesideThread(props.narrow), [props.narrow]);
   const twoLine = (narrowList && (props.narrow || !noProject)) || (thinList && (props.narrow || !besideThread));
-  // The full words on a wide row need a list of at least 1150px (FULL_WORDS_MIN_LIST_WIDTH); a narrower wide row
-  // keeps the short forms and the marks alone (option A).
+  // Below FULL_WORDS_MIN_LIST_WIDTH a wide row keeps the short forms and marks alone.
   const fullWords = !twoLine && !shortWords;
   // The column beside a pane gets the sidebar's resize edge, except on a phone.
   const { isMobile, open: sidebarDocked } = useSidebar();
@@ -913,8 +910,9 @@ export function InboxList(props: InboxListProps) {
   const day = new Date().toDateString();
   const scheduledRows = useScheduled().rows, superOn = useSuperOn(); // A super thread's row look reads its own row (super/rowLook.tsx).
   /** One row, the same in both views; `drawn` is the group the held list draws it in. */
+  const WindowRow = asAgents || props.phone ? ListRow : DesktopListRow;
   const renderRow = (row: InboxListRow, drawn: InboxListGroupId) => (
-    <ListRow
+    <WindowRow skipped={skipped?.has(row.thread_id)}
       {...rowTintOf(props.tagColours, row)}
       key={row.thread_id}
       row={superLook(scheduledLook(row, scheduledRows), superOn)}
@@ -958,6 +956,7 @@ export function InboxList(props: InboxListProps) {
       id={columnId}
       className={`ib-listcol${props.narrow ? ' ib-narrow' : ''}${resizable ? ' ib-resizable' : ''}${noProject ? ' ib-noproj' : ''}${fullWords ? ' ib-fullw' : ''}${pinColumn ? ' ib-pincol' : ''}${listLookClasses(look)}`}
       aria-label={props.title}
+      data-three-lines={asAgents || props.phone ? undefined : twoLine ? 'yes' : 'no'}
       data-picking={pick.on ? '' : undefined}
       onClickCapture={pick.onClickCapture}
     >
@@ -1143,27 +1142,24 @@ export function InboxList(props: InboxListProps) {
   );
 }
 
-/**
- * One row of the list, in the shape the list draws. Every list read brings new
- * row objects, so it is memoized on the row's content, not its identity: a
- * list update renders only the rows that changed.
- */
+const DesktopListRow = memo(function DesktopListRow(props: ListRowProps & { skipped?: boolean }) {
+  const { buttonRef, drawn } = useDesktopRowLayout(props);
+  return <ListRow {...props} buttonRef={buttonRef} shape={drawn === 'narrow' ? 'narrow' : 'wide'} full={drawn === 'full'} />;
+}, sameListRow);
+
 export const ListRow = memo(
-  function ListRow({ row, project, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, pinColumn, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps) {
+  function ListRow({ buttonRef, row, project, away, drawn, shape, full, filtered, selected, lit, onOpen, onMarkRead, onMarkUnread, onSendNow, onUnstar, onUnarchive, menu, pinned, pinColumn, keys, pill, compact, noPreview = false, relative = false, titleFirst = false, timeBelow = false, statusMark = false, noAgents = false, noPulls = false, picking = false, picked = false, onPick, tint, tintName, tintAlso }: ListRowProps & { buttonRef?: React.RefObject<HTMLButtonElement | null> }) {
     const open = () => onOpen(row), pickState = { picking, picked };
     const unstarRow = onUnstar && pinned ? () => onUnstar(row) : undefined;
     const rowLook: RowLook = { noPreview: !useListPreview(row) && noPreview, relative, titleFirst, timeBelow, statusMark, noAgents, noPulls }; // Last sent's line (`useListPreview`) is never folded away: the row takes a preview line for it, as with Preview on.
     const tagName = <RowTagName tint={tint} tintName={tintName} tintAlso={tintAlso} />;
     if (shape === 'line' || shape === 'phone-line') return <LineRow row={row} drawn={drawn} phone={shape === 'phone-line'} away={away} selected={selected} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} relative={relative} statusMark={statusMark} picking={picking} picked={picked} tint={tint} tagName={tagName} onOpen={open} onUnstar={unstarRow} onPick={onPick} onMarkRead={onMarkRead} onMarkUnread={onMarkUnread} onSendNow={onSendNow} />;
     if (shape === 'phone') return <PhoneRow row={row} project={project} away={away} filtered={filtered} lit={lit} menu={menu} pinned={pinned} keys={keys} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
+    const desktop = <DesktopRow buttonRef={buttonRef} narrow={shape === 'narrow'} pinColumn={pinColumn} full={full} row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} keys={keys} selected={selected} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />;
     return (
       <RowWithAction row={row} drawn={drawn} menu={menu} picking={picking} tint={tint} onMarkRead={picking ? undefined : onMarkRead} onMarkUnread={picking ? undefined : onMarkUnread} onSendNow={picking ? undefined : onSendNow} onUnarchive={picking ? undefined : onUnarchive}>
         {picking && onPick && <PickBox row state={picked ? 'all' : 'none'} label={`Select ${rowLabel(row, titleOf(row))}`} onPick={(event) => onPick(row, event)} />}
-        {shape === 'narrow' ? (
-          <NarrowRow row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} keys={keys} selected={selected} pill={pill} compact={compact} {...rowLook} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />
-        ) : (
-          <WideRow row={row} project={project} away={away} filtered={filtered} lit={lit} pinned={pinned} pinColumn={pinColumn} keys={keys} selected={selected} full={full} pill={pill} noPreview={noPreview} relative={relative} statusMark={statusMark} noPulls={noPulls} {...pickState} onOpen={open} onUnstar={unstarRow} tint={tint} tagName={tagName} />
-        )}
+        {desktop}
       </RowWithAction>
     );
   },
