@@ -3058,7 +3058,7 @@ p.ib-acct-line { margin: 0 0 6px 28px; font-size: var(--ib-fs-13, 13px); }
 .ib-optcap-size { visibility: hidden; height: 0; overflow: hidden; pointer-events: none; }
 /* A cut name's full text, for a mouse that rests on it (OptionCaption reads the pointer's place: the card lets every pointer through to the picture). */
 .ib-optcap-tip { position: absolute; left: 50%; bottom: calc(100% + 8px); transform: translateX(-50%); max-width: min(560px, calc(100vw - 32px)); padding: 6px 10px; border-radius: 8px; background: var(--popover); color: var(--popover-foreground); border: 1px solid var(--border); box-shadow: 0 8px 22px rgba(0, 0, 0, 0.25); font-size: var(--ib-fs-13, 13px); line-height: 1.35; font-weight: 500; pointer-events: none; }
-.ib-optcap-rec { flex: none; font-size: var(--ib-fs-12, 12px); font-weight: 500; color: var(--muted-foreground); }
+.ib-optcap-rec { flex: none; font-size: var(--ib-fs-12, 12px); font-weight: 500; color: var(--muted-foreground); } .ib-optcap-pick { flex: none; display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--primary); color: var(--primary-foreground); font: 600 var(--ib-fs-13, 13px)/1 var(--font-sans, system-ui); cursor: pointer; pointer-events: auto; } .ib-optcap-pick[aria-pressed="true"] { padding: 0 8px; background: transparent; color: var(--foreground); cursor: default; } .ib-optcap-pick:focus-visible { outline: 2px solid var(--ring, var(--primary)); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) {
   .ib-optcap,
   .ib-view.ib-fullview.ib-phone[data-tools="tucked"] .ib-optcap,

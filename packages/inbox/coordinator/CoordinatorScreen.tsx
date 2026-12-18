@@ -361,10 +361,6 @@ function Screen({ pane, thread, phone, open, host }: ScreenProps & { pane: React
                 else show(target);
               } } : null}>
               <ReviewCaptions.Provider value={review.captions}>{cloneElement(pane, {
-                onOpenFile: review.enabled ? (file, options) => {
-                  if (file && !options?.replace && review.picture(file.id)) return;
-                  pane.props.onOpenFile?.(file, options);
-                } : pane.props.onOpenFile,
                 notice, firstCard, headLine, sketchHeader, sketchHeaderKey: `${pane.props.sketchHeaderKey ?? ''}|coordinator|${narrow}`, speakerNames: speakers, tagSeam,
                 // A tab only needs 360px for a file. The ordinary thread split reserves 480px.
                 coordinatorChat: true, showSubagents: () => { show(null); setShowWorkers(n => n + 1); },
