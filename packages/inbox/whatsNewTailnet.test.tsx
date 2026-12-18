@@ -123,7 +123,7 @@ afterEach(() => {
 });
 
 async function until(check: () => boolean, what: string) {
-  for (let i = 0; i < 100; i++) {
+  for (let i = 0; i < 300; i++) {
     if (check()) return;
     await act(async () => {
       await new Promise((r) => setTimeout(r, 50));

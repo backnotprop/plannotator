@@ -490,13 +490,17 @@ describe('the Inbox\'s tests and the mobile contract', () => {
   const transpilers = { ts: new Bun.Transpiler({ loader: 'ts' }), tsx: new Bun.Transpiler({ loader: 'tsx' }), js: new Bun.Transpiler({ loader: 'js' }) };
   const transpiler = (f: string) => (f.endsWith('.tsx') ? transpilers.tsx : /\.[cm]?ts$/.test(f) ? transpilers.ts : transpilers.js);
   const trackedSet = new Set(tracked);
-  const code = (f: string) => readFileSync(join(repoRoot, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1');
+  const once = <T,>(read: (f: string) => T) => {
+    const seen = new Map<string, T>();
+    return (f: string): T => (seen.has(f) ? seen.get(f)! : (seen.set(f, read(f)), seen.get(f)!));
+  };
+  const code = once((f) => readFileSync(join(repoRoot, f), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"`])\/\/.*$/gm, '$1'));
   /** The repository files a file imports by a relative path. */
-  const importsOf = (f: string) => transpiler(f).scanImports(readFileSync(join(repoRoot, f), 'utf8')).flatMap(({ path }) => {
+  const importsOf = once((f) => transpiler(f).scanImports(readFileSync(join(repoRoot, f), 'utf8')).flatMap(({ path }) => {
     if (!path.startsWith('.')) return [path];
     const base = relative(repoRoot, resolve(repoRoot, dirname(f), path));
     return [['', '.ts', '.tsx', '/index.ts'].map((x) => base + x).find((c) => trackedSet.has(c)) ?? base];
-  });
+  }));
   const testFiles = tracked.filter((f) => /\.test\.[cm]?[jt]sx?$/.test(f));
   /** Where the generated contract lives: the phone's own folder, and the shared files the phone installs from @plannotator/core. */
   const CONTRACT_DIRS = ['apps/mobile/contract/', 'packages/core/contract/'];
