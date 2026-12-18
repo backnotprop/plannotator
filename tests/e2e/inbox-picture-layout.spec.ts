@@ -51,6 +51,7 @@ const QUESTIONS = {
   bare3: question('Which direction?', ['A · Tabs — ![A](shots/wide-a.png) one tab.', 'B · Split — ![B](shots/wide-b.png) beside the diff.', 'C · Panel — ![C](shots/wide-a.png) in a panel.', 'D · Ship as is now.']),
   mixed3: question('Which header?', ['A · Laptop — ![A](shots/wide-a.png) wide.', 'B · Phone — ![B](shots/phone-a.png) narrow.', 'C · Menu — ![C](shots/wide-b.png) wide.']),
   fails: question('Which phone list?', ['A · Cards — ![A](shots/phone-a.png) cards.', 'B · Rows — ![B](shots/phone-fails.png) rows.']),
+  lead: question('Keep the new list?', ['Keep it', 'Go back']).replace(/:::$/, 'Shows: ![Today](shots/wide-a.png) today\nShows: ![Menu](shots/wide-b.png) choice A\n:::'),
   strip: question('Which status line?', ['A · Full — ![A](shots/strip.png) every field.', 'B · Short — ![B](shots/strip.png) the branch only.']),
 };
 
@@ -173,6 +174,33 @@ test('nothing moves when the pictures load: two wide pictures share the width, b
     const img = after.tiles[0]!.img!;
     expect(Math.abs(img.w / img.h - 2.4)).toBeLessThan(0.05);
   } finally {
+    await page.unroute(isPicture);
+  }
+});
+
+test('nothing moves when the "Based on" pictures load, each drawn readable', async () => {
+  const isPicture = (u: URL) => u.pathname.endsWith('/image');
+  let release = () => {};
+  const held = new Promise<void>((done) => (release = done));
+  await page.route(isPicture, async (route) => {
+    await held;
+    await route.continue();
+  });
+  try {
+    await page.goto(`${url.replace(/#.*$/, '')}#thread=${threads.lead}`);
+    const choice = page.locator('section.ib-pane [data-question-option]').first();
+    const preview = page.locator('section.ib-pane [data-question-look-lead] [data-question-look-preview]');
+    const next = page.locator('section.ib-pane [data-question-look-lead] ~ li [data-question-look-preview]');
+    await expect(choice).toBeVisible();
+    await expect(preview).toBeAttached();
+    const before = [await choice.boundingBox(), await preview.boundingBox(), await next.boundingBox()];
+    expect(before[1]!.height).toBeGreaterThanOrEqual(180);
+    expect(before[2]!.height).toBeGreaterThanOrEqual(100);
+    release();
+    await expect.poll(() => preview.locator('img').evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0)).toBe(true);
+    expect([await choice.boundingBox(), await preview.boundingBox(), await next.boundingBox()]).toEqual(before);
+  } finally {
+    release();
     await page.unroute(isPicture);
   }
 });

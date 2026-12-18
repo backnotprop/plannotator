@@ -1280,8 +1280,12 @@ for (const phone of [false, true]) {
       await expect(draft).toHaveValue('Back to this');
       expect(await saved()).toBe('Back to this');
       await expect(chat.locator('[data-review-caption="Redone with your words"]').first()).toBeVisible();
+      // A picture Review also holds opens the viewer, never Review: only its button does.
       await chat.locator('img[alt="Result"]').first().click();
-      await expect(review.getByRole('button', { name: 'After', exact: true })).toHaveAttribute('aria-pressed', 'true');
+      await expect(view.locator('[data-attachment-pane].ib-full')).toBeVisible();
+      await expect(review).toHaveCount(0);
+      await view.keyboard.press('Escape');
+      await toggle.click();
       const scroll = chat.locator('.ib-pbody').first();
       await review.locator('.ib-review-icon').click();
       await scroll.evaluate(node => { node.scrollTop = 120; });
