@@ -140,7 +140,7 @@ export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?:
 
 export type LaterOp = 'send_now' | 'retry' | 'ok' | 'cancel';
 
-/** A reply's Edit opens its thread's box on the words it put back (set by the thread's slot, thread/ThreadSlot.tsx). */
+/** A reply's Edit opens its thread's box, then reads the draft it put back into it (set by thread/ThreadSlot.tsx). */
 let editedReply: ((threadId: string) => void) | null = null;
 export const laterOnEditedReply = (open: (threadId: string) => void) => void (editedReply = open);
 

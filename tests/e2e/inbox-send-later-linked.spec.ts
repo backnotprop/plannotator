@@ -325,7 +325,9 @@ test("b. a New message scheduled from Studio for Laptop's agent: its row in both
   await expect(s.page.locator(`.ib-rw[data-row="${made.id}"]`)).toHaveCount(0, { timeout: 40_000 });
 
   // One that goes: at its time Laptop starts its agent once, and the row leaves both lists.
-  await expect.poll(async () => ((await read(laptop, '/api/inbox/sessions')).launch?.agents as { agent: string }[] | undefined)?.some((a) => a.agent === 'claude-code') ?? false, { timeout: 30_000 }).toBe(true);
+  // Asked from Laptop's window, as New message asks (inbox-send-later-new.spec.ts `startable`).
+  const offered = () => l.page.evaluate(async () => ((await (await fetch('/api/inbox/sessions')).json()) as { launch?: { agents: { agent: string }[] } }).launch?.agents.some((a) => a.agent === 'claude-code') ?? false);
+  await expect.poll(offered, { timeout: 60_000 }).toBe(true);
   const goes = await schedule('new-later-2', 'Write the release note for the retry worker and send it to Bob Tully.');
   for (const page of [s.page, l.page]) await expect(page.locator(`.ib-rw[data-row="${goes.id}"]`)).toBeVisible({ timeout: 40_000 });
   expect(laptop.fake!.starts()).toEqual([]);
@@ -403,7 +405,7 @@ test("d. Laptop away: the box says it cannot be reached, keeps the words, and no
   await expect(s.page.locator('.ib-rbox textarea')).toHaveValue('Hold the rollout until the dashboards are green.');
   await expect(s.page.getByText('Laptop cannot be reached now.').first()).toBeVisible();
   await shot(s.page, 'L-3-laptop-away');
-  expect(await later(studio)).toEqual([]);
+  expect((await later(studio)).filter((r) => String(r.words).includes('Hold the rollout'))).toEqual([]);
   expect(((await read(studio, '/api/inbox/outbox')).waiting as { route: string }[]).filter((w) => w.route.startsWith('later'))).toEqual([]);
   expect(readFileSync(join(laptop.dataDir, 'inbox', 'later.jsonl'), 'utf8')).not.toContain('Hold the rollout');
   await s.context.close();

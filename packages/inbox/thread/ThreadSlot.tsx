@@ -59,7 +59,7 @@ function ThreadSlotOf({ paneId, threadId, active, shown: onPage = true, held: gi
   const coordinatorReady = useCoordinatorChatReady(shown.current === threadId ? null : threadId, markedCoordinatorChat(thread, threadId, settings));
   const ready = !!threadId && !!thread && thread.thread_id === threadId && !host.rowsPending && coordinatorReady;
   useEffect(() => void (ready && (shown.current = threadId)));
-  useEffect(() => laterOnEditedReply((id) => (host.draftSignals.emit(id), host.setReplyFor(id))), [host]);
+  useEffect(() => laterOnEditedReply((id) => (host.setReplyFor(id), setTimeout(() => host.draftSignals.emit(id), 100))), [host]);
   // The skill list adds this thread's project skills while its pane is the active one (data/skillScope.ts).
   useSkillScope(active ? threadId : null);
   const scope = useMemo(() => ({ paneId, active }), [paneId, active]);
