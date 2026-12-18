@@ -13,7 +13,8 @@
  *   Not seen (only the rows drawn bold; its count), Recent activity (the cursor mark, not Updated's clock; no count) and
  *   Last sent (no count); each ticked while on, a pick closes the menu and switches, the one on goes back to every
  *   thread; then Updated (Today, Last 7 days, Last 30 days, Custom range…), Agent (several; only
- *   with two agents or more), Routine (Routine threads, Other threads; only while Routines are on and a routine's thread
+ *   with two agents or more), Swarm threads (one row, the Swarm mark; only while Swarm is on and a thread in the list
+ *   has a swarm), Routine (Routine threads, Other threads; only while Routines are on and a routine's thread
  *   is in the list), Pull request (Open, Draft, Merged, Closed, Has a PR, No PR, several; only once a thread in the list has a PR), Tag (several, each
  *   with the `#` mark; only once a tag holds a thread in the list, never on a tag's own list), then Project last, since the
  *   sidebar already narrows by project (each project, several; only on the Inbox page and with two projects or
@@ -38,6 +39,8 @@ import { Tip } from './Tip';
 import { RefMarkIcon } from '../board/RefMark';
 import { TagIcon } from './InitiativePeek';
 import { CountBadge } from './CountBadge';
+import { SwarmGlyph } from '../swarm/SwarmBadge';
+import { useSwarmSwitch } from '../swarm/swarmOn';
 import { useThreadTags } from '../threadTags';
 import { toggledTagPick, withLiveTagPicks } from '../listFilterTags';
 import { routineIdsOf, useRoutineThreads } from '../listFilterRoutines';
@@ -223,6 +226,8 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
 
   // Offered once a thread here has a PR, and while a pick of it is remembered (so it can be unticked).
   const pulls = source.filter.pulls.length > 0 || rows.some((row) => rowPullStates(row).length > 0);
+  const swarmOn = useSwarmSwitch();
+  const swarm = source.filter.swarm === true || (swarmOn && rows.some((row) => row.swarm === true));
   // Offered while Routines are on, once a routine's thread is in the list, and while a pick of it is remembered.
   const routines = isRoutine !== null && (source.filter.routines.length > 0 || rows.some((row) => isRoutine(row)));
 
@@ -294,6 +299,13 @@ export const ListFilterButton = memo(function ListFilterButton({ source, phone }
             ),
             data: { 'data-list-filter-agent': a.name },
           }))
+        : [],
+    },
+    {
+      id: 'swarm',
+      title: null,
+      rows: swarm
+        ? [{ key: 'swarm', label: 'Swarm threads', on: filter.swarm === true, count: counts?.swarm ?? 0, onToggle: () => set({ swarm: !source.filter.swarm }), mark: <SwarmGlyph size={16} />, data: { 'data-list-filter-swarm': '' } }]
         : [],
     },
     {

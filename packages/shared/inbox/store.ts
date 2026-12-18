@@ -3118,6 +3118,7 @@ export class InboxStore {
       // What the Stopped / Holds up badge holds (approval "inbox-row-badges"): the window's hover card.
       ...(waits.length > 0 ? { waits } : {}),
       ...(superMeta ? { super: this.superSummaryOf(superMeta, superEventCount) } : {}),
+      ...(this.swarmsByThread.has(threadId) ? { swarm: true as const } : {}),
     };
     // An action item's report that lands after agent news the person has not looked at: the row shows the news
     // (New), not Sent; `sent` stays on the row for its delivery tick. So does a routine's run divider (its run starting,

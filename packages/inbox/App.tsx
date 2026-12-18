@@ -4441,7 +4441,9 @@ function Inbox() {
   const backToCard = () =>
     close({ page: 'board', project: route.boardProject ?? null, initiative: route.boardInitiative ?? null, thread: null, board: route.board ?? 'lanes', card: fromCard });
   const guideMessage = route.guide && thread && thread.thread_id === route.thread ? (thread.messages.find((m) => m.id === route.guide && m.guide) ?? null) : null;
-  useCoveredMarks(rootRef, !!guideMessage, ':scope > .ib-shell');
+  // The desktop backdrops leave the sidebar visible. Only full-screen sheets cover the shell.
+  const sheetCoversShell = phone && (searchOpen || !!compose || (decisionModeOn && !!decide && !decide.tucked));
+  useCoveredMarks(rootRef, !!guideMessage || sheetCoversShell, ':scope > .ib-shell');
   // The review is at the place the address named: the address lets it go, so a reload opens it at the top.
   const landGuide = () => {
     const now = routeRef.current;
