@@ -80,7 +80,7 @@ const listFilter = (page: Page) => page.locator('.ib-lhead [data-list-filter]');
 const recentPick = (page: Page) => page.locator('[data-list-filter-menu] [data-list-filter-recent]');
 /** The views' bar above the list with Recent activity the one on (shown while a view is on). */
 const recentBar = (page: Page) => page.locator('.ib-listcol [data-view-switch]', { has: page.locator('[data-view-switch-to="recent"][aria-pressed="true"]') });
-const doneButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-done]');
+const onButton = (page: Page) => page.locator('.ib-listcol [data-view-switch-to][aria-pressed="true"]');
 
 /** The menu's Recent activity row: the menu closes, the bar shows, and the funnel stays at rest (not a filter). */
 async function viewOn(page: Page) {
@@ -316,9 +316,14 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await expect(bands(page)).toHaveCount(0);
   await timesReadDown(page, seeded);
   await noOverflow(page);
-  // Done is a thumb's target on a phone.
-  const done = await doneButton(page).boundingBox();
-  expect(done!.height).toBeGreaterThanOrEqual(44);
+  // The view's button is a thumb's target on a phone: 44 px of it takes the touch.
+  const reach = await onButton(page).evaluate((button) => {
+    const box = button.getBoundingClientRect();
+    const x = box.left + box.width / 2;
+    const y = box.top + box.height / 2;
+    return [y - 21, y + 21].map((at) => button.contains(document.elementFromPoint(x, at)));
+  });
+  expect(reach).toEqual([true, true]);
   await still(page);
   await shotBoth(page, '10-phone-act-times-dark.png', '11-phone-act-times-light.png');
   // The narrowest phone, 320 wide: the same, and nothing wider than the screen.
@@ -331,8 +336,8 @@ test("the seeded replies minutes apart: one list newest first, each row at its a
   await shot(page, '12-phone-320-light.png');
   await page.setViewportSize({ width: 1440, height: 900 });
   await expect(listFilter(page)).toBeVisible();
-  // Done leaves it for what follows.
-  await doneButton(page).click();
+  // Its button again leaves it for what follows.
+  await onButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
   await expect(bands(page).first()).toBeVisible();
   await expect(page.locator('[data-list-filter-count]')).toHaveCount(0);
@@ -536,7 +541,7 @@ test("the funnel's hover list leaves a reply being typed alone: a click on its r
   await page.keyboard.type(' now');
   await expect(reply).toHaveValue('Ship the copy now today');
   // Left as found: the view off, the box empty, the thread closed.
-  await doneButton(page).click();
+  await onButton(page).click();
   await expect(recentBar(page)).toHaveCount(0);
   await reply.fill('');
   await pane.locator('[aria-label="Close the thread"]').click();
@@ -558,11 +563,11 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
   await expect(notSeen).toHaveAttribute('aria-pressed', 'true');
   await expect(notSeen.locator('.ib-vsw-n')).toHaveText('99+');
   await noOverflow(page);
-  // Scrolled fully toward Done: each button showing is itself at its right edge, and ends before Done begins.
+  // Scrolled fully to the end: each button showing is itself at its right edge, inside the list.
   const ends = await page.evaluate(() => {
     const set = document.querySelector<HTMLElement>('.ib-listcol .ib-vsw-set')!;
     set.scrollLeft = set.scrollWidth;
-    const done = document.querySelector('.ib-listcol [data-view-switch-done]')!.getBoundingClientRect();
+    const done = { left: document.querySelector('.ib-listcol')!.getBoundingClientRect().right };
     const shownFrom = set.getBoundingClientRect().left;
     return [...set.querySelectorAll<HTMLElement>('[data-view-switch-to]')]
       .map((button) => ({ button, box: button.getBoundingClientRect() }))
@@ -575,7 +580,7 @@ test('the narrowest phone, Not seen at "99+": the views\' bar scrolled to its en
   });
   expect(ends.map((end) => end.key)).toContain('sent');
   for (const end of ends) expect(end, `${end.key} at its right edge`).toEqual({ key: end.key, hit: true, beforeDone: true });
-  await doneButton(page).click();
+  await onButton(page).click();
   await page.setViewportSize({ width: 1440, height: 900 });
   expect(world.errors).toEqual([]);
 });

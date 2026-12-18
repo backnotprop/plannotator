@@ -233,11 +233,8 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     await press(recentRow);
     expect(menu()).toBeNull();
     expect(bar()).not.toBeNull();
-    // Done names what it leaves, and keeps its visible word in that name (voice control says "Done").
     expect(bar()!.querySelector('[data-view-switch-to="recent"]')?.getAttribute('aria-pressed')).toBe('true');
-    const doneName = bar()!.querySelector('button[data-view-switch-done]')?.getAttribute('aria-label') ?? '';
-    expect(doneName).toContain('Done');
-    expect(doneName).toContain('Recent activity');
+    expect($('[data-view-switch-done]')).toBeNull();
     // One list, newest act first; the Snoozed band folded under it with its own count (its row was never acted in).
     expect(rowIds()).toEqual(['t-ledger', 't-harbor']);
     expect(bands()).toEqual(['snoozed']);
@@ -275,7 +272,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(row.querySelector('.ib-pc-tick svg')).toBeNull();
   });
 
-  test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew; Done is a real button that leaves it, focus on the funnel", async () => {
+  test("a screen reader hears the bar's words as the view turns on, not again when the list is drawn anew; its button again leaves it, the bar staying", async () => {
     draw();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
     await turnOn();
@@ -290,9 +287,9 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(bar()).not.toBeNull();
     await settle();
     expect($('[data-recent-view-said]')?.textContent).toBe('');
-    await act(async () => $('[data-view-switch-done]')!.click());
+    await act(async () => $('[data-view-switch-to][aria-pressed="true"]')!.click());
     expect(bar()).toBeNull();
-    expectFocusOn(funnel(), 'the filter funnel');
+    expect($('[data-view-bar]')).not.toBeNull();
     // The list as it was: its groups, every thread.
     expect(bands()).toEqual(['waiting', 'quiet', 'snoozed']);
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
@@ -353,7 +350,7 @@ describe.skipIf(!hasDom)('Recent activity is a view, not a filter', () => {
     expect(badge()).toBe('2');
     expect(bar()).not.toBeNull();
     expect(JSON.parse(stored.get(LIST_FILTER_COOKIE)!)).toEqual({ ...NO_LIST_FILTER, projects: ['prj_fern-api', 'prj_harbor'] });
-    await act(async () => $('[data-view-switch-done]')!.click());
+    await act(async () => $('[data-view-switch-to][aria-pressed="true"]')!.click());
     expect(rowIds()).toEqual(['t-fern', 't-harbor']);
     expect(badge()).toBe('2');
   });
@@ -419,7 +416,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     expect(bar()).toBeNull();
   });
 
-  test('not from a field, nor a key something else already used; from Done, focus goes to the funnel', async () => {
+  test('not from a field, nor a key something else already used; from the bar's button, focus stays on it', async () => {
     draw();
     await turnOn();
     const field = document.createElement('input');
@@ -431,11 +428,11 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     document.body.append(used);
     await escape(used);
     expect(bar()).not.toBeNull();
-    const done = $('[data-view-switch-done]')!;
-    done.focus();
-    await escape(done);
+    const on = $('[data-view-switch-to][aria-pressed="true"]')!;
+    on.focus();
+    await escape(on);
     expect(bar()).toBeNull();
-    expectFocusOn(funnel(), 'the filter funnel');
+    expectFocusOn(on, 'the button that was on');
   });
 
   test("from a row (where closing a thread puts focus): focus stays on that thread's row where the groups draw it; a row they fold away hands it to the funnel, never to the page", async () => {

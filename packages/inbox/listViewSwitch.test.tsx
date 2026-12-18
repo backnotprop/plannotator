@@ -485,7 +485,7 @@ describe.skipIf(!hasDom)("the funnel's hover list", () => {
 });
 
 describe.skipIf(!hasDom)('the bar above the list', () => {
-  test('the three as buttons, one pressed; a click switches; the one pressed, or Done, gives back every thread with focus on the funnel', async () => {
+  test('the three as buttons, one pressed; a click switches; the one pressed gives back every thread, the bar and its focus staying', async () => {
     draw();
     await rest();
     await click(peekRow('recent'));
@@ -506,21 +506,40 @@ describe.skipIf(!hasDom)('the bar above the list', () => {
     expect(cookieNotSeen()).toBe(false);
     await click(barButton('recent'));
     expect(pressed()).toEqual(['recent']);
+    barButton('recent').focus();
     await click(barButton('recent'));
-    expect(bar()).toBeNull();
-    expectFocusOn(funnel(), 'the filter funnel');
+    expect(pressed()).toEqual([]);
+    expect($('[data-view-bar]')).not.toBeNull();
+    expect($('[data-view-switch-done]')).toBeNull();
+    expectFocusOn(barButton('recent'), 'the button pressed');
     expect(funnel().getAttribute('aria-label')).toBe('Filter');
     expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
-    // Done, from Not seen (the funnel blurred first: happy-dom counts any focus as the keyboard's, whose tooltip keeps
-    // the list shut; a browser does not, after a click).
-    await act(async () => funnel().blur());
-    await rest();
-    await click(peekRow('notSeen'));
-    expect($('[data-view-switch-done]')!.getAttribute('aria-label')).toBe('Done, leave Not seen');
-    await click($('[data-view-switch-done]')!);
-    expect(bar()).toBeNull();
+    // From Not seen, the picked button again: the plain list, and the cookie forgets it.
+    await click(barButton('notSeen'));
+    expect(pressed()).toEqual(['notSeen']);
+    expect(rowIds().length).toBeLessThan(4);
+    await click(barButton('notSeen'));
+    expect(pressed()).toEqual([]);
     expect(cookieNotSeen()).toBe(false);
-    expectFocusOn(funnel(), 'the filter funnel');
+    expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+  });
+
+  test('candidate B: an x at the bar\'s end only while a view is on, and it gives back every thread', async () => {
+    document.documentElement.dataset.listFilters = 'b';
+    try {
+      draw();
+      expect($('[data-view-switch-clear]')).toBeNull();
+      await click(barButton('notSeen'));
+      expect($('[data-view-switch-clear]')!.getAttribute('aria-label')).toBe('All threads');
+      await click($('[data-view-switch-clear]')!);
+      expect(pressed()).toEqual([]);
+      expect(cookieNotSeen()).toBe(false);
+      expect($('[data-view-switch-clear]')).toBeNull();
+      expectFocusOn(barButton('notSeen'), 'the button that was on');
+      expect(rowIds()).toEqual(['t-fern', 't-harbor', 't-ledger', 't-quill']);
+    } finally {
+      delete document.documentElement.dataset.listFilters;
+    }
   });
 
   test("beside a thread the buttons take their short names; at full width their full ones", async () => {
