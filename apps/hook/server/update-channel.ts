@@ -9,12 +9,12 @@
  * answers on the new version. Any failure puts the binary and the data back and starts the Inbox as it was.
  * Only the binary changes: skills, plugins and install-flags.json stay as the last release install left them.
  */
-import { chmodSync, copyFileSync, linkSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, copyFileSync, linkSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { acquireUpdateLock, autoUpdatePaths, isManagedBinary, parseUpdateLockHolder, thisLockMachine } from "@plannotator/server/auto-update";
+import { acquireUpdateLock, autoUpdatePaths, isManagedBinary, parseUpdateLockHolder, removeJudgedLock, thisLockMachine } from "@plannotator/server/auto-update";
 import { isPidAlive } from "@plannotator/shared/inbox/registry";
 import {
   fetchLatestFromPage,
@@ -171,7 +171,7 @@ export function takeUpdateLock(dataDir: string): (() => void) | null {
   // line whose group lives keeps the lock past the hour. Otherwise the bare pid and the hour's rule, as before.
   const m = thisLockMachine();
   const holder = processGroup() === process.pid ? `pid=${process.pid} group=${process.pid} host=${m.host} boot=${m.boot} pidns=${m.pidns}` : String(process.pid);
-  if (!acquireUpdateLock(lock, holder)) return null;
+  if (!acquireUpdateLock(lock, holder) && !(reapDeadLeader(lock) && acquireUpdateLock(lock, holder))) return null;
   return () => {
     try {
       if (readFileSync(lock, "utf8").trim() === holder) unlinkSync(lock);
@@ -179,6 +179,28 @@ export function takeUpdateLock(dataDir: string): (() => void) | null {
       // Gone already.
     }
   };
+}
+
+/**
+ * A holder line of this machine whose holder led its own group, and whose pid and group are both gone (a killed
+ * switch or installer wrapper): released at once, without the handoff grace (a live pid, reused or not, keeps it).
+ */
+function reapDeadLeader(lock: string): boolean {
+  try {
+    const content = readFileSync(lock, "utf8");
+    const h = parseUpdateLockHolder(content.trim());
+    const m = thisLockMachine();
+    if (!h || h.pid !== h.group || h.host !== m.host || h.boot !== m.boot || h.pidns !== m.pidns || isPidAlive(h.pid)) return false;
+    try {
+      process.kill(-h.group, 0);
+      return false;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ESRCH") return false;
+    }
+    return removeJudgedLock(lock, { ino: statSync(lock).ino, content });
+  } catch {
+    return false;
+  }
 }
 
 /** Why update.lock is held, with the way out, for a refusal. */

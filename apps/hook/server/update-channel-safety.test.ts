@@ -7,7 +7,7 @@
  */
 import { afterEach, expect, test } from "bun:test";
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { acquireUpdateLock, autoUpdatePaths } from "@plannotator/server/auto-update";
@@ -176,14 +176,15 @@ test("a switch killed while it holds update.lock releases it at once: the next u
   const lock = autoUpdatePaths(dataDir).lock;
   expect(readFileSync(lock, "utf8")).toMatch(new RegExp(`^pid=${child.pid} group=${child.pid} host=`));
   expect(acquireUpdateLock(lock)).toBe(false);
+  // While it lives, a switch is refused.
+  expect(takeUpdateLock(dataDir)).toBeNull();
   process.kill(child.pid!, "SIGKILL");
   await new Promise((resolve) => child.on("exit", resolve));
-  // Past the 5 s grace every lock gets (set back rather than waited for).
-  const past = new Date(Date.now() - 6_000);
-  utimesSync(lock, past, past);
-  expect(acquireUpdateLock(lock)).toBe(true);
-  // Held now by the update that took it: a switch is refused, and says by whom and how out.
-  expect(takeUpdateLock(dataDir)).toBeNull();
+  // At once after its death, with no grace: the next switch takes it.
+  const release = takeUpdateLock(dataDir);
+  expect(release).not.toBeNull();
+  release!();
+  expect(existsSync(lock)).toBe(false);
 });
 
 test("Ctrl-C once the Inbox is stopped: nothing changes, the Inbox starts again, both locks and the staged file go", async () => {
