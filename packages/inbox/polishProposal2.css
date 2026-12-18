@@ -38,7 +38,9 @@ html:root[data-polish2~="ladder-inset"] .pn-inbox .ib-pbody.ib-folding .ib-messa
 html:root[data-polish2~="ink"] .pn-inbox :is(.ib-btn.ib-pri, .ib-later-at, .ib-chat-main, .ib-rstop-b, [data-compose-send], .ib-look-go, .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border)) {
   --primary: var(--foreground); --primary-foreground: var(--background); --ib-foot-send: var(--foreground);
 }
-html:root[data-polish2~="ink"] .pn-inbox :is(.ib-btn.ib-pri.ib-rsend, [data-compose-send], .ib-look-go):disabled {
+html:root[data-polish2~="ink"] .pn-inbox .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border) { background: color-mix(in oklab, var(--foreground) 12%, transparent); color: var(--foreground); }
+html:root[data-polish2~="ink"] .pn-inbox .question-block > div.border-t :is(button.ml-auto, .ml-auto > button.border):hover { background: color-mix(in oklab, var(--foreground) 18%, transparent); }
+html:root[data-polish2~="ink"] .pn-inbox :is(.ib-btn.ib-pri, [data-compose-send], .ib-look-go):is(:disabled, .ib-dis) {
   background: var(--ib-fill); border-color: transparent; color: var(--muted-foreground); opacity: 1;
 }
 
