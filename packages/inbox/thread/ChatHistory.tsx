@@ -2,6 +2,9 @@ import { cloneElement, Component, isValidElement, startTransition, type HTMLAttr
 import { atEnd } from '../seenOnSight';
 import { whenIdle } from '../fileStage';
 
+// A batch commits in one task, so a key pressed then waits for it. Fill in only after typing pauses.
+const QUIET_MS = 1000;
+
 interface Props {
   body: RefObject<HTMLElement | null>;
   enabled: boolean;
@@ -30,6 +33,8 @@ type Anchor = { row: HTMLElement; top: number; scroll: number } | null;
 export class ChatHistory extends Component<Props, State, Anchor> {
   state = { pending: later(this.props) };
   private cancel?: () => void;
+  private typed = -Infinity;
+  private onInput = () => { this.typed = performance.now(); };
 
   reveal(messageId: string): boolean {
     if (!this.state.pending.includes(messageId)) return false;
@@ -62,10 +67,14 @@ export class ChatHistory extends Component<Props, State, Anchor> {
   }
 
   componentDidMount() {
+    document.addEventListener('keydown', this.onInput, true);
+    document.addEventListener('input', this.onInput, true);
     this.schedule();
   }
 
   componentWillUnmount() {
+    document.removeEventListener('keydown', this.onInput, true);
+    document.removeEventListener('input', this.onInput, true);
     this.cancel?.();
   }
 
@@ -92,8 +101,15 @@ export class ChatHistory extends Component<Props, State, Anchor> {
 
   private schedule() {
     if (!this.state.pending.length || this.cancel) return;
+    const wait = this.typed + QUIET_MS - performance.now();
+    if (wait > 0) {
+      const timer = setTimeout(() => { this.cancel = undefined; this.schedule(); }, wait);
+      this.cancel = () => clearTimeout(timer);
+      return;
+    }
     this.cancel = whenIdle(() => {
       this.cancel = undefined;
+      if (performance.now() - this.typed < QUIET_MS) return this.schedule();
       startTransition(() => this.setState(({ pending }) => ({ pending: pending.slice(1) })));
     });
   }
