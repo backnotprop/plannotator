@@ -322,6 +322,7 @@ import { INBOX_DECISION_POST_ROUTE, postThreadDecisions } from "./inbox-decision
 import { DECISION_POST_DESTINATIONS, decisionPostDestinationOf } from "@plannotator/shared/inbox/decision-post";
 import { accountsTestOptions } from "./inbox-accounts";
 import { createClaudeUsage } from "./inbox-claude-usage";
+import { claudeInstallFolders } from "./inbox-claude-cli";
 import { createInboxAntigravityUsage } from "./inbox-antigravity-usage";
 import type { PlanUsageTool } from "./inbox-usage-reader";
 import { accountName, type AccountTool } from "./inbox-account-folders";
@@ -8940,8 +8941,14 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
     options.accounts?.environment ??
     (claudeDir !== undefined ? createAgentEnvironmentFor({ platform: process.platform, homeDir: agentEnvironment.homeDir, env: { HOME: agentEnvironment.homeDir, PATH: claudeDir } }) : agentEnvironment);
   /** Reading Claude's usage, and Add and Remove (inbox-claude-accounts.ts). */
-  const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...options.accounts, environment: accountsEnvironment });
-  const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir });
+  // The person's own: `claude` is also found where a launch finds it, past a short PATH (inbox-claude-cli.ts).
+  // A test's own agent home only: never a login shell's folders, which are the person's.
+  const claudeAlsoIn =
+    !options.accounts?.environment && claudeDir === undefined
+      ? { alsoIn: () => [...(process.env.PLANNOTATOR_TEST_SANDBOX || process.env.NODE_ENV === "test" ? [] : launch.loginPath()), ...claudeInstallFolders(accountsEnvironment.homeDir)] }
+      : {};
+  const claudeUsage = createClaudeUsage({ dataDir, cacheMs: forSpec.cacheMs, ...claudeAlsoIn, ...options.accounts, environment: accountsEnvironment });
+  const claudeAccounts = createClaudeAccounts({ environment: accountsEnvironment, dataDir, ...claudeAlsoIn });
   /** Codex's accounts, the read too, as Claude's (inbox-codex-accounts.ts). */
   const codexAccounts = createCodexAccounts({ environment: codexEnvironment, main: { read: readCodexUsage }, dataDir, ...(options.voice?.extraClis ? { extraClis: options.voice.extraClis } : {}) });
 

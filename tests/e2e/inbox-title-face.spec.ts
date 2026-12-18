@@ -4,7 +4,7 @@
  * through the real CLI pairing.
  *
  *  1. A thread on Laptop, read in Studio's window: the face beside the title, every agent message's icon, no arrow on
- *     the person's, and the title starting right above the names; the same as a thread of Studio's own.
+ *     the person's, and the names in one column; the title, face and names where a thread of Studio's own has them.
  *  2. Its pictures held back two seconds: nothing in the bar or the first message moves when they come.
  *  3. A second agent joins the open thread: the first message's name and words stay where they were; the newcomer's
  *     head draws its face.
@@ -122,7 +122,7 @@ test.afterAll(async () => {
   }
 });
 
-test('a thread on the linked computer: the face beside the title, each agent message its icon, the title above the names', async () => {
+test('a thread on the linked computer: the face beside the title, each agent message its icon, the title and names as on its own', async () => {
   const far = await thread(laptop, await agentOn(laptop, 'Claude Code', 'claude-code'), 'harbor rollout on Laptop', 'Release batch');
   const near = await thread(studio, await agentOn(studio, 'Claude Code', 'claude-code'), 'harbor rollout on Studio', 'Release batch');
   await expect.poll(async () => (await (await fetch(`${base(studio)}/api/inbox/threads?machines=1`)).text()).includes(far.id), { timeout: 20_000 }).toBe(true);
@@ -134,8 +134,10 @@ test('a thread on the linked computer: the face beside the title, each agent mes
     await expect(pane().locator('[data-message-article]')).toHaveCount(3);
     expect(await marks(), where).toEqual(['mark', 'none', 'mark']);
     const g = (seen[where] = await geometry());
-    expect(g.face).toMatchObject({ w: 30, h: 30 });
-    for (const x of g.names) expect(Math.abs(x - g.title), `${where}: a name ${x} under the title ${g.title}`).toBeLessThanOrEqual(2);
+    // Lean headers: the face is a 20 px mark.
+    expect(g.face).toMatchObject({ w: 20, h: 20 });
+    // Lean headers (approved pictures): the title starts 10 px after the 20 px face, no longer above the names.
+    for (const x of g.names) expect(Math.abs(x - g.names[0]!), `${where}: a name ${x} out of the names' column`).toBeLessThanOrEqual(1);
   }
   expect(seen.Laptop.title).toBe(seen.Studio.title);
   expect(seen.Laptop.names).toEqual(seen.Studio.names);
@@ -160,7 +162,7 @@ test('pictures held back, then a second agent joining: nothing the person reads 
   // still come in under them).
   const held = await geometry();
   expect({ title: held.title, face: held.face, x: held.firstName?.x }).toEqual({ title: before.title, face: before.face, x: before.firstName?.x });
-  for (const x of held.names) expect(Math.abs(x - held.title)).toBeLessThanOrEqual(2);
+  for (const x of held.names) expect(Math.abs(x - held.names[0]!)).toBeLessThanOrEqual(1);
   const heads = (await marks()).length;
   expect(await marks()).toEqual(['mark', 'none', 'mark']);
 
