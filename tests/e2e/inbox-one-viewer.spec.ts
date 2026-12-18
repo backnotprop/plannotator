@@ -215,8 +215,8 @@ for (const [where, side] of [['Decide on Laptop', 'laptop'], ['Decide on Studio 
       await expect(dialogOf(page)).toBeVisible();
       await expect(checked(q, 'Thursday')).toBeChecked();
       await expect.poll(() => waiting(plain.thread)).toBe(1);
-      const count = dialogOf(page).locator('[data-decision-comments] [data-comments-link]').first();
-      await expect(count).toHaveAccessibleName(/1 comment/);
+      const count = dialogOf(page).locator('[data-decision-comments] [data-draft-comments]');
+      await expect(count).toHaveText(/1 comment/);
       if (side === 'laptop') await shot(page, 'decide-03-back-on-the-card');
       await count.click();
       await expect(list(page)).toContainText('second test run');
@@ -273,8 +273,8 @@ for (const [where, side] of [['passed-up card on Laptop', 'laptop'], ['passed-up
       await expect(viewer(page)).toHaveCount(0);
       await expect.poll(() => waiting(worker.thread)).toBe(1);
       expect(await waiting(chat)).toBe(0);
-      const count = card.locator('[data-comments-link]').first();
-      await expect(count).toHaveAccessibleName(/1 comment/);
+      const count = card.locator('[data-draft-comments]');
+      await expect(count).toHaveText(/1 comment/);
       if (side === 'laptop') await shot(page, 'passed-up-03-back-on-the-card');
       await count.click();
       await expect(list(page)).toContainText('second test run');
