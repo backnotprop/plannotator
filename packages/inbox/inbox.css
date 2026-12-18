@@ -14056,6 +14056,7 @@ button.ib-ctxn-chip:focus-visible { outline: 2px solid color-mix(in oklch, var(-
 .pn-inbox .ib-rface > svg { width: 16px; height: 16px; }
 .pn-inbox .ib-rface:is(:hover, :focus-visible, [aria-expanded="true"]) { background: var(--muted); color: var(--foreground); }
 .pn-inbox .ib-rface:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.pn-inbox .ib-plus-e { display: inline-flex; width: 15px; justify-content: center; font-size: var(--ib-fs-14, 14px); line-height: 1; }
 @media (hover: hover) {
   .pn-inbox .ib-message:hover .ib-rface, .pn-inbox .ib-message:has(:focus-visible) .ib-rface { opacity: 1; pointer-events: auto; }
 }

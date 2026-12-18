@@ -226,6 +226,7 @@ export type { ThreadPaneProps };
 import { DeliveredLine, EndedActions } from '../parts/EndedActions';
 import { MessageReactHost, useMessageReactApi } from '../thread/MessageReactHost';
 import { newestAgentMessage } from '../thread/footAck';
+import { PlusReact } from '../thread/PlusReact';
 import { ClosedReplyButtons } from '../thread/ClosedReplyButtons';
 import { threadChipName } from '../threadChip';
 import { OpenQuestionsButton } from './OpenQuestions';
@@ -5151,12 +5152,14 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           session: replySession ?? root.to?.session ?? null, stop: coordinatorChat ? undefined : setStopSlot, empty: coordinatorChat && !resolved ? <div className="ib-work-room" aria-hidden="true" /> : null })}
         {nextChat.choice}
         {listHome && box.open && (
-          <ReplyBox
-            {...replyComposer.box.props}
-            away={boxAway.away}
-            variant={coordinatorChat ? { kind: 'chat', action: chatAction, tools: footTools } : undefined}
-            sendWord={planThread.sendWord}
-          />
+          <PlusReact message={coordinatorChat ? null : ackTarget} api={reactApi}>
+            <ReplyBox
+              {...replyComposer.box.props}
+              away={boxAway.away}
+              variant={coordinatorChat ? { kind: 'chat', action: chatAction, tools: footTools } : undefined}
+              sendWord={planThread.sendWord}
+            />
+          </PlusReact>
         )}
         {resolved ? (
           <ArchivedFoot movedTo={root.moved_to} shipIt={root.ship_it} asker={asker} onUnarchive={() => void resolve(false)} end={<ShipItFoot thread={thread} />} />
