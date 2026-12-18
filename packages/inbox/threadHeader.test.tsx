@@ -138,7 +138,7 @@ async function settle() {
   }
 }
 
-async function render(state: InboxListRow, phone = false, thread: InboxThread = THREAD, drawn: 'quiet' | 'new' = 'quiet', reviewView: ReviewView | null = null) {
+async function render(state: InboxListRow, phone = false, thread: InboxThread = THREAD, drawn: 'quiet' | 'new' = 'quiet', reviewView: ReviewView | null = null, over: Partial<Parameters<typeof ThreadPane>[0]> = {}) {
   const savedFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     if (String(input).includes('/attachments')) return Response.json({ serverSession: 's', attachments: ATTACHMENTS, annotations: [] });
@@ -175,6 +175,7 @@ async function render(state: InboxListRow, phone = false, thread: InboxThread = 
         onFull={() => {}}
         phone={phone}
         reviewView={reviewView}
+        {...over}
       />,
     );
   });
@@ -230,6 +231,19 @@ async function openMore() {
   await until(() => !!threadMenu(), 'the ⋯ menu');
   return threadMenu()!;
 }
+
+test.skipIf(!hasDom)("a coordinator's chat has no PR button, here or on a linked computer; an ordinary thread keeps it", async () => {
+  const pulls = row({ pulls: { count: 8, headline: { key: 'github.com/acme/harbor#7', state: 'merged' } } });
+  const far = { id: 'ibx_01JZSTVD10000000000000000S', name: 'Studio', state: 'online', marks: ['pulls'] } as NonNullable<Parameters<typeof ThreadPane>[0]['machine']>;
+  for (const machine of [null, far]) {
+    for (const coordinatorChat of [false, true]) {
+      await render(pulls, false, THREAD, 'quiet', null, { machine, coordinatorChat });
+      expect(!!head().querySelector('[data-pr-button]')).toBe(!coordinatorChat);
+      act(() => root!.unmount());
+      host!.remove();
+    }
+  }
+});
 
 test.skipIf(!hasDom)('the bar has no read button and no Snooze clock (desktop and phone): the subject comes first, then Artifacts, Expand, ⋯ (and × off a phone)', async () => {
   for (const state of [OPENED, WAITING, MARKED]) {
