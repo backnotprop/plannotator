@@ -24,7 +24,7 @@
  * `bunx playwright test -c tests/e2e/playwright.config.ts inbox-writes-after-restart.spec.ts`.
  */
 
-import { expect, test, type Page } from './inbox-test';
+import { expect, test, type Page, type Request } from './inbox-test';
 import { spawnSync } from 'node:child_process';
 import { cpSync, existsSync, renameSync, rmSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -145,18 +145,22 @@ function startOnACopy(): void {
   expect(start(['inbox', '--background'])).toBe(world.inbox);
 }
 
-/** Every write the page made that an Inbox took, until the page loads again. */
+/** Every write this page made that an Inbox took, until it navigates (a reload's new page is another page). */
 function writesTaken(page: Page): { list: string[]; reloaded: Promise<boolean> } {
   const list: string[] = [];
-  let loaded = false;
+  const sent = new Set<Request>();
+  let gone = false;
+  page.on('request', (req) => {
+    if (!gone && req.method() !== 'GET') sent.add(req);
+  });
   page.on('response', (res) => {
-    if (!loaded && res.request().method() !== 'GET' && res.ok()) list.push(`${res.request().method()} ${new URL(res.url()).pathname} ${res.status()}`);
+    if (sent.has(res.request()) && res.ok()) list.push(`${res.request().method()} ${new URL(res.url()).pathname} ${res.status()}`);
+  });
+  page.on('framenavigated', (frame) => {
+    if (frame === page.mainFrame()) gone = true;
   });
   const reloaded = new Promise<boolean>((resolve) => {
-    page.once('load', () => {
-      loaded = true;
-      resolve(true);
-    });
+    page.once('load', () => resolve(true));
     setTimeout(() => resolve(false), 30_000);
   });
   return { list, reloaded };
