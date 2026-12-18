@@ -29,7 +29,7 @@ export interface InboxArtifactMark {
   archived?: InboxMarkBy;
   trashed?: InboxMarkBy;
   /** Its bytes were removed (Empty trash or the timer): kept so the message can say when. */
-  removed?: { at: string; bytes?: number };
+  removed?: { at: string; bytes: number };
   /** The linked computer that keeps it, in a merged read; absent for this Inbox's own. */
   machine?: string;
 }
@@ -51,7 +51,7 @@ export interface InboxArtifactMarkRecord {
 
 /** What a Wall row and a thread's file say of their marks. Absent on a row from an Inbox before these marks. */
 export interface InboxArtifactRowMark {
-  key?: true;
+  key_set?: true;
   archived?: true;
   trashed_at?: string;
   days_left?: number;
@@ -107,7 +107,7 @@ export function inboxRowMark(mark: InboxArtifactMark | undefined, nowMs: number)
   if (!mark) return {};
   if (mark.removed) return { removed_at: mark.removed.at };
   return {
-    ...(mark.key_set ? { key: true as const } : {}),
+    ...(mark.key_set ? { key_set: true as const } : {}),
     ...(mark.archived ? { archived: true as const } : {}),
     ...(mark.trashed ? { trashed_at: mark.trashed.at, days_left: inboxTrashDaysLeft(mark.trashed.at, nowMs) } : {}),
   };

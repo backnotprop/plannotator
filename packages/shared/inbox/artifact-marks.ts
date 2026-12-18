@@ -58,7 +58,7 @@ export interface InboxMarksStore {
   readonly dir: string;
   thread(threadId: string): unknown;
   threadArtifactRefs(threadId: string): InboxArtifactRef<InboxMessage>[];
-  threadMessages(threadId: string): readonly InboxMessage[];
+  threadMessageIds(threadId: string): readonly string[];
   everyMessage(): Iterable<InboxMessage>;
   message(id: string): InboxMessage | null;
   onDeletion(listener: () => void): () => void;
@@ -282,7 +282,7 @@ export class InboxArtifactMarkBook {
 
   private familyAttachments(ref: InboxArtifactRef<InboxMessage>): InboxAttachment[] {
     const ids = new Set(familyIds(ref));
-    return this.store.threadMessages(ref.message.thread_id).flatMap((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].filter((a) => ids.has(a.id)));
+    return this.store.threadMessageIds(ref.message.thread_id).flatMap((id) => this.store.message(id) ?? []).flatMap((m) => [...(m.attachments ?? []), ...(m.inline_images ?? [])].filter((a) => ids.has(a.id)));
   }
 
   /**

@@ -553,7 +553,7 @@ export const ArtifactsView = forwardRef<HTMLHeadingElement, ArtifactsViewProps>(
   const pinned = pinnedKeys.map((key) => byKey.get(key)).filter((artifact): artifact is Artifact => !!artifact);
   const pinnedSet = new Set(pinned);
   const unpinned = pinned.length > 0 ? ordered.filter((artifact) => !pinnedSet.has(artifact)) : ordered;
-  const keyed = unpinned.filter((artifact) => markOf(artifact)?.key && !markOf(artifact)?.archived);
+  const keyed = unpinned.filter((artifact) => markOf(artifact)?.key_set && !markOf(artifact)?.archived);
   const archivedOnes = unpinned.filter((artifact) => markOf(artifact)?.archived);
   const rest = unpinned.filter((artifact) => !keyed.includes(artifact) && !archivedOnes.includes(artifact));
   const [archivedOpen, setArchivedOpen] = useState(false);
