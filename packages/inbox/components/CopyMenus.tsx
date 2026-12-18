@@ -27,6 +27,8 @@ import { WorkerMenuItems, type WorkerSteps } from '../coordinator/WorkerMenuItem
 import { QuestionsOnlyMenuItem } from '../thread/QuestionsOnlyMenuItem';
 import { TickRailMenuItem } from '../parts/TickRailMenu';
 import { CoordinatorMenuItem } from '../coordinator/CoordinatorMenuItem';
+import { ThreadDetailsItem } from '../parts/ThreadDetails';
+import type { ThreadFactsInput } from '../parts/threadFacts';
 import { useIsCoordinatorChat } from '../coordinator/coordinatorStore';
 import { askNewThreadFromMessage, NEW_THREAD_FROM_MESSAGE_LABEL, newThreadFromMessageOffered, newThreadFromMessageSending } from '../thread/newThreadFromMessage';
 import { useThreadShipMenu } from '../pulls/ThreadShip';
@@ -349,6 +351,8 @@ export function ThreadMore(
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
+    /** Details (parts/ThreadDetails.tsx): what the thread's top no longer says, one press away above Archive. */
+    details?: ThreadFactsInput;
     /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
       steps?: WorkerSteps;
@@ -693,6 +697,7 @@ export function ThreadMore(
                 )}
                 {!phone && <TickRailMenuItem threadId={thread.thread_id} />}
                 <CoordinatorMenuItem thread={thread} />
+                {props.details && <ThreadDetailsItem {...props.details} />}
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />
