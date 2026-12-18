@@ -50,7 +50,7 @@ export function WallTrashButton({ row }: { row: InboxArtifactRow }) {
 export function WallTileMore({ row, name }: { row: InboxArtifactRow; name: string }) {
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger render={<button type="button" className="ib-wall-more" aria-label={`More: ${name}`} data-wall-tile-more={row.key} />}>
+      <DropdownMenuTrigger render={<button type="button" className="ib-wall-tmore" aria-label={`More: ${name}`} data-wall-tile-more={row.key} />}>
         <Icon name="dots" size={16} />
       </DropdownMenuTrigger>
       <DropdownMenuContent align="start" sideOffset={4} className="min-w-[12rem]" data-wall-tile-menu="">

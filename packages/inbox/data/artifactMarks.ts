@@ -14,6 +14,7 @@ import { threadFilesStale } from './queries/files';
 export type ThreadArtifactMark = InboxArtifactRowMark & { key: string; ids: string[]; also: string[] };
 
 const byThread = new Map<string, ThreadArtifactMark[]>();
+const heard = new Map<string, string>();
 const listeners = new Set<() => void>();
 let version = 0;
 const changed = () => {
@@ -26,6 +27,10 @@ const subscribe = (listener: () => void) => (listeners.add(listener), () => void
 export function noteThreadMarks(threadId: string, model: unknown): void {
   const marks = (model as { artifact_marks?: unknown } | null)?.artifact_marks;
   if (!Array.isArray(marks)) return;
+  // Only a real change re-draws: every read of a thread's files lands here, and the Wall reads its page again on a change.
+  const text = JSON.stringify(marks);
+  if (heard.get(threadId) === text) return;
+  heard.set(threadId, text);
   byThread.set(threadId, marks as ThreadArtifactMark[]);
   changed();
 }
@@ -94,6 +99,7 @@ async function send(threadId: string, body: Record<string, unknown>, path = '/ar
 export async function setTrashed(threadId: string, key: string, name: string, trashed: boolean): Promise<boolean> {
   const marks = byThread.get(threadId);
   if (marks) byThread.set(threadId, marks.map((m) => (m.key === key ? { ...m, trashed_at: trashed ? new Date().toISOString() : undefined } : m)));
+  heard.delete(threadId);
   changed();
   const ok = await send(threadId, { thread_id: threadId, key, trashed });
   if (ok && trashed) sayToast?.({ icon: 'check', lead: 'Moved to trash', detail: name, onUndo: () => void setTrashed(threadId, key, name, false) });

@@ -120,7 +120,7 @@ async function laptopThread(m: Machine): Promise<{ thread: string; byName: Recor
   agents.push(agent);
   const sent = await agent.send({ project_path: project, subject: `Berth board on ${m.name}`, body: 'Plan, board and the probe log.', attachments: ['plan.md', 'board.png', 'probe.log', 'notes.md'] });
   const thread = sent.thread_id as string;
-  await agent.send({ project_path: project, thread, body: 'Key files set; the probe log was scratch.', key: ['plan.md', 'board.png'], archive: ['probe.log'] } as Parameters<SimAgent['send']>[0]);
+  await agent.send({ project_path: project, reply_to: thread, body: 'Key files set; the probe log was scratch.', key: ['plan.md', 'board.png'], archive: ['probe.log'] } as Parameters<SimAgent['send']>[0]);
   const model = await read<{ thread: { messages: { attachments?: { id: string; name: string }[] }[] } }>(m, `/api/inbox/threads/${thread}`);
   const byName = Object.fromEntries(model.thread.messages.flatMap((message) => (message.attachments ?? []).map((a) => [a.name, a.id])));
   return { thread, byName, project };

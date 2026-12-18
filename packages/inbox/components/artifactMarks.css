@@ -18,8 +18,8 @@
 .pn-inbox .ib-wall-line:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
 
 /* A touch screen's ⋯ on each tile (Pin, Move to trash): 28 px to see, 44 px to press. */
-.pn-inbox .ib-wall-more { display: none; position: relative; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--muted-foreground); background: color-mix(in oklch, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 80%, transparent); }
-.pn-inbox .ib-wall-more::after { content: ''; position: absolute; inset: -8px; }
+.pn-inbox .ib-wall-tmore { display: none; position: relative; place-items: center; width: 28px; height: 28px; border-radius: 7px; color: var(--muted-foreground); background: color-mix(in oklch, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 80%, transparent); }
+.pn-inbox .ib-wall-tmore::after { content: ''; position: absolute; inset: -8px; }
 
 /* The Trash page. */
 .pn-inbox .ib-wall-back { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted-foreground); }
@@ -42,7 +42,7 @@
   .pn-inbox .ib-wall-restore { opacity: 1; }
   .pn-inbox .ib-wall-line, .pn-inbox .ib-wall-empty, .pn-inbox .ib-wall-restore { min-height: 44px; }
   .ib-wall-trashb { display: none; }
-  .pn-inbox .ib-wall-more { display: grid; }
+  .pn-inbox .ib-wall-tmore { display: grid; }
   [data-wall-tile-menu] [role="menuitem"] { min-height: 44px; font-size: var(--ib-fs-14, 14px); }
 }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
