@@ -183,7 +183,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null, view: FileView | null = null, set: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view, set } }) : undefined;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const sendRef = useRef<HTMLButtonElement | null>(null);
-  const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile: openFile && ((file, focus, set) => openFile(file, focus, null, set)) });
+  const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile: openFile && ((file, focus, set) => openFile(file, focus, set ? 'full' : null, set)) });
   const [trying, setTrying] = useState<string | null>(null);
   // Words being said into one of its fields: Send waits for them.
   const voice = useOtherFieldVoice();
@@ -209,7 +209,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
       here.change(x, next);
     },
     openFile: openFile ? (file, view) => openFile(file, null, view ?? null) : undefined,
-    openChoice: openFile ? (messageId, key, image, choice) => openFile({ id: image.id, name: image.name }, null, null, optionSetAddress({ id: optionSetId(messageId, key) }, choice)) : undefined,
+    openChoice: openFile ? (messageId, key, image, choice) => openFile({ id: image.id, name: image.name }, null, 'full', optionSetAddress({ id: optionSetId(messageId, key) }, choice)) : undefined,
     tryPrototype: (key) => setTrying(key),
     openThread: () => onOpen(thread.thread_id),
     comments: comments.body,
