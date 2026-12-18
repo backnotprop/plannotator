@@ -416,7 +416,7 @@ describe.skipIf(!hasDom)("Escape: the window's ladder, one layer at a time", () 
     expect(bar()).toBeNull();
   });
 
-  test('not from a field, nor a key something else already used; from the bar's button, focus stays on it', async () => {
+  test('not from a field, nor a key something else already used; from the bar, focus stays on its button', async () => {
     draw();
     await turnOn();
     const field = document.createElement('input');
