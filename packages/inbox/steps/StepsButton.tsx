@@ -192,6 +192,8 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
             {/* The name with its "·", and the tail with its own: each stays or leaves the line whole (inbox.css). */}
             <span className="ib-st-lead">
               {line.position && !phone && <span className="ib-st-dot ib-st-at">·</span>}
+              {/* The name first, whole if it can be; its subagents' words only after a whole name, else on the hidden line. */}
+              <span className="ib-st-namewrap">
               <span
                 ref={line.live ? watchShimmer : undefined}
                 className="ib-st-name"
@@ -200,6 +202,8 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                 style={line.live ? ({ '--ib-st-spread': shimmerSpread(line.words) } as CSSProperties) : undefined}
               >
                 {line.live ? <span className="ib-st-light">{line.words}</span> : line.words}
+              </span>
+              {!phone && also?.words}
               </span>
             </span>
             {line.tail && (
@@ -215,8 +219,6 @@ export function StepsButton({ work, chat = false, lists, phone, onWaiting, board
                 +{more}
               </span>
             )}
-            {/* On a computer its subagents' words wrap away whole too, never cut to a sliver; the phone fit reads this line's own words. */}
-            {!phone && also?.words}
           </span>
           {phone && also?.words}
           {!phone && (
