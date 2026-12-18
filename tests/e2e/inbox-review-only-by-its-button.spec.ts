@@ -295,9 +295,19 @@ test('a picture choice in the viewer: its name, the next choice, a comment, Pick
     await page.waitForTimeout(700);
     await shot(page, '05c-comment-again-on-its-picture');
     // The jump opens the picture with its comments beside it: Escape closes them first; × closes the viewer.
+    await page.evaluate(() => {
+      const w = window as unknown as { __esc: unknown[] };
+      w.__esc = [];
+      const d = (e: KeyboardEvent, late: boolean) => e.key === 'Escape' && w.__esc.push({ late, t: (e.target as Element)?.outerHTML?.slice(0, 160), a: document.activeElement?.outerHTML?.slice(0, 160), pre: e.defaultPrevented, drawer: document.querySelectorAll('.ib-apanel').length, list: document.querySelectorAll('[data-comments-list]').length, dlg: [...document.querySelectorAll('dialog[open], [role=dialog], [data-popover-layer]')].map((x) => x.outerHTML.slice(0, 120)) });
+      window.addEventListener('keydown', (e) => d(e, false), true);
+      window.addEventListener('keydown', (e) => d(e, true));
+    });
     await page.keyboard.press('Escape');
     await expect(viewer(page)).toBeVisible();
-    await page.locator('[data-full-view-close]').click();
+    await page.waitForTimeout(400);
+    await page.keyboard.press('Escape');
+    await page.waitForTimeout(600);
+    console.log('ESCDIAG', JSON.stringify(await page.evaluate(() => (window as unknown as { __esc: unknown[] }).__esc)), await viewer(page).count(), await page.locator('[data-attachment-pane]').count());
     await expect(viewer(page)).toHaveCount(0);
     await expect(pics).toBeInViewport();
     await openList();
