@@ -9,7 +9,9 @@ export const withoutFile = (route: Route): Route => ({ ...route, file: null, ref
 export function paneChange(from: Route, to: Route, phone: boolean, inTabs: boolean) {
   if (from.thread !== to.thread || from.page !== to.page || !!from.artifacts !== !!to.artifacts ||
       from.guide !== to.guide || !!from.links !== !!to.links || (!hasFile(from) && !hasFile(to))) return null;
-  return phone && !inTabs && !hasFile(from) ? 'push' : 'replace';
+  // A full screen over the chat covers the window: its own entry, so Back closes it. A tab beside the chat is not one.
+  if (!hasFile(from) && (phone ? !inTabs : to.file?.view === 'full')) return 'push';
+  return 'replace';
 }
 
 // A worker is not the window's thread. Its id belongs in history.state only,
