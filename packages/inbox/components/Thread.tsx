@@ -2437,6 +2437,13 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
           await onChanged();
           return true;
         }
+        // A card whose key the Inbox does not know: no pick can ever land, so it is not owed (a Send must not stop on it
+        // forever); the toast says where the answer can still go.
+        if (cause instanceof InboxApiError && cause.code === 'question_not_found') {
+          if (answer && !newer) onToastNow.current?.({ icon: 'warn', lead: `Pick not saved: ${cause.message} Answer it with Reply instead.`, wrap: true });
+          await onChanged();
+          return true;
+        }
         // Not saved: the words stay, the person is told, and the next Send saves them or stops. A newer answer decides instead.
         kept = true;
         if (!newer) {
