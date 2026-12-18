@@ -163,6 +163,25 @@ async function pickHour(page: Page, scope = '.ib-rbox'): Promise<void> {
   await page.locator('[data-reply-plus-menu] [data-snooze-choice="hour"]').click();
 }
 const line = (page: Page) => page.locator('[data-later-line="waiting"]');
+/**
+ * Opens a thread by its address: a thread read in one window is read on both computers, so it may stand in a closed
+ * section (Quiet) of the other window's list.
+ */
+async function openRow(page: Page, thread: string): Promise<void> {
+  await page.goto(`${new URL(page.url()).origin}/#thread=${thread}`);
+  await expect(page.locator(`section.ib-pane[data-thread-id="${thread}"]`)).toBeVisible({ timeout: 40_000 });
+}
+async function openReply(page: Page, thread: string): Promise<void> {
+  await openRow(page, thread);
+  await page.locator('.ib-pfoot').getByRole('button', { name: 'Reply' }).click();
+  await expect(page.locator('.ib-rbox textarea')).toBeVisible();
+}
+async function pickHour(page: Page, scope = '.ib-rbox'): Promise<void> {
+  await page.locator(`${scope} [data-reply-plus]`).first().click();
+  await page.locator('[data-reply-plus-item="later"]').click();
+  await page.locator('[data-reply-plus-menu] [data-snooze-choice="hour"]').click();
+}
+const line = (page: Page) => page.locator('[data-later-line="waiting"]');
 /** Opens a thread from the list; when its row is not there, says which rows the list holds. */
 async function openRow(page: Page, thread: string): Promise<void> {
   const row = page.locator(`[data-thread-id="${thread}"]`).first();

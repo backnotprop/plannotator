@@ -55,7 +55,7 @@ function inbox() {
   writeFileSync(join(home, '.claude.json'), JSON.stringify({ projects: Object.fromEntries(Object.values(folders).map((folder) => [folder, { hasTrustDialogAccepted: true }])) }));
   // The environment inbox-launch-claude.spec.ts starts its Inbox with (launch off at start, turned on after).
   const env = {
-    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
+    PATH: `${bin}:/usr/bin:/bin`, HOME: home, SHELL: fake.shell, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0',
     PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: CLOSED,
   };
