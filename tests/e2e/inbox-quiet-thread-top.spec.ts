@@ -26,6 +26,8 @@ let pair = '';
 
 type Send = Parameters<SimAgent['send']>[0];
 const pane = (page: Page) => page.locator('section.ib-pane').first();
+/** Seen takes room: a clipped screen-reader word is 1 px, and Playwright calls that visible. */
+const seen = (el: Element) => { const box = el.getBoundingClientRect(); return box.width > 1 && box.height > 1; };
 const firstTop = (page: Page) => pane(page).locator('article.ib-message').first().evaluate((el) => {
   const body = el.closest('.ib-pbody')!;
   return Math.round(el.getBoundingClientRect().top - body.getBoundingClientRect().top + body.scrollTop);
@@ -41,7 +43,7 @@ test.beforeAll(async () => {
   markTourDecided(dataDir);
   writeFileSync(join(dataDir, 'config.json'), JSON.stringify({ inboxReveals: { ...E2E_GROUP_TIP_SEEN } }));
   const env = {
-    PATH: '/usr/bin:/bin', HOME: home, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
+    PATH: '/usr/bin:/bin', HOME: home, PLANNOTATOR_TEST_SANDBOX: root, PLANNOTATOR_DATA_DIR: dataDir, PLANNOTATOR_BROWSER: NO_BROWSER, NO_BROWSER,
     PLANNOTATOR_INBOX_CONNECT: '0', PLANNOTATOR_INBOX_TAILSCALE: '0', PLANNOTATOR_INBOX_PHONES: '0', PLANNOTATOR_INBOX_NOTES: '0',
     PLANNOTATOR_UPDATE_CHECK: '0', PLANNOTATOR_RELAY_URL: 'http://127.0.0.1:9',
   };
@@ -91,7 +93,7 @@ test('a plain thread has no line above its first message, and nothing there move
     return found;
   });
   expect(tall).toEqual([]);
-  await expect(pane(page).locator('[data-thread-meta-rest]')).not.toBeVisible();
+  expect(await pane(page).locator('[data-thread-meta-rest]').evaluate(seen)).toBe(false);
   await expect(pane(page).locator('[data-thread-meta-rest]')).toHaveText(/3 messages/);
   const before = await firstTop(page);
   await claude.send({ project_path: project, reply_to: plainRoot, body: 'April has one row with a missing height.', agent_session: 'ses-quiet-1' } as Send);
@@ -113,11 +115,11 @@ test('"to you" leaves the eye, "to Bob Tully" stays', async ({ browser }) => {
   const own = pane(page).locator('article.ib-message[data-author="person"]').last();
   await expect(own).toBeVisible({ timeout: 20_000 });
   if (await own.locator('[data-fold-head]').count()) await own.locator('.ib-fline').first().waitFor();
-  await expect(own.locator('.ib-fl-to')).toBeVisible();
+  expect(await own.locator('.ib-fl-to').evaluate(seen)).toBe(true);
   await expect(own.locator('.ib-fl-to')).toContainText('to Bob Tully');
   const agentTo = pane(page).locator('article.ib-message[data-author="agent"][data-open] .ib-fl-to').first();
   await expect(agentTo).toHaveText(/to you/);
-  await expect(agentTo).not.toBeVisible();
+  expect(await agentTo.evaluate(seen)).toBe(false);
   await page.context().close();
 });
 

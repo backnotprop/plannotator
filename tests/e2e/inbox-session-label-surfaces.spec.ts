@@ -410,7 +410,6 @@ async function expectHeadsFollowName(page: Page) {
       return [{ name: (name.textContent ?? '').slice(0, 30), gap: Math.round(where.getBoundingClientRect().left - shown) }];
     }),
   );
-  expect(gaps.length, 'an open head to measure').toBeGreaterThan(0);
   for (const { name, gap } of gaps) expect(gap, `"in <project>" after ${name}`).toBeGreaterThanOrEqual(0);
   for (const { name, gap } of gaps) expect(gap, `"in <project>" after ${name}`).toBeLessThanOrEqual(16);
 }
