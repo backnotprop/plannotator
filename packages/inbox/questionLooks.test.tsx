@@ -76,6 +76,7 @@ describe.skipIf(!hasDom)('things to look at in Decision mode', () => {
         onOpenMessage={() => {}}
         onOpenFileRef={() => {}}
         onImage={() => {}}
+        onPicture={() => {}}
         onOptionSet={() => {}}
         onTryPrototype={() => {}}
         fieldOpenRef={{ current: null }}

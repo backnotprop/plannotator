@@ -18,6 +18,7 @@ import { CoordinatorWorker, WorkerHistory } from './CoordinatorWorker';
 import { heldEntries, type CoordinatorLines } from './useCoordinatorLines';
 import type { ChatFileTabs, WorkerTarget } from './CoordinatorScreen';
 import { fileKindOf, sameFile, tabsByCoordinator, type CoordinatorFileTab } from './coordinatorFiles';
+import { viewerClosesBack } from '../app/decideViewer';
 import { useFullFileBack } from './fullFileBack';
 import { paneGutters } from '../stack';
 import { COORDINATOR_SPLIT } from './coordinatorRoom';
@@ -373,7 +374,7 @@ export function CoordinatorTabs({ showWorkers, coordinator, thread, lines, host,
                     <CoordinatorWorker host={host} line={line} phone={phone} target={selected ? target : null}
                       visible={viewing && selected} active={viewing && selected && workerFocus} onFocus={() => onWorkerFocus(true)}
                       close={() => close(key)} file={selected ? (fileOf ?? null) : null} namedFile={selected ? (refOf ?? null) : null}
-                      openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : closeFile(key))}
+                      openFile={(file, name) => (file ? show({ id: key, file, fileName: name }) : viewerClosesBack(key) || closeFile(key))}
                       openNamedFile={(ref, name) => (ref ? show({ id: key, ref, fileName: name }) : closeFile(key))} />
                   </WorkerHeader.Provider>
                 </FileTools.Provider>

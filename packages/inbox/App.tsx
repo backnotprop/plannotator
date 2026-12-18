@@ -5947,7 +5947,7 @@ function Inbox() {
           onClose={closeDecide}
         />
       )}
-      {decisionModeOn && decide?.tucked && !(phone && (fileOpen || route.guide)) && <DecisionPill phone={phone} left={decideLeft} thread={route.page === 'inbox' && route.thread === decide.thread ? null : decide.title} onResume={() => setDecide((current) => (current ? { ...current, tucked: false } : current))} />}
+      {decisionModeOn && decide?.tucked && !decide.viewer && !(phone && (fileOpen || route.guide)) && <DecisionPill phone={phone} left={decideLeft} thread={route.page === 'inbox' && route.thread === decide.thread ? null : decide.title} onResume={() => setDecide((current) => (current ? { ...current, tucked: false } : current))} />}
       <div className="ib-sr" aria-live="polite" data-inbox-live="">
         {said}
       </div>
