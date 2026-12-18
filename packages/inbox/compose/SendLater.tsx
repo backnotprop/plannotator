@@ -15,11 +15,6 @@ export const LaterBox = createContext<string | null>(null);
 export const useLaterBox = () => useContext(LaterBox);
 
 const HOLD_MS = 450;
-/**
- * Where a picked time stands in a coordinator's chat, until the owner picks from the pictures: false, a pill of its own
- * before the round Send (A); true, joined to Send as one pill, as in a thread's reply box (B). A thread's box ignores it.
- */
-const CHAT_TIME_JOINED = false;
 
 /** Snooze's menu and picker, with Send later's times. */
 export function LaterTimes({ view, onView, onBack, onPick, onClose }: { view: SnoozeView; onView: (view: SnoozeView) => void; onBack?: () => void; onPick: (at: string) => void; onClose: () => void }) {
@@ -57,13 +52,13 @@ function TimesMenu({ box, phone, open, setOpen, anchor, trigger }: { box: string
 }
 
 /** The box's part around Send (ReplyBoxParts `SendWrap`). */
-export function LaterSendWrap({ send, phone, chat }: { send: ReactNode; phone: boolean; chat: boolean }) {
+export function LaterSendWrap({ send, phone }: { send: ReactNode; phone: boolean }) {
   const box = useLaterBox();
   if (!box) return <>{send}</>;
-  return <LaterSend box={box} send={send} phone={phone} chat={chat} />;
+  return <LaterSend box={box} send={send} phone={phone} />;
 }
 
-export function LaterSend({ box, send, phone }: { box: string; send: ReactNode; phone: boolean; chat: boolean }) {
+export function LaterSend({ box, send, phone }: { box: string; send: ReactNode; phone: boolean }) {
   const armed = useLaterArmed(box);
   const [open, setOpen] = useState(false);
   const held = useRef<{ timer: ReturnType<typeof setTimeout> | null; fired: boolean }>({ timer: null, fired: false });
@@ -74,7 +69,7 @@ export function LaterSend({ box, send, phone }: { box: string; send: ReactNode; 
   };
   const anchor = () => hold.current?.querySelector('button') ?? hold.current;
   return (
-    <span className="ib-later-send" data-later-armed={armed ? ('at' in armed ? '' : 'blocked') : undefined} data-later-joined={CHAT_TIME_JOINED || undefined}>
+    <span className="ib-later-send" data-later-armed={armed ? ('at' in armed ? '' : 'blocked') : undefined}>
       <span
         ref={hold}
         className="ib-later-hold"

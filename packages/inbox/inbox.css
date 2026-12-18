@@ -14396,14 +14396,15 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
   .pn-inbox .ib-later-at { height: 44px; }
 }
-/* A coordinator's chat (its one-line pill, coordinator/chatBox.css): Send stays the round button in its own place; the
-   time picked stands just before it, as its own small pill, in a column the row makes for it. */
+/* A coordinator's chat (its one-line pill, coordinator/chatBox.css): Send and the time picked read as one pill, as in a
+   thread's box, the time on Send's right in a column the row makes for it. */
 .pn-inbox .ib-chatbar .ib-later-send[data-later-armed] { display: contents; }
 .pn-inbox .ib-rrow.ib-chatbar:has(.ib-later-send[data-later-armed]) { grid-template-columns: auto minmax(0, 1fr) auto auto auto auto; }
-.ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-later-at { grid-area: 1 / 5; height: var(--chat-size); margin: 0; border-radius: 999px; }
-.ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-chat-action { grid-area: 1 / 6; }
-.ib-chatbar:has(.ib-later-send[data-later-armed]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-later-at { grid-area: 2 / 5; }
-.ib-chatbar:has(.ib-later-send[data-later-armed]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-action { grid-area: 2 / 6; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-chat-action { grid-area: 1 / 5; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-chat-action .ib-chat-main { border-radius: 999px 0 0 999px; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]) .ib-later-at { grid-area: 1 / 6; height: var(--chat-size); margin: 0 0 0 calc(1px - var(--chat-gap)); padding-left: 8px; border-radius: 0 999px 999px 0; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-chat-action { grid-area: 2 / 5; }
+.pn-inbox .ib-chatbar:has(.ib-later-send[data-later-armed]):has(.ib-rtext:not(:placeholder-shown), .ib-rfiles) .ib-later-at { grid-area: 2 / 6; }
 /* The waiting line at the end of its thread: one quiet line; its actions right after the words, on pointing. */
 .ib-later-lines { display: flex; flex-direction: column; gap: 2px; margin: 10px 0 2px; }
 .ib-later-line { display: flex; align-items: center; gap: 8px; min-height: 28px; padding: 2px 8px; border-radius: 8px; color: var(--muted-foreground); font-size: var(--ib-fs-13, 13px); }

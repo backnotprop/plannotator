@@ -142,7 +142,7 @@ import { AuthorNamesProvider, useThreadAuthors } from '../thread/authorNames';
 import { LaunchDeleteConfirm } from '../parts/LaunchDeleteConfirm';
 import { messageFilePress } from '../thread/messageFilePress';
 import type { MessageActs } from '../parts/messageActs';
-import { useSendReply } from '../data/actions/send'; import { laterArmedAt } from '../data/later';
+import { useSendReply } from '../data/actions/send'; import { laterArmedAt, laterPutBackHere } from '../data/later';
 import { forgetLateCopy, forgetUnlessLate, gaveUp, landedRecord, lateKeysOf, replyLanded, sendErrors, unconfirmed, unconfirmedSend, UNCONFIRMED_MS, type UnconfirmedSend } from '../data/actions/sendLanded';
 import { outboxLine } from '../machines';
 import { noteOpenIn, pendingReply, previewPicks, replyTiles } from '../thread/pendingReply';
@@ -2177,7 +2177,7 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
       if (answer.draft) {
         setBox({ open: true, text: answer.draft.body });
         takeDraftFiles(answer.draft.files ?? [], answer.draft.body);
-        announce('This reply changed in another window.');
+        if (!laterPutBackHere(thread.thread_id, answer.draft.body)) announce('This reply changed in another window.');
       } else {
         // Sent or discarded elsewhere: nothing of it is left to show (a file still uploading here keeps the box open).
         takeDraftFiles([], '');

@@ -142,6 +142,13 @@ export async function laterSchedule(kind: 'reply' | 'new', target: { messageId?:
 
 export type LaterOp = 'send_now' | 'retry' | 'ok' | 'cancel';
 
+/** A reply's words this window just put back as its box's draft (Edit, Cancel): reading them back is the person's own act. */
+const putBackHere = new Map<string, { words: string; at: number }>();
+export const laterPutBackHere = (threadId: string, body: string): boolean => {
+  const own = putBackHere.get(threadId);
+  return !!own && Date.now() - own.at < 15_000 && body.startsWith(own.words);
+};
+
 /** A reply's Edit opens its thread's box, then reads the draft it put back into it (set by thread/ThreadSlot.tsx). */
 let editedReply: ((threadId: string) => void) | null = null;
 export const laterOnEditedReply = (open: (threadId: string) => void) => void (editedReply = open);
@@ -152,6 +159,7 @@ export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promis
   const threadId = row.thread_id ?? (row.kind === 'new' ? row.id : null);
   // A key, as every write another computer's door takes.
   const body = { ...(op === 'edit' || op === 'cancel' ? { op: 'cancel', put_back: true } : { op }), idempotency_key: crypto.randomUUID() };
+  if ((op === 'edit' || op === 'cancel') && row.kind === 'reply' && threadId) putBackHere.set(threadId, { words: row.words, at: Date.now() });
   const answer = await post<{ draft?: InboxDraft }>(urlFor(threadId, `/${encodeURIComponent(row.id)}`), body);
   if (op === 'edit' && Date.parse(row.send_at) > Date.now()) armed.set(row.kind === 'new' ? 'compose' : (threadId ?? ''), { at: row.send_at });
   if (row.kind === 'new') void laterRecordRead(row.id);
@@ -160,13 +168,13 @@ export async function laterAct(row: InboxLaterRow, op: LaterOp | 'edit'): Promis
   return answer;
 }
 
-/** One scheduled message by id, read on the computer that keeps it: `gone` once sent's record left or it was cancelled. */
+/** One scheduled message by id, read on the computer that keeps it: `gone` once it was cancelled. */
 const one = new Map<string, InboxLaterRow | 'gone'>();
 async function laterRecordRead(id: string): Promise<void> {
-  // Cancelled: nothing comes back, and every read again would be a 404 in the console.
   if (one.get(id) === 'gone') return;
   try {
-    one.set(id, (await get<{ later: InboxLaterRow }>(urlFor(id, `/${encodeURIComponent(id)}`))).later);
+    // A cancelled one answers `later: null` (with `cancelled`, as it last was): gone.
+    one.set(id, (await get<{ later: InboxLaterRow | null }>(urlFor(id, `/${encodeURIComponent(id)}`))).later ?? 'gone');
   } catch (cause) {
     if (cause instanceof InboxApiError && cause.status === 404) one.set(id, 'gone');
     else return;

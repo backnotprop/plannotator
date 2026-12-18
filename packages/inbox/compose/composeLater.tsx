@@ -18,7 +18,7 @@ export function ComposePlus({ phone, onFiles }: { phone: boolean; onFiles: (file
   );
 }
 
-export const ComposeLaterSend = ({ phone, send }: { phone: boolean; send: ReactNode }) => <LaterSend box={BOX} send={send} phone={phone} chat={false} />;
+export const ComposeLaterSend = ({ phone, send }: { phone: boolean; send: ReactNode }) => <LaterSend box={BOX} send={send} phone={phone} />;
 
 /** Send pressed with a time picked: scheduled on the computer that starts it. True when it was. */
 export async function composeSendLater(input: object, machine: string | null): Promise<boolean> {

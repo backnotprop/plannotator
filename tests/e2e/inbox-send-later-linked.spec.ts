@@ -231,6 +231,9 @@ test("a. a reply scheduled in Studio's window for Laptop's thread waits on Lapto
   await act(s.page, 'edit');
   await expect(s.page.locator('.ib-rbox textarea')).toHaveValue(/Merge the retry worker/);
   await expect(s.page.locator('[data-later-at]')).toBeVisible();
+  // The person's own Edit is not another window's change: nothing says so to a screen reader.
+  await s.page.waitForTimeout(1_000);
+  await expect(s.page.locator('[data-fold-live]', { hasText: 'another window' })).toHaveCount(0);
   await expect.poll(async () => (await later(laptop)).length).toBe(0);
   await s.page.locator('[data-reply-send]').click();
   await expect(line(s.page)).toHaveCount(1);
@@ -376,16 +379,10 @@ test('C. a coordinator chat: + → Send later in its pill, the time picked, the 
   await s.page.locator('[data-reply-plus-item="later"]').click();
   await s.page.locator('[data-reply-plus-menu] [data-snooze-choice="hour"]').click();
   await expect(bar.locator('[data-later-at]')).toBeVisible();
-  // The round Send keeps its place and size; the time stands before it (option A, as built).
-  await expect(bar.locator('.ib-chat-main')).toHaveCSS('border-radius', '50%');
-  await shot(s.page, 'C-2a-time-picked-chip-before-send');
-  await closeUp(s.page, 'C-2a-time-picked-chip-before-send', ['.ib-chatbar']);
-  // Option B, the built CSS behind SendLater.tsx's CHAT_TIME_JOINED (off): the same switch, flipped on this page only.
-  await s.page.locator('.ib-chatbar .ib-later-send').evaluate((el) => el.setAttribute('data-later-joined', 'true'));
+  // Send and the time read as one pill, as in a thread's box: Send's right side meets the time.
   await expect(bar.locator('.ib-chat-main')).toHaveCSS('border-top-right-radius', '0px');
-  await shot(s.page, 'C-2b-time-picked-joined-pill');
-  await closeUp(s.page, 'C-2b-time-picked-joined-pill', ['.ib-chatbar']);
-  await s.page.locator('.ib-chatbar .ib-later-send').evaluate((el) => el.removeAttribute('data-later-joined'));
+  await shot(s.page, 'C-2-joined');
+  await closeUp(s.page, 'C-2-joined', ['.ib-chatbar']);
   await bar.locator('[data-reply-send]').click();
   await expect(line(s.page)).toContainText('After the signing fix lands');
   expect(await mine(studio, chat, 'After the signing fix lands')).toBe(0);

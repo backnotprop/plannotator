@@ -58,6 +58,8 @@ export function createInboxLater(deps: InboxLaterDeps) {
   const iso = () => new Date(now()).toISOString();
   const file = join(deps.dir, INBOX_LATER_FILE);
   const records = new Map<string, InboxLater>();
+  /** Cancelled ones, as they last were: a window that still shows one reads that it is gone, not a 404. */
+  const cancelled = new Map<string, InboxLaterRow>();
   const inflight = new Set<string>();
   let timer: ReturnType<typeof setTimeout> | null = null;
   let interval: ReturnType<typeof setInterval> | null = null;
@@ -67,8 +69,11 @@ export function createInboxLater(deps: InboxLaterDeps) {
       if (!line.trim()) continue;
       try {
         const record = JSON.parse(line) as InboxLater & { deleted?: true };
-        if (record.deleted) records.delete(record.id);
-        else records.set(record.id, record);
+        if (record.deleted) {
+          const last = records.get(record.id);
+          if (last) cancelled.set(record.id, inboxLaterRow(last));
+          records.delete(record.id);
+        } else records.set(record.id, record);
       } catch {
         // A torn last line (the computer lost power mid-write): the line before it stands.
       }
@@ -236,6 +241,7 @@ export function createInboxLater(deps: InboxLaterDeps) {
         const draft = input.put_back === true ? (deps.putBack?.(record) ?? undefined) : undefined;
         append({ id, deleted: true, at: iso() });
         records.delete(id);
+        cancelled.set(id, inboxLaterRow(record));
         deps.changed?.();
         arm();
         return { later: null, cancelled: inboxLaterRow(record), ...(draft ? { draft } : {}) };
@@ -292,7 +298,7 @@ export function createInboxLater(deps: InboxLaterDeps) {
         }
         const id = path.slice("/api/inbox/later/".length);
         if (!/^ltr_[a-z0-9]+$/.test(id)) return reply({ error: "No such scheduled message.", code: "later_not_found" }, 404);
-        if (req.method === "GET") return reply({ later: api.get(id) });
+        if (req.method === "GET") return reply(cancelled.has(id) && !records.has(id) ? { later: null, cancelled: cancelled.get(id) } : { later: api.get(id) });
         if (req.method !== "POST") return reply({ error: "Use GET or POST." }, 405);
         const body = await readBody(req);
         return reply(await api.act(id, body, byOf(body, person(body))));

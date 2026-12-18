@@ -512,7 +512,7 @@ export interface ReplyBoxParts<Scope extends ReplyMentionsScope = ReplyMentionsS
   /** The row's +: Attach a file, and Canvas when `onCanvas` is given. */
   PlusMenu?(props: { phone: boolean; iconSize: number; onFiles: (files: FileList) => void; onCanvas: (() => void) | null; onSkills?: () => void }): ReactNode;
   /** Around Send (a chat's own Send too): the host's Send later (its hold, its right-click, its picked time). Absent: Send alone. */
-  SendWrap?(props: { send: ReactNode; phone: boolean; chat: boolean }): ReactNode;
+  SendWrap?(props: { send: ReactNode; phone: boolean }): ReactNode;
   /** `compact`: two or more rows stand behind one line that opens them (a coordinator's box on a phone). */
   Answers?(props: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean }): ReactNode;
   Actions?(props: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void; compact?: boolean }): ReactNode;

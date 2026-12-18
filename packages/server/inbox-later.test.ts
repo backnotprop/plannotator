@@ -125,6 +125,20 @@ test("cancel and edit at the due second: before the send they win, after it they
   expect([...written.values()].some((w) => w.body.words === "Keep me")).toBe(false);
 });
 
+test("a window still showing a cancelled one reads it as gone with its last state, not a 404, after a restart too", async () => {
+  const later = make();
+  const kept = later.create(reply("Cancel me"), person);
+  await later.act(kept.id, { op: "cancel" }, person);
+  for (const each of [later, make()]) {
+    const url = new URL(`http://x/api/inbox/later/${kept.id}`);
+    const res = await each.route(new Request(url, { method: "GET" }), url, async () => ({}), () => true);
+    expect(res!.status).toBe(200);
+    expect(await res!.json()).toMatchObject({ later: null, cancelled: { id: kept.id, state: "waiting", words: "Cancel me" } });
+  }
+  const none = new URL("http://x/api/inbox/later/ltr_neverwas");
+  expect((await later.route(new Request(none, { method: "GET" }), none, async () => ({}), () => true))!.status).toBe(404);
+});
+
 test("a command's words wait for the person's OK, and only the person can give it", async () => {
   const later = make();
   const row = later.create(reply("From an agent"), { kind: "command", name: "Charlie Dunn" });

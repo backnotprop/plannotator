@@ -174,8 +174,8 @@ export function ReplyBox<Scope extends ReplyMentionsScope = ReplyMentionsScope>(
       <span className="ib-rsend-w">{w.send}</span>
     </button>
   );
-  const send = bare && SendWrap ? <SendWrap send={bare} phone={phone} chat={false} /> : bare;
-  const chatAction = chat && !routeChoiceOpen && variant.action && SendWrap ? <SendWrap send={variant.action} phone={phone} chat /> : chat && !routeChoiceOpen ? variant.action : null;
+  const send = bare && SendWrap ? <SendWrap send={bare} phone={phone} /> : bare;
+  const chatAction = chat && !routeChoiceOpen && variant.action && SendWrap ? <SendWrap send={variant.action} phone={phone} /> : chat && !routeChoiceOpen ? variant.action : null;
   const clip = onAttachFiles && PlusMenu ? (
     <PlusMenu iconSize={phone || chat ? 20 : 16} phone={phone} onCanvas={onCanvas} onFiles={onAttachFiles} onSkills={chat ? skills?.onOpen : undefined} />
   ) : null;
