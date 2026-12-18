@@ -2,8 +2,9 @@
  * A list row's letter marks (letterMarks.tsx), moved out of InboxList.tsx. In a list's rows the marks are the list's,
  * read once for every row (`ListRowMarks`, given through `useGivenRowMarks`); a row drawn anywhere else reads them itself.
  */
+import type { ReactNode } from 'react';
 import type { InboxListRow } from '@plannotator/core/inbox-types';
-import { LetterMark, ProjectMark, showsProjects, showsThreads, useGivenRowMarks, useRowMarks, type MarksChoice } from '../letterMarks';
+import { LetterMark, ProjectMark, showsProjects, showsThreads, useGivenRowMarks, useRowMarks, type MarksChoice, type RowMarksLook, ListRowMarks } from '../letterMarks';
 import { titleOf } from './rowParts';
 
 type AvatarProps = { row: InboxListRow; size: 24 | 30 };
@@ -48,6 +49,17 @@ function drawRowProjectMark(row: InboxListRow, marks: MarksChoice) {
 
 /** Whether the row leads with an avatar (style "Avatar", some marks on): three-line and phone rows make room for it. */
 export function useAvatarRow(): boolean {
-  const { marks } = useRowMarks();
-  return marks.style === 'avatar' && marks.what !== 'off';
+  return avatarRowOf(useRowMarks());
+}
+
+const avatarRowOf = ({ marks }: RowMarksLook) => marks.style === 'avatar' && marks.what !== 'off';
+
+/** A desktop row reads the marks its list gives: no store hooks per row. `GivenRowMarks` gives a row drawn alone its own. */
+export function useListAvatarRow(): boolean {
+  const marks = useGivenRowMarks();
+  return !!marks && avatarRowOf(marks);
+}
+
+export function GivenRowMarks({ children }: { children: ReactNode }) {
+  return useGivenRowMarks() ? children : <ListRowMarks>{children}</ListRowMarks>;
 }

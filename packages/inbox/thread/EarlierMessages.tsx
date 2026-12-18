@@ -16,7 +16,7 @@ export function EarlierMessages({ run, fold, messages, stepRun }: {
   stepRun: (run: number, all: boolean) => void;
 }) {
   const rest = stillHidden(fold.hidden[run]!, fold.shown[run]);
-  const total = rest.length;
+  const total = rest.length + (run === 0 ? fold.omitted ?? 0 : 0);
   const n = Math.min(FOLD_STEP, total), runs = earlierRunsLabel(rest, messages);
   return (
     <div className="ib-mfold ib-mfold-steps" data-middle-fold="" role="group" aria-label={`${plural(total, 'earlier message')} folded`}>

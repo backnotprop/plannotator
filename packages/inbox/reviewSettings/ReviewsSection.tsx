@@ -17,7 +17,7 @@ export function useReviewsShown(settings: SettingsModel | null): boolean {
 
 export function ReviewsSection({ phone }: { phone: boolean }) {
   return (
-    <PanePart loading={<div className="ib-skel" aria-hidden="true" />} onFailed={ReviewsSettingsPart.retry}>
+    <PanePart loading={<div className="ib-skel" aria-hidden="true" />} onFailed={ReviewsSettingsPart.retry} load={ReviewsSettingsPart.preload}>
       <ReviewsSettingsPart.Part phone={phone} />
     </PanePart>
   );

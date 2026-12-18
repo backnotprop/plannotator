@@ -42,6 +42,7 @@ import { threadOpenQuestions } from '../openQuestions';
 import { threadLink } from '../rowMenu';
 import { usePhone } from '../phone';
 import type { Decide } from './WaitingCard';
+import type { FileView } from '../fileView';
 import { PlanCard } from '../plan/PlanCard';
 import type { PlanDecisionSwitch, SharedPlanThread } from '../plan/planShare';
 import { useCoordinatorMarks } from './coordinatorFocus';
@@ -178,7 +179,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
   const waits = questions.map((x) => here.lineOf(idOf(x))).find(Boolean) ?? null;
   // A picture, film or page the card names opens as in its thread (fileView.ts: full screen with its Reply, unless the
   // person chose side by side), in that thread's own viewer: a comment there is the thread's.
-  const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view: null } }) : undefined;
+  const openFile = openWorker ? (file: { id: string; name: string }, focus: string | null = null, view: FileView | null = null) => void openWorker({ id: thread.thread_id, fileName: file.name, file: { id: file.id, version: 'current', focus, view } }) : undefined;
   const cardRef = useRef<HTMLDivElement | null>(null);
   const sendRef = useRef<HTMLButtonElement | null>(null);
   const comments = usePassedUpComments({ thread, message, q, card: cardRef, openFile });
@@ -206,7 +207,7 @@ function QuestionCard({ message, questions, held, onSent, onOpen, decide, alone 
       setSendState((now) => (now === 'sending' ? now : 'idle'));
       here.change(x, next);
     },
-    openFile: openFile ? (file) => openFile(file) : undefined,
+    openFile: openFile ? (file, view) => openFile(file, null, view ?? null) : undefined,
     tryPrototype: (key) => setTrying(key),
     openThread: () => onOpen(thread.thread_id),
     comments: comments.body,

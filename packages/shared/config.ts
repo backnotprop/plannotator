@@ -3096,10 +3096,8 @@ export const EXPERIMENTAL_FEATURES = {
   spaces: "spaces",
   // A person's clicks in an agent's html block reach its thread and its agent (inbox-artifact-actions.ts, #4904): hidden, no Settings row.
   views: "views",
-  // One folder per account (docs/agent-guides/inbox-accounts.md): hidden, no Settings row yet; this computer's own.
-  accounts: "accounts",
   // Agents in the cloud on the person's boat and Conductor accounts (docs/agent-guides/inbox-notifications-and-agents.md,
-  // "Start agents in the cloud"): off by default (on for whoever turned it on), no Settings row; this computer's own.
+  // "Start agents in the cloud"): on by default, no Settings row; this computer's own.
   "cloud-agents": "cloudAgents",
   // A Claude Code session's subagents under its thread (docs/agent-guides/inbox-subagents.md): hidden, no Settings row;
   // this computer's own.
@@ -3108,11 +3106,8 @@ export const EXPERIMENTAL_FEATURES = {
 
 export type ExperimentalFeature = keyof typeof EXPERIMENTAL_FEATURES;
 
-/**
- * On for everyone; their switch only turns them off. None for now: `cloud-agents` ships off in 0.29.38, as in 0.29.37,
- * until the owner's own Inbox has run a real boat agent end to end on the new version; then it goes back here.
- */
-const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set<ExperimentalFeature>([]);
+/** On for everyone; their switch only turns them off. `cloud-agents`: the owner, 2026-12-15, "I want it on for all users"; 2026-12-18, "Turn it on". */
+const ON_BY_DEFAULT: ReadonlySet<ExperimentalFeature> = new Set(["cloud-agents"]);
 
 /**
  * What PLANNOTATOR_EXPERIMENTAL says about one feature, or undefined when it

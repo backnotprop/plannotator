@@ -959,6 +959,9 @@ for (const from of ['laptop', 'studio', 'phone'] as const) {
       await expect(wait).toHaveCount(1, { timeout: 30_000 });
       await expect(wait).toContainText('Should a space without a plan still show the Plan tab?');
       await expect(wait).toHaveAttribute('aria-haspopup', 'dialog', { timeout: 15_000 });
+      // This coordinator never runs, so once the passed-up questions could not wake it the chat says so at its top
+      // (CoordinatorNotRunning.tsx), on Studio over the link a moment later. Its arrival is not Decide moving the chat.
+      await expect(pane(page, r.chat).locator('[data-co-not-running]')).toBeVisible({ timeout: 30_000 });
       await wait.scrollIntoViewIfNeeded();
       await page.waitForTimeout(900);
       await page.screenshot({ path: join(shots, `10-card-${from}.png`) });
@@ -1155,3 +1158,81 @@ for (const from of ['laptop', 'studio'] as const) {
     }
   });
 }
+
+// QA 2026-12-17 (6 of 6): a file opened from a passed-up card's Based on opens over the whole window; the browser's
+// Back left the chat. Back returns to the card as Escape does (approval "inbox-fullscreen-close"), and Forward opens it again.
+test("Back from a Based on file opened full screen off a passed-up card returns to the card, and Forward opens it again: an agent here and one on the other computer", async () => {
+  const r = await round([], 4);
+  writeFileSync(join(folder, 'dock-notes.md'), '# Dock notes\n\nCharlie Dunn wants the header row kept.\n');
+  const body = ['The export now keeps the header row.', '', ':::question', 'Which file type for finance?', 'Shows: [Dock notes](dock-notes.md) — what Charlie Dunn asked for', '', '- [ ] A · CSV', '- [ ] B · JSON', ':::'].join('\n');
+  const worker = await say('ses-based-on-back', 'Finance export', body, undefined, [join(folder, 'dock-notes.md')]);
+  await r.verb({ verb: 'adopt', thread: worker.thread_id });
+  await r.verb({ verb: 'pass-up', item: `${worker.message_id}/${worker.questions![0]!.key}`, why: 'Finance reads it.' });
+  const a: Asked = { thread: worker.thread_id, message: worker.message_id, key: worker.questions![0]!.key, prompt: '' };
+  const w = await fresh();
+  try {
+    for (const [page, m, where] of [[w.here, laptop, 'here'], [w.far, studio, 'far']] as const) {
+      const step = (name: string, fn: () => Promise<unknown>) => test.step(`${where}: ${name}`, fn);
+      const file = page.locator('[data-attachment-pane]');
+      const feed = pane(page, r.chat).locator('.ib-pbody');
+      const note = card(page, a).locator('textarea').last();
+      let at = { url: '', scroll: 0 };
+      const onCard = async (samePlace = true) => {
+        await expect(file).toHaveCount(0);
+        expect(page.url()).toBe(at.url);
+        await expect(card(page, a)).toBeVisible();
+        await expect(picked(page, a, 'B · JSON')).toBeChecked();
+        await expect(note).toHaveValue('Keep the header row.');
+        // Over the same chat (Back, Escape, ×) the feed has not moved. Coming back to the chat from another thread follows
+        // the chat's own return rule (it opens where the person had read up to), so there the card is in view, not at the same pixel.
+        if (samePlace) expect(await feed.evaluate((el) => el.scrollTop)).toBeCloseTo(at.scroll, 0);
+        else await expect(card(page, a)).toBeInViewport();
+      };
+      await step('open the chat', () => open(page, m, r.chat));
+      await step('pick B', () => choice(page, a, 'B · JSON').click({ timeout: 15_000 }));
+      await step('write a note', async () => {
+        // The note is the card's, so the other computer already has it.
+        const add = card(page, a).getByRole('button', { name: 'Add note', exact: true });
+        await expect(add.or(note).first()).toBeVisible();
+        if (await add.isVisible()) await add.click();
+        await note.fill('Keep the header row.');
+        await card(page, a).scrollIntoViewIfNeeded();
+        at = { url: page.url(), scroll: await feed.evaluate((el) => el.scrollTop) };
+      });
+      const openFile = () => step('open the Based on file', async () => {
+        await card(page, a).locator('[data-question-looks] button').first().click({ timeout: 15_000 });
+        await expect(file).toHaveAccessibleName(/dock-notes\.md/);
+        await expect(file).toHaveClass(/ib-full/);
+      });
+      await openFile();
+      await step('Back', () => page.evaluate(() => history.back()));
+      await step('on the card after Back', onCard);
+      await step('Forward', () => page.evaluate(() => history.forward()));
+      await step('the file again after Forward', () => expect(file).toHaveAccessibleName(/dock-notes\.md/));
+      await step('Escape', () => page.keyboard.press('Escape'));
+      await step('on the card after Escape', onCard);
+      await openFile();
+      await step('close with ×', () => page.locator('[data-full-view-close]').first().click({ timeout: 15_000 }));
+      await step('on the card after ×', onCard);
+      await openFile();
+      await step('Back after opening it again', () => page.evaluate(() => history.back()));
+      await step('on the card after the second Back', onCard);
+      await openFile();
+      await step('leave for another thread', async () => {
+        await page.evaluate((id) => { location.hash = `#thread=${id}`; }, worker.thread_id);
+        await expect(pane(page, worker.thread_id)).toBeVisible();
+      });
+      await step('Back to the chat', () => page.evaluate(() => history.back()));
+      await step('the chat with its file', async () => {
+        await expect(pane(page, r.chat)).toBeVisible();
+        expect(page.url()).toBe(at.url);
+        await expect(file).toHaveAccessibleName(/dock-notes\.md/);
+      });
+      await step('Back from the file', () => page.evaluate(() => history.back()));
+      await step('on the card after leaving and coming back', () => onCard(false));
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await w.close();
+  }
+});

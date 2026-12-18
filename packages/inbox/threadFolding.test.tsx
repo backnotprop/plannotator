@@ -1326,6 +1326,32 @@ test.skipIf(!hasDom)('20 new or fewer: every new message opens, as before', asyn
   expect(el.querySelector('[data-middle-fold]')).toBeNull();
 });
 
+test.skipIf(!hasDom)('a same-chat link to omitted history keeps its target until the older messages arrive', async () => {
+  const full = longThread();
+  const partial = { ...full, messages: [full.messages[0]!, ...full.messages.slice(-24)], message_window: { start: 26, total: 50 } };
+  const target = { messageId: L(18), terms: ['rollout'], questionKey: null };
+  let landed = 0;
+  let reads = 0;
+  const draw = (thread: InboxThread, jump: boolean) => act(() => root!.render(
+    <div className="pn-inbox">
+      <ThreadPane coordinatorChat thread={thread} sent={null} onQuestions={() => {}} onChanged={async () => {}} onClose={() => {}} file={null} onOpenFile={() => {}} onOpenGuide={() => {}}
+        landing={jump ? target : null} onLanded={() => void (landed += 1)} loadHistory={async () => ++reads} />
+    </div>,
+  ));
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  root = createRoot(host);
+  draw(partial, false);
+  expect(reads).toBe(0);
+  draw(partial, true);
+  expect(reads).toBe(1);
+  expect(landed).toBe(0);
+  draw(full, true);
+  for (let i = 0; i < 60 && landed === 0; i += 1) await waitInAct(16);
+  expect(landed).toBe(1);
+  expect(focusedArticle()?.getAttribute('data-message-article')).toBe(target.messageId);
+});
+
 test.skipIf(!hasDom)('a link to a new message behind the fold opens the fold down to it and lands on it', async () => {
   const centred: string[] = [];
   stub(HTMLElement.prototype, 'scrollIntoView', {

@@ -1327,7 +1327,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ) : (
         <>
           {grouped && (ledger
-            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider="" />
+            ? <div className={ridesOn && !showTiles ? 'mt-2.5' : 'mt-3.5 pb-1'} aria-hidden="true" data-question-divider={showTiles ? 'tiles' : ''} />
             : <div className="mt-3.5"><QuestionGroupCaption part="options">Your options</QuestionGroupCaption></div>)}
           <TrayIf on={hasAfterChoices} after={afterChoices}>
           <div

@@ -1,4 +1,4 @@
-import { Fragment, useId } from 'react';
+import { Fragment, useId, useState } from 'react';
 import type { QuestionAnswer } from '@plannotator/core/question-block';
 import type { InboxActionOutcome } from '@plannotator/core/inbox-types';
 import { plural } from '../format';
@@ -35,6 +35,27 @@ export function draftAnswerWords(answer: QuestionAnswer): string {
 }
 
 /**
+ * A coordinator's box on a phone (the owner: "Input is absolutely abismal on mobile too"): two or more rows stand
+ * behind one line that opens them, its arrow at the right end, so they never take the room to type. Pressing it
+ * leaves the field's focus (and so the keyboard) where it is.
+ */
+function useRowsLine(compact: boolean | undefined, count: number, words: string) {
+  const [open, setOpen] = useState(false);
+  const listId = useId();
+  const folds = !!compact && count > 1;
+  return {
+    listId: folds ? listId : undefined,
+    hidden: folds && !open ? true : undefined,
+    line: folds ? (
+      <button type="button" className="ib-ranswers-line" aria-expanded={open} aria-controls={listId} onMouseDown={(e) => e.preventDefault()} onClick={() => setOpen(!open)}>
+        <span>{words}</span>
+        <Icon name={open ? 'chevD' : 'chevU'} size={14} />
+      </button>
+    ) : null,
+  };
+}
+
+/**
  * What the reply carries besides the words (the owner: "When i edit a reply,
  * and then add new answers... do they get added to the reply? Because I dont
  * see them"): every answer picked on the cards, listed live inside the reply
@@ -43,8 +64,9 @@ export function draftAnswerWords(answer: QuestionAnswer): string {
  * its card. The answers are never written into the words: the Send carries
  * them under "Answers to your questions".
  */
-export function ReplyAnswers({ answers, onJump }: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void }) {
+export function ReplyAnswers({ answers, onJump, compact }: { answers: readonly DraftAnswer[]; onJump: (target: JumpTarget) => void; compact?: boolean }) {
   const headingId = useId();
+  const rows = useRowsLine(compact, answers.length, `${plural(answers.length, 'answer')} go with this reply`);
   // Answers to several messages go as one reply each, and each message numbers its own
   // questions (Q1 twice): the rows are grouped under the message they answer.
   // A file's questions (issue #2828) are a group of their own in their message's reply.
@@ -84,7 +106,8 @@ export function ReplyAnswers({ answers, onJump }: { answers: readonly DraftAnswe
         <Icon name="check" size={13} />
         {heading}
       </p>
-      <ul className="ib-ranswers-l">
+      {rows.line}
+      <ul className="ib-ranswers-l" id={rows.listId} hidden={rows.hidden}>
         {several
           ? groups.map((g) => (
               <Fragment key={g.id}>
@@ -129,8 +152,9 @@ export function actionRowWords(a: Pick<ActionRow, 'outcome' | 'note' | 'seen'>):
   return a.note ? `${word} · Note: ${a.note}` : word;
 }
 
-export function ReplyActions({ actions, onJump }: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void }) {
+export function ReplyActions({ actions, onJump, compact }: { actions: readonly ActionRow[]; onJump?: (target: JumpTarget) => void; compact?: boolean }) {
   const headingId = useId();
+  const rows = useRowsLine(compact, actions.length, `${plural(actions.length, 'action item')} go with this reply`);
   if (actions.length === 0) return null;
   const heading = actions.length === 1 ? 'Your action item goes with this reply' : `Your ${plural(actions.length, 'action item')} go with this reply`;
   const inner = (a: ActionRow) => (
@@ -152,7 +176,8 @@ export function ReplyActions({ actions, onJump }: { actions: readonly ActionRow[
         <Icon name="check" size={13} />
         {heading}
       </p>
-      <ul className="ib-ranswers-l">
+      {rows.line}
+      <ul className="ib-ranswers-l" id={rows.listId} hidden={rows.hidden}>
         {actions.map((a) => (
           <li key={a.id}>
             {onJump ? (

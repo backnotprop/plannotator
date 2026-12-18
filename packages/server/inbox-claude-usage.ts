@@ -1,5 +1,5 @@
 /**
- * Settings → Accounts with `experimental.accounts` (one folder per account, docs/agent-guides/inbox-accounts.md):
+ * Settings → Accounts and the Usage page (one folder per account, docs/agent-guides/inbox-accounts.md):
  * each Claude Code login's usage, asked of Claude Code itself. Plannotator never reads, copies or stores a login.
  *
  * Main is the folder plain `claude` uses, read where it is and never changed. Each account added here has its own
@@ -12,9 +12,6 @@
  * never killed for being slow: only one still going at `INBOX_ACCOUNTS_HARD_LIMIT_MS` is, as truly stuck. One run per
  * account at a time; an answer serves `INBOX_ACCOUNTS_CACHE_MS`, a failure's too.
  *
- * All of it only while `on` (`experimental.accounts`) says so: off, nothing here starts Claude Code or opens a file that
- * says who is signed in, whoever asks (a window, Refresh, a coordinator, a linked machine), and the answer is `off`.
- *
  * Named fields only: an address, an organization or any field a later Claude Code adds never reaches the window.
  */
 
@@ -23,6 +20,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { InboxAccount, InboxAccountsRead, InboxAccountUsage, InboxUsageWindow } from "@plannotator/core/inbox-types";
 import { accountDir, readAccountFolders, type AccountFolder } from "./inbox-account-folders";
+import { claudeBeyondPath } from "./inbox-claude-cli";
 import { runUntilExit, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_CACHE_MS, INBOX_ACCOUNTS_HARD_LIMIT_MS, INBOX_ACCOUNTS_TIMEOUT_MS } from "./inbox-accounts";
 
@@ -128,15 +126,15 @@ export function parseClaudeUsage(stdout: string): Pick<InboxAccount, "usageStatu
     const plan = text(usage.subscription_type, 40);
     return { usageStatus: "ok", usageError: null, usage: read.fiveHour || read.sevenDay || scoped.length > 0 ? read : null, plan };
   }
-  // No limits: an API key is billed per token; no login at all is no saved login; a login with none is a failed read.
+  // No limits: a third-party provider (Bedrock, Vertex, …) has no Claude plan and no Claude login; an API key is billed
+  // per token; no login at all is no saved login; a login with none is a failed read.
+  if (account && typeof account.apiProvider === "string" && account.apiProvider !== "firstParty") return { ...none, usageStatus: "no_plan" };
   if (account && typeof account.apiKeySource === "string") return { ...none, usageStatus: "api_key" };
   if (account && account.tokenSource === "none") return { ...none, usageStatus: "no_credentials" };
   return { ...none, usageStatus: null, usageError: "unavailable" };
 }
 
 export interface ClaudeUsageOptions {
-  /** Whether Claude's usage may be read at all, asked each time. Every way in goes through it here, so no caller has to. */
-  on: () => boolean;
   environment: AgentEnvironment;
   dataDir: string;
   /** Default `INBOX_ACCOUNTS_TIMEOUT_MS`. */
@@ -145,16 +143,18 @@ export interface ClaudeUsageOptions {
   hardLimitMs?: number;
   /** Default `INBOX_ACCOUNTS_CACHE_MS`. */
   cacheMs?: number;
+  /** Folders `claude` is also looked for in when the PATH has none (inbox-claude-cli.ts); unset: the PATH alone. */
+  alsoIn?: () => readonly string[];
 }
 
 type Reading = Pick<InboxAccount, "usageStatus" | "usageError" | "usage" | "plan" | "login">;
 
-export function createClaudeUsage({ on, environment, dataDir, timeoutMs = INBOX_ACCOUNTS_TIMEOUT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, cacheMs = INBOX_ACCOUNTS_CACHE_MS }: ClaudeUsageOptions) {
+export function createClaudeUsage({ environment: given, dataDir, timeoutMs = INBOX_ACCOUNTS_TIMEOUT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, cacheMs = INBOX_ACCOUNTS_CACHE_MS, alsoIn }: ClaudeUsageOptions) {
+  const environment = alsoIn ? claudeBeyondPath(given, alsoIn) : given;
   /** `good`: the newest reading that did not fail, for `last()`: a failed run later does not take its figures away. */
   const reads = new Map<string, { running: Promise<Reading> | null; startedAt: number; last: { at: number; reading: Reading } | null; good: { at: number; reading: Reading } | null }>();
 
   const runOnce = async (claude: string, configDir: string | null): Promise<Reading> => {
-    if (!on()) return { usageStatus: null, usageError: "off", usage: null, plan: null };
     // Main: exactly the environment plain `claude` gets. An added account: its own folder, and none of the variables
     // that would outrank the folder's own login.
     const env = configDir ? { ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: configDir } : environment.env;
@@ -227,7 +227,7 @@ export function createClaudeUsage({ on, environment, dataDir, timeoutMs = INBOX_
   return {
     /** The kept readings as of now (each row says its age), a folder's last good one over a failed one since; starts nothing. Null: no folder read yet, or `claude` is gone. */
     last(): { at: number; read: InboxAccountsRead } | null {
-      if (!on() || !environment.which("claude")) return null;
+      if (!environment.which("claude")) return null;
       const rows = [{ key: MAIN_KEY, name: "Main", added: false }, ...readClaudeAccountFolders(dataDir).map((folder) => ({ key: folder.id, name: folder.name, added: true }))];
       if (!rows.some((row) => reads.get(row.key)?.last)) return null;
       const accounts = rows.map((row, index) => {
@@ -239,14 +239,11 @@ export function createClaudeUsage({ on, environment, dataDir, timeoutMs = INBOX_
     },
     /** When the folder read longest ago was read, failed or not; null when one has not been. */
     readAt(): number | null {
-      // Off: nothing is due.
-      if (!on()) return Date.now();
       const ats = [MAIN_KEY, ...readClaudeAccountFolders(dataDir).map((folder) => folder.id)].map((key) => reads.get(key)?.last?.at ?? null);
       return ats.some((at) => at === null) ? null : Math.min(...(ats as number[]));
     },
     /** `keepMs`: how old a folder's reading may be and still serve, so only the older ones run. */
     async read({ fresh = false, keepMs = cacheMs }: { fresh?: boolean; keepMs?: number } = {}): Promise<InboxAccountsRead> {
-      if (!on()) return { state: "off" };
       const claude = environment.which("claude");
       if (!claude) return { state: "not_installed", tool: "claude" };
       const folders = readClaudeAccountFolders(dataDir);

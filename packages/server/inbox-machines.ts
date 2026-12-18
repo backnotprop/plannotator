@@ -66,7 +66,7 @@ import { createMachineDrafts, heldReplyState, lostDraftParts, MACHINE_DRAFT_ROUT
 import { createMachineShips } from "./inbox-machine-ships";
 import { answersAwayAtOnce, forwardThreadRead, isMachineThreadRead } from "./inbox-machine-thread-reads";
 import { farVersion, MACHINE_LINKS_PROTOCOL, parseFarUpdate, PEER_LINK_TIMINGS, PeerLink, readCapped, type PeerCards, type PeerLinkTimings, type PeerRecord, type PeerRereadEvent } from "./inbox-peer-link";
-import { installCommandFor, isNewerStableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
+import { installCommandFor, isNewerStableVersion, isUpdatableVersion, normalizeStableVersion } from "@plannotator/shared/update-check";
 import { openTransport, type InboxTransportSpec } from "./inbox-transport";
 import { checkTailnetAddress, isSameComputerAddress, type AddressSource } from "./inbox-transport-tailnet";
 import { isLoopbackHostHeader } from "@plannotator/shared/loopback-host";
@@ -320,7 +320,8 @@ function pressView(
   }
   const candidates = [far?.version, own?.current, own?.latest].filter((v): v is string => !!v && !!normalizeStableVersion(v));
   const newest = candidates.reduce<string | null>((best, v) => (!best || isNewerStableVersion(v, best) ? v : best), null);
-  if (!version || !normalizeStableVersion(version) || !newest || !isNewerStableVersion(newest, version)) return null;
+  // A machine on a candidate (vX.Y.Z-rc.N) is offered its release X.Y.Z, or any newer one; never a candidate.
+  if (!version || !isUpdatableVersion(version) || !newest || !isNewerStableVersion(newest, version)) return null;
   // This Inbox runs ahead of GitHub's latest, and that machine said so when pressed: Update would only say it again.
   // A release past that, or that machine's own answer, brings the word back.
   if (peer.saidUpToDate && far?.state !== "available" && !isNewerStableVersion(newest, peer.saidUpToDate)) return null;
@@ -1790,7 +1791,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
    * A coordinator here closes an agent on a linked computer (inbox-coordinator-close.ts): asked of that computer now or
    * not at all. Its own Inbox makes every check and answers what it did, or why not, in its own words.
    */
-  const closeAgent = async (machine: string, session: string): Promise<InboxAgentClosed> => {
+  const closeAgent = async (machine: string, session: string, waiting: string | null = null): Promise<InboxAgentClosed> => {
     const name = links.get(machine)?.name ?? "the linked computer";
     const peer = peers.get(machine);
     if (!peer || peer.state === "revoked") throw new InboxError("machine_offline", `${name} is not linked to this computer any more. Nothing was closed.`);
@@ -1804,7 +1805,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
     let status: number;
     let body: Record<string, unknown> | null = null;
     try {
-      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
+      const response = await peer.request("agent-close", "", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ session, ...(waiting ? { waiting } : {}) }), timeoutMs: CLOSE_AGENT_WAIT_MS, signal: AbortSignal.timeout(CLOSE_AGENT_WAIT_MS) });
       status = response.status;
       const raw = await readCapped(response, 64 * 1024);
       body = raw === null ? null : (JSON.parse(raw) as Record<string, unknown> | null);
@@ -1874,7 +1875,7 @@ export function createInboxMachines(context: InboxMachinesContext) {
   /**
    * Add and Remove on a linked machine's Accounts row (inbox-claude-accounts.ts and inbox-codex-accounts.ts there): the
    * same steps as this computer's, through that machine's door. Not linked, asleep or a version apart answers as the
-   * read does; a door without the route is an older Plannotator, or one whose `experimental.accounts` is off
+   * read does; a door without the route is an older Plannotator
    * (`needs_update`). Only the named fields of its answer are passed on.
    */
   const accountStepOf = async (
@@ -1932,7 +1933,9 @@ export function createInboxMachines(context: InboxMachinesContext) {
       const owner = owners[0]?.peer.id;
       if (!owner) return null;
       // The door sees the same read as for a known owner. Only this Inbox can set the header (after passAnswer).
-      const answer = await forward(req, new URL(path, url), owner, `threads/${id}`, via);
+      const door = new URL(path, url);
+      if (url.searchParams.get("newest") === "24") door.searchParams.set("newest", "24");
+      const answer = await forward(req, door, owner, `threads/${id}`, via);
       answer.headers.set("X-Plannotator-Thread-Owner", owner);
       return answer;
     }

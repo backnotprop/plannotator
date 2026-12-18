@@ -73,6 +73,7 @@ function world(body = RUN_BODY, options: { lost?: InboxRunRecord[]; dir?: string
       },
       stop: (_id: string, key: string) => (stopped.push(key), options.stopLost === undefined),
       stopLost: async () => options.stopLost ?? null,
+      input: () => false,
       recheck: () => {},
       views: () => runViews,
       running: () => 0,

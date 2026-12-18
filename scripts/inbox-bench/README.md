@@ -22,6 +22,10 @@ Keep the same release as the first revision on each machine. Compare the
 paired differences, including the range and direction across passes.
 When a change appears, repeat on its immediate parent and the merge.
 
+`--cpu=6` slows the page's CPU sixfold (`BENCH_CPU`) for any fixture.
+`--pairs=8` runs eight pairs instead of three; `--size=xlarge` takes a
+16-CPU machine.
+
 The default is a coordinator with 1,000 workers. Append `--workers=20`
 for a smaller coordinator. Use `--ordinary` for the default Inbox with
 Projects off, 1,000 ordinary threads and one connected agent per thread.
@@ -62,6 +66,13 @@ measures a populated window. Concurrent agent throughput needs a separate test.
   counter. On phone this includes opening Threads. `rowsAtWorker` is the
   mounted count at that point. Compare both times when the order of
   rendering changes.
+  From the click, in the page, `chatFrameMs`, `firstRowMs` and
+  `countFrameMs` end in the animation frame callback that first finds the
+  chat message, a worker row (any count) and a worker's `0/2` in view. That
+  frame paints them next; neither its layout and paint nor work queued
+  after it is counted. `gridStartMs` and `gridListMs` are the start and
+  end of the list read with Grid's fields (`grid=1`) that fills the counts;
+  `gridReads` counts those reads finished by then.
 - Typing uses Chromium text insertion, one character at a time in the reply
   field, with a 60 ms pause between samples. P50 and P95 are nearest ranks
   over 20 insertions. The draft is never sent.
@@ -128,6 +139,12 @@ context values that change in those same actions; `BENCH_CPU=4` slows the CPU; `
 threads, an ordinary Inbox; `BENCH_FRAMES=1` (`--frames`) opens a 1900 × 1000 window with the sidebar closed and
 prints `FRAME` lines (a JPEG every 200 ms) of the second reopen, a thread-link reopen and a switch. `--cpu=4` is
 `BENCH_CPU=4`; `BENCH_VIEW=list` (`--view=list`) starts the Inbox on Simple list.
+`BENCH_CHAT=1000` (`--chat=1000`) replaces the pass with four cold opens of caught-up coordinator chats of that many
+reports, a new one each time, from the sidebar with the site's storage cleared (`--chat=1000:200`: the last 200 not
+seen yet), then 20 keys typed in its reply box at once: `chatMs`
+(press to a chat message in view), `chatGapMs` and `chatMissed` (longest frame gap and missed frames through 300 ms
+after it), `chatInitialKiB` (decoded chat reads before then), `chatRows` and `chatUnbuilt` (articles, and those still empty, then), `chatDoneMs` (no unbuilt older row left),
+`chatKeyMs` and `chatKeyBackfillMs` (each key's wait, and only those pressed while older rows were still unbuilt).
 
 Boat machines differ by up to 5× in CPU speed (`host.json`'s
 `sha256_256mb_ms`): compare revisions only within one job. The same build run

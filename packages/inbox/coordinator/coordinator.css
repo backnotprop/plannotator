@@ -24,7 +24,10 @@
 .ib-co-sidehead { flex: none; display: flex; align-items: center; gap: 8px; height: 60px; padding: 0 16px; }
 .ib-co-sidehead h2 { margin: 0; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; }
 .ib-co-n { color: var(--muted-foreground); font-weight: 400; font-variant-numeric: tabular-nums; }
-.ib-co-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 8px 16px; }
+.ib-co-scroll { flex: 1; min-height: 0; overflow-x: hidden; overflow-y: auto; padding: 4px 8px 16px; }
+/* Never a sideways scroll (the person, 2026-12-17): whatever a row holds is cut at the list's edge, and clip (not hidden)
+   leaves nothing for focus or a scroll into view to move to. */
+.ib-co-scroll > .ib-co-rows { overflow-x: clip; }
 /* Changing a group's own margin disables scroll anchoring for its rows when a group appears above it. */
 .ib-co-group + .ib-co-group > .ib-co-gh { margin-top: 10px; }
 /* Holding no thread: one quiet line, in the group headings' place (the Board lane's `ib-lane-empty`). */
@@ -74,15 +77,15 @@
 .ib-co-askrow:is([data-kind="doing"], [data-kind="todo"]) > .pn-space-icon { color: var(--primary); }
 .ib-co-askrow[data-state="complete"] > .pn-space-icon { color: var(--success, #25ac7d); }
 .ib-co-askrow-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
-/* A row's "Asked ↗" and "Answer ↗" (RowGo.tsx), right after its name, as a thread row's arrow (the person, 2026-12-17).
-   Their room is empty until the row or a link is pointed at or holds the keyboard's focus; then it takes their width, so
-   a long name is cut before them and nothing lies on it. */
+/* A goal row's "Asked ↗", "Answer ↗" (RowGo.tsx) and Hide: one group right after its name, in room the row always keeps,
+   as a thread row's (the person, 2026-12-17): a long name is cut before it, nothing lies on the name, and nothing moves
+   when the row is pointed at. */
 .ib-co-asks li { position: relative; }
 .ib-co-asks li:is(:hover, :has(:focus-visible)) > .ib-co-gos { opacity: 1; pointer-events: auto; }
 .ib-co-asks li:hover > .ib-co-askrow { background: var(--co-step, var(--ib-sel)); }
-.ib-co-askrow > .ib-co-goslot { width: 0; margin-inline-start: -8px; font-size: var(--ib-fs-12, 12px); anchor-name: --co-ask-go; }
-.ib-co-asks li:is(:hover, :has(:focus-visible), :has(> .ib-co-gos:focus-within)) > .ib-co-askrow > .ib-co-goslot { width: 5em; margin-inline-start: 0; }
-.ib-co-asks li:is(:hover, :has(:focus-visible), :has(> .ib-co-gos:focus-within)):has(.ib-co-go + .ib-co-go) > .ib-co-askrow > .ib-co-goslot { width: 10.6em; }
+.ib-co-askrow > .ib-co-goslot { width: calc(var(--co-go-w, 5.2em) + var(--co-hide-w, 0px)); font-size: var(--ib-fs-12, 12px); anchor-name: --co-ask-go; }
+.ib-co-asks li:has(.ib-co-go + .ib-co-go) { --co-go-w: 10.8em; }
+.ib-co-asks li:has(.ib-co-hide) { --co-hide-w: 26px; }
 @supports (anchor-name: --co-go) {
   .ib-co-askrow + .ib-co-gos { position-anchor: --co-ask-go; top: anchor(top); left: anchor(left); right: auto; }
 }
@@ -96,12 +99,6 @@
 .ib-co-asktip-name { font-weight: 600; }
 .ib-co-asktip-text { margin-top: 4px; white-space: pre-wrap; }
 
-/* Asks and threads linked (the person, 2026-12-14, option C): a worker's count of the person's asks. Pointing at a
-   row changes that row alone, here in CSS (the person, 2026-12-15). */
-.ib-co-askn {
-  flex: none; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; display: inline-flex; align-items: center; justify-content: center;
-  font-size: var(--ib-fs-11-5, 11.5px); font-variant-numeric: tabular-nums; color: var(--muted-foreground); background: var(--co-step, var(--muted));
-}
 .ib-co-ask-stuck { flex: none; margin-inline-start: auto; font-size: var(--ib-fs-12, 12px); color: var(--co-amber); }
 
 /* During an ask jump, highlight the person's words inside the message, leaving the header quiet. */
@@ -133,6 +130,7 @@
 .ib-co-row:not(:has(.ib-co-goslot)):is(:hover, :focus-visible):has(+ .ib-co-gos) .ib-co-steps,
 .ib-co-row:not(:has(.ib-co-goslot)):has(+ .ib-co-gos:is(:hover, :focus-within)) .ib-co-steps { visibility: hidden; }
 .ib-co-goslot { flex: none; width: 24px; height: 22px; anchor-name: --co-go; }
+.ib-co-row:has(~ .ib-co-gos > .ib-co-hide) .ib-co-goslot { width: 50px; }
 /* Every row's slot has one name: a link's anchor is the one inside its own `<li>`, its containing block. */
 @supports (anchor-name: --co-go) {
   .ib-co-row:has(.ib-co-goslot) + .ib-co-gos { position-anchor: --co-go; top: anchor(top); left: anchor(left); right: auto; }
@@ -140,6 +138,35 @@
 /* The row keeps its hover fill while the pointer is on a link. */
 .ib-co-li:not([data-co-open]) > .ib-co-row:has(+ .ib-co-gos:hover) { background: var(--co-step, color-mix(in oklch, var(--muted) 75%, transparent)); }
 @media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-gos, .ib-co-goslot { display: none; } }
+
+/* Hide (RowHide.tsx), in a row's group of quick links. Where nothing hovers, the drop-down and the goal page hide. */
+.ib-co-hide {
+  display: flex; align-items: center; justify-content: center; width: 24px; height: 22px; padding: 0;
+  border: 0; border-radius: 5px; background: none; color: var(--muted-foreground); cursor: pointer;
+}
+.ib-co-hide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+.ib-co-hide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-goal-hide { display: none; }
+.ib-goal-hide { align-items: center; gap: 6px; align-self: flex-start; padding: 0; border: 0; background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); cursor: pointer; }
+@media (hover: none), (pointer: coarse), (max-width: 767px) {
+  .ib-goal-hide { display: inline-flex; min-height: 44px; }
+}
+
+/* "Hidden 3", last in the panel: folded, its arrow at the line's right end; each row with its Unhide. */
+.ib-co-hidden { margin-top: 10px; border-top: 1px solid var(--ib-hair); padding-top: 3px; }
+.ib-co-hidden .ib-co-gh { padding: 0; }
+.ib-co-hidden ul { list-style: none; margin: 0; padding: 0; }
+.ib-co-hiddenfold { display: flex; align-items: center; justify-content: space-between; width: 100%; padding: 8px 8px 4px; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--muted-foreground); cursor: pointer; }
+.ib-co-hiddenfold:focus-visible, .ib-co-hiddenrow:focus-visible, .ib-co-unhide:focus-visible { outline: 2px solid var(--ring); outline-offset: -2px; }
+.ib-co-hiddenli { display: flex; align-items: center; gap: 4px; border-radius: 6px; }
+.ib-co-hiddenli:hover { background: var(--co-step, var(--ib-sel)); }
+.ib-co-hiddenrow { display: flex; flex: 1; min-width: 0; min-height: 32px; align-items: center; gap: 8px; padding: 0 8px; border: 0; border-radius: 6px; background: none; font: inherit; color: var(--muted-foreground); text-align: left; cursor: pointer; }
+.ib-co-hiddenrow > .pn-space-icon { flex: none; width: 16px; height: 16px; }
+.ib-co-unhide { flex: none; min-height: 26px; margin-inline-end: 4px; padding: 0 8px; border: 0; border-radius: 5px; background: none; font: inherit; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); cursor: pointer; }
+.ib-co-unhide:hover { color: var(--foreground); background: color-mix(in oklch, var(--foreground) 8%, transparent); }
+@media (max-width: 767px), (pointer: coarse) {
+  .ib-co-hiddenfold, .ib-co-hiddenrow, .ib-co-unhide { min-height: 44px; }
+}
 @media (prefers-reduced-motion: no-preference) {
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="a"] { animation: ib-rws-flash-a 1.6s ease-out; }
   :is(.ib-co-row, .ib-co-tline, .ib-co-since-l)[data-co-point="b"] { animation: ib-rws-flash-b 1.6s ease-out; }
@@ -431,10 +458,6 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .ib-co-head .ib-co-head-name { font-size: var(--ib-fs-14-5, 14.5px); }
 }
 
-.ib-co-receipt { color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); line-height: 1.6; margin-top: 5px; }
-.ib-co-receipt summary { cursor: pointer; width: fit-content; }
-.ib-co-receipt[open] > span { display: block; }
-
 /* The page: in the chat's place (the chat's pane stays drawn, hidden, so nothing in it is lost). Only that chat's pane
    hides: the page draws the rule for its own chat (CoordinatorPage.tsx), so another pane in a split view stays. */
 .ib-co-page { --co-red: color-mix(in oklab, var(--destructive) 82%, var(--foreground)); font-size: var(--ib-fs-14, 14px); }
@@ -543,6 +566,10 @@ button.ib-co-reason:hover { background: var(--co-step); }
 .ib-co-pk-gl { flex: none; width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted-foreground); }
 .ib-co-pk-t { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-co-pk-n { flex: none; margin-left: -2px; color: var(--muted-foreground); font-size: var(--ib-fs-12, 12px); white-space: nowrap; }
+.ib-co-pk[data-co-step="doing"] { flex-wrap: wrap; align-items: flex-start; height: auto; min-height: 20px; row-gap: 0; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-gl { margin-top: 3px; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-t { flex: 1 1 0; overflow: visible; white-space: normal; overflow-wrap: anywhere; }
+.ib-co-pk[data-co-step="doing"] .ib-co-pk-n { flex: 1 0 100%; margin: 0 0 3px; padding-inline-start: 20px; white-space: normal; overflow-wrap: anywhere; }
 /* Opening: the reveal a message uses when it opens (inbox.css `ib-reveal`); closing is instant, and so is all of it under reduced motion. */
 @media (prefers-reduced-motion: no-preference) {
   .ib-co-peek { animation: ib-reveal 160ms cubic-bezier(0.23, 1, 0.32, 1); }
@@ -587,14 +614,14 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 .ib-co-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 14px 4px; margin-bottom: 9px; }
 .ib-co-runs { flex: 1 0 0; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--muted-foreground); }
-.ib-co-open-thread, .ib-co-decide {
+.ib-co-open-thread, .ib-co-decide, .ib-co-peekhide {
   display: inline-flex; align-items: center; gap: 6px; min-height: 30px; max-width: 100%;
   font: 500 var(--ib-fs-12-5, 12.5px)/16px "Geist", var(--font-sans); cursor: pointer;
   border: 0; border-radius: 8px; padding: 0 8px; background: none; color: var(--muted-foreground);
 }
-:is(.ib-co-open-thread, .ib-co-decide) svg { flex: none; width: 14px; height: 14px; }
-.ib-co-open-thread { padding-inline: var(--co-open-pad); }
-.ib-co-open-thread:hover { background: var(--co-step); color: var(--foreground); }
+:is(.ib-co-open-thread, .ib-co-decide, .ib-co-peekhide) svg { flex: none; width: 14px; height: 14px; }
+.ib-co-open-thread, .ib-co-peekhide { padding-inline: var(--co-open-pad); }
+:is(.ib-co-open-thread, .ib-co-peekhide):hover { background: var(--co-step); color: var(--foreground); }
 .ib-co-decide {
   --co-outline: var(--primary);
   padding-inline: 11px; color: var(--ib-raise-primary-on-tint, var(--foreground)); border: 1px solid var(--co-outline);
@@ -602,16 +629,18 @@ button.ib-co-reason:hover { background: var(--co-step); }
 }
 /* Reserve the button’s space while the decision queue catches up with the thread. */
 .ib-co-decide:disabled { visibility: hidden; }
+.ib-co-actions .ib-co-peekhide { display: none; }
+@media (hover: none), (pointer: coarse), (max-width: 767px) { .ib-co-actions .ib-co-peekhide { display: inline-flex; } }
 .ib-co-peek .ib-co-decide:hover { background: color-mix(in srgb, var(--co-outline) 16%, transparent); color: var(--foreground); }
 :is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-decide { --co-outline: #8f80ff; color: #b2a8ff; }
-:is(.theme-plannotator, .theme-plannotator-graphite) .ib-co-open-thread { color: #b8b8b8; }
+:is(.theme-plannotator, .theme-plannotator-graphite) :is(.ib-co-open-thread, .ib-co-peekhide) { color: #b8b8b8; }
 :is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-decide { --co-outline: #5c49ee; color: #4725ce; }
-:is(.theme-plannotator, .theme-plannotator-graphite).light .ib-co-open-thread { color: #505050; }
+:is(.theme-plannotator, .theme-plannotator-graphite).light :is(.ib-co-open-thread, .ib-co-peekhide) { color: #505050; }
 @media (max-width: 767px), (pointer: coarse) {
-  .ib-co-decide, .ib-co-open-thread { position: relative; }
+  .ib-co-decide, .ib-co-open-thread, .ib-co-peekhide { position: relative; }
   .ib-co-question:has(+ .ib-co-actions .ib-co-decide) { align-content: center; margin-bottom: 0; padding-block: 7px; }
   .ib-co-actions { margin-top: 7px; }
-  .ib-co-decide::after, .ib-co-open-thread::after { content: ''; position: absolute; inset: -7px 0; }
+  .ib-co-decide::after, .ib-co-open-thread::after, .ib-co-peekhide::after { content: ''; position: absolute; inset: -7px 0; }
   .ib-co-decide::after { inset: -8px -1px; }
 }
 @media (max-width: 344px) {
@@ -635,21 +664,19 @@ button.ib-co-reason:hover { background: var(--co-step); }
    as much room at its end, so the last message scrolls clear of the box. The foot draws no band, line or shadow, and a
    press between its parts reaches the message under it; Reply's row and the open box are each a rounded box of their own. */
 /* It stops a corner's radius above the box's bottom edge, so no word shows in the box's rounded bottom corners. */
-.pn-inbox [data-co-chat] > .ib-pbody { margin-bottom: min(0px, calc(18px - var(--co-foot, 0px))); scroll-padding-bottom: var(--co-foot, 0px); }
+.pn-inbox [data-co-chat] > .ib-pbody { margin-bottom: min(0px, calc(26px - var(--co-foot, 0px))); scroll-padding-bottom: var(--co-foot, 0px); }
 /* Room for the box whatever else sets the thread's padding: a short screen's keyboard takes it all, and decision mode's
    pill asks for 64 px over the foot (inbox.css), kept here on top of the box. */
 :root .pn-inbox section.ib-pane[data-co-chat] > .ib-pbody { padding-bottom: calc(var(--co-foot, 18px) + var(--co-pill, 0px)); }
 @media (min-width: 1024px), (min-width: 768px) and (min-height: 501px), (min-width: 768px) and (pointer: fine) {
   .pn-inbox:has(.ib-dm-pill) [data-co-chat] { --co-pill: 46px; }
 }
-/* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 18 px above the foot. */
-.pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -6px; }
+/* "↓ N new" clears the box by 12 px. A sticky part stops at the feed's padding, which already ends 26 px above the foot. */
+.pn-inbox [data-co-chat] > .ib-pbody > .ib-npill-wrap { bottom: -14px; }
 /* A chat can take over a scrolling thread during navigation. Drop its shadow immediately, without the thread's fade. */
 .pn-inbox [data-co-chat] > .ib-pfoot, .pn-inbox [data-co-chat] > .ib-pfoot[data-under] { border-top: 0; background: transparent; box-shadow: none; transition: none; pointer-events: none; }
 .pn-inbox [data-co-chat] > .ib-pfoot > * { pointer-events: auto; }
-/* Match the one-line editor (52 px, 54 px on touch) so accepting a
-   message does not shift the feed before its progress arrives. */
-.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; border-radius: 18px; }
+.pn-inbox [data-co-chat] > .ib-pfoot .ib-rbox { margin-bottom: 0; }
 .pn-inbox [data-co-chat] > .ib-pfoot > :is(.ib-archnote, .ib-acts:not(.ib-footrow), [data-foot-error], [data-foot-held], .ib-error) { padding: 8px 12px; border-radius: 14px; background: var(--card); }
 
 /* No line over any message, whatever it follows. A reply on its way ("Sending…") follows the working block, not a
@@ -757,7 +784,7 @@ button.ib-co-reason:hover { background: var(--co-step); }
   .pn-inbox [data-co-chat] .ib-message { --co-side: 84px; }
   .pn-inbox [data-co-chat] .ib-message:is([data-co-reply], [data-author="person"]) > .ib-fline [data-full-when] { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
-.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-co-receipt { display: none; }
+.pn-inbox [data-co-chat] .ib-message[data-author="person"] .ib-sf-foot { display: none; }
 /* A screen reader's status in a message (heldWrite.tsx) is 1 px and clipped; at its own start it never reaches past the
    column, so the chat never slides sideways (a card in the coordinator's own question put it 212 px out). */
 .pn-inbox [data-co-chat] > .ib-pbody .ib-sr { inset-inline-start: 0; }
@@ -952,7 +979,11 @@ button.ib-co-reason:hover { background: var(--co-step); }
 @media (max-width: 369px) {
   .pn-inbox .ib-phead[data-worker-tools] [data-pr-button] { display: none; }
 }
+/* The narrowest phones have no room for it beside the questions button. */
+@media (max-width: 340px) {
+  .pn-inbox .ib-phead[data-worker-tools]:has(.ib-qo-switch) [data-artifacts-button] { display: none; }
+}
 /* With its pull requests and questions both showing, Artifacts would cover the tab's close: it stays in More. */
-@media (min-width: 370px) and (max-width: 389px) {
+@media (min-width: 370px) and (max-width: 403px) {
   .pn-inbox .ib-phead[data-worker-tools]:has([data-pr-button]):has(.ib-qo-switch) [data-artifacts-button] { display: none; }
 }

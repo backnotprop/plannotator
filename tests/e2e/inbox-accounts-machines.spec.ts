@@ -96,8 +96,6 @@ function machine(name: string, accounts: Accounts | null, from = binary): Machin
     PLANNOTATOR_DATA_DIR: dataDir,
     PLANNOTATOR_TEST_SANDBOX: root,
     PLANNOTATOR_TEST_CLAUDE_DIR: bin,
-    // Claude's usage is read only with the switch on (off: inbox-accounts-off.spec.ts).
-    PLANNOTATOR_EXPERIMENTAL: 'accounts',
     PLANNOTATOR_BROWSER: NO_BROWSER,
     PLANNOTATOR_MACHINE_NAME: name,
     PLANNOTATOR_INBOX_CONNECT: '0',
@@ -170,7 +168,6 @@ const inUseOf = (page: Page, name: string) => rowOf(page, name).locator('[data-i
 const quietOf = (page: Page, name: string) => rowOf(page, name).locator('[data-machine-state]');
 const namesOf = (page: Page, name: string) => rowOf(page, name).locator('.ib-acct-name');
 const accountsRow = (page: Page) => page.locator('[data-accounts-nav]');
-const accountsFigure = (page: Page) => page.locator('[data-accounts-figure]');
 /** Every machine's own list, in its own order: in use first, then the most room. */
 async function expectEveryRow(page: Page) {
   await expect(namesOf(page, 'Studio')).toHaveText(['Main', 'personal']);
@@ -254,11 +251,16 @@ test('a login in use on a linked machine says so on both machines, and no addres
   expect(await (await fetch(`${base(studio)}/api/inbox/accounts/${mini.id}`)).text()).not.toMatch(/acct-|fake\.test/);
 });
 
-test('the Accounts page shows Mini\'s accounts beside this machine\'s, Mini at 92% in amber, and the sidebar row says 92%', async ({ browser }) => {
+test('the Accounts page shows Mini\'s accounts beside this machine\'s, Mini at 92% in amber; the sidebar icon shows 92% and its panel lists Mini\'s account', async ({ browser }) => {
   test.setTimeout(120_000);
   const { context, page, errors } = await desktop(browser);
   await page.goto(studio.url);
-  await expect(accountsFigure(page)).toHaveText('92% used');
+  await expect(accountsRow(page)).toHaveAttribute('data-usage-pct', '92');
+  await expect(accountsRow(page)).toHaveAttribute('data-high', '');
+  await accountsRow(page).hover();
+  const panel = page.locator('[data-usage-panel]');
+  await expect(panel.locator('[data-usage-account]').filter({ hasText: 'on Mini' }).locator('[data-hot]')).toHaveCount(1);
+  await page.screenshot({ path: join(proofDir, 'desktop-usage-panel-linked.png') });
   await accountsRow(page).click();
   await expect(page).toHaveURL(/#accounts$/);
   const onMini = page.locator('[data-accounts-page] [data-ov-row]').filter({ hasText: 'Mini' });

@@ -684,7 +684,7 @@ export async function runInboxCoordinatorCommand(argv: readonly string[], deps: 
   const from = caller.ok ? caller.caller : null;
   if (!from && !open) {
     const shell = inboxShellAgentOf(deps.env);
-    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id), or name the coordinator to read with --of "<name>" (plannotator inbox coordinators lists them).${shell?.host === "opencode" ? " Plannotator's OpenCode plugin gives it to your shell by itself, but not an older one: ask the person to update the plugin and restart OpenCode." : ""}`);
+    return refused("session_unknown", `This shell names no agent session${shell ? ` of ${shell.name}` : ""}: pass --session <id> (your agent's session id), or, only to read another coordinator, name it with --of "<name>" (plannotator inbox coordinators lists them).${shell?.host === "opencode" ? " Plannotator's OpenCode plugin gives it to your shell by itself, but not an older one: ask the person to update the plugin and restart OpenCode." : ""}`);
   }
   const body: Record<string, unknown> = { ...parsed.call, ...(from ? { by: { host: from.host, session: from.session, name: from.name } } : {}) };
   if (parsed.stdin) {

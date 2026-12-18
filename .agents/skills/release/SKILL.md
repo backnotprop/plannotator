@@ -13,7 +13,7 @@ This is the most important phase. The release notes are the public face of each 
 
 ### Step 1: Determine scope
 
-1. Find the latest release tag: `git tag --sort=-v:refname | head -1`
+1. Find the latest release tag: `git tag --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1` (a candidate tag vX.Y.Z-rc.N is never a release)
 2. Determine the new version number. Ask the user if unclear (patch, minor, or major).
 3. Gather all changes since the last tag:
    - `git log --oneline <last-tag>..HEAD` for commit history
@@ -214,6 +214,14 @@ If anything is missing, fix it before proceeding to Phase 4. Common fixes:
 
 ## Phase 4: Commit, Tag, and Release
 
+Before the bump, check that the release takes nothing back that the owner said yes to (`<last>` is the last release tag):
+
+```bash
+plannotator inbox approvals check --range <last>..HEAD
+```
+
+It reads the Inbox's own record. Exit 3 names the yes and the lines gone. If the owner asked for the new version, record it (`plannotator inbox approvals link <new> --replaces <old>`); otherwise put the screen back, or show the owner before tagging. Any other failure, or no Inbox, does not stop a release.
+
 1. **Commit the version bump:**
    ```
    chore: bump version to X.Y.Z
@@ -342,6 +350,7 @@ Before tagging, verify:
 - [ ] Never `npm deprecate` the current `latest`: npm then picks the newest non-deprecated version for bare and range installs, so everyone silently stays behind. Ship a new version instead
 - [ ] Never reuse a version number once its bump commit is on `main`, even if the tag or publish failed: Claude Code caches plugins by version string, so a second build under the same number never reaches users who fetched the first. Bump again
 - [ ] Release notes drafted and reviewed
+- [ ] `plannotator inbox approvals check --range <last>..HEAD` takes nothing back the owner did not ask for
 - [ ] The notes start with a `### TL;DR` of 3 to 5 labelled lines, directly under "What's New in vX.Y.Z"
 - [ ] `bun run build:review` succeeded
 - [ ] `bun run build:hook` succeeded

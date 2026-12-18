@@ -4,16 +4,17 @@ import { inboxApi, type ThreadModel } from '../../api';
 import { reconcileRead, type HeldThread } from '../apply/record';
 import { THREAD_KEEP, THREAD_KEEP_MS } from '../client';
 import { inboxKeys } from '../keys';
+import type { ThreadReadOptions } from '../../threadUpdates';
 import { machineOf } from '../../inboxUrl';
 
 const readsOut = new Map<string, number>();
 /** Each answer `readThread` gave, with `readMark()` as it was sent: `putThread` checks it whoever stores the answer. */
 const sentMarks = new WeakMap<ThreadModel, number>();
 
-export function readThread(threadId: string, timeoutMs: number, signal?: AbortSignal): Promise<ThreadModel> {
+export function readThread(threadId: string, timeoutMs: number, signal?: AbortSignal, options?: ThreadReadOptions): Promise<ThreadModel> {
   readsOut.set(threadId, (readsOut.get(threadId) ?? 0) + 1);
   const sentAt = readMark();
-  return inboxApi.thread(threadId, timeoutMs, signal).then((model) => (sentMarks.set(model, sentAt), model)).finally(() => {
+  return inboxApi.thread(threadId, timeoutMs, signal, options).then((model) => (sentMarks.set(model, sentAt), model)).finally(() => {
     const left = (readsOut.get(threadId) ?? 1) - 1;
     if (left > 0) readsOut.set(threadId, left);
     else readsOut.delete(threadId);
@@ -107,7 +108,7 @@ export function changeThread(client: QueryClient, threadId: string, change: (hel
 export function showableThread(client: QueryClient, threadId: string, now: number = Date.now()): HeldThread | null {
   const state = client.getQueryState<HeldThread>(inboxKeys.thread(threadId));
   if (!state?.data || state.isInvalidated || now - state.dataUpdatedAt > THREAD_KEEP_MS) return null;
-  if (state.data.run !== undefined) return null;
+  if (state.data.run !== undefined || state.data.thread.message_window) return null;
   return state.data;
 }
 
@@ -132,6 +133,15 @@ export function staleThreads(client: QueryClient): void {
 export function staleMachineThreads(client: QueryClient, machine: string): void {
   mark(machineKey(machine));
   void client.invalidateQueries({ queryKey: inboxKeys.threads(), refetchType: 'none', predicate: (query) => typeof query.queryKey[2] === 'string' && machineOf(query.queryKey[2]) === machine });
+}
+
+/** Tests: no read out, nothing missed, no stale mark (all module-level, so one test file's would reach the next). */
+export function resetThreadReadsForTests(): void {
+  readsOut.clear();
+  missed.clear();
+  markedAt.clear();
+  marks = 0;
+  floor = 0;
 }
 
 export function dropThread(client: QueryClient, threadId: string): void {

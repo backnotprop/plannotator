@@ -25,6 +25,10 @@ interface Props {
   onImageClick?: (url: string, alt: string) => void;
 }
 
+// The whole picture inside its frame, never cut: set here because the host sizes pictures by their own width.
+const FIT: React.CSSProperties = { position: 'absolute', inset: 0, width: '100%', height: '100%', maxWidth: 'none', maxHeight: 'none', aspectRatio: 'auto', objectFit: 'contain', objectPosition: 'left top' };
+// The pager's picture column: as wide as a 16:10 picture of the height the window leaves, so nothing is cut or empty.
+const STAGE = 'min(63%, calc(clamp(200px, 100vh - 640px, 340px) * 1.6))';
 const FRAME = 'relative block w-full cursor-zoom-in overflow-hidden rounded-[8px] border-0 bg-transparent p-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring';
 
 export function QuestionSeen({ mode, items, looks, onImageClick }: Props) {
@@ -32,8 +36,8 @@ export function QuestionSeen({ mode, items, looks, onImageClick }: Props) {
   const [at, setAt] = useState(0);
   const openOf = (item: QuestionSeenItem) => host?.open?.(item.index, looks) ?? (item.clip || !onImageClick ? null : () => onImageClick(item.url, lookName(item.look)));
   const media = (item: QuestionSeenItem, play: boolean) => item.clip
-    ? <video src={`${item.url}#t=0.1`} muted playsInline preload="metadata" controls={play} className="absolute inset-0 block h-full w-full object-contain object-left-top" />
-    : <img src={item.url} alt={lookName(item.look)} decoding="async" draggable={false} className="absolute inset-0 block h-full w-full object-contain object-left-top" />;
+    ? <video src={`${item.url}#t=0.1`} muted playsInline preload="metadata" controls={play} className="block" style={FIT} />
+    : <img src={item.url} alt={lookName(item.look)} decoding="async" draggable={false} className="block" style={FIT} />;
   const frame = (item: QuestionSeenItem, play: boolean, style: React.CSSProperties) => {
     const open = openOf(item);
     return open && !(play && item.clip)
@@ -60,8 +64,8 @@ export function QuestionSeen({ mode, items, looks, onImageClick }: Props) {
   }
   const shown = items[Math.min(at, items.length - 1)]!;
   return (
-    <div className="annotation-exclude mb-2.5 mt-2.5 grid gap-x-3 gap-y-2 @min-[520px]/qcard:grid-cols-[minmax(0,1.7fr)_minmax(0,1fr)]" data-pinpoint-ignore="" data-question-seen="pager">
-      <div className="min-w-0" style={{ height: 'var(--q-seen-h, clamp(200px, calc(100vh - 640px), 340px))' }} data-question-seen-stage="">{frame(shown, true, { height: '100%' })}</div>
+    <div className="annotation-exclude mb-2.5 mt-2.5 grid gap-x-3 gap-y-2 @min-[520px]/qcard:grid-cols-[var(--q-seen-w)_minmax(0,1fr)]" style={{ '--q-seen-w': STAGE } as React.CSSProperties} data-pinpoint-ignore="" data-question-seen="pager">
+      <div className="min-w-0" data-question-seen-stage="">{frame(shown, true, { aspectRatio: '16 / 10' })}</div>
       <ul className="m-0 flex min-w-0 list-none flex-col gap-0.5 p-0" data-question-seen-list="">
         {items.map((item, i) => (
           <li key={item.index} className="min-w-0">
