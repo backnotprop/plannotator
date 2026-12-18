@@ -524,7 +524,7 @@ button.ib-mut { border-radius: 6px; }
    2 px when the section above is closed. The chevron takes the count's place on hover and keyboard focus (the
    count stays in the button's name), points right closed and down open, and turns in 160 ms. */
 .ib-side-sec { display: flex; align-items: center; gap: 9px; flex: none; width: 100%; height: 30px; margin-top: 12px; padding: 0 9px; border-radius: var(--ib-rl-sm-s, 7px); font-size: var(--ib-fs-13-5, 13.5px); font-weight: 500; text-align: left; color: var(--muted-foreground); cursor: default; transition: var(--ib-fade-s, var(--ib-ui-fade)); }
-.ib-side-sec > svg.ib-ic { width: 16px; height: 16px; stroke-width: 1.6; flex: none; }
+.ib-side-sec > svg.ib-ic { width: 16px; height: 16px; stroke-width: 1.5; flex: none; }
 .ib-side-sec-l { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ib-side-sec-tail { margin-left: auto; display: inline-grid; place-items: center end; min-width: 16px; flex: none; }
 .ib-side-sec-tail > * { grid-area: 1 / 1; }
@@ -2089,7 +2089,7 @@ button.ib-band:is(:hover, [data-menu]) { background: var(--ib-hover); }
 .ib-activity-preview { cursor: zoom-in; border-radius: 6px; }
 .ib-activity-preview:hover { background: var(--ib-hover); }
 .ib-activity-plot[data-size="preview"] .ib-activity-day { flex-direction: row; align-items: baseline; justify-content: flex-start; gap: 4px; padding: 0 0 6px 5px; }
-.ib-activity-plot[data-size="preview"] .ib-activity-dt { font-size: var(--ib-fs-11-5, 11.5px); }
+.ib-activity-plot[data-size="preview"] .ib-activity-dt { font-size: var(--ib-fs-12, 12px); }
 .ib-activity-day[data-narrow] { padding-left: 4px; }
 .ib-activity-plot[data-size="preview"] .ib-activity-day[data-narrow] { gap: 2px; }
 /* The full screen: the window's modal, sized to the window, on the card's colour (the fitted ink's ground). */
@@ -2122,7 +2122,7 @@ dialog.ib-dlg.ib-activity-lb[open] { display: flex; flex-direction: column; }
 .ib-prow .ib-desc { font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); line-height: 1.45; overflow-wrap: anywhere; }
 .ib-prow .ib-desc a { color: var(--primary); text-decoration: none; }
 .ib-prow .ib-desc a:hover { text-decoration: underline; }
-.ib-prow .ib-desc code, .ib-sframe code { font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); color: var(--foreground); }
+.ib-prow .ib-desc code, .ib-sframe code { font-family: var(--font-mono); font-size: var(--ib-fs-12, 12px); color: var(--foreground); }
 /* Bro mode's command (the owner, 2026-11-08) moves to the next line whole, never split at its hyphen. */
 .ib-prow[data-settings-bro] .ib-desc code { white-space: nowrap; }
 .ib-prow .ib-ctl { display: flex; align-items: center; gap: 10px; flex: none; }
@@ -5269,7 +5269,7 @@ dialog.ib-sp:not([data-phone]) .ib-sp-filters > .ib-sp-end { padding-left: 10px;
 .ib-sp-foot { display: flex; align-items: center; gap: 18px; height: 40px; padding: 0 16px; border-top: 1px solid var(--ib-sp-line); font-size: var(--ib-fs-12-5, 12.5px); color: var(--ib-sp-quiet); white-space: nowrap; overflow: hidden; }
 .ib-sp-foot > span { display: inline-flex; align-items: center; gap: 6px; }
 .ib-sp-foot > .ib-sp-foot-end { margin-left: auto; }
-.ib-sp-foot kbd { font-family: var(--font-sans), system-ui, sans-serif; font-size: var(--ib-fs-11-5, 11.5px); font-weight: 500; min-width: 20px; height: 20px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; border: 1px solid color-mix(in oklch, var(--foreground) 16%, transparent); color: var(--foreground); }
+.ib-sp-foot kbd { font-family: var(--font-sans), system-ui, sans-serif; font-size: var(--ib-fs-12, 12px); font-weight: 500; min-width: 20px; height: 20px; padding: 0 5px; display: inline-flex; align-items: center; justify-content: center; border-radius: 5px; border: 1px solid color-mix(in oklch, var(--foreground) 16%, transparent); color: var(--foreground); }
 .ib-sp-foot kbd + kbd { margin-left: -2px; }
 /* The query's words in the message a result landed on (CSS Custom Highlight API: no DOM change). */
 ::highlight(ib-search-hit) { background-color: color-mix(in oklch, var(--primary) 30%, transparent); color: var(--foreground); }
@@ -9338,7 +9338,7 @@ dialog.ib-dlg.ib-bi.ib-pa { width: min(600px, calc(100vw - 32px)); }
 .pm-oitem { padding: 0 0 14px; }
 .pm-ohead { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-bottom: 6px; font-size: var(--ib-fs-13-5, 13.5px); }
 .pm-ohead b { font-weight: 500; }
-.pm-ohead code { margin-left: auto; font-family: var(--font-mono); font-size: var(--ib-fs-11-5, 11.5px); color: var(--muted-foreground); }
+.pm-ohead code { margin-left: auto; font-family: var(--font-mono); font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
 .pm-otext { margin: 0; font-family: var(--font-mono); font-size: var(--ib-fs-12, 12px); line-height: 1.6; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--foreground); padding: 9px 12px; border-radius: var(--ib-rl-sm-s, 8px); background: color-mix(in oklch, var(--foreground) 5%, transparent); }
 .pm-onote { font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); margin: 6px 0 0; }
 @media (max-width: 767px), (max-height: 500px) and (max-width: 1023px) and (pointer: coarse) {
