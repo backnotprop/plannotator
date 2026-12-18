@@ -2067,8 +2067,7 @@ export function register(on: On) {
     // whole module for naming it. One that only waits ends its turn too; its next end's words take the place of these.
     if (e.agentId && typeof e.answer === 'string' && e.isAborted !== true && allowed && mod && !mod.isDisposed) mod.inbox?.subagents.report(String(e.agentId), e.answer)
     if (allowed && mod && !mod.isDisposed && !e.agentId && typeof e.turnId === 'string') {
-      mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
-      if (e.isAborted === true) await mod.inbox?.onMainTurnAborted().catch(() => undefined)
+      await mod.onTurnComplete(e.turnId, typeof e.answer === 'string' ? e.answer : '', e.isAborted === true)
     }
     // The session goes idle: a self-heal timer the engine ended is armed again (never a second one).
     if (allowed && healTimer) void startSelfHeal($).catch(() => undefined)

@@ -2153,8 +2153,8 @@ export class InboxLink {
    * stops it here (`isBusy`). `delivering` is set before anything is awaited, so the tick and a poll never both start one.
    */
   private startDelivery(): void {
-    // A run of retries belongs to the replies it waited on: none left, it ends.
-    if (this.pending.size === 0 && this.hold?.kind === 'retry') this.hold = null
+    // A run of retries belongs to the replies it waited on: none left, and none still with Claude Code, it ends.
+    if (this.pending.size === 0 && !this.delivering && this.stuckHandovers.size === 0 && this.hold?.kind === 'retry') this.hold = null
     if (this.disposed || !this.leader || this.delivering || this.inboxOff || this.pending.size === 0) return
     // For one subagent: it goes there at once, whatever the session itself does.
     const direct = [...this.pending.values()].find((command) => this.goesDirect(command))
@@ -2262,8 +2262,11 @@ export class InboxLink {
   /** The person stopped a main turn: a refusal from now until their input waits for it, whatever its reason. */
   async onMainTurnAborted(): Promise<void> {
     this.personStopped = true
+    const now = await this.host.now()
+    // Their input arrived meanwhile: it lifted the stop, and the hold it cleared stays cleared.
+    if (!this.personStopped) return
     const before = this.hold
-    this.hold = holdAfterStop(this.hold, await this.host.now())
+    this.hold = holdAfterStop(before, now)
     if (this.hold !== before) this.host.debug(`inbox: the person stopped the turn; the reply Claude Code refused (${before?.reason}) waits for their next input`)
   }
 
@@ -2755,6 +2758,13 @@ export class InboxLink {
           void this.breadcrumbs.write('wake_retry_gave_up', { id: command.id, session: this.agent.session, reason: error.reason })
         } else {
           this.host.debug(`inbox: ${ids.join(', ')} was not taken (${error.reason}); it waits for the person's next input`)
+        }
+        // Refused after the tick gave up on it: waiting again, as a reply refused on time does.
+        if (late) {
+          for (const one of group) {
+            this.settled.delete(one.id)
+            this.pending.set(one.id, one)
+          }
         }
         for (const id of ids) await this.release(id)
         return

@@ -1,8 +1,10 @@
 /** Claude Code's reason for a compaction's refusal is undocumented: COMPACTION_REASON is any reason not in inbox-wake-hold.ts. */
 import { describe, expect, test } from 'bun:test'
+import { PlannotatorMod } from './controller'
 import { PromptDropped } from './host'
 import { InboxLink, inboxRegistryPathOf } from './inbox'
 import { INBOX_BRIDGE_EVENT_PATH, INBOX_BRIDGE_POLL_PATH, INBOX_HELD_POLL_FIELD, type InboxReplyCommand } from './inbox-contract'
+import { INBOX_HANDOVER_STUCK_MS } from './inbox-handover-watch'
 import { COMPACTING_MAX_MS, DROP_STOPPED, WAKE_RETRY_DELAYS_MS } from './inbox-wake-hold'
 import type { register } from './register'
 import { fakeHost } from './testing/fake-host'
@@ -14,7 +16,8 @@ const registry = (port: number) => JSON.stringify({ v: 1, pid: port, port, token
 const reply = (n: number): InboxReplyCommand =>
   ({ type: 'reply', id: `msg_reply${n}`, thread_id: `msg_thread${n}`, reply_to: `msg_ask${n}`, subject: `Job ${n}`, body: `Job ${n} finished.`, url: `http://127.0.0.1/#thread=msg_thread${n}` }) as InboxReplyCommand
 
-function world(replies: InboxReplyCommand[]) {
+/** `viaMod`: the link is a whole mod's, so turn starts and ends go through its turn tracker. */
+function world(replies: InboxReplyCommand[], viaMod = false) {
   const host = fakeHost()
   let port = 4100
   let up = true
@@ -41,9 +44,11 @@ function world(replies: InboxReplyCommand[]) {
     if (refusing !== null) throw new PromptDropped(refusing)
     host.submits.push(text)
   }
-  const link = new InboxLink({ host, dataDir: DATA, sessionId: 'sess-1', tools: [], isBusy: () => false, instanceId: 'me' })
+  const mod = viaMod ? new PlannotatorMod(host, { sessionId: 'sess-1', dataDir: DATA, interactive: true, inboxTools: [] }) : null
+  const link = mod ? mod.inbox! : new InboxLink({ host, dataDir: DATA, sessionId: 'sess-1', tools: [], isBusy: () => false, instanceId: 'me' })
   return {
     host,
+    mod,
     link,
     polls,
     debug,
@@ -239,6 +244,88 @@ describe('a wake the person stopped', () => {
   })
 })
 
+const QUESTION = 'Why does the export skip archived rows?'
+const asking = { delta: () => undefined, tool: () => undefined, done: () => undefined, error: () => undefined }
+const STOP_BUTTON = 'Stop in the Inbox'
+
+describe("a main turn aborted: the person's stop or the mod's own", () => {
+  // As the bridge (runInterrupt, stopAsk) and the controller (a question cancelled while queued) abort them.
+  const aborts: Record<string, (mod: PlannotatorMod, host: ReturnType<typeof fakeHost>) => Promise<void>> = {
+    [STOP_BUTTON]: async (mod, host) => {
+      await mod.onTurnStart('t1', 'Fix the export.')
+      await host.abortTurn(mod.turns.runningTurn!)
+      await mod.onTurnComplete('t1', '', true)
+    },
+    'a question cancelled in the Inbox': async (mod, host) => {
+      mod.turns.beginAsk('ask-1', QUESTION, asking)
+      await mod.onTurnStart('t1', QUESTION)
+      await host.abortTurn(mod.turns.cancelAsk('ask-1')!)
+      await mod.onTurnComplete('t1', '', true)
+    },
+    'a cancelled question whose prompt starts late': async (mod, host) => {
+      mod.turns.beginAsk('ask-1', QUESTION, asking)
+      expect(mod.turns.cancelAsk('ask-1')).toBeNull()
+      await mod.onTurnStart('t1', QUESTION)
+      expect(host.aborted).toEqual(['t1'])
+      await mod.onTurnComplete('t1', '', true)
+    },
+  }
+  for (const [name, abort] of Object.entries(aborts)) {
+    for (const reason of [COMPACTION_REASON, LEFT_QUEUE]) {
+      test(`${name}, then a refusal (${reason}): ${name === STOP_BUTTON ? 'held for their input' : 'it goes in once'}`, async () => {
+        const w = world([reply(1)], true)
+        await abort(w.mod!, w.host)
+        w.refuse(reason)
+        w.link.start()
+        await ticks(w.host, 3)
+        expect(w.tries.length).toBe(1)
+        w.refuse(null)
+        if (reason === COMPACTION_REASON) {
+          await w.link.onCompactStart()
+          await w.link.onCompactEnd()
+        }
+        await ticks(w.host, 30)
+        expect(w.went(1)).toBe(name === STOP_BUTTON ? 0 : 1)
+        if (name === STOP_BUTTON) expect(w.polls.at(-1)?.[INBOX_HELD_POLL_FIELD]).toBe(true)
+        w.link.dispose()
+      })
+    }
+  }
+
+  test('a main turn start lifts the stop', async () => {
+    const w = world([reply(1)])
+    await w.link.onMainTurnAborted()
+    w.link.onMainTurnStart()
+    w.refuse(LEFT_QUEUE)
+    w.link.start()
+    await ticks(w.host, 3)
+    w.refuse(null)
+    await ticks(w.host, WAKE_RETRY_DELAYS_MS[0] / 1_000 + 2)
+    expect(w.went(1)).toBe(1)
+    w.link.dispose()
+  })
+
+  test('their input while the stop is being recorded wins: the reply is not held', async () => {
+    const w = world([reply(1)])
+    w.refuse(LEFT_QUEUE)
+    w.link.start()
+    await ticks(w.host, 3)
+    expect(w.tries.length).toBe(1)
+    const now = w.host.now
+    let answer!: () => void
+    w.host.now = () => new Promise((resolve) => (answer = () => resolve(w.host.clock)))
+    const stopping = w.link.onMainTurnAborted()
+    w.host.now = now
+    w.link.onForeignPrompt({ originKind: 'composer' })
+    answer()
+    await stopping
+    w.refuse(null)
+    await ticks(w.host, 6)
+    expect(w.went(1)).toBe(1)
+    w.link.dispose()
+  })
+})
+
 describe('what a retry run does not outlive', () => {
   test('its replies: once the Inbox stops handing them out, a later refusal starts afresh', async () => {
     const w = world([reply(1)])
@@ -253,6 +340,28 @@ describe('what a retry run does not outlive', () => {
     expect(w.triedFor(1)).toBe(1)
     expect(w.triedFor(2)).toBe(1)
     expect(w.polls.at(-1)?.[INBOX_HELD_POLL_FIELD]).toBe(true)
+    w.link.dispose()
+  })
+
+  test('a retry whose hand-over hangs and is refused late goes on with the same run, and still gives up at the bound', async () => {
+    const w = world([reply(1)])
+    w.refuse(LEFT_QUEUE)
+    const submit = w.host.submit
+    let hang!: (error: Error) => void
+    w.host.submit = async (text) => {
+      if (w.tries.length !== 1) return submit(text)
+      w.tries.push(text)
+      return new Promise<void>((_, reject) => (hang = reject))
+    }
+    w.link.start()
+    await ticks(w.host, 3 + WAKE_RETRY_DELAYS_MS[0] / 1_000 + 2)
+    expect(w.tries.length).toBe(2)
+    await ticks(w.host, INBOX_HANDOVER_STUCK_MS / 1_000 + 10)
+    hang(new PromptDropped(LEFT_QUEUE))
+    const total = WAKE_RETRY_DELAYS_MS.reduce((sum, ms) => sum + ms, 0)
+    await ticks(w.host, total / 1_000 + 60)
+    expect(w.tries.length).toBe(WAKE_RETRY_DELAYS_MS.length + 1)
+    expect(w.debug.some((line) => line.includes('after every retry; it waits for the person'))).toBe(true)
     w.link.dispose()
   })
 
@@ -402,5 +511,17 @@ describe("register.ts's wiring", () => {
     await w.tick(30)
     expect(w.tries.length).toBe(1)
     expect(w.submits.length).toBe(0)
+  })
+
+  test("a sub-agent's aborted turn is not the person's stop: a prompt that left the queue goes in", async () => {
+    const w = await engineWorld('sub-aborted')
+    w.refuse(LEFT_QUEUE)
+    w.give(reply(1))
+    for (let i = 0; i < 10 && w.tries.length === 0; i += 1) await w.tick(1)
+    expect(w.tries.length).toBe(1)
+    await w.hook('turn.complete')(w.$, { turnId: 'sub-turn', agentId: 'agent-1', isAborted: true }, async () => ({}))
+    w.refuse(null)
+    await w.tick(30)
+    expect(w.submits.length).toBe(1)
   })
 })
