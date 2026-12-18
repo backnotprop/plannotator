@@ -11,7 +11,9 @@
   /* A run names its sender once. The time and the actions keep one column at the right of every message's first line. */
   .ib-message[data-cv] .ib-fline.ib-is-open { height: 28px; min-height: 0; padding-block: 0; align-items: center; background: none; }
   .ib-message[data-cv="more"] .ib-fline.ib-is-open { height: 0; }
-  .ib-message[data-cv="more"] .ib-fline.ib-is-open > :not(.ib-fl-tm) { display: none; }
+  .ib-message[data-cv="more"] .ib-fline.ib-is-open > :not(.ib-fl-tm, .ib-fl-hit) { display: none; }
+  /* The fold button stays for J and K to land on; it takes no press here. */
+  .ib-message[data-cv="more"] .ib-fline.ib-is-open > .ib-fl-hit { top: 0; bottom: auto; height: 24px; pointer-events: none; }
   .ib-message[data-cv] .ib-fline.ib-is-open > .ib-fl-tm {
     position: absolute; top: 28px; right: 8px; display: flex; flex-direction: row-reverse; align-items: center; gap: 6px;
     height: 24px; min-height: 0; line-height: 24px;
@@ -38,6 +40,7 @@
   .cv-chev { flex: none; }
 
   .cv-asked { margin-top: 6px; padding-left: 34px; }
+  .ib-msg > .cv-asked, .ib-msg .cv-asked { margin-right: calc(-1 * var(--cv-time)); padding-left: 0; }
   .cv-asked-b, .cv-from {
     display: flex; align-items: center; justify-content: space-between; gap: 24px; width: 100%; padding: 4px 0; border: 0;
     background: none; color: var(--muted-foreground); font: inherit; font-size: var(--ib-fs-13, 13px); text-align: left; cursor: pointer;
@@ -56,8 +59,9 @@
 
   /* The writing box is always there, so the row of buttons under it goes. The open count's home is "Needs you". */
   > .ib-pfoot .ib-footrow { display: none; }
-  > .ib-pfoot .ib-chat-tools [data-open-questions] { display: none; }
-  > .ib-pfoot .ib-chatbar .ib-chat-tools .ib-st-edge { display: inline-flex; }
+  /* The step and the open count stay in the box's line as plain words: N and the list of open items still open from there. */
+  > .ib-pfoot .ib-chatbar .ib-chat-tools :is(.ib-st-edge, [data-open-questions]) { display: inline-flex; }
+  > .ib-pfoot .ib-chat-tools :is(.ib-st-line, .ib-btn) { background: none; }
   /* "N questions stay open" matters only once there are words to send without an answer. */
   > .ib-pfoot .ib-rbox:not(:has(.ib-rtext:not(:placeholder-shown))) .ib-chat-context > .ib-rsum { display: none; }
   > .ib-pfoot .ib-chat-context:not(:empty) { padding: 8px 12px 0; }
