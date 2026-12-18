@@ -14443,3 +14443,18 @@ html[data-desktop] .ib-brand .ib-brand-desk {
 .pn-inbox .ib-later-pv { display: inline-flex; align-items: center; gap: 5px; min-width: 0; }
 .pn-inbox .ib-later-pv > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pn-inbox .ib-later-pv > .ib-ic { flex: none; }
+
+/* Proposal "quiet heads" (never merged): <html data-heads="lean | one | none">. Words leave the eye, not the screen reader. */
+html[data-heads] .ib-fl-in[data-default], html[data-heads] .ib-fl-to[data-default],
+html[data-heads] .ib-pbody [data-thread-meta-rest] > span:not(.ib-tdot),
+html[data-heads] .ib-pbody [data-started-by]:not([data-launched]),
+html[data-heads~="one"] .ib-pbody [data-started-by], html[data-heads~="none"] .ib-pbody [data-started-by],
+html[data-heads~="none"] .ib-pbody [data-thread-meta-rest],
+html[data-heads] .ib-pbody .ib-tmeta:not([data-sessions]):has(> [data-thread-meta-rest]):not(:has([data-thread-meta-rest] > b)),
+html[data-heads~="none"] .ib-pbody .ib-tmeta:not([data-sessions]):has(> [data-thread-meta-rest]) { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+html[data-heads] .ib-pbody [data-thread-meta-rest] > .ib-tdot { display: none; }
+.ib-hd-item .ib-hd-chev { margin-left: auto; width: 6px; height: 6px; border-right: 1.5px solid currentColor; border-bottom: 1.5px solid currentColor; transform: rotate(45deg); opacity: 0.6; }
+.ib-hd-item .ib-hd-chev[data-open] { transform: rotate(-135deg); }
+.ib-hd-facts { display: grid; gap: 4px; max-width: 340px; padding: 4px 8px 6px; font-size: var(--ib-fs-12-5, 12.5px); color: var(--muted-foreground); white-space: normal; }
+.ib-hd-facts[hidden] { display: none; }
+.ib-hd-facts .ib-tmeta { margin: 0; }

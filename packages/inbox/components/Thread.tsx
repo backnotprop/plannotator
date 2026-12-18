@@ -4597,6 +4597,15 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
               markUnread={markUnreadInMenu ? onMarkUnread : undefined}
               archive={{ archived, onToggle: () => void resolve(!archived) }}
               launch={launchMenu}
+              details={<>
+                {machine && <div data-detail-machine="">On {machine.name}</div>}
+                {startedAs && !startedAs.adopted_session
+                  ? <StartedBy coordinatorChat={coordinatorChat} launched={startedAs} root={thread.messages[0]} project={thread.project.name} />
+                  : startedTo
+                    ? <div>You started this thread, to {authors.sessionName(startedTo.session) ?? addresseeName(startedTo.host, startedTo.session)} in <bdi>{thread.project.name}</bdi></div>
+                    : <div>Started by {root.author.kind === 'agent' ? authors.sessionName(root.author.session) ?? hostName(root.author.host) : 'you'} in <bdi>{thread.project.name}</bdi></div>}
+                <div>{plural(firstWindow(thread)?.total ?? thread.messages.length, 'message')}, {spanWords(root.created_at, thread.messages[thread.messages.length - 1]!.created_at)}</div>
+              </>}
               snooze={snoozeProps}
               snoozeRequest={snoozeRequest}
               requestGuide={guideOffered ? () => void requestGuide() : undefined}
@@ -4920,6 +4929,8 @@ export function ThreadPane({ coordinatorChat = false, showSubagents, fileHost, f
                   kind,
                   authorLabel, nameMenu: authors.menuOf(message),
                   folder: multiAgent ? headFolder(message, thread, taggable) : thread.project.name,
+                  toDefault: isAgent ? !(askerEnded && message.id === asking?.message.id) : !multiAgent && sentTags.length === 0 && !message.nudge && message.board_request !== true,
+                  folderDefault: !multiAgent,
                   toLabel: isAgent ? 'you' : inboxTagsOnly(message, askedBy(message)) ? tagNames : message.to ? toName(message, message.to) : recipientName(askedBy(message)),
                   ended: isAgent && askerEnded && message.id === asking?.message.id,
                   tagNames: sentTags.length > 0 && !inboxTagsOnly(message, askedBy(message)) ? tagNames : null,

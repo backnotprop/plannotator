@@ -349,6 +349,8 @@ export function ThreadMore(
      */
     postDecisions?: { post: (ref: string) => void; addPullThenPost: () => void };
     launch?: ThreadMoreLaunch | null;
+    /** Proposal (data-heads): the facts the thread head no longer shows, in their one place. */
+    details?: import('react').ReactNode;
     /** The coordinator keeps space for the active tab and its neighbors. */
     chatActions?: {
       steps?: WorkerSteps;
@@ -363,6 +365,8 @@ export function ThreadMore(
   const snoozeKeys = useShortcutAria({ scope: inboxThreadShortcuts, action: 'snooze' });
   const copies = useCopies(() => props);
   const { ref, portal } = usePortal<HTMLButtonElement>();
+  const [detailsOpen, setDetailsOpen] = useState(false);
+  const quietHeads = typeof document !== 'undefined' && document.documentElement.hasAttribute('data-heads');
   const [open, setOpen] = useState(false);
   const [view, setView] = useState<SnoozeView | null>(null);
   // Ship (approval "inbox-ship-mode", item 7): while the thread's pull request ships, Ship log and Stop shipping lead.
@@ -693,6 +697,17 @@ export function ThreadMore(
                 )}
                 {!phone && <TickRailMenuItem threadId={thread.thread_id} />}
                 <CoordinatorMenuItem thread={thread} />
+                {quietHeads && props.details && (
+                  <>
+                    <Menu.Separator className="ib-pm-sep" />
+                    <Menu.Item className="ib-pmi ib-hd-item" label="Details" closeOnClick={false} aria-expanded={detailsOpen} aria-describedby={`ib-hd-${thread.thread_id}`}
+                      onClick={() => setDetailsOpen((v) => !v)} data-thread-details-item="">
+                      Details
+                      <span className="ib-hd-chev" aria-hidden="true" data-open={detailsOpen ? '' : undefined} />
+                    </Menu.Item>
+                    <div id={`ib-hd-${thread.thread_id}`} className="ib-hd-facts" hidden={!detailsOpen} data-thread-details="">{props.details}</div>
+                  </>
+                )}
                 {archive && (
                   <>
                     <Menu.Separator className="ib-pm-sep" />

@@ -33,6 +33,9 @@ export type MessageHeadData = {
   nameMenu: AuthorMenu | null;
   folder: string;
   toLabel: string;
+  /** Proposal (data-heads): the addressee, or the folder, is the one this thread always has. */
+  toDefault?: boolean;
+  folderDefault?: boolean;
   ended: boolean;
   tagNames: string | null;
   fileCount: number;
@@ -120,10 +123,10 @@ export function drawMessageHead(d: MessageHeadData) {
                 )}
               </Tip>
               <span className="ib-fl-meta">
-                <span className="ib-fl-in" aria-hidden={hide}>
+                <span className="ib-fl-in" aria-hidden={hide} data-default={d.folderDefault ? '' : undefined}>
                   in <bdi>{d.folder}</bdi>{' '}
                 </span>
-                <span className="ib-fl-to" aria-hidden={hide}>
+                <span className="ib-fl-to" aria-hidden={hide} data-default={d.toDefault ? '' : undefined}>
                   <span className="ib-to-sep">·</span>{' '}
                   <span className="ib-to">
                     to {d.toLabel}
