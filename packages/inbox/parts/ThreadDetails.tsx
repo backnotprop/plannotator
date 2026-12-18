@@ -1,49 +1,12 @@
 import { useId, useState } from 'react';
 import { Menu } from '@base-ui/react/menu';
-import { tildePath } from '@plannotator/core/inbox-format';
-import { inboxLaunchInOrca, inboxLaunchInT3, type InboxLaunchRecord, type InboxThread } from '@plannotator/core/inbox-types';
-import { shortLaunchModel } from '../compose/launchChoice';
-import { startedLine, type FactWords } from '../components/StartedBy';
 import { cutMiddle } from '../pulls/PullDetails';
-import { plural } from '../format';
 import { Icon } from '../icons';
-import { firstWindow } from '../panes/firstWindow';
-import { spanWords } from '../thread/helpers';
+import { threadFacts, type FactWords, type ThreadFactsInput } from './threadFacts';
 import './quietTop.css';
-
-export type ThreadFactsInput = {
-  thread: InboxThread;
-  launched: InboxLaunchRecord | null;
-  withName: string | null;
-  coordinatorChat: boolean;
-  home: string | null | undefined;
-};
 
 const NAME_KEEP = 32;
 const PATH_KEEP = 44;
-
-/**
- * What the thread's top no longer says, in reading order: how it started, its folder, the permissions and model it
- * started with, how many messages over what time. A linked computer's older Inbox may send no launch: what it sent shows.
- */
-export function threadFacts({ thread, launched, withName, coordinatorChat, home }: ThreadFactsInput): FactWords[] {
-  const facts: (FactWords | null | false)[] = [startedLine(thread, launched, withName, coordinatorChat)];
-  const folder = launched?.folder || thread.project.root;
-  if (folder) facts.push([{ name: tildePath(folder, home), path: true }]);
-  if (launched) {
-    const inT3 = inboxLaunchInT3(launched);
-    if (launched.full_permissions) facts.push(['Full permissions']);
-    else if (launched.agent === 'claude-code' && !inT3) facts.push([launched.own_mode ? 'Your default mode' : 'Auto mode']);
-    if (inboxLaunchInOrca(launched)) facts.push(['In Orca']);
-    const model = inT3 ? launched.inner?.model : launched.model ? shortLaunchModel(launched.model) : null;
-    const choice = [model, !inT3 && launched.effort ? `${launched.effort} effort` : null, inT3 ? null : launched.primary_agent].filter(Boolean).join(', ');
-    if (inT3) facts.push([`In T3 Code${choice ? `, ${choice}` : ''}`]);
-    else if (choice) facts.push([choice]);
-  }
-  const last = thread.messages[thread.messages.length - 1];
-  if (thread.messages[0] && last) facts.push([`${plural(firstWindow(thread)?.total ?? thread.messages.length, 'message')}, ${spanWords(thread.messages[0].created_at, last.created_at)}`]);
-  return facts.filter((fact): fact is FactWords => !!fact && fact.some((part) => (typeof part === 'string' ? part.trim() : part.name)));
-}
 
 function Words({ words }: { words: FactWords }) {
   return (
