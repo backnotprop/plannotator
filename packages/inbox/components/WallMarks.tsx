@@ -1,12 +1,15 @@
 /**
- * The Artifacts page's Key, Archived and Trash (core inbox-artifact-marks.ts): a tile's Move to trash, the closed
- * Archived group at the foot (it reads nothing until opened), the Trash line, and the Trash page
- * (`#artifacts=trash`): each file's size and days left, Restore, and Empty trash.
+ * The Artifacts page's Archived and Trash (core inbox-artifact-marks.ts), reached from its menu: a tile's Move to
+ * trash, Archived (`#artifacts=archived`) and Trash (`#artifacts=trash`): each file's size and days left, Restore,
+ * and Empty trash.
  */
 
 import { memo, useEffect, useState } from 'react';
-import type { InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
+import { INBOX_ARTIFACTS_PAGE_MAX, type InboxArtifactRow } from '@plannotator/core/inbox-artifact-pins';
 import { INBOX_TRASH_DAYS } from '@plannotator/core/inbox-artifact-marks';
+import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from '@plannotator/ui/components/ui/dropdown-menu';
+import { TrashMenuItem } from './TrashMenuItem';
+import { ArtifactPinMenuItem } from './ArtifactPinButton';
 import { inboxApi } from '../api';
 import { writeRoute } from '../app/writeRoute';
 import { emptyTrash, setTrashed, trashable, useMarksVersion } from '../data/artifactMarks';
@@ -43,32 +46,74 @@ export function WallTrashButton({ row }: { row: InboxArtifactRow }) {
   );
 }
 
-/** The Wall's foot: Archived (closed, no count, read when opened) and the line to Trash. */
-export function WallFoot({ read, render }: { read: typeof inboxApi.artifacts; render: (rows: InboxArtifactRow[]) => React.ReactNode }) {
-  const [open, setOpen] = useState(false);
+/** Pin and Move to trash on a touch screen, where nothing hovers: one ⋯ per tile, a 44 px target (artifactMarks.css). */
+export function WallTileMore({ row, name }: { row: InboxArtifactRow; name: string }) {
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger render={<button type="button" className="ib-wall-more" aria-label={`More: ${name}`} data-wall-tile-more={row.key} />}>
+        <Icon name="dots" size={16} />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start" sideOffset={4} className="min-w-[12rem]">
+        <ArtifactPinMenuItem threadId={row.thread_id} artifactKey={row.key} name={name} separator={false} />
+        {row.attachment && <TrashMenuItem threadId={row.thread_id} artifactKey={row.key} name={name} trashed={!!row.mark?.trashed_at} />}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
+/** Every row of one view, page after page (a long Trash or Archived reads on as it comes). */
+function useShelfRows(view: 'archived' | 'trash', read: typeof inboxApi.artifacts): InboxArtifactRow[] | null {
   const [rows, setRows] = useState<InboxArtifactRow[] | null>(null);
   const marks = useMarksVersion();
   useEffect(() => {
-    if (!open) return;
     let live = true;
-    void read({ view: 'archived', archived: true, limit: 200 }).then((page) => live && setRows(page.artifacts), () => live && setRows([]));
+    void (async () => {
+      const got: InboxArtifactRow[] = [];
+      let cursor: string | undefined;
+      do {
+        const page = await read({ view, archived: true, cursor, limit: INBOX_ARTIFACTS_PAGE_MAX });
+        if (!live) return;
+        got.push(...page.artifacts);
+        setRows([...got]);
+        cursor = page.next_cursor && page.artifacts.length ? page.next_cursor : undefined;
+      } while (cursor);
+    })().catch(() => live && setRows((now) => now ?? []));
     return () => void (live = false);
-  }, [open, read, marks]);
+  }, [view, read, marks]);
+  return rows;
+}
+
+/** Archived or Trash: one header with the way back to Artifacts, then the grid. */
+function Shelf({ title, bar, rows, none, render }: { title: string; bar?: React.ReactNode; rows: InboxArtifactRow[] | null; none: string; render: (row: InboxArtifactRow) => React.ReactNode }) {
   return (
-    <div className="ib-wall-foot">
-      <section className="ib-wall-arch" aria-label="Archived">
-        <button type="button" className="ib-wall-line" aria-expanded={open} onClick={() => setOpen(!open)} data-wall-archived="">
-          <span>Archived</span>
-          <Icon name={open ? 'chevD' : 'chevR'} size={14} />
-        </button>
-        {open && (rows === null ? <p className="ib-wall-load" aria-busy="true">Loading…</p> : rows.length === 0 ? <p className="ib-wall-load">Nothing archived.</p> : render(rows))}
-      </section>
-      <button type="button" className="ib-wall-line" onClick={() => writeRoute({ page: 'artifacts', project: null, thread: null, trash: true })} data-wall-trash="">
-        <span>Trash</span>
-        <Icon name="chevR" size={14} />
-      </button>
-    </div>
+    <section className="ib-dpage ib-wall" aria-label={title} data-artifacts-shelf={title.toLowerCase()}>
+      <div className="ib-dh ib-wall-h">
+        <SidebarTrigger />
+        <Tip content="Artifacts">
+          <button type="button" className="ib-wall-back" aria-label="Back to Artifacts" onClick={() => writeRoute({ page: 'artifacts', project: null, thread: null })}>
+            <Icon name="chevL" size={16} />
+          </button>
+        </Tip>
+        <h1 tabIndex={-1}>{title}</h1>
+      </div>
+      {bar}
+      {rows === null ? (
+        <p className="ib-wall-load" aria-busy="true">Loading…</p>
+      ) : rows.length === 0 ? (
+        <p className="ib-wall-load" data-shelf-none="">{none}</p>
+      ) : (
+        <div className="ib-wall-day">
+          <ArtifactGrid kind="wall" label={plural(rows.length, 'artifact')} items={rows} keyOf={(row) => row.key} render={(row) => render(row)} />
+        </div>
+      )}
+    </section>
   );
+}
+
+/** `#artifacts=archived`: what agents archived (and the person), newest first; it reads nothing until opened. */
+export function ArtifactsArchived({ read = inboxApi.artifacts, render }: { read?: typeof inboxApi.artifacts; render: (row: InboxArtifactRow) => React.ReactNode }) {
+  const rows = useShelfRows('archived', read);
+  return <Shelf title="Archived" rows={rows} none="Nothing archived." render={render} />;
 }
 
 function machineName(threadId: string): string | null {
@@ -106,49 +151,26 @@ const TrashTile = memo(function TrashTile({ row }: { row: InboxArtifactRow }) {
 
 /** `#artifacts=trash`: every computer's trash, newest trashed first. */
 export function ArtifactsTrash({ read = inboxApi.artifacts }: { read?: typeof inboxApi.artifacts }) {
-  const [rows, setRows] = useState<InboxArtifactRow[] | null>(null);
+  const rows = useShelfRows('trash', read);
   const [emptying, setEmptying] = useState(false);
-  const marks = useMarksVersion();
-  useEffect(() => {
-    let live = true;
-    void read({ view: 'trash', archived: true, limit: 200 }).then((page) => live && setRows(page.artifacts), () => live && setRows([]));
-    return () => void (live = false);
-  }, [read, marks]);
-  return (
-    <section className="ib-dpage ib-wall" aria-label="Trash" data-artifacts-trash="">
-      <div className="ib-dh ib-wall-h">
-        <SidebarTrigger />
-        <Tip content="Artifacts">
-          <button type="button" className="ib-wall-back" aria-label="Back to Artifacts" onClick={() => writeRoute({ page: 'artifacts', project: null, thread: null })}>
-            <Icon name="chevL" size={16} />
-          </button>
-        </Tip>
-        <h1 tabIndex={-1}>Trash</h1>
-      </div>
-      <div className="ib-wall-trashbar">
-        <span>Removed for good {INBOX_TRASH_DAYS} days after they were trashed.</span>
-        {rows && rows.length > 0 && (
-          <button
-            type="button"
-            className="ib-wall-empty"
-            disabled={emptying}
-            onClick={() => {
-              setEmptying(true);
-              void emptyTrash(rows).finally(() => setEmptying(false));
-            }}
-            data-trash-empty=""
-          >
-            Empty trash
-          </button>
-        )}
-      </div>
-      {rows === null ? (
-        <p className="ib-wall-load" aria-busy="true">Loading…</p>
-      ) : rows.length === 0 ? (
-        <p className="ib-wall-load" data-trash-none="">The trash is empty.</p>
-      ) : (
-        <ArtifactGrid kind="wall" label={plural(rows.length, 'file')} items={rows} keyOf={(row) => row.key} render={(row) => <TrashTile row={row} />} />
+  const bar = (
+    <div className="ib-wall-trashbar">
+      <span>Removed for good {INBOX_TRASH_DAYS} days after they were trashed.</span>
+      {rows && rows.length > 0 && (
+        <button
+          type="button"
+          className="ib-wall-empty"
+          disabled={emptying}
+          onClick={() => {
+            setEmptying(true);
+            void emptyTrash(rows).finally(() => setEmptying(false));
+          }}
+          data-trash-empty=""
+        >
+          Empty trash
+        </button>
       )}
-    </section>
+    </div>
   );
+  return <Shelf title="Trash" bar={bar} rows={rows} none="The trash is empty." render={(row) => <TrashTile row={row} />} />;
 }

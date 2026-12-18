@@ -8719,7 +8719,7 @@ export async function startInboxServer(options: InboxServerOptions = {}): Promis
   // Across linked machines with `?machines=1` (inbox-artifacts-merged.ts); `machines` is made further down.
   const farArtifacts = { pinLists: () => machines.artifactPins.pinLists(), walls: (searchOf: (machine: string) => string) => machines.artifactPins.walls(searchOf) };
   const artifactPins = createInboxArtifactPins({ store, serverSession, readBody: (req) => readBody(req), json, machines: farArtifacts, marks: artifactMarkBook });
-  const artifactMarks = createInboxArtifactMarks({ book: artifactMarkBook, serverSession, readBody: (req) => readBody(req), json });
+  const artifactMarks = createInboxArtifactMarks({ book: artifactMarkBook, serverSession, readBody: (req) => readBody(req), json, fromLinkedWindow: (req) => fromDeviceDoor.get(req)?.platform === MACHINE_PLATFORM && fromDeviceDoor.get(req)?.window === true });
   // Icon sets for agents' icons ("Sets": built in, or fetched into the data folder on one click; inbox-icon-sets.ts).
   const builtInIconSets = createBuiltInIconSets();
   const iconSetFetcher = createIconSetFetcher({ dir: join(inboxDir(dataDir), INBOX_ICON_SETS_DIR), pointer: iconSetsPointer(), builtIn: builtInIconSets.ids });

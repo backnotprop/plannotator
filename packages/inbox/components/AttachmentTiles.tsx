@@ -16,7 +16,7 @@ import { FileName } from './FileName';
 import { TileMenu, type OpenInSurface } from './OpenIn';
 import { Tip } from './Tip';
 import { ReuseButton } from '../reuse';
-import { fileMarkLine, markOfFile, useThreadMarks } from '../data/artifactMarks';
+import { fileMarkLine, markOfFile, setTrashed, useThreadMarks } from '../data/artifactMarks';
 import { forgetLocalPicture, localPictureOf } from '../thread/localPictures';
 
 /** The icon a tile (and the stepper's list) shows for a file of this kind. */
@@ -365,7 +365,8 @@ export function AttachmentTiles({
           // A video's (and a recording's) caption keeps one separator throughout: "WebM video · 0:12 · 2 comments · 81.8 KB".
           const counted = count > 0 ? (isVideo ? ` · ${plural(count, 'comment')}` : `, ${plural(count, 'annotation')}`) : '';
           const timed = isVideo ? timedParts(attachment, count) : null;
-          const marked = fileMarkLine(markOfFile(marks, attachment.id), attachment.id);
+          const mark = markOfFile(marks, attachment.id);
+          const marked = fileMarkLine(mark, attachment.id);
           const detail = `${marked ?? changed ?? sizeLine(attachment)}${counted}`;
           const detailLong = `${marked ?? changedLong ?? sizeLine(attachment)}${counted}`;
           // The header's band shows the same tiles while the foot's are on the page: ids stay unique.
@@ -386,6 +387,10 @@ export function AttachmentTiles({
                 // A file the agent asked to approve: where it stands takes the kind line's place (AttachmentApproval).
                 <span className="ib-kd ib-apv" id={detailId} data-approval={attachment.approval}>
                   {APPROVAL_LINE[attachment.approval!]}
+                </span>
+              ) : marked ? (
+                <span className="ib-kd" id={detailId} data-file-mark="">
+                  {marked}
                 </span>
               ) : changed ? (
                 <Tip content={detailLong}>
@@ -443,6 +448,24 @@ export function AttachmentTiles({
               }
             />
           );
+          // In trash: the line says so and Restore brings it back; the file opens again once restored.
+          if (mark?.trashed_at && !mark.removed_at && pinOf) {
+            const threadId = pinOf(attachment).threadId;
+            return withMenu(
+              <div className="ib-att-t ib-att-gone" key={attachment.id} data-attachment-id={attachment.id} data-attachment-name={attachment.name} data-attachment-kind={readInboxAttachmentKind(attachment.kind)}>
+                {icon}
+                <span className="ib-att-text">
+                  <FileName name={attachment.name} className="ib-nm" />
+                  <span className="ib-kd ib-att-mark" id={detailId} data-file-mark="">
+                    In trash ·
+                    <button type="button" onClick={() => void setTrashed(threadId, mark.key, attachment.name, false)} data-artifact-restore-line={mark.key}>
+                      Restore
+                    </button>
+                  </span>
+                </span>
+              </div>,
+            );
+          }
           if (!opensInWindow(attachment)) {
             // A download: the whole tile is the link, never a viewer on this origin.
             return withMenu(

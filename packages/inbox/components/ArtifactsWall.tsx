@@ -29,7 +29,8 @@ import { ArtifactGrid } from './ArtifactGrid';
 import { usePdfPages, WallFace } from './WallFace';
 import { wallTypeLabel } from '../wallFaceText';
 import { Tip } from './Tip';
-import { ArtifactsTrash, WallFoot, WallTrashButton } from './WallMarks';
+import { ArtifactsArchived, ArtifactsTrash, WallTileMore, WallTrashButton } from './WallMarks';
+import { writeRoute } from '../app/writeRoute';
 import { useMarksVersion } from '../data/artifactMarks';
 
 const TYPES: { id: InboxArtifactType; name: string }[] = [
@@ -101,6 +102,7 @@ const WallTile = memo(function WallTile({ row, onOpen }: { row: InboxArtifactRow
       <span className="ib-wall-acts">
         <ArtifactPinButton threadId={row.thread_id} artifactKey={row.key} name={name} surface="wall" />
         <WallTrashButton row={row} />
+        <WallTileMore row={row} name={name} />
       </span>
     </>
   );
@@ -144,6 +146,13 @@ function WallFilterMenu({ archived, onArchived, phone }: { archived: boolean; on
               </span>
               <span className="ib-pmi-l">Show archived</span>
             </Menu.CheckboxItem>
+            <Menu.Separator className="ib-pm-sep" />
+            {(['archived', 'trash'] as const).map((shelf) => (
+              <Menu.Item key={shelf} className="ib-pmi" label={SHELF_NAME[shelf]} onClick={() => writeRoute({ page: 'artifacts', project: null, thread: null, shelf })} data-wall-open={shelf}>
+                <Icon name={shelf === 'trash' ? 'trash' : 'archive'} size={15} />
+                <span className="ib-pmi-l">{SHELF_NAME[shelf]}</span>
+              </Menu.Item>
+            ))}
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -151,9 +160,11 @@ function WallFilterMenu({ archived, onArchived, phone }: { archived: boolean; on
   );
 }
 
+const SHELF_NAME = { archived: 'Archived', trash: 'Trash' } as const;
+
 export interface ArtifactsWallProps {
-  /** `#artifacts=trash`: the Trash page. */
-  trash?: boolean;
+  /** `#artifacts=archived` or `#artifacts=trash`: the archived artifacts, or the Trash page. */
+  shelf?: 'archived' | 'trash';
   /** `#artifacts=pinned`: only the pinned ones. */
   pinned: boolean;
   onPinned: (pinned: boolean) => void;
@@ -164,7 +175,9 @@ export interface ArtifactsWallProps {
 }
 
 export function ArtifactsWall(props: ArtifactsWallProps) {
-  return props.trash ? <ArtifactsTrash read={props.read} /> : <ArtifactsWallMain {...props} />;
+  if (props.shelf === 'trash') return <ArtifactsTrash read={props.read} />;
+  if (props.shelf === 'archived') return <ArtifactsArchived read={props.read} render={(row) => <WallTile row={row} onOpen={props.onOpen} />} />;
+  return <ArtifactsWallMain {...props} />;
 }
 
 function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.artifacts }: ArtifactsWallProps) {
@@ -375,7 +388,6 @@ function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.ar
               </button>
             )}
           </div>
-          {!pinned && !page.next && <WallFoot read={read} render={(rows) => <ArtifactGrid kind="wall" label={plural(rows.length, 'artifact')} items={rows} keyOf={(row) => row.key} render={(row, defer) => tile(row, defer)} />} />}
         </ArtifactSizeContext.Provider>
       )}
     </section>

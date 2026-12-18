@@ -15,10 +15,11 @@ import { inboxTrashClock } from "@plannotator/core/inbox-artifact-marks";
 import { inboxSentPathOf, type InboxArtifactMarkBook, type InboxMarkCaller } from "@plannotator/shared/inbox/artifact-marks";
 import { InboxError } from "@plannotator/shared/inbox/schema";
 import { commandByOf } from "./inbox-command-by";
-import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest } from "./inbox-cross-site";
+import { INBOX_CROSS_SITE_BODY, isCrossSiteRequest, isWindowRequest } from "./inbox-cross-site";
 
 export const INBOX_ARTIFACT_MARKS_PATH = "/api/inbox/artifact-marks";
 export const INBOX_TRASH_EMPTY_PATH = "/api/inbox/trash/empty";
+export const INBOX_TRASH_WINDOW_ONLY_BODY = { error: "Files go to the trash, come back or are emptied from the Inbox window only, by the person.", code: "window_only" } as const;
 
 /** Who asked: the window (and a linked computer's window) is the person; a command names its agent, or a terminal. */
 export function markCallerOf(body: Record<string, unknown>): InboxMarkCaller {
@@ -39,6 +40,8 @@ export function createInboxArtifactMarks(options: {
   serverSession: string;
   readBody: (req: Request) => Promise<Record<string, unknown>>;
   json: (body: unknown, status?: number) => Response;
+  /** A press in a linked computer's window, come through the device door (held or not). */
+  fromLinkedWindow: (req: Request) => boolean;
 }) {
   const { book, serverSession, json } = options;
   const clock = inboxTrashClock(() => Date.now(), () => performance.now());
@@ -53,8 +56,12 @@ export function createInboxArtifactMarks(options: {
     const body = await options.readBody(req);
     if (checkServerSession(body, serverSession) === "mismatch") return json(serverSessionMismatchBody(INBOX_SERVER_SESSION_MISMATCH_ERROR), 409);
     const caller = markCallerOf(body);
+    // Trash, Restore and Empty are the person's: a press in the window (here or a linked computer's), or a terminal's
+    // command for trash and restore. An agent's or a script's bare call is refused, whatever it claims.
+    const pressed = isWindowRequest(req, body, serverSession) || options.fromLinkedWindow(req);
     if (url.pathname === INBOX_TRASH_EMPTY_PATH) {
       if (commandByOf(body)) throw new InboxError("not_allowed", "Only the person empties the trash, in the Inbox window.");
+      if (!pressed) return json(INBOX_TRASH_WINDOW_ONLY_BODY, 403);
       const keys = body.keys === undefined ? null : Array.isArray(body.keys) && body.keys.every((k) => typeof k === "string") ? (body.keys as string[]) : null;
       if (body.keys !== undefined && keys === null) throw new InboxError("validation_error", "keys: artifact keys.", { field: "keys" });
       const done = book.empty(keys);
@@ -78,6 +85,7 @@ export function createInboxArtifactMarks(options: {
     if (typeof body.key !== "string") throw new InboxError("validation_error", "key: the artifact's key.", { field: "key" });
     const change = { key_set: flag(body, "key_set"), archived: flag(body, "archived"), trashed: flag(body, "trashed") };
     if (change.key_set === undefined && change.archived === undefined && change.trashed === undefined) throw new InboxError("validation_error", "key_set, archived or trashed: one change.");
+    if (change.trashed !== undefined && caller.kind === "person" && !pressed && !commandByOf(body)) return json(INBOX_TRASH_WINDOW_ONLY_BODY, 403);
     return json({ mark: book.set(body.thread_id, body.key, change, caller) });
   };
 

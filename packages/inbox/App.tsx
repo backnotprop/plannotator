@@ -5107,7 +5107,7 @@ function Inbox() {
     // The Artifacts wall (approval "inbox-artifact-stars"): a tile opens its file or guided review in its thread; Back comes here.
     main = (
       <ArtifactsWall
-        pinned={route.pinned === true} trash={route.trash === true}
+        pinned={route.pinned === true} shelf={route.shelf}
         onPinned={(pinned) => writeRoute({ page: 'artifacts', project: null, thread: null, pinned }, { replace: true })}
         onOpen={(row) => go(wallRowRoute(row))}
         phone={phone}

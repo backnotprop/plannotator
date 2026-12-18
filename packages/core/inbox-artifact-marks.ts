@@ -1,7 +1,7 @@
 /**
  * Plannotator Inbox: an artifact's marks beside the person's pins. Key (the agent's: the files the person should see
  * first), Archived (out of the default views) and Trash (the person's only: emptied by hand or 30 days after).
- * Kept on the computer that owns the bytes, in `inbox/artifact-marks.json` (shared/inbox/artifact-marks.ts), under the
+ * Kept on the computer that owns the bytes, in `projects/<key>/artifact-marks.jsonl` (shared/inbox/artifact-marks.ts), under the
  * artifact family's first key (`inboxThreadArtifactRefs`), so a newer send of the same file keeps its marks.
  */
 
@@ -81,8 +81,9 @@ export function inboxTrashDue(trashedAt: string, nowMs: number, upMs: number): b
 }
 
 /**
- * The timer's clock: the wall clock less every jump seen while this Inbox runs (the wall clock moved more, or less,
- * than the monotonic clock between two reads). A jump forward never brings a removal closer.
+ * The timer's clock: the wall clock less every forward jump seen while this Inbox runs (the wall clock moved more
+ * than the monotonic clock between two reads). A jump forward never brings a removal closer; a jump back takes back
+ * the forward jumps before it and no more, so a clock that started ahead and is put right counts from the right time.
  */
 export function inboxTrashClock(wall: () => number, mono: () => number) {
   const startMono = mono();
@@ -94,7 +95,7 @@ export function inboxTrashClock(wall: () => number, mono: () => number) {
       const w = wall();
       const m = mono();
       const drift = w - lastWall - (m - lastMono);
-      if (Math.abs(drift) > INBOX_TRASH_CLOCK_JUMP_MS) skew += drift;
+      if (Math.abs(drift) > INBOX_TRASH_CLOCK_JUMP_MS) skew = Math.max(0, skew + drift);
       lastWall = w;
       lastMono = m;
       return { nowMs: w - skew, upMs: m - startMono };

@@ -18,7 +18,7 @@ import { inboxRowMark, inboxTrashDue, type InboxArtifactMark, type InboxArtifact
 import type { InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import type { InboxAttachment } from "@plannotator/core/inbox-attachments";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { inboxBlobPath } from "./attachments";
+import { inboxBlobPath, inboxBlobsBeingSent } from "./attachments";
 import { removeOrphanInboxBlobCopies } from "./blob-copies";
 import { InboxError } from "./schema";
 import { pendingInboxUploadBlobs } from "./uploads";
@@ -318,10 +318,10 @@ export class InboxArtifactMarkBook {
     return { artifacts, blobs: this.removeBytes() };
   }
 
-  /** The timer: every artifact trashed 30 days ago by its own trash time (inboxTrashDue). */
+  /** The timer: every artifact trashed 30 days ago by its own trash time (inboxTrashDue); and what a stop cut off is finished. */
   emptyDue(clock: { nowMs: number; upMs: number }): { artifacts: number; blobs: InboxRemovedBlob[] } {
     const due = this.all().filter((mark) => mark.trashed && inboxTrashDue(mark.trashed.at, clock.nowMs, clock.upMs)).map((mark) => mark.key);
-    return due.length > 0 ? this.empty(due) : { artifacts: 0, blobs: [] };
+    return due.length > 0 ? this.empty(due) : { artifacts: 0, blobs: this.removeBytes() };
   }
 
   /** The blobs of removed artifacts that are still on disk and that no live record uses, removed. */
@@ -333,7 +333,7 @@ export class InboxArtifactMarkBook {
       if (ref) for (const a of this.familyAttachments(ref)) removedIds.add(a.id);
     }
     if (removedIds.size === 0) return [];
-    const used = pendingInboxUploadBlobs(this.store.dir);
+    const used = new Set([...pendingInboxUploadBlobs(this.store.dir), ...inboxBlobsBeingSent()]);
     const named = new Map<string, string[]>();
     for (const message of this.store.everyMessage()) {
       for (const file of [...(message.attachments ?? []), ...(message.inline_images ?? [])]) {

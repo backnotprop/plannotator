@@ -13,7 +13,7 @@ import { inboxTrashClock, inboxTrashDue, INBOX_TRASH_KEEP_MS, INBOX_TRASH_START_
 import { inboxId, type InboxAttachment } from "@plannotator/core/inbox-types";
 import { InboxArtifactMarkBook, inboxSentPathOf, onBlobsRemoved, type InboxRemovedBlob } from "./artifact-marks";
 import { ARTIFACT_MARKS_FILE } from "./schema";
-import { inboxBlobPath } from "./attachments";
+import { inboxBlobPath, recordInboxAttachments } from "./attachments";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
 import { receiveInboxUpload } from "./uploads";
@@ -115,6 +115,38 @@ describe("emptying the trash", () => {
     expect(w.book.get(twin.id)?.trashed).toBeDefined();
   });
 
+  test("keeps a blob a message of another project uses, and one a send that reuses the bytes is writing now", async () => {
+    const w = open();
+    const mine = w.file("mine.md", "used in two projects");
+    const root = w.send("ses_a", [mine]);
+    const other = w.store.ensureProject({ name: "fern-api", root: join(w.work, "fern") });
+    const theirs = { ...w.file("fern/copy.md", "used in two projects"), id: inboxId("att") };
+    w.store.sendMessage({ project_id: other.id, author: agent("ses_b"), body: "Copy", attachments: [theirs] });
+    const busy = w.file("busy.md", "sent again right now");
+    w.send("ses_a", [busy], root.id);
+    w.book.set(root.thread_id, mine.id, { trashed: true }, person);
+    w.book.set(root.thread_id, busy.id, { trashed: true }, person);
+    // A send of the same bytes has taken the blob and not yet written its message.
+    await recordInboxAttachments(w.store.dir, [busy.path], { base: w.work, at: new Date().toISOString() });
+    w.book.empty(null);
+    expect(w.blob(mine)).toBe(true);
+    expect(w.blob(busy)).toBe(true);
+  });
+
+  test("a stop between the removed line and the unlink is finished by the next timer run", () => {
+    const w = open();
+    const gone = w.file("gone.md", "cut off by a stop");
+    const root = w.send("ses_a", [gone]);
+    w.book.set(root.thread_id, gone.id, { trashed: true }, person);
+    // The line says removed; the process stopped before the blob went.
+    w.store.writeArtifactMark({ id: `${root.thread_id}:${gone.id}`, project_id: w.project.id, key: gone.id, thread_id: root.thread_id, removed: { at: new Date(w.clock.t).toISOString(), bytes: 17 } });
+    const again = new InboxArtifactMarkBook(w.store, {});
+    expect(again.get(gone.id)?.removed).toBeDefined();
+    expect(w.blob(gone)).toBe(true);
+    again.emptyDue({ nowMs: w.clock.t, upMs: INBOX_TRASH_START_GRACE_MS + 1 });
+    expect(w.blob(gone)).toBe(false);
+  });
+
   test("restore brings back every version, and a newer send keeps the family's marks", () => {
     const w = open();
     const v1 = w.file("design/plan.md", "version 1");
@@ -200,6 +232,25 @@ describe("the timer", () => {
     const read = clock.read();
     expect(read.nowMs - Date.parse(trashed)).toBeLessThan(3 * DAY);
     expect(inboxTrashDue(trashed, read.nowMs, read.upMs)).toBe(false);
+  });
+
+  test("a clock that started 40 days ahead and is put right keeps what is trashed after for its full 30 days", () => {
+    const real = Date.parse("2026-12-18T10:00:00.000Z");
+    let wall = real + 40 * DAY;
+    let mono = 0;
+    const clock = inboxTrashClock(() => wall, () => mono);
+    wall += 3_600_000;
+    mono += 3_600_000;
+    clock.read();
+    wall = real + 2 * 3_600_000; // set right
+    mono += 3_600_000;
+    const trashed = new Date(wall).toISOString();
+    wall += 3_600_000;
+    mono += 3_600_000;
+    const read = clock.read();
+    expect(inboxTrashDue(trashed, read.nowMs, read.upMs)).toBe(false);
+    // A file trashed while the clock was ahead says it was trashed in the future: kept until then and 30 days more.
+    expect(inboxTrashDue(new Date(real + 40 * DAY).toISOString(), read.nowMs, read.upMs)).toBe(false);
   });
 
   test("a store put back from a backup: nothing goes at start; only what was trashed 30 days ago by its record goes after", () => {
