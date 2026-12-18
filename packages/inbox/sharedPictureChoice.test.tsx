@@ -5,8 +5,9 @@
  * the second choice's zoom opening as the first ("A · Strip left") and the
  * viewer's set skipping it, so it can never be looked at as itself.
  *
- * Proved on the thread's own parts: MessageBody's lightbox opens on the zoomed
- * choice (choicePictures.tsx), and the pane over the question's choices (a
+ * Proved on the thread's own parts: in an ordinary thread MessageBody hands the
+ * thread's file viewer the zoomed choice's place; without that (a coordinator's
+ * chat) its lightbox opens on the zoomed choice (choicePictures.tsx); and the pane over the question's choices (a
  * link, a tile) captions and steps through each choice, the shared picture
  * once per choice.
  *
@@ -172,6 +173,38 @@ test.skipIf(!hasDom)("the zoom on a tile opens the lightbox over this question's
   }
   // The thread's file viewer stays shut.
   expect(opened).toEqual([]);
+});
+
+test.skipIf(!hasDom)("in an ordinary thread the zoom on a tile hands the thread's file viewer that choice, the second of two sharing a picture too, and opens no lightbox", async () => {
+  setImageSrcResolver(inboxImageSrcResolver);
+  const opened: { key: string; image: string; choice: number }[] = [];
+  host = document.createElement('div');
+  document.body.appendChild(host);
+  await act(async () => {
+    root = createRoot(host!);
+    root.render(
+      <MessageBody
+        message={MESSAGE}
+        projectRoot="/work/shop"
+        onOpenAttachment={() => {}}
+        onOpenInlineImage={() => {}}
+        onOpenChoiceFile={(key, image, choice) => void opened.push({ key, image: image.id, choice })}
+        readOnly={false}
+        answers={new Map()}
+        onPick={() => {}}
+        footerFor={() => null}
+      />,
+    );
+  });
+  const zooms = [...host.querySelectorAll<HTMLButtonElement>('[data-question-zoom]')];
+  expect(zooms).toHaveLength(3);
+  for (const zoom of [zooms[1]!, zooms[0]!, zooms[2]!]) await act(async () => zoom.click());
+  expect(opened).toEqual([
+    { key: KEY, image: STRIP.id, choice: 1 },
+    { key: KEY, image: STRIP.id, choice: 0 },
+    { key: KEY, image: BAR.id, choice: 2 },
+  ]);
+  expect(document.querySelector('[data-image-lightbox]')).toBeNull();
 });
 
 test('a choice with no picture is left out and keeps its letter; the choice zoomed is the one opened; one not captured loads from its message', () => {

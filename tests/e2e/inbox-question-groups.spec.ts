@@ -360,6 +360,9 @@ test('at 414px a passed-up question leaves its words readable above a full-size 
     // Exercise the card under its chat message. A loose one above the conversation has different space.
     const card = page.locator('[data-co-chat] article[data-message-article] [data-co-under] [data-co-passed-up-question]');
     await expect(card).toBeVisible();
+    // Send is the thread's foot's: there once something waits in the draft.
+    await card.locator('label[data-question-option]').first().click();
+    await expect(card.locator('[data-co-passed-up-send]')).toBeVisible();
     const fits = await card.evaluate((el) => {
       const words = el.querySelector<HTMLElement>('fieldset.question-block')!;
       const send = el.querySelector<HTMLElement>('[data-co-passed-up-send]')!.getBoundingClientRect();

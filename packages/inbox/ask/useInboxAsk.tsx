@@ -6,6 +6,7 @@ import { useOpenInCodeRegion } from '../components/OpenIn';
 import { AskChat } from './AskChat';
 import { onAskChange } from './askEvents';
 import { readAsk } from './askReads';
+import { isInboxLaterId } from '@plannotator/core/inbox-later';
 import { askNewestAnswer, askUnseen } from './askModel';
 import { closeSideCircle, readSideClosed, reopenSideCircle, sideCircleClosed, subscribeSideClosed } from '../data/sideCircleClosed';
 import { useKeptState } from '../data/keptState';
@@ -155,7 +156,8 @@ export function useInboxAsk({ on, codeReview, threadId, phone, openThread, reply
 
   const reload = useCallback(() => {
     const reading = onScreen.current;
-    if (!reading) return;
+    // A scheduled New message's page (`ltr_…`) has no thread yet, so no Ask to read.
+    if (!reading || isInboxLaterId(reading)) return;
     const seq = ++readSeq.current;
     readAsk(reading).then(
       (model) => {

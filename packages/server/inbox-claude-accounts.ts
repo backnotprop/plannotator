@@ -1,5 +1,5 @@
 /**
- * Add and Remove for the folder-per-account Accounts page (`experimental.accounts`, docs/agent-guides/inbox-accounts.md).
+ * Add and Remove for the folder-per-account Accounts page (docs/agent-guides/inbox-accounts.md).
  *
  * Add starts Claude Code's own sign-in, `claude auth login --claudeai`, in a brand-new folder under
  * `<data dir>/accounts/claude/`, never one that holds a login (a second sign-in there would revoke the first). Claude
@@ -19,19 +19,19 @@
  */
 
 import { spawn as spawnChild, type ChildProcess } from "node:child_process";
-import { randomBytes } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { FOLDER_ID, listAccount, newAccountId, readAccountList, unlistAccount } from "./inbox-account-folders";
+import { claudeBeyondPath } from "./inbox-claude-cli";
 import { runUntilExit, windowsShimOf, type AgentEnvironment } from "./inbox-agents";
 import { INBOX_ACCOUNTS_HARD_LIMIT_MS } from "./inbox-accounts";
-import { accountIdIn, claudeAccountDir, FOLDER_ID, mainAccountFile, readClaudeAccountFolders, runFolder, withoutLoginVariables } from "./inbox-claude-usage";
+import { accountIdIn, claudeAccountDir, mainAccountFile, readClaudeAccountFolders, runFolder, withoutLoginVariables } from "./inbox-claude-usage";
 
 /** A sign-in the person left: past this, it is stopped and its folder, which holds no login yet, is deleted. */
 export const CLAUDE_SIGN_IN_LIMIT_MS = 15 * 60_000;
 /** How long Add waits for Claude Code to print the sign-in link. */
 export const CLAUDE_SIGN_IN_LINK_WAIT_MS = 15_000;
-const NAME_MAX = 80;
 const CODE_MAX = 512;
 
 export type ClaudeSignIn =
@@ -42,21 +42,6 @@ export type ClaudeSignIn =
   | { state: "failed" };
 
 export type ClaudeRemove = { state: "removed" } | { state: "not_found" } | { state: "failed" };
-
-const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value);
-
-/** The name the person typed, trimmed; null when empty, too long, or one line it is not. */
-export function accountName(value: unknown): string | null {
-  if (typeof value !== "string") return null;
-  const name = value.trim();
-  return name && name.length <= NAME_MAX && !/[\u0000-\u001f\u007f]/.test(name) ? name : null;
-}
-
-/** A new folder id: the name's letters and digits, then a random tail, always a `FOLDER_ID`. */
-function newId(name: string): string {
-  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 30) || "account";
-  return `${slug}-${randomBytes(4).toString("hex")}`;
-}
 
 /** The sign-in link Claude Code prints. */
 const LINK = /https:\/\/\S+(?=\s)/;
@@ -75,7 +60,7 @@ export function handsBackHere(link: string): boolean {
 }
 
 export interface ClaudeAccountsOptions {
-  /** Clear leftovers as the Inbox starts (default). Not while `experimental.accounts` is off: each Add clears them too. */
+  /** Clear leftovers as the Inbox starts (default); each Add clears them too. */
   sweepAtStart?: boolean;
   environment: AgentEnvironment;
   dataDir: string;
@@ -83,35 +68,15 @@ export interface ClaudeAccountsOptions {
   signInLimitMs?: number;
   linkWaitMs?: number;
   hardLimitMs?: number;
+  /** Where `claude` is also looked for, as the usage read does (inbox-claude-cli.ts). */
+  alsoIn?: () => readonly string[];
 }
 
 type SignIn = { name: string; state: ClaudeSignIn; child: ChildProcess | null; cancelled: boolean; codeSent: boolean; afterCode: ReturnType<typeof setTimeout> | null };
 
-export function createClaudeAccounts({ sweepAtStart = true, environment, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS }: ClaudeAccountsOptions) {
-  const listFile = join(dataDir, "inbox", "accounts.json");
+export function createClaudeAccounts({ sweepAtStart = true, environment: given, dataDir, signInLimitMs = CLAUDE_SIGN_IN_LIMIT_MS, linkWaitMs = CLAUDE_SIGN_IN_LINK_WAIT_MS, hardLimitMs = INBOX_ACCOUNTS_HARD_LIMIT_MS, alsoIn }: ClaudeAccountsOptions) {
+  const environment = alsoIn ? claudeBeyondPath(given, alsoIn) : given;
   const signIns = new Map<string, SignIn>();
-
-  /** The list as it is; null when it is there but not a list this can read, so nothing overwrites what it holds. */
-  const readList = (): Record<string, unknown> | null => {
-    if (!existsSync(listFile)) return {};
-    try {
-      const parsed = JSON.parse(readFileSync(listFile, "utf8")) as unknown;
-      return isRecord(parsed) ? parsed : null;
-    } catch {
-      return null;
-    }
-  };
-  /** Replaced by rename, so a read never meets half a file. Other tools' lists (`codex`) are kept as they are. */
-  const writeClaude = (change: (rows: unknown[]) => unknown[]): boolean => {
-    const list = readList();
-    if (!list) return false;
-    const rows = change(Array.isArray(list.claude) ? list.claude : []);
-    mkdirSync(dirname(listFile), { recursive: true });
-    const temp = `${listFile}.${process.pid}.tmp`;
-    writeFileSync(temp, JSON.stringify({ ...list, claude: rows }, null, 2) + "\n", { mode: 0o600 });
-    renameSync(temp, listFile);
-    return true;
-  };
 
   const folderEnv = (dir: string) => ({ ...withoutLoginVariables(environment.env), CLAUDE_CONFIG_DIR: dir });
 
@@ -133,7 +98,7 @@ export function createClaudeAccounts({ sweepAtStart = true, environment, dataDir
     entry.child = null;
     const reachedLink = entry.state.url !== null;
     const signedIn = accountIdIn(join(dir, ".claude.json"));
-    const keep = () => writeClaude((rows) => [...rows, { id, name: entry.name, addedAt: new Date().toISOString() }]);
+    const keep = () => listAccount(dataDir, "claude", { id, name: entry.name });
     try {
       if (!signedIn) {
         // Stopped after it showed a link, it may have been saving a login (the link that hands back brings one in with
@@ -180,7 +145,7 @@ export function createClaudeAccounts({ sweepAtStart = true, environment, dataDir
   const sweep = (): Promise<void> =>
     (sweeping ??= (async () => {
       const root = join(dataDir, "accounts", "claude");
-      if (!existsSync(root) || readList() === null) return;
+      if (!existsSync(root) || readAccountList(dataDir) === null) return;
       let ids: string[];
       try {
         ids = readdirSync(root);
@@ -245,7 +210,7 @@ export function createClaudeAccounts({ sweepAtStart = true, environment, dataDir
       const [command, ...args] = shim ? shim.argv : argv;
       // Not waited for: a leftover whose sign-out keeps failing never holds up an Add.
       void sweep();
-      const id = newId(name);
+      const id = newAccountId(name);
       const dir = claudeAccountDir(dataDir, id);
       try {
         mkdirSync(dirname(dir), { recursive: true });
@@ -365,11 +330,11 @@ export function createClaudeAccounts({ sweepAtStart = true, environment, dataDir
         return { state: "removed" };
       }
       if (!readClaudeAccountFolders(dataDir).some((folder) => folder.id === id)) return { state: "not_found" };
-      if (!readList()) return { state: "failed" };
+      if (!readAccountList(dataDir)) return { state: "failed" };
       const dir = claudeAccountDir(dataDir, id);
       // Still signed in (or no `claude` to sign it out): keep it, so the person can try again.
       if (existsSync(dir) && !(await signOut(dir))) return { state: "failed" };
-      if (!writeClaude((rows) => rows.filter((row) => !(isRecord(row) && row.id === id)))) return { state: "failed" };
+      if (!unlistAccount(dataDir, "claude", id)) return { state: "failed" };
       rmSync(dir, { recursive: true, force: true, maxRetries: 3 });
       signIns.delete(id);
       return { state: "removed" };

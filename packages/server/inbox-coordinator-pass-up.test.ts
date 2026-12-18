@@ -147,6 +147,20 @@ describe("pass-up", () => {
     for (const call of [{ item: w.qid("multi"), why: "The download page offers macOS only today." }, { item: w.plan.id }]) expect((await w.call({ verb: "pass-up", ...call })).json.text).not.toContain("For:");
   });
 
+  test("pictures outside the block are named in the answer, with a --why too; none there, or inside the block, says nothing", async () => {
+    const w = setup();
+    const ask = (body: string) => {
+      const m = w.send(body, WORKER, w.asked.id);
+      return `${m.id}/${w.questions(m.id)[0]!.key}`;
+    };
+    const lost = ask(`![The new start](https://pictures.test/1.png)\n\n[Click through it](https://pictures.test/a) ![After](https://pictures.test/2.png)\n\n${SINGLE}`);
+    const said = (await w.call({ verb: "pass-up", item: lost, why: "You asked for it." })).json.text as string;
+    expect(said).toContain("The new start, After");
+    expect(said).toContain(`For: ${lost}`);
+    const inside = ask(SINGLE.replace("Recommended:", "Shows: ![Today](https://pictures.test/3.png)\nRecommended:"));
+    expect((await w.call({ verb: "pass-up", item: inside, why: "You asked for it." })).json.text).not.toContain("For:");
+  });
+
   test("the same item twice answers the one kept: nothing added, no second activity line", async () => {
     const w = setup();
     await w.call({ verb: "pass-up", item: w.qid("single"), why: "First." });

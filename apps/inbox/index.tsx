@@ -1,10 +1,12 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
-import { IN_DESKTOP, InboxApp, readSettingsAtLoad } from '@plannotator/inbox';
+import { IN_DESKTOP, InboxApp, readSettingsAtLoad, watchNewBuild } from '@plannotator/inbox';
 import { onCaughtRenderError, RegionBoundary } from '@plannotator/ui/components/RegionBoundary';
 import './index.css';
 
 readSettingsAtLoad();
+// A part that cannot arrive because the Inbox was updated under this window: save, and reload onto the new build.
+watchNewBuild();
 // Plannotator Desktop's window: its top strip and heading (inbox.css "Desktop"); "mac": the traffic lights over the page.
 if (IN_DESKTOP) document.documentElement.setAttribute('data-desktop', /Mac/.test(navigator.platform) ? 'mac' : '');
 

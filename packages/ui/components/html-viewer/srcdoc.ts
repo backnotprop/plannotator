@@ -408,11 +408,36 @@ export function injectLinkGuard(html: string, key: string, options: { actions?: 
   return `${html.slice(0, at)}${linkGuardScriptTag(key, options)}${html.slice(at)}`;
 }
 
+/**
+ * Where the page's own `</head>` is: never one written inside a comment, a
+ * script, a `<style>`, `<title>` or `<textarea>`, or an attribute value (a
+ * bundled app carries such strings, and a splice there cuts its script in two).
+ */
+function headEnd(html: string): number | null {
+  const attributes = "(?:\"[^\"]*\"|'[^']*'|[^>\"'])*";
+  const tokens = new RegExp(
+    [
+      `${HTML_COMMENT}|<!--[\\s\\S]*$`,
+      `<(script|style|title|textarea)\\b[\\s\\S]*?(?:</\\1${END_TAG_REST}|$)`,
+      `</head${END_TAG_REST}`,
+      "<body\\b",
+      `<[a-z][^\\s/>]*${attributes}>`,
+    ].join("|"),
+    "gi",
+  );
+  for (let match = tokens.exec(html); match; match = tokens.exec(html)) {
+    const token = match[0].toLowerCase();
+    if (token.startsWith("</head")) return match.index;
+    if (token === "<body") break;
+  }
+  return null;
+}
+
 /** Splice the injection just before `</head>`, or prepend when there is none. */
 export function injectIntoHead(rawHtml: string, injection: string): string {
   const html = neutralizeMetaCsp(rawHtml);
-  const headClose = html.indexOf("</head>");
-  if (headClose !== -1) {
+  const headClose = headEnd(html);
+  if (headClose !== null) {
     return html.slice(0, headClose) + injection + html.slice(headClose);
   }
   return injection + html;

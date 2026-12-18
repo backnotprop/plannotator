@@ -66,8 +66,11 @@ export function resolveAnnotateDecisionAction(
  */
 export function compactRowIdForDecisionItem(
   id: DecisionMenuItem["id"],
-): Extract<CompactPlanAction["id"], "note" | "feedback" | "approve" | "discard-finish"> {
+): Extract<CompactPlanAction["id"], "note" | "feedback" | "approve" | "exit" | "discard-finish"> {
   switch (id) {
+    // "Decide in Claude Code instead" closes the review: Close's icon.
+    case "decide-in-host":
+      return "exit";
     case "note-with-approval":
     case "note-with-feedback":
       return "note";

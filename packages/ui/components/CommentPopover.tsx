@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useMemo, useRef, useCallback, useId, useContext } from 'react';
 import { createPortal } from 'react-dom';
+import { portalHost } from '../utils/portalHost';
 import type { ImageAttachment } from '../types';
 import { countToolbarAction } from '../utils/usageCount';
 import { AttachmentsButton } from './AttachmentsButton';
@@ -1240,7 +1241,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           </div>
         </div>
       </>,
-      document.body,
+      portalHost(anchorEl),
     );
   }
 
@@ -1407,7 +1408,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
           </div>
         </div>
       </div>,
-      document.body
+      portalHost(anchorEl)
     );
   }
 
@@ -1581,7 +1582,7 @@ export const CommentPopover: React.FC<CommentPopoverProps> = ({
       </div>
       </div>
     </>,
-    document.body
+    portalHost(anchorEl)
   );
 };
 

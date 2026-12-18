@@ -95,16 +95,18 @@ test.afterAll(async () => {
   }
 });
 
-test('the foot row is Settings, "?", light/dark; the menu opens on Enter, holds its rows in order, and Escape puts focus back on "?"', async ({ browser }) => {
+test('the foot row is Settings, Usage, "?", light/dark; the menu opens on Enter, holds its rows in order, and Escape puts focus back on "?"', async ({ browser }) => {
   const page = await world(browser);
   const row = side(page).locator('.ib-setrow');
-  await expect(row.getByRole('button')).toHaveCount(3);
+  await expect(row.getByRole('button')).toHaveCount(4);
   await expect(help(page)).toHaveAccessibleName('Help');
   // No Feedback row any more, and no keyboard button.
   await expect(side(page).locator('.ib-side-foot').getByRole('button', { name: 'Feedback', exact: true })).toHaveCount(0);
   await expect(page.locator('[data-shortcut-map-button]')).toHaveCount(0);
 
   await row.getByRole('button', { name: 'Settings' }).focus();
+  await page.keyboard.press('Tab');
+  await expect(row.locator('[data-accounts-nav]')).toBeFocused();
   await page.keyboard.press('Tab');
   expect(await focused(page)).toBe('?');
   await page.keyboard.press('Tab');

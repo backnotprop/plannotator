@@ -171,6 +171,21 @@ describe("a thread the person starts", () => {
     expect(await (await send(goal)).json()).toMatchObject({ replayed: true, thread_id: result.thread_id, coordinator: { id: result.coordinator.id } });
   });
 
+  test("a coordinator started with no goal: its agent is told to wait, the window is given no words of the person's, a retry starts no second one", async () => {
+    const { server, billing } = await setup(undefined, undefined, true);
+    const to = { host: "pi", session: "ses-nogoal" };
+    await poll(server, to.session, to.host, billing);
+    const send = (extra: Record<string, unknown>) => post(server, "/api/inbox/messages", { to, body: "", idempotency_key: "empty", ...extra }, { Origin: base(server) });
+    expect((await send({})).ok).toBe(false);
+    const result = await (await send({ coordinator: {} })).json() as { thread_id: string };
+    expect(result).toMatchObject({ coordinator: { welcome: "pending" } });
+    expect(await (await send({ coordinator: {} })).json()).toMatchObject({ replayed: true, thread_id: result.thread_id });
+    const { thread } = await (await fetch(`${base(server)}/api/inbox/threads/${result.thread_id}`)).json() as { thread: { messages: { own_words?: string; body: string; subject: string }[]; thread_name: string } };
+    expect(thread.messages[0]).toMatchObject({ own_words: "", subject: "Coordinator" });
+    expect(thread.messages[0]!.body).not.toBe("");
+    expect(thread.thread_name).toBe("Coordinator");
+  });
+
   test("welcome: promotion stays open through its own notice and folds on the person's first reply, before a poll", async () => {
     const { server, billing } = await setup(undefined, undefined, true);
     const to = { host: "pi", session: "ses-promoted" };
@@ -290,7 +305,12 @@ describe("a thread the person starts", () => {
   test("a poll answered at once releases only its own hold: a held poll keeps the session live until it answers", async () => {
     let now = 1_000_000;
     const { server, billing } = await setup(undefined, () => now);
-    const held = bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at: Date.now(), busy: false });
+    // A connection's first poll is answered at once (it is asked for its subagents): the hold is its next one.
+    const started_at = Date.now();
+    expect((await bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at, busy: false })).status).toBe(200);
+    now += INBOX_SESSION_LIVE_MS + 1;
+    expect(await liveNow(server)).toEqual([]);
+    const held = bridge(server, INBOX_BRIDGE_POLL_PATH, { session: "ses-a", host: "claude-code", waitMs: 20_000, project_path: billing, started_at, busy: false });
     // The held poll is noted before the second one starts.
     for (let tries = 0; tries < 200 && (await liveNow(server)).length === 0; tries += 1) await Bun.sleep(10);
     await poll(server, "ses-a", "claude-code", billing);

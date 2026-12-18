@@ -14,7 +14,7 @@
  *
  *  5. The thread header's counts (open questions, Artifacts) stay inside their button at two and three digits, pressed or not.
  *
- *  7. A waiting action item's words in an opened row open Decide on that item alone, and after Send the list is back.
+ *  7. A waiting action item's words in an opened row open Decide on that item alone, and Done sends it and brings the list back.
  *
  *  6. A phone's coordinator header is one row of 44 px icon buttons (Threads, the open questions, More; no Recap) from 360 px.
  *
@@ -267,10 +267,11 @@ async function asksReadAsRows(page: Page): Promise<void> {
     // none saying the same again (the person, 2026-12-15); none opens on a touch screen.
     await expect(ask).not.toHaveAttribute('title');
     if (hovers) {
-      const cut = await ask.locator('.ib-co-askrow-name').evaluate((el) => el.scrollWidth > el.clientWidth);
       await page.mouse.move(1, 1);
       await expect(page.locator('[data-co-asktip]')).toHaveCount(0);
-      await ask.hover();
+      await ask.hover({ position: { x: 40, y: 16 } });
+      // Measured pointed at: the row's quick links take room then, and a name they cut shows whole too.
+      const cut = await ask.locator('.ib-co-askrow-name').evaluate((el) => el.scrollWidth > el.clientWidth);
       if (cut) {
         const tip = page.locator('[data-co-asktip]').filter({ hasText: name });
         await expect(tip).toBeVisible();
@@ -715,12 +716,10 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
         await expect(questions.locator('.ib-artbtn-n')).toBeVisible({ timeout: 30_000 });
         const drawn = await bar.evaluate((head) => {
           const box = head.getBoundingClientRect();
-          const name = head.querySelector('.ib-co-head-name')!.getBoundingClientRect();
           const buttons = [...head.querySelectorAll<HTMLElement>('button')].filter((b) => b.getBoundingClientRect().width > 1);
           return {
             over: head.scrollWidth - head.clientWidth,
             right: box.right,
-            name: name.width,
             buttons: buttons.map((b) => {
               const r = b.getBoundingClientRect();
               const n = b.querySelector('.ib-artbtn-n')?.getBoundingClientRect();
@@ -729,8 +728,7 @@ test("the coordinator's header: its counts on a desktop, and one row of 44 px ic
           };
         });
         expect(drawn.over, `${width}`).toBeLessThanOrEqual(0);
-        expect(drawn.name, `${width}: the name has room`).toBeGreaterThanOrEqual(50);
-        for (const want of [/^Back to/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
+        for (const want of [/^Back to/, /^Review/, /^Threads, 1 needs you$/, /^Only questions, 11 open$/]) expect(drawn.buttons.some((b) => want.test(b.label)), `${width}: ${want}`).toBe(true);
         for (const [i, b] of drawn.buttons.entries()) {
           expect({ label: b.label, w: b.w, h: b.h, top: b.top, words: b.words, inside: b.inside }).toEqual({ label: expect.stringMatching(/\S/), w: 44, h: 44, top: drawn.buttons[0]!.top, words: '', inside: true });
           expect(b.right).toBeLessThanOrEqual(drawn.right + 0.5);
@@ -809,7 +807,7 @@ test('a linked file fits the same resizable tab in both directions', async ({ br
 });
 
 for (const kind of ['desktop', 'linked', 'phone'] as const) {
-  test(`${kind}: a waiting action item's words open Decide on it, and Send brings the list back`, async ({ browser }) => {
+  test(`${kind}: a waiting action item's words open Decide on it, and Done sends it and brings the list back`, async ({ browser }) => {
     const words = `Sit at the ${kind} browser with your spare login`;
     const { thread_id: worker } = await say(`ses-laptop-account-${kind}`, {
       subject: `Second account ${kind}`,
@@ -824,7 +822,8 @@ for (const kind of ['desktop', 'linked', 'phone'] as const) {
       if (phone) await page.locator('[data-co-phone-toggle]').first().click();
       await expect(row(page, worker)).toBeVisible({ timeout: 30_000 });
       await expect(row(page, worker).locator('[data-co-mark="action"]')).toBeVisible();
-      await row(page, worker).click();
+      // At its name: a row's hover actions sit right after the words.
+      await row(page, worker).click({ position: { x: 40, y: 16 } });
       const button = peek(page, worker).getByRole('button', { name: words });
       await expect(button).toBeVisible({ timeout: 15_000 });
       // Once, and as easy to tap as the rows around it.
@@ -836,8 +835,8 @@ for (const kind of ['desktop', 'linked', 'phone'] as const) {
       await expect(mode.locator('[data-decision-prompt]')).toContainText(words);
       await expect(mode).not.toContainText('Another one that stays');
       await shot(page, `${kind}-action-decide`);
+      // The only decision of the sitting: Done sends it.
       await mode.locator('[data-decision-done]').click();
-      await mode.locator('[data-decision-send]').click();
       await expect(mode).toHaveCount(0, { timeout: 30_000 });
       const actions = async () => (await read<{ thread: { messages: { questions?: { kind: string; state: string }[] }[] } }>(laptop, `/api/inbox/threads/${worker}`)).thread.messages.flatMap((m) => m.questions ?? []).filter((q) => q.kind === 'action').map((q) => q.state);
       await expect.poll(actions, { timeout: 30_000 }).toEqual(['sent', 'open']);

@@ -29,10 +29,8 @@ function Command({ value }: { value: string }) {
 }
 
 const numbers = ['No', 'One', 'Two', 'Three', 'Four', 'Five'];
-export function UsageSetup({ setup, enable, error }: { setup: ReturnType<typeof useUsageSetup>; enable?: () => Promise<void>; error?: string | null }) {
+export function UsageSetup({ setup }: { setup: ReturnType<typeof useUsageSetup> }) {
   const { steps, later, first } = setup;
-  const [saving, setSaving] = useState(false);
-  const [tried, setTried] = useState(false);
   const toggle = useRef<HTMLButtonElement>(null);
   const restore = useRef(false);
   useEffect(() => {
@@ -61,7 +59,7 @@ export function UsageSetup({ setup, enable, error }: { setup: ReturnType<typeof 
               {first ? 'Not now' : 'Hide'}
             </button>
           </div>
-          {first && (
+          {first && !steps.some((step) => step.agentless) && (
             <p>
               {count === 1
                 ? 'This agent is already in your Inbox.'
@@ -76,28 +74,9 @@ export function UsageSetup({ setup, enable, error }: { setup: ReturnType<typeof 
                   <strong>{inboxHostName(tool)}</strong>
                   {computer && <span> on {computer}</span>}
                   <p>{text}</p>
-                  {action === 'enable' && tried && error && <p role="alert">{error}</p>}
                 </div>
                 {command && <Command key={command} value={command} />}
                 {action === 'agents' && <a href="#settings/agents">Agent settings</a>}
-                {action === 'enable' && enable && (
-                  <button
-                    className="ib-uo-enable"
-                    type="button"
-                    disabled={saving}
-                    onClick={async () => {
-                      setSaving(true);
-                      setTried(true);
-                      try {
-                        await enable();
-                      } finally {
-                        setSaving(false);
-                      }
-                    }}
-                  >
-                    {saving ? 'Turning on…' : 'Turn on'}
-                  </button>
-                )}
               </div>
             ))}
           </div>

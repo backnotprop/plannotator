@@ -13,9 +13,12 @@ import { ImageThumbnail } from './ImageThumbnail';
 import type { CodeAnnotation, ImageAttachment } from '../types';
 import { copyTextToClipboard } from '../utils/clipboard';
 import { useHighlightCopy } from '../utils/highlightCopy';
-import { scrollCodeLineIntoView, whenCodeLineRendered } from '../utils/codeLineScroll';
+import { findCodeLineElement, scrollCodeLineIntoView, whenCodeLineRendered, whenCodeLineScrolls } from '../utils/codeLineScroll';
 import { hashDraftScope } from '../utils/draftScopeHash';
 import { usePrefersReducedMotion } from '../hooks/usePrefersReducedMotion';
+
+const prefersReducedMotion = (): boolean =>
+  typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 export interface CodeFileAnnotationInput {
   filePath: string;
@@ -972,28 +975,58 @@ export const CodeFileView: React.FC<CodeFileViewProps> = ({
   const prerenderIsCut = useMemo(() => prerenderHasCutLine(prerenderedHTML), [prerenderedHTML]);
   const effectivePrerenderedHTML = lineAnnotations.length === 0 && !prerenderIsCut ? prerenderedHTML : undefined;
 
-  useEffect(() => {
-    if (!selectedAnnotationId || !fileAreaRef.current) return;
-    const timer = setTimeout(() => {
-      fileAreaRef.current
-        ?.querySelector(`[data-code-annotation-id="${selectedAnnotationId}"]`)
-        ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, 100);
+  // A file that is just being shown (or whose contents just came) opens
+  // already at its line or comment, with no motion; a later move within the
+  // file on screen glides, unless the reader asked for reduced motion.
+  const lineCount = useMemo(() => contents.split('\n').length, [contents]);
+  const shownFile = `${filepath}\n${lineCount}`;
+  const shownFileRef = useRef<string | null>(null);
+  useEffect(() => { shownFileRef.current = shownFile; }, [shownFile]);
+  const placeBehavior = (): ScrollBehavior =>
+    shownFileRef.current === shownFile && !prefersReducedMotion() ? 'smooth' : 'instant';
+
+  useLayoutEffect(() => {
+    const area = fileAreaRef.current;
+    if (!selectedAnnotationId || !area) return;
+    const behavior = placeBehavior();
+    const place = () => {
+      const card = area.querySelector(`[data-code-annotation-id="${selectedAnnotationId}"]`);
+      if (!card) return false;
+      card.scrollIntoView({ behavior, block: 'center' });
+      return true;
+    };
+    if (place()) return;
+    const timer = setTimeout(place, 100);
     return () => clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedAnnotationId, filepath]);
 
-  // Bring the referenced line into view once Pierre has drawn it. Runs again
-  // only when the file or the line changes; a selected comment scrolls itself.
+  // Bring the referenced line into view: before the first paint when Pierre
+  // has already drawn it, else once it has. Runs again only when the file or
+  // the line changes; a selected comment scrolls itself.
   const selectedAnnotationIdRef = useRef(selectedAnnotationId);
   selectedAnnotationIdRef.current = selectedAnnotationId;
-  const lineCount = useMemo(() => contents.split('\n').length, [contents]);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const area = fileAreaRef.current;
     if (line == null || !area || selectedAnnotationIdRef.current) return;
-    return whenCodeLineRendered(area, line, (lineEl) => {
-      if (lineScroll === 'vertical') scrollCodeLineIntoView(lineEl, { smooth: true });
-      else lineEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    }, { lineCount });
+    const behavior = placeBehavior();
+    // Vertical: placed now, and again on the layout that first makes the file scroll if it did not yet (whenCodeLineScrolls).
+    let stopScrollWait = () => {};
+    const place = (lineEl: HTMLElement) => {
+      if (lineScroll === 'vertical') stopScrollWait = whenCodeLineScrolls(lineEl, (row) => scrollCodeLineIntoView(row, { smooth: behavior === 'smooth' }));
+      else lineEl.scrollIntoView({ behavior, block: 'center' });
+    };
+    const drawn = line <= lineCount ? findCodeLineElement(area, line) : null;
+    if (drawn) {
+      place(drawn);
+      return () => stopScrollWait();
+    }
+    const stopRenderWait = whenCodeLineRendered(area, line, place, { lineCount });
+    return () => {
+      stopRenderWait();
+      stopScrollWait();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [line, filepath, lineCount, revealKey]);
 
   const openCommentForRange = useCallback((

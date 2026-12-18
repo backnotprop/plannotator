@@ -27,7 +27,8 @@
 import { setThisWindowId, windowStamp } from './thisWindow';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { InboxAuthor, InboxListRow, InboxMessage, InboxNotifyReach, InboxSectionId } from '@plannotator/core/inbox-types';
-import { inboxQuestionWaitsForList } from '@plannotator/core/inbox-questions';
+import { inboxPermissionCommandLine, isInboxPermissionSession } from '@plannotator/core/inbox-permission';
+import { inboxQuestionWaitsForList, parseInboxQuestionBlocks } from '@plannotator/core/inbox-questions';
 import { INBOX_TURN_FAILED_WORDS } from '@plannotator/core/inbox-run-line';
 import { inboxApi, type InboxEvent, type ListModel, type NotificationSettings } from './api';
 import { formatCount, plural } from './format';
@@ -44,7 +45,7 @@ export const NOTIFICATION_TAG = 'plannotator-inbox';
 export const DECISION_NOTIFICATION_TAG = 'plannotator-inbox-decisions';
 
 interface NoticeQueue {
-  items: readonly { id: string; thread: { id: string } }[];
+  items: readonly { id: string; thread: { id: string }; command_preview?: string }[];
   count: number;
 }
 
@@ -151,6 +152,7 @@ export interface NotifyItem {
   author: InboxAuthor;
   /** A new question in it. */
   asks: boolean;
+  command?: string | null;
   /** The thread itself is new. */
   fresh: boolean;
   /** A launched session's turn in it ended in an error (its note, `InboxMessage.turn_error`). */
@@ -500,7 +502,7 @@ export function useInboxNotifications(options: {
   tabsRef.current = { onScreen: options.threadOnScreen, otherInFront: options.otherTabInFront };
   const onFailedTurnRef = useRef(options.onFailedTurn);
   onFailedTurnRef.current = options.onFailedTurn;
-  const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor }>());
+  const messages = useRef(new Map<string, { threadId: string; author: InboxAuthor; command?: string | null }>());
   const counted = useRef(new Set<string>());
   /** Every thread a list read showed this page: a later line of one of those roots is never a new thread. */
   const known = useRef(new Set<string>());
@@ -524,6 +526,7 @@ export function useInboxNotifications(options: {
   // The queue can change without a new message, e.g. the coordinator passes a question up.
   // A read on load is a baseline. Later arrivals alert once, then silently replace the count
   // on the same tag. An answer on another computer also updates (or closes) the notice.
+  const previewId = useRef<string | null>(null);
   const queue = useRef<NoticeQueue | undefined>(undefined);
   const queueNotice = useRef<Notification | null>(null);
   const noticeThread = useRef<string | null>(null);
@@ -551,7 +554,7 @@ export function useInboxNotifications(options: {
     const rang = added.length > 0 && !front && soundRef.current.news?.({ asks: true, plain: false })?.asks;
     const canRaise = () => settingsRef.current?.enabled && currentPermission() === 'granted';
     if (!canRaise()) return;
-    const show = (alert: boolean) => {
+    const show = (alert: boolean, claimed?: readonly string[]) => {
       const current = queue.current;
       if (!current?.count || !canRaise()) return;
       // A silent count update keeps the question that raised the notice, unless it was answered.
@@ -568,6 +571,13 @@ export function useInboxNotifications(options: {
         // Through the worker, a tap opens this thread as a thread notice's does; the same tag replaces it there too.
         data: { thread: noticeFor() ?? null },
       };
+      // Never substitute a different command when another decision moves up the queue.
+      if (claimed) {
+        const ids = new Set(claimed);
+        previewId.current = current.items.find(item => ids.has(item.id))?.id ?? null;
+      }
+      const preview = current.items.find(item => item.id === previewId.current)?.command_preview;
+      if (preview) options.body = preview;
       if (installedUnderWorker()) {
         void showThroughWorker(title, options);
         return;
@@ -595,6 +605,8 @@ export function useInboxNotifications(options: {
     // one when an answer arrives, or take a new question from the tab in front.
     const keys = added.filter((d) => !front || !tabsRef.current.onScreen?.(d.thread.id)).map((d) => d.id);
     if (!keys.length || (!front && tabsRef.current.otherInFront?.())) {
+      // An answer with an Inbox tab in front closes the notice instead of raising a smaller count.
+      if ((front || tabsRef.current.otherInFront?.()) && next.count < before.count) return closeQueueNotice();
       if (queueNotice.current && before.count !== next.count) show(false);
       return;
     }
@@ -605,7 +617,7 @@ export function useInboxNotifications(options: {
       if (!question) return;
       noticeThread.current = question.thread.id;
       const at = Date.now();
-      show(!queueNotice.current || startsNewBurst(queueBurst.current, front, at));
+      show(!queueNotice.current || startsNewBurst(queueBurst.current, front, at), claimed);
       queueBurst.current = { at, front };
     });
   }, [closeQueueNotice]);
@@ -683,12 +695,13 @@ export function useInboxNotifications(options: {
     };
   }, []);
 
-  // Back in front: the person sees the list, so the next notice starts a new burst.
+  // Back in front: close the queue notice. The next notice starts a new burst.
   useEffect(() => {
     const back = () => {
       if (pageInFront()) {
         burst.current.clear();
         queueBurst.current = null;
+        closeQueueNotice();
       }
     };
     window.addEventListener('focus', back);
@@ -697,7 +710,7 @@ export function useInboxNotifications(options: {
       window.removeEventListener('focus', back);
       document.removeEventListener('visibilitychange', back);
     };
-  }, []);
+  }, [closeQueueNotice]);
 
   const save = useCallback(async (change: Partial<NotificationSettings>) => {
     const current = settingsRef.current;
@@ -713,7 +726,9 @@ export function useInboxNotifications(options: {
     if (!event) return;
     if (event.kind === 'message' && event.message.author.kind === 'agent') {
       const message = event.message;
-      messages.current.set(message.id, { threadId: message.thread_id, author: message.author });
+      const command = !queue.current && isInboxPermissionSession(event.message.author.session)
+        ? inboxPermissionCommandLine(message.body, parseInboxQuestionBlocks(message.body)[0]?.prompt ?? '') : null;
+      messages.current.set(message.id, { threadId: message.thread_id, author: message.author, command });
       // Any new agent message, by its first line (a look, an archive or a catch-up's later line is not news), for the
       // sound. An agent's routine change line and the Inbox's own launch notes (a dialog answered Cancel, a session
       // file gone) are notes of what happened, not words to the person: never news. A failed turn's note is (it notifies).
@@ -785,7 +800,7 @@ export function useInboxNotifications(options: {
       text = threadNotificationText({
         project: row?.project.name ?? 'Plannotator Inbox',
         agent: authorName(item.author),
-        subject: row?.subject ?? '(no subject)',
+        subject: (!item.failed ? item.command : null) ?? row?.subject ?? '(no subject)',
         section: row?.section ?? null,
         asks: burst.current.get(item.threadId)?.asks ?? item.asks,
         failed: item.failed === true,
@@ -900,6 +915,7 @@ export function useInboxNotifications(options: {
         threads.set(message.threadId, {
           threadId: message.threadId,
           author: message.author,
+          command: message.command,
           asks: true,
           fresh: before?.fresh ?? false,
           ...(before?.failed ? { failed: true } : {}),
