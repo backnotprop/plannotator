@@ -3354,7 +3354,7 @@ export interface InboxThread {
  * (inbox-scheduled-types.ts). A reader that does not know a kind
  * skips its lines.
  */
-export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled" | "swarm";
+export type InboxRecordKind = "project" | "message" | "question" | "annotation" | "card" | "steps" | "initiative" | "thread_pull" | "scheduled" | "swarm" | "artifact_mark";
 
 /**
  * The agent that wrote a line for the person, from a command (`plannotator inbox projects rename`): its host, session
@@ -3382,7 +3382,8 @@ export type InboxLine =
   | { v: 1; seq: number; at: string; kind: "initiative"; id: string; record: InboxInitiative }
   | { v: 1; seq: number; at: string; kind: "thread_pull"; id: string; record: InboxThreadPull }
   | { v: 1; seq: number; at: string; kind: "scheduled"; id: string; record: InboxScheduledThread }
-  | { v: 1; seq: number; at: string; kind: "swarm"; id: string; record: InboxSwarmRecord };
+  | { v: 1; seq: number; at: string; kind: "swarm"; id: string; record: InboxSwarmRecord }
+  | { v: 1; seq: number; at: string; kind: "artifact_mark"; id: string; record: import("./inbox-artifact-marks").InboxArtifactMarkRecord };
 
 // ─────────────────────────────── Health ───────────────────────────────
 

@@ -218,6 +218,7 @@ import { checkInboxReplyDraftInput, type InboxReplyDraftInput, inboxReplyDraftFi
 import { checkInboxPinOrder, checkInboxPinRestore, readInboxPins, writeInboxPins } from "./pins";
 import { isInboxArtifactKey, readInboxArtifactPins, writeInboxArtifactPins } from "./artifact-pins";
 import { inboxThreadArtifactRefs, type InboxArtifactPin, type InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
+import type { InboxArtifactMarkRecord } from "@plannotator/core/inbox-artifact-marks";
 import { readInboxSnoozes, refuseInboxSnoozeUntil, writeInboxSnoozes } from "./snoozes";
 import { checkInboxPriorityRestore, readInboxPriority, writeInboxPriority, type InboxPriorityState } from "./priority";
 import { readInboxTagColours, readInboxThreadTags, writeInboxTagColours, writeInboxThreadTags, type InboxTagColoursFile, type InboxThreadTagMark } from "./thread-tags";
@@ -1227,6 +1228,10 @@ export class InboxStore {
   private readonly stepsIdsByThread = new Map<string, Set<string>>();
   /** Each thread's swarm (inbox-swarm-types.ts), by the thread's id. */
   private readonly swarmsByThread = new Map<string, InboxSwarmRecord>();
+  /** Artifacts' marks, the newest line per id (inbox-artifact-marks.ts); never in the event log. */
+  private readonly markLines = new Map<string, Extract<InboxLine, { kind: "artifact_mark" }>>();
+  /** Mark lines in each project's file, the old ones too: past twice the live ones, the file is compacted. */
+  private readonly markLineCount = new Map<string, number>();
   /** Each ghost thread's parent thread, by the ghost thread's id (its root carries `ghost_of`). */
   private readonly ghostParents = new Map<string, string>();
   /** Each thread's PRs (approval "inbox-pr-binding"): the current record per (thread, PR), by id. */
@@ -1403,6 +1408,12 @@ export class InboxStore {
    * line's tags) is worked out by `store-log/history.ts`.
    */
   private apply(line: InboxLine): void {
+    if (line.kind === "artifact_mark") {
+      this.markLines.set(line.id, line);
+      this.markLineCount.set(line.record.project_id, (this.markLineCount.get(line.record.project_id) ?? 0) + 1);
+      if (line.seq > this.seq) this.seq = line.seq;
+      return;
+    }
     // Older stores kept the raw root ID. Normalize only the derived metadata when replaying their messages.
     if (line.kind === "message") {
       for (const attachment of line.record.attachments ?? []) {
@@ -8974,6 +8985,8 @@ export class InboxStore {
     this.pullsById.clear();
     this.pullIdsByThread.clear();
     this.swarmsByThread.clear();
+    this.markLines.clear();
+    this.markLineCount.clear();
     this.ghostParents.clear();
     this.pullEvents.clear();
     this.initiativesById.clear();
@@ -11071,6 +11084,29 @@ export class InboxStore {
     // (ghost-thread.ts), whose words from before the switch went off are not handed out in a burst.
     if (!this.ghostIsSwarm(parent)) return !swarm || seq > this.swarmWentOffSeq;
     return seq > (swarm?.on_seq ?? 0) && seq > this.swarmSwitchOnSeq;
+  }
+
+  /** Every artifact mark's newest line (shared/inbox/artifact-marks.ts reads them once). */
+  artifactMarkLines(): Iterable<Extract<InboxLine, { kind: "artifact_mark" }>> {
+    return this.markLines.values();
+  }
+
+  /**
+   * One artifact's marks, whole, as a new line of its project's artifact-marks.jsonl. Told to no subscriber: marks
+   * never enter the event log. A file past twice its live lines is rewritten with the newest line per id.
+   */
+  writeArtifactMark(record: InboxArtifactMarkRecord): void {
+    const project = this.projectsById.get(record.project_id);
+    if (!project) throw new InboxError("project_not_found", `No project ${record.project_id}.`);
+    const line = { v: INBOX_RECORD_VERSION, seq: this.seq + 1, at: this.stamp(), kind: "artifact_mark" as const, id: record.id, record };
+    this.log.append(line, project);
+    this.apply(line);
+    const lines = this.markLineCount.get(project.id) ?? 0;
+    if (lines < 64 || !this.log.compactArtifactMarks) return;
+    const live = [...this.markLines.values()].filter((l) => l.record.project_id === project.id);
+    if (lines <= 2 * live.length) return;
+    this.log.compactArtifactMarks(project, live.sort((a, b) => a.seq - b.seq));
+    this.markLineCount.set(project.id, live.length);
   }
 
   /** Write a thread's swarm, whole. */

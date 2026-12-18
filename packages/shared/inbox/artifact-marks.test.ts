@@ -2,7 +2,7 @@
  * Key, archive and trash on artifacts. What can regress: emptying removes bytes another live record still uses (a
  * second message, a draft's or a waiting message's file, a trashed file that may come back), an agent trashing or
  * marking what is not its own, the timer emptying early (a restored store, a clock that jumps), a newer send losing
- * its file's marks, a deleted thread's marks outliving it, and a newer Plannotator's file being written over.
+ * its file's marks, a deleted thread's marks outliving it, and the lines growing without bound.
  */
 import { afterEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
@@ -11,7 +11,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { inboxTrashClock, inboxTrashDue, INBOX_TRASH_KEEP_MS, INBOX_TRASH_START_GRACE_MS } from "@plannotator/core/inbox-artifact-marks";
 import { inboxId, type InboxAttachment } from "@plannotator/core/inbox-types";
-import { INBOX_ARTIFACT_MARKS_FILE, InboxArtifactMarkBook, inboxSentPathOf, onBlobsRemoved, type InboxRemovedBlob } from "./artifact-marks";
+import { InboxArtifactMarkBook, inboxSentPathOf, onBlobsRemoved, type InboxRemovedBlob } from "./artifact-marks";
+import { ARTIFACT_MARKS_FILE } from "./schema";
 import { inboxBlobPath } from "./attachments";
 import { InboxError } from "./schema";
 import { InboxStore } from "./store";
@@ -206,12 +207,17 @@ describe("the timer", () => {
     const old = w.file("old.md", "old");
     const fresh = w.file("fresh.md", "fresh");
     const root = w.send("ses_a", [old, fresh]);
+    w.book.set(root.thread_id, old.id, { trashed: true }, person);
+    w.book.set(root.thread_id, fresh.id, { trashed: true }, person);
+    // The backup's lines, with their trash times far in the past.
+    const file = join(w.store.dir, "projects", w.project.key, ARTIFACT_MARKS_FILE);
     const now = w.clock.t;
-    writeFileSync(join(w.store.dir, INBOX_ARTIFACT_MARKS_FILE), JSON.stringify({ v: 1, marks: [
-      { key: old.id, thread_id: root.thread_id, trashed: { by: "person", at: new Date(now - 45 * DAY).toISOString() } },
-      { key: fresh.id, thread_id: root.thread_id, trashed: { by: "person", at: new Date(now - 29 * DAY).toISOString() } },
-    ] }));
-    const book = new InboxArtifactMarkBook(w.store);
+    const back = (days: number) => new Date(now - days * DAY).toISOString();
+    const lines = readFileSync(file, "utf8").trim().split("\n").map((raw) => JSON.parse(raw));
+    for (const line of lines) line.record.trashed.at = back(line.record.key === old.id ? 45 : 29);
+    writeFileSync(file, `${lines.map((l) => JSON.stringify(l)).join("\n")}\n`);
+    const store = InboxStore.open(w.dir);
+    const book = new InboxArtifactMarkBook(store);
     expect(book.emptyDue({ nowMs: now, upMs: 60_000 }).artifacts).toBe(0);
     expect(w.blob(old)).toBe(true);
     expect(book.emptyDue({ nowMs: now, upMs: INBOX_TRASH_START_GRACE_MS }).artifacts).toBe(1);
@@ -220,29 +226,26 @@ describe("the timer", () => {
   });
 });
 
-describe("the file", () => {
-  test("a deleted thread's marks go with it", () => {
+describe("the lines", () => {
+  test("one appended line per change, read back at start; a deleted thread's lines go with it; compacted past twice the live ones", () => {
     const w = open();
     const a = w.file("a.md", "a");
     const b = w.file("b.md", "b");
     const one = w.send("ses_a", [a]);
     const two = w.send("ses_a", [b]);
+    const file = join(w.store.dir, "projects", w.project.key, ARTIFACT_MARKS_FILE);
+    const count = () => readFileSync(file, "utf8").trim().split("\n").length;
     w.book.set(one.thread_id, a.id, { archived: true }, person);
     w.book.set(two.thread_id, b.id, { archived: true }, person);
+    expect(count()).toBe(2);
+    expect(new InboxArtifactMarkBook(InboxStore.open(w.dir)).all().map((m) => m.key).sort()).toEqual([a.id, b.id].sort());
     w.store.deleteThread(one.thread_id);
     expect(w.book.all().map((m) => m.key)).toEqual([b.id]);
-    expect(JSON.parse(readFileSync(join(w.store.dir, INBOX_ARTIFACT_MARKS_FILE), "utf8")).marks.map((m: { key: string }) => m.key)).toEqual([b.id]);
-  });
-
-  test("a newer Plannotator's file is left alone", () => {
-    const w = open();
-    const a = w.file("a.md", "a");
-    const root = w.send("ses_a", [a]);
-    const newer = JSON.stringify({ v: 2, marks: [{ key: a.id, thread_id: "msg_gone" }] });
-    writeFileSync(join(w.store.dir, INBOX_ARTIFACT_MARKS_FILE), newer);
-    const book = new InboxArtifactMarkBook(w.store);
-    expect(code(() => book.set(root.thread_id, a.id, { trashed: true }, person))).toBe("artifact_marks_newer");
-    w.store.deleteThread(root.thread_id);
-    expect(readFileSync(join(w.store.dir, INBOX_ARTIFACT_MARKS_FILE), "utf8")).toBe(newer);
+    expect(count()).toBe(1);
+    for (let i = 0; i < 70; i++) w.book.set(two.thread_id, b.id, { key_set: i % 2 === 0 }, person);
+    expect(count()).toBeLessThan(70);
+    const reread = new InboxArtifactMarkBook(InboxStore.open(w.dir)).get(b.id);
+    expect(reread?.archived).toBeDefined();
+    expect(!!reread?.key_set).toBe(false);
   });
 });

@@ -29,6 +29,8 @@ import { ArtifactGrid } from './ArtifactGrid';
 import { usePdfPages, WallFace } from './WallFace';
 import { wallTypeLabel } from '../wallFaceText';
 import { Tip } from './Tip';
+import { ArtifactsTrash, WallFoot, WallTrashButton } from './WallMarks';
+import { useMarksVersion } from '../data/artifactMarks';
 
 const TYPES: { id: InboxArtifactType; name: string }[] = [
   { id: 'images', name: 'Images' },
@@ -96,7 +98,10 @@ const WallTile = memo(function WallTile({ row, onOpen }: { row: InboxArtifactRow
           </span>
         </span>
       </button>
-      <ArtifactPinButton threadId={row.thread_id} artifactKey={row.key} name={name} surface="wall" />
+      <span className="ib-wall-acts">
+        <ArtifactPinButton threadId={row.thread_id} artifactKey={row.key} name={name} surface="wall" />
+        <WallTrashButton row={row} />
+      </span>
     </>
   );
 });
@@ -147,6 +152,8 @@ function WallFilterMenu({ archived, onArchived, phone }: { archived: boolean; on
 }
 
 export interface ArtifactsWallProps {
+  /** `#artifacts=trash`: the Trash page. */
+  trash?: boolean;
   /** `#artifacts=pinned`: only the pinned ones. */
   pinned: boolean;
   onPinned: (pinned: boolean) => void;
@@ -156,7 +163,11 @@ export interface ArtifactsWallProps {
   read?: typeof inboxApi.artifacts;
 }
 
-export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi.artifacts }: ArtifactsWallProps) {
+export function ArtifactsWall(props: ArtifactsWallProps) {
+  return props.trash ? <ArtifactsTrash read={props.read} /> : <ArtifactsWallMain {...props} />;
+}
+
+function ArtifactsWallMain({ pinned, onPinned, onOpen, phone, read = inboxApi.artifacts }: ArtifactsWallProps) {
   const back = useRef(wallPlace());
   const [type, setType] = useState<InboxArtifactType | null>(back.current?.type ?? null);
   const [archived, setArchived] = useState(back.current?.archived ?? false);
@@ -169,6 +180,16 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
   const loaded = useRef(0);
   const reads = useRef(0);
   const { pins } = useArtifactPins();
+  const marks = useMarksVersion();
+  // Key artifacts first (not under Pinned): their own read, the rest come under All.
+  const view = pinned ? undefined : ('all' as const);
+  const [keyRows, setKeyRows] = useState<InboxArtifactRow[] | null>(null);
+  useEffect(() => {
+    if (pinned) return setKeyRows(null);
+    let live = true;
+    void read({ view: 'key', type, archived, limit: INBOX_ARTIFACTS_PAGE_MAX }).then((answer) => live && setKeyRows(answer.artifacts), () => live && setKeyRows([]));
+    return () => void (live = false);
+  }, [read, pinned, type, archived, marks]);
 
   // The first page (and as many rows as are shown, after a pin changes): a filter change starts again.
   const load = useCallback(
@@ -179,7 +200,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
         const rows: InboxArtifactRow[] = [];
         let cursor: string | undefined;
         do {
-          const answer = await read({ pinned, type, archived, cursor, limit: Math.min(INBOX_ARTIFACTS_PAGE_MAX, Math.max(INBOX_ARTIFACTS_PAGE, limit - rows.length)) });
+          const answer = await read({ pinned, view, type, archived, cursor, limit: Math.min(INBOX_ARTIFACTS_PAGE_MAX, Math.max(INBOX_ARTIFACTS_PAGE, limit - rows.length)) });
           if (at !== reads.current) return;
           rows.push(...answer.artifacts);
           if (limit <= INBOX_ARTIFACTS_PAGE_MAX || rows.length >= limit || !answer.next_cursor || !answer.artifacts.length || answer.next_cursor === cursor) {
@@ -194,7 +215,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       };
       void loadPages().catch(() => at === reads.current && setFailed(true));
     },
-    [read, pinned, type, archived],
+    [read, pinned, view, type, archived],
   );
   const latestLoad = useRef(load);
   latestLoad.current = load;
@@ -229,13 +250,13 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     }
     const timer = setTimeout(() => latestLoad.current(loaded.current), 120);
     return () => clearTimeout(timer);
-  }, [pins]);
+  }, [pins, marks]);
 
   const loadMore = useCallback(() => {
     if (!page?.next || more) return;
     setMore(true);
     const at = reads.current;
-    void read({ pinned, type, archived, cursor: page.next }).then(
+    void read({ pinned, view, type, archived, cursor: page.next }).then(
       (answer) => {
         setMore(false);
         if (at !== reads.current) return;
@@ -245,7 +266,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
       },
       () => setMore(false),
     );
-  }, [page, more, read, pinned, type, archived]);
+  }, [page, more, read, pinned, view, type, archived]);
 
   // More load as the end comes near.
   const end = useRef<HTMLDivElement>(null);
@@ -264,6 +285,13 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
     if (last && last.day === day) last.rows.push(row);
     else days.push({ day, rows: [row] });
   }
+
+  const tile = (row: InboxArtifactRow, defer: boolean) =>
+    size === 'mini' ? (
+      <MiniArtifact wall id={row.key} name={nameOf(row)} file={row.attachment} threadId={row.thread_id} label={`${nameOf(row)}, in ${row.thread_title}`} defer={defer} onOpen={() => openWallRow(row, open)} />
+    ) : (
+      <WallTile row={row} onOpen={open} />
+    );
 
   return (
     <section ref={scroller} className="ib-dpage ib-wall" aria-label="Artifacts" data-artifacts-wall="" data-size={size} data-phone={phone ? '' : undefined}>
@@ -308,7 +336,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
             Loading the artifacts…
           </p>
         )
-      ) : page.rows.length === 0 ? (
+      ) : page.rows.length === 0 && !keyRows?.length ? (
         <div className="ib-art-empty" data-wall-empty="">
           <span className="ib-art-empty-ic">
             <Icon name={pinned ? 'pin' : 'artifacts'} size={28} />
@@ -318,6 +346,13 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
         </div>
       ) : (
         <ArtifactSizeContext.Provider value={size}>
+          {!!keyRows?.length && (
+            <section className="ib-wall-day ib-wall-key" aria-label="Key artifacts" data-wall-key="">
+              <h2 className="ib-wall-sec-h">Key artifacts</h2>
+              <ArtifactGrid kind="wall" label={plural(keyRows.length, 'artifact')} items={keyRows} keyOf={(row) => row.key} render={(row, defer) => tile(row, defer)} />
+            </section>
+          )}
+          {!!keyRows?.length && page.rows.length > 0 && <h2 className="ib-wall-sec-h ib-wall-all-h">All</h2>}
           {days.map((d) => (
             <section key={d.day} className="ib-wall-day" aria-label={d.day}>
               <h2 className="ib-wall-day-h">{d.day}</h2>
@@ -326,10 +361,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
                 label={plural(d.rows.length, 'artifact')}
                 items={d.rows}
                 keyOf={row => row.key}
-                render={(row, defer) => size === 'mini' ? (
-                  <MiniArtifact wall id={row.key} name={nameOf(row)} file={row.attachment} threadId={row.thread_id}
-                    label={`${nameOf(row)}, in ${row.thread_title}`} defer={defer} onOpen={() => openWallRow(row, open)} />
-                ) : <WallTile row={row} onOpen={open} />}
+                render={(row, defer) => tile(row, defer)}
                 restore={back.current ? { index: d.rows.findIndex(row => row.key === back.current?.key), top: back.current.top, ready: restore } : undefined}
               />
             </section>
@@ -343,6 +375,7 @@ export function ArtifactsWall({ pinned, onPinned, onOpen, phone, read = inboxApi
               </button>
             )}
           </div>
+          {!pinned && !page.next && <WallFoot read={read} render={(rows) => <ArtifactGrid kind="wall" label={plural(rows.length, 'artifact')} items={rows} keyOf={(row) => row.key} render={(row, defer) => tile(row, defer)} />} />}
         </ArtifactSizeContext.Provider>
       )}
     </section>

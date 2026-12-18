@@ -12,6 +12,7 @@ import { join } from "node:path";
 import type { InboxCard, InboxLine, InboxProject } from "@plannotator/core/inbox-types";
 import {
   ANNOTATIONS_FILE,
+  ARTIFACT_MARKS_FILE,
   CARDS_FILE,
   INBOX_PROJECTS_DIR,
   INITIATIVES_FILE,
@@ -39,13 +40,14 @@ const FILE_OF: Record<InboxLine["kind"], string> = {
   initiative: INITIATIVES_FILE,
   scheduled: SCHEDULED_FILE,
   swarm: SWARM_FILE,
+  artifact_mark: ARTIFACT_MARKS_FILE,
 };
 
 /** Files an older Inbox never reads: after a line there, `seq.json` keeps that Inbox from handing out its seq again. */
-const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled", "swarm"]);
+const FLOORED: ReadonlySet<InboxLine["kind"]> = new Set(["card", "steps", "thread_pull", "initiative", "scheduled", "swarm", "artifact_mark"]);
 
 /** Every project file the store reads, in the order it always read them (swarm last: a thread's swarm follows its messages). */
-const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE];
+const PROJECT_FILES = [PROJECT_FILE, MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, CARDS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE];
 
 export function jsonlInboxLog(dir: string): InboxLog {
   return new JsonlInboxLog(dir);
@@ -115,7 +117,7 @@ class JsonlInboxLog implements InboxLog {
   deleteThreads(project: InboxProject, threadIds: ReadonlySet<string>, messageIds: ReadonlySet<string>, seq: number): void {
     this.keepSeqFloor(seq);
     const folder = this.folder(project);
-    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE]) {
+    for (const name of [MESSAGES_FILE, QUESTIONS_FILE, ANNOTATIONS_FILE, STEPS_FILE, PULLS_FILE, SWARM_FILE, ARTIFACT_MARKS_FILE]) {
       const path = join(folder, name);
       let text: string;
       try {
@@ -132,12 +134,22 @@ class JsonlInboxLog implements InboxLog {
         if (line.kind === "steps") return !threadIds.has(line.record.thread_id);
         if (line.kind === "thread_pull") return !threadIds.has(line.record.thread_id);
         if (line.kind === "swarm") return !threadIds.has(line.record.thread_id);
+        if (line.kind === "artifact_mark") return !threadIds.has(line.record.thread_id);
         return true;
       });
       const temp = `${path}.${process.pid}.tmp`;
       writeFileSync(temp, kept.length > 0 ? `${kept.join("\n")}\n` : "", { mode: 0o600 });
       renameSync(temp, path);
     }
+  }
+
+  /** A project's mark lines rewritten whole (temp file, then rename): only the newest per id, each with its own seq. */
+  compactArtifactMarks(project: InboxProject, lines: readonly InboxLine[]): void {
+    const path = join(this.folder(project), ARTIFACT_MARKS_FILE);
+    const temp = `${path}.${process.pid}.tmp`;
+    writeFileSync(temp, lines.map((line) => `${JSON.stringify(line)}\n`).join(""), { mode: 0o600 });
+    renameSync(temp, path);
+    this.tornFiles.delete(path);
   }
 
   deleteProject(project: InboxProject, seq: number): void {

@@ -1,0 +1,43 @@
+/* Key, Archived and Trash on the Artifacts page (WallMarks.tsx) and a thread's files (ArtifactsView, AttachmentTiles). */
+
+/* A tile's actions are one group, top left: the pin, then Move to trash. */
+.ib-wall-acts { position: absolute; top: 7px; left: 7px; z-index: 2; display: flex; gap: 4px; }
+.pn-inbox .ib-wall-acts .ib-apin-wall { position: static; }
+.ib-wall-cell:is(:hover, :focus-within) .ib-wall-trashb { opacity: 1; }
+
+/* Sections: space and a plain label, never a line. */
+.ib-wall-sec-h { margin: 0 0 12px; font-size: var(--ib-fs-14, 14px); font-weight: 600; color: var(--foreground); }
+.ib-wall-key { margin-bottom: 30px; }
+.ib-wall-all-h { margin-top: 0; }
+.ib-wall-key .ib-wall-grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 232px), 1fr)); }
+
+/* The foot: Archived (closed until opened; its arrow at the right end) and the line to Trash. */
+.ib-wall-foot { display: flex; flex-direction: column; gap: 6px; margin-top: 30px; padding-bottom: 24px; }
+.pn-inbox .ib-wall-line { display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 36px; padding: 0 10px; border-radius: 8px; font-size: var(--ib-fs-13-5, 13.5px); font-weight: 600; color: var(--foreground); text-align: left; }
+.pn-inbox .ib-wall-line > svg { color: var(--muted-foreground); }
+.pn-inbox .ib-wall-line:hover { background: var(--muted); }
+.pn-inbox .ib-wall-line:focus-visible { outline: 2px solid var(--ring); outline-offset: 1px; }
+.ib-wall-arch > .ib-wall-grid, .ib-wall-arch > .ib-wall-load { margin-top: 12px; }
+
+/* The Trash page. */
+.pn-inbox .ib-wall-back { width: 28px; height: 28px; display: grid; place-items: center; border-radius: 7px; color: var(--muted-foreground); }
+.pn-inbox .ib-wall-back:hover { color: var(--foreground); background: var(--muted); }
+.ib-wall-trashbar { display: flex; align-items: center; gap: 14px; margin: 0 0 18px; font-size: var(--ib-fs-13, 13px); color: var(--muted-foreground); }
+.pn-inbox .ib-wall-empty { height: 30px; padding: 0 12px; border-radius: 7px; font-weight: 550; color: var(--destructive); background: var(--muted); }
+.pn-inbox .ib-wall-empty:hover { background: color-mix(in oklch, var(--destructive) 14%, var(--muted)); }
+.pn-inbox .ib-wall-empty:disabled { opacity: 0.6; }
+.pn-inbox .ib-wall-restore { position: absolute; top: 7px; right: 7px; z-index: 2; height: 26px; padding: 0 10px; border-radius: 7px; font-size: var(--ib-fs-12-5, 12.5px); font-weight: 550; opacity: 0; background: color-mix(in oklch, var(--card) 92%, transparent); box-shadow: 0 0 0 1px color-mix(in oklch, var(--border) 80%, transparent); }
+.ib-wall-cell:is(:hover, :focus-within) .ib-wall-restore { opacity: 1; }
+.pn-inbox .ib-wall-restore:hover { background: var(--card); }
+
+/* A file's state in its message: "In trash · Restore", "Removed Dec 18", "Version 1 · newer below". */
+.ib-att-mark { display: inline-flex; align-items: center; gap: 4px; font-size: var(--ib-fs-12, 12px); color: var(--muted-foreground); }
+.pn-inbox .ib-att-mark button { color: var(--foreground); font-weight: 550; }
+.pn-inbox .ib-att-mark button:hover { text-decoration: underline; }
+.ib-att-gone { opacity: 0.55; }
+
+@media (hover: none) {
+  .pn-inbox .ib-wall-restore, .ib-wall-trashb { opacity: 1; }
+  .pn-inbox .ib-wall-line, .pn-inbox .ib-wall-empty, .pn-inbox .ib-wall-restore { min-height: 44px; }
+  .ib-wall-trashb { display: none; }
+}

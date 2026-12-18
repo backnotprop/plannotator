@@ -1,30 +1,28 @@
 /**
  * Plannotator Inbox: Key, Archived and Trash on artifacts (core inbox-artifact-marks.ts).
  *
- *   inbox/artifact-marks.json   { v: 1, marks: [{ key, thread_id, key_set?, archived?, trashed?, removed? }] }, 0600, written whole (temp, then rename)
+ *   projects/<key>/artifact-marks.jsonl   one store line per change (kind `artifact_mark`, the store's one seq), the
+ *                                         whole state of one artifact's marks; the newest line per id wins
  *
- * A side file outside the store's log, as artifact-pins.json is: read once and kept. A file a newer Plannotator wrote
- * is left alone (read as none, never written). Bytes are removed only by Empty trash or the 30-day timer, and only a
- * blob no live record uses: another message's file (a trashed one too, it may be restored), a file the person added
- * and has not sent (a draft, Send later and the outbox hold theirs there). Only files inside the Inbox's folder are removed; the
- * agent's own file on its disk is never touched.
+ * A mark change is one appended line, not a whole-file rewrite. Read once at start with the store and kept current
+ * on write; never in the event log. A deleted thread's lines go with its lines, a deleted project's file with it.
+ * Bytes are removed only by Empty trash or the 30-day timer, and only a blob no live record uses: another message's
+ * file (a trashed one too, it may be restored), a file the person added and has not sent (a draft, Send later and
+ * the outbox hold theirs there). Only files inside the Inbox's folder are removed; the agent's own file on its disk is
+ * never touched.
  */
 
-import { chmodSync, existsSync, readFileSync, realpathSync, renameSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { existsSync, realpathSync, rmSync, unlinkSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, normalize, resolve as resolvePath } from "node:path";
-import { inboxTrashDue, type InboxArtifactMark, type InboxMarkBy } from "@plannotator/core/inbox-artifact-marks";
+import { inboxRowMark, inboxTrashDue, type InboxArtifactMark, type InboxArtifactMarkRecord, type InboxArtifactRowMark, type InboxMarkBy } from "@plannotator/core/inbox-artifact-marks";
 import type { InboxArtifactRef } from "@plannotator/core/inbox-artifact-pins";
 import type { InboxAttachment } from "@plannotator/core/inbox-attachments";
 import type { InboxMessage } from "@plannotator/core/inbox-types";
-import { isInboxId } from "@plannotator/core/inbox-types";
 import { inboxBlobPath } from "./attachments";
 import { removeOrphanInboxBlobCopies } from "./blob-copies";
-import { isInboxArtifactKey } from "./artifact-pins";
 import { InboxError } from "./schema";
 import { pendingInboxUploadBlobs } from "./uploads";
 
-export const INBOX_ARTIFACT_MARKS_FILE = "artifact-marks.json";
-const VERSION = 1;
 const ATTACHMENT_ID = /^att_[0-9A-HJKMNP-TV-Z]{26}$/;
 
 /** A blob Empty trash or the timer removed, with the attachments that named it. */
@@ -62,63 +60,13 @@ export interface InboxMarksStore {
   threadArtifactRefs(threadId: string): InboxArtifactRef<InboxMessage>[];
   threadMessages(threadId: string): readonly InboxMessage[];
   everyMessage(): Iterable<InboxMessage>;
+  message(id: string): InboxMessage | null;
   onDeletion(listener: () => void): () => void;
+  artifactMarkLines(): Iterable<{ record: InboxArtifactMarkRecord }>;
+  writeArtifactMark(record: InboxArtifactMarkRecord): void;
 }
 
 export type InboxMarkCaller = { kind: "person" } | { kind: "agent"; session: string };
-
-const fileOf = (dir: string) => join(dir, INBOX_ARTIFACT_MARKS_FILE);
-
-function readBy(value: unknown): InboxMarkBy | undefined {
-  const by = value as { by?: unknown; at?: unknown } | null;
-  return by && typeof by === "object" && typeof by.by === "string" && typeof by.at === "string" ? { by: by.by, at: by.at } : undefined;
-}
-
-/** The file: its marks, or `newer` (left alone), or none for a file that is missing or does not read. */
-export function readInboxArtifactMarks(dir: string): { marks: InboxArtifactMark[]; state: "ok" | "missing" | "bad" | "newer" } {
-  let value: unknown;
-  try {
-    value = JSON.parse(readFileSync(fileOf(dir), "utf8"));
-  } catch (e) {
-    return { marks: [], state: (e as NodeJS.ErrnoException)?.code === "ENOENT" ? "missing" : "bad" };
-  }
-  const file = value as { v?: unknown; marks?: unknown } | null;
-  if (!file || typeof file !== "object") return { marks: [], state: "bad" };
-  if (typeof file.v === "number" && file.v > VERSION) return { marks: [], state: "newer" };
-  if (file.v !== VERSION || !Array.isArray(file.marks)) return { marks: [], state: "bad" };
-  const out: InboxArtifactMark[] = [];
-  const seen = new Set<string>();
-  for (const entry of file.marks as Record<string, unknown>[]) {
-    if (!entry || typeof entry !== "object" || !isInboxArtifactKey(entry.key) || !isInboxId("msg", entry.thread_id) || seen.has(entry.key)) continue;
-    seen.add(entry.key);
-    const removed = entry.removed as { at?: unknown } | undefined;
-    const mark: InboxArtifactMark = { key: entry.key, thread_id: entry.thread_id };
-    if (removed && typeof removed === "object" && typeof removed.at === "string") mark.removed = { at: removed.at };
-    else {
-      const key = readBy(entry.key_set);
-      const archived = readBy(entry.archived);
-      const trashed = readBy(entry.trashed);
-      if (key) mark.key_set = key;
-      if (archived) mark.archived = archived;
-      if (trashed) mark.trashed = trashed;
-    }
-    if (mark.removed || mark.key_set || mark.archived || mark.trashed) out.push(mark);
-  }
-  return { marks: out, state: "ok" };
-}
-
-/** Write the marks whole. One that does not read is moved aside first; a newer version's is never written over. */
-export function writeInboxArtifactMarks(dir: string, marks: readonly InboxArtifactMark[]): void {
-  const file = fileOf(dir);
-  const { state } = readInboxArtifactMarks(dir);
-  if (state === "newer") throw new InboxError("artifact_marks_newer", "artifact-marks.json was written by a newer Plannotator; update Plannotator to change it.");
-  if (state === "bad") renameSync(file, `${file}.unreadable-${new Date().toISOString().replace(/[:.]/g, "-")}`);
-  const temp = `${file}.${process.pid}.tmp`;
-  const wire = marks.map(({ machine: _, ...mark }) => mark);
-  writeFileSync(temp, `${JSON.stringify({ v: VERSION, marks: wire })}\n`, { mode: 0o600 });
-  chmodSync(temp, 0o600);
-  renameSync(temp, file);
-}
 
 /** Every attachment id of an artifact: each send of the file, and its shown twin. */
 function familyIds(ref: InboxArtifactRef<InboxMessage>): string[] {
@@ -155,14 +103,15 @@ function namesPath(attachment: InboxAttachment, entry: string): boolean {
 
 export class InboxArtifactMarkBook {
   private marks: Map<string, InboxArtifactMark> | null = null;
-  private newer = false;
+  private readonly dirty = new Set<string>();
   private readonly listeners = new Set<() => void>();
 
   constructor(
     private readonly store: InboxMarksStore,
     private readonly options: { now?: () => Date } = {},
   ) {
-    store.onDeletion(() => this.prune());
+    // A deletion re-reads the store, without the deleted threads' lines: so do the marks.
+    store.onDeletion(() => (this.marks = null));
   }
 
   private now(): Date {
@@ -171,27 +120,26 @@ export class InboxArtifactMarkBook {
 
   private map(): Map<string, InboxArtifactMark> {
     if (this.marks) return this.marks;
-    const read = readInboxArtifactMarks(this.store.dir);
-    this.newer = read.state === "newer";
-    this.marks = new Map(read.marks.map((mark) => [mark.key, mark]));
-    this.prune();
+    this.marks = new Map();
+    for (const { record } of this.store.artifactMarkLines()) {
+      const { id: _id, project_id: _project, ...mark } = record;
+      if (mark.key_set || mark.archived || mark.trashed || mark.removed) this.marks.set(mark.key, mark);
+    }
     return this.marks;
   }
 
-  /** A deleted thread's (or project's) marks go with it, as its pins do. */
-  private prune(): void {
-    if (!this.marks || this.newer) return;
-    let gone = false;
-    for (const [key, mark] of this.marks) {
-      if (this.store.thread(mark.thread_id)) continue;
-      this.marks.delete(key);
-      gone = true;
-    }
-    if (gone) this.save();
-  }
-
+  /** Each changed mark as one line, then every window hears it. */
   private save(): void {
-    writeInboxArtifactMarks(this.store.dir, [...this.map().values()]);
+    for (const key of this.dirty) {
+      const mark = this.map().get(key);
+      const threadId = mark?.thread_id ?? this.threadOfDirty.get(key);
+      const project = threadId ? this.store.message(threadId)?.project_id : undefined;
+      if (!threadId || !project) continue;
+      const { machine: _machine, ...state } = mark ?? { key, thread_id: threadId };
+      this.store.writeArtifactMark({ id: `${threadId}:${key}`, project_id: project, ...state, key, thread_id: threadId });
+    }
+    this.dirty.clear();
+    this.threadOfDirty.clear();
     for (const listener of this.listeners) {
       try {
         listener();
@@ -200,6 +148,7 @@ export class InboxArtifactMarkBook {
       }
     }
   }
+  private readonly threadOfDirty = new Map<string, string>();
 
   onChange(listener: () => void): () => void {
     this.listeners.add(listener);
@@ -221,7 +170,6 @@ export class InboxArtifactMarkBook {
 
   private writable(): void {
     this.map();
-    if (this.newer) throw new InboxError("artifact_marks_newer", "artifact-marks.json was written by a newer Plannotator; update Plannotator to change it.");
   }
 
   private put(ref: InboxArtifactRef<InboxMessage>, threadId: string, change: (mark: InboxArtifactMark) => void): boolean {
@@ -232,6 +180,8 @@ export class InboxArtifactMarkBook {
     if (JSON.stringify(mark) === JSON.stringify(before ?? { key: ref.key, thread_id: threadId })) return false;
     if (mark.key_set || mark.archived || mark.trashed || mark.removed) marks.set(ref.key, mark);
     else marks.delete(ref.key);
+    this.dirty.add(ref.key);
+    this.threadOfDirty.set(ref.key, threadId);
     return true;
   }
 
@@ -311,6 +261,19 @@ export class InboxArtifactMarkBook {
     return { key: keyed ? [...keyed] : [], archived, not_found: notFound, not_yours: notYours, kept_key: keptKey };
   }
 
+  /**
+   * A thread's files as its messages draw them: each artifact that is marked or was sent more than once, with every
+   * attachment id of it in sending order (`ids`; the last is the newest send) and its marks.
+   */
+  threadMarks(threadId: string, nowMs: number): (InboxArtifactRowMark & { key: string; ids: string[]; also: readonly string[] })[] {
+    if (!this.store.thread(threadId)) return [];
+    return this.store.threadArtifactRefs(threadId).flatMap((ref) => {
+      const mark = this.map().get(ref.key);
+      const ids = [...(ref.revisionKeys ?? [ref.key])];
+      return mark || ids.length > 1 ? [{ key: ref.key, ids, also: ref.also, ...inboxRowMark(mark, nowMs) }] : [];
+    });
+  }
+
   /** What each entry (a sent path or an att_ id) names in a thread: its artifact's key, or null. */
   keysOf(threadId: string, entries: readonly string[]): { entry: string; key: string | null }[] {
     const refs = this.store.threadArtifactRefs(threadId);
@@ -332,7 +295,10 @@ export class InboxArtifactMarkBook {
     let artifacts = 0;
     for (const mark of this.map().values()) {
       if (!mark.trashed || (keys && !keys.includes(mark.key))) continue;
-      this.map().set(mark.key, { key: mark.key, thread_id: mark.thread_id, removed: { at } });
+      const ref = this.refOf(mark.thread_id, mark.key);
+      const sizes = new Map((ref ? this.familyAttachments(ref) : []).map((a) => [a.sent_sha256, a.size]));
+      this.map().set(mark.key, { key: mark.key, thread_id: mark.thread_id, removed: { at, bytes: [...sizes.values()].reduce((n, b) => n + b, 0) } });
+      this.dirty.add(mark.key);
       artifacts += 1;
     }
     if (artifacts > 0) this.save();

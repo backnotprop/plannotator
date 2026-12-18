@@ -29,9 +29,24 @@ export interface InboxArtifactMark {
   archived?: InboxMarkBy;
   trashed?: InboxMarkBy;
   /** Its bytes were removed (Empty trash or the timer): kept so the message can say when. */
-  removed?: { at: string };
+  removed?: { at: string; bytes?: number };
   /** The linked computer that keeps it, in a merged read; absent for this Inbox's own. */
   machine?: string;
+}
+
+/**
+ * One line of a project's `artifact-marks.jsonl` (kind `artifact_mark`, on the store's one seq): the whole state of one
+ * artifact's marks, `id` = `<thread_id>:<key>`. The newest line for an id wins; one with no mark left clears it.
+ */
+export interface InboxArtifactMarkRecord {
+  id: string;
+  thread_id: string;
+  project_id: string;
+  key: string;
+  key_set?: InboxMarkBy;
+  archived?: InboxMarkBy;
+  trashed?: InboxMarkBy;
+  removed?: { at: string; bytes: number };
 }
 
 /** What a Wall row and a thread's file say of their marks. Absent on a row from an Inbox before these marks. */
