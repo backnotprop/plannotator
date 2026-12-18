@@ -176,6 +176,12 @@ export function DecisionCard(props: DecisionCardProps) {
   );
   /** Pressed with a pointer since the last key: a pick by a click or a tap moves the queue on, one by the keyboard does not. */
   const pointer = useRef(false);
+  useEffect(() => {
+    // A key pressed with nothing focused (after a click on blank space) never passes through the card.
+    const keyed = () => (pointer.current = false);
+    window.addEventListener('keydown', keyed, true);
+    return () => window.removeEventListener('keydown', keyed, true);
+  }, []);
   /** The thread's question part (parts/MessageBody), with the thread's comments when it has them (CommentedBody). */
   const questionPart = (comments: MessageBodyProps['comments']) => props.body && (
     <MessageBody
@@ -255,7 +261,6 @@ export function DecisionCard(props: DecisionCardProps) {
       data-stamped={props.stamp ? '' : undefined}
       data-sent={locked ? '' : undefined}
       onPointerDownCapture={() => (pointer.current = true)}
-      onKeyDownCapture={() => (pointer.current = false)}
     >
       {props.banner}
       {/* On a phone the viewer is drawn above the card: first in the page too, so Tab goes as the eye does. */}
