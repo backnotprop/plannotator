@@ -2,7 +2,7 @@
  * Decision mode's keys act with one press from wherever focus is (the card's title after it appears, a choice, blank
  * space, the next card after an answer), a field keeps its digits and Enter, and the title focused for screen readers
  * never draws a focus ring, in Chromium and WebKit. In a thread, landing on a card from the open-questions list puts
- * focus on its title with no ring, and Tab still rings the choice it reaches. Against the compiled binary, sandboxed.
+ * focus on the card with no ring, and Tab still rings the choice it reaches. Against the compiled binary, sandboxed.
  * With PLANNOTATOR_KEYS_SHOTS set: whole-window pictures and a recording into that folder.
  */
 
@@ -173,7 +173,7 @@ for (const engine of [chromium, webkit]) {
   });
 }
 
-test('a thread: landing on a card by keys focuses its title with no ring; Tab rings the choice it reaches, Space picks', async () => {
+test('a thread: landing on a card by keys focuses it with no ring; Tab rings the choice it reaches, Space picks', async () => {
   const { page, done } = await desk(chromium);
   const thread = await seed();
   await page.goto(`${url}/#thread=${thread}`);
@@ -182,9 +182,10 @@ test('a thread: landing on a card by keys focuses its title with no ring; Tab ri
   await page.keyboard.press('Enter');
   await page.locator('[data-open-questions-list] .ib-oq-row', { hasText: Q1 }).focus();
   await page.keyboard.press('Enter');
-  const title = page.locator('section.ib-pane fieldset[data-question-key] [data-question-part="prompt"]', { hasText: Q1 });
-  await expect.poll(() => title.evaluate((el) => document.activeElement === el)).toBe(true);
-  expect(await title.evaluate((el) => el.matches(':focus-visible') && getComputedStyle(el).outlineStyle !== 'none')).toBe(false);
+  // The list lands focus on the card (its fieldset, named by its title) for screen readers: no ring.
+  const landed = page.locator('section.ib-pane fieldset[data-question-key]', { hasText: Q1 });
+  await expect.poll(() => landed.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+  expect(await page.evaluate(() => { const a = document.activeElement!; return a.matches(':focus-visible') && getComputedStyle(a).outlineStyle !== 'none'; })).toBe(false);
   await page.keyboard.press('Tab');
   const choice = page.locator('section.ib-pane fieldset[data-question-key]', { hasText: Q1 }).locator('[data-question-control]').first();
   await expect(choice).toBeFocused();

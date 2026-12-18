@@ -1093,7 +1093,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
     return (
       <fieldset
         ref={cardRef}
-        className="question-block @container/qcard relative my-5 min-w-0 rounded-[10px] border border-border/85 bg-[color-mix(in_oklab,var(--background)_35%,var(--card))] px-3.5 pb-3 pt-3"
+        className="question-block @container/qcard relative my-5 min-w-0 rounded-[10px] border border-border/85 bg-[color-mix(in_oklab,var(--background)_35%,var(--card))] px-3.5 pb-3 pt-3 focus-visible:outline-none"
         data-block-id={blockId}
         data-block-type="directive"
         data-directive-kind={question.directiveKind}
@@ -1153,7 +1153,7 @@ export const QuestionBlock: React.FC<QuestionBlockProps> = ({
       ref={cardRef}
       data-question-layout={layout}
       className={cx(
-        'question-block relative my-5 min-w-0 rounded-[10px] border px-3.5 pb-2.5 pt-3',
+        'question-block relative my-5 min-w-0 rounded-[10px] border px-3.5 pb-2.5 pt-3 focus-visible:outline-none',
         // A size container: the card's own width lays out its footer (FOOT_BUTTON).
         '@container/qcard',
         // Native radios/checkboxes follow the theme's mode. ThemeProvider marks
